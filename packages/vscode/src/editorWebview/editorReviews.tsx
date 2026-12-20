@@ -9,10 +9,9 @@ import { createEditorialReview } from '../../../ui/src/workbench/editorialScreen
 import { reviewLabels, type ReviewFlow, type ReviewStep } from '../../../ui/src/workbench/editorialReview';
 import { reviewPresentation, type ReviewHost } from '../../../ui/src/workbench/reviewHost';
 import { createRunEvidenceReview } from '../../../ui/src/workbench/runEvidenceScreen';
-import { reportRoot, runLabels, type RunFlow, type TurnReport } from '../../../ui/src/workbench/runReview';
+import { runLabels, type RunFlow } from '../../../ui/src/workbench/runReview';
 import { recordScope, type RecordRead, type KnownSpace } from '../../../admin/src/recordReads';
 import { RecordedActivity, readRecordedTrail, type RecordedSession } from '../../../admin/src/RecordedActivity';
-import type { ComposerState } from '../workbench/contracts';
 import type { ReviewIntent, ReviewListMessage, ReviewListResult, ReviewMessage, ReviewProject } from '../workbench/reviewIntents';
 
 export type ReviewView = {page:'editorial';flow:ReviewFlow;step:ReviewStep} | {page:'run';flow:RunFlow} | {page:'case'} | {page:'records'};
@@ -24,14 +23,6 @@ export function reviewTitle(view: ReviewView) {
     if (view.page==='run') return runLabels[view.flow];
     return view.page==='case' ? {page:'Reopen the receipt and sign off the tested case',subtitle:'Open the witnessed output and record a decision for this build and fixture.'}
         : {page:'Review decisions',subtitle:'Save or reopen a decision and inspect its evidence.'};
-}
-
-/** The reply of the last turn, when it is complete and about the folders of this project. It is what the agent says, not what AIRK observed. */
-export function agentReport({ turn, transcript, submission, earlierScope }: ComposerState, project: ReviewProject): TurnReport | undefined {
-    if (!submission || earlierScope || turn?.phase !== 'terminal' || turn.terminal_kind !== 'completed' || !transcript?.text || transcript.gap
-        || submission.preview.request?.skill?.name === 'Help chat') return;
-    const { id, workingDirectory } = submission.client;
-    return { scope: project.binding, click: turn.receipt.click_id, text: transcript.text, agent: id, root: reportRoot(project.members, workingDirectory) };
 }
 
 type Send=(message:ReviewMessage | ReviewListMessage)=>void;
@@ -138,7 +129,7 @@ export function editorReviewHost(project: ReviewProject | (() => ReviewProject),
 export function EditorReview(props:{view:ReviewView; project:ReviewProject; items:readonly ContextItem[];
     send: Parameters<typeof editorReviewHost>[2]; search():void;
     owner(name:string):void; activity(value:JSX.Element|undefined):void; next():void;
-    add(item:ContextItem):boolean; update(item:ContextItem):void; report?:TurnReport;
+    add(item:ContextItem):boolean; update(item:ContextItem):void;
     openRecord?(id: string): void; findDecisions?(): void; onSaved?(): void; visible?: boolean; offline?: boolean; witness?: { project: KnownSpace; read: RecordRead };
     reviewWork?: ReviewHost<JSX.Element, ReviewProject>['reviewWork'] }) {
     const items=useRef(props.items); items.current=props.items;
@@ -155,7 +146,7 @@ export function EditorReview(props:{view:ReviewView; project:ReviewProject; item
     }
     const common={project:props.project,items:props.items,search:props.search,add:props.add,update:props.update,openRecord:props.openRecord};
     if (props.view.page==='editorial') return h(views.editorial,{...common,flow:props.view.flow,step:props.view.step,next:props.next,ownerChanged:props.owner});
-    if (props.view.page==='run') return h(views.run,{...common,flow:props.view.flow,report:props.report});
+    if (props.view.page==='run') return h(views.run,{...common,flow:props.view.flow});
     if (props.view.page === 'case') {
         const witness = props.witness;
         if (!witness) return null;

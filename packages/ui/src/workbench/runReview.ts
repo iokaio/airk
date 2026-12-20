@@ -108,9 +108,9 @@ export function runReviewComponents<N>(h:View<N>) {
       worksheet ? h('div',null,h('p',null,draft.scope||'Select the worksheet and its corresponding output.'),
         h('ul',{class:'wk-selection-members wk-worksheet'},row(draft.presentLabel || 'Expected present',draft.present,'present'),row(draft.absentLabel || 'Expected absent',draft.absent,'absent'),
           draft.followup?h('li',null,h('strong',null,draft.followupLabel || 'Outside this check'),h('span',null,draft.followup),chip('Open',true)):null))
-      : h('div',{class:'wk-review-choices wk-review-pair'},
-        h('article',{class:'wk-review-choice'},h('h3',null,'Agent report'),chip('Agent statement'),
-          h('p',null,...digestText(h,report?.text.split('\n')[0]||'No completed agent reply in this scope.'))),
+      : h('div',{class:report?'wk-review-choices wk-review-pair':'wk-review-choices'},
+        report ? h('article',{class:'wk-review-choice'},h('h3',null,'Agent report'),chip('Agent statement'),
+          h('p',null,...digestText(h,report.text.split('\n')[0]))) : null,
         h('article',{class:'wk-review-choice wk-wording'},h('h3',null,'Recorded activity'),chip(witness||labels.log),
           h('p',{class:'wk-run-log'},...digestText(h,text ? activityExcerpt(text):'Select an indexed log.')),
           log?h('details',null,h('summary',null,labels.log),h('pre',null,text)):null)),

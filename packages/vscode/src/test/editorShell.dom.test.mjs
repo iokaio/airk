@@ -295,9 +295,6 @@ test('SCR-05 Activity reads one recorded session and a case chooses a witnessed 
     } finally { await browser.close(); }
   });
 
-const harbor = 'C:\\Workspaces\\Coastal Atlas\\Survey guides';
-const agentFixture = { id: 'Harbor Code', version: '1.1', executable: 'C:/agents/harbor.exe', capabilitiesVerified: true, permissionRelay: true,
-  editModes: ['ask_before_editing'], workingDirectory: harbor, destination: 'Harbor Code', billingMode: 'Local' };
 
 test('the VS Code project menu shows the admitted display name once it arrives',
   { skip: browserSkip }, async () => {
@@ -394,54 +391,6 @@ test('Evidence can read a scoped project folder before any search', { skip: brow
   } finally { await browser.close(); }
 });
 
-test('the editor permission controls dispatch the native save and clear requests', { skip: browserSkip }, async () => {
-  const browser = await browserHarness();
-  try {
-    await loadShell(browser);
-    const base = initialState();
-    const policy = { agent: agentFixture.id, saved_level: null, settings_revision: 'one', full_access_acknowledged: false };
-    const permission = { policy, effective: 'ask_before_editing', requested: { level: 'ask_before_editing', source: 'draft' } };
-    const present = saved => emitter(browser)({ ...base, composer: { ...base.composer, checked: true, selectedClient: agentFixture.id,
-      clients: [agentFixture], folders: [harbor], folder: harbor,
-      permission: { ...permission, policy: { ...policy, saved_level: saved ? 'ask_before_editing' : null } } } });
-    await present(false);
-    const options = '[...document.querySelectorAll("details.wk-conversation-options")][0]';
-    await browser.observed(options + '?.querySelector("summary")?.textContent === "Instructions and saved permission"');
-    assert.deepEqual(await browser.evaluate('[...document.querySelector(\'[data-help-action="permission-level"]\').options].map(option=>option.textContent)'),
-      ['Ask before editing', 'Edit automatically', 'Full access']);
-    assert.equal(await browser.evaluate(options + '.open'), false);
-    await browser.evaluate(options + '.querySelector("summary").click()');
-    await browser.observed(buttonNamed('Save for this agent'));
-    assert.equal(await browser.evaluate(buttonNamed('Clear saved level')), null);
-    await browser.evaluate(buttonNamed('Save for this agent') + '.click()');
-    assert.deepEqual(await browser.evaluate('posts.filter(message => message.type === "composer.saveLevel")'), [{ type: 'composer.saveLevel' }]);
-    await present(true);
-    await browser.observed(buttonNamed('Clear saved level'));
-    assert.equal(await browser.evaluate(options + '.open'), true, 'A new state keeps the options open');
-    await browser.evaluate(buttonNamed('Clear saved level') + '.click()');
-    assert.deepEqual(await browser.evaluate('posts.filter(message => message.type === "composer.clearLevel")'), [{ type: 'composer.clearLevel' }]);
-  } finally { await browser.close(); }
-});
-
-test('an uncertain failed turn offers Stop only while teardown remains unconfirmed', { skip: browserSkip }, async () => {
-  const browser = await browserHarness();
-  try {
-    await loadShell(browser);
-    const base = initialState();
-    const turn = stop_status => ({ phase: 'uncertain', stop_status, terminal_kind: null,
-      agent_failure: { reason: 'agent_error', message: 'The agent stopped answering.' },
-      receipt: { adapter_id: agentFixture.id, click_id: '11'.repeat(16), conversation_id: '22'.repeat(16) } });
-    const offered = [];
-    for (const stop_status of ['not_started', 'stopped', 'unconfirmed']) {
-      await emitter(browser)({ ...base, composer: { ...base.composer, checked: true, clients: [agentFixture], selectedClient: agentFixture.id,
-        folders: [harbor], folder: harbor, turn: turn(stop_status) } });
-      await browser.observed('document.querySelector(\'[aria-label="Agent feedback"]\') && ' + buttonNamed(stop_status === 'unconfirmed' ? 'Stop' : 'Send'));
-      offered.push(await browser.evaluate('!!' + buttonNamed('Stop')));
-    }
-    assert.deepEqual(offered, [false, false, true]);
-  } finally { await browser.close(); }
-});
-
 test('the shared Workbench page keeps navigation and search legible at 600 px', { skip: browserSkip }, async () => {
   const browser = await browserHarness();
   try {
@@ -480,21 +429,19 @@ test('the shared Workbench page keeps navigation and search legible at 600 px', 
   }
 });
 
-test('the shipped editor shell shows the reviewed turn, blocked previews and project cutoffs',
+test('the shipped editor shell shows project cutoffs and opens files without turn controls',
   { skip: browserSkip }, async t => {
     const browser = await browserHarness();
     try {
       await browser.call('Emulation.setDeviceMetricsOverride',{width:1680,height:1030,deviceScaleFactor:1,mobile:false});
-      const capture = await loadShell(browser, t);
+      await loadShell(browser, t);
       const initial = initialState();
-      const emit = emitter(browser);
       const folderRow = { id: indexes[0].id, name: 'Survey guides' };
       const state = {...initial,roots:[{ id: indexes[0].id, name: 'Survey guides', root: 'C:/Fixture/Survey guides' }],
         project, projects: [{ id: project, name: 'Coastal Atlas', indexes: [folderRow] }],
         tree:{binding:'fixture',label:'Coastal Atlas',nodes:[{id:'p',kind:'project',label:'Project',
         children:[{id:'i',kind:'index',label:'Manuscript',path:'fixture/root',status:'1 root',watchLabel:'Watch paused',coverage:'Search coverage · complete',readiness:'Readiness unavailable',children:[{id:'r',kind:'root',label:'source3',path:'fixture/root',children:[{id:'f',kind:'file',label:'survey.md',path:'fixture/root/survey.md'}]}]}],status:'Some items aren\u2019t shown',partial:true}]}};
-      const present = composer => emit({ ...state, composer });
-      await present(initial.composer);
+      await emitter(browser)(state);
       await browser.observed(buttonNamed('Browse files'));
       await browser.evaluate(buttonNamed('Browse files') + '.click()');
       await browser.observed('document.querySelector(".wk-project-tree details > summary")?.innerText.includes("Some items aren\\u2019t shown")');
@@ -515,105 +462,10 @@ test('the shipped editor shell shows the reviewed turn, blocked previews and pro
       assert.deepEqual(await browser.evaluate('posts.filter(message=>message.type==="open"||message.type==="tree.manage")'),
         [{ type: 'open', id: 'f' }, { type: 'tree.manage', id: 'i', screen: 'jobs' }]);
 
-      const attachment = JSON.stringify({ schema: 'airk.workbench.attachment/1', items: [{
-        origin: { index_id: indexes[0].id, source_root_id: indexes[0].rootId, source_relative_path: 'survey.md', publication: indexes[0].publication },
-        lines: { first: 12, last: 12 }, text: 'Record the highest water level after the tide turns.',
-      }] });
-      const client = agentFixture;
-      const excerpt = { id: 'survey-excerpt', nativeId: 'ae'.repeat(16), label: 'Survey guide',
-        originalText: 'Record the highest water level after the tide turns.', text: 'Record the highest water level after the tide turns.',
-        origin: { index_id: indexes[0].id, source_root_id: indexes[0].rootId, source_relative_path: 'survey.md', publication: indexes[0].publication },
-        lines: { first: 12, last: 12 }, edit: 'original', pinned: true, removed: false };
-      const composer = { ...initial.composer, prompt: 'Review the survey guide', clients: [client], selectedClient: client.id, askBeforeEditing: true,
-        items: [excerpt], checked: true, folders: [harbor], folder: harbor };
-      const request = {packet_id:'fixture-packet',packet_sha256:'0'.repeat(64),destination:client.destination,prompt:'Review the survey guide',
-        skill:{name:'Survey guide review',text:'Cite the indexed tide measurement instructions.'},
-        history:[{role:'user',text:'Check whether the tide reading needs a time stamp.'}],
-        attachment_utf8:attachment,attachment_budget_bytes:4096,context_enabled:true};
-      const preview = { request, clientId: client.id, draftRevision: composer.revision,
-        binding: { working_directory: client.workingDirectory, adapter_id: client.id, adapter_version: client.version, destination: client.destination, effective_edit_mode: 'ask_before_editing' },
-        previewBinding: { scope: { project_ids: [project, 'prj_other'], index_ids: [indexes[0].id, indexes[1].id, 'idx_unknown'] } },
-        scopeNames: { projects: [{ id: project, name: 'Coastal Atlas', members: [indexes[0].id] },
-          { id: 'prj_other', name: 'Dune Survey', members: [indexes[1].id] }],
-          folders: [{ id: indexes[0].id, name: 'Survey guides' }, { id: indexes[1].id, name: 'Tide charts' }] },
-        receipt: { included_item_ids: [excerpt.nativeId], omissions: [{item_id:'source1',reason:'secret_redaction',secret_rule:'private_key_marker'}] } };
-      await present(composer);
-      await browser.observed(buttonNamed('Preview outgoing turn') + '?.disabled === false');
-      const pane = 'document.querySelector(".wk-agent")';
-      assert.equal(await browser.evaluate(pane + '.querySelector(\'[data-help-action="include-context"]\').parentElement.textContent.trim()'), 'Attach selected evidence (1 item)');
-      assert.doesNotMatch(await browser.evaluate(pane + '.textContent'), /sub-agents|Propose Options|Use in draft|Send screen context/i, 'the message has no control that does nothing');
-      await present({ ...composer, preview });
-      const review = 'document.querySelector(\'[aria-label="Outgoing message"]\')';
-      await browser.observed('document.querySelector(".wk-header h1")?.textContent === "Review outgoing message" && ' + review);
-      assert.equal(await browser.evaluate(current), 'Context');
-      const said = await browser.evaluate(review + '.innerText');
-      for (const text of ['Review the survey guide', 'Check whether the tide reading needs a time stamp.', 'Survey guides · survey.md · line 12',
-        'Record the highest water level after the tide turns.', 'Sensitive content · private key marker']) assert.ok(said.includes(text), text + ' in ' + said);
-      assert.equal(await browser.evaluate(review + '.querySelector("details").open'), false);
-      assert.equal(await browser.evaluate(review + '.querySelector("details pre").textContent'), 'Cite the indexed tide measurement instructions.');
-      const reviewed = 'document.querySelector(".wk-agent dl.reviewed")';
-      assert.match(await browser.evaluate(reviewed + '.innerText'),
-        /Can read\s+Coastal Atlas: Survey guides[\s\S]*Dune Survey: Tide charts[\s\S]*AIRK could not name folder idx_unknown/);
-      assert.match(await browser.evaluate(reviewed + '.innerText'), /Agent\s+Harbor Code[\s\S]*Working folder\s+C:\\Workspaces\\Coastal Atlas\\Survey guides[\s\S]*Permission\s+Ask before editing[\s\S]*Billing\s+Unknown[\s\S]*Sub-agents\s+Off\. The terminal Workbench can allow them with \/subagents on\./);
-      assert.equal(await browser.evaluate(pane + '.querySelectorAll("input").length'), 0, 'Sub-agents is information, not a control');
-      assert.equal(await browser.evaluate(buttonNamed('Send') + '.disabled'), false);
-      await capture('outgoing-preview');
-
-      const helpPreview = { ...preview, request: { ...request, context_enabled: false, history: [],
-        skill: { name: 'Help chat', text: 'Use AIRK release Help to answer the question.' } },
-        binding: { ...preview.binding, effective_edit_mode: 'read_only' } };
-      await present({ ...composer, helpChat: true, preview: helpPreview });
-      await browser.observed(reviewed + '.querySelectorAll("dd")[3]?.textContent === "Release guides"');
-
-      const screenOrigin = { screen_context: { operation: 'covering_tests', read_scope_id: 'ab'.repeat(32) } };
-      const exactScreenText = JSON.stringify({ arguments: { path: 'api/settlement.ts' }, result: {
-        schema: 'airk.agent.tests/1', target: { path: 'api/settlement.ts' },
-        links: [{ path: 'tests/settlement.test.ts', tests: ['checks the settlement date'] }],
-        catalog_entry: 'fixture-engineering-token',
-      } }, null, 2);
-      const screenItem = { ...excerpt, id: 'covering-tests', nativeId: 'af'.repeat(16), label: 'Covering tests', origin: screenOrigin, lines: null,
-        text: exactScreenText, originalText: exactScreenText };
-      const screenAttachment = JSON.stringify({ schema: 'airk.workbench.attachment/1',
-        items: [{ origin: screenOrigin, lines: null, text: exactScreenText }] });
-      await present({ ...composer, items: [screenItem], preview: { ...preview,
-        request: { ...request, packet_id: 'screen-packet', attachment_utf8: screenAttachment },
-        receipt: { included_item_ids: [screenItem.nativeId], omissions: [] } } });
-      await browser.observed(review + '?.innerText.includes("tests/settlement.test.ts")');
-      assert.match(await browser.evaluate(review + '.innerText'),
-        /Covering tests · From this screen[\s\S]*Covering tests for api\/settlement.ts[\s\S]*checks the settlement date/);
-      assert.ok(!(await browser.evaluate('document.body.innerText')).includes('fixture-engineering-token'));
-      await capture('outgoing-screen-evidence');
-
-      await present({ ...composer, clients: [{ ...client, editModes: ['automatic'] }], preview });
-      await browser.observed('document.querySelector(".wk-agent .why")?.textContent === "Choose a permission."');
-      assert.equal(await browser.evaluate(buttonNamed('Send') + '.disabled'), true);
-      await present({ ...composer, preview, previewStale: true });
-      await browser.observed('document.querySelector(".wk-agent .why")?.textContent === "The draft changed. Preview it again before sending."');
-      assert.match(await browser.evaluate(review + '.innerText'), /^The draft changed after this preview\./, 'the review stays and says that it is out of date');
-      assert.equal(await browser.evaluate('document.querySelector(".wk-header h1").textContent'), 'Review outgoing message');
-      assert.equal(await browser.evaluate(buttonNamed('Send') + '.disabled'), true);
-      assert.equal(await browser.evaluate(buttonNamed('Preview outgoing turn') + '.disabled'), false);
-      await capture('outgoing-changed');
-
-      await present({...composer,preview:{blocked:{reason:'oversized_pins',requiredBytes:4200,budget:4096,pinIds:[excerpt.nativeId]},
-        receipt:{omissions:[]}}});
-      await browser.observed('[...document.querySelectorAll(".wk-agent [role=alert]")].some(el=>el.innerText.includes("Pinned items need 4,200 bytes and the limit is 4,096"))');
-      assert.ok(await browser.evaluate(buttonNamed('Send') + '.disabled'));
-      await capture('outgoing-blocked');
-      await present({...composer,problem:'AIRK could not prepare the outgoing message. Preview it again.'});
-      await browser.observed('[...document.querySelectorAll(".wk-agent [role=alert]")].some(el=>el.innerText.includes("could not prepare the outgoing message"))');
-      assert.ok(await browser.evaluate(buttonNamed('Send') + '.disabled'));
-      await capture('outgoing-error');
-
-      const turn = { phase: 'streaming', stop_status: 'running', terminal_kind: null,
-        receipt: { adapter_id: 'claude', click_id: '11'.repeat(16), conversation_id: '22'.repeat(16) } };
-      await present({ ...composer, turn });
-      await browser.observed(buttonNamed('Stop') + '?.disabled === false');
-      assert.equal(await browser.evaluate(buttonNamed('Send')), null);
-      assert.equal(await browser.evaluate(buttonNamed('Check turn status')), null);
-      await present({ ...composer, turn: { ...turn, phase: 'terminal', terminal_kind: 'cancelled', stop_status: 'stopped' } });
-      await browser.observed('!' + buttonNamed('Stop') + ' && ' + buttonNamed('Send'));
-      await browser.observed('document.querySelector(".wk-agent").innerText.includes("Stopped")');
+      assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Agent conversation"], [aria-label="Outgoing message"]\')'), null);
+      for (const label of ['Preview outgoing turn', 'Send', 'Stop', 'Check turn status']) {
+        assert.equal(await browser.evaluate(buttonNamed(label)), null, label);
+      }
     } finally { await browser.close(); }
   });
 
@@ -1361,55 +1213,20 @@ test('SCR-05 names and focuses the witnessed run, each expected case input and b
 });
 
 
-const agentReport = `[...document.querySelectorAll('.wk-review-work .wk-review-choice')].find(node => node.checkVisibility()
-  && node.querySelector('h3')?.textContent === 'Agent report')?.innerText.replace(/\\s+/g, ' ')`;
-const noReport = `(${agentReport})?.includes('No completed agent reply in this scope.')`;
-const endedTurn = (over = {}) => {
-  const { terminal_kind = 'completed', skill = null, packet = '9a'.repeat(16), ...rest } = over;
-  return { submission: { askBeforeEditing: false, client: { id: 'codex', workingDirectory: indexes[0].root },
-      preview: { receipt: {}, request: { packet_id: packet, prompt: 'Check the retry test', skill, history: [], attachment_utf8: '' } } },
-    turn: { phase: 'terminal', terminal_kind, stop_status: 'not_requested', receipt: { click_id: '5c'.repeat(16), packet_id: packet } },
-    transcript: { text: 'The retry test passed on the candidate build.\nCommand: test retry', gap: false }, ...rest };
-};
-
 for (const route of ['Review a change against its evidence', 'Check a recorded run’s result']) {
-  test('SCR-05 shows the last complete agent reply as its statement in: ' + route, { skip: browserSkip }, async t => {
+  test('SCR-05 shows scoped indexed activity in: ' + route, { skip: browserSkip }, async t => {
     const browser = await browserHarness();
     try {
-      const { state, user } = await openReviewForm(browser, t, route);
-      const other = 'prj_' + '0a'.repeat(16);
-      const show = (over, extra = {}) => emitter(browser)({ ...state, ...extra, composer: { ...state.composer, ...over } });
-      await user.see(noReport);
-      await show(endedTurn());
-      await user.see(`(${agentReport})?.includes('The retry test passed on the candidate build.')`);
-      const said = await browser.evaluate(agentReport);
-      assert.equal(said, 'Agent report Agent statement The retry test passed on the candidate build.');
-      // The agent's words say nothing about a log that they do not name.
+      const { user } = await openReviewForm(browser, t, route);
+      const recorded = '[...document.querySelectorAll(".wk-review-work article")].find(node => node.checkVisibility() && node.querySelector("h3")?.textContent === "Recorded activity")';
+      await user.see(`${recorded}?.innerText.includes('Select an indexed log.')`);
+      await user.press(requiredMessage('Choose the run log.'));
       await user.choose(reviewField('run', 'log'), 'log');
-      await user.see(`[...document.querySelectorAll('.wk-review-work .wk-wording .wk-badge')].some(node => node.checkVisibility() && node.textContent === 'Indexed source')`);
-      for (const over of [{ transcript: { text: 'The retry test passed.', gap: true } }, { terminal_kind: 'cancelled' }, { terminal_kind: 'failed' },
-        { earlierScope: true }, { skill: { name: 'Help chat', text: 'Use Help.' } },
-        { turn: undefined, transcript: undefined, sending: true }]) {
-        await show(endedTurn(over));
-        await user.see(noReport);
-        await show(endedTurn());
-        await user.see('!' + noReport);
-      }
-      // Another project of the same window. Its own page and, on the way back, the first one show nothing of that turn.
-      const projects = { projects: [...state.projects, { id: other, name: 'Checkout project', indexes: [] }],
-        reviewProjects: [...state.reviewProjects, { ...state.reviewProjects[0], id: other, name: 'Checkout project' }] };
-      await show(endedTurn(), { ...projects, project: other });
-      await user.see('document.querySelector(\'select[aria-label="Project"]\')?.value === ' + JSON.stringify(other));
-      await show(endedTurn(), projects);
-      await user.see('document.querySelector(\'select[aria-label="Project"]\')?.value === ' + JSON.stringify(project));
-      if (!await browser.evaluate('document.querySelector(".wk-review-work")?.checkVisibility() ?? false')) {
-        const chooser = `[...document.querySelectorAll('summary')].find(node => node.checkVisibility() && node.textContent === 'New review')`;
-        await user.press(chooser);
-        await user.press(WORK_BUTTON(route));
-      }
-      await user.see(noReport);
-      await show(endedTurn({ packet: '9b'.repeat(16) }), projects);
-      await user.see('!' + noReport);
+      await user.see(`${recorded}?.innerText.includes('Indexed source')`);
+      assert.equal(await browser.evaluate(`${recorded}.querySelector('details pre').textContent`), 'Command: test retry\nExit: 0');
+      await user.press(`${recorded}.querySelector('summary')`);
+      await user.see(`${recorded}.querySelector('details').open`);
+      assert.equal(await browser.evaluate(WORK_SAYS('Agent report')), false);
     } finally { await browser.close(); }
   });
 }

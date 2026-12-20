@@ -5,8 +5,8 @@ import test from 'node:test';
 import { captureScene } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
 import { exporterText, indexes, project, query } from '../../../ui/test/fixtures/workbenchSearch.mjs';
-import { readReply, toolResult, withEditor } from './editorFixture.mjs';
-import { CONTEXT_COUNT, IN_ROW, MAIN_HEADING, MENU_ENTRY, PANE_SAYS, ROW_TEXT, ROWS, SEARCH_BOX, searchFor, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS, waitUntil } from './editorPerson.mjs';
+import { ownerId, readReply, toolResult, withEditor } from './editorFixture.mjs';
+import { CONTEXT_COUNT, IN_ROW, MAIN_HEADING, MENU_ENTRY, ROW_TEXT, ROWS, SEARCH_BOX, searchFor, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS, waitUntil } from './editorPerson.mjs';
 
 const options = { skip: browserSkip, timeout: 60_000 };
 
@@ -43,18 +43,16 @@ test('a definition and its use in the same lines are one Code result in native o
 });
 
 test('a window that cannot search yet names its first missing step, and each step button takes that step', options, async () => {
-  // The headings, the conversation's reason, the words and the buttons are those of the SCR-03 drawings, in the drawing's order.
+  // A blocked search names the next prerequisite and offers only its applicable actions.
   const steps = [
-    [{ id: 'trust' }, 'Trust this workspace first', 'Trust this workspace first.', 'AIRK reads folders and starts agents only in a trusted workspace.', ['Manage Workspace Trust']],
-    [{ id: 'native' }, 'Turn on native execution', 'Turn on native execution.', 'This VS Code setting lets AIRK run its own program on this computer. Search and agents need it.', ['Enable Native Execution']],
-    [{ id: 'install' }, 'Install AIRK Service', 'Install AIRK Service.', 'AIRK Service indexes and searches your folders on this computer.', ['Install AIRK Service']],
-    [{ id: 'start' }, 'Start AIRK Service', 'Start AIRK Service.', 'The service is installed but not running. Search and agents need it.', ['Start service']],
-    [{ id: 'index', folder: 'payments' }, 'Add a folder to search', 'Add a folder to this project first.',
-      'payments is open in this window and has no index. AIRK indexes a folder so you can search it, and your files stay in place.',
+    [{ id: 'trust' }, 'Trust this workspace first', 'AIRK reads folders only in a trusted workspace.', ['Manage Workspace Trust']],
+    [{ id: 'native' }, 'Turn on native execution', 'This VS Code setting lets AIRK run its own program on this computer. Search needs it.', ['Enable Native Execution']],
+    [{ id: 'install' }, 'Install AIRK Service', 'AIRK Service indexes and searches your folders on this computer.', ['Install AIRK Service']],
+    [{ id: 'start' }, 'Start AIRK Service', 'The service is installed but not running. Start it to search your folders.', ['Start service']],
+    [{ id: 'index', folder: 'payments' }, 'Add a folder to search', 'payments is open in this window and has no index. AIRK indexes a folder so you can search it, and your files stay in place.',
       ['Index this folder', 'Choose folders for this window…']],
-    [{ id: 'indexing', folder: 'payments', done: 312, total: 1040 }, 'Indexing is still running', 'Indexing is still running.',
-      'Text indexing of payments: 312 of 1,040 files. Search opens when it finishes.', ['View progress']],
-    [{ id: 'folders', folder: 'payments' }, 'Choose folders for this window', 'Choose folders for this window first.', 'payments is indexed, but this window does not search it yet.',
+    [{ id: 'indexing', folder: 'payments', done: 312, total: 1040 }, 'Indexing is still running', 'Text indexing of payments: 312 of 1,040 files. Search opens when it finishes.', ['View progress']],
+    [{ id: 'folders', folder: 'payments' }, 'Choose folders for this window', 'payments is indexed, but this window does not search it yet.',
       ['Choose folders for this window…']],
   ];
   const listeners = new Set(), taken = [];
@@ -62,22 +60,23 @@ test('a window that cannot search yet names its first missing step, and each ste
   const setup = { step: () => current, changed: listener => { listeners.add(listener); return { dispose: () => listeners.delete(listener) }; },
     visible() {}, next: async id => { taken.push(id); } };
   await withEditor(async ({ browser, user, executed }) => {
-    for (const [step, heading, reason, text, buttons] of steps) {
+    for (const [step, heading, text, buttons] of steps) {
       current = step;
       for (const listener of listeners) listener(undefined);
       await user.see(`${WORK_SAYS(heading)} && ${WORK_SAYS(text)}`);
       assert.equal(await browser.evaluate(`${SEARCH_BOX}.disabled`), true, heading + ': search waits for the step');
-      await user.see(PANE_SAYS(reason));
       assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('main section.wk-card.empty button')].filter(node => node.checkVisibility()).map(node => node.textContent.trim())`),
         buttons, heading + ': the buttons of the drawing');
-      const before = taken.length, opened = executed.length;
-      await user.press(WORK_BUTTON(buttons[0]));
-      if (buttons[0] === 'Choose folders for this window…') {
-        await waitUntil(() => executed.length > opened, heading + ': Choose folders for this window…');
-        assert.deepEqual(executed.at(-1), { command: 'airk.management2.workspace', args: [] });
-      } else {
-        await waitUntil(() => taken.length > before, heading + ': ' + buttons[0]);
-        assert.equal(taken.at(-1), step.id, heading + ': the button takes this step');
+      for (const button of buttons) {
+        const before = taken.length, opened = executed.length;
+        await user.press(WORK_BUTTON(button));
+        if (button === 'Choose folders for this window…') {
+          await waitUntil(() => executed.length > opened, heading + ': ' + button);
+          assert.deepEqual(executed.at(-1), { command: 'airk.management2.workspace', args: [] });
+        } else {
+          await waitUntil(() => taken.length > before, heading + ': ' + button);
+          assert.equal(taken.at(-1), step.id, heading + ': the button takes this step');
+        }
       }
     }
     current = undefined;
@@ -118,28 +117,27 @@ test('a search of any type that no folder could answer fails with the reason of 
   } });
 });
 
-test('a collapsed conversation stays collapsed when the Workbench is opened again, and Chat · draft opens it', options, async () => {
-  // The SCR-03 drawing: Collapse is "remembered for each user", in extension state.
-  const CONVERSATION = `document.querySelector('[aria-label="Agent conversation"]')`;
-  const shown = `(${CONVERSATION}?.checkVisibility() ?? false)`;
-  const collapse = `[...${CONVERSATION}.querySelectorAll('button')].find(node => node.textContent.trim().endsWith('Collapse'))`;
-  const chat = label => `[...document.querySelectorAll('.chat-closed button')].find(node => node.checkVisibility() && node.textContent.trim() === ${JSON.stringify(label)})`;
-  await withEditor(async ({ user, panels, open }) => {
-    await user.see(shown);
-    await user.press(collapse);
-    await user.see(`!${shown} && !!(${chat('Chat')})`);
-    await user.press(chat('Chat'));
-    await user.see(shown);
-    await user.type(`${CONVERSATION}.querySelector('textarea')`, 'Where is the retry limit?');
-    await user.press(collapse);
-    await user.see(`!${shown} && !!(${chat('Chat · draft')})`);
-    // Closing the editor and opening the Workbench again.
-    panels.at(-1).dispose();
+test('reopening the Workbench keeps scoped Search available without conversation controls', options, async () => {
+  await withEditor(async ({ browser, user, panels, open, reads, requests }) => {
+    await user.see(`${SEARCH_BOX}.disabled === false`);
+    assert.equal(await browser.evaluate(`document.querySelector('[aria-label="Agent conversation"], .chat-closed')`), null);
+
+    const first = panels.at(-1);
+    first.dispose();
     await open();
-    const reopened = panels.at(-1), states = () => reopened.posted.filter(message => message.type === 'state');
-    await waitUntil(() => states().length > 0, 'the reopened Workbench sends its state');
-    assert.equal(states().at(-1).state.collapsed, true, 'the reopened Workbench keeps the conversation collapsed');
-  });
+    const reopened = panels.at(-1);
+    assert.notEqual(reopened, first);
+    const latestState = () => reopened.posted.findLast(message => message.type === 'state')?.state;
+    await waitUntil(() => latestState() && !latestState().step, 'the reopened Workbench is ready');
+
+    reopened.received.fire({ type: 'search', query, kind: 'passages' });
+    await waitUntil(() => latestState().results.length > 0, 'the reopened Workbench shows indexed results');
+    assert.equal(latestState().query, query);
+    const search = reads.findLast(read => read.tool === 'airk_search');
+    assert.equal(search?.args.query, query);
+    assert.deepEqual(search?.args.index_ids, indexes.map(index => index.id));
+    assert.deepEqual(requests, []);
+  }, { owner: { id: ownerId, answer: () => assert.fail('Scoped Search reached the agent owner') } });
 });
 
 test('the Search form names the key of this computer for its shortcut', options, async () => {

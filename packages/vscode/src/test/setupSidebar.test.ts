@@ -315,7 +315,7 @@ async function inExtension(state: AirkctlState, verify: (host: {
                         }
                         if (argv[1] === 'connect') {
                             options.connectRequests?.push([...argv]);
-                            return { changed: true, hooks: { changed: true } };
+                            return { changed: true, hooks: { skipped: 'AIRK activity recording hooks have been retired.' } };
                         }
                         if (argv[0] !== 'index') {
                             assert.equal(argv[0], 'agents');
@@ -1288,7 +1288,7 @@ test('Connect Coding Agent opens the folder default form without writing a selec
         const prompt = deferred(), answer = deferred();
         const offer = ['Set folder default', 'Not now'];
         const shouldOffer = scenario !== 'covered' && scenario !== 'refused';
-        const connected = 'AIRK saved the Codex connection for ' + atlasSetup.folder + '. Restart the agent to connect. Recording hooks installed.';
+        const connected = 'AIRK saved the Codex connection for ' + atlasSetup.folder + '. Restart the agent to connect.';
         await inExtension(ready, async host => {
             const connecting = Promise.resolve(host.registered.get('airk.setupAgent')!());
             if (shouldOffer) {

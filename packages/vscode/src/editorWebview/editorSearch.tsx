@@ -28,13 +28,13 @@ export function stepCard(step: WindowStep): { heading?: string; text: ComponentC
   const off = 'Search this project';
   switch (step.id) {
     case 'connecting': return { text: 'Connecting to the Workbench…', actions: [], placeholder: off, reason: 'Connecting to the Workbench…' };
-    case 'trust': return { heading: 'Trust this workspace first', text: 'AIRK reads folders and starts agents only in a trusted workspace.',
+    case 'trust': return { heading: 'Trust this workspace first', text: 'AIRK reads folders only in a trusted workspace.',
       actions: [next('Manage Workspace Trust')], placeholder: off, reason: 'Trust this workspace first.' };
-    case 'native': return { heading: 'Turn on native execution', text: 'This VS Code setting lets AIRK run its own program on this computer. Search and agents need it.',
+    case 'native': return { heading: 'Turn on native execution', text: 'This VS Code setting lets AIRK run its own program on this computer. Search needs it.',
       actions: [next('Enable Native Execution')], placeholder: off, reason: 'Turn on native execution.' };
     case 'install': return { heading: 'Install AIRK Service', text: 'AIRK Service indexes and searches your folders on this computer.',
       actions: [next('Install AIRK Service')], placeholder: off, reason: 'Install AIRK Service.' };
-    case 'start': return { heading: 'Start AIRK Service', text: 'The service is installed but not running. Search and agents need it.',
+    case 'start': return { heading: 'Start AIRK Service', text: 'The service is installed but not running. Start it to search your folders.',
       actions: [next('Start service')], placeholder: off, reason: 'Start AIRK Service.' };
     case 'service': return { heading: 'AIRK Service is not ready', text: step.message ?? 'Open Service in Management to see why.',
       actions: [next('Open Service')], placeholder: off, reason: 'AIRK Service is not ready.' };

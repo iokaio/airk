@@ -1267,7 +1267,7 @@ window.adminReply = function(message) {
   await browser.evaluate(codexSettings + '.click()');
   await contains('Codex settings');
   await contains('Skills');
-  await contains('Activity recording');
+  assert.equal(await browser.evaluate(panel + '.innerText.includes("Activity recording")'), false);
   await contains('Policy');
   await contains("Check skills and permissions to see this agent's policy.");
   assert.equal(await browser.evaluate(panel + '.innerText.includes("Agent connections")'), false);
@@ -1291,6 +1291,22 @@ window.adminReply = function(message) {
   permissionRead.input = { argv: ['settings', 'permission', 'codex', 'show'] };
   const skillsRead = observation('agents.skills', inventory);
   skillsRead.input = { argv: ['agents', 'skills', 'list', '--agent', 'codex'] };
+  await show('agents', { observations: [permissionRead, skillsRead] });
+  const savedPermission = 'document.querySelector(\'#shared-management select[aria-label="Saved permission level"]\')';
+  await see(savedPermission);
+  await choose(savedPermission, 'automatic');
+  await click('Review permission', '#shared-management button');
+  await click('Save permission', '#shared-management button');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-level-change',
+    update: { agent: 'codex', expected_revision: 'absent', change: { action: 'save', level: 'automatic' } } });
+  const savedRevision = '0123456789abcdef';
+  const savedPolicy = { ...policy, effective: 'automatic', requested: { level: 'automatic', source: 'saved' },
+    policy: { ...policy.policy, saved_level: 'automatic', settings_revision: savedRevision } };
+  await show('agents', { observations: [{ ...permissionRead, output: savedPolicy }, skillsRead] });
+  await click('Review default permission', '#shared-management button');
+  await click('Use the default permission', '#shared-management button');
+  assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-level-change',
+    update: { agent: 'codex', expected_revision: savedRevision, change: { action: 'clear' } } });
   await show('agents', { observations: [permissionRead, skillsRead] });
   await click('Review Full access risk', '#shared-management button');
   await click('Acknowledge Full access risk', '#shared-management button');
@@ -1609,8 +1625,6 @@ window.adminReply = function(message) {
   await contains('Could not load the result');
   await capture('editor-records-activity-error');
 
-  const hooks = { ...observation('agents.hooks', { events: [{ event: 'SessionEnd', installed: true, current: true }] }),
-    input: { argv: ['agents', 'hooks', 'status', '--client', 'codex'] } };
   const config = folder + '\\.vscode\\mcp.json';
   const recovery = {
     path: 'C:\\Fictional AIRK recovery\\.airk\\agent-edits\\v1\\17\\mcp.json.before',
@@ -1620,21 +1634,21 @@ window.adminReply = function(message) {
   const agentEntry = { agent: 'copilot', scope: 'project', file: config, serverKey: 'airk', status: 'ok' };
   const connectionList = observation('agents.list', { entries: [...agentsList.output.entries, agentEntry], checked: agentsList.output.checked });
   const connect = { ...observation('agents.connect', { client: 'copilot', file: config, changed: true,
-    hooks: { skipped: 'private diagnostic' }, recovery }), input: {
+    hooks: { skipped: 'AIRK activity recording hooks have been retired.' }, recovery }), input: {
       argv: ['agents', 'connect', '--client', 'vscode', '--project-folder', folder] } };
   await browser.evaluate(`Object.defineProperty(navigator, 'clipboard', {
     configurable: true, value: { writeText: async value => { window.copiedAgentRecoveryPath = value; } }
   }); window.copiedAgentRecoveryPath = undefined;`);
   await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' } });
   await click('Connect', copilotRow + ' button');
-  await contains('AIRK also tries to install user-level activity recording hooks.');
+  await contains('Add the AIRK entry to the GitHub Copilot configuration.');
   await capture('editor-agents-connection-review');
   await click('Cancel');
   await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' },
     agentDefaultOffer: { receipt: 'agents.connect', state: 'available' },
     observations: [checkedAgents('Sign in with codex login'), connect, connectionList] });
   await contains('Connection added');
-  await contains('AIRK could not install the recording hooks');
+  await contains('AIRK activity recording hooks have been retired.');
   await contains('Restart GitHub Copilot so it reads the new configuration');
   await contains(recovery.message);
   await contains('Save this folder as the default scope');
@@ -1662,33 +1676,6 @@ window.adminReply = function(message) {
   await click('Copy recovery path', '[aria-label="Connection result"] button');
   await see('window.copiedAgentRecoveryPath === ' + JSON.stringify(recovery.path));
   assert.equal(await browser.evaluate('window.copiedAgentRecoveryPath'), recovery.path);
-  assert.equal(await browser.evaluate(panel + '.innerText.includes("private diagnostic")'), false);
-  const hooksRecovery = {
-    path: 'C:/Fixture/agent-edits/v1/18/hooks.json.before',
-    message: 'The earlier hooks are in C:/Fixture/agent-edits/v1/18/hooks.json.before.',
-  };
-  const connectedWithHooks = { ...connect, output: { ...connect.output,
-    hooks: { changed: true, recovery: hooksRecovery } } };
-  await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' },
-    agentDefaultOffer: { receipt: 'agents.connect', state: 'available' },
-    observations: [checkedAgents('Sign in with codex login'), connectedWithHooks, connectionList] });
-  await contains(hooksRecovery.message);
-  const copies = `[...${connectionOutcome}.querySelectorAll('button')].filter(button => ['Copy recovery path', 'Copied'].includes(button.textContent))`;
-  assert.equal(await browser.evaluate(copies + '.length'), 2);
-  await browser.evaluate(copies + '.at(-1).click()');
-  await see('window.copiedAgentRecoveryPath === ' + JSON.stringify(hooksRecovery.path));
-
-  for (const [reason, status] of [
-    ['conflict_retained', 'Compare the file with the kept copy'],
-    ['outcome_unknown', 'The file may have changed'],
-  ]) {
-    const uncertainHooks = { ...connect, output: { ...connect.output,
-      hooks: { skipped: 'Native hook edit detail', reason, detail: 'Native hook edit detail', file: 'C:/Fixture/hooks.json', manual: null } } };
-    await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' },
-      observations: [checkedAgents('Sign in with codex login'), uncertainHooks, connectionList] });
-    await contains(status);
-    await contains('Connection added');
-  }
 
   await show('agents', { ...multiAgentState, copilotRegistration: { state: 'ready' },
     agentDefaultOffer: { receipt: 'agents.connect', state: 'available' },
@@ -1828,36 +1815,13 @@ window.adminReply = function(message) {
 
   await show('agents', { ...activityState, observations: [
     observation('workbench.clients', { clients: [{ adapter_id: 'codex', available: true, status_label: null }] }),
-    activityList, activityMetadata, hooks,
+    activityList, activityMetadata,
   ] });
-  await click('Agent settings', '#shared-management button[aria-label="Agent settings for Codex"]');
-  await contains('Codex settings');
   const openDetail = async label => {
     const target = '[...document.querySelectorAll("#shared-management summary")].find(summary => summary.textContent.trim() === '
       + JSON.stringify(label) + ')';
     await press(target);
   };
-  await openDetail('Activity recording');
-  await contains('1 activity hook installed for Codex.');
-  const hookTable = 'document.querySelector(\'table[aria-label="Agent recording hooks"] tbody\')';
-  await see(hookTable + '?.rows.length === 1');
-  assert.deepEqual(await browser.evaluate('[...(' + hookTable + ').rows[0].cells].map(cell => cell.textContent)'),
-    ['Session ended', 'Installed']);
-  await click('Pause activity for this folder…');
-  await contains('This changes whether AIRK records future hook events');
-  await capture('editor-agents-activity-recording-review');
-  await click('Cancel');
-  for (const action of ['install', 'repair', 'remove']) {
-    const path = 'C:/Fixture/agent-edits/' + action + '/hooks.json.before';
-    const saved = { path, message: 'The earlier settings are in ' + path + '.' };
-    const result = { ...observation('agents.hooks', { action, changed: true, recovery: saved }),
-      input: { argv: ['agents', 'hooks', action, '--client', 'codex'] } };
-    await show('agents', { ...activityState, observations: [activityList, activityMetadata, result] });
-    await contains(saved.message);
-    await click('Copy recovery path', '#shared-management button');
-    await see('window.copiedAgentRecoveryPath === ' + JSON.stringify(path));
-  }
-  await click('Back to Agents', '#shared-management button');
   await openDetail('Browse saved run activity');
   const agentsSession = 'document.querySelector(' + JSON.stringify('select:has(option[value="' + savedSession + '"])') + ')';
   await choose(agentsSession, savedSession);
@@ -1865,7 +1829,7 @@ window.adminReply = function(message) {
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'agent-sessions', index, session: savedSession });
   const removal = { ...observation('agents.sessions.preview', { index_id: index, review: 'ca'.repeat(16), plan: { session_id: savedSession, event_count: 4 } }),
     input: { index, session: savedSession, selection: activityScope } };
-  await show('agents', { ...activityState, observations: [activityList, activityMetadata, hooks, removal] });
+  await show('agents', { ...activityState, observations: [activityList, activityMetadata, removal] });
   await contains('Remove 4 saved activity events');
   await click('Read saved events');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'run-activity', index, session: savedSession });

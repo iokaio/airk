@@ -136,7 +136,7 @@ function fixture(picks: string[], confirmations: boolean[] = [], stale = false, 
                         return { schema: 1, blockers: [], actions: [{ file, serverKey: old.serverKey, changed: true, error: null }] };
                     case 'connect':
                         if (connectFailure) throw connectFailure;
-                        return { schema: 1, changed: true, hooks: { skipped: 'The hook file is unavailable.' },
+                        return { schema: 1, changed: true, hooks: { skipped: 'AIRK activity recording hooks have been retired.' },
                             recovery: { message: 'The recovery copy holds your earlier settings.', path: file + '.before' } };
                     case 'endpoint':
                         return endpointReply();
@@ -515,7 +515,7 @@ test('dismissing the Connect review after picking a client writes nothing', asyn
     assert.deepEqual(f.nativeCalls, []);
     assert.deepEqual(f.modals, [{
         message: 'Connect Codex?',
-        detail: 'Workspace folder: C:/fictional/coastal-atlas\nAdd the AIRK entry to the Codex configuration.\nAIRK also tries to install user-level activity recording hooks.',
+        detail: 'Workspace folder: C:/fictional/coastal-atlas\nAdd the AIRK entry to the Codex configuration.',
         action: 'Connect',
     }]);
 });
@@ -529,8 +529,7 @@ test('Connect shows named workspaces and clients and writes only the selected pa
         ['Claude Code', 'GitHub Copilot', 'Codex', 'Open Agents']]);
     assert.deepEqual(f.nativeCalls, [['agents', 'connect', '--client', 'codex', '--project-folder', folder], ['scope', 'defaults']]);
     assert.deepEqual(f.information, [['The recovery copy holds your earlier settings.', 'Copy recovery path'], [
-        'AIRK saved the Codex connection for C:/fictional/coastal-atlas. Restart the agent to connect. '
-            + 'AIRK could not install the recording hooks. Check Activity recording for this client.',
+        'AIRK saved the Codex connection for C:/fictional/coastal-atlas. Restart the agent to connect.',
         'Set folder default', 'Not now',
     ]]);
     const agents = fixture(['Coastal Atlas', 'Open Agents']);
