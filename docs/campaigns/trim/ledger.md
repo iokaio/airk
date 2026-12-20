@@ -1545,3 +1545,10 @@ The coordinator checks this correction and lands T10 without a fifth Sol round, 
 - After a restart, a temporary read error could make AIRK repeat a refresh that had already finished. It will try the read again before it decides.
 
 The writer rebases onto the T10 landing at the same time, so T06a can land directly after Sol accepts it.
+
+**T06s r2 frozen** (t06s-r2.patch 9759C1AC…D868, base d52b74baf, 30 files). All five rulings are carried out without a new setup phase, schema version or file. The compile gate passed on Windows and no test has run. Linux and macOS are uncompiled. Sol rechecks the changes (ctx_f88e26d2579c).
+
+Limits accepted for 1.10, all around an interrupted setup:
+- If the user turns the old startup entry off, or deletes the new one, in the moment between two setup steps, the next setup run finishes the move and startup is on.
+- If another program takes the new entry's name during the interruption, the setup report names that entry, but AIRK's login status can still say registered.
+- A setup killed in the middle of a write can leave a partial file. The next setup refuses that folder and says what to do.
