@@ -11,7 +11,6 @@
     "airk-frontend": "crates/airk-frontend/Cargo.toml",
     "airk-host": "crates/airk-host/Cargo.toml",
     "airk-https": "crates/airk-https/Cargo.toml",
-    "airk-inference": "crates/airk-inference/Cargo.toml",
     "airk-ingest": "crates/airk-ingest/Cargo.toml",
     "airk-installer": "crates/airk-installer/Cargo.toml",
     "airk-ipc": "crates/airk-ipc/Cargo.toml",

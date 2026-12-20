@@ -63,3 +63,8 @@ old sentence as recorded history. Tests: `verification_tests` in `airk-mcp`.
 Focused cases use the complete Rust-emitted two-member Answer fixture, then
 attach independently specified receipt locators. These pure cases prove
 projection semantics, not filesystem verification or transport qualification.
+
+The saved-source selection digest uses the domain
+`saved-source-verification-selection/2`. The recipe ignores current observation
+fields such as discovery readiness and freshness. The receipt carries the
+digest without interpreting its bytes.

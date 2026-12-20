@@ -133,7 +133,6 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
         RuntimeTopology {
             dedicated_is_indexed: !unpublished_payments,
             count: SOURCES.len(),
-            helper: false,
             removed_last_parent: None,
             shared: false,
             same_source_aliases: false,

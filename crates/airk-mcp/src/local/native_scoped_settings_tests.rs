@@ -10,10 +10,8 @@ use airk_kernel::{scoped_reads::SelectionReadAuthority, usage_page};
 use anyhow::Result;
 use serde_json::{Value, json};
 
-const SAFE: [SettingsView; 5] = [
+const SAFE: [SettingsView; 3] = [
     SettingsView::ExtractionPolicy,
-    SettingsView::VectorSelection,
-    SettingsView::VectorStatus,
     SettingsView::Roots,
     SettingsView::ScanLimits,
 ];

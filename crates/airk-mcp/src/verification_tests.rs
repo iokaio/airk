@@ -438,7 +438,7 @@ async fn search_execution_survives_verification_results_and_all_reply_projection
                     "report" => {
                         assert_ne!(reply.is_error, Some(true), "{body}");
                         assert_eq!(body["source_verification"]["status"], "verified");
-                        assert_eq!(body["execution"]["incomplete"], true);
+                        assert_eq!(body["execution"]["served_mode"], "lexical");
                     }
                     "require" => {
                         assert_eq!(reply.is_error, Some(true), "{body}");

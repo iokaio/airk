@@ -1203,3 +1203,37 @@ Deferred:
 Open coordinator item: detecting an already running portable copy from managed AIRK needs a discoverability contract. A recommendation goes to the owner before T14. It is not a Foundation blocker.
 
 C5 lands next. It now rebases onto this commit and regenerates the three shared admin-assets files.
+**T05b landed locally** as 8b53f1868 "Trim: finish launchers and portable startup without legacy paths": 54 paths, with this ledger, decisions.md (Decisions 180 and 181) and phase-trial.md. It is signed off and not pushed.
+
+**T04d started** before C5 lands, to save time. A fresh Sol lead, ctx_edc6396bdaea (task_095425633e32, gpt-6.2-sol high), works in worktree trim-t04d-validation. The brief is lead/implementation-task.md, 7D1ABB7E…D3F8. It works from 8b53f1868 with c5-r1.patch applied uncommitted, never edits C5's 70 paths or T04r's 20, and rebases onto the C5 commit before it freezes. It owns the shared trim-t00-baseline target. C5's rebase will therefore use the warm trim-t05b-launch target, whose T05b work has landed, after cleaning the workspace members.
+**C5 r1 accepted.** The Grok review (T04/T04c/review/c5-r1-review.md, 3BC23B6C…44FA, hash verified) returned ACCEPT. It confirmed:
+- the rebase leaves C5 intact without T05a paths;
+- D4 is now header schema /2 with digest domain /2;
+- four tests were deleted with reasons;
+- the T04d roster is complete.
+
+Its deferred items went to T04d (msg_049e3318d3ed):
+- the airk-inference/1 descriptor domain;
+- two tools/retrieval-train scripts;
+- current-index-runtime.md;
+- the VectorStatus/VectorSelection tombstone in scoped_reads.rs.
+
+c5-r1.patch conflicts at 8b53f1868 only on the three generated admin-assets files. C5 r2 (follow-up ctx_c2077e3a0c12, lead/c5-r2-task.md) rebases, regenerates them through their owners and runs the compile gate on the trim-t05b-launch target. The coordinator then lands C5.
+**T04r candidate 1: CORRECT.** The Antigravity review (T04/T04r/review/candidate1-review.md, 836F199B…AD9B, hash verified) found three blockers:
+- **B1.** airkctl `bookmark` silently redirected the retired scoring page, and the test had been inverted to accept that.
+- **B2.** `enabled_explicit_tools_do_not_trigger_hook_reads` lost its usage-measurement assertions instead of isolating AIRK_USAGE_MODE.
+- **B3.** Two post-clear workspace-default checks stopped proving the native `scope_required` refusal.
+
+The other product, contract, deletion and replacement changes were accepted. Deferred:
+- D1 to T05b, which has landed;
+- D2, runtime verification, to the Foundation repair;
+- D3, the ui_review console variable, to the Foundation repair, and the scripts/ui-review README to T04d;
+- D4, the fixture, already removed.
+
+Correction r1 (follow-up ctx_89e9306d7583, lead/correction-r1-task.md) fixes B1 to B3, rebases onto the C5 commit, runs the compile gate and freezes. The same reviewer checks the delta.
+**C5 landed.** C5 r2 (ctx_c2077e3a0c12) re-applied the 66 non-generated C5 r1 paths byte for byte onto 8b53f1868 and regenerated the admin assets. It passed the compile gate on the trim-t05b-launch target. Files in T04/T04c/lead:
+- c5-r2.patch 13124D8C…2168;
+- manifest AA04C82F…5BE6;
+- receipt 1CDB4033…E787.
+
+The coordinator compared the r1 and r2 manifests: only the generated admin-assets files differ, so no re-review was needed. In the main checkout, c5-r2.patch applied at 8b53f1868, and all 70 paths match the manifest blobs (62 modified, 7 deleted, 1 added). check-repo passed on 7,138 public files with 0 Help errors, and `git diff --check` was clean.

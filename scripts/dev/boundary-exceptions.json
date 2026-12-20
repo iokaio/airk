@@ -6,9 +6,7 @@
     "allowed": {
       "airk-catalog-control": [
         "airk-core",
-        "airk-endpoint",
         "airk-host",
-        "airk-inference",
         "airk-ipc",
         "airk-kernel",
         "airk-mcp",
@@ -23,7 +21,6 @@
         "airk-frontend",
         "airk-host",
         "airk-https",
-        "airk-inference",
         "airk-installer",
         "airk-ipc",
         "airk-kernel",
@@ -50,7 +47,6 @@
         "airk-core",
         "airk-endpoint",
         "airk-host",
-        "airk-inference",
         "airk-installer",
         "airk-ipc",
         "airk-kernel",
@@ -75,7 +71,6 @@
         "airk-endpoint",
         "airk-frontend",
         "airk-host",
-        "airk-inference",
         "airk-installer",
         "airk-ipc",
         "airk-kernel",
@@ -84,17 +79,6 @@
         "airk-retrieval",
         "airk-store",
         "airk-supervisor"
-      ],
-      "airk-inference": [
-        "airk-core",
-        "airk-endpoint",
-        "airk-host",
-        "airk-ipc",
-        "airk-kernel",
-        "airk-mcp",
-        "airk-process",
-        "airk-retrieval",
-        "airk-store"
       ],
       "airk-ingest": [
         "airk-core",
@@ -105,7 +89,6 @@
         "airk-core",
         "airk-endpoint",
         "airk-host",
-        "airk-inference",
         "airk-ipc",
         "airk-kernel",
         "airk-mcp",
@@ -139,7 +122,6 @@
         "airk-frontend",
         "airk-host",
         "airk-https",
-        "airk-inference",
         "airk-installer",
         "airk-ipc",
         "airk-kernel",
@@ -158,7 +140,6 @@
         "airk-core",
         "airk-endpoint",
         "airk-host",
-        "airk-inference",
         "airk-installer",
         "airk-ipc",
         "airk-kernel",
@@ -233,13 +214,6 @@
       ]
     ],
     "airk-https": [],
-    "airk-inference": [
-      [
-        "embedding_pool_bootstrap",
-        "embedding_pool_process",
-        "unix_guardian"
-      ]
-    ],
     "airk-ingest": [
       [
         "actions",

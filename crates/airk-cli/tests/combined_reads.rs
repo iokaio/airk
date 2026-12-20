@@ -15,7 +15,6 @@ mod permanent_trim;
 #[path = "combined_reads/open_read_support.rs"]
 mod open_read_support;
 
-#[cfg(feature = "local-inference")]
 #[path = "combined_reads/retention.rs"]
 mod retention;
 
@@ -161,42 +160,6 @@ fn source_fixture_owner() -> Result<SourceFixtureOwner> {
     let owner = SourceFixtureOwner::new_in(parent)?;
     common::reviewed::git_configuration(owner.path())?;
     Ok(owner)
-}
-
-fn fixture_candidate(base: &Path, inference: bool) -> Result<PathBuf> {
-    let candidate = binary();
-    // A supplied immutable image retains its existing build provenance.
-    if std::env::var_os("AIRK_CATALOG_CANDIDATE_BINARY").is_some() || !inference {
-        return Ok(candidate);
-    }
-    #[cfg(feature = "local-inference")]
-    {
-        // This disposable component fixture seals only the current main image.
-        // It is not an installed-payload or deployment qualification fixture.
-        let payload = base.join("runtime");
-        let main = payload.join(airk_cli::install_files::main_name());
-        fs::create_dir_all(main.parent().context("owned main parent missing")?)?;
-        fs::copy(&candidate, &main)?;
-        let receipt = airk_cli::runtime_pair::RuntimePair {
-            schema: 2,
-            version: env!("CARGO_PKG_VERSION").into(),
-            os: std::env::consts::OS.into(),
-            arch: std::env::consts::ARCH.into(),
-            airk_sha256: airk_cli::runtime_pair::digest_file(&main)?,
-            embed_sha256: String::new(),
-            split: None,
-        };
-        fs::write(
-            payload.join("airk-runtime.json"),
-            serde_json::to_vec(&receipt)?,
-        )?;
-        Ok(main)
-    }
-    #[cfg(not(feature = "local-inference"))]
-    {
-        let _ = base;
-        anyhow::bail!("owned inference fixture requires local-inference feature")
-    }
 }
 
 struct OwnedProcess {
@@ -890,7 +853,7 @@ async fn workbench_projection_preserves_refusals_and_help_continuations() -> Res
 #[tokio::test]
 async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_members() -> Result<()>
 {
-    let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     let _service = fixture
         .start_with_env(&[(airk_kernel::agent_code_fixture_clock::ENV, "1".into())])
@@ -1251,7 +1214,6 @@ fn settle_genesis(control: &Path, installer: Sha256Digest) -> Result<()> {
 struct RuntimeTopology {
     dedicated_is_indexed: bool,
     count: usize,
-    helper: bool,
     removed_last_parent: Option<bool>,
     shared: bool,
     same_source_aliases: bool,
@@ -1264,22 +1226,17 @@ impl Fixture {
     }
 
     fn with_indexes(dedicated_is_indexed: bool, count: usize) -> Result<Self> {
-        Self::with_runtime(dedicated_is_indexed, count, false)
+        Self::with_runtime_layout(dedicated_is_indexed, count, None)
     }
 
-    fn with_runtime(dedicated_is_indexed: bool, count: usize, helper: bool) -> Result<Self> {
-        Self::with_runtime_layout(dedicated_is_indexed, count, helper, None)
-    }
     fn with_runtime_layout(
         dedicated_is_indexed: bool,
         count: usize,
-        helper: bool,
         removed_last_parent: Option<bool>,
     ) -> Result<Self> {
         Self::with_runtime_topology(
             dedicated_is_indexed,
             count,
-            helper,
             removed_last_parent,
             false,
             false,
@@ -1287,12 +1244,11 @@ impl Fixture {
         )
     }
     fn with_shared_runtime() -> Result<Self> {
-        Self::with_runtime_topology(true, 3, false, None, true, false, false)
+        Self::with_runtime_topology(true, 3, None, true, false, false)
     }
     fn with_runtime_topology(
         dedicated_is_indexed: bool,
         count: usize,
-        helper: bool,
         removed_last_parent: Option<bool>,
         shared: bool,
         same_source_aliases: bool,
@@ -1302,7 +1258,6 @@ impl Fixture {
             RuntimeTopology {
                 dedicated_is_indexed,
                 count,
-                helper,
                 removed_last_parent,
                 shared,
                 same_source_aliases,
@@ -1317,7 +1272,6 @@ impl Fixture {
             RuntimeTopology {
                 dedicated_is_indexed,
                 count: 3,
-                helper: false,
                 removed_last_parent: None,
                 shared: false,
                 same_source_aliases: false,
@@ -1342,7 +1296,6 @@ impl Fixture {
         let RuntimeTopology {
             dedicated_is_indexed,
             count,
-            helper,
             removed_last_parent,
             shared,
             same_source_aliases,
@@ -1356,7 +1309,7 @@ impl Fixture {
         let base = owner.path().canonicalize()?;
         let (candidate, control) = match installed {
             Some((image, control)) => (image.to_path_buf(), control.to_path_buf()),
-            None => (fixture_candidate(&base, helper)?, base.join("control")),
+            None => (binary(), base.join("control")),
         };
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         let isolated_i4 = if installed.is_none() {
@@ -1365,21 +1318,6 @@ impl Fixture {
             ))?;
             let fixture =
                 common::i4_fixture::I4Fixture::prepare_with_service(&base, &candidate, &client)?;
-            if helper {
-                let payload = airk_cli::runtime_pair::payload_root(&candidate)?;
-                let metadata = fs::read(payload.join("airk-runtime.json"))?;
-                ensure!(
-                    metadata.len() <= 4096,
-                    "fixture runtime metadata exceeds its bound"
-                );
-                airk_ipc::private_record::write_private(
-                    &fixture.root.join("program"),
-                    "airk-runtime.json",
-                    &metadata,
-                    4096,
-                    false,
-                )?;
-            }
             Some(fixture)
         } else {
             None
@@ -2012,7 +1950,6 @@ impl Fixture {
         })
     }
 
-    #[cfg(feature = "local-inference")]
     async fn native_cli(&self, index: usize, arguments: Vec<String>) -> Result<Value> {
         let mut command = Ctl::new();
         command
@@ -4775,7 +4712,6 @@ async fn one_two_four_and_thirty_two_member_scopes_share_one_count_budget() -> R
     Ok(())
 }
 
-#[cfg(feature = "local-inference")]
 async fn wait_fixture_job(f: &Fixture, id: Sha256Digest) -> Result<airk_core::service::JobRecord> {
     let mut changes = combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     let deadline = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(90));
@@ -4806,7 +4742,6 @@ async fn wait_fixture_job(f: &Fixture, id: Sha256Digest) -> Result<airk_core::se
     }
 }
 
-#[cfg(feature = "local-inference")]
 async fn fixture_job(f: &Fixture, index: usize, kind: airk_core::service::JobKind) -> Result<()> {
     let prepared = f
         .native_cli(
@@ -4862,10 +4797,6 @@ async fn fixture_job(f: &Fixture, index: usize, kind: airk_core::service::JobKin
     Ok(())
 }
 
-#[cfg(any(
-    feature = "local-inference",
-    all(windows, debug_assertions, feature = "test-i4-fixture"),
-))]
 async fn fixture_pause(f: &Fixture, index: usize, paused: bool) -> Result<()> {
     let response = crate::common::registry::request(
         &f.control,
@@ -5156,11 +5087,9 @@ async fn exposed_code_facts_preserve_retained_producer_kind_and_language_labels(
         reservation: &reservation,
         configuration: Some(&configuration),
     }
-    .apply(
-        &[airk_store::current::ArtifactChange::Upsert(Box::new(
-            airk_store::current::CapturedInput::new(retained),
-        ))],
-    )?;
+    .apply(&[airk_store::current::ArtifactChange::Upsert(Box::new(
+        airk_store::current::CapturedInput::new(retained),
+    ))])?;
     drop(writer);
     drop(reservation);
     let args = json!({"kind":"producer_marker","language":"producer_language","compact":false,
@@ -6586,7 +6515,7 @@ async fn per_index_counts_apply_to_window_and_open_reads_and_bind_cursors() -> R
 #[tokio::test]
 async fn one_index_window_and_open_explicit_source_selectors_use_original_authorized_combined_owner()
 -> Result<()> {
-    let f = Fixture::with_runtime_topology(true, 3, false, None, false, true, false)?;
+    let f = Fixture::with_runtime_topology(true, 3, None, false, true, false)?;
     let _service = f.start().await?;
     let ControlResponse::Health { observation } =
         crate::common::registry::request(&f.control, ControlMethod::Health).await?
@@ -7022,7 +6951,7 @@ fn combined_foreground_requires_an_explicit_private_client() {
 
 #[tokio::test]
 async fn workbench_tools_require_their_own_settings_across_cli_session_and_mcp() -> Result<()> {
-    let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let _service = fixture.start().await?;
     assert!(!fixture.control.join("agent-settings.json").exists());
 
@@ -7325,7 +7254,7 @@ async fn enabled_explicit_tools_do_not_trigger_hook_reads() -> Result<()> {
         usage::{RecordingMode, UsageOperation},
     };
 
-    let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let _service = fixture.start().await?;
     for key in [
         "tools.map.enabled",
@@ -11498,7 +11427,7 @@ mod surface_closure {
     #[tokio::test]
     async fn workbench_citation_keeps_the_native_dated_source_witness() -> Result<()> {
         use sha2::{Digest, Sha256};
-        let fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;
+        let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
         let _service = fixture.start().await?;
         let index = fixture.indexes[2];
         let index_name = index.to_string();
@@ -12176,7 +12105,6 @@ mod surface_closure {
         let saved_inputs = &details["result"]["record"]["full_text"]["body"]["recipe"]["inputs"];
         assert_eq!(saved_inputs, &Value::Object(inputs));
 
-        #[cfg(feature = "local-inference")]
         {
             let path = Path::new(&fixture.registrations[2].root).join("api/probe.rs");
             let mut edited = fs::read(&path)?;
@@ -12244,7 +12172,7 @@ mod surface_closure {
 
     #[tokio::test]
     async fn retained_exports_match_browser_editor_cli_bytes() -> Result<()> {
-        let fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;
+        let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
         let _service = fixture.start().await?;
         let index = fixture.indexes[2];
         let project = fixture.projects[2];
@@ -12692,7 +12620,7 @@ mod surface_closure {
 
     #[tokio::test]
     async fn workbench_surface_closure_compares_cli_editor_browser_and_mcp() -> Result<()> {
-        let fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;
+        let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
         let _service = fixture.start().await?;
         set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
         let project = fixture.projects[2];

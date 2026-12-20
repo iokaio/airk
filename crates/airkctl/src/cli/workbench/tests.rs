@@ -20,9 +20,8 @@ fn web_helper_retains_transport_failure_without_confusing_it_with_identity() {
 fn trim_text_index_status_retains_native_publication_and_coverage() {
     let body = serde_json::json!({
         "publication": "fixture-revision",
-        "lexical_readiness": {"state": "ready"},
-        "coverage": {"state": "partial", "omitted": 1},
-        "semantic_readiness": {"state": "disabled"}
+        "discovery_readiness": {"state": "ready", "committed_artifacts": 2, "processed_artifacts": 2, "total_artifacts": 2, "version": 1},
+        "coverage": {"state": "partial", "omitted": 1}
     });
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();

@@ -567,11 +567,8 @@ impl Session {
             };
             let mut substantive = value.clone();
             if let Some(state) = substantive.as_object_mut() {
-                // Observation timestamps are not transitions. Failure text,
-                // completion watermarks, counts and pipeline identity remain.
+                // Observation time can vary within the same status.
                 state.remove("observed_unix_ms");
-                state.remove("first_ready_unix_ms");
-                state.remove("fully_ready_unix_ms");
             }
             let Ok(bytes) = serde_json::to_vec(&substantive) else {
                 continue;

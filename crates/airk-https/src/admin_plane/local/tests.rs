@@ -575,8 +575,7 @@ async fn index_status_runs_the_status_tool_over_one_index_and_releases_its_selec
         "publication": {"token": "fixture-publication"},
         "files": 1441,
         "chunks": 20250,
-        "indexed_vectors": 20250,
-        "semantic_readiness": {"state": "ready", "completed_artifacts": 1441, "selected_artifacts": 1441},
+        "discovery_readiness": {"state": "ready", "committed_artifacts": 1441, "processed_artifacts": 1441, "total_artifacts": 1441, "version": 1},
         "freshness": {"state": "idle", "live_source_verified": false}
     });
     let plane = index_status_plane(ready.clone(), Ok(()), reads.clone(), held.clone());

@@ -42,7 +42,6 @@ pub(super) async fn open_pipe(f: &Fixture, tool: &str, mcp_arguments: &Value) ->
 /// read through the pipe, compared in full. The MCP arguments are
 /// [`open_arguments`]; with no `index_ids` of their own the session's scope
 /// names the indexes on both sides. Returns the MCP JSON-RPC reply.
-#[cfg(feature = "local-inference")]
 pub(super) async fn mcp_matches_open_pipe(
     f: &Fixture,
     mcp: &mut McpSession,

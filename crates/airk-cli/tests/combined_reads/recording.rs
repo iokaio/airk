@@ -19,7 +19,7 @@ use airk_service::workbench_records::{
 
 #[tokio::test]
 async fn recording_retains_failed_console_witness_across_real_transports() -> Result<()> {
-    let mut fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;
+    let mut fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
     let parent = fixture.owner.path().canonicalize()?;
     // The paired image is present for I4 identity only. Hook callbacks below
     // run the actual CLI parser without consulting the user's installation.

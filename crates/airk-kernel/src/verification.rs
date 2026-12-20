@@ -111,7 +111,6 @@ pub fn selection_digest(value: &Value) -> Result<Sha256Digest> {
             "generation",
             "freshness",
             "discovery_readiness",
-            "semantic_readiness",
             "discovery_observation",
             // An Answer's one per-read status (change-log entry 54).
             "read_status",
@@ -155,7 +154,7 @@ pub fn selection_digest(value: &Value) -> Result<Sha256Digest> {
     let mut selection = value.clone();
     normalize(&mut selection);
     Ok(framed_digest(
-        b"saved-source-verification-selection/1",
+        b"saved-source-verification-selection/2",
         &[&serde_json::to_vec(&selection)?],
     ))
 }

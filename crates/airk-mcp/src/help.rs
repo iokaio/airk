@@ -610,10 +610,9 @@ mod tests {
     fn tool_help_uses_live_schema_and_rejects_unknown_or_unsafe_selectors() {
         let value = answer(args(json!({"tool":"airk_status"}))).unwrap();
         assert!(
-            value["content"]
-                .as_str()
-                .unwrap()
-                .contains("Returns the index publication, source-update state, semantic readiness")
+            value["content"].as_str().unwrap().contains(
+                "Returns the index publication, source-update state, discovery readiness"
+            )
         );
         for value in [
             json!({"topic":"made-up"}),

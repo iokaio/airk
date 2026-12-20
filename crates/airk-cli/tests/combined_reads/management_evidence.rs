@@ -411,7 +411,6 @@ fn management_evidence_reads_the_same_owned_i4_publication() -> Result<()> {
         RuntimeTopology {
             dedicated_is_indexed: false,
             count: 4,
-            helper: false,
             removed_last_parent: None,
             shared: false,
             same_source_aliases: false,

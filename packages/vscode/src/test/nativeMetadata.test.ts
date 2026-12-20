@@ -10,7 +10,7 @@ function fixture(count=2):Value {
   {path:['request_id'],kind:'string'},{path:['scope_observation','index_id'],kind:'string'},{path:['scope_observation','observed_unix_ms'],kind:'integer'},
   {path:['publication','member'],kind:'integer'},{path:['execution','incomplete'],kind:'boolean'}]};
  const id=nativeHeaderTemplateDigest(template);
- return {schema:'airk.combined-read/1',shared_values:{schema:'airk.shared-native-header-templates/1',values:{[id]:template}},delivery_observation:{digest:'original-only'},
+ return {schema:'airk.combined-read/1',shared_values:{schema:'airk.shared-native-header-templates/2',values:{[id]:template}},delivery_observation:{digest:'original-only'},
  publication_vector:{authority:'ab'.repeat(32),members:Array.from({length:count},(_,i)=>({index_id:idx(i),publication:pub(i+1)}))},
  members:Array.from({length:count},(_,i)=>({index_id:idx(i),outcome:'complete',result:{[NATIVE_HEADER_REFERENCE]:{id,values:['request-'+i,idx(i),100+i,i,i%2===0]},hits:[{text:'hit '+i,citation:{path:'same.md',start_line:1,end_line:1,content_hash:'cd'.repeat(32)}}]}})),
  ranking:Array.from({length:count},(_,i)=>({index_id:idx(i),result_pointer:`/members/${i}/result/hits/0`,local_rank:0,rank_contribution:1/61,origin:{index_id:idx(i),project_ids:['prj_'+'01'.repeat(16)],source_root_id:'src_'+'02'.repeat(16),source_relative_path:'same.md',publication_ref:{member:i}}}))};
@@ -28,6 +28,7 @@ test('native header slots and exact index publication refs restore all32 distinc
 });
 test('header validation refuses malformed definitions, typed slots, identities and cross-index publication references',()=>{
  const mutations:Array<(v:Value)=>void>=[
+ v=>{object(v.shared_values).schema='airk.shared-native-header-templates/1';},
  v=>{member(v)[NATIVE_HEADER_REFERENCE]={id:'ff'.repeat(32),values:[]};},
  v=>{object(member(v)[NATIVE_HEADER_REFERENCE]).values=[];},
  v=>{(object(member(v)[NATIVE_HEADER_REFERENCE]).values as unknown[])[2]='100';},
@@ -46,7 +47,7 @@ test('header validation refuses malformed definitions, typed slots, identities a
  ];
  for(const mutate of mutations){const v=fixture();mutate(v);const before=structuredClone(v);assert.throws(()=>materializeNativeMetadata(v));assert.deepEqual(v,before);assert.ok(new NativeMetadataProjectionCache().view(v).error);}
 });
-test('publication-only frames and legacy inline frames share the exact logical contract',()=>{
+test('publication-only and inline frames share the exact logical contract',()=>{
  const raw=fixture();delete raw.shared_values;for(const row of raw.members as Value[]){const body=object(row.result);delete body[NATIVE_HEADER_REFERENCE];body.publication={member:0};}object((raw.members as Value[])[1].result).publication={member:1};
  const logical=materializeNativeMetadata(raw);assert.deepEqual(member(logical,1).publication,pub(2));
  const inline={schema:'airk.combined-read/1',members:[{index_id:idx(0),result:{publication:pub(1)}}]};assert.equal(materializeNativeMetadata(inline),inline);
@@ -59,6 +60,6 @@ test('native projection cache materializes headers without modifying original me
  assert.equal(cache.view(envelope),view);cache.clear();assert.notEqual(cache.view(envelope),view);
 });
 
-test('header digest matches the native canonical golden',()=>{assert.equal(nativeHeaderTemplateDigest({fields:{freshness:{observed_unix_ms:null,state:'unavailable'}},slots:[{kind:'integer',path:['freshness','observed_unix_ms']}]}),'3c2b1d950550b1d7514895aa1645c730a1221132ba50b864215167c9d49f3bc9');});
+test('header digest matches the native canonical golden',()=>{assert.equal(nativeHeaderTemplateDigest({fields:{freshness:{observed_unix_ms:null,state:'unavailable'}},slots:[{kind:'integer',path:['freshness','observed_unix_ms']}]}),'5d715c2145015d4c25f7b257c1b99fd0e0389642072102ca9863f0b605ee2907');});
 
-test('native header table enforces static object and key bounds before interpretation',()=>{for(const fields of [{freshness:Object.fromEntries(Array.from({length:1025},(_,i)=>['k'+i,null]))},{freshness:{['x'.repeat(129)]:null}}]){const raw=fixture(),template={fields,slots:[]},id=nativeHeaderTemplateDigest(template);raw.shared_values={schema:'airk.shared-native-header-templates/1',values:{[id]:template}};for(const row of raw.members as Value[])object(row.result)[NATIVE_HEADER_REFERENCE]={id,values:[]};assert.throws(()=>materializeNativeMetadata(raw));}});
+test('native header table enforces static object and key bounds before interpretation',()=>{for(const fields of [{freshness:Object.fromEntries(Array.from({length:1025},(_,i)=>['k'+i,null]))},{freshness:{['x'.repeat(129)]:null}}]){const raw=fixture(),template={fields,slots:[]},id=nativeHeaderTemplateDigest(template);raw.shared_values={schema:'airk.shared-native-header-templates/2',values:{[id]:template}};for(const row of raw.members as Value[])object(row.result)[NATIVE_HEADER_REFERENCE]={id,values:[]};assert.throws(()=>materializeNativeMetadata(raw));}});

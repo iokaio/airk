@@ -13,7 +13,7 @@ fn body(scope: u8, incarnation: u8) -> Value {
     .to_string();
     json!({"collection":"sample","publication":{"token":token},
         "freshness":{"state":"idle","observed_unix_ms":1,"live_source_verified":false},
-        "semantic_readiness":{"state":"ready","first_ready_unix_ms":1,"fully_ready_unix_ms":1},
+        "discovery_readiness":{"state":"ready","committed_artifacts":4,"processed_artifacts":4,"total_artifacts":4,"version":1},
         "indexing":{"level":"complete","note":"retained native detail"},
         "scope_observation":{"schema":1,"qualifier":"selected_subset",
             "fingerprint":Sha256Digest::from_bytes([scope;32]),
@@ -46,11 +46,10 @@ fn repeated_open_status_elides_only_unchanged_top_level_fields() {
     assert_eq!(call(&session, "search", json!({}), &original), original);
     let mut later = original.clone();
     later["freshness"]["observed_unix_ms"] = 99.into();
-    later["semantic_readiness"]["first_ready_unix_ms"] = 99.into();
-    later["semantic_readiness"]["fully_ready_unix_ms"] = 99.into();
+
     let actual = call(&session, "airk_search", json!({}), &later);
     let mut expected = later;
-    for field in ["freshness", "semantic_readiness", "indexing"] {
+    for field in ["freshness", "discovery_readiness", "indexing"] {
         expected.as_object_mut().unwrap().remove(field);
     }
     assert_eq!(actual, expected);
@@ -78,9 +77,9 @@ fn full_explicit_tools_and_failures_remain_visible() {
         assert_eq!(call(&session, tool, args, &original), original);
     }
     let mut failed = original.clone();
-    failed["semantic_readiness"]["failure"] = "model unavailable".into();
+    failed["discovery_readiness"]["failure"] = "discovery unavailable".into();
     let actual = call(&session, "search", json!({}), &failed);
-    assert_eq!(actual["semantic_readiness"], failed["semantic_readiness"]);
+    assert_eq!(actual["discovery_readiness"], failed["discovery_readiness"]);
     let mut error = envelope(&failed);
     error["isError"] = true.into();
     session.display("search", &Map::new(), &mut error);

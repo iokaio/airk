@@ -331,7 +331,6 @@ fn review_fixture_for(
         RuntimeTopology {
             dedicated_is_indexed: true,
             count: 3,
-            helper: false,
             removed_last_parent: None,
             shared: false,
             same_source_aliases: false,

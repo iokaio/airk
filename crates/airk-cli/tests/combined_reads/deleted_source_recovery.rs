@@ -387,7 +387,7 @@ fn delete_owned_source_parent(f: &Fixture, data_lost: bool) -> Result<()> {
 async fn deleted_ancestor_case(data_lost: bool, policy_bearing: bool) -> Result<()> {
     // The existing fixture has three indexes. A=2 and B=1 are the two measured
     // independent indexes; index 0 remains an untouched isolation control.
-    let mut f = Fixture::with_runtime_layout(true, 3, false, Some(data_lost))?;
+    let mut f = Fixture::with_runtime_layout(true, 3, Some(data_lost))?;
     let mut service = Some(f.start().await?);
     let expected_policy = if policy_bearing {
         let trim = policy_draft(&f, 141, trim_selector()).await?;
@@ -602,7 +602,6 @@ async fn post_p14_policy_bearing_missing_storage_settles_without_losing_policy()
 }
 
 // Uses the real native Index job, never a forged publication or watch event.
-#[cfg(feature = "local-inference")]
 #[tokio::test]
 async fn post_p14_individual_file_removal_keeps_healthy_index_and_reconciles_retained_paths()
 -> Result<()> {
@@ -875,7 +874,6 @@ async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_h
 
 // Seed one independent ordinary-credit record through its existing quota
 // owner. Hold no writer or lifecycle lock while the service observes it.
-#[cfg(feature = "local-inference")]
 struct RetainedOrdinaryCredit {
     registration: airk_core::service::ProjectRegistration,
     scope: airk_store::quota::CurrentGrantScope,
@@ -883,7 +881,6 @@ struct RetainedOrdinaryCredit {
     bytes: Vec<u8>,
 }
 
-#[cfg(feature = "local-inference")]
 impl RetainedOrdinaryCredit {
     fn retain(registration: &airk_core::service::ProjectRegistration) -> Result<Self> {
         let quota = airk_store::quota::Quota::open_service(Path::new(&registration.data_root))?;
@@ -1024,7 +1021,6 @@ impl RetainedOrdinaryCredit {
     }
 }
 
-#[cfg(feature = "local-inference")]
 #[test]
 fn quota_owner_reaps_an_unheld_best_effort_reservation() -> Result<()> {
     let fixture = Fixture::new(true)?;
@@ -1367,7 +1363,7 @@ async fn union_loss_observations(
 }
 
 async fn deleted_default_union_case(data_lost: bool) -> Result<()> {
-    let mut f = Fixture::with_runtime_layout(true, 3, false, Some(data_lost))?;
+    let mut f = Fixture::with_runtime_layout(true, 3, Some(data_lost))?;
     let mut service = Some(f.start().await?);
     deletion_default_union(&mut f).await?;
     let frozen_session = f.session.clone();

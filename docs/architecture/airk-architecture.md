@@ -187,24 +187,23 @@ do not implement another native catalog, source authority or model worker.
 <!-- native-dependencies:start -->
 | Crate | Direct production AIRK dependencies |
 |---|---|
-| [airk-catalog-control](../../crates/airk-catalog-control/Cargo.toml) | `airk-core`, `airk-endpoint`, `airk-host`, `airk-inference`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store` |
-| [airk-cli](../../crates/airk-cli/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-frontend`, `airk-host`, `airk-https`, `airk-inference`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-service`, `airk-store`, `airk-supervisor` |
+| [airk-catalog-control](../../crates/airk-catalog-control/Cargo.toml) | `airk-core`, `airk-host`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store` |
+| [airk-cli](../../crates/airk-cli/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-frontend`, `airk-host`, `airk-https`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-service`, `airk-store`, `airk-supervisor` |
 | [airk-core](../../crates/airk-core/Cargo.toml) | None |
 | [airk-endpoint](../../crates/airk-endpoint/Cargo.toml) | `airk-core`, `airk-host`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store` |
-| [airk-frontend](../../crates/airk-frontend/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-host`, `airk-inference`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store`, `airk-supervisor` |
+| [airk-frontend](../../crates/airk-frontend/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-host`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store`, `airk-supervisor` |
 | [airk-host](../../crates/airk-host/Cargo.toml) | `airk-core`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store` |
-| [airk-https](../../crates/airk-https/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-frontend`, `airk-host`, `airk-inference`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store`, `airk-supervisor` |
-| [airk-inference](../../crates/airk-inference/Cargo.toml) | `airk-core`, `airk-endpoint`, `airk-host`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store` |
+| [airk-https](../../crates/airk-https/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-frontend`, `airk-host`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store`, `airk-supervisor` |
 | [airk-ingest](../../crates/airk-ingest/Cargo.toml) | `airk-core`, `airk-process` |
-| [airk-installer](../../crates/airk-installer/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-host`, `airk-inference`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store` |
+| [airk-installer](../../crates/airk-installer/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-host`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store` |
 | [airk-ipc](../../crates/airk-ipc/Cargo.toml) | `airk-core`, `airk-process` |
 | [airk-kernel](../../crates/airk-kernel/Cargo.toml) | `airk-core`, `airk-ingest`, `airk-retrieval`, `airk-store` |
 | [airk-mcp](../../crates/airk-mcp/Cargo.toml) | `airk-core`, `airk-kernel` |
 | [airk-process](../../crates/airk-process/Cargo.toml) | None |
 | [airk-retrieval](../../crates/airk-retrieval/Cargo.toml) | `airk-core`, `airk-process` |
-| [airk-service](../../crates/airk-service/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-frontend`, `airk-host`, `airk-https`, `airk-inference`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store`, `airk-supervisor` |
+| [airk-service](../../crates/airk-service/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-frontend`, `airk-host`, `airk-https`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store`, `airk-supervisor` |
 | [airk-store](../../crates/airk-store/Cargo.toml) | `airk-core`, `airk-process` |
-| [airk-supervisor](../../crates/airk-supervisor/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-host`, `airk-inference`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store` |
+| [airk-supervisor](../../crates/airk-supervisor/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-host`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store` |
 | [airkctl](../../crates/airkctl/Cargo.toml) | `airk-core`, `airk-ipc`, `airk-process` |
 <!-- native-dependencies:end -->
 

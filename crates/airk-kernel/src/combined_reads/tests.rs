@@ -924,7 +924,7 @@ fn thirty_two_full_native_shaped_search_members_fit_and_materialize_without_drop
         publication.collection = format!("combined{n}");
         let selected = request.selection.member(index(n)).unwrap();
         let mut body = json!({"collection":publication.collection,"generation":publication.generation,"publication":publication,
-            "request_id":format!("{n:032x}"),"execution":{"version":1,"requested_mode":"lexical","served_mode":"lexical","incomplete":false},
+            "request_id":format!("{n:032x}"),"execution":{"version":2,"requested_mode":"lexical","served_mode":"lexical"},
             "freshness":{"completed_watermark":null,"error":"scoped_freshness_unavailable","last_success_unix_ms":null,"live_source_verified":false,
                 "observed_unix_ms":1793838000000_u64+u64::from(n),"requested_watermark":null,"running_watermark":null,"state":"unavailable"},
             "scope_observation":{"schema":1,"qualifier":"selected_subset","fingerprint":format!("{n:064x}"),"selection":window(),
@@ -934,8 +934,6 @@ fn thirty_two_full_native_shaped_search_members_fit_and_materialize_without_drop
             "hits":[hit("api/policy.md","# Original boundary\nKeep the saved source scope.\n")],"truncated":false});
         if n == 3 {
             body["discovery_readiness"] = json!({"committed_artifacts":4,"epoch":"a".repeat(32),"failure":null,"processed_artifacts":4,"state":"ready","total_artifacts":4,"version":1});
-            body["semantic_readiness"] = json!({"completed_artifacts":0,"completed_units":0,"default_search_policy":"partial_hybrid","failure":null,"first_ready_unix_ms":null,
-                "fully_ready_unix_ms":null,"pipeline_digest":null,"selected_artifacts":0,"selected_units":null,"selection_digest":"b".repeat(64),"state":"disabled","version":1});
         } else {
             body["discovery_observation"] = json!("unavailable_after_read");
         }

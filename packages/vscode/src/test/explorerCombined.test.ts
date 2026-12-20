@@ -133,7 +133,7 @@ test('combined fact/reference continuations retain the exact opaque32KiB cursor,
 
 
 test('Explorer adapters use decoded metadata while copies and continued pages retain original native bytes', async () => {
-    const payload = combined(true), raw = { ...structuredClone(payload), shared_values: { schema: 'airk.shared-native-header-templates/1', values: {} },
+    const payload = combined(true), raw = { ...structuredClone(payload), shared_values: { schema: 'airk.shared-native-header-templates/2', values: {} },
         delivery_observation: { digest: 'original-encoded-only' } };
     const refs = new RefRegistry(), handles = new FactHandles(refs);
     const facts = factList({ tool: 'airk_symbols', args: {}, limit: 2 }, payload, undefined, project, handles, raw);

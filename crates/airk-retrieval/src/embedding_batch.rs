@@ -16,15 +16,7 @@ pub const MAX_INFERENCE_WORKERS: usize =
     airk_core::service_resources::MAX_INFERENCE_THREADS as usize;
 const _: () = assert!(MAX_INFERENCE_WORKERS == MAX_BATCH_CHUNKS);
 
-/// Shared encoder, its one-time widening peak and first compute lane.
-pub const FIRST_MODEL_BYTES: usize = 384 << 20;
-/// Scratch, tokenizer and stack for each additional simultaneous forward.
-pub const LANE_BYTES: usize = 96 << 20;
 const WORKER_STATE_BYTES: usize = 8 << 20;
-
-pub fn pooled_model_bytes(workers: usize) -> u64 {
-    (FIRST_MODEL_BYTES + (workers.clamp(1, MAX_INFERENCE_WORKERS) - 1) * LANE_BYTES) as u64
-}
 
 /// The default worker count for `available` logical processors: the share of
 /// one of the four storage-root execution slots, leaving one processor free.
@@ -59,15 +51,6 @@ fn memory_limited_workers(requested: usize, workspace: usize, budget: usize) -> 
     requested
         .clamp(1, MAX_INFERENCE_WORKERS)
         .min((budget / workspace.saturating_add(WORKER_STATE_BYTES).max(1)).max(1))
-}
-
-/// Maximum active lanes after the caller has admitted the first encoder reservation.
-pub fn session_count(requested: usize, texts: usize, budget: usize) -> usize {
-    let admitted = 1 + budget.saturating_sub(FIRST_MODEL_BYTES) / LANE_BYTES;
-    requested
-        .clamp(1, MAX_INFERENCE_WORKERS)
-        .min(texts.max(1))
-        .min(admitted)
 }
 
 type Embedded = Option<Vec<f32>>;
@@ -463,30 +446,6 @@ mod tests {
         assert_eq!(memory_limited_workers(8, 1 << 30, 128 << 20), 1);
         assert_eq!(memory_limited_workers(64, 0, 1 << 30), 32);
         Ok(())
-    }
-
-    #[test]
-    fn session_pool_is_bounded_by_workers_texts_and_memory() {
-        const MIB: usize = 1 << 20;
-        assert_eq!(session_count(16, 32, (384 + 15 * 96) * MIB), 16);
-        assert_eq!(session_count(16, 32, (384 + 15 * 96) * MIB - 1), 15);
-        assert_eq!(session_count(16, 3, 1 << 32), 3, "never more than texts");
-        assert_eq!(session_count(4, 32, 1 << 30), 4, "never more than asked");
-        assert_eq!(session_count(16, 32, 1 << 30), 7, "1 GiB admits seven");
-        assert_eq!(session_count(1, 32, 1 << 34), 1);
-        assert_eq!(session_count(0, 32, 1 << 34), 1, "one session at least");
-        assert_eq!(session_count(64, 32, 1 << 34), 32, "bounded by the cap");
-        // Below one reservation the model still refuses execution itself.
-        assert_eq!(session_count(8, 8, 64 * MIB), 1);
-        // The shared model charge always admits the session count it is for.
-        assert_eq!(pooled_model_bytes(1), 384 << 20);
-        assert_eq!(pooled_model_bytes(0), 384 << 20);
-        assert_eq!(pooled_model_bytes(2), (384 + 96) << 20);
-        assert_eq!(pooled_model_bytes(64), pooled_model_bytes(32));
-        for workers in 1..=MAX_INFERENCE_WORKERS {
-            let budget = pooled_model_bytes(workers) as usize;
-            assert_eq!(session_count(workers, 32, budget), workers);
-        }
     }
 
     #[test]

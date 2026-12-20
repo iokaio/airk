@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Generated from packages/ui/src/nativeMetadataCodec.ts; source-sha256:4a3e29b6d2689bf152fdb1eace2192cf415976cde1b552195f4a2a9ec2704e22
+// Generated from packages/ui/src/nativeMetadataCodec.ts; source-sha256:543bc9163bf165e371a0534cf896f141c36ba43c9205d299e3c4bda229667324
 /** Single browser-safe lossless native metadata owner. Hashing is injected; raw native responses remain authoritative. */
 export type Value = Record<string, unknown>;
 export type CapabilityFieldDisplay = {

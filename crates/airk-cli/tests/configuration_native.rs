@@ -220,9 +220,6 @@ fn setup_without_editor() -> Result<()> {
     let other = tempfile::tempdir()?;
     let original = b"Native setup preserves this original source.\n";
     fs::write(other.path().join("original.txt"), original)?;
-    #[cfg(feature = "local-inference")]
-    let service = common::Service::reviewed(source.path(), data.path(), "existing");
-    #[cfg(not(feature = "local-inference"))]
     let service = common::Service::start(source.path(), data.path(), "existing");
     let reserved = tempfile::tempdir()?;
     // Reviewed custom storage requires an existing parent; the native setup
@@ -230,9 +227,6 @@ fn setup_without_editor() -> Result<()> {
     fs::create_dir(reserved.path().join("reserved"))?;
     let absent = reserved.path().join("reserved").join("new-data");
     assert!(!absent.exists());
-    #[cfg(feature = "local-inference")]
-    let project = service.additional_project(other.path(), &absent, "setup")?;
-    #[cfg(not(feature = "local-inference"))]
     let project = {
         let project = airk_cli::service_registration::prepare(other.path(), &absent, "setup")?;
         let reply = service.request(Method::ReserveProject {

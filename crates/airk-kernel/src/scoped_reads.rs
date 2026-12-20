@@ -2658,7 +2658,7 @@ mod tests {
         let whole = admin.with_selection_reads(with_whole_external(admin, configured)?)?;
         let backing = whole.read_scope.as_ref().unwrap().authority.backing();
         for view in [
-            ScopedIndexMetadataView::VectorStatus,
+            ScopedIndexMetadataView::ScanLimits,
             ScopedIndexMetadataView::Roots,
         ] {
             let error = whole.scoped_index_metadata(backing, view).err().unwrap();
@@ -2667,7 +2667,7 @@ mod tests {
         }
         // The reconciling publication answers the same request.
         admin.index()?;
-        whole.scoped_index_metadata(backing, ScopedIndexMetadataView::VectorStatus)?;
+        whole.scoped_index_metadata(backing, ScopedIndexMetadataView::ScanLimits)?;
         Ok(())
     }
 
@@ -2687,14 +2687,14 @@ mod tests {
         .binding;
         let backing = authority.backing;
         let scoped = admin.with_selection_reads(authority)?;
-        scoped.scoped_index_metadata(backing, ScopedIndexMetadataView::VectorStatus)?;
+        scoped.scoped_index_metadata(backing, ScopedIndexMetadataView::ScanLimits)?;
         admin.add_root("docs", &roots.external)?;
         for published in [false, true] {
             if published {
                 admin.index()?;
             }
             let error = scoped
-                .scoped_index_metadata(backing, ScopedIndexMetadataView::VectorStatus)
+                .scoped_index_metadata(backing, ScopedIndexMetadataView::ScanLimits)
                 .err()
                 .unwrap();
             assert!(error.is::<ScopeReadRefused>(), "{error:#}");

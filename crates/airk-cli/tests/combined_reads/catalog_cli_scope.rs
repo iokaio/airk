@@ -181,7 +181,6 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
         RuntimeTopology {
             dedicated_is_indexed: true,
             count: 3,
-            helper: false,
             removed_last_parent: None,
             shared: false,
             same_source_aliases: true,

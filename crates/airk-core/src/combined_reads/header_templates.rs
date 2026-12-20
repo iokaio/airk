@@ -10,14 +10,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const HEADER_SCHEMA: &str = "airk.shared-native-header-templates/1";
+pub const HEADER_SCHEMA: &str = "airk.shared-native-header-templates/2";
 pub const HEADER_REFERENCE: &str = "$airk_shared_native_header_fields";
 pub const MAX_HEADER_SLOTS: usize = 512;
 pub const HEADER_ROOTS: &[&str] = &[
     "collection",
     "discovery_observation",
     "discovery_readiness",
-    "semantic_readiness",
     "execution",
     "freshness",
     "generation",
@@ -30,7 +29,7 @@ pub const HEADER_ROOTS: &[&str] = &[
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "schema", deny_unknown_fields)]
 pub enum SharedNativeValues {
-    #[serde(rename = "airk.shared-native-header-templates/1")]
+    #[serde(rename = "airk.shared-native-header-templates/2")]
     Headers {
         values: BTreeMap<Sha256Digest, NativeHeaderTemplate>,
     },
@@ -121,7 +120,7 @@ fn shape(value: &Value) -> Result<Value> {
 fn template_digest(template: &NativeHeaderTemplate) -> Result<Sha256Digest> {
     // Value canonicalization sorts struct keys as well as all nested objects.
     Ok(framed_digest(
-        b"airk/shared-native-header-template/1",
+        b"airk/shared-native-header-template/2",
         &[&serde_json::to_vec(&serde_json::to_value(template)?)?],
     ))
 }
@@ -406,7 +405,7 @@ mod tests {
     use serde_json::json;
     fn bodies() -> Vec<Value> {
         (0..32).map(|n|json!({"collection":format!("fixture{n}"),"generation":2,"truncated":false,
-        "request_id":format!("{n:032x}"),"publication":{"member":n},"execution":{"version":1,"served_mode":"lexical","requested_mode":"lexical","incomplete":false},
+        "request_id":format!("{n:032x}"),"publication":{"member":n},"execution":{"version":2,"served_mode":"lexical","requested_mode":"lexical"},
         "freshness":{"observed_unix_ms":1000+n,"state":"unavailable","error":"original bounded fixture ".repeat(20),"live_source_verified":false},
         "scope_observation":{"schema":1,"fingerprint":format!("{n:064x}"),"grant":{"id":"original-fixture","revision":1},"members":[{"index_id":format!("index-{n}"),"source_revision":1,"policy_epoch":0}]},
         "hits":[{"citation":{"path":"api/one.rs","content_hash":"a".repeat(64)},"text":"original evidence"}],
@@ -445,7 +444,7 @@ mod tests {
         bad["generation"] = json!(99);
         assert!(materialize_header(&table, &bad).is_err());
         let mut bad = table.clone();
-        bad.schema = "another-namespace/1".into();
+        bad.schema = "airk.shared-native-header-templates/1".into();
         assert!(materialize_header(&bad, first).is_err());
         let mut bad = table.clone();
         bad.values
@@ -463,6 +462,16 @@ mod tests {
         bad.values.values_mut().next().unwrap().slots[0].path =
             vec![HeaderSegment::Key("execution".into())];
         assert!(materialize_header(&bad, first).is_err());
+        let mut bad = table.clone();
+        let mut template = bad.values.values().next().unwrap().clone();
+        template
+            .fields
+            .insert("semantic_readiness".into(), json!({"state":"ready"}));
+        let id = template_digest(&template)?;
+        bad.values = BTreeMap::from([(id, template)]);
+        let mut with_retired_root = first.clone();
+        with_retired_root[HEADER_REFERENCE]["id"] = json!(id);
+        assert!(materialize_header(&bad, &with_retired_root).is_err());
         let mut bad = first.clone();
         bad[HEADER_REFERENCE]["id"] = json!("00".repeat(32));
         assert!(materialize_header(&table, &bad).is_err());
@@ -504,7 +513,7 @@ mod tests {
         };
         assert_eq!(
             template_digest(&template)?.to_string(),
-            "3c2b1d950550b1d7514895aa1645c730a1221132ba50b864215167c9d49f3bc9"
+            "5d715c2145015d4c25f7b257c1b99fd0e0389642072102ca9863f0b605ee2907"
         );
         Ok(())
     }

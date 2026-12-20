@@ -376,6 +376,34 @@ fn maintenance_preview_survives_restart_and_rejects_changed_settings_before_muta
     children.0.push(start(&runtime)?);
     wait_ready(&runtime)?;
     executor.block_on(async {
+        let publication = || async {
+            use airk_store::service::collection::SelectionContention;
+            let until = tokio::time::Instant::now() + Duration::from_secs(60);
+            // A settled plan receipt can precede the worker's manifest handoff.
+            // Replay only the read, using the Store's typed admission delay.
+            loop {
+                match kernel.refresh_service_snapshot() {
+                    Ok(selected) => {
+                        return Ok::<_, anyhow::Error>(
+                            selected
+                                .status()?
+                                .publication
+                                .context("publication missing")?
+                                .token,
+                        );
+                    }
+                    Err(error) if error.is::<SelectionContention>() => {
+                        let next = tokio::time::Instant::now()
+                            + Duration::from_millis(u64::from(SelectionContention::RETRY_AFTER_MS));
+                        if next >= until {
+                            return Err(error.context("maintenance publication selection deadline"));
+                        }
+                        tokio::time::sleep_until(next).await;
+                    }
+                    Err(error) => return Err(error.context("read maintenance publication")),
+                }
+            }
+        };
         let request = |method| crate::common::registry::request(&runtime, method);
         let Response::Plan { plan } = request(Method::Plan { id }).await? else {
             anyhow::bail!("durable preview lost")
@@ -409,13 +437,7 @@ fn maintenance_preview_survives_restart_and_rejects_changed_settings_before_muta
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         ensure!(
-            kernel
-                .refresh_service_snapshot()?
-                .status()?
-                .publication
-                .context("retained publication missing")?
-                .token
-                == token,
+            publication().await? == token,
             "stale repair mutated publication"
         );
         kernel.configure_vectors(false)?;
@@ -512,12 +534,7 @@ fn maintenance_preview_survives_restart_and_rejects_changed_settings_before_muta
                 "repair preview omitted availability/storage observations"
             );
         }
-        let updated = kernel
-            .refresh_service_snapshot()?
-            .status()?
-            .publication
-            .context("replacement publication missing")?
-            .token;
+        let updated = publication().await?;
         ensure!(
             updated.incarnation != token.incarnation,
             "approved rebuild did not replace the incarnation"

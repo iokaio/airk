@@ -25,7 +25,6 @@ fn management_impact_compares_live_i4_transports() -> Result<()> {
         RuntimeTopology {
             dedicated_is_indexed: false,
             count: 3,
-            helper: false,
             removed_last_parent: None,
             shared: false,
             same_source_aliases: false,

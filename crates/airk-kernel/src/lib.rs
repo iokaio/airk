@@ -28,7 +28,6 @@ mod discovery;
 mod execution;
 pub mod extraction;
 mod historical;
-pub mod inference_owner;
 mod profile_families;
 pub use historical::{HistoryAvailability, HistoryAvailabilityRequest};
 pub mod history_controls;

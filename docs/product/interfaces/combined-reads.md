@@ -85,15 +85,16 @@ JSON paths. Copies and exports retain both the references and their complete
 shared table, including when the user explicitly selects a subset. Display
 materialization does not replace or modify the retained response.
 
-Ordinary combined reads can use `airk.shared-native-header-templates/1` in the
+Ordinary combined reads can use `airk.shared-native-header-templates/2` in the
 same shared table. Only enumerated native metadata headers participate:
-collection, discovery observations/readiness, semantic readiness, execution,
+collection, discovery observations and readiness, execution,
 freshness, generation, publication, request ID, scope observation and truncation.
 Each template has a fixed object/array shape and bounded paths to typed primitive
 slots. A member retains its own slot values, including observation dates and
 scope identities. Missing fields stay missing. Template digests, paths, primitive
-types, counts and collisions are checked before materialization; slot values
-cannot inject objects, evidence rows or arbitrary patches. Unprofitable groups
+types, counts and collisions are checked before materialization. The digest
+domain is `airk/shared-native-header-template/2`. Slot values cannot inject
+objects, evidence rows or arbitrary patches. Unprofitable groups
 and unsupported values remain inline.
 
 Exact publication references use a bounded member offset in the complete

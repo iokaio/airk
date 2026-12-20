@@ -5,7 +5,7 @@ use super::super::*;
 
 #[tokio::test]
 async fn management_runtime_editor_response_default_yields_to_explicit_mode() -> Result<()> {
-    let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let _service = fixture.start().await?;
     set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
     let scope = http::Scope::indexes([fixture.indexes[0]]);

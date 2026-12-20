@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Generated from packages/ui/src/nativeMetadataCodec.ts; source-sha256:4a3e29b6d2689bf152fdb1eace2192cf415976cde1b552195f4a2a9ec2704e22
+// Generated from packages/ui/src/nativeMetadataCodec.ts; source-sha256:543bc9163bf165e371a0534cf896f141c36ba43c9205d299e3c4bda229667324
 
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -160,10 +160,10 @@ function createNativeMetadataCodec(sha256) {
     if (used.size !== Object.keys(verified).length) throw new Error("Unreferenced shared capability value.");
     return display;
   }
-  const HEADER_SCHEMA = "airk.shared-native-header-templates/1", HEADER_ROOTS = /* @__PURE__ */ new Set(["collection", "discovery_observation", "discovery_readiness", "semantic_readiness", "execution", "freshness", "generation", "publication", "request_id", "scope_observation", "truncated"]);
+  const HEADER_SCHEMA = "airk.shared-native-header-templates/2", HEADER_ROOTS = /* @__PURE__ */ new Set(["collection", "discovery_observation", "discovery_readiness", "execution", "freshness", "generation", "publication", "request_id", "scope_observation", "truncated"]);
   const BAD_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype", SHARED_CAPABILITY_REFERENCE, NATIVE_HEADER_REFERENCE]);
   const PUBLICATION_PATHS = [["publication"], ["read", "publication"], ["read", "current_publication"], ["evidence", "publication"], ["evidence", "read", "publication"], ["evidence", "read", "current_publication"]];
-  const nativeHeaderTemplateDigest = (template) => framedNativeMetadataDigest("airk/shared-native-header-template/1", template);
+  const nativeHeaderTemplateDigest = (template) => framedNativeMetadataDigest("airk/shared-native-header-template/2", template);
   const indexId = (raw) => typeof raw === "string" && /^idx_[0-9a-f]{32}$/.test(raw);
   const exact = (value, keys) => Object.keys(value).sort().join(",") === keys;
   const plain = (raw) => !!raw && typeof raw === "object" && !Array.isArray(raw) && [Object.prototype, null].includes(Object.getPrototypeOf(raw));
@@ -440,7 +440,7 @@ var SharedCapabilityDisplayCacheBase = class {
       if (!cached || cached.envelope !== turn.envelope) {
         const details = /* @__PURE__ */ Object.create(null);
         for (const detail of this.combinedReadDetails(turn.envelope ?? {})) {
-          if (object(detail.result.shared_values).schema === "airk.shared-native-header-templates/1") continue;
+          if (object(detail.result.shared_values).schema === "airk.shared-native-header-templates/2") continue;
           try {
             const display = this.codec.verifySharedCapabilityFields(detail.result);
             if (display) details[detail.step] = display;

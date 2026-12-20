@@ -110,13 +110,13 @@ function verifySharedCapabilityFields(combined:Value):CapabilityFieldDisplay|und
     if(used.size!==Object.keys(verified).length)throw new Error('Unreferenced shared capability value.');
     return display;
 }
-const HEADER_SCHEMA='airk.shared-native-header-templates/1',HEADER_ROOTS=new Set(['collection','discovery_observation','discovery_readiness','semantic_readiness','execution','freshness','generation','publication','request_id','scope_observation','truncated']);
+const HEADER_SCHEMA='airk.shared-native-header-templates/2',HEADER_ROOTS=new Set(['collection','discovery_observation','discovery_readiness','execution','freshness','generation','publication','request_id','scope_observation','truncated']);
 const BAD_KEYS=new Set(['__proto__','constructor','prototype',SHARED_CAPABILITY_REFERENCE,NATIVE_HEADER_REFERENCE]);
 const PUBLICATION_PATHS=[['publication'],['read','publication'],['read','current_publication'],['evidence','publication'],['evidence','read','publication'],['evidence','read','current_publication']];
 type Primitive=string|number|boolean|null;
 type Slot={path:Array<string|number>;kind:'string'|'boolean'|'integer'|'null'};
 type Template={fields:Value;slots:Slot[]};
-const nativeHeaderTemplateDigest=(template:Value):string=>framedNativeMetadataDigest('airk/shared-native-header-template/1',template);
+const nativeHeaderTemplateDigest=(template:Value):string=>framedNativeMetadataDigest('airk/shared-native-header-template/2',template);
 const indexId=(raw:unknown):raw is string=>typeof raw==='string'&&/^idx_[0-9a-f]{32}$/.test(raw);
 const exact=(value:Value,keys:string)=>Object.keys(value).sort().join(',')===keys;
 const plain=(raw:unknown):raw is Value=>!!raw&&typeof raw==='object'&&!Array.isArray(raw)&&[Object.prototype,null].includes(Object.getPrototypeOf(raw));
@@ -299,7 +299,7 @@ export class SharedCapabilityDisplayCacheBase {
             if(!cached||cached.envelope!==turn.envelope){
                 const details:Record<string,CapabilityFieldDisplay>=Object.create(null);
                 for(const detail of this.combinedReadDetails(turn.envelope??{})){
-                    if(object(detail.result.shared_values).schema==='airk.shared-native-header-templates/1')continue;
+                    if(object(detail.result.shared_values).schema==='airk.shared-native-header-templates/2')continue;
                     try{const display=this.codec.verifySharedCapabilityFields(detail.result);if(display)details[detail.step]=display;}
                     catch{details[detail.step]={state:'unavailable',error:'Shared capability data could not be validated. The complete original response remains available.'};}
                 }

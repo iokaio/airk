@@ -15,7 +15,7 @@ const publication=n=>({collection:'fixture',incarnation:'11'.repeat(16),generati
 function headerFixture(){
  const template={fields:{freshness:{state:'idle',observed_unix_ms:null},collection:'fixture'},slots:[{path:['freshness','observed_unix_ms'],kind:'integer'}]},id=node.nativeHeaderTemplateDigest(template);
  const members=[1,2].map(n=>{const body={path:`source-${n}.rs`,publication:{member:n-1},[actual.NATIVE_HEADER_REFERENCE]:{id,values:[n]},future_inline:{all:['retained','é中']}};return {index_id:index(n),result:{content:[{type:'text',text:JSON.stringify(body)}],structuredContent:body,isError:false,future_wrapper:{complete:true}}};});
- return {schema:'airk.combined-read/1',shared_values:{schema:'airk.shared-native-header-templates/1',values:{[id]:template}},publication_vector:{members:[1,2].map(n=>({index_id:index(n),publication:publication(n)}))},members,future_outer:{complete:true}};
+ return {schema:'airk.combined-read/1',shared_values:{schema:'airk.shared-native-header-templates/2',values:{[id]:template}},publication_vector:{members:[1,2].map(n=>({index_id:index(n),publication:publication(n)}))},members,future_outer:{complete:true}};
 }
 function capabilityFixture(){const fields={workbench:{'10':'a','2':'b'},adapters:[{id:'actual'}]},id=node.sharedCapabilityDigest(fields);return {schema:'airk.combined-read/1',shared_values:{schema:'airk.shared-capability-fields/1',values:{[id]:fields}},members:[{index_id:index(1),result:{[actual.SHARED_CAPABILITY_REFERENCE]:id,future_inline:{all:true}}}]};}
 
@@ -25,7 +25,7 @@ test('framed bytes and canonical digests retain the exact independent native gol
  const framed=Buffer.concat([Buffer.from('AIRK-DIGEST-1\0'),length(domain),domain,length(body),body]);
  assert.deepEqual(Buffer.from(actual.framedNativeMetadataBytes(domain.toString(),{workbench:{'2':'b','10':'a'}})),framed);
  assert.equal(node.sharedCapabilityDigest({workbench:{'10':'a','2':'b'}}),'ba2e0fd072e154161d7a53c77f61ea42c8dc4f8d9f6f4beaf9f7dc0a9824e5e0');
- assert.equal(node.nativeHeaderTemplateDigest({fields:{freshness:{observed_unix_ms:null,state:'unavailable'}},slots:[{kind:'integer',path:['freshness','observed_unix_ms']}]}),'3c2b1d950550b1d7514895aa1645c730a1221132ba50b864215167c9d49f3bc9');
+ assert.equal(node.nativeHeaderTemplateDigest({fields:{freshness:{observed_unix_ms:null,state:'unavailable'}},slots:[{kind:'integer',path:['freshness','observed_unix_ms']}]}),'5d715c2145015d4c25f7b257c1b99fd0e0389642072102ca9863f0b605ee2907');
 });
 test('actual WebCrypto restores the same full values as Node without mutating any raw fields',async()=>{
  for(const raw of [headerFixture(),capabilityFixture()]){
@@ -39,7 +39,7 @@ test('actual WebCrypto restores the same full values as Node without mutating an
  }
 });
 test('browser rejects all strict unknown namespaces collisions slot and publication errors using the same owner',async()=>{
- const changes=[raw=>{raw.shared_values.schema='future/9';},raw=>{raw.shared_values.extra=true;},raw=>{Object.values(raw.shared_values.values)[0].fields.collection='changed';},raw=>{raw.members[0].result.structuredContent[actual.NATIVE_HEADER_REFERENCE].values=['wrong'];},raw=>{raw.members[0].result.structuredContent.publication.member=1;},raw=>{raw.members[0].result.structuredContent.collection='collision';}];
+ const changes=[raw=>{raw.shared_values.schema='future/9';},raw=>{raw.shared_values.schema='airk.shared-native-header-templates/1';},raw=>{raw.shared_values.extra=true;},raw=>{Object.values(raw.shared_values.values)[0].fields.collection='changed';},raw=>{raw.members[0].result.structuredContent[actual.NATIVE_HEADER_REFERENCE].values=['wrong'];},raw=>{raw.members[0].result.structuredContent.publication.member=1;},raw=>{raw.members[0].result.structuredContent.collection='collision';}];
  for(const change of changes){const raw=headerFixture();change(raw);const before=structuredClone(raw);assert.throws(()=>node.materializeNativeMetadata(raw));await assert.rejects(actual.createBrowserNativeMetadataCodec(webcrypto.subtle).materializeNativeMetadata(raw));assert.deepEqual(raw,before);}
 });
 test('stale scope while real WebCrypto is held never publishes a verified response or partial graph',async()=>{
