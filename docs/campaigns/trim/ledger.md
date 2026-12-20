@@ -1237,3 +1237,17 @@ Correction r1 (follow-up ctx_89e9306d7583, lead/correction-r1-task.md) fixes B1 
 - receipt 1CDB4033…E787.
 
 The coordinator compared the r1 and r2 manifests: only the generated admin-assets files differ, so no re-review was needed. In the main checkout, c5-r2.patch applied at 8b53f1868, and all 70 paths match the manifest blobs (62 modified, 7 deleted, 1 added). check-repo passed on 7,138 public files with 0 Help errors, and `git diff --check` was clean.
+**T04r correction r1 frozen** (ctx_15f14319b11c). B1 to B3 are fixed, all 20 paths are rebased onto 39157a48b, and the compile gate passed. Files in T04/T04r/lead:
+- full patch 88BAFAA2…F3E0;
+- delta 19F40F54…A7DB;
+- manifest C767ECF5…3F26;
+- receipt 8F1A54BA…E05D.
+
+The coordinator verified the hashes, and the full patch applies cleanly to the main checkout. The delta review went to the Antigravity reviewer (review/correction-r1-review-task.md).
+
+**T04r landed.** The Antigravity delta review (T04/T04r/review/correction-r1-review.md, ADD911F8…3973, hash verified) returned ACCEPT:
+- B1 to B3 are fixed without weakening anything;
+- C5's changes in the six shared test files are preserved;
+- no path outside the 20 is touched.
+
+In the main checkout, correction-r1.patch applied at 39157a48b, and all 20 paths match the manifest blobs. check-repo and `git diff --check` passed. The lead's compile gate ran on the identical tree, so the coordinator did not rebuild it.

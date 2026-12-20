@@ -38,13 +38,12 @@ fn bookmark(project: Option<QueryProjectId>, page: Option<&str>) -> Result<Strin
         ));
     }
     let space = project.map_or_else(|| "service".to_owned(), |id| id.to_string());
-    let screen = page
-        .filter(|page| PAGES.contains(page))
-        .unwrap_or(if project.is_none() {
-            "overview"
-        } else {
-            "index-library"
-        });
+    let screen = match page {
+        Some(page) if PAGES.contains(&page) => page,
+        Some(page) => return Err(usage(&format!("unknown admin page: {page}"))),
+        None if project.is_some() => "index-library",
+        None => "overview",
+    };
     Ok(format!("/admin/spaces/{space}/manage/{screen}"))
 }
 
@@ -456,7 +455,7 @@ mod tests {
             bookmark(Some(project), Some("records")).unwrap_err().code,
             "admin_page_requires_service"
         );
-        assert!(bookmark(None, Some("scoring")).is_err());
+        assert_eq!(bookmark(None, Some("scoring")).unwrap_err().code, "usage");
     }
 
     #[test]

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The hook operation through a real private service and its canonical open read
-//! (`docs/history/campaigns/arbiter/back-to-rust.md` Phase 2; contract `airk-core/src/agent_assist/CONTRACT.md`
-//! decisions A4 to A6). Literal expectations on an original fictional fixture.
+//! Trim hook refusal and protected explicit reads through a real private service.
 use airk_core::agent_assist::hook::{
-    HOOK_SCHEMA, HookClient, HookEvent, HookEventKind, HookReason, HookReply, StartSource, ToolKind,
+    HOOK_SCHEMA, HookClient, HookEvent, HookEventKind, StartSource, ToolKind,
 };
 use airk_core::service::{ControlMethod, ControlResponse};
 use anyhow::{Context, Result};
@@ -43,19 +41,12 @@ fn event(cwd: &str, kind: HookEventKind) -> ControlMethod {
     }
 }
 
-fn reply(response: ControlResponse) -> Result<HookReply> {
-    match response {
-        ControlResponse::AgentHook { reply } => Ok(reply),
-        _ => anyhow::bail!("not a hook reply"),
-    }
-}
-
 #[track_caller]
-fn assert_unbound_hook(reply: HookReply) {
-    assert_eq!(
-        (reply.reason, reply.add.as_deref()),
-        (HookReason::Disabled, None),
-        "{reply:?}"
+fn assert_hook_refused(response: ControlResponse) {
+    assert!(
+        matches!(&response, ControlResponse::Failure { code } if code == "scoped_read_unavailable"),
+        "{}",
+        serde_json::to_string(&response).unwrap_or_default()
     );
 }
 
@@ -71,108 +62,10 @@ fn assert_no_hook_state(control: &Path) -> Result<()> {
     Ok(())
 }
 
-fn hook_command(
-    control: &Path,
-    args: &[&str],
-    input: &serde_json::Value,
-) -> Result<common::ctl::Ctl> {
-    let mut ctl = common::ctl::Ctl::new();
-    ctl.arg("--service-runtime-dir")
-        .arg(control)
-        .arg("hook")
-        .args(args)
-        .input(serde_json::to_vec(input)?);
-    Ok(ctl)
-}
-
-#[track_caller]
-fn assert_silent_output(output: std::process::Output) {
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert!(output.stdout.is_empty(), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
-}
-
-fn assert_silent_hook(control: &Path, args: &[&str], input: serde_json::Value) -> Result<()> {
-    assert_silent_output(hook_command(control, args, &input)?.output()?);
-    Ok(())
-}
-
-fn post_tool(tool: ToolKind, paths: impl IntoIterator<Item = String>) -> HookEventKind {
-    HookEventKind::PostToolUse {
-        tool,
-        paths: paths.into_iter().collect(),
-    }
-}
-
-fn prompt_marker() -> HookEventKind {
-    HookEventKind::UserPromptSubmit {
-        names: Vec::new(),
-        clues: Default::default(),
-    }
-}
-
-/// Capture the adapter's typed request, forward it to the native fixture, and
-/// return the actual service reply to the adapter.
-fn assert_adapted_hook(
-    service: &common::Service,
-    args: &[&str],
-    input: serde_json::Value,
-    expected: HookEventKind,
-) -> Result<()> {
-    use airk_core::service::{ControlRequest, PROTOCOL_VERSION};
-    use airk_ipc::endpoint::{Listener, endpoint, read_message, write_message};
-    use std::time::Duration;
-
-    let client = HookClient::parse(args[0]).context("fixture hook client")?;
-    let session = input["session_id"]
-        .as_str()
-        .or_else(|| input["sessionId"].as_str())
-        .context("fixture hook session")?;
-    let cwd = input["cwd"].as_str().context("fixture hook cwd")?;
-    let ingress = tempfile::tempdir()?;
-    let mut ctl = hook_command(ingress.path(), args, &input)?;
-    common::block_on(async {
-        let mut listener = Listener::bind(&endpoint(ingress.path(), "control")?)?;
-        let adapter = tokio::task::spawn_blocking(move || ctl.output());
-        let intake = async {
-            let wait = Duration::from_secs(8);
-            let mut stream = tokio::time::timeout(wait, listener.accept()).await??;
-            let request: ControlRequest = read_message(&mut stream, wait)
-                .await?
-                .context("adapter sent no hook request")?;
-            assert_eq!(
-                (request.protocol, request.expected_instance),
-                (PROTOCOL_VERSION, None)
-            );
-            let ControlMethod::AgentHook { event } = &request.method else {
-                anyhow::bail!("expected the adapter's unbound hook request");
-            };
-            assert_eq!(
-                (event.client, event.session.as_str(), event.cwd.as_str()),
-                (client, session, cwd)
-            );
-            assert_eq!(event.event, expected);
-            event.validate()?;
-
-            let response =
-                crate::common::registry::request(&service.control, request.method).await?;
-            write_message(&mut stream, &response, wait).await?;
-            assert_unbound_hook(reply(response)?);
-            Ok::<_, anyhow::Error>(())
-        };
-        let (output, intake) = tokio::join!(adapter, intake);
-        intake.with_context(|| format!("hook intake for {client:?} session {session}"))?;
-        assert_silent_output(output??);
-        Ok(())
-    })
-}
-
 fn check_indexed_result_transports(service: &common::Service) -> Result<()> {
     use airk_core::agent_assist::hook::EvidenceSource;
     use airkctl::project_indexed_result;
     use serde_json::json;
-    use std::time::{Duration, Instant};
-
     common::block_on(common::set_agent_tool(
         &service.control,
         "tools.related.enabled",
@@ -195,33 +88,9 @@ fn check_indexed_result_transports(service: &common::Service) -> Result<()> {
         (2, "find_code", json!({"query":"WidgetBuilder"})),
         (3, "related_code", json!({"target":"WidgetBuilder"})),
     ] {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let response = loop {
-            anyhow::ensure!(Instant::now() < deadline, "{name} retry deadline exhausted");
-            let reply =
-                session.request(id, "tools/call", json!({"name":name,"arguments":arguments}))?;
-            if let Some(retry) = common::read_retry::within(&reply["result"], deadline) {
-                std::thread::sleep(retry.delay);
-            } else {
-                break reply;
-            }
-        };
-        let projected = project_indexed_result(name, &response["result"])
-            .with_context(|| format!("{name} supplied no locations: {response}"))?;
-        assert_eq!(projected.source, EvidenceSource::AirkLocations);
-        assert!(
-            projected
-                .indexed
-                .iter()
-                .any(|item| item.observation.path == path),
-            "{response}"
-        );
-        assert!(
-            projected
-                .indexed
-                .iter()
-                .all(|item| item.observation.first_line.is_none())
-        );
+        let reply =
+            session.request(id, "tools/call", json!({"name":name,"arguments":arguments}))?;
+        common::http::assert_open_read_refused(&reply)?;
     }
     session.close()?;
 
@@ -287,23 +156,12 @@ fn legacy_hook_requests_cannot_add_context_or_write_an_unbound_trail() -> Result
     let service = common::Service::start(root.path(), state.path(), "default");
     let cwd = folder(root.path())?;
 
-    let ControlResponse::AgentHookPromptContext { detectors, .. } =
-        service.request(ControlMethod::AgentHookPromptContext {
-            cwd: cwd.clone(),
-            profile: None,
-            budget_ms: 50,
-        })
-    else {
-        anyhow::bail!("missing legacy prompt probe reply");
-    };
-    assert!(detectors.is_empty());
-
-    let ControlResponse::AgentHookCapabilities { command_result, .. } =
-        service.request(ControlMethod::AgentHookCapabilities {})
-    else {
-        anyhow::bail!("missing legacy capabilities reply");
-    };
-    assert_eq!(command_result, cfg!(windows));
+    assert_hook_refused(service.request(ControlMethod::AgentHookPromptContext {
+        cwd: cwd.clone(),
+        profile: None,
+        budget_ms: 50,
+    }));
+    assert_hook_refused(service.request(ControlMethod::AgentHookCapabilities {}));
 
     for kind in [
         HookEventKind::SessionStart {
@@ -318,8 +176,7 @@ fn legacy_hook_requests_cannot_add_context_or_write_an_unbound_trail() -> Result
             paths: vec!["README.md".into()],
         },
     ] {
-        let reply = reply(service.request(event(&cwd, kind)))?;
-        assert_eq!((reply.reason, reply.add), (HookReason::Disabled, None));
+        assert_hook_refused(service.request(event(&cwd, kind)));
     }
 
     for name in [
@@ -357,19 +214,11 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
         "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" /></ItemGroup></Project>\n",
     )?;
     let service = common::Service::reviewed(root.path(), state.path(), "default");
-    let capabilities = service.request(ControlMethod::AgentHookCapabilities {});
-    let ControlResponse::AgentHookCapabilities {
-        instance,
-        command_result,
-    } = capabilities
-    else {
-        anyhow::bail!("missing hook capabilities reply");
-    };
-    assert_eq!(command_result, cfg!(windows), "private recorder capability");
+    assert_hook_refused(service.request(ControlMethod::AgentHookCapabilities {}));
     let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
         anyhow::bail!("missing service health reply");
     };
-    assert_eq!(instance, observation.instance);
+    let instance = observation.instance;
 
     let stale = airk_core::identity::Incarnation::from_bytes([0; 16]);
     assert_ne!(instance, stale);
@@ -397,9 +246,7 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
         StartSource::Resume,
         StartSource::Compact,
     ] {
-        assert_unbound_hook(reply(
-            service.request(event(&cwd, HookEventKind::SessionStart { source })),
-        )?);
+        assert_hook_refused(service.request(event(&cwd, HookEventKind::SessionStart { source })));
     }
     let edit = || {
         event(
@@ -416,17 +263,17 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
             .get("command_result")
             .is_none()
     );
-    assert_unbound_hook(reply(service.request(edit()))?);
-    assert_unbound_hook(reply(service.request(edit()))?);
+    assert_hook_refused(service.request(edit()));
+    assert_hook_refused(service.request(edit()));
     let elsewhere = tempfile::tempdir()?;
     let outside = folder(elsewhere.path())?;
-    assert_unbound_hook(reply(service.request(event(
+    assert_hook_refused(service.request(event(
         &outside,
         HookEventKind::PostToolUse {
             tool: ToolKind::Edit,
             paths: vec![format!("{outside}/a.cs")],
         },
-    )))?);
+    )));
     let retired = service.request(ControlMethod::AgentSessions {
         clear: false,
         client: None,
@@ -435,9 +282,7 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
     assert!(matches!(retired, ControlResponse::Failure { code }
         if code == "workbench_trail_scope_required"));
 
-    assert_unbound_hook(reply(
-        service.request(event(&cwd, HookEventKind::SessionEnd)),
-    )?);
+    assert_hook_refused(service.request(event(&cwd, HookEventKind::SessionEnd)));
     let retired = service.request(ControlMethod::AgentSessions {
         clear: true,
         client: None,
@@ -503,13 +348,13 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
         "{}",
         serde_json::to_string(&stale).unwrap_or_default()
     );
-    assert_unbound_hook(reply(service.request(event(
+    assert_hook_refused(service.request(event(
         &cwd,
         HookEventKind::SessionStart {
             source: StartSource::Startup,
         },
-    )))?);
-    assert_unbound_hook(reply(service.request(edit()))?);
+    )));
+    assert_hook_refused(service.request(edit()));
     let shadow = settings(apply(
         &changed.revision,
         vec![
@@ -530,17 +375,15 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
         Some(false),
         "Restore Default removes the key"
     );
-    assert_unbound_hook(reply(service.request(edit()))?);
+    assert_hook_refused(service.request(edit()));
     let restored = settings(apply(&shadow.revision, Vec::new(), true))?;
     assert!(
         restored.entries.iter().all(|e| !e.stored),
         "Restore All Defaults"
     );
     assert_eq!(restored.digest, default_digest);
-    assert_unbound_hook(reply(service.request(edit()))?);
-    assert_unbound_hook(reply(
-        service.request(event(&cwd, HookEventKind::SessionEnd)),
-    )?);
+    assert_hook_refused(service.request(edit()));
+    assert_hook_refused(service.request(event(&cwd, HookEventKind::SessionEnd)));
 
     // Exercise explicit indexed tools after checking the fresh settings and restore behavior.
     let schema_of = |value: &serde_json::Value, schema: &str| -> Result<serde_json::Value> {
@@ -615,475 +458,8 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
         "{map}"
     );
 
-    let claude_edit = |cwd: &str, path: &str| {
-        serde_json::json!({"session_id": "session-2", "transcript_path": "C:/t.jsonl", "cwd": cwd,
-            "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_use_id": "t-1",
-            "tool_input": {"file_path": path, "old_string": "1", "new_string": "2"}, "tool_response": {}})
-    };
-    let outside_file = format!("{outside}/a.cs");
-    for (folder, path) in [(&cwd, &edited), (&outside, &outside_file)] {
-        assert_adapted_hook(
-            &service,
-            &["claude-code"],
-            claude_edit(folder, path),
-            post_tool(ToolKind::Edit, [path.clone()]),
-        )?;
-    }
-    assert_silent_hook(
-        &service.control,
-        &["claude-code"],
-        serde_json::json!({"not": "an event"}),
-    )?;
-
-    // Codex and Copilot carry the same apply_patch edit in their own input shapes.
-    let patch = "*** Begin Patch\n*** Update File: src/App/Widget.cs\n@@\n-1\n+2\n*** End Patch";
-    let patch_event = || post_tool(ToolKind::Edit, ["src/App/Widget.cs".into()]);
-    assert_adapted_hook(
-        &service,
-        &["codex"],
-        serde_json::json!({"session_id": "codex-1", "turn_id": "t-1", "cwd": cwd, "hook_event_name": "PostToolUse",
-            "model": "m", "permission_mode": "default", "tool_name": "apply_patch", "tool_input": {"command": patch},
-            "tool_response": "Success", "tool_use_id": "call-1"}),
-        patch_event(),
-    )?;
-    assert_adapted_hook(
-        &service,
-        &["copilot", "postToolUse"],
-        serde_json::json!({"sessionId": "copilot-1", "timestamp": 1, "cwd": cwd, "toolCallId": "call-1",
-            "toolName": "apply_patch", "toolArgs": patch,
-            "toolResult": {"resultType": "success", "textResultForLlm": "Success"}}),
-        patch_event(),
-    )?;
-    // Copilot's input names no event. Exercise the invocation without a command-line event too.
-    assert_silent_hook(
-        &service.control,
-        &["copilot"],
-        serde_json::json!({"sessionId": "copilot-2", "cwd": cwd, "source": "new"}),
-    )?;
-
-    // Optionally time the silent unindexed hook using a separate adapter executable.
-    if let Some(airkctl) = std::env::var_os("AIRK_HOOK_TIMING_AIRKCTL") {
-        let control = &service.control;
-        let mut times = Vec::new();
-        for _ in 0..20 {
-            let started = std::time::Instant::now();
-            let mut child = std::process::Command::new(&airkctl)
-                .arg("--service-runtime-dir")
-                .arg(control)
-                .args(["hook", "claude-code"])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()?;
-            use std::io::Write;
-            child.stdin.take().context("stdin")?.write_all(
-                claude_edit(&outside, &format!("{outside}/a.cs"))
-                    .to_string()
-                    .as_bytes(),
-            )?;
-            let output = child.wait_with_output()?;
-            times.push(started.elapsed().as_secs_f64() * 1000.0);
-            assert_eq!(output.status.code(), Some(0), "{output:?}");
-            assert!(
-                output.stdout.is_empty() && output.stderr.is_empty(),
-                "{output:?}"
-            );
-        }
-        times.sort_by(f64::total_cmp);
-        println!(
-            "not-indexed hook answer through airkctl: median {:.1} ms, slowest {:.1} ms",
-            times[10], times[19]
-        );
-    }
-
+    assert_no_hook_state(&service.control)?;
     service.shutdown_reviewed()?;
-    // With the service stopped, the same adapter still exits silently.
-    assert_silent_hook(
-        &service.control,
-        &["claude-code"],
-        claude_edit(&cwd, &edited),
-    )?;
-    Ok(())
-}
-
-// An original fictional fixture reproduces the sequence of tool results without the study sources.
-#[test]
-fn covering_fixture_read_search_edit_and_prompt_hooks_stay_silent() -> Result<()> {
-    use serde_json::json;
-    let root = tempfile::tempdir()?;
-    let state = tempfile::tempdir()?;
-    let target = "src/Notebook/PageCursor.cs";
-    let known_file = "tests/Notebook.Tests/BookmarkTests.cs";
-    let fresh_file = "tests/Notebook.Tests/MarginTests.cs";
-    const PROJECT: &str = "tests/Notebook.Tests/Notebook.Tests.csproj";
-    const KNOWN: &str = include_str!(
-        "../../../fixtures/split/agents/covering-tree/tests/Notebook.Tests/BookmarkTests.cs"
-    );
-    const FRESH: &str = include_str!(
-        "../../../fixtures/split/agents/covering-tree/tests/Notebook.Tests/MarginTests.cs"
-    );
-    const SOURCE: &str =
-        include_str!("../../../fixtures/split/agents/covering-tree/src/Notebook/PageCursor.cs");
-    write(root.path(), target, SOURCE)?;
-    write(
-        root.path(),
-        "src/Notebook/Notebook.csproj",
-        include_str!("../../../fixtures/split/agents/covering-tree/src/Notebook/Notebook.csproj"),
-    )?;
-    write(
-        root.path(),
-        PROJECT,
-        include_str!(
-            "../../../fixtures/split/agents/covering-tree/tests/Notebook.Tests/Notebook.Tests.csproj"
-        ),
-    )?;
-    write(root.path(), known_file, KNOWN)?;
-    write(root.path(), fresh_file, FRESH)?;
-    let service = common::Service::reviewed(root.path(), state.path(), "default");
-    common::call(root.path(), state.path(), "default", &["index"])?;
-    // Replay the historical covering-only configuration.
-    use airk_core::agent_assist::settings::{SettingChange, SettingsApply};
-    let current = service.request(ControlMethod::AgentSettings {
-        section: String::new(),
-    });
-    let ControlResponse::AgentSettings { document } = current else {
-        anyhow::bail!("missing fixture settings")
-    };
-    let configured = service.request(ControlMethod::AgentSettingsApply {
-        request: SettingsApply {
-            expected_revision: document.revision,
-            section: String::new(),
-            changes: [
-                "hooks.facts.related",
-                "hooks.facts.map",
-                "hooks.facts.subagentMap",
-            ]
-            .into_iter()
-            .map(|key| SettingChange {
-                key: key.into(),
-                value: Some(false.into()),
-            })
-            .collect(),
-            restore_all: false,
-            remove_section: false,
-        },
-    });
-    anyhow::ensure!(
-        matches!(configured, ControlResponse::AgentSettings { .. }),
-        "cover-only setup refused"
-    );
-    let cwd = folder(root.path())?;
-    let known = format!("{cwd}/{known_file}");
-    let fresh = format!("{cwd}/{fresh_file}");
-    let edited = format!("{cwd}/{target}");
-    let adapter =
-        |event, expected| assert_adapted_hook(&service, &["claude-code"], event, expected);
-    let call = |session: &str,
-                (tool, kind): (&str, ToolKind),
-                input: serde_json::Value,
-                response: Option<serde_json::Value>| {
-        let field = if kind == ToolKind::Search {
-            "path"
-        } else {
-            "file_path"
-        };
-        let expected = post_tool(kind, input[field].as_str().map(str::to_owned));
-        let mut event = json!({"cwd": cwd, "session_id": session, "hook_event_name":"PostToolUse",
-            "tool_name":tool,"tool_input":input});
-        if let Some(response) = response {
-            event["tool_response"] = response;
-        }
-        adapter(event, expected)
-    };
-    let read = |session: &str,
-                path: &str,
-                source: &str,
-                start: usize,
-                count: usize|
-     -> Result<()> {
-        let content = source
-            .lines()
-            .skip(start - 1)
-            .take(count)
-            .collect::<Vec<_>>()
-            .join("\n");
-        call(
-            session,
-            ("Read", ToolKind::Read),
-            json!({"file_path":path, "offset":start, "limit":count}),
-            Some(
-                json!({"type":"text","file":{"filePath":path, "startLine":start,"numLines":count,
-                "totalLines":source.lines().count(),"content":content}}),
-            ),
-        )
-    };
-    let edit = |session: &str| {
-        call(
-            session,
-            ("Edit", ToolKind::Edit),
-            json!({"file_path":edited, "old_string":"=> 1", "new_string":"=> 2"}),
-            Some(json!({"filePath":edited,"oldString":"=> 1","newString":"=> 2"})),
-        )
-    };
-
-    let early = "replay-first-source-read";
-    read(early, &known, KNOWN, 1, KNOWN.lines().count())?;
-    read(early, &edited, SOURCE, 5, 1)?;
-    call(
-        early,
-        ("Read", ToolKind::Read),
-        json!({"file_path":edited}),
-        None,
-    )?;
-    call(
-        early,
-        ("Read", ToolKind::Read),
-        json!({"file_path":edited}),
-        Some(json!({"is_error":true,"error":"read failed"})),
-    )?;
-    read(early, &edited, &SOURCE.replace("=> 1", "=> 7"), 4, 1)?;
-    read(early, &edited, SOURCE, 4, 1)?;
-    read(early, &edited, SOURCE, 4, 1)?;
-    call(
-        early,
-        ("Grep", ToolKind::Search),
-        json!({"pattern":"AdvancePage","path":cwd,"output_mode":"files_with_matches"}),
-        Some(json!({"mode":"files_with_matches","filenames":[fresh],"numFiles":1})),
-    )?;
-    edit(early)?;
-    edit(early)?;
-
-    let recorded = "replay-recorded";
-    read(recorded, &known, KNOWN, 1, KNOWN.lines().count())?;
-    call(
-        recorded,
-        ("Grep", ToolKind::Search),
-        json!({"pattern":"PageCursor","path":cwd,"output_mode":"files_with_matches"}),
-        Some(json!({"mode":"files_with_matches","filenames":[fresh],"numFiles":1})),
-    )?;
-    edit(recorded)?;
-    edit(recorded)?;
-
-    // Replay partial reads, content searches and absent or failed results.
-    let partial = "replay-partial";
-    read(partial, &known, KNOWN, 7, 1)?;
-    call(
-        partial,
-        ("Grep", ToolKind::Search),
-        json!({"pattern":"AdvancePage","path":known,"output_mode":"content"}),
-        Some(
-            json!({"mode":"content","content":format!("{known}:14:        Assert.Equal(1, PageCursor.AdvancePage());"),"filenames":[]}),
-        ),
-    )?;
-    call(
-        partial,
-        ("Read", ToolKind::Read),
-        json!({"file_path":fresh}),
-        None,
-    )?;
-    call(
-        partial,
-        ("Read", ToolKind::Read),
-        json!({"file_path":known}),
-        Some(json!({"is_error":true,"error":"read failed"})),
-    )?;
-    // A genuine result from earlier file content cannot prove the current relationship.
-    call(
-        partial,
-        ("Read", ToolKind::Read),
-        json!({"file_path":fresh, "offset":9, "limit":1}),
-        Some(
-            json!({"type":"text","file":{"filePath":fresh,"startLine":9,"numLines":1,
-            "totalLines":FRESH.lines().count(),"content":"        Assert.True(true);"}}),
-        ),
-    )?;
-    edit(partial)?;
-    edit(partial)?;
-    edit("replay-independent")?;
-    edit("replay-independent")?;
-    let all_known = "replay-all-known";
-    read(all_known, &known, KNOWN, 1, KNOWN.lines().count())?;
-    read(all_known, &fresh, FRESH, 1, FRESH.lines().count())?;
-    read(all_known, &edited, SOURCE, 4, 1)?;
-    edit(all_known)?;
-    edit(all_known)?;
-    let prompted = "replay-after-prompt";
-    adapter(
-        json!({"cwd":cwd,"session_id":prompted,"hook_event_name":"UserPromptSubmit",
-            "prompt":"Inspect RestoresPlace."}),
-        prompt_marker(),
-    )?;
-    read(prompted, &edited, SOURCE, 4, 1)?;
-
-    // Replay a read and edit with the old onRead setting turned off.
-    let ControlResponse::AgentSettings { document } =
-        service.request(ControlMethod::AgentSettings {
-            section: String::new(),
-        })
-    else {
-        anyhow::bail!("missing onRead settings")
-    };
-    let changed = service.request(ControlMethod::AgentSettingsApply {
-        request: SettingsApply {
-            expected_revision: document.revision,
-            section: String::new(),
-            changes: vec![SettingChange {
-                key: "hooks.covering.onRead".into(),
-                value: Some(false.into()),
-            }],
-            restore_all: false,
-            remove_section: false,
-        },
-    });
-    anyhow::ensure!(
-        matches!(changed, ControlResponse::AgentSettings { .. }),
-        "onRead toggle refused"
-    );
-    let edit_only = "replay-edit-only";
-    read(edit_only, &edited, SOURCE, 4, 1)?;
-    edit(edit_only)?;
-    service.shutdown_reviewed()?;
-    Ok(())
-}
-
-#[test]
-fn generated_and_handwritten_file_hooks_stay_silent() -> Result<()> {
-    use airk_core::agent_assist::settings::{SettingChange, SettingsApply};
-    use serde_json::json;
-    const GENERATOR: &str = r#"# SPDX-License-Identifier: Apache-2.0
-import json
-from pathlib import Path
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def render(ops):
-    cs = "// Generated by tools/gen_api.py.\npublic sealed partial class ItemClient {\n"
-    for op in ops:
-        rpc = "".join(part.title() for part in op["name"].split("_"))
-        cs += f'    public Task<ApiResponse> {rpc}Async(ApiRequest? request = null) => CallAsync("{rpc}", "{op["httpPath"]}", request ?? new());\n'
-    return cs + "}\n"
-
-
-def outputs():
-    spec = json.loads((ROOT / "spec/api.json").read_text(encoding="utf-8"))
-    return {
-        "client/ItemClient.Generated.cs": render(spec["operations"]),
-    }
-
-
-if __name__ == "__main__":
-    for name, body in outputs().items():
-        (ROOT / name).write_text(body, encoding="utf-8")
-"#;
-    const SPEC: &str = r#"{
-  "operations": [
-    {"name": "list_items", "httpPath": "/v1/items"},
-    {"name": "get_item", "httpPath": "/v1/items/{id}"}
-  ]
-}
-"#;
-    const CLIENT: &str = r#"// Generated by tools/gen_api.py.
-public sealed partial class ItemClient {
-    public Task<ApiResponse> ListItemsAsync(ApiRequest? request = null) => CallAsync("ListItems", "/v1/items", request ?? new());
-    public Task<ApiResponse> GetItemAsync(ApiRequest? request = null) => CallAsync("GetItem", "/v1/items/{id}", request ?? new());
-}
-"#;
-    const NEIGHBOR: &str = r#"// Transport for the methods generated by tools/gen_api.py.
-public sealed partial class ItemClient {
-    private Task<ApiResponse> CallAsync(string rpc, string path, ApiRequest request) => Send(rpc, path, request);
-}
-public sealed record ApiRequest { public static ApiRequest Json(object body) => new(); }
-"#;
-    let root = tempfile::tempdir()?;
-    let state = tempfile::tempdir()?;
-    write(root.path(), "tools/gen_api.py", GENERATOR)?;
-    write(root.path(), "spec/api.json", SPEC)?;
-    write(root.path(), "client/ItemClient.Generated.cs", CLIENT)?;
-    write(root.path(), "client/ItemClient.cs", NEIGHBOR)?;
-    let service = common::Service::reviewed(root.path(), state.path(), "default");
-    common::call(root.path(), state.path(), "default", &["index"])?;
-    let cwd = folder(root.path())?;
-    // Replay both states of the old generated-owner setting.
-    let set_owner = |on: bool| -> Result<()> {
-        let ControlResponse::AgentSettings { document } =
-            service.request(ControlMethod::AgentSettings {
-                section: String::new(),
-            })
-        else {
-            anyhow::bail!("missing settings")
-        };
-        let changed = service.request(ControlMethod::AgentSettingsApply {
-            request: SettingsApply {
-                expected_revision: document.revision,
-                section: String::new(),
-                changes: vec![SettingChange {
-                    key: "hooks.facts.generatedOwner".into(),
-                    value: Some(on.into()),
-                }],
-                restore_all: false,
-                remove_section: false,
-            },
-        });
-        anyhow::ensure!(
-            matches!(changed, ControlResponse::AgentSettings { .. }),
-            "toggle refused"
-        );
-        Ok(())
-    };
-    set_owner(true)?;
-    let adapter =
-        |event, expected| assert_adapted_hook(&service, &["claude-code"], event, expected);
-    let prompt = |session: &str, text: &str| {
-        adapter(
-            json!({"cwd": cwd, "session_id": session,
-                "hook_event_name": "UserPromptSubmit", "prompt": text}),
-            prompt_marker(),
-        )
-    };
-    let read = |session: &str, relative: &str, source: &str| {
-        let path = format!("{cwd}/{relative}");
-        let count = source.lines().count();
-        adapter(
-            json!({"cwd": cwd, "session_id": session, "hook_event_name": "PostToolUse",
-            "tool_name": "Read", "tool_input": {"file_path": path},
-            "tool_response": {"type": "text", "file": {"filePath": path, "startLine": 1,
-                "numLines": count, "totalLines": count, "content": source.trim_end_matches('\n')}}}),
-            post_tool(ToolKind::Read, [path]),
-        )
-    };
-    const GENERATED: &str = "client/ItemClient.Generated.cs";
-    // Repeated reads after field, method or generator requests all use the same fixture.
-    prompt(
-        "c2-field",
-        "Change the httpPath that GetItemAsync calls, near line 4 of ItemClient.Generated.cs.",
-    )?;
-    read("c2-field", GENERATED, CLIENT)?;
-    read("c2-field", GENERATED, CLIENT)?;
-    prompt(
-        "c2-method",
-        "Change the return type of GetItemAsync in ItemClient.Generated.cs.",
-    )?;
-    read("c2-method", GENERATED, CLIENT)?;
-    prompt(
-        "c2-generator",
-        "Change how this file is generated: format the HTTP path in each method's <summary> as inline code.",
-    )?;
-    read("c2-generator", GENERATED, CLIENT)?;
-
-    // The handwritten neighbor, despite naming the generator in a comment.
-    prompt(
-        "c2-neighbor",
-        "Change how ApiRequest.Json builds the request body in ItemClient.cs.",
-    )?;
-    read("c2-neighbor", "client/ItemClient.cs", NEIGHBOR)?;
-
-    // Replay the field request with the old setting switched off.
-    set_owner(false)?;
-    prompt(
-        "c2-off",
-        "Change the httpPath that GetItemAsync calls, near line 4 of ItemClient.Generated.cs.",
-    )?;
-    read("c2-off", GENERATED, CLIENT)?;
     Ok(())
 }
 
@@ -1111,21 +487,11 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
     let service = common::Service::reviewed(root.path(), state.path(), "default");
     common::call(root.path(), state.path(), "default", &["index"])?;
     let cwd = folder(root.path())?;
-    let caps = || -> Result<(Incarnation, bool)> {
-        let ControlResponse::AgentHookCapabilities {
-            instance,
-            command_result,
-        } = service.request(ControlMethod::AgentHookCapabilities {})
-        else {
-            anyhow::bail!("missing hook capability reply");
-        };
-        Ok((instance, command_result))
-    };
-    let (instance, enabled) = caps()?;
-    assert_eq!(enabled, cfg!(windows));
+    assert_hook_refused(service.request(ControlMethod::AgentHookCapabilities {}));
     let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
         anyhow::bail!("missing service health reply");
     };
+    let instance = observation.instance;
     let service_sha256: Sha256Digest = observation.executable_sha256.parse()?;
 
     let capture = |id: &str, stdout: &str, count, named| {
@@ -1208,7 +574,7 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
         } else {
             service.request(method)
         };
-        assert_unbound_hook(reply(response)?);
+        assert_hook_refused(response);
         Ok(())
     };
     let other = || HookEventKind::PostToolUse {
@@ -1245,16 +611,7 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
         disabled.metadata_relay_refusal(),
         Some("console_method_not_reviewed")
     );
-    let disabled = service.request(disabled);
-    if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
-        assert_unbound_hook(reply(disabled)?);
-    } else {
-        assert!(
-            matches!(&disabled, ControlResponse::Failure { code } if code == "agent_hook_receipt_unsupported"),
-            "{}",
-            serde_json::to_string(&disabled)?
-        );
-    }
+    assert_hook_refused(service.request(disabled));
 
     let ControlResponse::AgentSettings { document } =
         service.request(ControlMethod::AgentSettings {
@@ -1282,7 +639,7 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
         },
     });
     assert!(matches!(response, ControlResponse::AgentSettings { .. }));
-    assert_eq!(caps()?, (instance, cfg!(windows)));
+    assert_hook_refused(service.request(ControlMethod::AgentHookCapabilities {}));
     send("disabled", prompt(), None, false)?;
 
     // Replay old adapters without an extension or instance and newer fenced observations.
@@ -1294,9 +651,7 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
     send("zero", prompt(), None, false)?;
     send("sibling-session", prompt(), None, false)?;
     let wrong_image = paired(Sha256Digest::from_bytes([0; 32]), "wrong-image", &cwd);
-    assert!(
-        matches!(service.request(wrong_image), ControlResponse::Failure { code } if code == "agent_hook_service_image_changed")
-    );
+    assert_hook_refused(service.request(wrong_image));
     let stale = common::block_on(crate::common::registry::request_for_instance(
         &service.control,
         paired(service_sha256, "wrong-instance", &cwd),
@@ -1306,22 +661,14 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
         matches!(stale, ControlResponse::Failure { code } if code == "service_instance_changed")
     );
     if cfg!(windows) {
-        assert_unbound_hook(reply(service.request(paired(
+        assert_hook_refused(service.request(paired(
             service_sha256,
             "outside",
             &folder(state.path())?,
-        )))?);
+        )));
         send("paired", prompt(), None, false)?;
-        assert_unbound_hook(reply(service.request(paired(
-            service_sha256,
-            "paired",
-            &cwd,
-        )))?);
-        assert_unbound_hook(reply(service.request(paired(
-            service_sha256,
-            "paired",
-            &cwd,
-        )))?);
+        assert_hook_refused(service.request(paired(service_sha256, "paired", &cwd)));
+        assert_hook_refused(service.request(paired(service_sha256, "paired", &cwd)));
     }
 
     let assert_no_receipts = || -> Result<()> {
@@ -1365,23 +712,6 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
     )?;
     send("edited", prompt(), None, false)?;
 
-    let bash = serde_json::json!({
-        "cwd": cwd, "session_id": "receipt-adapter", "hook_event_name": "PostToolUse",
-        "tool_name": "Bash", "tool_use_id": "receipt-call",
-        "tool_input": {"command": "cargo test -p fixture --lib tests::reopens -- --exact"},
-        "tool_response": {"stdout": ZERO, "stderr": "", "isImage": false, "interrupted": false}
-    });
-    let adapter =
-        |event, expected| assert_adapted_hook(&service, &["claude-code"], event, expected);
-    adapter(bash.clone(), other())?;
-    adapter(bash, other())?;
-    adapter(
-        serde_json::json!({
-            "cwd": cwd, "session_id": "receipt-adapter", "hook_event_name": "UserPromptSubmit",
-            "prompt": "Did tests::reopens run?"
-        }),
-        prompt_marker(),
-    )?;
     assert_no_receipts()?;
     service.shutdown_reviewed()?;
     Ok(())
@@ -1463,13 +793,13 @@ version = "0.12.28"
         clues.dependency_fix(),
         Some(("wire", Some("reader"), Some("handler.rs")))
     );
-    assert_unbound_hook(reply(service.request(event(
+    assert_hook_refused(service.request(event(
         &cwd,
         HookEventKind::UserPromptSubmit { names, clues },
-    )))?);
+    )));
 
     let path = format!("{cwd}/{TARGET}");
-    let read = || -> Result<_> {
+    let read = || {
         let ControlMethod::AgentHook { mut event } = event(
             &cwd,
             HookEventKind::PostToolUse {
@@ -1485,28 +815,12 @@ version = "0.12.28"
             last_line: Some(3),
             line_sha256: SOURCE.lines().map(line_sha256).collect(),
         });
-        reply(service.request(ControlMethod::AgentHook { event }))
+        service.request(ControlMethod::AgentHook { event })
     };
-    assert_unbound_hook(read()?);
-    assert_unbound_hook(read()?);
+    assert_hook_refused(read());
+    assert_hook_refused(read());
 
-    let adapter =
-        |event, expected| assert_adapted_hook(&service, &["claude-code"], event, expected);
-    adapter(
-        serde_json::json!({
-            "cwd": cwd, "session_id": "dependency-adapter", "hook_event_name": "UserPromptSubmit",
-            "prompt": prompt
-        }),
-        prompt_marker(),
-    )?;
-    let read = serde_json::json!({
-        "cwd": cwd, "session_id": "dependency-adapter", "hook_event_name": "PostToolUse",
-        "tool_name": "Read", "tool_input": {"file_path": path},
-        "tool_response": {"type": "text", "file": {"filePath": path, "startLine": 1,
-            "numLines": 3, "totalLines": 3, "content": SOURCE.trim_end_matches('\n')}}
-    });
-    let read_event = post_tool(ToolKind::Read, [path]);
-    adapter(read.clone(), read_event.clone())?;
-    adapter(read, read_event)?;
+    assert_no_hook_state(&service.control)?;
+    service.shutdown_reviewed()?;
     Ok(())
 }

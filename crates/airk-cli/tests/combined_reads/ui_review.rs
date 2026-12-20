@@ -407,11 +407,10 @@ async fn native_window_list_files_supplies_workbench_publication_binding() -> Re
 }
 
 #[tokio::test]
-async fn console_and_cli_share_clipped_citation_ranges() -> Result<()> {
+async fn editor_and_cli_share_clipped_citation_ranges() -> Result<()> {
     const QUERY: &str = "citationbudgetmarker";
     let client =
         std::env::var_os("AIRK_TEST_I4_CONSOLE").context("select the debug console client")?;
-    let python = std::env::var_os("AIRK_TEST_UI_PYTHON").context("select Python with pywin32")?;
     let (install, fixture) = review_fixture(Some(client))?;
     let registration = &fixture.registrations[2];
     let source = Path::new(&registration.root);
@@ -436,56 +435,55 @@ async fn console_and_cli_share_clipped_citation_ranges() -> Result<()> {
 
     let service = install.start()?;
     let outcome = async {
-        let installed = service.installation();
-        let project = fixture.projects[2].to_string();
-        let index = fixture.indexes[2].to_string();
-        let cli_output = fixture_child_command(&installed.airkctl)
+        let project = fixture.projects[2];
+        let index = fixture.indexes[2];
+        let window = pipe::open_window(
+            &fixture.control,
+            "Clipped citations",
+            vec![index],
+            vec![project],
+        )
+        .await?;
+        let args = json!({
+            "query":QUERY,"mode":"lexical","limit":16,"max_bytes":8192,"response_mode":"full",
+            "index_ids":[index],"project_ids":[project],"member_availability":"report"
+        })
+        .to_string();
+        let argv = [
+            "--output=json",
+            "tools",
+            "call",
+            "airk_search",
+            "--args",
+            &args,
+        ];
+        let cli = Ctl::new()
+            .without_installation()
             .arg("--service-runtime-dir")
-            .arg(&installed.control)
-            .args([
-                "search",
-                QUERY,
-                "--project",
-                &project,
-                "--index",
-                &index,
-                "--output=json",
-            ])
+            .arg(&fixture.control)
+            .window(window.clone())
+            .args(argv)
             .output()?;
         ensure!(
-            cli_output.status.success(),
+            cli.status.success(),
             "CLI Search failed: {}",
-            String::from_utf8_lossy(&cli_output.stderr)
+            String::from_utf8_lossy(&cli.stderr)
         );
-        let cli = body(&serde_json::from_slice(&cli_output.stdout)?)?;
-        let lane = installed.root.join("search-parity.jsonl");
-        let driver = fixture_child_command(python)
-            .creation_flags(0x0800_0000)
-            .args(["-B", "scripts/ui-review/search_parity.py"])
-            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-            .arg(&installed.airkctl)
-            .arg(&installed.control)
-            .arg(source)
-            .arg(QUERY)
-            .arg(&lane)
-            .output()?;
-        ensure!(
-            driver.status.success(),
-            "Console Search driver failed: {}",
-            String::from_utf8_lossy(&driver.stderr)
-        );
-        let console = fs::read_to_string(lane)?
-            .lines()
-            .map(serde_json::from_str::<Value>)
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .into_iter()
-            .find(|row| row["structuredContent"]["schema"] == "airk.combined-read/1")
-            .context("console Search response missing")?;
-        let console = body(&console)?;
+        let cli = body(&serde_json::from_slice(&cli.stdout)?)?;
+
+        let mut editor = AgentParitySession::start(&fixture)?;
+        let selected = editor.call(json!({"scope_select":{"selection":window.selection}}))?;
+        assert_eq!(selected["status"], "scope", "{selected}");
+        let invoked = editor.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
+        assert_eq!(invoked["exit_code"], 0, "{invoked}");
+        let editor = body(&serde_json::from_str(
+            invoked["stdout"].as_str().context("editor Search output")?,
+        )?)?;
+        pipe::close_window(&fixture.control, &window).await?;
 
         let mut comparable = Vec::new();
-        for (label, page) in [("CLI", &cli), ("console", &console)] {
-            assert_eq!(page["schema"], "airk.combined-read/1");
+        for (label, page) in [("CLI", &cli), ("editor", &editor)] {
+            ensure!(page["schema"] == "airk.combined-read/1", "{label}: {page}");
             let member = member_body(page, &page["members"][0])?;
             let hits = member["hits"].as_array().context("Search hits missing")?;
             let mut clipped = false;
@@ -525,273 +523,11 @@ async fn console_and_cli_share_clipped_citation_ranges() -> Result<()> {
             comparable.push(normalized);
         }
         if let Some(difference) = first_difference(&comparable[0], &comparable[1], "") {
-            anyhow::bail!("CLI and console Search differ: {difference}");
+            anyhow::bail!("CLI and editor Search differ: {difference}");
         }
         Ok::<_, anyhow::Error>(())
     }
     .await;
     let cleanup = service.shutdown();
     outcome.and(cleanup)
-}
-
-#[tokio::test]
-async fn console_keeps_passages_until_the_project_read_scope_changes() -> Result<()> {
-    exercise_console_revision(false).await
-}
-
-#[tokio::test]
-#[ignore = "diagnoses Send with a delayed publication read in a private Windows I4 install"]
-async fn console_send_after_delayed_post_claim_observation() -> Result<()> {
-    exercise_console_revision(true).await
-}
-
-async fn exercise_console_revision(delay_post_claim_read: bool) -> Result<()> {
-    use crate::common::registry::request;
-    use airk_core::{
-        catalog_management::{CatalogEntity, CatalogItem, CatalogOperation, CatalogRequest},
-        index_catalog::CatalogRevision,
-        service::{JobKind, RequestKey},
-    };
-    let (install, fixture) = review_fixture(std::env::var_os("AIRK_TEST_I4_CONSOLE"))?;
-    let service = install.start()?;
-    let installed = service.installation();
-    let source = Path::new(&fixture.registrations[2].root);
-    // Shutdown removes a successful I4 installation. A failed run keeps its complete transcript.
-    let exchange = installed.root.join("passage-observations");
-    fs::create_dir(&exchange)?;
-    let mut command = fixture_child_command("python");
-    command
-        .creation_flags(0x0800_0000)
-        .args(["-B", "scripts/ui-review/passage_revision.py"])
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .arg(&installed.airkctl)
-        .arg(&installed.control)
-        .arg(source)
-        .arg(&exchange);
-    command.env(
-        "AIRK_TEST_I4_RECONNECT_SERVICE",
-        service.process_id().to_string(),
-    );
-    command.env_remove("AIRK_TEST_UI_DELAY_POST_CLAIM_READ");
-    if delay_post_claim_read {
-        command.env(
-            "AIRK_TEST_UI_DELAY_POST_CLAIM_READ",
-            service.process_id().to_string(),
-        );
-    }
-    let mut terminal = OwnedProcess::start_with_process_limit(command, 8)?;
-    async fn ready(terminal: &mut OwnedProcess, exchange: &Path, stage: &str) -> Result<()> {
-        let deadline = Instant::now() + Duration::from_secs(45);
-        while !exchange.join(format!("{stage}.ready")).exists() {
-            ensure!(
-                terminal.child.try_wait()?.is_none() && Instant::now() < deadline,
-                "console failed before {stage} at driver step {}: {}",
-                fs::read_to_string(exchange.join("driver-step.txt")).unwrap_or_default(),
-                fs::read_to_string(exchange.join("failure.txt")).unwrap_or_default()
-            );
-            tokio::time::sleep(Duration::from_millis(40)).await;
-        }
-        Ok(())
-    }
-    ready(&mut terminal, &exchange, "reconnected").await?;
-    let held_frame = fs::read_to_string(exchange.join("reconnected-with-service-held.txt"))?;
-    ensure!(
-        held_frame.contains("Press F5 to review the draft.") && held_frame.contains("> exc"),
-        "the restored draft and retained filter did not paint while the disposable service was held"
-    );
-    let ControlResponse::Logs { page } =
-        request(&fixture.control, ControlMethod::Logs { limit: 32 }).await?
-    else {
-        anyhow::bail!("disposable service connection diagnostics unavailable")
-    };
-    let owner_drops: Vec<_> = page
-        .records
-        .iter()
-        .filter(|row| {
-            row.kind == airk_core::service_logs::LogKind::ConnectionFailed
-                && row.code.as_deref() == Some("owner_channel_disconnected")
-        })
-        .collect();
-    ensure!(
-        matches!(owner_drops.as_slice(), [row] if row.count == 1 && row.job.is_none() && row.project.is_none()),
-        "expected one content-free owner disconnect diagnostic"
-    );
-    fs::write(
-        exchange.join("reconnected.done"),
-        b"owner disconnect checked",
-    )?;
-    ready(&mut terminal, &exchange, "publication").await?;
-    let project = fixture.registrations[2].binding;
-    let response = request(
-        &fixture.control,
-        ControlMethod::Pause {
-            project,
-            paused: false,
-        },
-    )
-    .await?;
-    ensure!(
-        matches!(response, ControlResponse::Registered { project } if !project.paused),
-        "index did not resume"
-    );
-    let excerpt = source.join("api/relationship.ts");
-    let mut changed = fs::read(&excerpt)?;
-    changed.extend_from_slice(b"\n// The private fixture published another indexed revision.\n");
-    fs::write(excerpt, changed)?;
-    super::management_evidence::publish_job(&fixture, 2, JobKind::Index, [83; 16]).await?;
-    fs::write(exchange.join("publication.done"), b"published")?;
-
-    async fn apply_catalog_change(
-        control: &Path,
-        revision: CatalogRevision,
-        nonce: u8,
-        operation: CatalogOperation,
-    ) -> Result<()> {
-        let ControlResponse::RequestEpoch { namespace, epoch } =
-            request(control, ControlMethod::RequestEpoch).await?
-        else {
-            anyhow::bail!("fixture request epoch unavailable")
-        };
-        let mutation = CatalogRequest {
-            caller: Incarnation::from_bytes([84; 16]),
-            key: RequestKey {
-                namespace,
-                epoch,
-                nonce: Incarnation::from_bytes([nonce; 16]),
-            },
-            expected_catalog_revision: revision,
-            operation,
-        };
-        let ControlResponse::CatalogPreview { preview_digest, .. } = request(
-            control,
-            ControlMethod::CatalogPreview {
-                request: mutation.clone(),
-            },
-        )
-        .await?
-        else {
-            anyhow::bail!("fixture catalog change did not preview")
-        };
-        let response = request(
-            control,
-            ControlMethod::CatalogApply {
-                request: mutation,
-                preview_digest,
-            },
-        )
-        .await?;
-        ensure!(
-            matches!(response, ControlResponse::CatalogApplied { .. }),
-            "fixture catalog change did not apply: {}",
-            serde_json::to_string(&response)?
-        );
-        Ok(())
-    }
-
-    ready(&mut terminal, &exchange, "other-project").await?;
-    apply_catalog_change(
-        &fixture.control,
-        pipe::clock(&fixture.control).await?.revision,
-        85,
-        CatalogOperation::CreateProject {
-            id: QueryProjectId::from_identity(Incarnation::from_bytes([86; 16])),
-            name: "Unrelated fixture project".into(),
-        },
-    )
-    .await?;
-    fs::write(
-        exchange.join("other-project.done"),
-        b"unrelated project created",
-    )?;
-
-    ready(&mut terminal, &exchange, "narrowed-project").await?;
-    let revision = pipe::clock(&fixture.control).await?.revision;
-    let project_id = fixture.projects[2];
-    let index_id = fixture.indexes[2];
-    let read_catalog = |entity| {
-        request(
-            &fixture.control,
-            ControlMethod::CatalogDetail {
-                entity,
-                expected_catalog_revision: Some(revision),
-            },
-        )
-    };
-    let ControlResponse::CatalogDetail { detail, .. } =
-        read_catalog(CatalogEntity::Project { id: project_id }).await?
-    else {
-        anyhow::bail!("fixture Project did not resolve")
-    };
-    let Some(CatalogItem::Project(project)) = detail.item else {
-        anyhow::bail!("fixture Project is absent")
-    };
-    let ControlResponse::CatalogDetail { detail, .. } = read_catalog(CatalogEntity::Membership {
-        project_id,
-        index_id,
-    })
-    .await?
-    else {
-        anyhow::bail!("fixture membership did not resolve")
-    };
-    let Some(CatalogItem::Membership(mut membership)) = detail.item else {
-        anyhow::bail!("fixture membership is absent")
-    };
-    let [root] = membership.scope.as_mut_slice() else {
-        anyhow::bail!("expected one source root in the original membership")
-    };
-    ensure!(
-        root.path.is_empty(),
-        "expected read access to the whole source root"
-    );
-    // Keep the index readable, but withdraw access to api/relationship.ts.
-    root.path = "impl".into();
-    let previous_membership_revision = membership.revision;
-    membership.revision = previous_membership_revision.next()?;
-    apply_catalog_change(
-        &fixture.control,
-        revision,
-        87,
-        CatalogOperation::SetMembership {
-            expected_membership_revision: Some(previous_membership_revision),
-            expected_scope_revision: project.scope_revision,
-            membership,
-        },
-    )
-    .await?;
-    fs::write(
-        exchange.join("narrowed-project.done"),
-        b"membership narrowed to impl",
-    )?;
-    let deadline = Instant::now() + Duration::from_secs(40);
-    loop {
-        if let Some(status) = terminal.child.try_wait()? {
-            ensure!(
-                status.success(),
-                "terminal failed: {}",
-                fs::read_to_string(exchange.join("failure.txt")).unwrap_or_default()
-            );
-            break;
-        }
-        ensure!(Instant::now() < deadline, "terminal verification timed out");
-        tokio::time::sleep(Duration::from_millis(40)).await;
-    }
-    let scope_change = fs::read_to_string(exchange.join("scope-change.txt"))?;
-    ensure!(
-        scope_change.contains("Draft kept. Run /search again."),
-        "missing scope-change notice: {scope_change}"
-    );
-    for entry in fs::read_dir(&exchange)? {
-        let entry = entry?;
-        if entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with("admission-")
-        {
-            for line in fs::read_to_string(entry.path())?.lines() {
-                eprintln!("I4 admission {line}");
-            }
-        }
-    }
-    service.shutdown()?;
-    Ok(())
 }

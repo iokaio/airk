@@ -28,7 +28,6 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
     seed_recording_catalog(&fixture, &isolated)?;
     fixture.control = isolated.control.clone();
     let service = tokio::task::spawn_blocking(move || isolated.start()).await??;
-    assert_capture_only_callbacks(&fixture, &parent)?;
     let index = fixture.indexes[2];
     let project = fixture.projects[2];
     let clock = pipe::clock(&fixture.control).await?;
@@ -174,7 +173,8 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
         .await?,
         retained
     );
-    assert_eq!(workbench_mcp(&mut mcp, 2, "trail_query", &query)?, retained);
+    let public = mcp.call_mcp(2, "trail_query", query.clone())?;
+    http::assert_open_read_refused(&public)?;
 
     // A plausible recording address is never a grant to the observed row.
     let forged = json!({"session": id(211), "capture":"outline"});
@@ -313,47 +313,5 @@ fn seed_recording_catalog(
     ServiceRegistry::open_saved(control)?
         .catalog_state()?
         .context("I4 catalog was not activated")?;
-    Ok(())
-}
-
-fn assert_capture_only_callbacks(fixture: &Fixture, parent: &Path) -> Result<()> {
-    let cases = [
-        ("claude-code", None),
-        ("codex", None),
-        ("copilot", Some("sessionStart")),
-    ];
-    for (client, event) in cases {
-        let profile = parent.join(client);
-        fs::create_dir(&profile)?;
-        let input = if event.is_some() {
-            json!({"sessionId":"unbound-capture-fixture","cwd":profile,"source":"new"})
-        } else {
-            json!({"session_id":"unbound-capture-fixture","cwd":profile,"hook_event_name":"SessionStart","source":"startup"})
-        };
-        let mut adapter = Ctl::new();
-        adapter
-            .without_installation()
-            .arg("--service-runtime-dir")
-            .arg(&fixture.control);
-        adapter
-            .args(["hook", client])
-            .args(event)
-            .input(serde_json::to_vec(&input)?);
-        let output = adapter.output_until(Instant::now() + Duration::from_secs(3))?;
-        assert!(
-            output.status.success() && output.stdout.is_empty() && output.stderr.is_empty(),
-            "{output:?}"
-        );
-    }
-    for name in [
-        "agent-sessions.json",
-        "agent-trace.jsonl",
-        "workbench-records",
-    ] {
-        assert!(
-            !fixture.control.join(name).exists(),
-            "unbound hooks created {name}"
-        );
-    }
     Ok(())
 }

@@ -22,6 +22,27 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Trim refuses agent evidence before resolving any requested scope or settings.
+#[track_caller]
+pub fn assert_open_read_refused(response: &Value) -> Result<()> {
+    let expected = json!({
+        "error": {
+            "code": "scoped_read_unavailable",
+            "message": "Open read refused: scoped_read_unavailable."
+        }
+    });
+    let reply = &response["result"];
+    assert_eq!(reply["isError"], true, "{response}");
+    assert_eq!(reply["structuredContent"], expected, "{response}");
+    let content = reply["content"].as_array().context("MCP content")?;
+    assert_eq!(content.len(), 1, "{response}");
+    assert_eq!(content[0]["type"], "text", "{response}");
+    let text: Value =
+        serde_json::from_str(content[0]["text"].as_str().context("MCP refusal text")?)?;
+    assert_eq!(text, expected, "{response}");
+    Ok(())
+}
+
 const TIMEOUT: Duration = Duration::from_secs(90);
 /// The gateway closes a keep-alive connection that waits 15 s for a request
 /// head (`http_gateway` header read timeout). A request sent this long after

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Response-mode precedence through native control, editor I2 and HTTP MCP.
+//! Native and editor response modes, with Trim refusals on loopback MCP.
 
 use super::super::*;
 
@@ -46,22 +46,16 @@ async fn management_runtime_editor_response_default_yields_to_explicit_mode() ->
                 "tools/call",
                 json!({"name":tool,"arguments":explicit}),
             )?;
-            ensure!(overridden.get("error").is_none(), "{label}: {overridden}");
-            let overridden = &overridden["result"];
-            ensure!(overridden["isError"] != true, "{label}: {overridden}");
-            let native = override_session.pipe(&fixture, tool, &explicit).await?;
-            ensure!(native["isError"] != true, "{label}: {native}");
-            let native = body(&native)?;
-            assert_parity(&format!("{label} explicit MCP"), &native, &body(overridden)?)?;
+            http::assert_open_read_refused(&overridden)?;
             let selected = default_session.request(
                 id + 1,
                 "tools/call",
                 json!({"name":tool,"arguments":args}),
             )?;
-            ensure!(selected.get("error").is_none(), "{label}: {selected}");
-            let selected = &selected["result"];
-            ensure!(selected["isError"] != true, "{label}: {selected}");
-            assert_parity(&format!("{label} default MCP"), &native, &body(selected)?)?;
+            http::assert_open_read_refused(&selected)?;
+            let native = override_session.pipe(&fixture, tool, &explicit).await?;
+            ensure!(native["isError"] != true, "{label}: {native}");
+            let native = body(&native)?;
 
             let invoked = editor.call(json!({"invoke":{
                 "argv":["tools","call",tool,"--index",index,"--args",explicit.to_string()],

@@ -2,9 +2,9 @@
 //! Privacy parity through the native Records and exact detail transports.
 
 use super::super::{
-    AgentParitySession, Ctl, Fixture, McpSession, http, pipe, record_cli_envelope,
-    record_mcp_envelope, record_session_envelope, record_session_invoke,
-    surface_closure::{browser, browser_read, capture_record_console},
+    AgentParitySession, Ctl, Fixture, McpSession, assert_record_mcp_refused, http, pipe,
+    record_cli_envelope, record_session_envelope, record_session_invoke,
+    surface_closure::{browser, browser_read},
     workbench_policy,
 };
 use airk_core::{
@@ -266,7 +266,6 @@ impl Reads<'_> {
         &self,
         i2: &mut AgentParitySession,
         detail_i2: &mut AgentParitySession,
-        lane: &str,
     ) -> Result<Vec<Value>> {
         let project = self.project.to_string();
         let index = self.indexes[0].to_string();
@@ -291,16 +290,7 @@ impl Reads<'_> {
         ];
         let owner = cli(&argv)?;
         let window = record_session_envelope(&record_session_invoke(i2, &argv, 0)?)?;
-        let console = capture_record_console(
-            self.fixture,
-            self.project,
-            &self.indexes,
-            "/records --limit 3 --max-bytes 4096",
-            lane,
-            None,
-        )?;
         assert_eq!(owner, window);
-        assert_eq!(owner, console);
 
         let titles = browser_read(
             self.fixture,
@@ -325,7 +315,7 @@ impl Reads<'_> {
             );
         }
         let expected_witnesses = json!([{"event_id":id(30)}]);
-        let mut packets = vec![owner.clone(), window, console, titles.clone()];
+        let mut packets = vec![owner.clone(), window, titles.clone()];
         for (offset, (key, class, cli_class)) in [
             (10, "activity", "activity"),
             (11, "selected_evidence", "selected-evidence"),
@@ -378,74 +368,34 @@ impl Reads<'_> {
         Ok(packets)
     }
 
-    async fn capture_mcp(&self, mcp: &mut McpSession, mut request_id: u64) -> Result<Vec<Value>> {
-        assert_eq!(
-            workbench_policy(self.fixture, None).await?["full_text"],
-            false
-        );
-        let mut read = |args: &Value| {
-            let result = record_mcp_envelope(mcp, request_id, args);
-            request_id += 1;
-            result
-        };
-        let mut packets = Vec::new();
-        for (disclosure, full_text) in [("titles_only", false), ("full_text", true)] {
-            if full_text {
-                assert_eq!(
-                    workbench_policy(self.fixture, Some(true)).await?["full_text"],
-                    true
-                );
+    async fn assert_mcp_refuses_witness_reads(&self, mcp: &mut McpSession) -> Result<()> {
+        for (request_id, full_text) in [(100, false), (110, true)] {
+            assert_eq!(
+                workbench_policy(self.fixture, Some(full_text)).await?["full_text"],
+                full_text
+            );
+            assert_record_mcp_refused(
+                mcp,
+                request_id,
+                &json!({
+                    "view":"list","project_id":self.project,"limit":3,"max_bytes":4096
+                }),
+            )?;
+            for (offset, key, class) in [(1, 10, "activity"), (2, 11, "selected_evidence")] {
+                assert_record_mcp_refused(
+                    mcp,
+                    request_id + offset,
+                    &json!({
+                        "view":"detail","ref":{"class":class,"id":id(key)},"max_bytes":4096
+                    }),
+                )?;
             }
-            let envelope = read(&json!({
-                "view":"list","project_id":self.project,"limit":3,"max_bytes":4096
-            }))?;
-            let result = &envelope["structuredContent"];
-            assert_eq!(result["schema"], "airk.workbench.read-work-list/1");
-            let page = &result["result"];
-            assert_eq!(page["project_id"], json!(self.project));
-            assert_eq!(page["index_id"], json!(self.indexes[0]));
-            assert_eq!(page["disclosure"], disclosure);
-            assert_eq!(page["next_cursor"], Value::Null);
-            let records = page["records"].as_array().context("MCP record list")?;
-            assert_eq!(records.len(), 2);
-
-            for (row, (key, class, title)) in records.iter().zip([
-                (10, "activity", "Activity"),
-                (11, "selected_evidence", "Selected evidence"),
-            ]) {
-                let reference = json!({"class":class,"id":id(key)});
-                assert_eq!(row["status"], "found");
-                assert_eq!(row["ref"], reference);
-                let detail = read(&json!({"view":"detail","ref":reference,"max_bytes":4096}))?;
-                let result = &detail["structuredContent"];
-                assert_eq!(result["schema"], "airk.workbench.read-work/1");
-                let page = &result["result"];
-                assert_eq!(page["status"], "found");
-                assert_eq!(page["ref"], reference);
-                assert_eq!(page["view"], "detail");
-                assert_eq!(page["disclosure"], disclosure);
-                assert_eq!(page["references"], json!([]));
-                assert_eq!(page["next_cursor"], Value::Null);
-
-                for record in [&row["record"], &page["record"]] {
-                    assert_eq!(record["title"], title);
-                    if full_text {
-                        let body = &record["full_text"]["body"];
-                        assert_eq!(body["class"], class);
-                        assert_eq!(body["witnesses"], json!([{"event_id":id(30)}]));
-                    } else {
-                        assert_eq!(record["full_text"], Value::Null);
-                    }
-                }
-                packets.push(detail);
-            }
-            packets.push(envelope);
         }
         assert_eq!(
             workbench_policy(self.fixture, Some(false)).await?["full_text"],
             false
         );
-        Ok(packets)
+        Ok(())
     }
 }
 
@@ -489,13 +439,10 @@ async fn record_witnesses_cannot_change_list_or_exact_detail_across_transports()
         selection,
     };
     let before = reads
-        .capture(&mut i2, &mut detail_i2, "witness-records-before.jsonl")
+        .capture(&mut i2, &mut detail_i2)
         .await
         .context("read before inserting private witnesses")?;
-    let before_mcp = reads
-        .capture_mcp(&mut mcp, 100)
-        .await
-        .context("read MCP before inserting private witnesses")?;
+    reads.assert_mcp_refuses_witness_reads(&mut mcp).await?;
     insert_private_witnesses(
         &fixture,
         project,
@@ -505,14 +452,10 @@ async fn record_witnesses_cannot_change_list_or_exact_detail_across_transports()
     )
     .context("insert private case and MCP witness targets and references")?;
     let after = reads
-        .capture(&mut i2, &mut detail_i2, "witness-records-after.jsonl")
+        .capture(&mut i2, &mut detail_i2)
         .await
         .context("read after inserting private witnesses")?;
     assert_eq!(before, after);
-    let after_mcp = reads
-        .capture_mcp(&mut mcp, 200)
-        .await
-        .context("read MCP after inserting private witnesses")?;
-    assert_eq!(before_mcp, after_mcp);
+    reads.assert_mcp_refuses_witness_reads(&mut mcp).await?;
     Ok(())
 }

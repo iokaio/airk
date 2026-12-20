@@ -43,7 +43,8 @@ alone. [Current trail read and disclosure](../workbench_records/READ_CONTRACT.md
 ## Decision A2: the `covering_tests` reply, `airk.agent.tests/1`
 
 Input: `path` (an indexed file) and optional `symbol` (one name the file
-defines). Output, `CoveringTests`:
+defines). Under Trim Decision 180, the native argument decoder refuses
+`assist_rank_permit` as an unknown field. Output, `CoveringTests`:
 
 | Field | Meaning |
 | --- | --- |

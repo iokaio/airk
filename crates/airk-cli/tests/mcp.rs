@@ -1206,9 +1206,8 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
     let fallback_refused = fallback.call(2, "help", invalid_help)?;
     assert_eq!(fallback_refused["result"]["isError"], true);
     drop(fallback);
-    // The agent surface (decision A13): find_code over the default terse HTTPS
-    // session. Full mode and a status request change neither the revision nor
-    // the locations, and the reply carries no readiness envelope to repeat.
+    // The loopback gate applies to every requested rendering mode. The native
+    // read still compares revisions and locations across those modes.
     let mut values: Vec<Value> = Vec::new();
     for (id, args) in [
         (2, json!({"query":"response_fixture"})),
@@ -1219,11 +1218,15 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
         ),
         (5, json!({"query":"response_fixture","include_status":true})),
     ] {
-        let response = session.read_retry(id, "find_code", args)?;
-        anyhow::ensure!(response["result"]["isError"] != true, "{response}");
-        values.push(serde_json::from_str::<Value>(
-            response["result"]["content"][0]["text"].as_str().unwrap(),
-        )?);
+        let response = session.read_retry(id, "find_code", args.clone())?;
+        common::http::assert_open_read_refused(&response)?;
+        values.push(native_payload(&open_call(
+            root.path(),
+            state.path(),
+            "project-a",
+            "find_code",
+            &args,
+        )?)?);
     }
     let body = |value: &Value| -> Value {
         // The reply may sit inside a scoped envelope; find it by its schema.
@@ -1366,9 +1369,7 @@ fn durable_key_reads_match_cli_and_mcp_and_reject_filter_combinations() -> anyho
     Ok(())
 }
 
-/// The two agent tools (`agent_assist/CONTRACT.md` decisions A9, A10 and A13): HTTPS MCP, the
-/// open `tools call` that Explorer and Workbench use, and the scoped CLI session read the same
-/// complete replies; the seven earlier tools are refused on MCP and kept by the CLI.
+/// Trim gates loopback evidence while both native CLI selections retain Find and Related.
 #[test]
 fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
@@ -1399,17 +1400,6 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
     );
     session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
     session.wait_source_idle()?;
-    let payload = |result: Value| -> anyhow::Result<Value> {
-        anyhow::ensure!(
-            result["result"]["isError"] != true && result.get("error").is_none(),
-            "{result}"
-        );
-        Ok(serde_json::from_str(
-            result["result"]["content"][0]["text"]
-                .as_str()
-                .expect("tool JSON"),
-        )?)
-    };
     let mut id = 2;
     for (public, native, args, schema) in [
         (
@@ -1426,37 +1416,48 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
         ),
     ] {
         assert!(airk_core::tool_names::on_mcp(public));
-        let mut expected = payload(json!({"result": open_call(
-            root.path(),
-            state.path(),
-            "project-a",
-            native,
-            &args,
-        )?}))?;
-        let mut actual = payload(session.read_retry(id, public, args.clone())?)?;
+        let public_reply = session.read_retry(id, public, args.clone())?;
+        common::http::assert_open_read_refused(&public_reply)?;
         id += 1;
-        common::read_retry::normalize_dated_readiness_pair(&mut expected, &mut actual, 1)?;
-        for value in [&mut expected, &mut actual] {
-            common::read_retry::evidence_for_comparison(value)?;
+        for body in [
+            native_payload(&open_call(
+                root.path(),
+                state.path(),
+                "project-a",
+                native,
+                &args,
+            )?)?,
+            scoped_tool_payload(root.path(), state.path(), "project-a", native, &args)?,
+        ] {
+            let text = body.to_string();
+            assert!(text.contains(schema), "{public}: {text}");
+            assert!(text.contains("tariff.py"), "{public}: {text}");
         }
-        assert_eq!(
-            expected, actual,
-            "{public}: MCP and the open CLI read differ"
-        );
-        let text = actual.to_string();
-        assert!(text.contains(schema), "{public}: {text}");
-        assert!(text.contains("tariff.py"), "{public}: {text}");
-        // The reviewed scoped session reads the same reply body.
-        let scoped = scoped_tool_payload(root.path(), state.path(), "project-a", native, &args)?;
-        assert!(scoped.to_string().contains(schema), "{public}: {scoped}");
     }
-    // Typed errors reach the agent intact.
-    let refused = session.call(id, "find_code", json!({"query":"apply_tariff","limit":0}))?;
+    let invalid = json!({"query":"apply_tariff","limit":0});
+    common::http::assert_open_read_refused(&session.call(id, "find_code", invalid.clone())?)?;
     id += 1;
-    assert_eq!(refused["result"]["isError"], true, "{refused}");
-    let body: Value =
-        serde_json::from_str(refused["result"]["content"][0]["text"].as_str().unwrap())?;
-    assert_eq!(body["error"]["code"], "invalid_input", "{body}");
+    // Native admission still returns the underlying argument refusal.
+    let mut invalid = open_command(
+        root.path(),
+        state.path(),
+        "project-a",
+        "find_code",
+        &invalid,
+    );
+    let output = invalid.output()?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let envelope: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(envelope["isError"], true, "{envelope}");
+    let body: Value = serde_json::from_str(
+        envelope["content"][0]["text"]
+            .as_str()
+            .expect("native argument refusal"),
+    )?;
+    assert_eq!(
+        body["error"],
+        json!({"code":"invalid_input","message":"limit must be 1..32"})
+    );
     // An earlier tool is refused on MCP (`call` checks UNKNOWN_TOOL) and the CLI still answers it.
     let kept = session.call(id, "find_definition", json!({"name":"apply_tariff"}))?;
     assert_ne!(kept["result"]["isError"], true, "{kept}");

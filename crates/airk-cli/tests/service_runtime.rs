@@ -2005,8 +2005,11 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
         Ok(observation.instance)
     };
     let original_instance = health_instance()?;
-    // U110: no credential; the session names the fixture's index per read.
-    let mut session = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
+    // The configured scope cannot admit evidence. Release Help stays unscoped.
+    let mut session = common::http::HttpMcpSession::start_configured(
+        &service.control,
+        &service.reviewed_scope().index_id.to_string(),
+    )?;
     let initialized = session.request(1,"initialize", serde_json::json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"airk-original-test","version":"1"}}))?;
     ensure!(
         initialized["result"]["serverInfo"]["name"] == "airk",
@@ -2021,20 +2024,21 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
     let help = session.request(
         4,
         "tools/call",
-        serde_json::json!({"name":"airk_help","arguments":{"question":"How do I install the hooks for Claude Code?"}}),
+        serde_json::json!({"name":"airk_help","arguments":{"topic":"workbench-feedback"}}),
     )?;
     let body: serde_json::Value = serde_json::from_str(
         help["result"]["content"][0]["text"]
             .as_str()
             .context("help text")?,
     )?;
-    ensure!(
-        body["documents"]
-            .as_array()
-            .context("help documents")?
-            .iter()
-            .any(|doc| doc["id"] == "hooks-install"),
-        "agent help did not identify its installation document"
+    assert_ne!(help["result"]["isError"], true, "{help}");
+    assert_eq!(help["result"]["structuredContent"], body);
+    assert_eq!(body["topic"], "workbench-feedback");
+    assert!(
+        body["content"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()),
+        "{body}"
     );
     let retired = session.request(
         5,
@@ -2068,28 +2072,13 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
         "native catalog exposed management"
     );
     let query = serde_json::json!({"query":"cobalt harbor"});
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let evidence = loop {
-        ensure!(
-            Instant::now() < deadline,
-            "HTTPS read retry deadline exhausted"
-        );
-        let reply = session.request(
-            3,
-            "tools/call",
-            serde_json::json!({"name":"find_code","arguments":query}),
-        )?;
-        let Some(retry) = read_retry::within(&reply["result"], deadline) else {
-            break reply;
-        };
-        std::thread::sleep(retry.delay);
-    };
-    ensure!(
-        evidence["id"] == 3
-            && evidence.to_string().contains("original.txt")
-            && evidence.to_string().contains("cobalt harbor"),
-        "HTTPS lost original evidence"
-    );
+    let evidence = session.request(
+        3,
+        "tools/call",
+        serde_json::json!({"name":"find_code","arguments":query}),
+    )?;
+    assert_eq!(evidence["id"], 3);
+    common::http::assert_open_read_refused(&evidence)?;
 
     // Both HTTP sessions share the service, not each other's transport lifetime.
     let mut survivor = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
@@ -2120,10 +2109,7 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
         "tools/call",
         serde_json::json!({"name":"find_code","arguments":query}),
     )?;
-    ensure!(
-        evidence["result"]["isError"] != true && evidence.to_string().contains("original.txt"),
-        "surviving HTTPS session lost original source evidence"
-    );
+    common::http::assert_open_read_refused(&evidence)?;
     survivor.close()?;
     ensure!(
         health_instance()? == original_instance,

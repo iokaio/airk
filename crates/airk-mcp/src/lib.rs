@@ -355,10 +355,6 @@ pub struct CoveringTestsArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub assist_hook: Option<bool>,
-    /// Retained input accepted for compatibility. It grants no ranking or scope.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub assist_rank_permit: Option<String>,
     /// Collection-relative indexed path of the code under test, never an absolute path.
     pub path: String,
     /// One name the file defines, to narrow the links to that symbol.
@@ -1878,6 +1874,32 @@ mod tests {
         assert_eq!(response["indexing"]["level"], "agent_lean");
         assert_eq!(response["freshness"]["live_source_verified"], false);
         assert!(response.get("freshness").is_some());
+    }
+
+    #[tokio::test]
+    async fn covering_tests_refuses_retired_rank_permit_as_an_unknown_field() -> anyhow::Result<()>
+    {
+        let root = tempfile::tempdir()?;
+        let data = tempfile::tempdir()?;
+        let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+        let tools = local::LocalTools::new(kernel).await?;
+        let request = json!({"path":"src/lib.rs","assist_rank_permit":"obsolete"});
+        let result = tools
+            .call(
+                "airk_covering_tests".into(),
+                serde_json::from_value(request)?,
+            )
+            .await?;
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        let [content] = result.content.as_slice() else {
+            anyhow::bail!("expected one native argument refusal: {result:?}");
+        };
+        let text = content.as_text().expect("native argument refusal text");
+        assert!(
+            text.text.contains("unknown field `assist_rank_permit`"),
+            "{result:?}"
+        );
+        Ok(())
     }
 
     #[tokio::test]

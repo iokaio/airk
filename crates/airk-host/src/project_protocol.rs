@@ -206,7 +206,7 @@ pub struct Query {
 #[cfg(test)]
 #[test]
 fn query_preserves_ordinary_bytes_and_refuses_retired_allocations() -> serde_json::Result<()> {
-    let ordinary = r#"{"frontend":null,"tool":"airk_status","arguments":{},"native":null,"status_receipt":{}}"#;
+    let ordinary = r#"{"frontend":null,"tool":"airk_status","arguments":{},"native":null,"status_receipt":{"schema":"airk.status.receipt/2"}}"#;
     let query: Query = serde_json::from_str(ordinary)?;
     assert_eq!(serde_json::to_string(&query)?, ordinary);
     for field in ["context_partition", "answer_partition"] {

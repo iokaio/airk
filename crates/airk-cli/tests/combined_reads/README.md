@@ -1,10 +1,10 @@
 # Combined read integration tests
 
 These tests drive an isolated native service over its control pipe, the
-framed editor session, and HTTP MCP. The management runtime case uses a
-private catalog fixture and exercises the same response-mode header as the
-VS Code MCP provider. It compares explicit and default modes with the native
-reply for `find_code` and `related_code` in the same named index.
+framed editor session, and HTTP MCP. The management runtime case checks native and
+editor `find_code` and `related_code` results for explicit response modes.
+Loopback MCP refuses evidence regardless of the connection default or an
+explicit response mode.
 
 Run the focused case with `cargo nextest run --profile ci -p airk-cli --test combined_reads --locked --timings -E 'test(management_runtime_editor_response_default_yields_to_explicit_mode)'`.
 Windows foreground cases require the debug `airk-cli/test-i4-fixture`
@@ -54,18 +54,24 @@ catalog. The `open` row sends an invalid bookmark to exercise launch
 admission without opening a desktop window. The case also deletes one
 fixture set and retires its index through the reviewed CLI path.
 
-The Windows recording case uses the debug-only I4 fixture. It checks the
-silent CLI callbacks for three vendor event shapes with disposable cwd
-folders, then inserts independent console evidence through the native
-recording registry. It compares the retained outline through the owner
-pipe, CLI, framed window session, authenticated project HTTP API and MCP.
+The Windows recording case uses the debug-only I4 fixture. It inserts
+independent console evidence through the native recording registry and
+compares the retained outline through the owner
+pipe, CLI, framed window session and authenticated project HTTP API. Loopback
+MCP refuses access to the retained witness.
 Run with `test-i4-fixture` and select
 `test(recording_retains_failed_console_witness_across_real_transports)`.
 
 
 ## Reproducing parity and lease failures
 
-`console_opens_projects_without_saved_defaults` opens the terminal Workbench in a hidden Windows console for a project from `airk library setup`, a project with one index, a project with several indexes and an empty project. It needs the `test-i4-fixture` feature, `AIRK_ISOLATED_FIXTURE_CLIENT` and `AIRK_TEST_UI_PYTHON`, a Python with pywin32.
+`project_members_are_discoverable_without_saved_defaults` checks project metadata
+for a project created by `airk library setup`, projects with one or several
+indexes, and an empty project. It uses `test-i4-fixture` and
+`AIRK_ISOLATED_FIXTURE_CLIENT`. The clipped citation case compares the same
+search through the native CLI and framed editor session using the debug I4
+client selected by `AIRK_TEST_I4_CONSOLE`. The old interactive console journeys
+belonged to the retired terminal Workbench route.
 
 The MCP regression `frozen_find_observations_preserve_exact_results_through_native_and_framed_mcp` publishes two local indexes once, then drives the same Find evidence through the direct adapter and an in-memory framed MCP connection. The test scripts the second member's response and checks the complete envelope, member coverage, rank count and continuation against each case. A cancellation message reaches an admitted reader before the test releases its response. Run it with `cargo nextest run -p airk-mcp --lib -E 'test(frozen_find_observations)' --locked --timings`.
 

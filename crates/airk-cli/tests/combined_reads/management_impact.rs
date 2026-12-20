@@ -499,7 +499,7 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
     let related_args =
         json!({"target":"wb_probe","purpose":"trace","detail":true,"response_mode":"full"});
     let public_result = public.call_mcp(72, "related_code", related_args.clone())?;
-    assert!(public_result["error"].is_null(), "{public_result}");
+    http::assert_open_read_refused(&public_result)?;
     let cli = Ctl::new()
         .without_installation()
         .arg("--service-runtime-dir")
@@ -522,9 +522,10 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
         String::from_utf8_lossy(&cli.stderr)
     );
     let cli: Value = serde_json::from_slice(&cli.stdout)?;
+    let pipe = public.pipe(fixture, "related_code", &related_args).await?;
     assert_parity(
-        "Impact Related public MCP and open CLI",
-        &body(&public_result["result"])?,
+        "Impact Related open pipe and native CLI",
+        &body(&pipe)?,
         &body(&cli)?,
     )?;
     receipts.push(json!({"open_related_arguments":related_args,"public":public_result,"open_cli":cli,"public_catalog":catalog}));
@@ -762,10 +763,11 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
         );
         let open_cli: Value = serde_json::from_slice(&open_cli.stdout)?;
         let open_mcp = public.call_mcp(id, "related_code", args.clone())?;
-        assert!(open_mcp["error"].is_null(), "{open_mcp}");
+        http::assert_open_read_refused(&open_mcp)?;
+        let open_pipe = public.pipe(fixture, "related_code", &args).await?;
         assert_parity(
-            "Impact Related across two indexes through public MCP and open CLI",
-            &body(&open_mcp["result"])?,
+            "Impact Related across two indexes through native pipe and CLI",
+            &body(&open_pipe)?,
             &body(&open_cli)?,
         )?;
         receipts.push(json!({"open_related_arguments":args,"public":open_mcp,"open_cli":open_cli}));

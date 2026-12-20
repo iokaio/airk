@@ -36,7 +36,7 @@ That is 11 code landings in about 28 hours. The slowest slice, T04c, took four c
 
 | Phase | First dispatch | Steps landed | Phase pass | Elapsed | Failures at phase run | Pushed |
 | --- | --- | --- | --- | --- | --- | --- |
-| Foundation, rest (C5 r1, T05b r3, T04d, T04r repairs) | 20 Dec, about 10:30Z under Decision 181 | T05b r3 landed 20 Dec (review about 40 min after freeze, no coordinator rebuild); C5 landed 20 Dec (r1 compile gate, review ACCEPT, r2 rebase onto T05b with regenerated assets, no re-review); T04r and T04d pending | pending | pending | pending | pending |
+| Foundation, rest (C5 r1, T05b r3, T04d, T04r repairs) | 20 Dec, about 10:30Z under Decision 181 | T05b r3 landed 20 Dec (review about 40 min after freeze, no coordinator rebuild); C5 landed 20 Dec (r1 compile gate, review ACCEPT, r2 rebase onto T05b with regenerated assets, no re-review); T04r landed 20 Dec (candidate 1 CORRECT on three weakened tests, correction r1 ACCEPT); T04d pending | pending | pending | pending | pending |
 | CLI and evidence (T06 to T11) | pending | | | | | |
 | Applications and distribution (T12 to T14) | pending | | | | | |
 

@@ -11,6 +11,22 @@ use serde_json::{Value, json};
 #[test]
 fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later_calls()
 -> Result<()> {
+    // This one isolated journey explicitly exercises usage recording.
+    if std::env::var_os("AIRK_USAGE_MODE").as_deref() == Some("disabled".as_ref()) {
+        let output = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later_calls", "--nocapture"])
+            .env_remove("AIRK_USAGE_MODE")
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "usage fixture failed: {:?}\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return Ok(());
+    }
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let original = "pub fn polar_fixture() -> bool { true }\n";

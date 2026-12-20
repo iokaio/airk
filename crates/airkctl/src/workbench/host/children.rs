@@ -138,11 +138,6 @@ impl Supervisor {
             .is_ok()
     }
 
-    #[cfg(all(windows, test))]
-    pub fn outer_members(&self) -> Vec<u32> {
-        self.outer.member_pids().unwrap()
-    }
-
     pub fn completing(&self) -> bool {
         self.completing
     }

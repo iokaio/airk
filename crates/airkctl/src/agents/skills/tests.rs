@@ -200,7 +200,6 @@ fn profile_skills_roster_and_shared_readers_match_independent_release_expectatio
         "manage-service",
         "jobs-logs-usage",
         "conversation-settings",
-        "local-scoring",
         "connect-editor",
     ];
     expected.sort_unstable();
