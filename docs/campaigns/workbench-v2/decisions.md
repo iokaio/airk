@@ -209,3 +209,13 @@ Local inference and vectors (T04c):
 - **E9.** Native tokenizer usage calibration is retired and the `tokenizers` dependency is removed. Calibration keeps only its remote-tokenization path.
 
 The features and dependencies removed are `local-inference`, `bundled-model`, `gte-model-tests`, Candle, `tokenizers`, `diskann` and `diskann-vector`. The `airk-inference` crate is removed only after each live caller has a reviewed surviving owner. Persisted provider completion or exclusion witnesses are not covered by this decision; if implementation finds one, it comes back for a decision. Source protection, consent, installation recovery and the package matrix remain in force.
+## Decision 178 · Remove the provider completion ledger and provider drain recovery
+
+**Owner decision, 19 December 2026:** remove both now. During T04c, implementation found two stores of local-inference state that lie outside the index. Decision 177 left them open.
+
+- **Completion ledger.** The writer and reader of the native completion ledger (`crates/airk-inference/src/inference_completion_ledger.rs`) are removed, together with the native ledger witnesses that catalog admission uses. Version 1.10 neither writes nor reads `provider-completions/`. Existing files stay where they are, unread, until an explicit purge removes them.
+- **Provider drain records.** Removed: the inference guardian that writes provider drain records, `recover_provider_drains` and `worker_provider_drains`, and the catalog admission gate that waits for those records to settle. A new service registry no longer creates `service_provider_drains`. In an existing registry the table stays, unread. Resource observations drop the provider drain counters.
+- **Recovery owner.** Installer replacement of a 1.9.x installation stops the old runtime images, including any inference helper, before the 1.10 service starts. That is the only surviving recovery. T05 proves it.
+- **The `airk-inference` crate.** Nothing else depends on it, so T04c removes it in its manifest step (C5).
+
+The owner accepted the risk: a 1.9.x helper process that installer replacement missed is no longer tracked by AIRK.
