@@ -1435,3 +1435,10 @@ The next phase installer must be tested as an upgrade from 1.9.201 and from 1.9.
 **P202 contract r2 and S0 r2 review: CORRECT on both** (P202/contract/review/r2-review.md D4FC49F2…25B1). Sol reproduced the worked digest and token. Three corrections remain, and the coordinator accepted the review's own text for each: separate caller and resolved base types with one service-wide availability fence, guarded delivery from the first tree landing, and a strict decoder for nested locator fields. The contract writer is applying them as r3 (ctx_7d409ffd75a0), and Sol then checks only those differences.
 
 **T06b is split to shorten the critical path.** T06b keeps repository discovery, the roster and the report of files omitted by format. T06c takes registry schema 14, groups, agent availability, the folder tree, the shared scope and token codec, and removal of the retired job kinds. T06c started from 74648c0ed (ctx_5d7003507999, trim-t06c-catalog). T06b lands first.
+**T06a review: CORRECT** (P202/T06a/review/review.md 56B9E6F7…F251). Five blockers: wall-clock comparison can hide a gap, the Windows watcher library drops lost-notice signals, a refresh can be certified by another job's proof, a failed refresh can replace the previous publication, and a narrowed agent read can reveal other work in the folder. The writer is correcting them (ctx_4529c233cffa). Coordinator rulings (P202/T06a/lead/correction-r1-task.md):
+- `current` is a dated statement with no known outstanding change. It needs no native barrier, but it never survives a known or possible gap.
+- An explicit refresh keeps the previous publication until its own final commit.
+- The owner always gets the whole folder's report. A caller without authority for the whole folder gets only `current` with its date, or `unknown` with one reason. That caller can still tell the two apart; this is the accepted limit.
+- Interleaving a large first scan with other folders is deferred.
+
+**T06w started** (ctx_370cf23eade4, trim-t06w-watcher). It replaces the notify backend on Windows with a small AIRK adapter that reports lost notices and failed watches. It adds no dependency and lands after T06a.
