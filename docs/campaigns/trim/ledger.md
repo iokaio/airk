@@ -1532,3 +1532,7 @@ The coordinator checks this correction and lands T10 without a fifth Sol round, 
 - The program files stay open until their signature is checked. The coordinator did not require more. Only the same user could swap a file between two checks, and that user can also swap it afterwards. This is one documented limit.
 
 **1.9.201 evidence.** Sol checked the 66 recovered files. They support most claims that had no saved output. Still without one: the outer exit line of the first installer run, whether the old data was read, and that the portable copy opened exactly one browser tab. The lifecycle fixture has not passed its upgrade, rollback and uninstall steps, which the next installer test must run.
+
+**T10 landed as 8fccb60a6** (t10-r4.patch 9552A3A5…9253, 42 files). The coordinator reviewed the changes since r3 against Sol's two findings, matched every file to the manifest, and extended Decision 182. The compile gate passed on Windows. The new behavior tests have not run and belong to the phase pair.
+
+**T06w r2 part 1 frozen** (t06w-r2.patch A25061BE…9126, base 34218fc5b). The adapter corrections are complete, the compile gate passed and no test has run. Part 2 starts when T06a lands. One accepted limit for 1.10: when a watched folder is renamed only in letter case, AIRK stops watching it and reports its freshness as unknown until the folder is added again. Periodic checks continue.
