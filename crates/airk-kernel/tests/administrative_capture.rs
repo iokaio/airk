@@ -111,11 +111,6 @@ fn native_administrative_pins_preserve_canonical_identity_and_permanent_denials(
             .prepare_source_input(&root.join("private/denied.json"), 1024)
             .is_err()
     );
-    let denied_model = kernel
-        .install_vector_model(&root.join("private"))
-        .err()
-        .context("denied model accepted")?;
-    assert!(denied_model.is::<airk_kernel::SourcePolicyReadUnavailable>());
     fs::write(
         root.join("tokenizer.json"),
         br#"{"schema":2,"tokenizer_file":"asset.json"}"#,
@@ -165,8 +160,9 @@ fn protected_custom_model_planning_preserves_complete_asset_identity() -> Result
     let data = owner.path().join("data");
     fs::create_dir(&root)?;
     fs::create_dir(&data)?;
-    let kernel = Kernel::open(&root, Some(data))?;
-    assert!(kernel.install_vector_model(&directory)?.enabled);
+    let kernel = Kernel::open(&root, Some(data.clone()))?;
+    kernel.index()?;
+    assert!(!data.join("models/local").exists());
     Ok(())
 }
 

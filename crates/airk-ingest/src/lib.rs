@@ -160,19 +160,22 @@ pub struct CurrentIndexWork {
     pub linked_lexical_bytes: u64,
 }
 
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
+pub enum IndexReportSchema {
+    #[default]
+    #[serde(rename = "airk.index.report/2")]
+    V2,
+}
+
 #[derive(Default, Debug, Serialize, Deserialize)]
 pub struct IndexReport {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first_vector_us: Option<u64>,
+    #[serde(default)]
+    pub schema: IndexReportSchema,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<airk_core::execution::ExecutionPlan>,
     /// Elapsed from index admission until committed lexical/fact evidence is readable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_ready_us: Option<u64>,
-    /// Elapsed to semantic readiness observed for this report's committed publication.
-    /// Disabled or incomplete semantics have no completion timestamp.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fully_ready_us: Option<u64>,
     /// Changed-path work from the current runtime; logical counts, not physical I/O.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<CurrentIndexWork>,
@@ -184,102 +187,8 @@ pub struct IndexReport {
     pub selection_diagnostics: Vec<SkippedFile>,
     #[serde(default)]
     pub selection_diagnostics_truncated: usize,
-    #[serde(default)]
-    pub embedding_cache_hits: u64,
-    #[serde(default)]
-    pub embedding_cache_finalize_us: u64,
-    #[serde(default)]
-    pub embedding_cache_file_opens: u64,
-    #[serde(default)]
-    pub embedding_cache_read_bytes: u64,
-    #[serde(default)]
-    pub embedding_cache_written_bytes: u64,
-    #[serde(default)]
-    pub embedding_cache_record_verification_bytes: u64,
-    #[serde(default)]
-    pub embedding_cache_index_verification_bytes: u64,
-    #[serde(default)]
-    pub embedding_cache_full_pack_verification_bytes: u64,
-    #[serde(default)]
-    pub embedding_cache_syncs: u64,
-    #[serde(default)]
-    pub embedding_cache_index_hits: u64,
-    #[serde(default)]
-    pub embedding_cache_index_peak_bytes: u64,
-    #[serde(default)]
-    pub embedding_cache_packs_written: u64,
-    #[serde(default)]
-    pub embedding_cache_packs_reused: u64,
-    #[serde(default)]
-    pub embedding_cache_compacted_records: u64,
 
-    #[serde(default)]
-    pub embedding_cache_misses: u64,
-    #[serde(default)]
-    pub embedding_inferences: u64,
-    #[serde(default)]
-    pub embedding_no_vector: u64,
-    /// Inputs presented to the embedding adapter, including cache hits and blanks.
-    #[serde(default)]
-    pub embedding_inputs: u64,
-    #[serde(default)]
-    pub embedding_blank_inputs: u64,
-    #[serde(default)]
-    pub embedding_duplicate_inputs: u64,
-    /// Actual neural plan executions; static word-vector lookups do not count.
-    #[serde(default)]
-    pub embedding_actual_forwards: u64,
-    #[serde(default)]
-    pub embedding_tokenized_inputs: u64,
-    /// Tokens include processor specials and apply only to executed cache misses.
-    #[serde(default)]
-    pub embedding_input_tokens: u64,
-    #[serde(default)]
-    pub embedding_embedded_tokens: u64,
-    #[serde(default)]
-    pub embedding_padding_tokens: u64,
-    #[serde(default)]
-    pub embedding_truncated_inputs: u64,
-    #[serde(default)]
-    pub embedding_plan_compilations: u64,
-    #[serde(default)]
-    pub embedding_plan_compile_us: u64,
-    /// Peak declared allocation charged to the bounded plan cache, not process RSS.
-    #[serde(default)]
-    pub embedding_plan_cache_peak_bytes: u64,
-    #[serde(default)]
-    pub vector_eligible_artifacts: u64,
-    #[serde(default)]
-    pub vector_excluded_artifacts: u64,
-    #[serde(default)]
-    pub vector_reused_inputs: u64,
-    #[serde(default)]
-    pub vector_graph_nodes: u64,
-    #[serde(default)]
-    pub vector_registry_rows: u64,
-    #[serde(default)]
-    pub vector_registry_bytes: u64,
-    #[serde(default)]
-    pub vector_units: u64,
-    #[serde(default)]
-    pub vector_body_bytes: u64,
-    /// Semantic planning only; excludes embedding/cache/graph visitor time.
-    #[serde(default)]
-    pub vector_planning_us: u64,
-    #[serde(default)]
-    pub embedding_model_load_us: u64,
-    #[serde(default)]
-    pub embedding_cache_lookup_us: u64,
-    #[serde(default)]
-    pub embedding_cache_store_us: u64,
-    #[serde(default)]
-    pub embedding_inference_us: u64,
-    #[serde(default)]
-    pub vector_graph_insert_us: u64,
-    #[serde(default)]
-    pub embedding_workers: usize,
-    #[serde(default)]
-    pub embedding_batches: u64,
+    /// Extraction workers requested before admission.
     #[serde(default)]
     pub extraction_workers_requested: usize,
     #[serde(default)]
@@ -316,11 +225,7 @@ pub struct IndexReport {
     #[serde(default)]
     pub path_scoped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub semantic_readiness: Option<airk_core::readiness::SemanticReadiness>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovery_readiness: Option<airk_core::readiness::DiscoveryReadiness>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub indexed_vectors: Option<u64>,
     /// Release the scheduler worker to another pending source request.
     #[serde(default, skip_serializing_if = "flag_is_false")]
     pub yield_to_source: bool,

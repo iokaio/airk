@@ -12,16 +12,16 @@ import { displayPath, inside, liveCheck, sourceFile } from '../explorerSource';
 
 const project = 'ab'.repeat(32), hash = 'ba'.repeat(32);
 const message = (fields: Partial<SearchInput> = {}): SearchInput =>
-    ({ v: 1, type: 'search.run', requestId: 'r', query: 'refreshSession', mode: 'policy', limit: 2, maxBytes: 16384, fullChunks: false, ...fields });
+    ({ v: 1, type: 'search.run', requestId: 'r', query: 'refreshSession', mode: 'default', limit: 2, maxBytes: 16384, fullChunks: false, ...fields });
 const failure = (code: string) => (error: unknown) => error instanceof EvidenceFailure && error.error.code === code;
 const says = (message: string) => (error: unknown) => failure('EVIDENCE_MISMATCH')(error) && (error as EvidenceFailure).error.message === message;
 /** The reply is about other folders or has invalid origin data. */
 const otherFolders = says('The search reply does not match the folders that this window searches.');
 const unverified = says('The search reply could not be verified. Search again.');
-// Shape captured from a real 1.4.4 airk_search reply (vectors disabled, two hits).
+// The third row intentionally carries an invalid source location.
 const payload = {
     collection: 'probe', truncated: true,
-    semantic_readiness: { state: 'disabled', default_search_policy: 'partial_hybrid' },
+    execution: { version: 2, requested_mode: 'default', served_mode: 'lexical' },
     publication: { token: 'airk-r1:x:3:y' },
     hits: [
         { citation: { path: 'notes.md', start_line: 1, end_line: 3, content_hash: hash, location: { Lines: { start: 1, end: 3 } } }, text: '# Notes', truncated: false },
@@ -37,19 +37,14 @@ test('search arguments keep scope relative and send a mode only when one is chos
     for (const bad of ['/etc', 'C:/Windows', 'src/../../secret', '..', 'a\u0001b']) { assert.throws(() => relativePrefix(bad), failure('INVALID_MESSAGE'), bad); }
 });
 
-test('the applied mode and ordering are reported from the reply, never assumed', () => {
-    assert.deepEqual(appliedMode('lexical', {}, {}), { mode: 'lexical', ordering: 'index_identity' });
-    assert.equal(appliedMode('hybrid', {}, {}).ordering, 'fused_rank');
-    assert.deepEqual(appliedMode('policy', payload, {}), { mode: 'partial hybrid → lexical (vectors disabled)', ordering: 'index_identity', semantic: 'disabled' });
-    assert.equal(appliedMode('policy', { semantic_readiness: { state: 'partial', default_search_policy: 'partial_hybrid' } }, {}).ordering, 'fused_rank');
-    assert.equal(appliedMode('policy', {}, { semantic: 'pending' }).ordering, 'index_identity');
-    assert.deepEqual(appliedMode('policy', {}, {}), { mode: 'collection policy', ordering: 'unknown' });
-    assert.equal(appliedMode('policy', {}, { vectorsEnabled: false, semantic: 'ready' }).ordering, 'index_identity');
+test('the applied mode and ordering come from the versioned receipt', () => {
+    assert.deepEqual(appliedMode(payload), { mode: 'lexical', ordering: 'index_identity' });
+    assert.deepEqual(appliedMode({}), { mode: 'unknown', ordering: 'unknown' });
+    assert.deepEqual(appliedMode({ execution: { version: 1, served_mode: 'lexical' } }), { mode: 'unknown', ordering: 'unknown' });
 });
-
 test('search results become cited hit views with opaque references and honest counts', () => {
     const refs = new RefRegistry();
-    const view = searchView(project, message(), payload, 'airk-r1:x:3:y', refs, {});
+    const view = searchView(project, message(), payload, 'airk-r1:x:3:y', refs);
     assert.equal(view.returned, 2, 'malformed citations are dropped, not repaired');
     assert.equal(view.truncated, true);
     assert.equal(view.ordering, 'index_identity');
@@ -63,21 +58,6 @@ test('search results become cited hit views with opaque references and honest co
     const passage = passageView(project, { hits: [payload.hits[1]], truncated: false }, 'airk-r1:x:3:y', refs);
     assert.equal(passage.path, 'session.ts'); assert.equal(passage.truncated, true);
     assert.throws(() => passageView(project, { hits: [] }, undefined, refs), failure('TOOL_ERROR'));
-});
-
-test('explicit semantic search keeps vector mode and reports partial coverage with cited results', () => {
-    const query = message({ mode: 'vector', query: 'how sessions are renewed', pathPrefix: 'src/' });
-    assert.equal(searchArgs(query).mode, 'vector');
-    assert.equal(searchArgs(query).query, 'how sessions are renewed');
-    assert.equal(searchArgs(query).path_prefix, 'src/');
-    const refs = new RefRegistry();
-    const view = searchView(project, query, { ...payload, semantic_readiness: { state: 'partial' } }, 'airk-r1:x:3:y', refs, { semantic: 'ready' });
-    assert.equal(view.appliedMode, 'vector');
-    assert.equal(view.ordering, 'fused_rank');
-    assert.equal(view.semantic, 'partial');
-    assert.match(view.warnings.join(' '), /coverage is partial/);
-    assert.equal(refs.get(view.hits[0].ref, project).publication, 'airk-r1:x:3:y');
-    assert.equal(appliedMode('vector', { semantic_readiness: { state: 'pending' } }, {}).mode, 'vector', 'explicit semantic search never silently changes to lexical');
 });
 
 test('the reference registry is bounded and expires the oldest handles first', () => {
@@ -119,14 +99,6 @@ test('original document locations become readable labels; plain lines stay as li
     assert.equal(locationLabel('nonsense'), undefined);
 });
 
-
-test('unavailable semantic policy never invents disabled vectors or a served ranking',()=>{
-    const body={...payload,semantic_readiness:{state:'unavailable',failure:'legacy_saved_semantic_conversion_unavailable'},legacy_adoption:{future:{retained:true}}};
-    assert.deepEqual(appliedMode('policy',body,{vectorsEnabled:false}),{mode:'collection policy (semantic unavailable)',ordering:'unknown',semantic:'unavailable'});
-    assert.deepEqual(appliedMode('vector',body,{vectorsEnabled:false}),{mode:'vector',ordering:'unknown',semantic:'unavailable'});
-    assert.equal(appliedMode('lexical',body,{}).ordering,'index_identity');
-    const view=searchView(project,message(),body,'airk-r1:x:3:y',new RefRegistry(),{vectorsEnabled:false});assert.deepEqual(view.nativeResult,body);
-});
 
 test('combined Find Code validates the scoped member selected by its native result pointer', () => {
     const index = 'idx_' + '1'.repeat(32), project = 'prj_' + '2'.repeat(32), root = 'src_' + '3'.repeat(32);
@@ -171,5 +143,5 @@ test('a single-index Open reply keeps its complete native body and checks the ca
     const expected = { revision: 48, indexes: [], projects: [], via: {} };
     assert.equal(openRevisionChanged(reply, expected), false);
     assert.equal(openRevisionChanged({ ...reply, scope_observation: { selection: { ...selection, catalog_revision: 49 } } }, expected), true);
-    assert.deepEqual(searchView(project, message(), reply, undefined, new RefRegistry(), {}, reply, true).nativeResult, reply);
+    assert.deepEqual(searchView(project, message(), reply, undefined, new RefRegistry(), reply, true).nativeResult, reply);
 });

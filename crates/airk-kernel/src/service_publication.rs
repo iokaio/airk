@@ -27,9 +27,10 @@ impl Kernel {
     }
 
     pub fn require_service_current_format(&self) -> Result<()> {
-        self.refresh_service_snapshot()?
-            .store
-            .require_current_runtime_format()
+        let selected = self.refresh_service_snapshot()?;
+        selected.store.require_current_runtime_format()?;
+        selected.current_scope()?;
+        Ok(())
     }
 
     pub fn recover_service_publication(&self) -> Result<Option<RevisionToken>> {
@@ -39,7 +40,6 @@ impl Kernel {
         );
         crate::service_execution::checkpoint()?;
         let selected = self.refresh_service_snapshot()?;
-        selected.require_current_vector_engine()?;
         selected.recover_runtime_bootstrap()?;
         let Some(scope) = selected.current_scope()? else {
             return Ok(None);
@@ -114,34 +114,18 @@ impl Kernel {
             .context("replacement rebuilding requires a service project owner")?;
         collection.recover_abandoned_replacement()?;
         let previous = self.refresh_service_snapshot()?;
-        let scope = previous.current_scope()?;
-        let mut replaces_vector_engine = false;
-        let expected = if let Some(scope) = scope.as_ref() {
-            match previous
+        let scope = match previous.current_scope() {
+            Ok(scope) => scope,
+            Err(error) if error.is::<airk_store::index::IncompatibleIndex>() => None,
+            Err(error) => return Err(error),
+        };
+        let expected = scope.as_ref().and_then(|scope| {
+            previous
                 .store
                 .current_read(scope)
                 .and_then(|read| read.token())
-            {
-                Ok(token) => Some(token),
-                Err(error) => {
-                    if let Some(refusal) =
-                        error.downcast_ref::<airk_core::readiness::VectorEngineReindexRequired>()
-                    {
-                        replaces_vector_engine = true;
-                        Some(airk_store::current::CurrentToken {
-                            incarnation: refusal.indexed_revision.incarnation,
-                            sequence: refusal.indexed_revision.generation,
-                            digest: refusal.indexed_revision.revision,
-                        })
-                    } else {
-                        // Preserve the existing rebuild path for an unreadable old index.
-                        None
-                    }
-                }
-            }
-        } else {
-            None
-        };
+                .ok()
+        });
         let mut replacement =
             collection.begin_replacement(crate::service_broker::new_instance_id()?, job)?;
         let mut next = self.clone();
@@ -158,24 +142,13 @@ impl Kernel {
             &self.collection_quota()?,
         )?;
         next.rebuild_extraction_policy()?;
-        next.vector_selection()?;
         next.scan_limits()?;
         next.configured_roots()?;
         // Record actual replacement source work once, even if later verification
         // or manifest handoff fails. Job completion remains a separate receipt.
         next.observe_service_index(airk_core::usage::UsageOperation::Reindex, || {
-            next.index_current(true, !replaces_vector_engine)
+            next.index_current(true, true)
         })?;
-        if replaces_vector_engine && next.vectors_enabled()? {
-            let status = next.status()?;
-            ensure!(
-                status.local_model_ready
-                    && (status.semantic_readiness.state
-                        == airk_core::readiness::SemanticState::Ready
-                        || status.semantic_readiness.selected_artifacts == 0),
-                "replacement vectors are incomplete"
-            );
-        }
         // Bounded pages authenticate retained sources/extractions and identify
         // one exact target revision. No live-source substitution is permitted.
         let mut after = None;
@@ -242,180 +215,76 @@ mod tests {
 
     #[test]
     fn retained_predecessor_allows_only_explicit_replacement() -> Result<()> {
-        use sha2::{Digest, Sha256};
+        use airk_store::index::IncompatibleIndex;
         use std::fs;
-        exercise_retained_reindex(airk_core::embedding::WORD_ENGINE_ID, |model| {
-            let vocab = br#"{"harbor":[1.0,0.0],"survey":[0.0,1.0]}"#;
-            fs::write(model.join("vocabulary.json"), vocab)?;
-            fs::write(
-                model.join("model.json"),
-                serde_json::to_vec(&serde_json::json!({
-                    "schema":1,"name":"replacement control","license":"Apache-2.0","dimensions":2,
-                    "sha256":format!("{:x}",Sha256::digest(vocab))
-                }))?,
-            )?;
-            Ok(())
-        })
-    }
 
-    #[cfg(feature = "local-inference")]
-    #[test]
-    #[ignore = "requires AIRK_TEST_MODEL_DIR with verified MiniLM assets"]
-    fn retained_predecessor_explicit_candle_reindex() -> Result<()> {
-        let owner = crate::unlinked_tempdir()?;
-        let lease = std::sync::Arc::new(airk_store::service::ServiceLease::acquire(owner.path())?);
-        crate::inference_owner::run_service_inference(lease, || {
-            exercise_retained_reindex(airk_core::embedding::CANDLE_ENGINE_ID, |destination| {
-                let model = std::path::PathBuf::from(std::env::var("AIRK_TEST_MODEL_DIR")?);
-                let plan = airk_retrieval::model::inspect_object_plan(&model)?;
-                for name in plan.assets.keys() {
-                    std::fs::copy(
-                        model.join(name.filename()),
-                        destination.join(name.filename()),
-                    )?;
-                }
-                Ok(())
-            })
-        })?
-    }
-
-    fn exercise_retained_reindex(
-        expected_engine: &str,
-        install_model: impl FnOnce(&Path) -> Result<()>,
-    ) -> Result<()> {
-        use airk_core::readiness::VectorEngineReindexRequired;
-        use sha2::{Digest, Sha256};
-        use std::fs;
         let owner = crate::unlinked_tempdir()?;
         let source = owner.path().join("source");
         let data = owner.path().join("data");
         fs::create_dir(&source)?;
-        let sample = include_bytes!("../../../scripts/vector-engine-fixture/sample.md");
-        fs::write(source.join("sample.md"), sample)?;
-        let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "local")?;
+        let original = b"original harbor evidence\n";
+        fs::write(source.join("sample.txt"), original)?;
+        let runtime = owner.path().join("runtime");
+        let shared_models = runtime.join("model-files-1.4");
+        fs::create_dir_all(&shared_models)?;
+        let shared = shared_models.join("model.json");
+        fs::write(&shared, b"retired shared model bytes")?;
+        let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "local")?
+            .with_retired_runtime_models(&runtime);
         kernel.index_service_sources()?;
-        assert!(kernel.status()?.vector_identity.is_none());
-        assert!(kernel.status_summary()?.get("vector_identity").is_none());
-        let scope = kernel.current_scope()?.context("initial publication")?;
+
         let directory = kernel.store.directory();
-        let retained =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vector-engine-predecessor");
-        // Rebind only the scope of this disposable copy to the test's real registration.
-        // The model reference, vector data, counters and pipeline remain the captured bytes.
-        fs::copy(
-            retained.join("local.sqlite"),
-            directory.join("index.sqlite3"),
-        )?;
-        fs::copy(retained.join("local.f32"), directory.join("vectors-1.f32"))?;
-        let objects = directory.join("objects/models");
-        fs::create_dir_all(&objects)?;
-        let bytes = fs::read(retained.join("local-manifest.json"))?;
-        fs::write(objects.join(format!("{:x}", Sha256::digest(&bytes))), bytes)?;
-        let db = rusqlite::Connection::open(directory.join("index.sqlite3"))?;
-        assert_eq!(
-            db.execute(
-                "UPDATE meta SET value=?1 WHERE key='scope'",
-                [serde_json::to_vec(&scope)?]
-            )?,
-            1
-        );
-        drop(db);
-        let previous = kernel
-            .status()
-            .err()
-            .context("previous publication was served")?
-            .downcast::<VectorEngineReindexRequired>()?;
-        let before = fs::read(directory.join("index.sqlite3"))?;
-        let matrix = fs::read(directory.join("vectors-1.f32"))?;
-        let project = crate::service_projects::registration(&source, &data, "local")?;
-        for _ in 0..2 {
-            let reopened = Kernel::open_service_collection_for_diagnostics(
-                &source,
-                Some(data.clone()),
-                "local",
-            )?;
-            let snapshot = reopened.inspect_service(project.binding)?;
-            assert_eq!(snapshot.vector_engine_error.as_ref(), Some(&previous));
-            assert_eq!(snapshot.publication, Some(previous.indexed_revision));
-            assert_eq!(
-                reopened.status_summary()?["index_error"],
-                previous.receipt()["error"]
-            );
-            for error in [
-                reopened.search(&query("harbor")).unwrap_err(),
-                reopened.semantic_search(&query("harbor")).unwrap_err(),
-                reopened.hybrid_search(&query("harbor")).unwrap_err(),
-                reopened.index_service_sources().unwrap_err(),
-                reopened.recover_service_publication().unwrap_err(),
-            ] {
-                assert_eq!(
-                    error.downcast_ref::<VectorEngineReindexRequired>(),
-                    Some(&previous),
-                    "{error:#}"
-                );
-            }
-        }
-        assert_eq!(fs::read(directory.join("index.sqlite3"))?, before);
-        assert_eq!(fs::read(directory.join("vectors-1.f32"))?, matrix);
-        // A missing replacement model must keep the refused incarnation selected.
+        let previous_scope = kernel.current_scope()?.context("missing original scope")?;
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/vector-engine-predecessor/local.sqlite");
+        let database = directory.join("index.sqlite3");
+        fs::copy(fixture, &database)?;
+        let assets = directory.join("objects/models");
+        fs::create_dir_all(&assets)?;
+        let model = assets.join("saved-model");
+        fs::write(&model, b"retired model bytes")?;
+        let vector_policy = directory.join("vector-policy.json");
+        fs::write(&vector_policy, b"deliberately invalid saved settings")?;
+
+        let before = fs::read(&database)?;
         assert!(
             kernel
-                .rebuild_service(Sha256Digest::from_bytes([9; 32]))
-                .is_err()
+                .search(&query("harbor"))
+                .unwrap_err()
+                .is::<IncompatibleIndex>()
         );
-        assert_eq!(
+        assert!(
             kernel
-                .refresh_service_snapshot()?
-                .status()
-                .err()
-                .context("failed replacement changed selected publication")?
-                .downcast_ref::<VectorEngineReindexRequired>(),
-            Some(&previous)
+                .index_service_sources()
+                .unwrap_err()
+                .is::<IncompatibleIndex>()
         );
-        let model = data.join("models/local");
-        fs::create_dir_all(&model)?;
-        install_model(&model)?;
-        let pinned = kernel.refresh_service_snapshot()?;
+        let refused = kernel.status_summary()?;
+        assert_eq!(refused["index_error"]["code"], "index_old_format");
+        assert_eq!(refused["index_error"]["retryable"], false);
+        assert_eq!(
+            refused["retired_vector_inputs"],
+            serde_json::json!(["model-files-1.4", "objects/models", "vector-policy.json"])
+        );
+        assert_eq!(fs::read(&database)?, before);
+
         let token = kernel.rebuild_service(Sha256Digest::from_bytes([10; 32]))?;
-        assert_ne!(token.incarnation, previous.indexed_revision.incarnation);
+        assert_ne!(token.incarnation, previous_scope.incarnation);
         let next = kernel.refresh_service_snapshot()?;
-        let status = next.status()?;
-        assert_eq!(status.publication.unwrap().token, token);
+        assert_eq!(next.status()?.publication.unwrap().token, token);
         assert_eq!(
-            pinned.status_summary()?["index_error"],
-            previous.receipt()["error"]
+            next.search(&query("harbor"))?.hits[0].citation.path,
+            "sample.txt"
         );
-        let identity = status
-            .vector_identity
-            .context("replacement vector identity")?;
-        assert_eq!(identity.engine_id, expected_engine);
+        assert_eq!(fs::read(&model)?, b"retired model bytes");
+        assert_eq!(fs::read(&shared)?, b"retired shared model bytes");
         assert_eq!(
-            Some(identity.pipeline_digest),
-            status.semantic_readiness.pipeline_digest
+            fs::read(&vector_policy)?,
+            b"deliberately invalid saved settings"
         );
-        assert_eq!(
-            next.status_summary()?["vector_identity"],
-            serde_json::to_value(&identity)?
-        );
-        assert!(status.indexed_vectors > 0);
-        assert!(!next.semantic_search(&query("harbor"))?.hits.is_empty());
-        assert_eq!(fs::read(source.join("sample.md"))?, sample);
-        // Losing the marker on a version-two matrix is corruption.
-        let database = rusqlite::Connection::open(next.store.directory().join("index.sqlite3"))?;
-        assert_eq!(
-            database.execute("DELETE FROM meta WHERE key='vector_engine'", [])?,
-            1
-        );
-        drop(database);
-        let corrupt = next.status_summary().unwrap_err();
-        assert!(!corrupt.is::<VectorEngineReindexRequired>());
-        assert!(
-            corrupt.to_string().contains("publication engine marker"),
-            "{corrupt:#}"
-        );
+        assert_eq!(fs::read(source.join("sample.txt"))?, original);
         Ok(())
     }
-
     #[test]
     fn service_object_cleanup_releases_its_own_selection_but_respects_other_readers() -> Result<()>
     {
@@ -749,7 +618,6 @@ mod tests {
         assert!(!current.search(&query("cobalt"))?.hits.is_empty());
         assert!(current.search(&query("amber"))?.hits.is_empty());
         assert!(!old.search(&query("amber"))?.hits.is_empty());
-        assert!(!current.vectors_enabled()?);
         let after = current.usage_report(30)?;
         assert_eq!(after.report.calls, usage.report.calls + 1);
         assert_eq!(

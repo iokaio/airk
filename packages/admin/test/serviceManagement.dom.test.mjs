@@ -44,7 +44,7 @@ test('browser Service and recovery keeps the original Stop with its full navigat
       events: [{ kind: 'job_running', job, job_kind: 'index', project: binding, sequence: 1, observed_unix_ms: date }] } },
     'indexes.list': { status: 'projects', page: { revision: 1, projects: [], after: null } },
     'indexes.status': { status: 'tool_result', result: { isError: false, structuredContent: {
-      index_state: 'available', health: 'ok', files: 248, semantic_readiness: { state: 'ready' }, freshness: { state: 'idle' },
+      index_state: 'available', health: 'ok', files: 248, freshness: { state: 'idle' },
     } } },
     'requests.list': { status: 'requests', pending: [] },
     'logs.recent': { status: 'logs', page: { records: [{ kind: 'service_started', observed_unix_ms: date }], tail_truncated: false } },

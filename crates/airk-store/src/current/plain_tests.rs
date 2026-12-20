@@ -57,11 +57,11 @@ fn utf8(path: &'static str, text: &'static str, facts: Vec<LocalFact>) -> Source
 
 fn document() -> Source {
     Source {
-        path: "docs/guide.pdf",
-        source: b"%PDF-1.7 binary original bytes".to_vec(),
+        path: "docs/guide.docx",
+        source: b"Office original bytes".to_vec(),
         text: "Guide heading\nalpha notes here",
-        language: "pdf",
-        method: "pdf-text",
+        language: "docx",
+        method: "docx-paragraphs-and-tables",
         facts: vec![fact(10, "Guide", "heading", 0..5, 1, None)],
     }
 }
@@ -184,8 +184,8 @@ fn payload(source: &Source) -> ExtractionPayload {
             },
             start_line: index + 1,
             end_line: index + 1,
-            location: if source.language == "pdf" {
-                DocumentLocation::Page { number: index + 1 }
+            location: if source.language == "docx" {
+                DocumentLocation::Block { number: index + 1 }
             } else {
                 DocumentLocation::Lines {
                     start: index + 1,
@@ -367,7 +367,6 @@ fn entry(source: &Source, sequence: u64) -> Result<(FileEntry, Written)> {
             kind: HandleKind::Artifact,
             value: file.state.artifact_id.as_bytes().to_vec(),
         }],
-        vector_pending: false,
     };
     Ok((
         entry,
@@ -381,7 +380,7 @@ fn entry(source: &Source, sequence: u64) -> Result<(FileEntry, Written)> {
 
 fn state(roots: BTreeMap<String, String>) -> super::collection::CollectionState {
     super::collection::CollectionState {
-        version: 1,
+        version: 2,
         configuration: super::collection::CollectionConfiguration {
             retained_profile: None,
             source_policy_digest: None,
@@ -398,20 +397,19 @@ fn state(roots: BTreeMap<String, String>) -> super::collection::CollectionState 
 
 /// Create a collection through the same writer that prepares a new plain index.
 pub(crate) fn initialize(store: &FileStore, scope: &CurrentScope) -> Result<super::CurrentToken> {
-    initialize_with_model(store, scope, None)
-}
-
-pub(super) fn initialize_with_model(
-    store: &FileStore,
-    scope: &CurrentScope,
-    model: Option<airk_core::model_objects::ModelObjectSet>,
-) -> Result<super::CurrentToken> {
     let lock = store.lock()?;
     let mut configuration = state(BTreeMap::new()).configuration;
-    configuration.model = model;
     configuration.index_detail = airk_core::extraction::IndexDetail::Detailed;
     store.plain_create(&lock, scope, &configuration)?;
     Ok(store.plain_read()?.token())
+}
+
+fn fixture_collection_state(roots: &BTreeMap<String, String>) -> Result<Vec<u8>> {
+    Ok(format!(
+        r#"{{"version":"airk.index.collection/3","configuration":{{"roots":{},"extractor_version":"plain-test/1","extraction_policy_digest":"{}","index_detail":"balanced"}},"counts":{{"files":0,"chunks":0,"facts":0,"source_bytes":0,"extracted_bytes":0}}}}"#,
+        serde_json::to_string(roots)?,
+        "04".repeat(32),
+    ).into_bytes())
 }
 
 struct Fixture {
@@ -446,7 +444,7 @@ impl Fixture {
             written.insert(source.path.to_owned(), files);
         }
         batch.resources.push(ResourceChange {
-            key: "semantic-policy".into(),
+            key: "scan-work".into(),
             body: Some(br#"{"policy":"fixture"}"#.to_vec()),
         });
         batch.resources.push(ResourceChange {
@@ -459,7 +457,7 @@ impl Fixture {
         let connection = rusqlite::Connection::open(store.directory().join("index.sqlite3"))?;
         for (key, value) in [
             ("scope", serde_json::to_vec(&scope)?),
-            ("collection_state", state(roots).bytes()?),
+            ("collection_state", fixture_collection_state(&roots)?),
             (
                 "lexical_commit",
                 super::plain::lexical_commit(&scope, 1).as_bytes().to_vec(),
@@ -495,35 +493,10 @@ fn query(text: &str, limit: usize) -> SearchQuery {
     }
 }
 
-pub(super) fn word_vector_model(
-    pipeline: Sha256Digest,
-) -> airk_core::model_objects::ModelObjectSet {
-    use airk_core::model_objects::{ModelAssetName, ModelObjectRef, ModelObjectSet};
-    ModelObjectSet {
-        version: 2,
-        engine_id: airk_core::embedding::WORD_ENGINE_ID.to_owned(),
-        shared: None,
-        pipeline_digest: pipeline,
-        legacy_identity: pipeline.to_string(),
-        assets: [ModelAssetName::ModelJson, ModelAssetName::VocabularyJson]
-            .into_iter()
-            .map(|name| {
-                (
-                    name,
-                    ModelObjectRef {
-                        sha256: pipeline,
-                        bytes: 1,
-                    },
-                )
-            })
-            .collect(),
-    }
-}
-
 #[test]
 fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> Result<()> {
     use super::plain_writer::{CapturedPayload, PlainChange, PlainPublication, PlainUpsert};
-    use crate::index::{FileVectors, FtsRestore, FtsWitness, UnitEntry, VectorBatch, VectorSetup};
+    use crate::index::{FtsRestore, FtsWitness};
     use std::time::{Duration, Instant};
 
     const TARGET: &str = "src/a.rs";
@@ -537,8 +510,6 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     };
     let lock = store.lock()?;
     let mut configuration = state(BTreeMap::new()).configuration;
-    let pipeline = Sha256Digest::from_bytes([11; 32]);
-    configuration.model = Some(word_vector_model(pipeline));
     // This fixture's retained profile has no legacy detail option.
     configuration.index_detail = airk_core::extraction::IndexDetail::Detailed;
     store.plain_create(&lock, &scope, &configuration)?;
@@ -559,7 +530,6 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
             input: CapturedInput::new(compact),
             file,
             captured,
-            vector_pending: source.path == TARGET,
         })));
     }
     let normal = writer.publish(PlainPublication {
@@ -570,29 +540,15 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     })?;
     assert_eq!((normal.files_changed, normal.chunks_added), (2, 3));
     let stale = store.capture_current_fts_permit(&lock)?;
-    let vector = VectorSetup {
-        dimensions: 2,
-        pipeline,
-    };
-    let key = Sha256Digest::from_bytes([12; 32]);
-    writer.configure_vectors(Some(&vector))?;
-    writer.commit_vectors(
-        VectorBatch {
-            setup: vector,
-            files: vec![FileVectors {
-                path: TARGET.into(),
-                source_hash: expected[0].file.state.source_hash,
-                units: vec![UnitEntry {
-                    ordinal: 0,
-                    embedding_key: key,
-                    members: b"fixture members".to_vec(),
-                }],
-                failed: false,
-            }],
-            vectors: vec![(key, vec![1.0, 0.0])],
-        },
-        vec![],
-    )?;
+    writer.publish(PlainPublication {
+        changes: vec![],
+        resources: vec![super::plain_writer::PlainResource {
+            key: "independent-resource".into(),
+            body: Some(b"present".to_vec()),
+        }],
+        configuration: None,
+        recount: false,
+    })?;
     let healthy = store.current_read(&scope)?;
     let previous = healthy.token()?;
     let target_query = query("repairneedle", 5);
@@ -807,16 +763,9 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
         pinned.reader().file(CONTROL)?
     );
     assert_eq!(
-        after.reader().vector_setup()?,
-        pinned.reader().vector_setup()?
+        after.resource("independent-resource")?,
+        Some(b"present".to_vec())
     );
-    assert_eq!(
-        after.reader().units(TARGET)?,
-        pinned.reader().units(TARGET)?
-    );
-    let matrix = after.reader().load_vectors()?.expect("vector matrix");
-    assert_eq!(matrix.rows(), 1);
-    assert_eq!(matrix.search(&[1.0, 0.0], 1, None)?[0].score, 1.0);
     Ok(())
 }
 
@@ -868,7 +817,7 @@ fn head_token_counts_and_collection_state_come_from_the_index() -> Result<()> {
         token.digest,
         framed_digest(
             b"current-index-head/3",
-            &[&[1; 16], &1u64.to_be_bytes(), b"airk-index/1"]
+            &[&[1; 16], &1u64.to_be_bytes(), b"airk-index/2"]
         )
     );
     read.require_token(&token)?;
@@ -897,7 +846,7 @@ fn ranked_lexical_search_applies_prefix_paths_and_scope_before_the_limit() -> Re
         found,
         vec![
             ("a/long.rs".into(), 0),
-            ("docs/guide.pdf".into(), 1),
+            ("docs/guide.docx".into(), 1),
             ("src/def.rs".into(), 1),
             ("src/use.rs".into(), 1),
             ("z/short.rs".into(), 0),
@@ -948,7 +897,7 @@ fn reference_pages_continue_in_path_and_stable_order() -> Result<()> {
     let read = fixture.read()?;
     let mut expected = vec![
         ("a/long.rs".to_owned(), 0u64),
-        ("docs/guide.pdf".into(), 1),
+        ("docs/guide.docx".into(), 1),
         ("src/def.rs".into(), 1),
         ("src/use.rs".into(), 1),
         ("z/short.rs".into(), 0),
@@ -1001,7 +950,7 @@ fn path_lookups_page_by_files_language_and_selectors() -> Result<()> {
         files.paths,
         vec![
             "a/long.rs",
-            "docs/guide.pdf",
+            "docs/guide.docx",
             "src/def.rs",
             "src/use.rs",
             "z/short.rs"
@@ -1015,9 +964,9 @@ fn path_lookups_page_by_files_language_and_selectors() -> Result<()> {
     assert_eq!(second.paths, vec!["src/use.rs"]);
     assert!(second.next_after.is_none());
     assert_eq!(
-        read.lookup_paths(Lookup::Language("pdf"), "", None, 10)?
+        read.lookup_paths(Lookup::Language("docx"), "", None, 10)?
             .paths,
-        vec!["docs/guide.pdf"]
+        vec!["docs/guide.docx"]
     );
     assert_eq!(
         read.lookup_paths(Lookup::FactName("Widget"), "", None, 10)?
@@ -1080,7 +1029,7 @@ fn symbols_and_outline_come_from_the_stored_payload() -> Result<()> {
     let outline = read.native_facts_page(
         &fixture.store,
         &FactQuery {
-            path_prefix: "docs/guide.pdf".into(),
+            path_prefix: "docs/guide.docx".into(),
             name: None,
             kind: None,
             language: None,
@@ -1102,7 +1051,7 @@ fn symbols_and_outline_come_from_the_stored_payload() -> Result<()> {
 }
 
 #[test]
-fn reopened_pdf_citation_preserves_the_original_page_and_source_identity() -> Result<()> {
+fn reopened_office_citation_preserves_the_original_block_and_source_identity() -> Result<()> {
     let fixture = Fixture::new()?;
     let saved_revision = fixture.read()?.token()?;
     let Fixture {
@@ -1121,19 +1070,19 @@ fn reopened_pdf_citation_preserves_the_original_page_and_source_identity() -> Re
     assert_eq!(candidates.manifest_digest, read.head().lexical_commit);
     assert_eq!(candidates.values.len(), 1);
     let citation = &candidates.values[0].citation;
-    let path = "docs/guide.pdf";
-    let original_hash = "a1d37f66eeac0d026ff6c9974db10bbd64045697579efaeaaa50fde118da31ea";
+    let path = "docs/guide.docx";
+    let original_hash = "c563b55c567b17efec66f0e473bb0618d16a334dd37b5e8a1d411b5b915d2a32";
     assert_eq!(citation.path, path);
     assert_eq!(citation.content_hash, original_hash);
     assert_eq!((citation.start_line, citation.end_line), (2, 2));
-    assert_eq!(citation.location, DocumentLocation::Page { number: 2 });
+    assert_eq!(citation.location, DocumentLocation::Block { number: 2 });
 
-    let compact = read.artifact(path)?.expect("saved PDF artifact");
+    let compact = read.artifact(path)?.expect("saved Office artifact");
     let retained = read.load_retained(&compact)?;
     assert_eq!(retained.content_hash, original_hash);
     assert_eq!(
         retained.chunks[1].location,
-        DocumentLocation::Page { number: 2 }
+        DocumentLocation::Block { number: 2 }
     );
     assert_eq!(retained.chunks[1].text, "alpha notes here");
     Ok(())
@@ -1160,7 +1109,7 @@ fn utf8_source_is_the_payload_text_and_documents_have_none() -> Result<()> {
     read.verify_retained_source(&compact)?;
     let retrieval = read.load_retrieval_artifact(&compact)?;
     assert_eq!(retrieval.payload.text, "struct Widget;\nalpha gamma\n");
-    let document = read.artifact("docs/guide.pdf")?.unwrap();
+    let document = read.artifact("docs/guide.docx")?.unwrap();
     assert!(!read.retained_source_available(&document));
     assert!(read.read_retained_source(&document).is_err());
     read.verify_retained_source(&document)?;
@@ -1196,10 +1145,10 @@ fn file_metadata_handles_resources_and_measurements() -> Result<()> {
             .is_none()
     );
     assert_eq!(
-        read.resource(&fixture.store, "semantic-policy")?.as_deref(),
+        read.resource(&fixture.store, "scan-work")?.as_deref(),
         Some(br#"{"policy":"fixture"}"#.as_slice())
     );
-    let reference = read.resource_reference("semantic-policy")?.unwrap();
+    let reference = read.resource_reference("scan-work")?.unwrap();
     assert_eq!(reference.bytes, br#"{"policy":"fixture"}"#.len());
     assert!(read.resource(&fixture.store, "analysis")?.is_none());
     assert!(read.analysis(&fixture.store)?.is_none());
@@ -1301,7 +1250,6 @@ fn old_and_foreign_directories_are_refused() -> Result<()> {
     // A plain index of another root is not this collection's.
     let fixture = Fixture::new()?;
     let read = fixture.read()?;
-    assert!(read.graph_candidate_pointers(1).is_err());
     assert!(read.lexical_manifest().is_err());
     assert!(!read.has_prepared_update()?);
     assert!(
@@ -1343,102 +1291,5 @@ fn published_aliases_freeze_into_the_reader_sources() -> Result<()> {
                 .lexical_search(&query("alpha", 10))
                 .is_err()
     );
-    Ok(())
-}
-
-#[test]
-fn frozen_predecessor_publications_refuse_without_retired_weights() -> Result<()> {
-    use airk_core::readiness::VectorEngineReindexRequired;
-    use std::{fs, path::Path};
-    let fixtures =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vector-engine-predecessor");
-    let receipts: serde_json::Value =
-        serde_json::from_slice(&fs::read(fixtures.join("provenance.json"))?)?;
-    for kind in ["local", "shared"] {
-        let root = tempfile::tempdir()?;
-        let directory = root.path().join(kind);
-        fs::create_dir(&directory)?;
-        fs::copy(
-            fixtures.join(format!("{kind}.sqlite")),
-            directory.join("index.sqlite3"),
-        )?;
-        fs::copy(
-            fixtures.join(format!("{kind}.f32")),
-            directory.join("vectors-1.f32"),
-        )?;
-        let manifest = fs::read(fixtures.join("local-manifest.json"))?;
-        let path = directory
-            .join("objects/models")
-            .join(format!("{:x}", Sha256::digest(&manifest)));
-        if kind == "local" {
-            fs::create_dir_all(path.parent().unwrap())?;
-            fs::write(&path, &manifest)?;
-        }
-        let index = crate::index::IndexReader::open(&directory)?;
-        let item = &receipts["publications"][kind];
-        let scope: CurrentScope = serde_json::from_value(item["scope"].clone())?;
-        let checked_owner =
-            || -> Result<Sha256Digest> { item["shared"]["owner"].as_str().unwrap().parse() };
-        let observe = || {
-            super::plain::publication_state_with_owner(&index, &scope, &directory, checked_owner)
-        };
-        for _ in 0..2 {
-            let failure = observe().unwrap_err();
-            let refusal = failure
-                .downcast_ref::<VectorEngineReindexRequired>()
-                .unwrap();
-            assert_eq!(refusal.collection, kind);
-            assert_eq!(refusal.indexed_revision.incarnation, scope.incarnation);
-            assert_eq!(refusal.indexed_revision.generation, 4);
-            let expected_revision = if kind == "shared" {
-                "430d120b1b1e3a3a376183a817a624a0fe2b184f32a1f0d2a9831cd47caaed0b"
-            } else {
-                "614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476"
-            };
-            assert_eq!(
-                refusal.indexed_revision.revision.to_string(),
-                expected_revision
-            );
-            assert_eq!(
-                refusal.receipt()["error"]["code"],
-                "vector_engine_reindex_required"
-            );
-        }
-        if kind == "local" {
-            fs::write(path, b"corrupt")?;
-            assert!(!observe().unwrap_err().is::<VectorEngineReindexRequired>());
-        } else {
-            let failure =
-                super::plain::publication_state_with_owner(&index, &scope, &directory, || {
-                    Ok(Sha256Digest::from_bytes([0; 32]))
-                })
-                .unwrap_err();
-            assert!(!failure.is::<VectorEngineReindexRequired>());
-        }
-        assert_eq!(index.sequence(), 4);
-        drop(index);
-        let db = rusqlite::Connection::open(directory.join("index.sqlite3"))?;
-        db.execute("UPDATE meta SET value=0 WHERE key='vector_rows'", [])?;
-        let index = crate::index::IndexReader::open(&directory)?;
-        let error =
-            super::plain::publication_state_with_owner(&index, &scope, &directory, checked_owner)
-                .unwrap_err();
-        assert!(!error.is::<VectorEngineReindexRequired>());
-        assert_eq!(
-            error.to_string(),
-            "vector mapping exceeds the committed generation"
-        );
-        drop(index);
-        db.execute_batch("DELETE FROM units; DELETE FROM vector_rows;")?;
-        drop(db);
-        let index = crate::index::IndexReader::open(&directory)?;
-        let lexical =
-            super::plain::publication_state_with_owner(&index, &scope, &directory, || {
-                anyhow::bail!("a lexical-only index has no shared engine dependency")
-            })?
-            .expect("lexical publication");
-        assert!(lexical.configuration.model.is_none());
-        assert_eq!(index.sequence(), 4);
-    }
     Ok(())
 }

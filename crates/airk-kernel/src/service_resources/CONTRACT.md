@@ -14,12 +14,11 @@ Admission compares a sum of reservations with the memory limit. The reservations
 | Charge | Counted | Size |
 |---|---|---|
 | Service and watcher | once per service | 32 MiB plus 1/64 of detected memory, 128–768 MiB |
-| Shared embedding model | once per service | 384 MiB for the first MiniLM lane, plus 96 MiB per additional lane ever granted |
 | Optional native compute (for example the recording hasher) | once per reservation, service level | the size the native owner requests; at most 16 reservations |
 | Resident project | once per resident worker | 512 MiB: the worker's baseline and one bounded query materialization |
 | Running job | once per grant | 768 MiB, plus the bounded extra-extractor charge per further extraction thread |
 
-The service charges the shared encoder once. The default Balanced memory limit
+The default Balanced memory limit
 is one quarter of detected memory, clamped to 2–32 GiB and capped by known
 physical memory. Explicit overrides retain their existing validation and cap.
 Background work and optional reservations use the same limit and leave the
@@ -28,7 +27,7 @@ memory through the existing optional admission path.
 
 ## Resident limit and caps
 
-The ordinary query reserve count is `(limit − model − service − one job) / 512 MiB`, clamped to 1–32. Default and override inference-thread counts are lowered, down to one, until the budget holds the service, one job and one resident.
+The ordinary query reserve count is the memory limit less the service and one job, divided by 512 MiB and clamped to 1–32. The service returns observations under schema `airk.service.resources/3`. They omit provider drain counters.
 
 [Decision 98](../../../../docs/campaigns/workbench-v2/decisions.md#workbench-v2-decisions) gives every service at least two resident slots, including on one or two logical CPUs. Initial configuration and reconfiguration use the same private slot-count constructor. The reported `resident_limit` is `max(2, min(query reserve count, preset cap))`. Slot counts control admission for new residents. Query headroom, job admission, optional reservations and pressure still follow the memory budget.
 
@@ -53,16 +52,15 @@ The thresholds sit 1 GiB per 16 GiB below each class's nominal size. Firmware re
 - Lowering the limit keeps existing charges until completion or confirmed process exit.
 
 Malformed saved resource configuration still permits the control service to start.
-Candle sizes its CPU pools from the default configuration while the supervisor
-reports the configuration error, fences admission and accepts an explicit repair.
+The supervisor reports the configuration error, fences admission and accepts an explicit repair.
 
 ## Default Balanced admission (eight processors)
 
 | Memory | Ordinary preset limit | Query reserves | Resident slots |
 |---|---|---|---|
-| 8 GiB | 2,048 MiB | 1 | 2 |
+| 8 GiB | 2,048 MiB | 2 | 2 |
 | 16 GiB | 4,096 MiB | 5 | 2 |
-| 32 GiB | 8,192 MiB | 12 | 4 |
+| 32 GiB | 8,192 MiB | 13 | 4 |
 | 64 GiB | 16,384 MiB | 28 | 8 |
 | 128 GiB | 32,768 MiB | 32 | 8 |
 

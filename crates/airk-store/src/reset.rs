@@ -15,7 +15,8 @@ use std::{
     time::Duration,
 };
 
-pub const CURRENT_RETRIEVAL_ENGINE: &str = "tantivy-0.26.2/diskann-0.59.0/airk-file-1/generation-9/inventory-4/model-objects-1/source-context-1/vector-units-1/vector-map-1/vector-selection-1/embedding-packs-1/detail-projection-2";
+pub const CURRENT_RETRIEVAL_ENGINE: &str =
+    "fts5/airk-index-2/lexical/source-context-1/detail-projection-2";
 const INTENT: &str = "index-reset.json";
 const MAX_INTENT: u64 = 16_384;
 const MAX_ENTRIES: usize = 1_000_000;
@@ -444,9 +445,25 @@ fn reader_exclusion(directory: &Path) -> Result<Vec<File>> {
     Ok(result)
 }
 
+/// Recognize retired inputs by presence. Their contents and targets are not opened.
+pub fn retired_vector_assets(directory: &Path) -> Result<Vec<&'static str>> {
+    let mut assets = Vec::new();
+    for name in ["vector-policy.json", "objects/models"] {
+        match fs::symlink_metadata(directory.join(name)) {
+            Ok(_) => assets.push(name),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(assets)
+}
+
 fn derived_targets(directory: &Path) -> Result<(Vec<PathBuf>, Vec<File>)> {
     let mut targets = Vec::new();
     for name in DERIVED {
+        if *name == "objects" && retired_vector_assets(directory)?.contains(&"objects/models") {
+            continue;
+        }
         let path = directory.join(name);
         match fs::symlink_metadata(&path) {
             Ok(_) => targets.push(path),

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { savedSourceObservation } from '../../../vscode/src/savedSourceObservation';
 import { presentError } from '../errorCatalog';
-import type { VectorEngineReindexRequired } from '../../../contracts-gen/vector_engine';
 import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, QualifiedOrigin, RankedOrigin } from '../../../contracts-gen/i3';
 
 export const ROLE_GUIDES = [
@@ -17,7 +16,7 @@ export const fields = (value: unknown): Fields =>
 export const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 export const string = (value: unknown): string => typeof value === 'string' ? value : '';
 const WORKER_START_EXHAUSTED = 'worker_start_exhausted';
-const REINDEX_MESSAGE = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
+const REINDEX_MESSAGE = 'This index was made with an older search format. Open Indexes and sources to rebuild it.';
 const revisionToken = /^airk-r1:([a-f0-9]{32}):(0|[1-9][0-9]{0,19}):([a-f0-9]{64})$/;
 
 export function indexedVersion(revision: string | undefined): string {
@@ -25,27 +24,18 @@ export function indexedVersion(revision: string | undefined): string {
   return generation ? 'Indexed version ' + generation : 'Indexed copy';
 }
 
-/** Both the editor and browser use the message from the native read. */
-export function vectorEngineRefusal(error: unknown): string | undefined {
-  const {code, action, collection, expected_engine, indexed_revision, recorded_engine, retryable, message, ...unknown} =
-    fields(error) as Partial<VectorEngineReindexRequired>;
-  const identifier = (value: unknown) => typeof value === 'string' && /^[a-z0-9_-]{1,64}$/.test(value);
-  const generation = typeof indexed_revision === 'string' && revisionToken.exec(indexed_revision)?.[2];
-  return code === 'vector_engine_reindex_required' && action === 'reindex' && message === REINDEX_MESSAGE
-    && expected_engine === 'candle-cpu' && retryable === false && identifier(collection)
-    && (recorded_engine == null || identifier(recorded_engine))
-    && generation && (generation.length < 20 || generation <= '18446744073709551615')
-    && Object.keys(unknown).length === 0 ? message : undefined;
+export function oldIndexRefusal(error: unknown): string | undefined {
+  const {code, retryable} = fields(error);
+  return code === 'index_old_format' && retryable === false ? REINDEX_MESSAGE : undefined;
 }
-
 function registryBusyMessage(): string {
   const { message, nextStep } = presentError({ code: 'registry_busy' }, { dispatch: 'read' });
   return message + ' ' + nextStep;
 }
 
 export function nativeReadRefusal(error: unknown): string | undefined {
-  const vector = vectorEngineRefusal(error);
-  if (vector) return vector;
+  const rebuild = oldIndexRefusal(error);
+  if (rebuild) return rebuild;
   const {code, message} = fields(error);
   if (code === 'registry_busy') return registryBusyMessage();
   if (code !== WORKER_START_EXHAUSTED) return undefined;
@@ -228,8 +218,6 @@ const coverageReasons: Record<string, string> = {
   worker_start_exhausted: 'the search worker could not start',
   root_unavailable: 'a source folder was unavailable', member_unavailable: 'the folder was unavailable',
   shared_budget_exhausted: 'shared search budget used', member_not_queried: 'the read did not reach this folder',
-  helper_unavailable: 'meaning-based search could not run', semantic_coverage_incomplete: 'its meaning-based search is not finished yet',
-  semantic_failed: 'its meaning-based search could not be built', semantic_upgrade_pending: 'its meaning-based search needs an update',
   discovery_incomplete: 'some of its files are not indexed yet', 'unverified citation': 'some citations could not be verified',
   member_failure_or_budget_cutoff: 'an index did not answer, so the list cannot go on',
   combined_cursor_unavailable: 'the list is too long to go on',
@@ -274,12 +262,11 @@ export function listLimit(member: Fields, packet: Fields): 'count_limit' | 'byte
 
 /** Why one index was searched only in part, as AIRK gives it. */
 export function packetReasons(member: Fields, packet: Fields): string[] {
-  const { incomplete, incomplete_reason: reason } = fields(packet.execution), stop = packet.stop ?? member.stop ?? member.cutoff;
+  const stop = packet.stop ?? member.stop ?? member.cutoff;
   const found = fields(packet.discovery_readiness).state;
   return [
     ...(stop && stop !== 'continuation_exhausted' ? [coverageReason(stop) ? string(fields(stop).reason ?? stop) : 'stop reason unavailable'] : []),
     string(fields(packet.coverage ?? member.coverage).reason),
-    incomplete !== true ? '' : reason === 'semantic_coverage_incomplete' && fields(packet.semantic_readiness).state === 'failed' ? 'semantic_failed' : string(reason),
     Array.isArray(packet.hits) && typeof found === 'string' && found !== 'ready' ? 'discovery_incomplete' : '',
   ].filter(Boolean);
 }
@@ -859,7 +846,7 @@ export const OPEN_CURRENT_VERSION = 'Open the current version';
 export const currentVersionNote = (revision: string): string => 'This is the current text of these lines, from ' + indexedVersion(revision).toLowerCase() + '. The result named an older version.';
 
 export const SEARCH_KINDS = [
-  { id: 'passages', label: 'Passages', description: 'Passages find code and text by words or meaning.' },
+  { id: 'passages', label: 'Passages', description: 'Passages find matching words in code and text.' },
   { id: 'code', label: 'Code', description: 'Code finds a function, type or other name in source code.' },
   { id: 'documents', label: 'Document facts by name', description: 'Document facts find a named heading, table or definition in a document.' },
 ] as const;

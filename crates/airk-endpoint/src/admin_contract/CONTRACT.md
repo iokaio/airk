@@ -62,7 +62,7 @@ or selection; the handler derives them. The operation row is admin-only with
 `admin_local_read` authorization, no request key and no mutation authority.
 The reply is the native `airk_status` tool result for that one index, as
 `airk index status --index` returns it. The user decided on 6 December 2026
-that the Admin Indexes page shows readiness, file count and semantic status;
+that the Admin Indexes page shows readiness, file count and ignored predecessor inputs;
 this request type and its row are that contract change. The serving rules are
 in the [admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md).
 

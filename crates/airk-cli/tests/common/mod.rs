@@ -934,9 +934,7 @@ impl Service {
         };
         self.wait(job.id)
     }
-    // A successful text Index receipt can precede its automatically scheduled
-    // semantic publication. Baseline fixtures observe that native work; they
-    // never enqueue a second mutation or disable the selected model.
+    // Observe pending native source work before pinning a fixture publication.
     pub fn background_pending_until(
         &self,
         project: airk_core::service::ProjectBinding,
@@ -1006,7 +1004,6 @@ impl Service {
             let progress = self.metadata(
                 Method::Progress {
                     project: self.project.binding,
-                    include_vector_counts: false,
                 },
                 until,
             );
@@ -1147,23 +1144,10 @@ impl Service {
                 &status,
                 &self.project.collection,
                 &self.project.binding.to_string(),
-            )? {
-                let semantic: airk_core::readiness::SemanticReadiness =
-                    serde_json::from_value(status["semantic_readiness"].clone())?;
-                anyhow::ensure!(
-                    semantic.state != airk_core::readiness::SemanticState::Failed,
-                    "native Index semantic work failed: {status}"
-                );
-                if idle
-                    && watch.completed_revision == watch.requested_revision
-                    && matches!(
-                        semantic.state,
-                        airk_core::readiness::SemanticState::Ready
-                            | airk_core::readiness::SemanticState::Disabled
-                    )
-                {
-                    return Ok(());
-                }
+            )? && idle
+                && watch.completed_revision == watch.requested_revision
+            {
+                return Ok(());
             }
             anyhow::ensure!(
                 Instant::now() + Duration::from_millis(25) < until,
@@ -1171,68 +1155,6 @@ impl Service {
             );
             std::thread::sleep(Duration::from_millis(25));
         }
-    }
-    #[cfg(feature = "local-inference")]
-    pub fn wait_semantic(&self, artifacts: u64) -> anyhow::Result<serde_json::Value> {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(async {
-                let connection: Arc<dyn airk_mcp::remote::RemoteTools> = if self.reviewed.is_some()
-                {
-                    self.open_tools()
-                } else {
-                    airk_cli::project_client::tools(self.control.clone(), self.project.binding)
-                };
-                let deadline = Instant::now() + Duration::from_secs(90);
-                loop {
-                    let envelope = tokio::time::timeout_at(
-                        deadline.into(),
-                        connection.call(
-                            "airk_diagnostics".into(),
-                            serde_json::json!({"response_mode":"full"})
-                                .as_object()
-                                .unwrap()
-                                .clone(),
-                        ),
-                    )
-                    .await??;
-                    anyhow::ensure!(
-                        Instant::now() < deadline,
-                        "semantic observation deadline exhausted"
-                    );
-                    if let Some(retry) = read_retry::within(&envelope, deadline) {
-                        tokio::time::sleep(retry.delay).await;
-                        continue;
-                    }
-                    anyhow::ensure!(envelope["isError"] != true, "{envelope}");
-                    let status: serde_json::Value =
-                        serde_json::from_str(envelope["content"][0]["text"].as_str().unwrap())?;
-                    if !read_retry::publication_pending(
-                        &status,
-                        &self.project.collection,
-                        &self.project.binding.to_string(),
-                    )? {
-                        let readiness: airk_core::readiness::SemanticReadiness =
-                            serde_json::from_value(status["semantic_readiness"].clone())?;
-                        anyhow::ensure!(
-                            readiness.state != airk_core::readiness::SemanticState::Failed,
-                            "semantic phase failed"
-                        );
-                        if readiness.state == airk_core::readiness::SemanticState::Ready
-                            && readiness.completed_artifacts == artifacts
-                        {
-                            return Ok(status);
-                        }
-                    }
-                    anyhow::ensure!(
-                        Instant::now() < deadline,
-                        "semantic work did not complete: {}",
-                        read_retry::status_summary(&status)
-                    );
-                    tokio::time::sleep(Duration::from_millis(25)).await;
-                }
-            })
     }
     pub fn configure(&self, draft: airk_cli::service_configuration::Draft) {
         self.job(JobKind::Inspect);

@@ -6,16 +6,8 @@ pub mod embedding_worker;
 pub mod intent;
 #[cfg(test)]
 mod macho_identity;
-#[cfg(feature = "local-inference")]
-mod minilm;
 pub mod model;
 pub mod model_catalog;
-#[cfg(feature = "local-inference")]
-pub mod native_inference;
-#[cfg(not(feature = "local-inference"))]
-mod remote_minilm;
-#[cfg(not(feature = "local-inference"))]
-use remote_minilm as minilm;
 pub mod remote_model;
 pub mod vector;
 pub mod vector_units;
@@ -64,7 +56,6 @@ impl LexicalIndex {
         let mut response = SearchResponse {
             execution: None,
             publication: None,
-            semantic_readiness: None,
             discovery_readiness: None,
             generation: snapshot.generation,
             collection: snapshot.collection.clone(),

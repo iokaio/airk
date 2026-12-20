@@ -96,8 +96,6 @@ pub struct ReferenceOptions {
 #[derive(Clone, Copy, ValueEnum)]
 pub enum SearchMode {
     Lexical,
-    Vector,
-    Hybrid,
 }
 
 /// The fifteen evidence reads, as `airk` declared them.
@@ -275,13 +273,8 @@ pub enum EvidenceCommand {
     },
     /// Search indexed evidence; results carry file, line and revision citations.
     ///
-    /// Without --mode the saved search policy applies. Eligible policies can return
-    /// lexical matches during helper outages; execution reports the served mode and
-    /// semantic incompleteness. Explicit vector/hybrid and saved RequireComplete refuse
-    /// helper outages. Hybrid can still serve lexical evidence during a pending index
-    /// upgrade, with that separate limitation disclosed. --mode lexical uses normalized
-    /// AND terms: punctuation and quotation marks separate terms; quotes do not enable
-    /// phrase matching. Lexical order is stable index identity, not relevance.
+    /// Lexical search matches all normalized terms in stable index order.
+    /// Quotes and punctuation separate terms.
     Search {
         #[command(flatten)]
         verification: VerificationOptions,
@@ -293,11 +286,8 @@ pub enum EvidenceCommand {
         query: Option<String>,
         #[command(flatten)]
         input: ReadInput,
-        #[arg(long, value_enum, conflicts_with = "semantic")]
+        #[arg(long, value_enum)]
         mode: Option<SearchMode>,
-        /// Use the configured local embedding model and disk-backed vector graph.
-        #[arg(long)]
-        semantic: bool,
         #[arg(long)]
         path_prefix: Option<String>,
         /// Search only this exact indexed file in the selected project and index.
@@ -652,21 +642,12 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
             filters,
             query,
             mode,
-            semantic,
             path_prefix,
             limit,
             max_bytes,
             ..
         } => {
-            let mode = if semantic {
-                Some("vector")
-            } else {
-                mode.map(|mode| match mode {
-                    SearchMode::Lexical => "lexical",
-                    SearchMode::Vector => "vector",
-                    SearchMode::Hybrid => "hybrid",
-                })
-            };
+            let mode = mode.map(|SearchMode::Lexical| "lexical");
             let mut arguments =
                 json!({"query":query,"mode":mode,"path_prefix":path_prefix,"max_bytes":max_bytes});
             if let Some(limit) = limit {

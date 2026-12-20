@@ -719,19 +719,18 @@ function PolicyPanel(props: { indexId: string; name?: string; open: boolean; rel
 
 const PHASE: Readonly<Record<string, string>> = {
   waiting: 'Waiting to run', starting: 'Starting', discovering: 'Finding files', extracting: 'Reading files', preparing: 'Preparing changes', publishing: 'Publishing',
-  embedding: 'Building vectors', verifying: 'Verifying', recovering: 'Recovering', retiring: 'Retiring', finished: 'Finished',
+  verifying: 'Verifying', recovering: 'Recovering', retiring: 'Retiring', finished: 'Finished',
 };
 const files = (count: number) => count.toLocaleString('en-US');
 
 /** What AIRK is doing with one index now, with the way to its job. */
 export function IndexingLine({ activity, onActivity }: { activity: IndexActivity | null; onActivity?(job?: string): void }): JSX.Element {
   if (activity === null) return <div class="page-facts"><span role="status">Reading indexing status…</span></div>;
-  const { work, vectors } = activity;
+  const { work } = activity;
   const job = work?.job ?? undefined;
   const link = (label: string) => onActivity && <button type="button" class="link" onClick={() => onActivity(job)}>{label}</button>;
   if (work) {
-    const counted = work.phase === 'embedding' && vectors ? vectors
-      : work.done !== null && work.total ? { done: work.done, total: work.total } : null;
+    const counted = work.done !== null && work.total ? { done: work.done, total: work.total } : null;
     const name = PHASE[work.phase ?? ''] ?? 'Indexing';
     return <div class="page-facts">
       <span role="status">{name}{counted && ` · ${files(counted.done)} of ${files(counted.total)} files`}</span>
@@ -880,7 +879,6 @@ export function IndexDetail(props: {
     <div class="page-facts">
       <span data-field="readiness"><IndexState id={props.id} statuses={props.statuses} retired={retired} /></span>
       {status?.files != null && <span data-field="files" data-value={String(status.files)}>{files(status.files)} {status.files === 1 ? 'file' : 'files'}</span>}
-      {activity?.vectors && !activity.work && <span data-field="vectors">Vectors: {files(activity.vectors.done)} of {files(activity.vectors.total)} files</span>}
       {!retired && watching.on !== null && <span class="muted">{watching.on ? 'Watching for file changes' : 'Not watching for file changes'}</span>}
       <FolderPath value={readableFolderPath(str(rec(index.backing)?.root) ?? 'Folder unavailable')} />
     </div>
@@ -896,7 +894,7 @@ export function IndexDetail(props: {
       {searchableIn?.length !== 0 && <Panel title="Projects using this index">
         {searchableIn ? <p>Searchable in: {searchableIn.map((row, at) => <span key={row.id}>{at > 0 && ', '}
             <button type="button" class="link" onClick={() => props.onOpenProject(row.id)}>{row.name}</button></span>)}
-            {activity?.work?.phase === 'embedding' && activity.searchable && '. Text search works now. Meaning-based search improves as vectors finish.'}</p>
+          </p>
           : memberships.failed || memberships.problem !== null
             ? <p class="error" role="alert">AIRK could not read the projects that use this index. Choose Refresh to try again.</p>
             : <p role="status">Reading the projects that use this index…</p>}
@@ -909,7 +907,8 @@ export function IndexDetail(props: {
       </Panel>
       <details class="airk-technical-details" onToggle={event => setFollowing(event.currentTarget.open)}>
         <summary>Details</summary>
-        {status?.semantic && <p data-field="semantic" data-value={status.semanticState ?? ''}>Meaning-based search: <Text value={status.semantic} /></p>}
+        {status?.retiredVectorInputs && status.retiredVectorInputs.length > 0 &&
+          <p>Saved vector settings and model assets were left in place. Ignored inputs: {status.retiredVectorInputs.join(', ')}.</p>}
         <h3>Indexing progress</h3>
         <PageVisible.Provider value={pageVisible && tab === 'overview' && following}><ProgressPanel binding={binding} /></PageVisible.Provider>
         {ui.TechnicalDetails({ filename: 'airk-index.json', label: 'Raw data', value: {
@@ -945,7 +944,7 @@ export function IndexDetail(props: {
       </Panel>}
     </section>
     <section hidden={retired || tab !== 'settings'}>
-      <IndexSettings project={binding} name={name} reload={props.reload} inView={pageVisible && !retired && tab === 'settings'}
+      <IndexSettings project={binding} name={name}
         indexing={indexing} watching={watching} changes={activity?.changes ?? null}
         onActivity={props.onActivity} onChanged={props.onChanged} />
       <Panel title="Rename">

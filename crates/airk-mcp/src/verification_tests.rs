@@ -357,7 +357,7 @@ async fn search_execution_survives_verification_results_and_all_reply_projection
     use airk_core::{
         SearchFilters, SearchQuery,
         reply::ReplyDetail,
-        search_execution::{IncompleteReason, RequestedMode, SearchExecution, ServedMode},
+        search_execution::{RequestedMode, SearchExecution},
     };
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("source");
@@ -379,11 +379,7 @@ async fn search_execution_survives_verification_results_and_all_reply_projection
         None,
         &SearchFilters::default(),
     )?)?;
-    let execution = serde_json::to_value(SearchExecution::new(
-        RequestedMode::Default,
-        ServedMode::Lexical,
-        Some(IncompleteReason::HelperUnavailable),
-    ))?;
+    let execution = serde_json::to_value(SearchExecution::lexical(RequestedMode::Default))?;
     // Exercise actual framing, projection and source verification of a completed
     // search body. The separate native outage fixture establishes its producer.
     materialized["execution"] = execution.clone();

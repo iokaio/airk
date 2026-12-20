@@ -434,16 +434,12 @@ impl SearchPage {
             let result = result.get("structuredContent").unwrap_or(result);
             let refusal = result.get("error");
             let mut reasons = Vec::new();
-            if member["is_error"] != true {
-                if let Some(reason) = semantic_coverage_reason(result) {
-                    reasons.push(reason);
-                }
-                if result["discovery_readiness"]["state"]
+            if member["is_error"] != true
+                && result["discovery_readiness"]["state"]
                     .as_str()
                     .is_some_and(|state| state != "ready")
-                {
-                    reasons.push("some of its files are not indexed yet");
-                }
+            {
+                reasons.push("some of its files are not indexed yet");
             }
             if !reasons.is_empty() {
                 coverage_notices.push(format!("{name}: {}.", reasons.join(" and ")));
@@ -594,22 +590,6 @@ impl SearchPage {
             output.push_str("\n/more continues this query using its native cursor.");
         }
         output
-    }
-}
-
-fn semantic_coverage_reason(result: &Value) -> Option<&'static str> {
-    let execution = &result["execution"];
-    let state = result["semantic_readiness"]["state"].as_str();
-    match (execution["incomplete_reason"].as_str(), state) {
-        (_, Some("disabled")) => None,
-        (Some("semantic_upgrade_pending"), _) => Some("its meaning-based search needs an update"),
-        (Some("helper_unavailable"), _) => Some("meaning-based search could not run"),
-        (_, Some("failed")) => Some("its meaning-based search could not be built"),
-        (Some("semantic_coverage_incomplete"), _) | (_, Some("pending" | "partial")) => {
-            Some("its meaning-based search is not finished yet")
-        }
-        _ if execution["incomplete"] == true => Some("its meaning-based search was incomplete"),
-        _ => None,
     }
 }
 

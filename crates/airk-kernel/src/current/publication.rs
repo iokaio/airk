@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Current publication for explicit producer transactions.
-use super::{CurrentUpdater, SemanticUpdate};
+use super::CurrentUpdater;
 use crate::Kernel;
 use airk_core::Snapshot;
 use airk_store::{
@@ -71,32 +71,6 @@ impl Kernel {
         };
         let scope = read.head().scope.clone();
         drop(read);
-        let model = if changes
-            .values()
-            .any(|c| matches!(c, ArtifactChange::Upsert(_)))
-        {
-            configuration
-                .model
-                .as_ref()
-                .map(|m| self.open_configured_model(m))
-                .transpose()?
-        } else {
-            None
-        };
-        let mut stats = airk_retrieval::model::EmbeddingCacheStats::default();
-        let semantic = model.as_ref().map(|model| SemanticUpdate {
-            model,
-            objects: configuration.model.clone().expect("loaded model"),
-            selection: &configuration.vector_selection,
-            defer: false,
-            cache: airk_retrieval::model::EmbeddingCacheContext {
-                cache: None,
-                bypass: false,
-                stats: &mut stats,
-                max_workers: 1,
-                working_memory_bytes: 256 << 20,
-            },
-        });
         let quota = self.collection_quota()?;
         let result = CurrentUpdater {
             store: &self.store,
@@ -108,7 +82,6 @@ impl Kernel {
         }
         .apply_with_resources(
             &changes.into_values().collect::<Vec<_>>(),
-            semantic,
             &[ResourceChange {
                 key: "analysis".into(),
                 reference,

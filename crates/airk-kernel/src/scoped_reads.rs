@@ -847,11 +847,8 @@ impl Kernel {
             ScopedIndexMetadataView::Roots => serde_json::to_value(self.roots()?)?,
             // Canonical bodies keep the installed scope attached. Their status
             // projection deliberately never probes mutable source availability.
-            ScopedIndexMetadataView::VectorStatus => {
-                serde_json::to_value(self.index_vector_status()?)?
-            }
-            ScopedIndexMetadataView::VectorSelection => {
-                serde_json::to_value(self.index_vector_selection_status()?)?
+            ScopedIndexMetadataView::VectorStatus | ScopedIndexMetadataView::VectorSelection => {
+                anyhow::bail!("retired_vector_configuration")
             }
             ScopedIndexMetadataView::ExtractionPolicy => {
                 serde_json::to_value(self.rebuild_extraction_policy()?)?
@@ -1493,14 +1490,14 @@ mod tests {
         );
         assert_eq!(result.publication.as_ref().unwrap().token, token);
         assert!(
-            result.semantic_readiness.is_some() && result.discovery_readiness.is_some(),
+            result.discovery_readiness.is_some(),
             "full search carries exact-reader metadata, so rendering needs no observation reader"
         );
         authority.atoms[0].1.path = "public".into();
         let subset = admin.with_selection_reads(authority)?;
         assert!(subset.current_reader()?.restricts_paths());
         let result = subset.search(&query)?;
-        assert!(result.semantic_readiness.is_none() && result.discovery_readiness.is_none());
+        assert!(result.discovery_readiness.is_none());
         let before = subset
             .read_scope
             .as_ref()
@@ -1637,7 +1634,7 @@ mod tests {
             max_bytes: 4096,
         };
         let result = full.search(&query)?;
-        assert!(result.semantic_readiness.is_some() && result.discovery_readiness.is_some());
+        assert!(result.discovery_readiness.is_some());
         assert!(
             !full
                 .list_files("", 16, 8192)?
@@ -1657,7 +1654,7 @@ mod tests {
         );
         assert!(subset.roots().unwrap_err().is::<ScopeReadRefused>());
         let result = subset.search(&query)?;
-        assert!(result.semantic_readiness.is_none() && result.discovery_readiness.is_none());
+        assert!(result.discovery_readiness.is_none());
         assert!(subset.readiness_observation(token)?.is_none());
         let mut stale = authority;
         stale.policy_epoch = 0;
@@ -1862,7 +1859,7 @@ mod tests {
             max_bytes: 4096,
         };
         let search = |query: &SearchQuery, node: &SearchNodeFilter| {
-            kernel.search_response_in_node(query, mode, None, &filters, false, node)
+            kernel.search_response_in_node(query, mode, None, &filters, node)
         };
         let original = kernel.search_response_with_navigation(&query, mode, None, &filters)?;
         let none = SearchNodeFilter::default();

@@ -20,6 +20,7 @@ use std::{
 const DATABASE: &str = "service-1.4.sqlite3";
 const INTENT: &str = "index-catalog-genesis.json";
 const MAX_RECEIPT_BYTES: usize = 16384;
+const ROW_DIGEST_SCHEMA: u32 = 2;
 
 pub mod activation;
 pub use activation::observe_authority_v1;
@@ -69,7 +70,7 @@ impl GenesisReceipt {
             )?;
         }
         ensure!(
-            self.schema == 1 && self.root == root && root.is_absolute(),
+            matches!(self.schema, 1 | ROW_DIGEST_SCHEMA) && self.root == root && root.is_absolute(),
             "foreign catalog genesis intent"
         );
         ensure!(
@@ -161,11 +162,16 @@ pub fn pending(root: &Path) -> Result<Option<GenesisReceipt>> {
         "genesis intent grew beyond bound"
     );
     let receipt: GenesisReceipt = serde_json::from_slice(&bytes)?;
+    ensure!(
+        receipt.schema != 1 || receipt.stage == GenesisStage::Settled,
+        RetiredCatalogAdmission
+    );
     receipt.validate(&root)?;
     Ok(Some(receipt))
 }
 
 fn persist(receipt: &GenesisReceipt, initial: bool) -> Result<()> {
+    ensure!(receipt.schema == ROW_DIGEST_SCHEMA, RetiredCatalogAdmission);
     receipt.validate(&receipt.root)?;
     ensure!(
         receipt.root.canonicalize()? == receipt.root,
@@ -190,36 +196,34 @@ fn persist(receipt: &GenesisReceipt, initial: bool) -> Result<()> {
     }
 }
 
-/// The in-place catalog upgrade journal of a predecessor. AIRK no longer
-/// upgrades a registry in place, and nothing writes or reads this file.
+/// A receipt for a retired in-place upgrade is kept as predecessor evidence.
 const DEAD_UPGRADE_JOURNAL: &str = "index-catalog-upgrade.json";
+
+/// A predecessor admission that requires fresh setup and rebuilt indexes.
+#[derive(Clone, Copy, Debug)]
+pub struct RetiredCatalogAdmission;
+
+impl std::fmt::Display for RetiredCatalogAdmission {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "index catalog upgrade is pending under a retired receipt; perform fresh setup and rebuild every index",
+        )
+    }
+}
+
+impl std::error::Error for RetiredCatalogAdmission {}
 
 fn no_competing_upgrade(root: &Path) -> Result<()> {
     super::super::data_relocation::require_settled(root)
 }
 
-/// Delete a leftover in-place upgrade journal (the user's record cleanups of
-/// 23 November 2026, item 5). It is evidence of nothing once no owner fence
-/// names an upgrade: only the owner receipt's `catalog_upgrade` fence ever
-/// admitted one, and that fence still refuses on its own. A journal under a
-/// fence, or an entry that is not a regular file, is left in place. Run by the
-/// read-write registry open and by Genesis admission; a concurrent removal is
-/// not an error.
-pub(in crate::service::registry) fn retire_dead_upgrade_journal(root: &Path) -> Result<()> {
-    let path = root.join(DEAD_UPGRADE_JOURNAL);
-    let metadata = match fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    if !metadata.file_type().is_file() || super::super::owner_catalog_fence(root)?.is_some() {
-        return Ok(());
-    }
-    match fs::remove_file(&path) {
-        Ok(()) => crate::store_fs::sync_parent(root),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
-    }
+/// Classify a fenced predecessor without decoding its upgrade journal.
+pub(in crate::service::registry) fn refuse_retired_admission(root: &Path) -> Result<()> {
+    ensure!(
+        pending(root)?.is_some() || !exists(&root.join(DEAD_UPGRADE_JOURNAL))?,
+        RetiredCatalogAdmission
+    );
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -304,7 +308,7 @@ fn empty_legacy(connection: &Connection, namespace: Incarnation) -> Result<()> {
     {
         if matches!(
             object.name.as_str(),
-            "service_meta" | "service_lifecycle_state"
+            "service_meta" | "service_lifecycle_state" | super::RETIRED_PROVIDER_TABLE
         ) {
             continue;
         }
@@ -417,13 +421,16 @@ impl CatalogGenesis {
             root.canonicalize()? == root,
             "redirected genesis control root"
         );
-        retire_dead_upgrade_journal(&root)?;
+        if super::super::owner_catalog_fence(&root)?.is_some() {
+            refuse_retired_admission(&root)?;
+        }
         no_competing_upgrade(&root)?;
         let embedding = EmbeddingLease::acquire(&root)?;
         let watcher = SourceWatchLease::acquire(&root)?;
         let workers = upgrade::genesis_worker_leases(&root)?;
         let saved = pending(&root)?;
         let intent = if let Some(receipt) = saved {
+            ensure!(receipt.schema == ROW_DIGEST_SCHEMA, RetiredCatalogAdmission);
             ensure!(
                 receipt.operation == operation && receipt.installer_identity == installer,
                 "genesis belongs to another operation or installer"
@@ -464,7 +471,7 @@ impl CatalogGenesis {
                 "unexplained genesis admission fence"
             );
             let receipt = GenesisReceipt {
-                schema: 1,
+                schema: ROW_DIGEST_SCHEMA,
                 root: root.clone(),
                 namespace,
                 operation,

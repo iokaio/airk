@@ -155,13 +155,10 @@ pub struct SearchArgs {
     pub response: ResponseArgs,
     #[serde(flatten)]
     pub node: airk_core::SearchNodeFilter,
-    /// What to find. In lexical mode the words are AND terms; quotes and punctuation do not make a phrase.
+    /// Words to find together. Quotes and punctuation separate terms.
     pub query: String,
-    /// Omit to follow the configured policy, which serves lexical results during a semantic helper outage and says so. An explicit vector or hybrid mode is refused when the semantic index cannot serve it.
+    /// Explicit lexical mode. Omitting it uses the same lexical search.
     pub mode: Option<SearchMode>,
-    /// Compatibility alias for vector-only retrieval.
-    #[serde(default)]
-    pub semantic: bool,
     /// Optional literal collection-relative path prefix, not a glob.
     pub path_prefix: Option<String>,
     /// Exact indexed extraction-language/profile label, as replies report it (for example rust or markdown).
@@ -170,7 +167,7 @@ pub struct SearchArgs {
     pub evidence_kind: Option<EvidenceKind>,
     /// Optional literal collection-relative prefix to exclude; does not change source authorization.
     pub exclude_path_prefix: Option<String>,
-    /// Maximum number of results. Omission lets Search choose the count.
+    /// Maximum number of results. The default is ten.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -193,8 +190,6 @@ fn search_limit_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 #[serde(rename_all = "snake_case")]
 pub enum SearchMode {
     Lexical,
-    Vector,
-    Hybrid,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema)]
@@ -1013,7 +1008,7 @@ impl AirkServer {
 
     #[tool(
         name = "airk_search",
-        description = "Use to find a concept, behavior or phrase across the index, or within one area with path_prefix, when you do not have its exact name. Prose, comments and code are searched together. Returns cited passages: ranked by relevance in the default hybrid or vector mode; in explicit lexical mode, passages containing every term, in stable index order rather than by relevance. Omit mode to follow the configured policy: while the semantic helper is unavailable it serves lexical results and says so; an explicit vector or hybrid mode is refused instead. An empty result reports its served mode, filters and readiness. If a passage is not enough, read more of its file with airk_read_file.",
+        description = "Find cited passages containing all query terms across code and documents. Quotes and punctuation separate terms. Use path_prefix to narrow the search. Results use stable index order and disclose the served mode and any truncation. Use airk_read_file to read more of a cited file.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -1028,10 +1023,6 @@ impl AirkServer {
             args.response,
             args.verification.controls(),
             move |kernel| {
-                anyhow::ensure!(
-                    !args.semantic || args.mode.is_none(),
-                    "choose mode or semantic, not both"
-                );
                 let query = SearchQuery {
                     text: args.query,
                     path_prefix: args.path_prefix,
@@ -1041,9 +1032,6 @@ impl AirkServer {
                 use airk_kernel::current::CurrentSearchMode;
                 let mode = match args.mode {
                     Some(SearchMode::Lexical) => CurrentSearchMode::Lexical,
-                    Some(SearchMode::Vector) => CurrentSearchMode::Vector,
-                    Some(SearchMode::Hybrid) => CurrentSearchMode::Hybrid,
-                    None if args.semantic => CurrentSearchMode::Vector,
                     None => CurrentSearchMode::Default,
                 };
                 let filters = airk_core::SearchFilters {
@@ -1058,7 +1046,6 @@ impl AirkServer {
                         mode,
                         snippet_bytes: (!args.full_chunks.unwrap_or(false)).then_some(768),
                         filters,
-                        automatic_limit: args.limit.is_none(),
                         node: args.node,
                     },
                     attempt,
@@ -1128,7 +1115,7 @@ impl AirkServer {
 
     #[tool(
         name = "airk_status",
-        description = "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, semantic readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
+        description = "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -1160,7 +1147,7 @@ impl AirkServer {
                 if airk_kernel::retrieval_retry::read_retry_hint(&error).is_some() {
                     return Err(error);
                 }
-                kernel.attach_rebuild_observation(serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"health":"unknown","index_state":"unavailable","publication":null,"files":null,"chunks":null,"freshness":kernel.changes_freshness(),"index_error":{"code":"index_status_unavailable","message":"Published index metadata could not be read. Use diagnostics for details."}}))
+                kernel.attach_rebuild_observation(serde_json::json!({"schema":"airk.index.status/2","version":env!("CARGO_PKG_VERSION"),"health":"unknown","index_state":"unavailable","publication":null,"files":null,"chunks":null,"freshness":kernel.changes_freshness(),"index_error":{"code":"index_status_unavailable","message":"Published index metadata could not be read. Use diagnostics for details."}}))
             })?;
             status["observed_unix_ms"] = serde_json::json!(std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64);
@@ -1677,9 +1664,7 @@ impl AirkServer {
             "optional_ocr": "Explicit CLI-only Tesseract OCR with local traineddata and optional Poppler pdftoppm for selected PDF pages; PNG/JPEG/BMP also supported. Bounded local processes preserve original source hashes/page locations and executable/model provenance. Recognition may be wrong; no automatic OCR or model download.",
             "relationship_limits": {"hops":3,"results":100,"payload_bytes":65536,"traversal_ms":250,"visited_symbols":100},
             "local_usage": "Content-free local aggregates are enabled by default; AIRK_USAGE_MODE=disabled opts out. CLI reports include measured stages, logical disk growth and process CPU where the host supports it; physical I/O remains unknown. Optional client/session imports, local tokenizer calibration and user-supplied price scenarios stay labeled; estimates are counterfactual context, never provider bills.",
-            "search_modes": ["lexical", "vector", "hybrid"],
-            "default_search": "Saved policy selects partial hybrid, lexical while pending, or requires complete vectors; vector opt-out selects lexical. Search and status disclose committed semantic readiness. MCP reads never start enrichment or download models.",
-            "semantic_search": "Vector/hybrid modes support explicitly provisioned local static word vectors or the embedded CPU MiniLM model with a local BERT WordPiece tokenizer. Assets/specification bind the indexed generation. DiskANN retrieval remains approximate; MCP reads never download or use network inference. Small real-model tests do not establish production corpus quality. semantic=true aliases vector.",
+            "search_modes": ["lexical"],
             "limitations": ["No universal native type/name resolution or complete caller graph","Optional providers require provisioning; embedding models require corpus qualification","LSP evidence queries selected symbol positions; external/unindexed locations are rejected","OCR covers selected pages and may misrecognize layout/text","No legacy binary Office formats","No SVG rendering","Composite child evidence has explicit mapping, grammar and resource limits"]
         })) }).await
     }
@@ -1691,7 +1676,7 @@ pub(crate) fn unavailable_status(
     work: Option<serde_json::Value>,
     message: &str,
 ) -> serde_json::Value {
-    serde_json::json!({"collection":kernel.collection(),"index_state":"unavailable",
+    serde_json::json!({"schema":"airk.index.status/2","collection":kernel.collection(),"index_state":"unavailable",
         "index_error":{"code":"index_status_unavailable","message":message.chars().take(1024).collect::<String>()},
         "publication":null,"files":null,"chunks":null,"freshness":kernel.changes_freshness(),"runtime":runtime,"work":work})
 }
@@ -1739,21 +1724,16 @@ fn render<T: Serialize>(
             object.entry("freshness").or_insert_with(|| {
                 serde_json::to_value(kernel.changes_freshness()).unwrap_or(serde_json::Value::Null)
             });
-            if !object.contains_key("discovery_readiness")
-                || !object.contains_key("semantic_readiness")
-            {
+            if !object.contains_key("discovery_readiness") {
                 match readiness::observe_with_retry(
                     || kernel.readiness_observation(publication.token),
                     readiness::READINESS_RETRY_BUDGET,
                     &std::time::Instant::now,
                     &std::thread::sleep,
                 ) {
-                    Ok(Some((discovery, semantic))) => {
+                    Ok(Some(discovery)) => {
                         object.entry("discovery_readiness").or_insert_with(|| {
                             serde_json::to_value(discovery).unwrap_or(serde_json::Value::Null)
-                        });
-                        object.entry("semantic_readiness").or_insert_with(|| {
-                            serde_json::to_value(semantic).unwrap_or(serde_json::Value::Null)
                         });
                     }
                     Err(error)
@@ -1887,14 +1867,14 @@ mod tests {
             "truncated": true,
             "freshness": {"live_source_verified":false},
             "discovery_readiness": {"state":"ready"},
-            "semantic_readiness": {"state":"partial"},
+            "discovery_readiness": {"state":"partial"},
             "indexing": {"level":"agent_lean", "note":"long explanation"}
         });
         response::terse_envelope(response.as_object_mut().unwrap());
         assert_eq!(response["publication"]["token"], "exact-token");
         assert_eq!(response["hits"][0]["citation"]["path"], "src/a.cs");
         assert_eq!(response["truncated"], true);
-        assert_eq!(response["semantic_readiness"]["state"], "partial");
+        assert_eq!(response["discovery_readiness"]["state"], "partial");
         assert_eq!(response["indexing"]["level"], "agent_lean");
         assert_eq!(response["freshness"]["live_source_verified"], false);
         assert!(response.get("freshness").is_some());
@@ -2115,12 +2095,14 @@ mod tests {
         let default: SearchArgs =
             serde_json::from_value(serde_json::json!({"query":"fixture"})).unwrap();
         assert!(default.mode.is_none());
-        assert!(!default.semantic);
         assert_eq!(default.limit, None);
-        let hybrid: SearchArgs =
-            serde_json::from_value(serde_json::json!({"query":"fixture", "mode":"hybrid"}))
-                .unwrap();
-        assert!(matches!(hybrid.mode, Some(SearchMode::Hybrid)));
+        for arguments in [
+            serde_json::json!({"query":"fixture", "mode":"vector"}),
+            serde_json::json!({"query":"fixture", "mode":"hybrid"}),
+            serde_json::json!({"query":"fixture", "semantic":true}),
+        ] {
+            assert!(serde_json::from_value::<SearchArgs>(arguments).is_err());
+        }
         for limit in [1, 10, 100] {
             let args: SearchArgs =
                 serde_json::from_value(serde_json::json!({"query":"fixture", "limit":limit}))

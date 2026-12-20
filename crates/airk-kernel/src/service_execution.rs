@@ -168,21 +168,13 @@ fn observe(action: impl FnOnce(&mut progress::Tracker, Instant)) {
     });
 }
 pub fn progress() -> Option<airk_core::service_progress::WorkProgress> {
-    progress_with_vector_counts().map(|(progress, _)| progress)
-}
-
-/// Sample the retained progress view and the transient counts together.
-pub fn progress_with_vector_counts() -> Option<(
-    airk_core::service_progress::WorkProgress,
-    Option<airk_core::service_progress::VectorFileCounts>,
-)> {
     with_owner(|owner| {
         owner
             .progress
             .lock()
             .ok()?
             .as_ref()
-            .map(|tracker| (tracker.snapshot(Instant::now()), tracker.vector_counts()))
+            .map(|tracker| tracker.snapshot(Instant::now()))
     })
     .flatten()
 }
@@ -223,10 +215,6 @@ pub(crate) fn progress_extracted() {
 pub(crate) fn progress_prepared(changes: u64) {
     observe(|progress, now| progress.prepared(changes, now));
 }
-#[allow(dead_code)] // Embedding into the plain index (a later step) reports it again.
-pub(crate) fn progress_semantic_prepared() {
-    observe(|progress, now| progress.semantic_prepared(now));
-}
 pub(crate) fn progress_committed(changes: u64) {
     observe(|progress, now| progress.committed(changes, now));
 }
@@ -240,9 +228,6 @@ struct Work {
     grant: WorkAllowance,
     started: Instant,
     bytes: u64,
-    /// Set when this work ended its batches on a pause: its remaining
-    /// bookkeeping no longer parks, so the job returns admission.
-    pause_released: bool,
 }
 thread_local! { static WORK: RefCell<Option<Work>> = const { RefCell::new(None) }; }
 impl Owner {
@@ -404,11 +389,6 @@ pub fn checkpoint() -> Result<()> {
         let Some(ttl) = grant_ttl_ms() else {
             return Ok(());
         };
-        let released = WORK.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .is_some_and(|work| work.pause_released)
-        });
         loop {
             ensure!(!bound_scope_draining(), Draining);
             ensure!(!owner.canceled.load(Ordering::Acquire), Canceled);
@@ -418,69 +398,13 @@ pub fn checkpoint() -> Result<()> {
                 elapsed.saturating_sub(owner.renewed.load(Ordering::Acquire)) < ttl,
                 "service work allowance expired"
             );
-            if released || !owner.paused.load(Ordering::Acquire) {
+            if !owner.paused.load(Ordering::Acquire) {
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(100));
         }
     })
     .unwrap_or(Ok(()))
-}
-/// Non-blocking: accepted work is paused and not also draining, canceled or
-/// stalled, which [`checkpoint`] reports first. A multi-batch service turn ends
-/// at a batch boundary instead of parking there with its writer and model.
-pub(crate) fn paused_at_boundary() -> bool {
-    if bound_scope_draining() || grant_ttl_ms().is_none() {
-        return false;
-    }
-    with_owner(|owner| {
-        owner.paused.load(Ordering::Acquire)
-            && !owner.canceled.load(Ordering::Acquire)
-            && !owner.stalled.load(Ordering::Acquire)
-    })
-    .unwrap_or(false)
-}
-/// After [`paused_at_boundary`] ended a turn's batches, the rest of that turn's
-/// checkpoints still stop for drain, cancel, stall and expiry but no longer park
-/// for the pause, so the turn finishes its report and returns admission. The
-/// release lasts only until the enclosing [`PauseTurn`] guard drops.
-pub(crate) fn release_pause_wait() {
-    set_pause_released(true);
-}
-/// Whether this grant's current turn already ended on a pause.
-pub(crate) fn pause_released() -> bool {
-    WORK.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .is_some_and(|work| work.pause_released)
-    })
-}
-fn set_pause_released(released: bool) {
-    WORK.with(|slot| {
-        if let Some(work) = slot.borrow_mut().as_mut() {
-            work.pause_released = released;
-        }
-    });
-}
-/// Scopes a [`release_pause_wait`] to one service turn. A grant may run several
-/// turns (a split destination build does); a later turn must park on the pause
-/// again, so the release is cleared when the turn starts and when it returns.
-#[must_use]
-pub(crate) struct PauseTurn(());
-impl Drop for PauseTurn {
-    fn drop(&mut self) {
-        let _ = WORK.try_with(|slot| {
-            if let Ok(mut slot) = slot.try_borrow_mut()
-                && let Some(work) = slot.as_mut()
-            {
-                work.pause_released = false;
-            }
-        });
-    }
-}
-pub(crate) fn pause_turn() -> PauseTurn {
-    set_pause_released(false);
-    PauseTurn(())
 }
 pub(crate) fn installed() -> bool {
     with_owner(|_| ()).is_some()
@@ -497,7 +421,6 @@ pub fn run<T>(grant: WorkAllowance, work: impl FnOnce() -> Result<T>) -> Result<
             grant,
             started: Instant::now(),
             bytes: 0,
-            pause_released: false,
         });
         Ok::<_, anyhow::Error>(())
     })?;
@@ -540,13 +463,12 @@ pub(crate) fn plan(root: &Path) -> Result<Option<ExecutionPlan>> {
 }
 fn make_plan(grant: &WorkAllowance) -> ExecutionPlan {
     ExecutionPlan {
+        schema: airk_core::execution::ExecutionPlanSchema::V2,
         mode: ExecutionMode::Automatic,
         logical_cpus: std::thread::available_parallelism().map_or(1, usize::from),
         detected_memory_bytes: crate::limits::machine::memory_bytes(),
         requested_extraction_workers: grant.extraction_threads as usize,
         extraction_workers: grant.extraction_threads as usize,
-        requested_inference_workers: grant.inference_threads as usize,
-        inference_workers: grant.inference_threads as usize,
         working_memory_bytes: grant.working_memory_bytes as usize,
         resource_slots: 0,
         coordination: "service-wide finite work grant; retained until completion or confirmed exit"
@@ -586,13 +508,12 @@ pub(crate) fn status(root: &Path) -> Result<Option<ExecutionPlan>> {
     );
     let active = WORK.with(|slot| slot.borrow().as_ref().map(|work| make_plan(&work.grant)));
     Ok(Some(active.unwrap_or(ExecutionPlan {
+        schema: airk_core::execution::ExecutionPlanSchema::V2,
         mode: ExecutionMode::Automatic,
         logical_cpus: std::thread::available_parallelism().map_or(1, usize::from),
         detected_memory_bytes: crate::limits::machine::memory_bytes(),
         requested_extraction_workers: 0,
         extraction_workers: 0,
-        requested_inference_workers: 0,
-        inference_workers: 0,
         working_memory_bytes: 0,
         resource_slots: 0,
         coordination:

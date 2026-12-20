@@ -225,47 +225,6 @@ fn paused_update_keeps_prior_paths_until_a_complete_rescan() -> Result<()> {
 }
 
 #[test]
-fn repack_keeps_graph_and_lexical_identity_with_vectors() -> Result<()> {
-    use sha2::{Digest, Sha256};
-    let root = unlinked_tempdir()?;
-    let data = unlinked_tempdir()?;
-    let model = data.path().join("models/local");
-    fs::create_dir_all(&model)?;
-    let vocabulary = br#"{"authenticate":[1.0,0.0],"login":[0.0,1.0]}"#;
-    fs::write(model.join("vocabulary.json"), vocabulary)?;
-    fs::write(
-        model.join("model.json"),
-        serde_json::to_vec(
-            &serde_json::json!({"schema":1,"name":"original-repack-fixture","license":"Apache-2.0","dimensions":2,"sha256":format!("{:x}",Sha256::digest(vocabulary))}),
-        )?,
-    )?;
-    fs::write(
-        root.path().join("auth.txt"),
-        "authenticate login original evidence\n".repeat(500),
-    )?;
-    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
-    assert_eq!(
-        kernel.extraction_policy()?.configured_detail,
-        IndexDetail::AgentLean
-    );
-    kernel.index()?;
-    let store = airk_store::FileStore::new(data.path().join("collections-1.2/default"));
-    let scope = store
-        .current_scope(&kernel.root().to_string_lossy(), "default")?
-        .unwrap();
-    let before = store.current_read(&scope)?.head().clone();
-    assert!(kernel.status()?.indexed_vectors > 0);
-    kernel.configure_compression(CompressionMode::Automatic)?;
-    kernel.repack_current(None, 32)?;
-    let after = store.current_read(&scope)?.head().clone();
-    assert_eq!(before.graph_head, after.graph_head);
-    assert_eq!(before.lexical_commit, after.lexical_commit);
-    assert_eq!(before.lexical_sequence, after.lexical_sequence);
-    assert!(!kernel.semantic_search(&query("auth.txt"))?.hits.is_empty());
-    Ok(())
-}
-
-#[test]
 fn plain_repack_refuses_invalid_bounds_and_enters_no_legacy_journal_stage() -> Result<()> {
     let root = unlinked_tempdir()?;
     let data = unlinked_tempdir()?;

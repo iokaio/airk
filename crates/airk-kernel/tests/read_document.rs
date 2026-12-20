@@ -14,6 +14,7 @@ use std::{
 
 const CASES: &str = include_str!("../../../fixtures/split/agent_document/contract.json");
 const DOCX: &[u8] = include_bytes!("../../../fixtures/split/agent_document/export.docx");
+const PDF: &[u8] = include_bytes!("../../../fixtures/split/agent_document/policy.pdf");
 const XLSX: &[u8] =
     include_bytes!("../../../fixtures/workbench-v2/workspace/payments/Payments.xlsx");
 
@@ -43,6 +44,7 @@ fn read_document_real_locators_phrase_and_refusals() -> Result<()> {
     let data = tempfile::tempdir()?;
     for (path, bytes) in [
         ("export.docx", DOCX),
+        ("policy.pdf", PDF),
         ("Payments.xlsx", XLSX),
         ("src.rs", b"fn main() {}\n" as &[u8]),
         ("legacy.doc", b"\x00legacy\x00" as &[u8]),
@@ -51,9 +53,17 @@ fn read_document_real_locators_phrase_and_refusals() -> Result<()> {
     }
     let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
     kernel.configure_vectors(false)?;
-    kernel.index()?;
+    let report = kernel.index()?;
 
     let cases: Value = serde_json::from_str(CASES)?;
+    for expected in cases["index_skips"].as_array().context("index skips")? {
+        let skipped = report
+            .skipped
+            .iter()
+            .find(|skip| expected["path"] == skip.path.as_str())
+            .context("missing ordinary indexing refusal")?;
+        assert_eq!(serde_json::to_value(skipped)?, *expected);
+    }
     for case in cases["cases"].as_array().context("success cases")? {
         let reply = read(&kernel, case["request"].clone())
             .with_context(|| format!("document request: {}", case["request"]))?;

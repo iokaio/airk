@@ -1,27 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Filters select authenticated metadata before lexical/vector candidate limits.
+//! Filters select authenticated metadata before lexical candidate limits.
 use airk_core::{EvidenceKind, SearchFilters, SearchQuery};
 use airk_kernel::{Kernel, current::CurrentSearchMode};
 use anyhow::Result;
-use std::{fs, path::Path};
+use std::fs;
 
 fn tempdir() -> Result<tempfile::TempDir> {
     Ok(tempfile::Builder::new().tempdir_in(std::env::temp_dir().canonicalize()?)?)
-}
-
-fn model(directory: &Path) -> Result<()> {
-    use sha2::{Digest, Sha256};
-    fs::create_dir_all(directory)?;
-    let vocabulary = serde_json::to_vec(&serde_json::json!({"authenticate":[1.0,0.0]}))?;
-    fs::write(directory.join("vocabulary.json"), &vocabulary)?;
-    fs::write(
-        directory.join("model.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "schema":1,"name":"original-filter-fixture","license":"Apache-2.0",
-            "dimensions":2,"sha256":format!("{:x}", Sha256::digest(&vocabulary))
-        }))?,
-    )?;
-    Ok(())
 }
 
 fn query(limit: usize) -> SearchQuery {
@@ -34,10 +19,9 @@ fn query(limit: usize) -> SearchQuery {
 }
 
 #[test]
-fn metadata_filtering_precedes_both_branch_candidate_limits() -> Result<()> {
+fn metadata_filtering_precedes_the_candidate_limit() -> Result<()> {
     let root = tempdir()?;
     let data = tempdir()?;
-    model(&data.path().join("models/local"))?;
     fs::create_dir(root.path().join("docs"))?;
     fs::create_dir(root.path().join("src"))?;
     let mut ids = Vec::new();
@@ -62,12 +46,7 @@ fn metadata_filtering_precedes_both_branch_candidate_limits() -> Result<()> {
         evidence_kind: Some(EvidenceKind::Code),
         ..Default::default()
     };
-    for mode in [
-        CurrentSearchMode::Lexical,
-        CurrentSearchMode::Vector,
-        CurrentSearchMode::Hybrid,
-        CurrentSearchMode::Default,
-    ] {
+    for mode in [CurrentSearchMode::Lexical, CurrentSearchMode::Default] {
         let found = kernel.search_response_with_filters(&query(1), mode, None, &filters)?;
         assert_eq!(found.hits.len(), 1, "{}", serde_json::to_string(&found)?);
         assert_eq!(found.hits[0].citation.path, code);
@@ -174,20 +153,6 @@ fn default_filtering_preserves_wire_evidence_and_explicit_mode_policy() -> Resul
         &SearchFilters::default(),
     )?;
     assert_eq!(serde_json::to_value(old)?, serde_json::to_value(new)?);
-    // A filter cannot authorize hidden lexical fallback for explicit vectors.
-    assert!(
-        kernel
-            .search_response_with_filters(
-                &query(10),
-                CurrentSearchMode::Vector,
-                None,
-                &SearchFilters {
-                    language: Some("absent".into()),
-                    ..Default::default()
-                }
-            )
-            .is_err()
-    );
     assert!(
         kernel
             .search_response_with_filters(

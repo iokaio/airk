@@ -316,19 +316,11 @@ impl Kernel {
             | ProjectConfiguration::DeleteDerived { .. } => {
                 anyhow::bail!("derived cleanup requires the service-owned inactive-project worker")
             }
-            ProjectConfiguration::Vectors { enabled } => {
-                // Prepare the offline model before changing policy. A helper
-                // failure must not silently enable a formerly disabled project.
-                if *enabled {
-                    ensure!(
-                        self.model_objects_for_vectors(true, true)?.is_some(),
-                        "semantic indexing requires an available offline model"
-                    );
-                }
-                let mut result = serde_json::to_value(self.configure_vectors(*enabled)?)?;
-                result["source_pass_requested"] = json!(true);
-                result["semantic_setup_requested"] = json!(*enabled);
-                result
+            ProjectConfiguration::Vectors { .. }
+            | ProjectConfiguration::VectorSelection { .. }
+            | ProjectConfiguration::InstallModel { .. }
+            | ProjectConfiguration::BundledModel => {
+                anyhow::bail!("retired_vector_configuration")
             }
             ProjectConfiguration::RetainedProfile { review } => {
                 serde_json::to_value(self.configure_retained_migration(review)?)?
@@ -337,10 +329,6 @@ impl Kernel {
                 self.configure_index_detail(*level)?;
                 json!({"configured_level":level,"source_pass_requested":true})
             }
-            ProjectConfiguration::VectorSelection { policy } => {
-                self.configure_vector_selection(policy.clone())?;
-                json!({"selection_digest":policy.digest()?,"source_pass_requested":true})
-            }
             ProjectConfiguration::AddRoot { alias, path } => {
                 self.add_root(alias, input_path(path)?)?;
                 json!({"updated":true,"source_pass_requested":true})
@@ -348,15 +336,6 @@ impl Kernel {
             ProjectConfiguration::RemoveRoot { alias } => {
                 self.remove_root(alias)?;
                 json!({"updated":true,"source_pass_requested":true})
-            }
-            ProjectConfiguration::InstallModel {
-                directory,
-                manifest_sha256,
-            } => serde_json::to_value(
-                self.install_service_vector_model(input_path(directory)?, *manifest_sha256)?,
-            )?,
-            ProjectConfiguration::BundledModel => {
-                serde_json::to_value(self.select_service_bundled_model()?)?
             }
             ProjectConfiguration::Usage { mode } => {
                 serde_json::to_value(self.configure_usage(*mode)?)?
@@ -482,8 +461,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn calibration_verifies_exact_inputs_before_counting_and_returns_no_sample_text() -> Result<()>
-    {
+    fn calibration_checks_pins_and_refuses_retired_local_definition() -> Result<()> {
         use airk_core::{
             identity::Sha256Digest, model_objects::ModelAssetName, service_configuration::InputFile,
         };
@@ -540,9 +518,11 @@ mod tests {
                 record: false,
             },
         };
-        let result = kernel.configure_service_project(project.binding, &request)?;
-        assert!(result.get("summary").is_some());
-        assert!(!serde_json::to_string(&result)?.contains("Private amber sample"));
+        let error = kernel
+            .configure_service_project(project.binding, &request)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("remote tokenizer requires manifest schema 2"));
+        assert!(!format!("{error:#}").contains("Private amber sample"));
         assert!(kernel.usage_report(1)?.supplemental.is_empty());
         std::fs::write(&baseline, b"{\"value\":\"Changed after preparation\"}")?;
         assert!(
@@ -581,10 +561,11 @@ mod tests {
             prepare: false,
             incarnation: snapshot.incarnation,
             settings: snapshot.settings_digest.unwrap(),
-            configuration: ProjectConfiguration::Vectors { enabled: false },
+            configuration: ProjectConfiguration::Detail {
+                level: airk_core::extraction::IndexDetail::Detailed,
+            },
         };
         kernel.configure_service_project(project.binding, &request)?;
-        assert!(!kernel.vectors_enabled()?);
         assert!(
             kernel
                 .configure_service_project(project.binding, &request)

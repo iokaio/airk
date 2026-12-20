@@ -425,10 +425,6 @@ impl OldExclusion {
             .collect::<Result<Vec<_>>>()?;
         let embedding = EmbeddingLease::acquire(&journal.old_control)?;
         let watch = SourceWatchLease::acquire(&journal.old_control)?;
-        ensure!(
-            airk_inference::embedding_pool_process::shared::quiesce_for_maintenance(&service)?,
-            std::fs::TryLockError::WouldBlock
-        );
         Ok(Self {
             _service: service,
             _projects: projects,

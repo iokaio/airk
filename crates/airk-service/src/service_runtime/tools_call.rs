@@ -406,7 +406,17 @@ pub(super) fn uses_combined_arguments(tool: &str, arguments: &Map<String, Value>
                     || arguments.get("view").and_then(Value::as_str) != Some("indexes")
             }))
         || (airk_core::tool_names::operation(tool) == "search"
-            && (arguments.contains_key("exact_path") || arguments.contains_key("source_root_id")))
+            && (arguments.contains_key("exact_path")
+                || arguments.contains_key("source_root_id")
+                || retired_search_arguments(arguments)))
+}
+
+fn retired_search_arguments(arguments: &Map<String, Value>) -> bool {
+    arguments.contains_key("semantic")
+        || matches!(
+            arguments.get("mode").and_then(Value::as_str),
+            Some("vector" | "hybrid")
+        )
 }
 
 /// U107: a one-index selection or open read applies `limit_per_index` as
@@ -924,6 +934,14 @@ async fn run(
         ToolSelection::Project { binding } => {
             let project =
                 airk_frontend::service_frontend::resolve_control(control, binding).await?;
+            if airk_core::tool_names::operation(&tool) == "search"
+                && retired_search_arguments(&arguments)
+            {
+                return Ok(airk_mcp::unified::failure(
+                    "invalid_native_arguments",
+                    "Search accepts lexical mode.",
+                ));
+            }
             let registration = project.registration;
             let inner = airk_frontend::project_client::tools(project.control, registration.binding);
             inner.client(client);

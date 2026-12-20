@@ -62,143 +62,6 @@ impl std::fmt::Display for ScheduledIndexPending {
 impl std::error::Error for ScheduledIndexPending {}
 
 impl Kernel {
-    /// Advance one semantic batch for this collection only. Editor hosts use
-    /// this after base indexing and on reopen, without installing a service or
-    /// executing queued source scans for other workspace roots.
-    pub fn run_scheduled_enrichment(&self) -> Result<RunOutcome> {
-        self.run_scheduled_enrichment_bounded(1, None)
-    }
-
-    /// Reuse one model and worker for several durable batches, yielding after
-    /// the time budget so other collections can acquire the scheduler worker.
-    pub fn run_scheduled_enrichment_bounded(
-        &self,
-        max_batches: usize,
-        budget: Option<std::time::Duration>,
-    ) -> Result<RunOutcome> {
-        ensure!(
-            (1..=8).contains(&max_batches),
-            "semantic batch limit exceeded"
-        );
-        ensure!(
-            budget.is_none_or(|duration| duration <= Duration::from_secs(120)),
-            "semantic time budget exceeded"
-        );
-        let queue = self.queue()?;
-        let outcome = |state, error| RunOutcome {
-            state,
-            collection: Some(self.collection.clone()),
-            revision: None,
-            report: None,
-            error,
-            maintenance: None,
-        };
-        let Some(worker) = queue.worker_lock(&self.collection)? else {
-            return Ok(outcome("busy", None));
-        };
-        let Some(job) = queue.status(&self.collection, &self.root_id())? else {
-            return Ok(outcome("unregistered", None));
-        };
-        if job.paused {
-            return Ok(outcome("paused", None));
-        }
-        if job.blocked {
-            return Ok(outcome("blocked", job.error));
-        }
-        if job.requested_revision > job.completed_revision {
-            return Ok(outcome("busy", None));
-        }
-        // Unlike a root-wide worker searching for eligible collections, an
-        // editor request must surface a failure to read its selected index.
-        self.status()?;
-        Ok(self
-            .continue_semantic(&queue, &worker, &[job], max_batches, budget)?
-            .unwrap_or_else(|| outcome("idle", None)))
-    }
-
-    fn continue_semantic(
-        &self,
-        queue: &Queue,
-        worker: &WorkerLock,
-        jobs: &[ScheduledJob],
-        max_batches: usize,
-        budget: Option<std::time::Duration>,
-    ) -> Result<Option<RunOutcome>> {
-        use airk_core::readiness::SemanticState;
-        for job in jobs.iter().filter(|job| {
-            !job.paused && !job.blocked && job.requested_revision == job.completed_revision
-        }) {
-            let mut kernel =
-                Kernel::open_collection(&job.root, Some(self.data_root.clone()), &job.collection)?;
-            kernel.progress = self.progress.clone();
-            let Ok(status) = kernel.status() else {
-                continue;
-            };
-            if !matches!(
-                status.semantic_readiness.state,
-                SemanticState::Pending | SemanticState::Partial | SemanticState::Failed
-            ) {
-                continue;
-            }
-            let span = kernel.usage_span(UsageOperation::Index, ClientFamily::NativeScheduler);
-            let result = kernel.resume_current_enrichment_batches_bounded(max_batches, budget);
-            let logical = result
-                .as_ref()
-                .ok()
-                .and_then(|(_, report)| serde_json::to_value(report).ok());
-            let bytes = logical
-                .as_ref()
-                .and_then(|value| serde_json::to_vec(value).ok())
-                .map_or(0, |bytes| bytes.len());
-            kernel.finish_usage(
-                span,
-                logical.as_ref(),
-                bytes,
-                result.is_err(),
-                ResponseRepresentation::LogicalResultJson,
-            );
-            return Ok(Some(match result {
-                Ok((generation, report)) => RunOutcome {
-                    state: "enriched",
-                    collection: Some(job.collection.clone()),
-                    revision: generation,
-                    report: Some(report),
-                    error: None,
-                    maintenance: None,
-                },
-                Err(error)
-                    if error.is::<crate::execution::CapacityBusy>()
-                        || matches!(
-                            error.downcast_ref::<std::fs::TryLockError>(),
-                            Some(std::fs::TryLockError::WouldBlock)
-                        ) =>
-                {
-                    RunOutcome {
-                        state: "busy",
-                        collection: Some(job.collection.clone()),
-                        revision: None,
-                        report: None,
-                        error: None,
-                        maintenance: None,
-                    }
-                }
-                Err(error) => {
-                    let message: String = format!("{error:#}").chars().take(4096).collect();
-                    queue.block_semantic(worker, job, &message)?;
-                    RunOutcome {
-                        state: "semantic_failed",
-                        collection: Some(job.collection.clone()),
-                        revision: None,
-                        report: None,
-                        error: Some(message),
-                        maintenance: None,
-                    }
-                }
-            }));
-        }
-        Ok(None)
-    }
-
     fn queue(&self) -> Result<Queue> {
         std::fs::create_dir_all(&self.data_root)?;
         ensure!(
@@ -355,22 +218,13 @@ impl Kernel {
             }
         }
         for candidate in jobs {
-            let Some(worker) = queue.worker_lock(&candidate.collection)? else {
+            let Some(_worker) = queue.worker_lock(&candidate.collection)? else {
                 busy = true;
                 continue;
             };
             let Some(job) = queue.status(&candidate.collection, &candidate.root)? else {
                 continue;
             };
-            if let Some(outcome) =
-                self.continue_semantic(&queue, &worker, std::slice::from_ref(&job), 1, None)?
-            {
-                if outcome.state == "busy" {
-                    busy = true;
-                    continue;
-                }
-                return Ok(outcome);
-            }
             if let Some((collection, maintenance)) = self.continue_retention(&[job])? {
                 return Ok(RunOutcome {
                     state: "maintained",

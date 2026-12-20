@@ -407,7 +407,6 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
             &query("repairneedle"),
             None,
             &airk_core::SearchFilters::default(),
-            false,
         )?
         .context("one-shot canonical replay declined the verified citation")?;
     assert_eq!(corrected.evidence.generation, token.sequence);

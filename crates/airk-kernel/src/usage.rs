@@ -3,7 +3,7 @@
 pub use airk_core::usage::*;
 use airk_store::usage::{DAY_MS, RecordingHealth, UsageStore, unix_ms};
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -689,65 +689,6 @@ pub struct CalibrationRequest<'a> {
     pub record: bool,
 }
 
-// Service calibration always uses the direct helper, even when Cargo feature
-// unification also compiles native transformer tokenization into this process.
-enum CalibrationTokenizer {
-    Shared(crate::remote_tokenization::LocalTokenizer),
-    #[cfg(feature = "local-inference")]
-    Local(crate::tokenization::LocalTokenizer),
-}
-impl CalibrationTokenizer {
-    #[cfg(test)]
-    fn open(shared: bool, path: &std::path::Path) -> Result<Self> {
-        #[cfg(feature = "local-inference")]
-        if !shared {
-            return Ok(Self::Local(crate::tokenization::LocalTokenizer::open(
-                path,
-            )?));
-        }
-        #[cfg(not(feature = "local-inference"))]
-        let _ = shared;
-        Ok(Self::Shared(
-            crate::remote_tokenization::LocalTokenizer::open(path)?,
-        ))
-    }
-
-    fn open_captured(shared: bool, path: &std::path::Path, bytes: Vec<u8>) -> Result<Self> {
-        #[cfg(feature = "local-inference")]
-        if !shared {
-            return Ok(Self::Local(
-                crate::tokenization::LocalTokenizer::open_captured(path, bytes)?,
-            ));
-        }
-        #[cfg(not(feature = "local-inference"))]
-        let _ = shared;
-        Ok(Self::Shared(
-            crate::remote_tokenization::LocalTokenizer::open_captured(path, bytes, None)?,
-        ))
-    }
-    fn identity(&self) -> &TokenizerIdentity {
-        match self {
-            Self::Shared(tokenizer) => tokenizer.identity(),
-            #[cfg(feature = "local-inference")]
-            Self::Local(tokenizer) => tokenizer.identity(),
-        }
-    }
-    fn count(&self, text: &str) -> Result<u64> {
-        match self {
-            Self::Shared(tokenizer) => tokenizer.count(text),
-            #[cfg(feature = "local-inference")]
-            Self::Local(tokenizer) => tokenizer.count(text),
-        }
-    }
-    fn description(&self) -> Value {
-        match self {
-            Self::Shared(tokenizer) => tokenizer.description(),
-            #[cfg(feature = "local-inference")]
-            Self::Local(tokenizer) => tokenizer.description(),
-        }
-    }
-}
-
 impl crate::Kernel {
     pub fn usage_import(&self, event: &SupplementalMeasurement) -> Result<Value> {
         ensure!(
@@ -785,10 +726,6 @@ impl crate::Kernel {
         request: CalibrationRequest<'_>,
         hashes: [airk_core::identity::Sha256Digest; 3],
     ) -> Result<Value> {
-        ensure!(
-            self.store.shared_model_runtime().is_some(),
-            "service calibration binding required"
-        );
         self.usage_calibrate_inner(request, Some(hashes))
     }
     fn usage_calibrate_inner(
@@ -825,19 +762,11 @@ impl crate::Kernel {
                 "selected calibration samples changed before execution"
             );
         }
-        let tokenizer = if let Some(hashes) = hashes {
-            CalibrationTokenizer::Shared(crate::remote_tokenization::LocalTokenizer::open_captured(
-                &tokenizer_path,
-                tokenizer_definition,
-                Some(hashes[0]),
-            )?)
-        } else {
-            CalibrationTokenizer::open_captured(
-                self.store.shared_model_runtime().is_some(),
-                &tokenizer_path,
-                tokenizer_definition,
-            )?
-        };
+        let tokenizer = crate::remote_tokenization::RemoteTokenizer::open_captured(
+            &tokenizer_path,
+            tokenizer_definition,
+            hashes.map(|hashes| hashes[0]),
+        )?;
         // The explicit inputs are logical JSON results; framing cannot be silently mixed.
         let _: Value = serde_json::from_str(&baseline)?;
         let _: Value = serde_json::from_str(&returned)?;
@@ -941,142 +870,6 @@ impl crate::Kernel {
             serde_json::json!({"provenance":"user_supplied_scenario","scenario":scenario,"context_equivalents":contexts,"session_input_equivalents":sessions,"paired_cost_equivalents":paired_costs,"estimated_bill_savings":null,"notice":"Hypothetical cost equivalents at explicitly supplied rates. No model compatibility, provider bill or causal savings are inferred. Paired differences require complete measurements for both sides. Output equivalents require supplied output counts and an explicit output rate. Context equivalents assume every context token is uncached only when explicitly enabled."}),
         );
         Ok(view)
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ByteBpeDefinition {
-    schema: u32,
-    model_revision_sha256: String,
-    /// Ranked merges of hexadecimal byte strings; the 256 byte symbols are implicit.
-    merges: Vec<[String; 2]>,
-}
-
-pub(crate) struct LocalByteBpe {
-    pub(crate) identity: TokenizerIdentity,
-    ranks: std::collections::BTreeMap<(Vec<u8>, Vec<u8>), usize>,
-}
-
-/// Opaque offline tokenizer adapter for the dedicated embedding executable.
-pub struct OfflineTokenizer(crate::tokenization::LocalTokenizer);
-
-impl OfflineTokenizer {
-    pub fn open(path: &std::path::Path) -> Result<Self> {
-        Ok(Self(crate::tokenization::LocalTokenizer::open(path)?))
-    }
-    pub fn identity(&self) -> &TokenizerIdentity {
-        self.0.identity()
-    }
-    pub fn count(&self, text: &str) -> Result<u64> {
-        self.0.count(text)
-    }
-    pub fn description(&self) -> Value {
-        self.0.description()
-    }
-}
-
-impl LocalByteBpe {
-    pub(crate) fn parse(bytes: &[u8]) -> Result<Self> {
-        let definition: ByteBpeDefinition = serde_json::from_slice(bytes)?;
-        ensure!(
-            definition.schema == 1 && definition.merges.len() <= 8192,
-            "unsupported or oversized byte-BPE definition"
-        );
-        validate_hex(&definition.model_revision_sha256, 32)?;
-        let mut known: BTreeSet<Vec<u8>> = (0..=255).map(|b| vec![b]).collect();
-        let mut ranks = std::collections::BTreeMap::new();
-        for (rank, pair) in definition.merges.iter().enumerate() {
-            let decode = |hex: &str| -> Result<Vec<u8>> {
-                ensure!(
-                    !hex.is_empty() && hex.len() <= 512 && hex.len().is_multiple_of(2),
-                    "invalid BPE symbol length"
-                );
-                validate_hex(hex, hex.len() / 2)?;
-                (0..hex.len())
-                    .step_by(2)
-                    .map(|i| Ok(u8::from_str_radix(&hex[i..i + 2], 16)?))
-                    .collect()
-            };
-            let left = decode(&pair[0])?;
-            let right = decode(&pair[1])?;
-            ensure!(
-                left.len() + right.len() <= 256 && known.contains(&left) && known.contains(&right),
-                "BPE merge must combine prior symbols into at most 256 bytes"
-            );
-            let merged = [left.as_slice(), right.as_slice()].concat();
-            ensure!(
-                ranks.insert((left, right), rank).is_none(),
-                "duplicate BPE merge"
-            );
-            known.insert(merged);
-        }
-        Ok(Self {
-            identity: TokenizerIdentity {
-                algorithm: TokenizerAlgorithm::Utf8ByteBpeV1,
-                definition_sha256: Sha256::digest(bytes)
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect(),
-                model_revision_sha256: definition.model_revision_sha256.to_ascii_lowercase(),
-            },
-            ranks,
-        })
-    }
-
-    pub(crate) fn count(&self, text: &str) -> Result<u64> {
-        use std::{cmp::Reverse, collections::BinaryHeap};
-        ensure!(text.len() <= 262_144, "tokenizer text exceeds bound");
-        let mut symbols: Vec<Vec<u8>> = text.bytes().map(|b| vec![b]).collect();
-        let length = symbols.len();
-        let mut next: Vec<usize> = (1..=length).collect();
-        let mut previous: Vec<usize> = (0..length)
-            .map(|i| i.checked_sub(1).unwrap_or(length))
-            .collect();
-        let mut versions = vec![0u32; length];
-        let mut queue = BinaryHeap::new();
-        let rank =
-            |left: &[u8], right: &[u8]| self.ranks.get(&(left.to_vec(), right.to_vec())).copied();
-        for left in 0..length.saturating_sub(1) {
-            if let Some(rank) = rank(&symbols[left], &symbols[left + 1]) {
-                queue.push(Reverse((rank, left, 0u32, left + 1, 0u32)));
-            }
-        }
-        let mut count = length as u64;
-        while let Some(Reverse((_, left, left_version, right, right_version))) = queue.pop() {
-            if versions[left] != left_version
-                || versions[right] != right_version
-                || next[left] != right
-                || symbols[left].is_empty()
-                || symbols[right].is_empty()
-            {
-                continue;
-            }
-            let right_bytes = std::mem::take(&mut symbols[right]);
-            symbols[left].extend(right_bytes);
-            versions[left] += 1;
-            versions[right] += 1;
-            next[left] = next[right];
-            if next[left] < length {
-                previous[next[left]] = left;
-            }
-            count -= 1;
-            for candidate in [previous[left], left] {
-                if candidate < length && next[candidate] < length {
-                    let right = next[candidate];
-                    if let Some(rank) = rank(&symbols[candidate], &symbols[right]) {
-                        queue.push(Reverse((
-                            rank,
-                            candidate,
-                            versions[candidate],
-                            right,
-                            versions[right],
-                        )));
-                    }
-                }
-            }
-        }
-        Ok(count)
     }
 }
 
@@ -1334,7 +1127,6 @@ mod tests {
         let baseline = airk_core::SearchResponse {
             execution: None,
             publication: None,
-            semantic_readiness: None,
             discovery_readiness: None,
             generation: read.head().sequence,
             collection: read.head().scope.collection.clone(),
@@ -1463,7 +1255,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_calibration_uses_helper_even_with_local_inference_compiled() -> Result<()> {
+    fn transformer_calibration_requires_a_remote_tokenizer() -> Result<()> {
         // The private helper takes an already selected canonical path. macOS
         // commonly exposes its default temporary directory through /var.
         let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
@@ -1481,12 +1273,7 @@ mod tests {
             "tokenizer_file":"tokenizer.json","tokenizer_sha256":format!("{:x}",Sha256::digest(&bytes)),
             "model_revision_sha256":"a".repeat(64),"add_special_tokens":false,"framing":{"prefix":"","suffix":""}}))?,
         )?;
-        #[cfg(feature = "local-inference")]
-        assert_eq!(
-            CalibrationTokenizer::open(false, &path)?.count("copper copper")?,
-            2
-        );
-        let result = CalibrationTokenizer::open(true, &path);
+        let result = crate::remote_tokenization::RemoteTokenizer::open(&path);
         let error = match result {
             Ok(_) => anyhow::bail!("service bypassed absent helper"),
             Err(error) => error,

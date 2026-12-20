@@ -80,7 +80,7 @@ test('Search starts with one box and asks for passages, and the page stays usabl
     assert.equal(await browser.evaluate(`${MENU('Type')}.selectedOptions[0].textContent`), 'Passages');
     assert.equal(await browser.evaluate(`${MENU('Scope')}.selectedOptions[0].textContent`), 'Entire project');
     assert.deepEqual(await browser.evaluate(`[...${MENU('Scope')}.options].map(node => node.textContent)`), ['Entire project', 'Exporter', 'Importer']);
-    await user.see(SAYS('Passages find code and text by words or meaning.'));
+    await user.see(SAYS('Passages find matching words in code and text.'));
     await user.see(SAYS('Search for a name, a setting or a question. Results show the file and lines they come from.'));
     assert.deepEqual(await browser.evaluate(`${WORK}.filter(node => node.matches('button, summary')).map(${NAME_OF})`), ['Search']);
 
@@ -720,7 +720,7 @@ test('the page says when there is more, when results were cut short and when not
     : time === 2 ? passages(request, { from: 31, count: 2, change: body => { body.truncated = true;
       const [, member] = body.members, read = member.result.structuredContent;
       member.allocation = { limit: 2, max_bytes: 65536 };
-      Object.assign(read, { truncated: true, semantic_readiness: { state: 'partial' }, execution: { incomplete: true, incomplete_reason: 'semantic_coverage_incomplete' } }); } })
+      Object.assign(read, { truncated: true, discovery_readiness: { version: 1, state: 'partial', epoch: null, processed_artifacts: 2, committed_artifacts: 2, total_artifacts: null, failure: null }, execution: { version: 2, requested_mode: 'default', served_mode: 'lexical' } }); } })
     : passages(request, { count: 0 }) });
   await withWorkbench(searchPage, async page => {
     const { browser, user } = page;
@@ -731,8 +731,7 @@ test('the page says when there is more, when results were cut short and when not
     await user.see(SAYS('32 matches shown · cut short · 2 of 2 indexes searched'));
     await user.see(SAYS('Results were cut short: result limit reached; narrow the search.'));
     // An index that was searched in part counts as searched, and is named.
-    await user.see(SAYS('Partial coverage · Importer was partly searched: its meaning-based search is not finished yet.'));
-    await captureScene(browser, 'browser-vectors-unfinished');
+    await user.see(SAYS('Partial coverage · Importer was partly searched: some of its files are not indexed yet.'));
     assert.equal(asked.filter(call => call.tool === 'airk_search')[1].args.cursor, 'page-two');
     assert.equal(await browser.evaluate(`${ROWS}.length`), 32);
     assert.ok(await browser.evaluate(`!!${IN_ROW(4, '✓ In context · Remove')}`), 'the rows on view keep their state');
@@ -746,14 +745,14 @@ test('the page says when there is more, when results were cut short and when not
 });
 
 test('a search of finished indexes says nothing of limits, also when AIRK shortened a passage', options, async () => {
-  // The reply that the browser gets for a search with meaning-based search on: each index ranked more than it lists.
+  // Each index can report a shortened passage without exhausting the search result budget.
   const { answer } = service({ search: request => passages(request, { count: 24, change: body => {
     body.truncated = true;
     for (const member of body.members) {
       member.allocation = { limit: 32, max_bytes: 65536 };
       const read = member.result.structuredContent;
-      Object.assign(read, { truncated: true, execution: { incomplete: false, requested_mode: 'default', served_mode: 'hybrid' },
-        semantic_readiness: { state: 'ready' }, discovery_readiness: { state: 'ready' } });
+      Object.assign(read, { truncated: true, execution: { version: 2, requested_mode: 'default', served_mode: 'lexical' },
+        discovery_readiness: { state: 'ready' } });
       read.hits[0].truncated = true;
     }
   } }) });

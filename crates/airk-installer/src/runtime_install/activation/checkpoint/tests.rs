@@ -3,7 +3,7 @@ use super::*;
 
 fn pending_diagnostic_observation() -> airk_core::service_checkpoint::UpgradeCheckpointObservation {
     airk_core::service_checkpoint::UpgradeCheckpointObservation {
-        schema: 1,
+        schema: 2,
         operation_id: "11111111111111111111111111111111".parse().unwrap(),
         service_instance: "22222222222222222222222222222222".parse().unwrap(),
         execution_sha256: "33".repeat(32).parse().unwrap(),
@@ -31,6 +31,8 @@ fn checkpoint_wait_failure_retains_complete_validated_pending_observation() -> R
     assert_eq!(encoded["code"], "native_checkpoint_pending");
     assert_eq!(encoded["observation"], serde_json::to_value(&observation)?);
     assert_eq!(encoded["observation"]["state"], "pending");
+    assert_eq!(encoded["observation"]["schema"], 2);
+    assert!(encoded["observation"].get("provider").is_none());
     assert!(encoded["observation"]["native_packet_sha256"].is_null());
     Ok(())
 }
@@ -53,7 +55,7 @@ fn checkpoint_stage_diagnostics_are_bounded_exclusive_and_preserve_native_identi
     assert_eq!(fs::read(path)?, before);
     assert!(checkpoint_diagnostic(directory.path(), 32, &observation).is_err());
     let mut malformed = observation;
-    malformed.schema = 2;
+    malformed.schema = 3;
     let absent = directory.path().join("invalid-observation");
     assert!(checkpoint_diagnostic(&absent, 1, &malformed).is_err());
     assert!(!absent.exists());

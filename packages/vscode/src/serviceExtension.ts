@@ -745,10 +745,10 @@ export class SplitExtension implements vscode.Disposable {
         return {
             folderOpen, starting, checking: observed.checking, outdated: observed.outdated,
             ...(typeof projectName === 'string' ? { projectName } : {}),
-            meaningSearch: observed.meaningSearch, connectedAgent: observed.connectedAgent,
+            connectedAgent: observed.connectedAgent,
             facts: { indexCount: folderOpen ? observed.indexCount : 0,
                 textReady: observed.textReady, textFilesDone: observed.textFilesDone, textFilesTotal: observed.textFilesTotal,
-                vectorsReady: observed.vectorsReady, projectHasIndex: observed.projectHasIndex, windowScopeReady,
+                projectHasIndex: observed.projectHasIndex, windowScopeReady,
                 agentConnected: observed.agentConnected },
         };
     }

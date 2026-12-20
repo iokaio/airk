@@ -8,7 +8,7 @@ The native qualification command scores the frozen panel and checks every
 raw logit, public score and three-passage ranking. Its production copy of
 the publisher score list omits capture metadata. The native test compares
 every value against the frozen publisher file. The paired tokenizer witness
-preserves the reference token IDs and attention masks. [Frozen inputs and controls](../../fixtures/inference-reference/) · [Native qualification](../../crates/airk-service/src/scoring_qualification/README.md)
+preserves the reference token IDs and attention masks. `Frozen inputs and controls` · [Native qualification](../../crates/airk-service/src/scoring_qualification/README.md)
 
 On Windows, run the measurement script with the path to a private service
 binary and a new output directory. Each requested thread count starts a

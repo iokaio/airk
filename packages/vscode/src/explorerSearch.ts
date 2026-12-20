@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { HitView, PassageView, SearchResultView, SearchScopeSummary, SemanticState } from './explorerContracts';
+import type { HitView, PassageView, SearchResultView, SearchScopeSummary } from './explorerContracts';
 import { CHANGED_VERSION, explorerError } from './explorerErrors';
 import { EvidenceFailure } from './explorerEvidenceCore';
 import { evidenceRows } from './evidenceRows';
@@ -213,7 +213,7 @@ export function relativePrefix(value: string | undefined): string | undefined {
 }
 
 export interface SearchInput {
-    v: 1; type: 'search.run'; requestId: string; query: string; mode: 'policy' | 'lexical' | 'vector' | 'hybrid';
+    v: 1; type: 'search.run'; requestId: string; query: string; mode: 'default' | 'lexical';
     limit: number; maxBytes: number; fullChunks: boolean; limitPerIndex?: number; pathPrefix?: string;
 }
 
@@ -221,27 +221,15 @@ export function searchArgs(message: SearchInput): Value {
     const prefix = relativePrefix(message.pathPrefix);
     return { query: message.query, limit: message.limit, ...(message.limitPerIndex !== undefined ? { limit_per_index: message.limitPerIndex } : {}),
         max_bytes: message.maxBytes, full_chunks: message.fullChunks,
-        ...(message.mode === 'policy' ? {} : { mode: message.mode }), ...(prefix ? { path_prefix: prefix } : {}) };
+        ...(message.mode === 'lexical' ? { mode: 'lexical' } : {}), ...(prefix ? { path_prefix: prefix } : {}) };
 }
 
-/**
- * Describe what the search actually did. An explicit mode is reported as sent; the
- * collection policy is resolved from the reply's semantic readiness when present,
- * otherwise from the last observed status, and stays "unknown" if neither is known.
- */
-export function appliedMode(requested: string, payload: Value, fallback: { semantic?: SemanticState; vectorsEnabled?: boolean }): { mode: string; ordering: SearchResultView['ordering']; semantic?: SemanticState } {
-    const readiness = obj(payload.semantic_readiness);
-    const semantic = (typeof readiness.state === 'string' ? readiness.state : fallback.semantic) as SemanticState | undefined;
-    if (semantic === 'unavailable') { return { mode: requested === 'policy' ? 'collection policy (semantic unavailable)' : requested,
-        ordering: requested === 'lexical' ? 'index_identity' : 'unknown', semantic }; }
-    if (requested !== 'policy') { return { mode: requested, ordering: requested === 'lexical' ? 'index_identity' : 'fused_rank', ...(semantic ? { semantic } : {}) }; }
-    const policy = typeof readiness.default_search_policy === 'string' ? readiness.default_search_policy.replaceAll('_', ' ') : 'collection policy';
-    if (fallback.vectorsEnabled === false || semantic === 'disabled') { return { mode: `${policy} → lexical (vectors disabled)`, ordering: 'index_identity', semantic: 'disabled' }; }
-    if (semantic === 'pending' || semantic === 'failed') { return { mode: `${policy} → lexical while vectors are ${semantic}`, ordering: 'index_identity', semantic }; }
-    if (semantic === 'partial' || semantic === 'ready') { return { mode: `${policy} → hybrid (${semantic} vectors)`, ordering: 'fused_rank', semantic }; }
-    return { mode: policy, ordering: 'unknown' };
+export function appliedMode(payload: Value): { mode: string; ordering: SearchResultView['ordering'] } {
+    const execution = obj(payload.execution);
+    return execution.version === 2 && execution.served_mode === 'lexical'
+        ? { mode: 'lexical', ordering: 'index_identity' }
+        : { mode: 'unknown', ordering: 'unknown' };
 }
-
 function hitViews(project: string, payload: Value, publication: string | undefined, refs: RefRegistry): HitView[] {
     const qualified = combinedRows(payload);
     const hits = qualified ? qualified.map(({ row, origin }) => ({ ...row, origin })) : Array.isArray(payload.hits) ? payload.hits : [];
@@ -261,25 +249,22 @@ function hitViews(project: string, payload: Value, publication: string | undefin
 }
 
 export function searchView(project: string, message: SearchInput, payload: Value, publication: string | undefined,
-    refs: RefRegistry, fallback: { semantic?: SemanticState; vectorsEnabled?: boolean }, rawPayload: Value = payload,
+    refs: RefRegistry, rawPayload: Value = payload,
     complete = false): SearchResultView {
     const combined = payload.schema === 'airk.combined-read/1';
-    const applied: ReturnType<typeof appliedMode> = combined ? { mode: message.mode === 'policy' ? 'independent member policies' : message.mode, ordering: 'fused_rank' } : appliedMode(message.mode, payload, fallback);
-    const hits = hitViews(project, payload, publication, refs);
+    const applied: ReturnType<typeof appliedMode> =
+        combined ? { mode: 'lexical', ordering: 'fused_rank' } : appliedMode(payload);    const hits = hitViews(project, payload, publication, refs);
     const warnings = applied.ordering === 'index_identity'
         ? ['Lexical results are ordered by index identity, not relevance. All query words must appear.']
         : [];
-    if (applied.ordering === 'fused_rank' && applied.semantic && applied.semantic !== 'ready') {
-        warnings.push(`Semantic coverage is ${applied.semantic}; results may be incomplete or unavailable.`);
-    }
     if (hits.some(hit => hit.truncated)) { warnings.push('Some excerpts are truncated; expand a result to read more of the indexed lines.'); }
     if (combined) {
         warnings.push('Combined results use equal-weight reciprocal local ranks. Member publications are independent observations; complete execution policies, errors, retries and saved-source receipts remain in Complete native response.');
         if (payload.partial === true) { warnings.push('Some selected members failed or were not queried within the shared budget. This is a partial result.'); }
     }
     return { query: message.query, appliedMode: applied.mode, ordering: applied.ordering, returned: hits.length, limit: message.limit,
-        truncated: payload.truncated === true || payload.partial === true, ...(publication ? { publication } : {}), ...(applied.semantic ? { semantic: applied.semantic } : {}), hits, warnings,
-        ...(combined || complete || applied.semantic === 'unavailable' || payload.legacy_adoption !== undefined ? { nativeResult: rawPayload } : {}) };
+        truncated: payload.truncated === true || payload.partial === true, ...(publication ? { publication } : {}), hits, warnings,
+        ...(combined || complete || payload.legacy_adoption !== undefined ? { nativeResult: rawPayload } : {}) };
 }
 
 export function passageView(project: string, payload: Value, publication: string | undefined, refs: RefRegistry): PassageView {

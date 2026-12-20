@@ -74,9 +74,9 @@ test('one busy Workbench member preserves the other index and explains the cover
 
 test('Workbench preserves the native reindex instruction for a member and for the selection', () => {
     const { projectSearch } = require('../workbench/model') as typeof import('../workbench/model');
-    const message = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
-    const error = { code: 'vector_engine_reindex_required', collection: 'local', expected_engine: 'candle-cpu',
-      indexed_revision: 'airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476', retryable: false, action: 'reindex', message };
+    const message = 'This index was made with an older search format. Open Indexes and sources to rebuild it.';
+    const error = { schema: 'airk.index.refusal/2', code: 'index_old_format', retryable: false,
+        message: 'The saved index requires a fresh rebuild.' };
     const raw = combinedPayload();
     raw.members[0].result = { structuredContent: { error }, isError: true };
     Object.assign(raw.agent_evidence.members[0], { coverage: 'unavailable', reasons: [error.code], locations: [] });
@@ -1396,7 +1396,7 @@ test('the Evidence form retains one complete native request and sends its receip
         },
     });
     await panel.open();
-    const args = { query: 'settlement date', mode: 'hybrid', language: 'rust', path_prefix: 'src/', limit: 6 };
+    const args = { query: 'settlement date', mode: 'lexical', language: 'rust', path_prefix: 'src/', limit: 6 };
     f.send({ type: 'evidence.read', tool: 'airk_search', arguments: args });
     await until(() => panel.snapshot().evidence?.busy === false, 'evidence read not retained');
     const [call] = f.invocations;

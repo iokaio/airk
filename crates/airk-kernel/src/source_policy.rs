@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native permanent-source enforcement and resumable removal publication.
 use crate::Kernel;
+
+fn policy_observation_time() -> Result<u64> {
+    Ok(u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis(),
+    )?)
+}
 use airk_core::{
     catalog_policy::SourcePolicyApplyReport,
     identity::{Incarnation, Sha256Digest},
@@ -631,8 +639,6 @@ impl Kernel {
                         );
                     }
                     let mut changes = Vec::new();
-                    let mut removed = std::collections::BTreeSet::new();
-                    let mut removed_eligible = 0u64;
                     for path in paths.paths {
                         let source = airk_store::roots::source_location(
                             &self.root_id(),
@@ -645,22 +651,6 @@ impl Kernel {
                             &source.relative_path,
                             false,
                         )? {
-                            let artifact = read
-                                .artifact(&path)?
-                                .context("policy removal artifact missing")?;
-                            let profile = artifact
-                                .retained
-                                .as_ref()
-                                .and_then(|retained| retained.profile.as_ref())
-                                .context("policy removal extraction profile missing")?;
-                            removed_eligible += u64::from(
-                                state
-                                    .configuration
-                                    .vector_selection
-                                    .decision(&path, profile, &artifact.language)?
-                                    .eligible,
-                            );
-                            removed.insert(path.clone());
                             changes.push(ArtifactChange::Delete(path));
                         }
                     }
@@ -668,9 +658,6 @@ impl Kernel {
                     let mut retired_components = Vec::new();
                     if read.resource_reference("analysis")?.is_some() {
                         retired_components.push("analysis".into());
-                    }
-                    if read.resource_reference("embedding-cache")?.is_some() {
-                        retired_components.push("embedding_cache".into());
                     }
                     if let Some(plan) = &capsule.planned_removal {
                         ensure!(
@@ -694,30 +681,11 @@ impl Kernel {
                     }
                     let mut configuration = state.configuration;
                     configuration.source_policy_digest = Some(policy.identity()?);
-                    // Imported assertions, pending semantic work and embedding caches
-                    // may retain cross-file references. Retire their complete current
-                    // components rather than inventing new validity for a subset.
-                    let mut resources: Vec<_> = ["analysis", "embedding-cache"]
-                        .into_iter()
-                        .map(|key| ResourceChange {
-                            key: key.into(),
-                            reference: None,
-                        })
-                        .collect();
-                    if let Some(change) = crate::current::enrichment::trim_work_resource(
-                        &read,
-                        &self.store,
-                        writer,
-                        &reservation,
-                        &removed,
-                        state
-                            .counts
-                            .vector_eligible
-                            .checked_sub(removed_eligible)
-                            .context("policy eligible count underflow")?,
-                    )? {
-                        resources.push(change);
-                    }
+                    // Imported analysis can retain cross-file references.
+                    let mut resources = vec![ResourceChange {
+                        key: "analysis".into(),
+                        reference: None,
+                    }];
                     if let Some(change) = crate::current::progress::trim_work_resource(
                         &read,
                         &self.store,
@@ -741,7 +709,7 @@ impl Kernel {
                             reservation: &reservation,
                             configuration: Some(&configuration),
                         }
-                        .apply_with_resources(&changes, None, &resources)
+                        .apply_with_resources(&changes, &resources)
                     };
                     let committed = if restricts || removed_artifacts > 0 {
                         self.store.with_current_reader_exclusion(writer, publish)?
@@ -754,7 +722,7 @@ impl Kernel {
                 None
             };
             capsule.application = Some(SourcePolicyApplyReport {
-                observed_unix_ms: crate::current::enrichment::now_unix_ms()?,
+                observed_unix_ms: policy_observation_time()?,
                 policy_digest: policy.identity()?,
                 operation_id,
                 no_index: removal_publication.is_none(),
@@ -844,8 +812,7 @@ impl Kernel {
                     report.cleanup_error = Some(crate::diagnostics::index_maintenance_error(error));
                 }
             }
-            report.observed_unix_ms =
-                crate::current::enrichment::now_unix_ms()?.max(report.observed_unix_ms);
+            report.observed_unix_ms = policy_observation_time()?.max(report.observed_unix_ms);
             let mut state = self
                 .source_policy
                 .lock()

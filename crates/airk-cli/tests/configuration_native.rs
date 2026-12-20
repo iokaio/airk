@@ -16,7 +16,6 @@ fn accepted_index_waits_for_restored_source_without_another_request() -> Result<
     fs::write(root.join("original.txt"), "Preserve the restored source\n")?;
     let data = tempfile::tempdir()?;
     let service = common::Service::reviewed(&root, data.path(), "restore-source");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     service.job(JobKind::Index);
     fs::rename(&root, &absent)?;
     let caller = airk_kernel::service_broker::new_instance_id()?;
@@ -73,54 +72,6 @@ fn accepted_index_waits_for_restored_source_without_another_request() -> Result<
 }
 
 #[test]
-#[cfg(feature = "local-inference")]
-fn semantic_preference_accepted_while_paused_prepares_itself_and_publishes() -> Result<()> {
-    use airk_core::service_configuration::{ConfigurationRequest, ProjectConfiguration};
-    let root = tempfile::tempdir()?;
-    let data = tempfile::tempdir()?;
-    fs::write(
-        root.path().join("file.txt"),
-        "Native durable semantic preference\n",
-    )?;
-    let service = common::Service::reviewed(root.path(), data.path(), "desired-semantic");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
-    service.job(JobKind::Index);
-    service.request(Method::Pause {
-        project: service.project.binding,
-        paused: true,
-    });
-    let key = service.key();
-    let caller = airk_kernel::service_broker::new_instance_id()?;
-    let response = service.request(Method::ConfigureProject {
-        project: service.project.binding,
-        caller,
-        request: Box::new(ConfigurationRequest {
-            prepare: true,
-            incarnation: key.namespace,
-            settings: service.project.binding,
-            configuration: ProjectConfiguration::Vectors { enabled: true },
-        }),
-        key,
-    });
-    let Response::Job { job } = response else {
-        anyhow::bail!("durable preference rejected")
-    };
-    assert_eq!(job.state, JobState::Pending);
-    // No extension inspection/preparation or follow-up enqueue is performed.
-    service.request(Method::Pause {
-        project: service.project.binding,
-        paused: false,
-    });
-    service.wait(job.id);
-    service.wait_semantic(1)?;
-    assert_eq!(
-        fs::read(root.path().join("file.txt"))?,
-        b"Native durable semantic preference\n"
-    );
-    Ok(())
-}
-
-#[test]
 fn shared_quota_configuration_rejects_a_stale_project_preview_and_preserves_legacy_state()
 -> Result<()> {
     let source = tempfile::tempdir()?;
@@ -135,7 +86,6 @@ fn shared_quota_configuration_rejects_a_stale_project_preview_and_preserves_lega
         "Preserve legacy quota bytes",
     )?;
     let service = common::Service::start(source.path(), data.path(), "quota-a");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     service.job(JobKind::Index);
     let before = common::published_status(source.path(), data.path(), "quota-a")?;
     let initial = common::call(
@@ -260,16 +210,10 @@ fn shared_quota_configuration_rejects_a_stale_project_preview_and_preserves_lega
 #[test]
 fn reviewed_setup_creates_reserved_storage_and_publishes_text_without_editor_followup() -> Result<()>
 {
-    setup_without_editor(false)
+    setup_without_editor()
 }
 
-#[test]
-#[cfg(feature = "local-inference")]
-fn reviewed_setup_publishes_semantic_readiness_without_editor_followup() -> Result<()> {
-    setup_without_editor(true)
-}
-
-fn setup_without_editor(helper: bool) -> Result<()> {
+fn setup_without_editor() -> Result<()> {
     use std::time::{Duration, Instant};
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
@@ -279,11 +223,7 @@ fn setup_without_editor(helper: bool) -> Result<()> {
     #[cfg(feature = "local-inference")]
     let service = common::Service::reviewed(source.path(), data.path(), "existing");
     #[cfg(not(feature = "local-inference"))]
-    let service = if helper {
-        unreachable!("the semantic setup scenario requires local-inference")
-    } else {
-        common::Service::start(source.path(), data.path(), "existing")
-    };
+    let service = common::Service::start(source.path(), data.path(), "existing");
     let reserved = tempfile::tempdir()?;
     // Reviewed custom storage requires an existing parent; the native setup
     // creates only the explicitly selected missing leaf.
@@ -319,14 +259,6 @@ fn setup_without_editor(helper: bool) -> Result<()> {
         }) && observation.snapshot.index_state
             == airk_core::service_inspection::IndexState::Ready
             && observation.snapshot.indexed_files == Some(1)
-            && (!helper
-                || observation
-                    .snapshot
-                    .semantic
-                    .as_ref()
-                    .is_some_and(|semantic| {
-                        semantic.state == airk_core::readiness::SemanticState::Ready
-                    }))
         {
             assert!(observation.snapshot.index_detail.is_some());
             break;

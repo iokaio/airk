@@ -137,7 +137,7 @@ impl CollectionCounts {
     fn update(
         &mut self,
         artifact: &Artifact,
-        selection: &VectorSelectionPolicy,
+        selection: Option<&VectorSelectionPolicy>,
         insert: bool,
     ) -> Result<()> {
         let retained = artifact
@@ -148,7 +148,7 @@ impl CollectionCounts {
         let eligible = if let Some(origin) = &retained.legacy_origin {
             origin.validate()?;
             false
-        } else {
+        } else if let Some(selection) = selection {
             selection
                 .decision(
                     &artifact.path,
@@ -159,6 +159,8 @@ impl CollectionCounts {
                     &artifact.language,
                 )?
                 .eligible
+        } else {
+            false
         };
         for (count, amount) in [
             (&mut self.files, 1),
@@ -169,9 +171,12 @@ impl CollectionCounts {
             (&mut self.vector_eligible, u64::from(eligible)),
             (
                 &mut self.vector_excluded,
-                u64::from(!eligible && !unavailable),
+                u64::from(selection.is_some() && !eligible && !unavailable),
             ),
-            (&mut self.vector_unavailable, u64::from(unavailable)),
+            (
+                &mut self.vector_unavailable,
+                u64::from(selection.is_some() && unavailable),
+            ),
         ] {
             *count = if insert {
                 count.checked_add(amount)
@@ -185,7 +190,6 @@ impl CollectionCounts {
 }
 
 pub type CollectionState = StoredCollectionState<ModelObjectSet>;
-pub(super) type RawCollectionState = StoredCollectionState<Box<serde_json::value::RawValue>>;
 
 #[doc(hidden)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -196,27 +200,6 @@ pub struct StoredCollectionState<M> {
     pub counts: CollectionCounts,
 }
 impl CollectionState {
-    pub(crate) fn vector_engine(&self, pipeline: Sha256Digest) -> Result<&str> {
-        let model = self
-            .configuration
-            .model
-            .as_ref()
-            .context("vector publication lacks model identity")?;
-        ensure!(
-            model.pipeline_digest == pipeline,
-            "published vectors and model use different pipelines"
-        );
-        if model.version == 1 && self.version == 1 {
-            // Validation limits a current v1 set to the distinct word-vector provider.
-            return Ok(airk_core::embedding::WORD_ENGINE_ID);
-        }
-        ensure!(
-            model.version == 2,
-            "vector publication lacks an engine identity"
-        );
-        Ok(&model.engine_id)
-    }
-
     /// The canonical bytes stored as meta `collection_state`.
     pub(crate) fn bytes(&self) -> Result<Vec<u8>> {
         ensure!(
@@ -239,7 +222,7 @@ impl CollectionState {
     pub fn recount<'a>(&mut self, artifacts: impl Iterator<Item = &'a Artifact>) -> Result<()> {
         let mut counts = CollectionCounts::default();
         for artifact in artifacts {
-            counts.update(artifact, &self.configuration.vector_selection, true)?;
+            counts.update(artifact, None, true)?;
         }
         self.counts = counts;
         Ok(())
@@ -261,6 +244,116 @@ impl CollectionState {
     }
 }
 
+/// The plain lexical engine stores its own configuration and counters. The
+/// journal representation remains available to identify retained predecessors.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PlainCollectionState {
+    version: PlainCollectionVersion,
+    configuration: PlainConfiguration,
+    counts: PlainCounts,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+enum PlainCollectionVersion {
+    #[serde(rename = "airk.index.collection/3")]
+    V3,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PlainConfiguration {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retained_profile: Option<airk_core::retention::RetainedProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_policy_digest: Option<Sha256Digest>,
+    roots: BTreeMap<String, String>,
+    extractor_version: String,
+    extraction_policy_digest: Sha256Digest,
+    index_detail: IndexDetail,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PlainCounts {
+    files: u64,
+    chunks: u64,
+    facts: u64,
+    source_bytes: u64,
+    extracted_bytes: u64,
+}
+
+impl CollectionState {
+    pub(super) fn plain_bytes(&self) -> Result<Vec<u8>> {
+        self.configuration.validate()?;
+        let config = &self.configuration;
+        ensure!(
+            config.model.is_none() && config.vector_selection == VectorSelectionPolicy::default(),
+            "plain lexical indexes do not support vector configuration"
+        );
+        let counts = &self.counts;
+        let bytes = serde_json::to_vec(&PlainCollectionState {
+            version: PlainCollectionVersion::V3,
+            configuration: PlainConfiguration {
+                retained_profile: config.retained_profile,
+                source_policy_digest: config.source_policy_digest,
+                roots: config.roots.clone(),
+                extractor_version: config.extractor_version.clone(),
+                extraction_policy_digest: config.extraction_policy_digest,
+                index_detail: config.index_detail,
+            },
+            counts: PlainCounts {
+                files: counts.files,
+                chunks: counts.chunks,
+                facts: counts.facts,
+                source_bytes: counts.source_bytes,
+                extracted_bytes: counts.extracted_bytes,
+            },
+        })?;
+        ensure!(
+            bytes.len() <= map::MAX_VALUE_BYTES,
+            "current collection metadata limit exceeded"
+        );
+        Ok(bytes)
+    }
+
+    pub(super) fn decode_plain(bytes: &[u8]) -> Result<Self> {
+        ensure!(
+            bytes.len() <= map::MAX_VALUE_BYTES,
+            "oversized current collection state"
+        );
+        let plain: PlainCollectionState = serde_json::from_slice(bytes)?;
+        let config = plain.configuration;
+        let counts = plain.counts;
+        let state = Self {
+            version: 2,
+            configuration: CollectionConfiguration {
+                retained_profile: config.retained_profile,
+                source_policy_digest: config.source_policy_digest,
+                roots: config.roots,
+                extractor_version: config.extractor_version,
+                extraction_policy_digest: config.extraction_policy_digest,
+                index_detail: config.index_detail,
+                vector_selection: Default::default(),
+                model: None,
+            },
+            counts: CollectionCounts {
+                files: counts.files,
+                chunks: counts.chunks,
+                facts: counts.facts,
+                source_bytes: counts.source_bytes,
+                extracted_bytes: counts.extracted_bytes,
+                ..Default::default()
+            },
+        };
+        ensure!(
+            state.plain_bytes()? == bytes,
+            "noncanonical plain collection state"
+        );
+        Ok(state)
+    }
+}
+
 impl CurrentRead {
     /// The meta `collection_state` of this snapshot, decoded when it opened.
     pub fn collection_state(&self) -> Result<Option<CollectionState>> {
@@ -271,6 +364,7 @@ impl CurrentRead {
 
 pub(crate) struct CollectionPlan {
     prior_selection: VectorSelectionPolicy,
+    predecessor_vectors: bool,
     state: Option<CollectionState>,
     required_previous: Option<u64>,
     visited_previous: u64,
@@ -322,7 +416,7 @@ impl CollectionPlan {
                 "current collection metadata missing from nonempty index; rebuild"
             );
         }
-        Self::from_state(state, configuration)
+        Self::from_state(state, configuration, true)
     }
 
     /// The same configuration and count rules over a state the plain index
@@ -330,6 +424,7 @@ impl CollectionPlan {
     pub(crate) fn from_state(
         mut state: Option<CollectionState>,
         configuration: Option<&CollectionConfiguration>,
+        predecessor_vectors: bool,
     ) -> Result<Self> {
         let prior_selection = state
             .as_ref()
@@ -365,6 +460,7 @@ impl CollectionPlan {
         }
         Ok(Self {
             prior_selection,
+            predecessor_vectors,
             state,
             required_previous,
             visited_previous: 0,
@@ -391,9 +487,11 @@ impl CollectionPlan {
         if let Some(state) = &mut self.state {
             if let Some(previous) = previous {
                 self.visited_previous += 1;
-                state
-                    .counts
-                    .update(previous, &self.prior_selection, false)?;
+                state.counts.update(
+                    previous,
+                    self.predecessor_vectors.then_some(&self.prior_selection),
+                    false,
+                )?;
             }
             if let Some(next) = next {
                 let legacy = next
@@ -406,9 +504,12 @@ impl CollectionPlan {
                         state.configuration.model.is_none(),
                         "saved legacy evidence cannot claim current model coverage"
                     );
-                    state
-                        .counts
-                        .update(next, &state.configuration.vector_selection, true)?;
+                    state.counts.update(
+                        next,
+                        self.predecessor_vectors
+                            .then_some(&state.configuration.vector_selection),
+                        true,
+                    )?;
                     return Ok(());
                 }
                 let profile = next
@@ -428,9 +529,12 @@ impl CollectionPlan {
                         "current artifact retained profile differs from applied configuration"
                     ),
                 }
-                state
-                    .counts
-                    .update(next, &state.configuration.vector_selection, true)?;
+                state.counts.update(
+                    next,
+                    self.predecessor_vectors
+                        .then_some(&state.configuration.vector_selection),
+                    true,
+                )?;
             }
         }
         Ok(())
@@ -510,6 +614,7 @@ mod selected_configuration_guard_tests {
         };
         let mut plan = CollectionPlan {
             prior_selection: Default::default(),
+            predecessor_vectors: true,
             state: None,
             required_previous: None,
             visited_previous: 0,

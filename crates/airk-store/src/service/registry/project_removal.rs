@@ -124,10 +124,6 @@ impl ServiceRegistry {
         if !eligible {
             return Ok(true);
         }
-        let providers: bool = self.connection.query_row("SELECT EXISTS(SELECT 1 FROM service_provider_drains WHERE json_extract(CAST(payload AS TEXT),'$.identity.project')=?1)", [project.to_string()], |row| row.get(0))?;
-        if providers {
-            return Ok(false);
-        }
         super::catalog::source_change::require_retired(&self.connection, project)?;
         let registration = self.retained_project(project)?.registration;
         let policy = super::catalog::policy::retired_for_binding(&self.connection, project)?;

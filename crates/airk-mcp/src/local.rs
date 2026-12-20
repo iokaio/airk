@@ -450,12 +450,7 @@ impl LocalTools {
                                 serde_json::to_value(kernel.validate_extraction_policy(&policy)?)?
                             }
                             SettingsView::VectorSelection => {
-                                let policy = serde_json::from_slice(
-                                    &airk_kernel::service_configuration::verified_input(
-                                        &input, 16_384,
-                                    )?,
-                                )?;
-                                serde_json::to_value(kernel.validate_vector_selection(&policy)?)?
+                                anyhow::bail!("retired_vector_configuration")
                             }
                             SettingsView::ScanLimits => {
                                 let limits: airk_kernel::limits::ScanLimits =
@@ -501,11 +496,8 @@ impl LocalTools {
                             SettingsView::ExtractionPolicy => {
                                 serde_json::to_value(kernel.extraction_policy()?)?
                             }
-                            SettingsView::VectorSelection => {
-                                serde_json::to_value(kernel.vector_selection_status()?)?
-                            }
-                            SettingsView::VectorStatus => {
-                                serde_json::to_value(kernel.vector_status()?)?
+                            SettingsView::VectorSelection | SettingsView::VectorStatus => {
+                                anyhow::bail!("retired_vector_configuration")
                             }
                             SettingsView::Roots => serde_json::to_value(kernel.roots()?)?,
                             SettingsView::ScanLimits => {
@@ -887,7 +879,7 @@ mod tests {
         let mut second = owner.session().await?;
         let runtime = serde_json::json!({"schema":1,"mcp_frontend":{"process":{"version":"1.4.0"}},"service":null,"service_error":"service_health_unavailable"});
         first.set_runtime(runtime.clone());
-        let work = serde_json::json!({"schema":1,"progress_current_worker":false,"pending_job":null,"failed_observations":["watch_unavailable"]});
+        let work = serde_json::json!({"schema":2,"progress_current_worker":false,"pending_job":null,"failed_observations":["watch_unavailable"]});
         first.set_work(work.clone());
         for mode in ["terse", "full", "terse"] {
             let args = serde_json::json!({"response_mode":mode,"include_status":true})
@@ -934,7 +926,7 @@ mod tests {
             assert!(summary["health"].is_string());
             assert!(summary.get("runtime").is_none() && summary.get("work").is_none());
             assert!(
-                summary.get("freshness").is_some() && summary.get("semantic_readiness").is_some()
+                summary.get("freshness").is_some() && summary.get("discovery_readiness").is_some()
             );
             assert!(serde_json::to_vec(&summary)?.len() < 1024);
         }
@@ -955,7 +947,7 @@ mod tests {
         assert_eq!(summary["index_state"], "unavailable");
         assert!(summary.get("runtime").is_none());
         owner.set_runtime(serde_json::json!({"schema":1,"service":{"responsive":true}}));
-        owner.set_work(serde_json::json!({"schema":1,"progress":{"phase":"discovering"}}));
+        owner.set_work(serde_json::json!({"schema":2,"progress":{"phase":"discovering"}}));
         let result = owner
             .call(
                 "airk_diagnostics".into(),

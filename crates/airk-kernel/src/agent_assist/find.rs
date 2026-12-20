@@ -386,16 +386,8 @@ impl Kernel {
                 };
                 let response = self.search(&query_text)?;
                 cut |= response.truncated && response.hits.len() >= text_hits;
-                let mut hits = response.hits;
-                // `find.vectorFallback`: vector matches after the lexical ones, when vectors exist.
-                if settings.find_vector_fallback
-                    && !deadline.expired()
-                    && let Ok(vector) = self.semantic_search(&query_text)
-                {
-                    hits.extend(vector.hits);
-                }
                 let before_text = found.len();
-                for hit in hits {
+                for hit in response.hits {
                     let path = hit.citation.path;
                     let line = hit.citation.start_line;
                     let artifact = artifacts.get(self, &read, &path)?;

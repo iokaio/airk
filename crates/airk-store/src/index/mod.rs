@@ -1,38 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Plain index store: ordinary SQLite tables and a flat vector file.
+//! Plain index store: ordinary SQLite tables and FTS5.
 //!
 //! Atomicity is the SQLite transaction. Nothing here proves stored bytes
 //! against tampering; see CONTRACT.md. The engine stores prepared, neutral
 //! records and returns them unchanged: it does not interpret the caller's
 //! compact file record, metadata, citations or payloads.
-#[cfg(all(test, feature = "test-support"))]
-mod coverage_audit;
 mod reader;
 mod schema;
 #[cfg(test)]
 mod tests;
-mod vector_retirement;
-mod vectors;
-
-#[derive(Default)]
-pub(crate) struct VectorSweep {
-    pub removed_bytes: u64,
-    pub removed_files: usize,
-    pub pending: bool,
-}
 mod writer;
 
 pub use reader::{
     FileRow, IndexReader, LexicalAfter, LexicalHit, LexicalOrder, LexicalQuery, MAX_LEXICAL_HITS,
-    MAX_PAGE, PathLookup, PathPage, UnitRow, VectorState,
+    MAX_PAGE, PathLookup, PathPage,
 };
 pub use schema::IncompatibleIndex;
 pub(crate) use schema::is_legacy_database;
-pub use vectors::{LiveRows, VectorFile, VectorGenerationRefused, VectorHit, VectorMatrix};
-pub(crate) use writer::RegenerationGuard;
-pub use writer::{
-    Batch, Commit, FileVectors, IndexWriter, UnitEntry, VectorBatch, VectorCommit, VectorSetup,
-};
+pub use writer::{Batch, Commit, IndexWriter};
 pub(crate) use writer::{FTS_RESTORE_MAX_BYTES, FtsPublication, FtsRestore, FtsWitness};
 
 use airk_core::identity::Sha256Digest;
@@ -40,7 +25,7 @@ use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 
 pub const DATABASE_FILE: &str = "index.sqlite3";
-pub const FORMAT: &str = "airk-index/1";
+pub const FORMAT: &str = "airk-index/2";
 pub const MAX_PATH_BYTES: usize = 8192;
 /// One stored payload as the caller's raw bytes; larger extractions are refused.
 pub const MAX_PAYLOAD_BYTES: usize = 64 << 20;
@@ -165,8 +150,6 @@ pub struct FileEntry {
     pub chunks: Vec<ChunkEntry>,
     pub selectors: Vec<Selector>,
     pub handles: Vec<Handle>,
-    /// True when the file is selected for vectors and waits for them.
-    pub vector_pending: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -191,12 +174,15 @@ pub struct ResourceChange {
     pub body: Option<Vec<u8>>,
 }
 
-/// Whether a collection-directory entry is one of this engine's files: the
+/// Whether a collection-directory entry is a current or predecessor index file: the
 /// database, its SQLite sidecars or a vector generation file.
 pub fn is_index_file(name: &str) -> bool {
     name.strip_prefix(DATABASE_FILE)
         .is_some_and(|suffix| matches!(suffix, "" | "-wal" | "-shm" | "-journal"))
-        || vectors::generation_of(name).is_some()
+        || name
+            .strip_prefix("vectors-")
+            .and_then(|name| name.strip_suffix(".f32"))
+            .is_some_and(|generation| generation.parse::<u64>().is_ok())
 }
 
 pub fn validate_path(path: &str) -> Result<()> {

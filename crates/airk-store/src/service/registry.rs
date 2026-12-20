@@ -103,12 +103,6 @@ mod freshness;
 mod inspection;
 mod maintenance;
 
-mod provider_drains;
-pub use provider_drains::{
-    MAX_PROVIDER_DRAINS, ProviderBoot, ProviderDrain, ProviderOwnership, SharedHelperContainment,
-    SharedHelperDrain, SharedHelperIdentity, SharedHelperPhase, SharedHelperRole,
-    shared_helper_job_name,
-};
 mod background;
 pub use background::audit::AutomaticAuditContext;
 mod recovery;
@@ -196,7 +190,10 @@ impl Owner {
 
 fn owner(root: &Path, existed: bool, incarnation: Incarnation) -> Result<Owner> {
     let receipt = owner_record(root, existed, incarnation)?;
-    ensure!(receipt.catalog_upgrade.is_none(), catalog::AdmissionPending);
+    if receipt.catalog_upgrade.is_some() {
+        catalog::genesis::refuse_retired_admission(root)?;
+        return Err(catalog::AdmissionPending.into());
+    }
     Ok(receipt)
 }
 
@@ -855,7 +852,6 @@ impl ServiceRegistry {
         let schemas = [
             jobs::SCHEMA,
             background::SCHEMA,
-            provider_drains::SCHEMA,
             watch::SCHEMA,
             events::SCHEMA,
             inspection::SCHEMA,
@@ -966,9 +962,6 @@ impl ServiceRegistry {
             catalog::grant_removal::upgrade(&mut registry.connection)?;
             catalog::validate_existing(&registry.connection)?;
         }
-        // No owner fence admitted this open, so a leftover in-place catalog
-        // upgrade journal is dead: delete it (record cleanups, item 5).
-        catalog::genesis::retire_dead_upgrade_journal(&registry.root)?;
         for schema in schemas {
             registry.connection.execute_batch(schema)?;
         }

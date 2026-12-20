@@ -1252,89 +1252,6 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
 }
 
 #[test]
-#[cfg(feature = "local-inference")]
-fn default_search_uses_vectors_and_live_mcp_connections_observe_panel_opt_out() -> anyhow::Result<()>
-{
-    let root = tempfile::tempdir()?;
-    let state = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
-    let service = common::Service::reviewed(root.path(), state.path(), "project-a");
-    fs::write(root.path().join("auth.txt"), "authenticate")?;
-    let model = state.path().join("models/local");
-    fs::create_dir_all(&model)?;
-    fs::write(
-        model.join("vocabulary.json"),
-        br#"{"authenticate":[1.0,0.0],"login":[0.99,0.01]}"#,
-    )?;
-    fs::write(
-        model.join("model.json"),
-        serde_json::to_vec(&json!({
-            "schema":1,"name":"original-mcp-default-fixture","license":"Apache-2.0","dimensions":2,
-            "sha256":"44c954367402ad93265c92c015fbfa80eaeb8dd7b2ec44b64650d7071df4d2f5"
-        }))?,
-    )?;
-    let cli = |args: &[&str]| -> anyhow::Result<Value> {
-        cli_call(root.path(), state.path(), "project-a", args)
-    };
-    // Initial native setup may still update the model policy. Complete that
-    // accepted work before capturing this fixture's first configuration CAS.
-    service.settle_reviewed_index(
-        root.path(),
-        state.path(),
-        std::time::Instant::now() + Duration::from_secs(90),
-    )?;
-    service.configure(airk_cli::service_configuration::Draft::InstallModel { directory: model });
-    cli(&["index"])?;
-    service.wait_semantic(1)?;
-    assert_eq!(
-        cli(&["search", "login"])?["hits"][0]["citation"]["path"],
-        "auth.txt"
-    );
-    let direct = cli(&[
-        "tools",
-        "call",
-        "airk_search",
-        "--args",
-        r#"{"query":"login","mode":"vector"}"#,
-    ])?;
-    let direct: Value = serde_json::from_str(direct["content"][0]["text"].as_str().unwrap())?;
-    assert_eq!(direct["hits"][0]["citation"]["path"], "auth.txt");
-    let mut session = Session::start(root.path(), state.path())?;
-    session.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"vector-default-test","version":"1"}}}))?;
-    session.receive(1)?;
-    session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
-    let evidence = |reply: Value| -> anyhow::Result<Value> {
-        anyhow::ensure!(reply["result"]["isError"] != true, "{reply}");
-        Ok(serde_json::from_str(
-            reply["result"]["content"][0]["text"].as_str().unwrap(),
-        )?)
-    };
-    let first = evidence(session.read_retry(2, "airk_search", json!({"query":"login"}))?)?;
-    assert_eq!(first["hits"][0]["citation"]["path"], "auth.txt");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
-    let disabled = evidence(session.read_retry(3, "airk_search", json!({"query":"login"}))?)?;
-    assert_eq!(disabled["hits"], json!([]));
-    // Native source turns may publish after the policy job; the live session
-    // must observe opt-out without relying on a race against that publication.
-    assert_eq!(
-        first["publication"]["incarnation"],
-        disabled["publication"]["incarnation"]
-    );
-    assert_eq!(
-        session.call(4, "airk_search", json!({"query":"login","mode":"vector"}))?["result"]["isError"],
-        true
-    );
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: true });
-    cli(&["index"])?;
-    service.wait_semantic(1)?;
-    assert_eq!(
-        evidence(session.read_retry(5, "airk_search", json!({"query":"login"}))?)?["hits"][0]["citation"]
-            ["path"],
-        "auth.txt"
-    );
-    Ok(())
-}
-
-#[test]
 fn durable_key_reads_match_cli_and_mcp_and_reject_filter_combinations() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
@@ -2138,14 +2055,12 @@ fn held_selection_manifest_preserves_same_read_hint_through_native_and_cli() -> 
     let original = "QuotaLedgerSentinel original retained source.\n";
     fs::write(root.path().join("one.txt"), original)?;
     let service = common::Service::reviewed(root.path(), data.path(), "project-a");
-    // Initial native setup may still update the model policy. Complete that
-    // accepted work before capturing this fixture's first configuration CAS.
+    // Settle the initial publication before pinning the read and its scope.
     service.settle_reviewed_index(
         root.path(),
         data.path(),
         std::time::Instant::now() + Duration::from_secs(90),
     )?;
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     service.job(airk_core::service::JobKind::Index);
     assert!(
         matches!(service.request(airk_core::service::ControlMethod::Pause {

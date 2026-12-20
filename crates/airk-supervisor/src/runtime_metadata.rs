@@ -239,9 +239,8 @@ fn observe_runtime_bundle(
 fn observe_runtime_work(
     control: &Path,
     identity: airk_core::service::WorkerIdentity,
-    include_vector_counts: bool,
 ) -> crate::project_worker::Observation<'_> {
-    Box::pin(work(control, identity, include_vector_counts))
+    Box::pin(work(control, identity))
 }
 
 pub(crate) async fn bundle(
@@ -304,7 +303,6 @@ pub(crate) async fn bundle(
 pub(crate) async fn work(
     control: &Path,
     identity: airk_core::service::WorkerIdentity,
-    include_vector_counts: bool,
 ) -> serde_json::Value {
     use airk_core::service::ControlMethod;
     let request = |method| {
@@ -318,7 +316,6 @@ pub(crate) async fn work(
     let (progress, watch, worker) = tokio::join!(
         request(ControlMethod::Progress {
             project: identity.project,
-            include_vector_counts,
         }),
         request(ControlMethod::Watch {
             project: identity.project
@@ -349,38 +346,11 @@ fn work_observation(
         .ok()
         .map(|time| time.as_millis() as u64);
     let mut errors = Vec::new();
-    let (
-        progress,
-        pending,
-        queued,
-        queue_truncated,
-        paused,
-        pending_paused,
-        progress_sampled,
-        vector_counts,
-    ) = match progress_reply {
-        Some(ControlResponse::Progress {
-            project,
-            observation,
-            pending_job,
-            queued_jobs,
-            queue_truncated,
-            project_paused,
-            pending_paused,
-            observed_unix_ms,
-            vector_counts,
-        }) if project == project_scope
-            && observation.as_ref().is_none_or(|value| {
-                value.worker.project == project_scope
-                    && value.job.project == project_scope
-                    && value.progress.job == value.job.id
-            })
-            && queued_jobs.iter().all(|job| job.project == project_scope)
-            && pending_job
-                .as_ref()
-                .is_none_or(|job| job.project == project_scope) =>
-        {
-            (
+    let (progress, pending, queued, queue_truncated, paused, pending_paused, progress_sampled) =
+        match progress_reply {
+            Some(ControlResponse::Progress {
+                schema: airk_core::service_progress::ProgressSchema::V2,
+                project,
                 observation,
                 pending_job,
                 queued_jobs,
@@ -388,14 +358,32 @@ fn work_observation(
                 project_paused,
                 pending_paused,
                 observed_unix_ms,
-                vector_counts,
-            )
-        }
-        _ => {
-            errors.push("progress_unavailable_or_wrong_project");
-            (None, None, Vec::new(), None, None, None, None, None)
-        }
-    };
+            }) if project == project_scope
+                && observation.as_ref().is_none_or(|value| {
+                    value.worker.project == project_scope
+                        && value.job.project == project_scope
+                        && value.progress.job == value.job.id
+                })
+                && queued_jobs.iter().all(|job| job.project == project_scope)
+                && pending_job
+                    .as_ref()
+                    .is_none_or(|job| job.project == project_scope) =>
+            {
+                (
+                    observation,
+                    pending_job,
+                    queued_jobs,
+                    queue_truncated,
+                    project_paused,
+                    pending_paused,
+                    observed_unix_ms,
+                )
+            }
+            _ => {
+                errors.push("progress_unavailable_or_wrong_project");
+                (None, None, Vec::new(), None, None, None, None)
+            }
+        };
     let current = progress.as_ref().map(|value| {
         identity.is_some_and(|identity| {
             value.worker == identity
@@ -412,10 +400,6 @@ fn work_observation(
                 })
         })
         .map(|value| &value.job);
-    let vector_counts = vector_counts.filter(|counts| {
-        counts.vector_completed_files <= counts.vector_selected_files
-            && active_job.is_some_and(|job| job.kind == airk_core::service::JobKind::Vectors)
-    });
     let (worker, waiting, worker_age) = match worker_reply {
         Some(ControlResponse::Worker {
             project,
@@ -477,19 +461,14 @@ fn work_observation(
     {
         counters.remove("grant");
     }
-    let mut observation = serde_json::json!({"schema":1,"basis":"instance_bound_service_metadata","observed_unix_ms":now,
+    serde_json::json!({"schema":2,"basis":"instance_bound_service_metadata","observed_unix_ms":now,
         "serving_worker":identity,"project_paused":paused,"pending_job":pending,"pending_paused":pending_paused,
         "queued_jobs":queued,"queue_truncated":queue_truncated,
         "progress_sampled_unix_ms":progress_sampled,"progress_current_worker":current,
         "progress_observation_age_ms":progress.as_ref().and_then(|value| now.map(|now| now.saturating_sub(value.observed_unix_ms))),
         "active_job":active_job,"progress":progress_value,"worker":worker,"worker_sample_age_ms":worker_age,
         "wait":{"state":wait_state,"observation":waiting.filter(|_| wait_matched)},"watch":watch,"failed_observations":errors,
-        "queue_limit":16,"interpretation":"Health is not progress. Progress is cached; compare sample age and serving worker identity. Unknown totals remain unknown. No matching wait sample does not prove no wait. Use airk_help topic=jobs or topic=indexing for interpretation and CLI management guidance."});
-    if let Some(counts) = vector_counts {
-        observation["vector_counts"] =
-            serde_json::to_value(counts).unwrap_or(serde_json::Value::Null);
-    }
-    observation
+        "queue_limit":16,"interpretation":"Health is not progress. Progress is cached; compare sample age and serving worker identity. Unknown totals remain unknown. No matching wait sample does not prove no wait. Use airk_help topic=jobs or topic=indexing for interpretation and CLI management guidance."})
 }
 
 /// U103: the index's work (progress and watch) for a status reply whose read
@@ -503,13 +482,7 @@ pub async fn status_work(
     // Bounded so a stalled service still lets status answer its refusal.
     let reads = async {
         tokio::join!(
-            airk_installer::control_client::request(
-                control,
-                ControlMethod::Progress {
-                    project,
-                    include_vector_counts: false
-                }
-            ),
+            airk_installer::control_client::request(control, ControlMethod::Progress { project }),
             airk_installer::control_client::request(control, ControlMethod::Watch { project }),
         )
     };
@@ -540,10 +513,7 @@ pub async fn unavailable(
             )
         };
         let (progress, watch, worker) = tokio::join!(
-            request(ControlMethod::Progress {
-                project,
-                include_vector_counts: false
-            }),
+            request(ControlMethod::Progress { project }),
             request(ControlMethod::Watch { project }),
             request(ControlMethod::Worker { project })
         );
@@ -591,6 +561,7 @@ mod tests {
         };
         let progress = || {
             Some(ControlResponse::Progress {
+                schema: airk_core::service_progress::ProgressSchema::V2,
                 project: identity.project,
                 observation: None,
                 pending_job: Some(job.clone()),
@@ -599,7 +570,6 @@ mod tests {
                 project_paused: Some(false),
                 pending_paused: Some(false),
                 observed_unix_ms: Some(1),
-                vector_counts: None,
             })
         };
         let worker = |sampled, job| {
@@ -660,6 +630,7 @@ mod tests {
             Some(identity),
             identity.project,
             Some(ControlResponse::Progress {
+                schema: airk_core::service_progress::ProgressSchema::V2,
                 project: identity.project,
                 observation: None,
                 pending_job: Some(foreign),
@@ -668,7 +639,6 @@ mod tests {
                 project_paused: None,
                 pending_paused: None,
                 observed_unix_ms: None,
-                vector_counts: None,
             }),
             None,
             None,
@@ -687,96 +657,6 @@ mod tests {
             "observed_pending_job_unconfirmed_worker"
         );
         assert_eq!(fallback["wait"]["observation"]["reason"], "memory_budget");
-        Ok(())
-    }
-
-    #[test]
-    fn diagnostics_projects_only_matching_live_vector_counts() -> Result<()> {
-        use airk_core::service::{ControlResponse, JobKind, JobRecord, JobState, WorkerIdentity};
-        use airk_core::service_progress::{ProgressObservation, VectorFileCounts, WorkProgress};
-
-        let owner = WorkerIdentity {
-            service: "11".repeat(16).parse()?,
-            worker: "22".repeat(16).parse()?,
-            project: "33".repeat(32).parse()?,
-            fencing_generation: 7,
-        };
-        let job = JobRecord {
-            id: "44".repeat(32).parse()?,
-            project: owner.project,
-            kind: JobKind::Vectors,
-            state: JobState::Running,
-            fencing_generation: 7,
-            attempts: 1,
-            outcome: None,
-        };
-        let progress: WorkProgress = serde_json::from_value(serde_json::json!({
-            "job": "44".repeat(32), "grant": "55".repeat(16), "sequence": 2,
-            "phase": "embedding", "paused": false, "stalled": false, "elapsed_ms": 2,
-            "phase_elapsed_ms": 1, "phase_totals_ms": {}, "last_advance_age_ms": 0,
-            "unpaused_idle_ms": 0, "captured_files": 0, "extracted_files": 0,
-            "prepared_changes": 0, "committed_changes": 0, "publications": 0,
-            "verified_objects": 0, "indexed_files": null, "total_files": null,
-            "completed_semantic_units": null, "publication": null
-        }))?;
-        let response = |worker, kind, counts| ControlResponse::Progress {
-            project: owner.project,
-            observation: Some(Box::new(ProgressObservation {
-                worker,
-                current_fencing_generation: 7,
-                progress: progress.clone(),
-                observed_unix_ms: 1,
-                job: JobRecord {
-                    kind,
-                    ..job.clone()
-                },
-            })),
-            pending_job: None,
-            queued_jobs: Vec::new(),
-            queue_truncated: Some(false),
-            project_paused: Some(false),
-            pending_paused: None,
-            observed_unix_ms: Some(1),
-            vector_counts: counts,
-        };
-        let sample = Some(VectorFileCounts {
-            vector_selected_files: 7,
-            vector_completed_files: 3,
-        });
-        let observe = |serving, worker, kind, counts| {
-            work_observation(
-                serving,
-                owner.project,
-                Some(response(worker, kind, counts)),
-                None,
-                None,
-            )
-        };
-        let mut stale = owner;
-        stale.fencing_generation -= 1;
-        for absent in [
-            observe(Some(owner), stale, JobKind::Vectors, sample),
-            observe(Some(owner), owner, JobKind::Index, sample),
-            observe(None, owner, JobKind::Vectors, sample),
-            observe(Some(owner), owner, JobKind::Vectors, None),
-            observe(
-                Some(owner),
-                owner,
-                JobKind::Vectors,
-                Some(VectorFileCounts {
-                    vector_selected_files: 3,
-                    vector_completed_files: 7,
-                }),
-            ),
-        ] {
-            assert!(absent.get("vector_counts").is_none(), "{absent}");
-        }
-        let matching = observe(Some(owner), owner, JobKind::Vectors, sample);
-        assert_eq!(
-            matching["vector_counts"],
-            serde_json::json!({"vector_selected_files": 7, "vector_completed_files": 3})
-        );
-        assert!(matching["progress"]["progress"].get("grant").is_none());
         Ok(())
     }
 

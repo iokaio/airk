@@ -130,7 +130,10 @@ fn insert_index(registry: &ServiceRegistry) -> Result<String> {
 fn compiled_legacy_shape_matches_and_no_read_installs_the_new_catalog() -> Result<()> {
     let (root, registry) = registry()?;
     let actual = schema_objects(&registry.connection)?;
-    let compiled = expected(11)?;
+    let compiled = expected(11)?
+        .iter()
+        .filter(|object| object.table != "service_provider_drains")
+        .collect::<Vec<_>>();
     assert_eq!(actual.len(), compiled.len());
     for (actual, compiled) in actual.iter().zip(compiled) {
         assert_eq!(actual, compiled, "compiled schema object {}", actual.name);

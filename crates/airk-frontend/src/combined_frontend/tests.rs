@@ -1478,15 +1478,17 @@ async fn release_at<T>(
 }
 
 #[tokio::test]
-async fn previous_vector_engine_receipt_survives_mcp_and_combined_member_delivery() -> Result<()> {
+async fn old_index_refusal_survives_mcp_and_combined_member_delivery() -> Result<()> {
     use airk_core::combined_reads::agent_evidence::AgentCodeOperation;
-    use airk_core::readiness::VectorEngineReindexRequired;
+    use airk_core::readiness::IncompatibleIndex;
     use airk_kernel::combined_reads::{AgentMemberInput, compose_agent};
     let request = open_find_request(2, 8)?;
     let allocations = request.budgets.allocate(&request.selection)?;
-    let token = "airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476".parse()?;
-    let refusal = VectorEngineReindexRequired::new("local".into(), token, None);
-    let expected = refusal.receipt();
+    let refusal = IncompatibleIndex;
+    let expected = json!({"error": {
+        "schema": "airk.index.refusal/2", "code": "index_old_format",
+        "message": "The saved index requires a fresh rebuild.", "retryable": false
+    }});
     let wire = serde_json::to_value(airk_mcp::response::error_result(&refusal.into()))?;
     assert_eq!(wire["isError"], true);
     assert_eq!(wire["structuredContent"], expected);

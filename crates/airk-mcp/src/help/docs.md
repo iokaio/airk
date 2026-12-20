@@ -7,7 +7,7 @@ words: what is airk, overview, introduction, artifact indexing and retrieval ker
 
 AIRK is the Artifact Indexing and Retrieval Kernel. It builds a searchable local index of your code and documents, then gives you and your coding agent bounded, cited evidence with original file locations, hashes and the exact indexed revision. Your source files are only read, never changed.
 
-Everything runs on your machine: indexing, text search and semantic search use bundled models, and AIRK needs no cloud service or API key. One per-user service does the work. `airk` is the command-line client; AIRK Management in the browser, VS Code and coding agents all talk to that service.
+Indexing and search run on your machine without a cloud service or API key. One per-user service does the work. `airk` is the command-line client; AIRK Management in the browser, VS Code and coding agents all talk to that service.
 
 AIRK returns evidence. Your agent still does the reasoning and the editing. AIRK does not promise complete language understanding, live-file freshness or universal token savings.
 
@@ -169,7 +169,7 @@ words: service status, is it running, health, service health, check service, run
 
 - `airk service status`: the installation, whether the service runs, a saved Stop, and any unfinished stop or restart. It never starts the service.
 - `airk service health`: exits nonzero unless the service is running and healthy.
-- `airk index status`: the selected index's publication, freshness, coverage and job status. Text can summarize vector progress or readiness. Use `airk index status --output json` in scripts that read the full status.
+- `airk index status`: the selected index's publication, freshness, coverage and job status. The status includes source discovery and can report when an index needs a fresh rebuild. Use `airk index status --output json` in scripts that read the full status.
 
 A healthy service answers requests; that alone does not show that indexing is advancing. Use `airk progress` for that. If the service is down, open the service startup guide.
 
@@ -221,7 +221,7 @@ words: progress, indexing status, is it done, finished, how long, indexing progr
 
 Open **Jobs and logs** and choose the job by folder and time. Check its current phase, observed counts and whether it is queued, paused or running.
 
-An accepted job is scheduled. A job finishes when its outcome says it did. Totals stay unknown until AIRK measures them. Text search may become ready before semantic work finishes. Open the job for its available retry or cancel action.
+An accepted job is scheduled. A job finishes when its outcome says it did. Totals stay unknown until AIRK measures them. Open the job for its available retry or cancel action.
 
 ## index-what-indexed
 title: What gets indexed?
@@ -301,17 +301,12 @@ words: remove index, delete index, retire index, drop index, stop tracking, unre
 Open **Indexes and sources**, choose the index by name and folder, then review retirement. Confirm the name shown. AIRK stops tracking the folder and removes the derived index files, usage data and saved settings owned by that index after its work stops. Original source files and shared models stay in place. Interrupted cleanup resumes when the service can continue.
 
 ## search-modes
-title: How do I search by meaning instead of exact words?
-words: semantic search, vector, hybrid, lexical, search modes, conceptual search, airk search, embedding, similar code
+title: How does AIRK search indexed text?
+words: text search, lexical, search terms, airk search, citations, search modes
 
-Search by words when you know the terms that appear in a file. AIRK looks for all the terms you enter, treats quotes and punctuation as separators, and returns matches in a stable order. Search by meaning when you want related passages that may use different words. Meaning-based search needs the local model and the relevant passages to finish indexing. If that search is unavailable, you can choose to search by words.
+AIRK looks for all the terms you enter and treats quotes and punctuation as separators. Filter by path, language or evidence type to narrow the results. Each result keeps its original location and indexed revision.
 
-Filter by path, language or evidence type to narrow the results. Each result keeps its original location and indexed revision. Meaning-based search uses the bundled MiniLM encoder. Searching does not download a model.
-
-### Command line
-
-Use `--mode lexical` to match words, `--mode vector` to match meaning, or `--mode hybrid` to combine them. Omit `--mode` to use the index's saved search policy. When the model or selected vectors are unavailable, vector and hybrid searches report the problem without changing modes.
-
+Omit `--mode` to search by words. `--mode lexical` explicitly requests the same search.
 ## scope-which-index
 title: Which index does my agent read?
 words: scope, which index, agent scope, read scope, project, default scope, workspace default, x-airk-scope, what can the agent see
@@ -831,9 +826,9 @@ Include the installed version, observed service status, the action that failed a
 
 ## index-health
 title: How do I tell whether an index is healthy and ready?
-words: index health, ready, readiness, not readable, publication, counts, semantic readiness, watcher failure, index status
+words: index health, ready, readiness, not readable, publication, counts, discovery readiness, watcher failure, index status
 
-Open **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness and semantic readiness are independent; lexical evidence may be useful while selected vectors are pending or partial.
+Open **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness reports how much of the admitted source has been observed. Older indexes require a fresh rebuild. An index can report saved vector settings or model assets it has left in place.
 An index outside every project can be unavailable to search. Review its project memberships in AIRK Management in VS Code or in the browser before requesting evidence. Deleting a project keeps its member indexes and their data.
 Freshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.
 The work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption.
@@ -845,12 +840,6 @@ words: unknown outcome, lost response, recovery, retry, replay, request receipt,
 AIRK saves who made a management request and what it was allowed to change before it is submitted. A lost response can leave an unknown outcome even when the work was accepted or completed. The extension keeps the original request, logs unresolved outcomes and checks saved receipts in the background.
 If a change has an unknown outcome, check the original request before repeating it. AIRK uses the saved request’s identity and target to look up its receipt. AIRK leaves unrelated actions available and waits for you before retrying the request. Reopening a completed request returns its saved result without repeating the change.
 Canceling queued work, pausing an index and stopping the service are different operations. Changed selections, expired epochs, stale previews and unproven ownership are explicit refusals: inspect again rather than editing journal files or weakening guards.
-
-## model-stages
-title: How does MiniLM retrieve passages?
-words: MiniLM, model, embeddings, semantic retrieval
-
-MiniLM encodes indexed text and queries for semantic retrieval. Search returns passages from the selected indexes with their original citations.
 
 ## workbench-open-help
 title: How do I find a Workbench guide before setup?

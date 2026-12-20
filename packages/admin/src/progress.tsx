@@ -10,7 +10,7 @@ import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { PageVisible } from './pageVisibility';
 import { Badge, JOB_STATE, jobKind } from './activity';
 import { presentError } from '../../ui/src/errorCatalog';
-import { vectorBuildDisplay, workProgressDisplay } from '../../ui/src/indexProgress';
+import { workProgressDisplay } from '../../ui/src/indexProgress';
 import { presentationComponents } from '../../ui/src/presentation';
 import { call } from './api';
 import { body, isDigest, OPS } from './operations';
@@ -36,7 +36,6 @@ const PHASE: Record<string, string> = {
   extracting: 'Reading files',
   preparing: 'Preparing changes',
   publishing: 'Publishing',
-  embedding: 'Building vectors',
   verifying: 'Verifying',
   recovering: 'Recovering',
   retiring: 'Retiring',
@@ -104,10 +103,9 @@ function Summary(props: { result: Rec }): JSX.Element {
   const job = rec(observation?.job);
   const pending = rec(r.pending_job);
   const queued = arr(r.queued_jobs).map(rec).filter((j): j is Rec => j !== null);
-  const vector = vectorBuildDisplay(r);
   const work = workProgressDisplay({ current: observedJobActive(r), phase: str(progress?.phase) ?? undefined,
     committed: num(progress?.committed_changes) ?? undefined, captured: num(progress?.captured_files) ?? undefined,
-    verified: num(progress?.verified_objects) ?? undefined, semanticUnits: num(progress?.completed_semantic_units) ?? undefined,
+    verified: num(progress?.verified_objects) ?? undefined,
     publications: num(progress?.publications) ?? undefined, extracted: num(progress?.extracted_files) ?? undefined,
     total: num(progress?.total_files) ?? undefined }, str(job?.kind) ?? undefined, str(job?.state) ?? undefined);
   let status: { text: string; tone: string };
@@ -126,15 +124,12 @@ function Summary(props: { result: Rec }): JSX.Element {
       <dt>State</dt>
       <dd>
         <Badge tone={status.tone}>{status.text}</Badge>
-        {vector ? <> {vector.headline}</> : progress && <> {work.title}</>}
+        {progress && <> {work.title}</>}
       </dd>
       {progress !== null ? (
         <>
-          {!vector && work.metrics.filter(([, value]) => value !== undefined).map(([label, value]) =>
+          {work.metrics.filter(([, value]) => value !== undefined).map(([label, value]) =>
             <><dt>{label}</dt><dd>{count(value)}</dd></>)}
-          {vector?.files && <><dt>Vector progress</dt><dd>
-            <progress max={vector.files.total} value={vector.files.done} aria-label={vector.headline} />
-          </dd></>}
           <dt>Elapsed</dt>
           <dd>
             {duration(progress.elapsed_ms)} in total · {duration(progress.phase_elapsed_ms)} in this phase
@@ -317,10 +312,6 @@ export function ProgressPanel(props: { binding: string }): JSX.Element {
       {retained && <p class="muted">Showing the last progress read for this index.</p>}
       {display !== null && (live !== 'idle' || display.observation != null || display.project_paused === true)
         ? <Summary result={display} /> : null}
-      {display && num(rec(rec(display.observation)?.progress)?.completed_semantic_units) !== null &&
-        <details><summary>Progress details</summary>
-          <p>Semantic units: {count(rec(rec(display.observation)?.progress)?.completed_semantic_units)}</p>
-        </details>}
       {current?.phase === 'done' ? ui.TechnicalDetails({
         filename: 'airk-indexing-progress.json',
         value: { operation: current.operation, input: body.indexesProgress(props.binding), output: current.result, observedAt: current.at },

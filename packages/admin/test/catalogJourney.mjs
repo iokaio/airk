@@ -4,14 +4,14 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { relative, isAbsolute, resolve } from 'node:path';
-import { realpath } from 'node:fs/promises';
+import { realpath, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { browserHarness } from '../../ui/test/browserHarness.mjs';
 import { catalogExports, terminal } from './catalogExports.mjs';
 import { catalogControls, createCatalogEntries } from './catalogSetup.mjs';
 import { editorJourney } from '../../vscode/scripts/catalog-management-journey.mjs';
 
-const views = ['extraction_policy', 'vector_selection', 'vector_status', 'roots', 'scan_limits', 'quota_policy', 'quota_status'];
+const views = ['extraction_policy', 'roots', 'scan_limits', 'quota_policy', 'quota_status'];
 async function run(fixture) {
   if (!fixture.launch) {
     await editorJourney(fixture, new Map(fixture.settings.map(row => [row.input.usage_document.read.settings.view, row])), true);
@@ -74,7 +74,6 @@ async function run(fixture) {
     };
     await shows('Indexing', 'On | Pause indexing\u2026');
     await shows('Watch for file changes', 'Off | Start watching\u2026');
-    await shows('Meaning-based search', 'On | Turn off\u2026');
     // One saved setting at a time is read under Details on the same tab.
     const chosen = `[...document.querySelectorAll('select')].find(field => field.querySelector('option[value=extraction_policy]'))`;
     const details = `${chosen}?.closest('details')`;
@@ -129,20 +128,12 @@ async function run(fixture) {
       await action(label, 'indexes.watch', {configure_watch:{project:fixture.binding,enabled}});
       await shows('Watch for file changes', enabled ? 'On | Stop watching\u2026' : 'Off | Start watching\u2026');
     }
-    for (const enabled of [false, true]) {
-      step = 'review project configuration';
-      const draft = {operation:'vectors', enabled};
-      await ui.click(enabled ? 'Turn on\u2026' : 'Turn off\u2026');
-      await see(selector('Apply setting'));
-      const review = await browser.evaluate("window.wire.filter(row => row.operation === 'indexes.prepare_configuration').at(-1)");
-      assert.deepEqual(review.input, {prepare_configuration:{project:fixture.binding,draft}});
-      assert.equal(review.output.result.status, 'configuration_prepared');
-      const configured = await action('Apply setting','indexes.configure',
-        {configure_project:{project:fixture.binding,request:review.output.result.request}});
-      assert.match(configured.job.id, /^[0-9a-f]{64}$/);
-      // The saved setting changes when its job ends, without a reload of the page.
-      await shows('Meaning-based search', enabled ? 'On | Turn off\u2026' : 'Off | Turn on\u2026');
-    }
+    step = 'save source evidence before requesting the index update';
+    const source = await realpath(fixture.publicationSource);
+    assert.equal(source, await realpath(known.backing.root), 'source must belong to the selected fixture index');
+    const relativeSource = relative(await realpath(process.env.TEMP), source);
+    assert.ok(relativeSource && !relativeSource.startsWith('..') && !isAbsolute(relativeSource), 'source must belong to private fixture scratch');
+    await writeFile(resolve(source, 'browser-publication.md'), 'A new passage saved before requesting the index update.\n', { flag: 'wx' });
     await ui.click('Update the index\u2026');
     const queued = await action('Update the index', 'jobs.enqueue', {enqueue:{project:fixture.binding,kind:'index'}});
     assert.match(queued.job.id, /^[0-9a-f]{64}$/);
@@ -154,6 +145,7 @@ async function run(fixture) {
     assert.equal(new URL(printed).origin,launch.origin);
     await browser.call('Page.navigate',{url:printed});
     await see(`[...document.querySelectorAll('main h1')].find(node => node.checkVisibility())?.textContent === ${JSON.stringify(known.name)} && location.hash === ''`);
+    return queued.job.id;
   } catch (error) {
     const snapshot = await browser.evaluate(`({
       path: location.pathname,
@@ -208,10 +200,10 @@ if (process.argv.includes('--browser-client')) {
         const control = relative(await realpath(process.env.TEMP),await realpath(fixture.control));
         assert.ok(control && !control.startsWith('..') && !isAbsolute(control),'service must belong to the private fixture');
         fixture.cli = resolve(process.env.AIRK_TEST_CATALOG_UI_CLI);
-        await run(fixture);
-        socket.end('ok');
+        const publishedJob = await run(fixture);
+        socket.end(publishedJob ? 'ok ' + publishedJob : 'ok');
       } catch (error) {
-        socket.end('browser journey failed');
+        await new Promise(resolve => socket.end('browser journey failed', resolve));
         throw error;
       }
     }

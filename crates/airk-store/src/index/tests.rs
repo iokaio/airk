@@ -3,8 +3,6 @@ use super::*;
 use anyhow::Result;
 use sha2::{Digest, Sha256};
 
-mod regeneration;
-
 fn hash(text: &str) -> Sha256Digest {
     Sha256Digest::from_bytes(Sha256::digest(text.as_bytes()).into())
 }
@@ -39,7 +37,6 @@ fn entry(path: &str, body: &str, language: &str, words: &[&str]) -> Result<FileE
             kind: HandleKind::Artifact,
             value: path.as_bytes().to_vec(),
         }],
-        vector_pending: true,
     })
 }
 
@@ -94,7 +91,6 @@ fn published_files_are_read_back_exactly() -> Result<()> {
     assert_eq!(file.record, b"record:src/a.rs");
     assert_eq!(file.metadata, b"metadata:src/a.rs");
     assert_eq!(file.source_hash, hash("fn alpha() {}"));
-    assert_eq!(file.vector_state, VectorState::Pending);
     assert_eq!(file.stat.as_ref().map(|stat| stat.size), Some(13));
     assert_eq!(reader.payload(&file.payload)?, b"fn alpha() {}");
     assert!(reader.file("src/missing.rs")?.is_none());
@@ -332,17 +328,6 @@ fn detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots() -> Result
         ],
         ..Default::default()
     })?;
-    writer.configure_vectors(Some(&setup()))?;
-    writer.commit_vectors(VectorBatch {
-        setup: setup(),
-        files: vec![FileVectors {
-            path: PATH.into(),
-            source_hash: hash(BODY),
-            units: vec![unit(0, "north")],
-            failed: false,
-        }],
-        vectors: vec![(hash("north"), vec![0.0, 1.0])],
-    })?;
     let sequence = writer.sequence()?;
     let healthy = IndexReader::open(directory.path())?;
 
@@ -481,11 +466,6 @@ fn detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots() -> Result
     );
     assert_eq!(repaired.file(PATH)?, damaged.file(PATH)?);
     assert_eq!(repaired.file("src/b.py")?, damaged.file("src/b.py")?);
-    assert_eq!(repaired.vector_setup()?, damaged.vector_setup()?);
-    assert_eq!(repaired.units(PATH)?, damaged.units(PATH)?);
-    let matrix = repaired.load_vectors()?.expect("vector generation");
-    assert_eq!(matrix.rows(), 1);
-    assert_eq!(matrix.search(&[0.0, 1.0], 1, None)?[0].score, 1.0);
     IndexWriter::verify_snapshot(directory.path(), sequence + 1)?;
     Ok(())
 }
@@ -598,187 +578,28 @@ fn stat_refreshes_do_not_publish_and_batches_must_be_sorted() -> Result<()> {
     Ok(())
 }
 
-fn setup() -> VectorSetup {
-    VectorSetup {
-        dimensions: 2,
-        pipeline: hash("pipeline-1"),
-    }
-}
-
-fn unit(ordinal: u32, key: &str) -> UnitEntry {
-    UnitEntry {
-        ordinal,
-        embedding_key: hash(key),
-        members: format!("members:{key}").into_bytes(),
-    }
-}
-
 #[test]
-fn vectors_are_searchable_after_commit_and_shared_by_key() -> Result<()> {
+fn predecessor_plain_index_marker_is_refused_before_reading_evidence() -> Result<()> {
     let directory = tempfile::tempdir()?;
-    let mut writer = two_files(directory.path())?;
-    assert!(writer.configure_vectors(Some(&setup()))?);
-    assert!(
-        !writer.configure_vectors(Some(&setup()))?,
-        "same pipeline changes nothing"
-    );
-    let commit = writer.commit_vectors(VectorBatch {
-        setup: setup(),
-        files: vec![
-            FileVectors {
-                path: "src/a.rs".into(),
-                source_hash: hash("fn alpha() {}"),
-                units: vec![unit(0, "north"), unit(1, "east")],
-                failed: false,
-            },
-            FileVectors {
-                path: "src/b.py".into(),
-                source_hash: hash("def gamma(): pass"),
-                units: vec![unit(0, "north")],
-                failed: false,
-            },
-        ],
-        vectors: vec![
-            (hash("north"), vec![0.0, 1.0]),
-            (hash("east"), vec![1.0, 0.0]),
-            (hash("north"), vec![0.0, 1.0]),
-        ],
-    })?;
-    assert_eq!(
-        (commit.rows_added, commit.files_done, commit.files_stale),
-        (2, 2, 0)
-    );
-    let reader = IndexReader::open(directory.path())?;
-    assert_eq!(reader.vector_state_count(VectorState::Done)?, 2);
-    let matrix = reader.load_vectors()?.expect("vectors configured");
-    assert_eq!(matrix.rows(), 2);
-    let hits = matrix.search(&[0.6, 0.8], 2, None)?;
-    assert_eq!(
-        hits.iter().map(|hit| hit.row).collect::<Vec<_>>(),
-        [0, 1],
-        "north is closer"
-    );
-    let units = reader.units_for_row(hits[0].row)?;
-    assert_eq!(
-        units
-            .iter()
-            .map(|unit| (unit.path.as_str(), unit.ordinal))
-            .collect::<Vec<_>>(),
-        [("src/a.rs", 0), ("src/b.py", 0)],
-        "one row serves every unit with the same input"
-    );
-    assert_eq!(units[0].members, b"members:north");
-    assert_eq!(reader.rows_for_paths(&["src/b.py".into()])?, [0]);
-    let subset = matrix.search(&[1.0, 0.0], 5, Some(&[0]))?;
-    assert_eq!(subset.iter().map(|hit| hit.row).collect::<Vec<_>>(), [0]);
-    let tied = matrix.search(&[0.5, 0.5], 2, Some(&[1, 0]))?;
-    assert_eq!(tied.iter().map(|hit| hit.row).collect::<Vec<_>>(), [0, 1]);
-    assert_eq!(matrix.search(&[0.5, 0.5], 1, Some(&[1, 0]))?, tied[..1]);
-    #[cfg(feature = "test-support")]
-    {
-        let mut all = Vec::new();
-        reader.visit_scoped_vector_occurrences(None, None, 2, |row, path, ordinal| {
-            all.push((row, path.to_owned(), ordinal));
-            Ok(())
-        })?;
-        assert_eq!(
-            all,
-            [
-                (0, "src/a.rs".into(), 0),
-                (0, "src/b.py".into(), 0),
-                (1, "src/a.rs".into(), 1),
-            ]
-        );
-        let mut filtered = Vec::new();
-        reader.visit_scoped_vector_occurrences(
-            Some(r#"["src/a.rs"]"#),
-            Some("src/"),
-            2,
-            |row, path, ordinal| {
-                filtered.push((row, path.to_owned(), ordinal));
-                Ok(())
-            },
-        )?;
-        assert_eq!(
-            filtered,
-            [(0, "src/a.rs".into(), 0), (1, "src/a.rs".into(), 1)]
-        );
+    let database = directory.path().join("index.sqlite3");
+    let old = rusqlite::Connection::open(database)?;
+    old.execute_batch(
+        "PRAGMA application_id = 1095324248;
+         PRAGMA user_version = 2;
+         CREATE TABLE meta(key TEXT PRIMARY KEY, value NOT NULL);
+         INSERT INTO meta VALUES ('format', 'airk-index/1'), ('sequence', 17);",
+    )?;
+    drop(old);
+    for error in [
+        IndexReader::open(directory.path())
+            .err()
+            .expect("predecessor reader must refuse"),
+        IndexWriter::open(directory.path())
+            .err()
+            .expect("predecessor writer must refuse"),
+    ] {
+        assert!(error.is::<IncompatibleIndex>(), "{error:#}");
     }
-    Ok(())
-}
-
-#[test]
-fn stale_planning_and_rows_past_the_committed_count_are_ignored() -> Result<()> {
-    let directory = tempfile::tempdir()?;
-    let mut writer = two_files(directory.path())?;
-    writer.configure_vectors(Some(&setup()))?;
-    let commit = writer.commit_vectors(VectorBatch {
-        setup: setup(),
-        files: vec![FileVectors {
-            path: "src/a.rs".into(),
-            source_hash: hash("an older version"),
-            units: vec![unit(0, "north")],
-            failed: false,
-        }],
-        vectors: vec![(hash("north"), vec![0.0, 1.0])],
-    })?;
-    assert_eq!((commit.files_done, commit.files_stale), (0, 1));
-    // Leftover rows of an uncommitted batch sit past the committed count.
-    let mut file = vectors::VectorFile::open_append(directory.path(), 1, &setup(), 1)?;
-    file.write_rows(1, [[5.0f32, 5.0].as_slice()].into_iter())?;
-    file.sync()?;
-    let reader = IndexReader::open(directory.path())?;
-    assert_eq!(reader.load_vectors()?.expect("configured").rows(), 1);
-    assert_eq!(
-        reader.file("src/a.rs")?.expect("stored").vector_state,
-        VectorState::Pending
-    );
-    let wrong = writer.commit_vectors(VectorBatch {
-        setup: VectorSetup {
-            dimensions: 2,
-            pipeline: hash("another"),
-        },
-        files: vec![],
-        vectors: vec![],
-    });
-    assert!(wrong.is_err(), "a batch for another pipeline is refused");
-    Ok(())
-}
-
-#[test]
-fn a_new_pipeline_starts_an_empty_generation_and_requeues_files() -> Result<()> {
-    let directory = tempfile::tempdir()?;
-    let mut writer = two_files(directory.path())?;
-    writer.configure_vectors(Some(&setup()))?;
-    writer.commit_vectors(VectorBatch {
-        setup: setup(),
-        files: vec![FileVectors {
-            path: "src/a.rs".into(),
-            source_hash: hash("fn alpha() {}"),
-            units: vec![unit(0, "north")],
-            failed: false,
-        }],
-        vectors: vec![(hash("north"), vec![0.0, 1.0])],
-    })?;
-    let next = VectorSetup {
-        dimensions: 3,
-        pipeline: hash("pipeline-2"),
-    };
-    assert!(writer.configure_vectors(Some(&next))?);
-    let reader = IndexReader::open(directory.path())?;
-    let (current, generation, rows) = reader.vector_setup()?.expect("configured");
-    assert_eq!((current, generation, rows), (next, 2, 0));
-    assert_eq!(reader.vector_state_count(VectorState::Pending)?, 2);
-    assert!(reader.units("src/a.rs")?.is_empty());
-    drop(reader);
-    assert!(
-        directory.path().join("vectors-1.f32").exists(),
-        "reconfiguration leaves file reclamation to the gated sweep"
-    );
-    writer.configure_vectors(None)?;
-    let reader = IndexReader::open(directory.path())?;
-    assert!(reader.vector_setup()?.is_none());
-    assert_eq!(reader.vector_state_count(VectorState::NotSelected)?, 2);
     Ok(())
 }
 
@@ -847,40 +668,6 @@ fn payload_encoding_round_trips_and_detects_damage() -> Result<()> {
     assert_eq!(tiny.encoding, ENCODING_RAW);
     assert!(decode_payload(9, 2, b"ab").is_err());
     assert!(decode_payload(ENCODING_RAW, 3, b"ab").is_err());
-    Ok(())
-}
-
-#[test]
-fn exact_search_keeps_the_best_rows_with_ties_to_the_lower_row() -> Result<()> {
-    let directory = tempfile::tempdir()?;
-    let setup = VectorSetup {
-        dimensions: 2,
-        pipeline: hash("p"),
-    };
-    vectors::VectorFile::create(directory.path(), 1, &setup)?;
-    let rows: Vec<[f32; 2]> = (0..10_000)
-        .map(|index| {
-            if index % 2 == 0 {
-                [1.0, 0.0]
-            } else {
-                [0.0, 1.0]
-            }
-        })
-        .collect();
-    let mut file = vectors::VectorFile::open_append(directory.path(), 1, &setup, 0)?;
-    file.write_rows(0, rows.iter().map(|row| row.as_slice()))?;
-    file.sync()?;
-    let matrix = VectorMatrix::load(directory.path(), 1, &setup, rows.len() as u64)?;
-    let hits = matrix.search(&[0.0, 1.0], 3, None)?;
-    assert_eq!(
-        hits.iter().map(|hit| hit.row).collect::<Vec<_>>(),
-        [1, 3, 5]
-    );
-    assert!(matrix.search(&[0.0, 1.0, 2.0], 3, None).is_err());
-    assert!(
-        VectorMatrix::load(directory.path(), 1, &setup, 20_000).is_err(),
-        "rows past the file end"
-    );
     Ok(())
 }
 

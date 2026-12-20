@@ -265,9 +265,6 @@ test('Management checklist and notices share live readiness and keep recovery vi
   await show({ setup: { ...observed, facts: { indexCount: 1, textReady: 'building',
     textFilesDone: 96, textFilesTotal: 312, projectHasIndex: true, windowScopeReady: true } } });
   await contains('Reading files 96 of 312.');
-  await t.test('Meaning-based search reports known progress during text indexing', async () => {
-    assert.match(await browser.evaluate(panel + '.innerText'), /Not ready yet[.]/);
-  });
   await t.test('The active index shows the primary View progress action', async () => {
     assert.equal(await browser.evaluate(button('View progress') + '.classList.contains("wk-primary")'), true);
   });
@@ -292,7 +289,7 @@ test('Management checklist and notices share live readiness and keep recovery vi
   await capture('editor-setup-overview-no-project');
 
   const completeSetup = { ...observed, projectName: 'Beacon Atlas', facts: { indexCount: 1, textReady: 'ready',
-    vectorsReady: 'ready', projectHasIndex: true, windowScopeReady: true, agentConnected: true } };
+    projectHasIndex: true, windowScopeReady: true, agentConnected: true } };
   const health = { operation: 'service.health', ok: true, output: {}, input: {},
     retryable: false, capturedAt: '2026-12-10T00:00:00.000Z' };
   const workbenchButton = button('Open Workbench');
@@ -322,13 +319,11 @@ test('Management checklist and notices share live readiness and keep recovery vi
     + JSON.stringify(label) + ')).querySelector(".management-setup-status")';
   const agentNote = note('An agent is installed');
   const connectionNote = note('Your agent can reach');
-  const vectorNote = note('Meaning-based search');
   const checkNote = (selector, text) => see(selector + '?.textContent === ' + JSON.stringify(text));
 
-  await show({ setup: { ...project, meaningSearch: 'not_ready', facts: { ...indexed, agentConnected: false } } });
+  await show({ setup: { ...project, facts: { ...indexed, agentConnected: false } } });
   await checkNote(agentNote, 'Check this on the Agents page.');
   await checkNote(connectionNote, 'No agent is connected.');
-  await checkNote(vectorNote, 'Not ready yet.');
   const agentsAction = connectionNote + '.nextElementSibling.querySelector("button")';
   assert.equal(await browser.evaluate(agentsAction + '.textContent.trim()'), 'Agents');
   await press(agentsAction);
@@ -337,9 +332,8 @@ test('Management checklist and notices share live readiness and keep recovery vi
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-guides' });
   await capture('editor-setup-overview-optional-checking');
 
-  await show({ setup: { ...project, meaningSearch: 'not_set_up', facts: { ...indexed, agentConnected: false } },
+  await show({ setup: { ...project, facts: { ...indexed, agentConnected: false } },
     overview: { agents: [{ id: 'codex', state: 'not_signed_in' }] } });
-  await checkNote(vectorNote, 'Not set up.');
   await checkNote(agentNote, 'Codex is not signed in.');
   await capture('editor-setup-overview-optional-unconfigured');
 
@@ -347,15 +341,13 @@ test('Management checklist and notices share live readiness and keep recovery vi
     overview: { agents: [{ id: 'codex', state: 'not_installed' }] } });
   await checkNote(agentNote, 'No agent with a sign-in check was found.');
   await checkNote(connectionNote, 'Not checked yet.');
-  await checkNote(vectorNote, 'Not checked yet.');
   await capture('editor-setup-overview-optional-unverified');
 
-  await show({ setup: { ...project, connectedAgent: 'codex', facts: { ...indexed, agentConnected: true, vectorsReady: 'ready' } },
+  await show({ setup: { ...project, connectedAgent: 'codex', facts: { ...indexed, agentConnected: true } },
     overview: { agents: [{ id: 'codex', state: 'ready' }] } });
   await checkNote(agentNote, 'Codex is signed in.');
   await checkNote(connectionNote, 'Codex is connected.');
-  await checkNote(vectorNote, 'Done');
-  assert.equal(await browser.evaluate('[' + [agentNote, connectionNote, vectorNote].join(', ')
+  assert.equal(await browser.evaluate('[' + [agentNote, connectionNote].join(', ')
     + '].every(node => { const style = getComputedStyle(node);'
     + ' return node.matches("strong") && Number(style.fontWeight) >= 600'
     + ' && style.color !== getComputedStyle(document.querySelector(".management-setup-list .muted")).color; })'), true);
@@ -440,7 +432,7 @@ test('Management mounts shared pages using scoped fixture responses and named co
   const source = 'src_' + '37'.repeat(16);
   const sourceRow = { kind: 'source', value: { id: source, index_id: index, owner: true, canonical_path: folder, aliases: [], enabled: true } };
   const running = { kind: 'job_running', job, job_kind: 'index', project: binding, sequence: 1, observed_unix_ms: timestamp };
-  const status = { index_state: 'available', health: 'ok', files: 248, chunks: 1000, semantic_readiness: { state: 'ready' }, freshness: { state: 'idle' } };
+  const status = { index_state: 'available', health: 'ok', files: 248, chunks: 1000, freshness: { state: 'idle' } };
   const replies = {
     'agents.endpoint': { status: 'agent_endpoint', endpoint: { url: 'http://127.0.0.1:9898/mcp', state: 'ready' }, manual: [] },
     'indexes.list': { status: 'projects', page: { revision: 1, projects: [], after: null } },
@@ -457,9 +449,7 @@ test('Management mounts shared pages using scoped fixture responses and named co
     'service.resources': { status: 'resources', observation: { configuration: { query_concurrency: 2 }, running_jobs: 1 } },
   };
   const rebuildRequired = { ...status, index_state: 'unavailable', index_error: {
-    code: 'vector_engine_reindex_required', collection: 'coastal-atlas', expected_engine: 'candle-cpu',
-    indexed_revision: 'airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476',
-    retryable: false, action: 'reindex', message: 'This index was built with a previous vector engine. Open Management and reindex it to search again.',
+    code: 'index_old_format', retryable: false, message: 'The saved index requires a fresh rebuild.',
   } };
   const operationId = '63'.repeat(16);
   const additional = 'C:/Field Archive';
@@ -471,9 +461,6 @@ test('Management mounts shared pages using scoped fixture responses and named co
   const sourceObservation = { begin: { request, metadata: { operation_id: operationId } },
     job: { state: 'running' }, configuration_result: null, completion: null };
   Object.assign(replies, {
-    'indexes.prepare_configuration': { status: 'configuration_prepared', request: {
-      incarnation: instance, settings: '82'.repeat(32), configuration: { operation: 'vectors', enabled: true },
-    } },
     'catalog.pending_source': { status: 'catalog_pending_source_change', index_id: index, observation: sourceObservation },
     'catalog.source_observation': { status: 'catalog_source_change_observation', observation: {
       ...sourceObservation, job: { state: 'succeeded' }, configuration_result: { status: 'configuration_applied' },
@@ -574,10 +561,6 @@ window.adminReply = function(message) {
     if (message.operation === 'catalog.source_draft' || message.operation === 'catalog.policy_resume') {
       result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true,
         operation: message.operation, review: '83'.repeat(16), result: output }) } };
-    } else if (message.operation === 'indexes.configure') {
-      result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true,
-        operation: message.operation, result: { status: 'job', job: { id: '84'.repeat(32), state: 'running' } },
-        request: { nonce: '85'.repeat(16), state: 'accepted' } }) } };
     } else if (message.operation === 'jobs.enqueue' && message.payload.body.enqueue?.kind === 'index') {
       result = { epoch: 1, current: true, reply: { httpStatus: 200, body: JSON.stringify({ schema: 'airk-admin/1', ok: true,
         operation: message.operation, result: { status: 'job', job: { id: '86'.repeat(32), state: 'pending' } },
@@ -662,7 +645,7 @@ window.adminReply = function(message) {
     const directory = process.env.AIRK_MANAGEMENT_CAPTURE_DIR;
     const scenes = process.env.AIRK_MANAGEMENT_CAPTURE_SCENES?.split(',');
     if (directory && (!scenes || scenes.includes(scene))) {
-      const rules = ['editor-indexes-extraction-rules', 'editor-indexes-semantic-rules'].includes(scene);
+      const rules = scene === 'editor-indexes-extraction-rules';
       if (rules || focusText) {
         await browser.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
         if (rules) await browser.evaluate('document.querySelector(\'table[aria-label="Configured matching rules"]\').scrollIntoView({block: "center"})');
@@ -989,31 +972,11 @@ window.adminReply = function(message) {
         ['Folder: manual', 'File name: shared.h', 'File ending: .h', 'Case-sensitive match']);
       await contains('Extract as C++');
       await capture('editor-indexes-extraction-rules');
-      await chooseSetting('vector_selection', { pending_reindex: false, policy: {
-        exclusions: [{ id: 'internal-exclusion', path_prefix: 'drafts', suffix: '.txt', language: 'text' }],
-        inclusions: [{ id: 'internal-inclusion', basename: 'overview.md' }],
-      } });
-      await see(matches + '?.rows.length === 2');
-      assert.deepEqual(await browser.evaluate('[...(' + matches + ').rows].map(row => row.cells[1].textContent)'),
-        ['Exclude from meaning-based search', 'Include in meaning-based search']);
-      assert.equal(await browser.evaluate(matches + '.innerText.includes("internal-")'), false);
-      await capture('editor-indexes-semantic-rules');
       await chooseSetting('extraction_policy', { configured_detail: 'balanced', pending_reindex: false, policy: { rules: [] } });
       await contains('No matching rules are configured.');
       assert.equal(await browser.evaluate(matches), null);
       await capture('editor-indexes-no-rules');
       await openFold('Details');
-      // This fixture does not report the meaning-based search setting, so both changes stay available.
-      await click('Turn on…');
-      await contains('Turn on meaning-based search');
-      await contains('This applies the next time AIRK indexes this folder.');
-      await see('[...document.querySelectorAll("#shared-management button")].some(button => button.textContent === "Apply setting")');
-      assert.deepEqual(await browser.evaluate('window.fixtureMessages.findLast(message => message.operation === "indexes.prepare_configuration").payload.body'),
-        { prepare_configuration: { project: binding, draft: { operation: 'vectors', enabled: true } } });
-      await capture('editor-audit-semantic-review', false, 'This applies the next time AIRK indexes this folder.');
-      await click('Apply setting');
-      await contains('Turn on meaning-based search for Coastal Atlas');
-      await contains('Configuration job: Running.');
       await click('Update the index…');
       assert.equal(await browser.evaluate('window.fixtureMessages.some(message => message.operation === "jobs.enqueue")'), false);
       await click('Update the index');

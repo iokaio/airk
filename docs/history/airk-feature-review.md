@@ -517,7 +517,7 @@ SQL before the limit, and every candidate's identity and citation are re-checked
 **Status: implemented; this is the production vector path.**
 
 - **Provider.** `MutableDiskIndex`
-  ([`vector/mutable.rs`](../../crates/airk-retrieval/src/vector/mutable.rs)) runs
+  (`vector/mutable.rs`) runs
   `diskann` 0.59.0 over graph records that the store authenticates. The kernel
   reports its backend as `microsoft-diskann-0.59.0/airk-current-provider`.
 - **Features:**
@@ -813,7 +813,7 @@ What is distinctive is that **proofs cannot be faked**:
   forge one.
 - The code states that "an in-process barrier can never manufacture a
   process-reap fact"
-  ([`service_inference.rs`](../../crates/airk-inference/src/service_inference.rs)).
+  (`service_inference.rs`).
 - Old helper drain tickets can still be decoded for migration, but are never
   accepted as in-process proofs.
 - A caller that times out does not abort an FFI computation. Capacity stays
@@ -1322,7 +1322,7 @@ changed.
    have 29.
 2. Two doc comments still say DiskANN's mutable provider is "not selected by the
    normal indexing/search runtime yet":
-   [`vector/mutable.rs:3`](../../crates/airk-retrieval/src/vector/mutable.rs) and
+   `vector/mutable.rs:3` and
    [`vector.rs:32`](../../crates/airk-retrieval/src/vector.rs). The kernel's search
    and update paths do use it.
 3. [`code-facts-and-relationships.md`](../product/indexing/code-facts-and-relationships.md) documents

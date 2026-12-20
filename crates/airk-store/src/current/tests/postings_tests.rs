@@ -519,7 +519,6 @@ fn many_damaged_extractions_retire_shared_selectors_in_one_plain_publication() -
             input: input.clone(),
             file: super::native_projection_tests::inventory(&fixture, input, sequence)?,
             captured: read.captured(&input.artifact)?,
-            vector_pending: false,
         })))
     };
     let foreign = br#"{"selector":"unrelated metadata","shard":"also unrelated"}"#;

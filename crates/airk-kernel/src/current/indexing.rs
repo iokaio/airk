@@ -5,10 +5,9 @@
 //! batch is one `CurrentUpdater` publication, one SQLite transaction. The scan
 //! keeps each fresh extraction in memory with its batch; nothing is written
 //! per file. A file whose stored record is unchanged needs no work.
-use super::{CurrentUpdater, enrichment, progress, update::PlainOptions, update::PlainPayloads};
+use super::{CurrentUpdater, progress, update::PlainOptions, update::PlainPayloads};
 use crate::Kernel;
 use airk_core::{Artifact, identity::Incarnation};
-use airk_retrieval::model::{EmbeddingCacheStats, EmbeddingModel};
 use airk_store::{
     WriterLock,
     current::{
@@ -68,13 +67,9 @@ struct ProgressiveBase<'a> {
     writer: &'a WriterLock,
     scope: &'a CurrentScope,
     configuration: &'a CollectionConfiguration,
-    objects: Option<&'a airk_core::model_objects::ModelObjectSet>,
-    dimensions: Option<usize>,
-    selection: &'a airk_core::vector_selection::VectorSelectionPolicy,
     previous: &'a airk_core::Snapshot,
     /// Previous files plus every file published or batched by this scan.
     snapshot: airk_core::Snapshot,
-    semantic_work: Option<enrichment::SemanticWork>,
     scan_work: progress::ScanWork,
     batch: std::collections::BTreeMap<String, ArtifactChange>,
     payloads: PlainPayloads,
@@ -175,31 +170,11 @@ impl ProgressiveBase<'_> {
             .kernel
             .publication_reservation_with_limit(MAX_INDEX_RESERVATION_BYTES)?;
         let store = &self.kernel.store;
-        let semantic = self
-            .objects
-            .map(|objects| {
-                enrichment::prepare_work(
-                    &self.snapshot,
-                    &self.batch,
-                    self.semantic_work.as_ref(),
-                    self.selection,
-                    objects.pipeline_digest,
-                    false,
-                )
-            })
-            .transpose()?;
         let resources = vec![
             scan_work.resource_change(store, self.writer, &reservation)?,
             ResourceChange {
                 key: "analysis".into(),
                 reference: None,
-            },
-            match &semantic {
-                Some(work) => work.resource_change(store, self.writer, &reservation)?,
-                None => ResourceChange {
-                    key: "semantic-work".into(),
-                    reference: None,
-                },
             },
         ];
         Ok(resources)
@@ -230,7 +205,6 @@ impl ProgressiveBase<'_> {
                 payloads: std::mem::take(&mut self.payloads),
                 moves,
                 recount,
-                dimensions: self.dimensions,
             },
         )?;
         if self.kernel.service_collection.is_some()
@@ -270,19 +244,6 @@ impl ProgressiveBase<'_> {
         let mut next_scan_work = self.scan_work.clone();
         next_scan_work.advanced(self.processed, self.committed + self.batch.len() as u64)?;
         let resources = self.resources(&next_scan_work)?;
-        let selected = self
-            .objects
-            .map(|objects| {
-                enrichment::prepare_work(
-                    &self.snapshot,
-                    &self.batch,
-                    self.semantic_work.as_ref(),
-                    self.selection,
-                    objects.pipeline_digest,
-                    false,
-                )
-            })
-            .transpose()?;
         let changes = std::mem::take(&mut self.batch)
             .into_values()
             .collect::<Vec<_>>();
@@ -293,7 +254,6 @@ impl ProgressiveBase<'_> {
         self.committed += count;
         self.batch_bytes = 0;
         self.scan_work = next_scan_work;
-        self.semantic_work = selected;
         self.first_ready_us.get_or_insert_with(|| {
             u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX)
         });
@@ -305,9 +265,7 @@ impl ProgressiveBase<'_> {
                 processed_artifacts: self.processed,
                 committed_artifacts: self.committed,
                 total_artifacts: None,
-                selected_artifacts: self.semantic_work.as_ref().map(|w| w.selected_artifacts),
-                completed_artifacts: self.semantic_work.as_ref().map(|w| w.completed_artifacts),
-                completed_units: self.semantic_work.as_ref().map(|w| w.completed_units),
+                ..Default::default()
             });
         // Amortize publications while keeping the initial batch small and
         // later batches bounded by count, bytes and scan time.
@@ -336,7 +294,6 @@ impl ProgressiveBase<'_> {
         }
         .apply_with_resources(
             &[],
-            None,
             &[self
                 .scan_work
                 .resource_change(&self.kernel.store, self.writer, &reservation)?],
@@ -368,7 +325,6 @@ impl Kernel {
     fn current_configuration(
         &self,
         policy: &airk_ingest::adapters::profile::ExtractionPolicy,
-        objects: Option<airk_core::model_objects::ModelObjectSet>,
     ) -> Result<CollectionConfiguration> {
         Ok(CollectionConfiguration {
             retained_profile: policy.retained_profile,
@@ -377,8 +333,8 @@ impl Kernel {
             extractor_version: airk_core::EXTRACTOR_VERSION.into(),
             extraction_policy_digest: crate::extraction::policy_digest(policy)?,
             index_detail: policy.legacy_detail(),
-            vector_selection: self.vector_selection()?,
-            model: objects,
+            vector_selection: Default::default(),
+            model: None,
         })
     }
 
@@ -399,15 +355,9 @@ impl Kernel {
             drop(writer);
             return self.status();
         }
-        let reservation = self.publication_reservation()?;
         let policy = self.rebuild_extraction_policy()?.policy;
-        let objects = self.configured_model_objects(false)?;
-        if let Some(objects) = &objects {
-            self.retain_configured_model(objects, &reservation)?;
-        }
-        let configuration = self.current_configuration(&policy, objects)?;
+        let configuration = self.current_configuration(&policy)?;
         self.bootstrap_current(&writer, &configuration)?;
-        drop(reservation);
         drop(writer);
         self.status()
     }
@@ -535,14 +485,6 @@ impl Kernel {
         if self.is_service_collection() {
             self.store.require_current_runtime_format()?;
         }
-        if let Err(error) = self.require_current_vector_engine() {
-            // Preserve the stage of malformed scope metadata before classifying a publication.
-            self.current_scope().context(Stage("current_scope"))?;
-            if error.is::<airk_core::readiness::VectorEngineReindexRequired>() {
-                return Err(error);
-            }
-            return Err(error).context(Stage("read_snapshot"));
-        }
         self.require_service_sources()
             .context(Stage("source_access"))?;
         let execution_lease =
@@ -605,7 +547,6 @@ impl Kernel {
             .context(Stage("extraction_settings"))?;
         let policy = configured.policy;
         let roots = self.configured_roots().context(Stage("source_settings"))?;
-        let selection = self.vector_selection().context(Stage("vector_settings"))?;
         let capture_free = self
             .reservation_headroom(&quota)
             .context(Stage("quota_inventory"))?;
@@ -615,29 +556,14 @@ impl Kernel {
                 (capture_free / 2).min(MAX_INDEX_RESERVATION_BYTES),
             )
             .context(Stage("capture_reservation"))?;
-        let model_started = std::time::Instant::now();
-        let objects = self
-            .configured_model_objects(false)
-            .context(Stage("model_settings"))?;
-        if let Some(objects) = &objects {
-            self.retain_configured_model(objects, &reservation)
-                .context(Stage("retain_model"))?;
-        }
-        let model = objects
-            .as_ref()
-            .map(|objects| self.open_configured_model(objects))
-            .transpose()
-            .context(Stage("open_model"))?;
-        let model_load_us = u64::try_from(model_started.elapsed().as_micros()).unwrap_or(u64::MAX);
-        let configuration = self.current_configuration(&policy, objects.clone())?;
-        let (applied, prior_semantic_work, prior_scan_work) = match &read {
+        let configuration = self.current_configuration(&policy)?;
+        let (applied, prior_scan_work) = match &read {
             Some(read) => (
                 read.collection_state()
                     .context(Stage("read_configuration"))?,
-                enrichment::read_plain_work(read).context(Stage("read_semantic_work"))?,
                 progress::read_plain_work(read).context(Stage("read_scan_work"))?,
             ),
-            None => (None, None, None),
+            None => (None, None),
         };
         drop(read);
         let configuration_changed = applied
@@ -691,10 +617,6 @@ impl Kernel {
             && defer_completion
             && previous.artifacts.is_empty()
             && prior_scan_work.as_ref().is_none_or(|work| !work.complete());
-        let mut stats = EmbeddingCacheStats {
-            model_load_us,
-            ..Default::default()
-        };
         let mut scan_work = progress::ScanWork::start()?;
         if !intermediate && let Some(prior) = &prior_scan_work {
             scan_work = prior.clone();
@@ -705,12 +627,8 @@ impl Kernel {
             writer: &writer,
             scope: &scope,
             configuration: &configuration,
-            objects: objects.as_ref(),
-            dimensions: model.as_ref().map(EmbeddingModel::dimensions),
-            selection: &selection,
             previous: &previous,
             snapshot: previous.clone(),
-            semantic_work: prior_semantic_work.clone(),
             scan_work,
             batch: Default::default(),
             payloads: Default::default(),
@@ -921,55 +839,21 @@ impl Kernel {
             work.adjust_complete_inventory(snapshot.artifacts.len() as u64)?;
             final_scan_work = Some(work);
         }
-        let semantic_work = objects
-            .as_ref()
-            .map(|objects| {
-                let _stage = airk_core::stage_timing::scope("index.prepare_work");
-                enrichment::prepare_work(
-                    &snapshot,
-                    &changes,
-                    progressive
-                        .semantic_work
-                        .as_ref()
-                        .or(prior_semantic_work.as_ref()),
-                    &selection,
-                    objects.pipeline_digest,
-                    full,
-                )
-            })
-            .transpose()?;
         let started = std::time::Instant::now();
         let analysis_expired = previous.analysis.as_ref().is_some_and(|manifest| {
             airk_ingest::semantic::validate_build_inputs(&self.root, manifest).is_err()
         });
-        let retry_failed_semantic = prior_semantic_work
-            .as_ref()
-            .and_then(|work| work.failure.as_deref())
-            .is_some_and(|failure| {
-                airk_store::current::semantic_work::incomplete_regeneration_count(failure).is_none()
-            });
         let recount = force_all && progressive.published_any;
         if !changes.is_empty()
             || configuration_changed
             || analysis_expired
-            || retry_failed_semantic
             || final_scan_work.is_some()
             || recount
         {
-            let semantic_resource = semantic_work
-                .as_ref()
-                .map(|work| work.resource_change(&self.store, &writer, &reservation))
-                .transpose()?;
-            let mut resources = vec![
-                ResourceChange {
-                    key: "analysis".into(),
-                    reference: None,
-                },
-                semantic_resource.unwrap_or(ResourceChange {
-                    key: "semantic-work".into(),
-                    reference: None,
-                }),
-            ];
+            let mut resources = vec![ResourceChange {
+                key: "analysis".into(),
+                reference: None,
+            }];
             if let Some(work) = &final_scan_work {
                 resources.push(work.resource_change(&self.store, &writer, &reservation)?);
             }
@@ -1000,9 +884,7 @@ impl Kernel {
                 processed_artifacts: observed,
                 committed_artifacts: observed,
                 total_artifacts: paths.is_none().then_some(snapshot.artifacts.len() as u64),
-                selected_artifacts: semantic_work.as_ref().map(|w| w.selected_artifacts),
-                completed_artifacts: semantic_work.as_ref().map(|w| w.completed_artifacts),
-                completed_units: semantic_work.as_ref().map(|w| w.completed_units),
+                ..Default::default()
             });
         } else {
             report.generation = self.store.plain_read()?.sequence();
@@ -1013,83 +895,10 @@ impl Kernel {
         });
         report.maintenance_error = progressive.maintenance_error.take();
         drop(progressive);
-        let publication =
-            enrichment::PublicationReadiness::read(&self.store.plain_read()?, &self.store)?;
-        let base_token = publication.token;
-        publication.report(&mut report, index_started);
-        drop(writer);
-        drop(reservation);
-        if !defer_completion && let Some(model) = &model {
-            let outcome = self.drain_with_failure_record(
-                model,
-                &selection,
-                &mut stats,
-                usize::MAX,
-                report.current.as_mut(),
-                super::enrichment::DrainAdmission {
-                    execution: &execution_lease,
-                    deadline: None,
-                    expected_publication: Some(base_token),
-                },
-            )?;
-            if let Some(publication) = outcome.publication {
-                publication.report(&mut report, index_started);
-            }
-            report.maintenance_error = report.maintenance_error.or(outcome.maintenance_error);
-        }
+        report.discovery_readiness = Some(progress::plain_readiness(&self.store.plain_read()?)?);
         report.publish_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-        record_embedding_stats(&mut report, &stats);
         Ok(report)
     }
-}
-
-pub(super) fn record_embedding_stats(
-    report: &mut airk_ingest::IndexReport,
-    stats: &EmbeddingCacheStats,
-) {
-    report.vector_reused_inputs = stats.vector_reused_inputs;
-    report.vector_graph_nodes = stats.vector_graph_nodes;
-    report.vector_registry_rows = stats.vector_registry_rows;
-    report.vector_registry_bytes = stats.vector_registry_bytes;
-    report.embedding_cache_file_opens = stats.cache_file_opens;
-    report.embedding_cache_read_bytes = stats.cache_read_bytes;
-    report.embedding_cache_written_bytes = stats.cache_written_bytes;
-    report.embedding_cache_record_verification_bytes = stats.cache_record_verification_bytes;
-    report.embedding_cache_index_verification_bytes = stats.cache_index_verification_bytes;
-    report.embedding_cache_full_pack_verification_bytes = stats.cache_full_pack_verification_bytes;
-    report.embedding_cache_syncs = stats.cache_syncs;
-    report.embedding_cache_index_hits = stats.cache_index_hits;
-    report.embedding_cache_index_peak_bytes = stats.cache_index_peak_bytes;
-    report.embedding_cache_packs_written = stats.cache_packs_written;
-    report.embedding_cache_packs_reused = stats.cache_packs_reused;
-    report.embedding_cache_compacted_records = stats.cache_compacted_records;
-    report.embedding_cache_finalize_us = stats.cache_finalize_us;
-    report.vector_units = stats.vector_units;
-    report.vector_body_bytes = stats.vector_body_bytes;
-    report.vector_planning_us = stats.vector_planning_us;
-    report.embedding_inputs = stats.inputs;
-    report.embedding_blank_inputs = stats.blank_inputs;
-    report.embedding_duplicate_inputs = stats.duplicate_inputs;
-    report.embedding_actual_forwards = stats.actual_forwards;
-    report.embedding_tokenized_inputs = stats.tokenized_inputs;
-    report.embedding_input_tokens = stats.input_tokens;
-    report.embedding_embedded_tokens = stats.embedded_tokens;
-    report.embedding_padding_tokens = stats.padding_tokens;
-    report.embedding_truncated_inputs = stats.truncated_inputs;
-    report.embedding_plan_compilations = stats.plan_compilations;
-    report.embedding_plan_compile_us = stats.plan_compile_us;
-    report.embedding_plan_cache_peak_bytes = stats.plan_cache_peak_bytes;
-    report.embedding_cache_hits = stats.hits;
-    report.embedding_cache_misses = stats.misses;
-    report.embedding_inferences = stats.inferences;
-    report.embedding_no_vector = stats.no_vector;
-    report.embedding_cache_lookup_us = stats.cache_lookup_us;
-    report.embedding_cache_store_us = stats.cache_store_us;
-    report.embedding_inference_us = stats.inference_us;
-    report.vector_graph_insert_us = stats.graph_insert_us;
-    report.embedding_model_load_us = stats.model_load_us;
-    report.embedding_workers = stats.workers;
-    report.embedding_batches = stats.batches;
 }
 
 /// Unique content (path, profile, size) that disappeared from one path and

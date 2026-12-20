@@ -16,7 +16,6 @@ fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later
     let original = "pub fn polar_fixture() -> bool { true }\n";
     std::fs::write(root.path().join("original.rs"), original)?;
     let service = common::Service::start(root.path(), data.path(), "usage");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     service.configure(airk_cli::service_configuration::Draft::Usage {
         mode: RecordingMode::AggregatesOnly,
     });
@@ -250,7 +249,6 @@ fn foreign_admin_client_preserves_full_preflight_refusal_then_native_cli_succeed
     )?;
     let before = std::fs::read(root.path().join("original.txt"))?;
     let service = common::Service::start(root.path(), data.path(), "usage");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     service.job(JobKind::Index);
     let Response::Health { observation } = service.request(Method::Health) else {
         anyhow::bail!("native service health unavailable")

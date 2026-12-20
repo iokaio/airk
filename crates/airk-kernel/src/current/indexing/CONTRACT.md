@@ -1,14 +1,10 @@
 # Indexing failure stages
 
 Kernel owns `IndexFailureStage` and the content-free indexing diagnostic code.
-The plain indexing path attaches `current_scope`, `read_snapshot` and
-`vector_settings` to the operations that read those inputs. JSON EOF in the
-current scope yields `index_current_scope_metadata_incomplete`. JSON EOF in
-the saved vector policy yields `index_vector_settings_metadata_incomplete`.
-Both checks run before publication. The original cause belongs to the private
-failure-detail ring. Stage context preserves typed causes used for recovery
-and contention.
-
+The plain indexing path identifies the current scope and read snapshot in
+failure receipts. An incomplete current-scope JSON record yields
+`index_current_scope_metadata_incomplete` before publication. The private
+failure-detail ring retains the original cause.
 ## Source-policy authority for rebuilds
 
 A collection with only a legacy index requires an explicit source-policy
@@ -20,13 +16,6 @@ the source. Missing or conflicting authority returns
 `SourcePolicyReadUnavailable` before any legacy bytes are removed. Legacy
 database contents are never read for authority.
 
-The Supervisor regressions use an actual plain lexical publication and a
-saved vector setting. They corrupt the scope and vector metadata independently,
-trace direct source indexing and both worker execution paths, and verify the
-private cause and unchanged publication. The plain base pass in `3f3baa75a`
-removed the earlier semantic preflight, so scope corruption now reports the
-explicit scope-read stage.
-
 ## Configured roots and hinted inventory
 
 `index_current_once` owns the complete-inventory fallback for path hints.
@@ -35,6 +24,13 @@ configuration, the owner discards the hint and scans every admitted root
 before completing the configuration publication. A hint cannot establish
 the inventory of a new root. The fallback regression independently checks
 both a new alias and changed bytes outside the hinted paths.
+
+## Index and file observations
+
+Index reports carry `airk.index.report/2` and scan progress carries
+`airk.index.progress/2`. The file-info receipt `airk.index.file-info/2`
+keeps the content hash, publication and retained detail. Conditional reads
+bind their validators to the version 2 file-info representation.
 
 ## Document extraction
 
@@ -56,6 +52,12 @@ smaller batch. After a flush the file threshold doubles up to 4,096. A later
 corpus capacity refusal preserves earlier committed batches, and coverage
 counts every eligible file that still lacks current evidence.
 
-## Explicit vector-engine replacement
+## Rebuilding a predecessor index
 
-A vector-bearing publication from the previous engine stays selected until Management Reindex succeeds. Ordinary source indexing, reconciliation, recovery and vector setup check that publication before admitting source or inference work. The explicit rebuild copies the saved settings to a new incarnation. It computes the selected vectors, verifies source coverage and retained data, and compares the old revision before switching the active slot. Failed or canceled replacement work leaves the previous revision selected.
+Ordinary reads and writes refuse old formats with `index_old_format`. A
+Management rebuild creates a lexical index from the approved sources and
+switches the service selection after verifying coverage and retained data.
+A failed rebuild leaves the prior selection in place.
+
+Saved vector settings and model assets are reported as ignored inputs. The
+rebuild preserves them for explicit purge.

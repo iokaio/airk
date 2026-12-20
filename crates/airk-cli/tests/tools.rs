@@ -315,7 +315,7 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
         limit["description"]
             .as_str()
             .unwrap()
-            .contains("Omission lets Search choose")
+            .contains("Maximum number of results. The default is ten.")
     );
     let output = command(&root, &state)
         .args(["tools", "help", "airk_search"])
@@ -323,7 +323,11 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
         .unwrap();
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
-    assert!(help.contains("--args-file query.json") && help.contains("Explicit vector search"));
+    assert!(
+        help.contains("--args-file query.json")
+            && help.contains("Lexical search:")
+            && help.contains(r#""mode":"lexical""#)
+    );
     assert!(
         !command(&root, &state)
             .args(["tools", "help", "not_a_tool"])
@@ -344,7 +348,6 @@ fn tool_calls_preserve_evidence_scope_errors_and_argument_budgets() {
     )
     .unwrap();
     let service = common::Service::reviewed(root.path(), state.path(), "tools-test");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     let accepted = success(
         common::command(root.path(), state.path(), "tools-test")
             .arg("index")
@@ -438,7 +441,6 @@ fn tool_calls_preserve_evidence_scope_errors_and_argument_budgets() {
         .request_until(
             ControlMethod::Progress {
                 project: worker.project,
-                include_vector_counts: false,
             },
             deadline,
         )
@@ -585,8 +587,14 @@ fn interactive_tools_show_help_and_recover_from_invalid_requests() {
     assert!(
         text.contains("AIRK Tools")
             && text.contains("Window selection")
-            && text.contains("Explicit vector search")
+            && text.contains("Lexical search:")
+            && text.contains(r#""mode":"lexical""#)
     );
+    assert!(
+        text.contains(r#"call airk_search {"query":"authentication","mode":"lexical","limit":5}"#),
+        "{text}"
+    );
+    assert!(!text.contains(r#""mode":"vector""#), "{text}");
     assert!(text.contains("Result:") && text.contains("\"search_modes\": ["));
     assert!(text.contains("\"reply_detail\": \"rich\""), "{text}");
     assert!(
@@ -724,7 +732,6 @@ fn current_quiescent(
         let progress = service.metadata(
             ControlMethod::Progress {
                 project: service.project.binding,
-                include_vector_counts: false,
             },
             until,
         );
@@ -824,7 +831,7 @@ fn current_observation(mut value: Value, started: u64, finished: u64) -> anyhow:
         let project: airk_core::service::ProjectBinding =
             serde_json::from_value(body["project"].clone())?;
         let work = &mut body["work"];
-        anyhow::ensure!(work["schema"] == 1, "unknown native status work schema");
+        anyhow::ensure!(work["schema"] == 2, "unknown native status work schema");
         let now = work["observed_unix_ms"]
             .as_u64()
             .ok_or_else(|| anyhow::anyhow!("native status source clock absent"))?;
@@ -897,7 +904,7 @@ fn current_status_clock_comparison_preserves_state_counters_and_stable_digests()
 -> anyhow::Result<()> {
     let original = json!({"project":"1111111111111111111111111111111111111111111111111111111111111111",
         "source_sha256":"3333333333333333333333333333333333333333333333333333333333333333",
-        "work":{"schema":1,"basis":"instance_bound_service_metadata","observed_unix_ms":1050,
+        "work":{"schema":2,"basis":"instance_bound_service_metadata","observed_unix_ms":1050,
         "progress_sampled_unix_ms":1040,"progress_observation_age_ms":150,
         "progress":{"worker":{"service":"44444444444444444444444444444444","worker":"55555555555555555555555555555555","project":"1111111111111111111111111111111111111111111111111111111111111111","fencing_generation":1},
         "job":{"id":"2222222222222222222222222222222222222222222222222222222222222222","project":"1111111111111111111111111111111111111111111111111111111111111111","kind":"verify","state":"succeeded","fencing_generation":1,"attempts":1,"outcome":{"state":"succeeded","revision":null}},
@@ -1080,15 +1087,9 @@ fn window_search_external_latency_observer() -> anyhow::Result<()> {
                 let arguments: serde_json::Map<String, Value> =
                     serde_json::from_str(&request.arguments_json)
                         .map_err(|_| anyhow!("invalid observer arguments for {}", request.id))?;
-                let parsed: airk_mcp::SearchArgs =
+                let _: airk_mcp::SearchArgs =
                     serde_json::from_value(Value::Object(arguments.clone()))
                         .map_err(|_| anyhow!("unrecognized Search arguments for {}", request.id))?;
-                ensure!(
-                    matches!(parsed.mode, None | Some(airk_mcp::SearchMode::Lexical))
-                        && !parsed.semantic,
-                    "unexpected Search mode for {}",
-                    request.id
-                );
                 let args_sha256 =
                     format!("{:x}", Sha256::digest(request.arguments_json.as_bytes()));
                 requests.push((&request.id, arguments, args_sha256));
@@ -3757,7 +3758,7 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
     };
 
     // A prepared request is a read: the same request for the same state.
-    let draft = r#"{"operation":"vectors","enabled":false}"#;
+    let draft = r#"{"operation":"reset_scan_limits"}"#;
     let prepare = [
         "service",
         "prepare-configuration",
@@ -3766,15 +3767,21 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
         "--project",
         &binding,
     ];
-    let (succeeded, before, stderr) = old(&mut parity, "prepare-configuration", &prepare, draft)?;
+    let (succeeded, _, stderr) = old(
+        &mut parity,
+        "prepare-configuration",
+        &prepare,
+        r#"{"operation":"vectors","enabled":false}"#,
+    )?;
     assert!(succeeded, "{stderr}");
     let mut current_prepare = prepare;
     current_prepare[4] = "--service-project";
     let (code, after, stderr) = ctl(&current_prepare, draft);
+    assert_eq!(code, 0, "{stderr}");
+    let prepared: Value = serde_json::from_str(&after)?;
     assert_eq!(
-        (code, parity.canonical(&after).as_str()),
-        (0, before.as_str()),
-        "{stderr}"
+        prepared["configuration"],
+        json!({"operation": "reset_scan_limits"})
     );
 
     // Refusals print the same message: a malformed draft, an unknown mode
@@ -3972,10 +3979,6 @@ fn airkctl_usage_documents_match_airk() -> anyhow::Result<()> {
             vec!["settings", "project", "roots"],
             json!({"settings":{"view":"roots"}}),
         ),
-        (
-            vec!["settings", "project", "vector_status"],
-            json!({"settings":{"view":"vector_status"}}),
-        ),
         (vec!["usage", "policy"], json!("policy")),
         (
             vec!["usage", "report"],
@@ -4055,7 +4058,7 @@ fn airkctl_usage_documents_match_airk() -> anyhow::Result<()> {
             compared += 1;
         }
     }
-    assert_eq!(compared, 6, "complete usage input catalog");
+    assert_eq!(compared, 5, "complete usage input catalog");
     Ok(())
 }
 
@@ -4237,7 +4240,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     use anyhow::Context as _;
     use std::collections::BTreeMap;
     // Ctl runs in-process. Isolate every user-level destination in a child and
-    // exercise a documented hook refusal independently of any real installation.
+    // verify retired hooks do not write to the isolated client homes.
     const CHILD: &str = "AIRK_TEST_PROJECT_CONNECT_HOME";
     const HOOK_HOME: &str = "relative-hook-home";
     let hook_homes = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"];
@@ -4413,16 +4416,12 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             "--project-folder",
             folder,
         ])?);
-        let flavor = match client {
-            ManualClient::Claude => "claude",
-            ManualClient::Codex => "codex",
-            ManualClient::Vscode => "copilot",
-        };
+
         assert_eq!(
             connected,
             json!({"schema":1,"client":report_name,"scope":"project", "file":file,
             "serverKey":"airk","url":url,"configuredScope":null,"changed":true,"manual":manual,
-            "hooks":{"skipped":format!("{flavor}'s user configuration requires an absolute home folder")},
+            "hooks":{"skipped":"AIRK activity recording hooks have been retired."},
             "recovery":retained_agent_settings(&connected, &file, original.as_bytes())?})
         );
         assert!(!Path::new(HOOK_HOME).exists());
@@ -4693,7 +4692,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
 
     #[cfg(windows)]
     {
-        compare_isolated_hook_round_trip(&service, &project)?;
+        check_isolated_predecessor_hook_cleanup(&service, &project)?;
         service.shutdown()?;
     }
     #[cfg(not(windows))]
@@ -4702,24 +4701,32 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-fn compare_isolated_hook_round_trip(
+fn check_isolated_predecessor_hook_cleanup(
     service: &common::i4_fixture::I4Service,
     project: &Path,
 ) -> anyhow::Result<()> {
-    use airk_core::service::{ControlMethod, ControlResponse};
     use std::os::windows::process::CommandExt;
 
     let installation = service.installation();
     let control = &installation.control;
     // The attested console client accepts only its own disposable profile.
-    // Keep the same Git/npm recovery proof inside that private profile.
     let vendor_home = installation.root.join("tmp").canonicalize()?;
     prepare_agent_settings_fixture(&vendor_home)?;
     let config = vendor_home.join("settings.json");
-    let original = br#"{"keep":"isolated-profile"}"#;
-    fs::write(&config, original)?;
-    let hook = |action: &str| -> anyhow::Result<Value> {
-        let output = std::process::Command::new(&installation.airkctl)
+    let expected = json!({
+        "keep": "isolated-profile",
+        "hooks": {"SessionStart": [
+            {"hooks": [{"type":"command", "command": "custom-notification"}]}
+        ]}
+    });
+    let mut predecessor = expected.clone();
+    predecessor["hooks"]["SessionStart"].as_array_mut().unwrap().push(json!({
+        "hooks": [{"type":"command", "command":"\"C:/retired/AIRK/bin/airk.exe\" hook claude-code"}]
+    }));
+    let original = serde_json::to_vec_pretty(&predecessor)?;
+    fs::write(&config, &original)?;
+    let invoke = |action: &str| {
+        std::process::Command::new(&installation.airkctl)
             .creation_flags(0x08000000)
             .env("CLAUDE_CONFIG_DIR", &vendor_home)
             .env_remove("CODEX_HOME")
@@ -4734,72 +4741,30 @@ fn compare_isolated_hook_round_trip(
                 "claude",
                 "--development",
             ])
-            .output()?;
-        Ok(success(output))
+            .output()
     };
-    let before = hook("status")?;
-    assert!(
-        before["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|event| event["installed"] == false)
-    );
-    let command = before["command"].clone();
-    let installed_edit = hook("install")?;
+    let present = success(invoke("status")?);
+    let installed: Vec<_> = present["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["installed"] == true)
+        .collect();
     assert_eq!(
-        installed_edit,
-        json!({"schema": 1, "client": "claude", "file": config, "command": command,
-            "action": "install", "changed": true,
-            "recovery": retained_agent_settings(&installed_edit, &config, original)?})
+        installed,
+        [&json!({"event":"SessionStart","installed":true,"current":false})]
     );
-    let installed = hook("status")?;
-    assert!(
-        installed["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|event| event["current"] == true)
-    );
-
-    let ControlResponse::AgentSettings { document } =
-        service.request(ControlMethod::AgentSettings {
-            section: String::new(),
-        })?
-    else {
-        anyhow::bail!("fixture hook settings unavailable");
-    };
-    let applied = common::ctl::Ctl::new()
-        .without_installation()
-        .args(["--output", "json", "--service-runtime-dir"])
-        .arg(control)
-        .args(["settings", "apply"])
-        .input(serde_json::to_vec(&json!({
-            "expected_revision": document.revision,
-            "section": "",
-            "changes": [{"key": "hooks.timeoutSeconds.postToolUse", "value": 17}]
-        }))?)
-        .output()?;
-    assert_ne!(
-        success(applied)["digest"],
-        serde_json::to_value(document.digest)?
-    );
-    let before_repair = fs::read(&config)?;
-    let repaired_edit = hook("repair")?;
-    assert_eq!(
-        repaired_edit,
-        json!({"schema": 1, "client": "claude", "file": config, "command": command,
-            "action": "repair", "changed": true,
-            "recovery": retained_agent_settings(&repaired_edit, &config, &before_repair)?})
-    );
-    assert_eq!(hook("status")?, installed);
-    let value: Value = serde_json::from_slice(&fs::read(&config)?)?;
-    assert_eq!(value["keep"], "isolated-profile");
-    assert_eq!(value["hooks"]["PostToolUse"][0]["hooks"][0]["timeout"], 17);
-    assert_eq!(
-        value["hooks"]["PostToolUseFailure"][0]["hooks"][0]["timeout"],
-        17
-    );
+    for action in ["install", "repair"] {
+        let output = invoke(action)?;
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr)?,
+            json!({"airkctl_error":1,"class":"refused","code":"operation_failed","retryable":false,
+                "message":"AIRK activity recording hooks have been retired."})
+        );
+        assert_eq!(fs::read(&config)?, original);
+    }
 
     let output = common::ctl::Ctl::new()
         .without_installation()
@@ -4816,16 +4781,24 @@ fn compare_isolated_hook_round_trip(
     assert!(!control.join("agent-sessions.json").try_exists()?);
     assert!(!control.join("workbench-records").try_exists()?);
 
-    let before_removal = fs::read(&config)?;
-    let removed_edit = hook("remove")?;
+    let removed = success(invoke("remove")?);
     assert_eq!(
-        removed_edit,
+        removed,
         json!({"schema": 1, "client": "claude", "file": config, "action": "remove", "changed": true,
-            "recovery": retained_agent_settings(&removed_edit, &config, &before_removal)?})
+            "recovery": retained_agent_settings(&removed, &config, &original)?})
     );
-    assert_eq!(hook("status")?, before);
-    let value: Value = serde_json::from_slice(&fs::read(&config)?)?;
-    assert_eq!(value["keep"], "isolated-profile");
+    let after = success(invoke("status")?);
+    assert!(
+        after["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|event| event["installed"] == false)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&config)?)?,
+        expected
+    );
     Ok(())
 }
 

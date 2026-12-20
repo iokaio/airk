@@ -1441,43 +1441,10 @@ pub(super) fn observe_empty_installed_fixture(
             .unwrap()
             .push(response);
     }
-    for method in [
-        ControlMethod::EmbeddingStatus,
-        ControlMethod::SourceStatus,
-        ControlMethod::Resources,
-    ] {
+    for method in [ControlMethod::SourceStatus, ControlMethod::Resources] {
         let response = rpc.call_for_instance(serde_json::to_value(method)?, instance)?;
         let parsed: ControlResponse = serde_json::from_value(response.clone())?;
         match parsed {
-            ControlResponse::EmbeddingStatus {
-                process_id,
-                loads,
-                reuses,
-                sessions,
-                provider,
-                ..
-            } => {
-                ensure!(
-                    process_id.is_none() && loads == 0 && reuses == 0 && sessions == 0,
-                    "fresh service allocated embedding work"
-                );
-                if let Some(provider) = provider {
-                    provider.validate()?;
-                    ensure!(
-                        provider.provider.service_instance == instance
-                            && provider.provider.approved_execution_sha256.to_string()
-                                == observation.executable_sha256
-                            && provider.queued_outstanding == 0
-                            && provider.running_outstanding == 0
-                            && provider.callback_outstanding == 0
-                            && provider.delivery_outstanding == 0
-                            && provider.model_references_outstanding == 0
-                            && provider.failure.is_none(),
-                        "fresh inference provider retains work or changed ownership"
-                    );
-                }
-                evidence["embedding"] = response;
-            }
             ControlResponse::SourceStatus {
                 available,
                 process_id,
@@ -1510,8 +1477,6 @@ pub(super) fn observe_empty_installed_fixture(
                         && observation.running_jobs == 0
                         && observation.waiting_projects == 0
                         && observation.resident_workers == 0
-                        && observation.pending_provider_drains == 0
-                        && !observation.provider_drain_error
                         && observation.extraction_threads_reserved == 0
                         && observation.background_io_reserved_bytes_per_second == 0,
                     "fresh service retained admitted workers/jobs/resources"

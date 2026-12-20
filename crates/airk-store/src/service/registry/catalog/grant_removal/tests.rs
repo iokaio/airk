@@ -3,7 +3,9 @@
 //! turned back into its 1.8.16 predecessor with the frozen predecessor DDL; the
 //! result is held to the retained capture before any record is added, and the
 //! upgraded layout to the terminal fixture derived from it independently.
-use super::super::genesis::tests::{TERMINAL_REGISTRY_FIXTURES, s3_assert, s3_settled};
+use super::super::genesis::tests::{
+    TERMINAL_REGISTRY_FIXTURES, fresh_registry_assert, s3_assert, s3_settled,
+};
 use super::*;
 use crate::service::registry::ServiceRegistry;
 use airk_core::service::ProjectRegistration;
@@ -33,7 +35,11 @@ fn make_predecessor(db: &Connection) -> Result<()> {
     write_barriers(&scratch)?;
     let removed = schema_objects(&scratch)?
         .into_iter()
-        .filter(|object| REMOVED_TABLES.contains(&object.table.as_str()) && !object.sql.is_empty())
+        .filter(|object| {
+            (REMOVED_TABLES.contains(&object.table.as_str())
+                || object.table == "service_provider_drains")
+                && !object.sql.is_empty()
+        })
         .collect::<Vec<_>>();
     for kind in ["table", "index", "trigger"] {
         for object in removed.iter().filter(|object| object.kind == kind) {
@@ -41,6 +47,10 @@ fn make_predecessor(db: &Connection) -> Result<()> {
         }
     }
     db.execute_batch(AUTHORITY_V1_SCHEMA)?;
+    db.execute(
+        "UPDATE index_catalog_meta SET legacy_schema_digest=?1 WHERE id=1",
+        [legacy_schema_identity(true)?.to_string()],
+    )?;
     Ok(())
 }
 
@@ -49,7 +59,7 @@ fn settled_policy1(root: &std::path::Path) -> Result<ServiceRegistry> {
     let tx = registry.connection.transaction()?;
     super::super::apply_policy_v1_layout(&tx)?;
     tx.commit()?;
-    s3_assert(
+    fresh_registry_assert(
         TERMINAL_REGISTRY_FIXTURES,
         &registry.connection,
         "service-1.4.terminal-policy1",

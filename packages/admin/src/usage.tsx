@@ -707,8 +707,6 @@ const DAYS = [1, 7, 14, 30] as const;
 const SETTING_NAMES = {
   roots: 'Source folders',
   extraction_policy: 'File extraction',
-  vector_selection: 'Files selected for semantic search',
-  vector_status: 'Semantic search status',
   scan_limits: 'File scan limits',
   quota_policy: 'Storage limits',
   quota_status: 'Storage usage',

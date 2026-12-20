@@ -8,6 +8,6 @@ An embedding can be reused only when the prepared input and the complete embeddi
 
 ## Qualification
 
-The independent reference set contains 218 MiniLM input texts, 30 gte pairs and 10 ordering groups. Verify its recorded hashes with `python -B scripts/inference-reference/verify.py fixtures/inference-reference`. Native qualification compares each model's output against those frozen values. Build receipts identify the exact service that produced each smoke result. [Reference fixtures](../../../fixtures/inference-reference/)
+The independent reference set contains 218 MiniLM input texts, 30 gte pairs and 10 ordering groups. Verify its recorded hashes with `python -B scripts/inference-reference/verify.py fixtures/inference-reference`. Native qualification compares each model's output against those frozen values. Build receipts identify the exact service that produced each smoke result. `Reference fixtures`
 
 The measurements from 28 October 2026 are retained in the original revision of this document. Use `git show 239da52e9:docs/product/indexing/semantic-index-optimization.md` to inspect them with their original model identities.

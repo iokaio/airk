@@ -7,9 +7,7 @@ exception text.
 
 Index and Reconcile call the same native Kernel entry point. Corrupt plain
 scope metadata yields `index_current_scope_metadata_incomplete` at the scope
-read. Corrupt saved vector policy yields
-`index_vector_settings_metadata_incomplete` at vector-settings admission.
-Both failures occur before model admission or publication. The exact private
+read before publication. The exact private
 cause, typed recovery markers, SourceUnavailable recovery and Repair's
 approved-source mapping remain with their existing owners.
 
@@ -18,20 +16,10 @@ indexing and both worker execution paths, then restore the original bytes.
 They check the exact public code and private cause, preserved source bytes,
 and unchanged committed publication.
 
-A post-publication object sweep can fail after the index or semantic job has
+A post-publication object sweep can fail after the index job has
 committed. That job retains its successful outcome and reported revision.
 The maintenance observation records the failure and the private diagnostic
 ring receives the raw cause under `current_object_cleanup_failed`.
-
-Forced vector repair leaves shared rows readable when any reference is outside
-the active selection. A settled partial repair reports the exact number of
-deferred keys as `vector_repair_incomplete_<count>_shared_items_outside_selection`.
-Index status carries the same count in the semantic readiness explanation.
-A later approved repair evaluates the current complete selection.
-
-A semantic batch releases its quota reservation before emitting its committed
-progress event. A pause requested through that event ends the turn at the
-batch boundary. A later turn still observes the active pause.
 
 ## Project startup and recovery accounting
 
@@ -63,12 +51,6 @@ selection admission. After inspecting its log, an operator can request a
 project worker restart to clear the saved count. A
 service restart reloads the durable budget and clears a volatile circuit for
 a project whose durable count is zero.
-
-### Change log
-
-The plain base pass in `3f3baa75a` removed the early semantic preflight.
-A damaged scope now surfaces at the explicit scope read. The later
-vector-policy check still owns errors from the saved vector settings.
 
 ## Synchronous optional-control callbacks and async IO
 
@@ -131,7 +113,6 @@ injected broker time to prove an accepted query can settle after admission
 expiry while a new one is refused. These establish clock ownership and no-replay
 behavior; they do not qualify a model, live service or real R154 outcome.
 
-Before acknowledging activation, the project worker asks the registry whether its own project already has a terminal canceled job. That receipt vetoes semantic setup, so the worker can return from setup reconciliation without inspecting the complete publication. All other projects retain the existing semantic inspection and transactional enrollment checks.
 
 ## Parse reply frame (26 November 2026)
 

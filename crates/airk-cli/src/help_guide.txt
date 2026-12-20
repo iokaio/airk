@@ -2,15 +2,10 @@ HOW AIRK WORKS
   AIRK indexes local source code and documents and answers bounded, cited,
   read-only queries. One native service per control directory owns a registry
   of projects, a durable job queue and resource admission. The service starts
-  project workers (indexing and queries) and a source watcher itself, and runs
-  offline MiniLM inference in-process; you start only the service, CLI
-  commands and MCP frontends. Every command prints JSON on stdout. Errors exit non-zero with a
-  message on stderr; set AIRK_ERROR_FORMAT=json for a structured error.
-
-VERIFYING THE EMBEDDED MINILM ENCODER
-  airksvc --verify-model-smoke runs MiniLM locally. Its JSON report
-  identifies the candle-cpu engine, Candle version, model and pipeline.
-  MiniLM returns 384 dimensions and repeats the same result on fixed text.
+  project workers and a source watcher. Queries use the lexical index and
+  retain the original citation and revision. Commands print JSON on stdout.
+  Errors exit non-zero with a message on stderr. Set AIRK_ERROR_FORMAT=json
+  for a structured error.
 
 SELECTING A SERVICE AND PROJECT
   A project is (--root, --data-dir, --collection). Its canonical form has a

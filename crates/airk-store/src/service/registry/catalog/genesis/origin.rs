@@ -61,7 +61,7 @@ pub fn preflight_managed_origin(origin: &ManagedGenesisOrigin) -> Result<()> {
         },
     };
     let template = GenesisReceipt {
-        schema: 1,
+        schema: super::ROW_DIGEST_SCHEMA,
         root: origin.control.clone(),
         namespace: origin.namespace,
         operation: origin.operation,

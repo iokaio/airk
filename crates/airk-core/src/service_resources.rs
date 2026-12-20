@@ -58,7 +58,6 @@ pub enum WaitReason {
     BackgroundIoCapacity,
     Scheduler,
     ResourcePolicy,
-    ProviderDrain,
     EmbeddingRecovery,
     IndexCapacity,
     ReaderLease,
@@ -159,16 +158,22 @@ impl WorkAllowance {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum ResourceSnapshotSchema {
+    #[serde(rename = "airk.service.resources/3")]
+    V3,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceSnapshot {
+    pub schema: ResourceSnapshotSchema,
     pub configuration: ResourceConfiguration,
     pub logical_cpus: usize,
     pub detected_memory_bytes: Option<u64>,
     pub resident_limit: usize,
     pub resident_workers: usize,
     pub extraction_threads_limit: u16,
-    pub inference_threads_limit: u16,
     pub extraction_threads_reserved: u16,
     pub memory_limit_bytes: u64,
     pub memory_reserved_bytes: u64,
@@ -178,8 +183,6 @@ pub struct ResourceSnapshot {
     pub observed_rss_bytes: Option<u64>,
     pub available_memory_bytes: Option<u64>,
     pub telemetry_complete: bool,
-    pub pending_provider_drains: usize,
-    pub provider_drain_error: bool,
     pub pressure: bool,
     pub running_jobs: usize,
     pub waiting_projects: usize,
@@ -208,13 +211,13 @@ mod background_admission_tests {
 
     fn open() -> ResourceSnapshot {
         ResourceSnapshot {
+            schema: ResourceSnapshotSchema::V3,
             configuration: ResourceConfiguration::default(),
             logical_cpus: 8,
             detected_memory_bytes: Some(16 << 30),
             resident_limit: 4,
             resident_workers: 1,
             extraction_threads_limit: 4,
-            inference_threads_limit: 4,
             extraction_threads_reserved: 1,
             memory_limit_bytes: 8 << 30,
             memory_reserved_bytes: 1 << 30,
@@ -224,8 +227,6 @@ mod background_admission_tests {
             observed_rss_bytes: Some(1 << 30),
             available_memory_bytes: Some(8 << 30),
             telemetry_complete: true,
-            pending_provider_drains: 0,
-            provider_drain_error: false,
             pressure: false,
             running_jobs: 1,
             waiting_projects: 0,

@@ -27,7 +27,9 @@ fn cleanup_fixture(missing_source: bool) -> Result<()> {
         b"pub fn icy_cleanup_fixture() {}\n",
     )?;
     let service = common::Service::start(&source, &data, "cleanup-native");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
+    service.configure(airk_cli::service_configuration::Draft::Detail {
+        level: airk_core::extraction::IndexDetail::Balanced,
+    });
     service.job(JobKind::Index);
     let offline = owner.path().join("offline");
     if missing_source {
@@ -74,8 +76,7 @@ fn cleanup_fixture(missing_source: bool) -> Result<()> {
         }),
         Response::Registered { .. }
     ));
-    // Re-registration creates fresh settings rather than reviving the deleted opt-out.
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
+    // A fresh registration can index with its default settings.
     service.job(JobKind::Index);
     assert!(data.join("collections-1.4/cleanup-native").is_dir());
     Ok(())

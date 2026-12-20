@@ -106,7 +106,7 @@ pub fn help_text(tool: &Value, name: &str) -> Option<String> {
     ));
     if airk_core::tool_names::operation(name) == "search" {
         text.push_str(
-            "\nExplicit vector search (requires a published model/index and discloses partial coverage):\n  call airk_search {\"query\":\"how is a forgotten password recovered\",\"mode\":\"vector\",\"limit\":5}\nOmit mode for the saved collection search policy.\n",
+            "\nLexical search:\n  call airk_search {\"query\":\"recover forgotten password\",\"mode\":\"lexical\",\"limit\":5}\nOmit mode to use the same lexical search.\n",
         );
     }
     Some(text)

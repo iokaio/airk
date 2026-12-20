@@ -27,7 +27,7 @@ export const TERMS = {
 
 /** The result of adding a folder, whose setup creates its project. */
 export function folderAdded(folder: string, project: string): string {
-  return `${folder} was added to the project “${project}”. You can search it in the Workbench once text indexing finishes; meaning-based search improves when vectors finish.`;
+  return `${folder} was added to the project “${project}”. You can search it in the Workbench once text indexing finishes.`;
 }
 
 /** Where an index can be searched; an index in no project is `notInProject`. */

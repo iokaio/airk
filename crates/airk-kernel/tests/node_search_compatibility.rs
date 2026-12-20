@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Cross-build qualification of the complete unfiltered native Search response.
+//! Unfiltered lexical evidence and revocation of native Search authority.
 use airk_core::{
     SearchFilters, SearchQuery,
     identity::{Incarnation, Sha256Digest},
@@ -8,12 +8,8 @@ use airk_core::{
     service::ProjectRegistration,
 };
 use airk_kernel::{Kernel, current::CurrentSearchMode, scoped_reads::SelectionReadAuthority};
-use anyhow::{Context, Result, ensure};
-use std::{
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-};
+use anyhow::Result;
+use std::fs;
 
 fn selected(owner: &Kernel, subtree: &str) -> Result<Kernel> {
     let project = QueryProjectId::from_identity(Incarnation::from_bytes([1; 16]));
@@ -86,7 +82,6 @@ fn lexical_search_refuses_revoked_session_and_preserves_owner_read() -> Result<(
             CurrentSearchMode::Lexical,
             None,
             &SearchFilters::default(),
-            false,
             &airk_core::SearchNodeFilter {
                 exact_path: Some(path.into()),
                 source_root_id: None,
@@ -133,78 +128,55 @@ fn lexical_search_refuses_revoked_session_and_preserves_owner_read() -> Result<(
     Ok(())
 }
 
-fn create_new(path: &Path, data: &[u8]) -> Result<()> {
-    fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(path)?
-        .write_all(data)?;
-    Ok(())
-}
-
 #[test]
-#[ignore = "run the unchanged probe first on the recorded base and then on the candidate over the same private publication"]
-fn unfiltered_search_matches_base_wire_bytes() -> Result<()> {
-    let dir = PathBuf::from(
-        std::env::var_os("AIRK_NODE_SEARCH_COMPAT_DIR")
-            .context("choose a private compatibility directory")?,
-    )
-    .canonicalize()?;
-    let capture = match std::env::var("AIRK_NODE_SEARCH_COMPAT_MODE")?.as_str() {
-        "record-base" => true,
-        "verify-candidate" => false,
-        _ => anyhow::bail!("choose record-base or verify-candidate"),
-    };
-    let source = dir.join("source");
-    if capture {
-        fs::create_dir(&source)?;
-        create_new(
-            &source.join("a.ts"),
-            b"// needle retained for the search fixture\n",
-        )?;
-        create_new(&source.join("b.ts"), b"// another documented needle\n")?;
-    }
-    let owner = Kernel::open(&source, Some(dir.join("publication")))?;
-    if capture {
-        owner.configure_vectors(false)?;
-        owner.index()?;
-    }
+fn unfiltered_search_matches_lexical_wire_contract() -> Result<()> {
+    use sha2::{Digest, Sha256};
+
+    const SOURCE: &str = "// needle retained for the search fixture\n";
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    fs::write(source.path().join("a.ts"), SOURCE)?;
+    fs::write(source.path().join("b.ts"), "// another documented match\n")?;
+    let owner = Kernel::open(source.path(), Some(data.path().into()))?;
+    owner.index()?;
     let reader = selected(&owner, "")?;
-    for (name, mode, limit, automatic) in [
-        ("explicit-lexical", CurrentSearchMode::Lexical, 1, false),
-        ("default-policy", CurrentSearchMode::Default, 2, false),
-        ("omitted-limit", CurrentSearchMode::Default, 10, true),
+
+    for (mode, requested, limit) in [
+        (CurrentSearchMode::Lexical, "lexical", 1),
+        (CurrentSearchMode::Default, "default", 2),
+        (CurrentSearchMode::Default, "default", 10),
     ] {
         let query = SearchQuery {
             text: "needle".into(),
             path_prefix: None,
             limit,
-            max_bytes: 65536,
+            max_bytes: 65_536,
         };
-        let result = reader.search_response_with_adaptive_limit(
+        let response = reader.search_response_with_navigation(
             &query,
             mode,
             None,
             &SearchFilters::default(),
-            automatic,
         )?;
-        ensure!(
-            !result.evidence.hits.is_empty(),
-            "fixture returned no hits for {name}"
+        let payload = serde_json::to_value(response)?;
+        assert_eq!(
+            payload["execution"],
+            serde_json::json!({
+                "version": 2,
+                "requested_mode": requested,
+                "served_mode": "lexical",
+            })
         );
-        let bytes = serde_json::to_vec(&result)?;
-        let base = dir.join(format!("{name}-base.json"));
-        if capture {
-            create_new(&base, &bytes)?;
-        } else {
-            let original = fs::read(&base)?;
-            ensure!(
-                original == bytes,
-                "{name} differs from the captured base bytes ({} / {} bytes)",
-                original.len(),
-                bytes.len()
-            );
-        }
+        assert_eq!(payload["hits"].as_array().unwrap().len(), 1);
+        let citation = &payload["hits"][0]["citation"];
+        assert_eq!(citation["path"], "a.ts");
+        assert_eq!(
+            citation["content_hash"],
+            format!("{:x}", Sha256::digest(SOURCE))
+        );
+        assert_eq!(citation["start_line"], 1);
+        assert_eq!(citation["end_line"], 1);
+        assert!(payload.get("semantic_readiness").is_none());
     }
     Ok(())
 }

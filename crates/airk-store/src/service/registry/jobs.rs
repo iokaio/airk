@@ -1166,13 +1166,13 @@ impl ServiceRegistry {
     /// Retire earlier automatic and ordinary work while the fenced worker owns
     /// a publication requiring an explicit replacement. The registration, pause,
     /// watch policy and accepted Management rebuild are retained.
-    pub fn refuse_previous_vector_jobs(&mut self, lease: &ProjectLease) -> Result<usize> {
+    pub fn refuse_obsolete_index_jobs(&mut self, lease: &ProjectLease) -> Result<usize> {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         worker_epoch(&tx, &self.root, lease)?;
         let outcome = serde_json::to_vec(&JobOutcome::Failed {
-            code: airk_core::readiness::VectorEngineReindexRequired::CODE.into(),
+            code: "index_old_format".into(),
         })?;
         let changed = tx.execute(
             "UPDATE service_jobs SET state='failed',outcome=?1 WHERE project=?2
@@ -1208,14 +1208,8 @@ impl ServiceRegistry {
                     revision: receipt.token.digest,
                 }),
             })?;
-            let completed=transaction.execute("UPDATE service_jobs SET state='succeeded',outcome=?1 WHERE id=?2 AND project=?3 AND kind IN('rebuild','repair') AND state='running' AND epoch<>?4",
+            transaction.execute("UPDATE service_jobs SET state='succeeded',outcome=?1 WHERE id=?2 AND project=?3 AND kind IN('rebuild','repair') AND state='running' AND epoch<>?4",
                 params![outcome,receipt.job.to_string(),lease.binding.to_string(),i64::try_from(epoch)?])?;
-            if completed == 1 {
-                // The manifest switch may precede the worker's continuation
-                // receipt. Recover both in this transaction; a ready model
-                // simply completes a no-op semantic turn without loading it.
-                super::background::set(&transaction, lease.binding, JobKind::Vectors, true)?;
-            }
         }
         let failed = serde_json::to_vec(&JobOutcome::Failed {
             code: "interrupted_maintenance_or_retry_exhausted".into(),
@@ -2584,15 +2578,15 @@ mod tests {
         registry.pause(project.binding, true)?;
         let mut lease = ProjectLease::acquire(root.path(), project.binding)?;
         registry.admit_worker(&mut lease)?;
-        assert_eq!(registry.refuse_previous_vector_jobs(&lease)?, 1);
+        assert_eq!(registry.refuse_obsolete_index_jobs(&lease)?, 1);
         registry.recover_jobs(&lease)?;
         assert_eq!(
             registry.job(old.id)?.outcome,
             Some(JobOutcome::Failed {
-                code: "vector_engine_reindex_required".into()
+                code: "index_old_format".into()
             })
         );
-        assert_eq!(registry.refuse_previous_vector_jobs(&lease)?, 0);
+        assert_eq!(registry.refuse_obsolete_index_jobs(&lease)?, 0);
         assert!(registry.claim_job(&lease)?.is_none());
         registry.pause(project.binding, false)?;
         assert_eq!(registry.claim_job(&lease)?.unwrap().id, explicit.id);
@@ -2792,15 +2786,14 @@ mod tests {
         registry.admit_worker(&mut replacement)?;
         registry.recover_jobs_with_rebuild_receipt(&replacement, Some(&receipt))?;
         assert_eq!(registry.job(job.id)?.state, JobState::Succeeded);
-        assert_eq!(
-            registry.due_background_jobs(None, 0, 1)?[0].2,
-            JobKind::Vectors
+        assert!(
+            !registry.has_background_work()?,
+            "rebuild recovery scheduled retired vector work"
         );
-        registry.set_background_pending(&replacement, JobKind::Vectors, false)?;
         registry.recover_jobs_with_rebuild_receipt(&replacement, Some(&receipt))?;
         assert!(
             !registry.has_background_work()?,
-            "receipt replay rescheduled completed or canceled enrichment"
+            "receipt replay scheduled background work"
         );
         assert!(registry.claim_job(&replacement)?.is_none());
         assert_eq!(

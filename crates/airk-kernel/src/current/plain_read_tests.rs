@@ -196,7 +196,6 @@ fn entry(root: &str, extracted: &Extracted) -> Result<FileEntry> {
             kind: HandleKind::Artifact,
             value: id.to_vec(),
         }],
-        vector_pending: false,
     })
 }
 

@@ -45,13 +45,7 @@ pub(super) fn retained(
     let instance = observation.instance;
     let sample = Arc::new(envelope["result"].clone());
     let expected = Arc::new(input.clone());
-    // Both Admin transports request vector counts inside the shared route.
-    // The framed body and the separate CLI progress request keep their original shape.
-    let mut expected_dispatch = input.clone();
-    if matches!(read, Read::Progress) {
-        expected_dispatch["progress"]["include_vector_counts"] = true.into();
-    }
-    let expected_dispatch = Arc::new(expected_dispatch);
+    let expected_dispatch = expected.clone();
     let fixture = tempfile::tempdir()?;
     let control = fixture.path().join("sample");
     prepare_root(&control)?;

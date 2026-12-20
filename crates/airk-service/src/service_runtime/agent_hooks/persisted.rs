@@ -378,12 +378,7 @@ fn paths(
     limit: usize,
     budget: &ScanBudget<'_>,
 ) -> Option<(Vec<IndexedFile>, bool)> {
-    let mut complete = !reply.truncated
-        && reply.hits.len() < SEARCH_LIMIT
-        && reply
-            .execution
-            .as_ref()
-            .is_none_or(|execution| !execution.incomplete);
+    let mut complete = !reply.truncated && reply.hits.len() < SEARCH_LIMIT;
     let mut out: Vec<IndexedFile> = Vec::new();
     for hit in budget.iter(&reply.hits) {
         let hit = hit.ok()?;

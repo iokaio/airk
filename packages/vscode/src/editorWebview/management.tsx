@@ -16,7 +16,6 @@ import { JobsAndLogs } from '../../../admin/src/jobsAndLogs';
 import { Usage } from '../../../admin/src/usage';
 import { presentationComponents } from '../../../ui/src/presentation';
 import { firstUnmet, setupReadiness, type SetupFacts, type SetupRow } from '../../../ui/src/setupReadiness';
-import { vectorBuildDisplay } from '../../../ui/src/indexProgress';
 import type { AdminUiRequest } from '../adminUiContract';
 import { PROJECT_FILES, samePath } from '../airkctl/agents/locations';
 import { createManagementPort } from './managementPort';
@@ -346,10 +345,6 @@ function Overview({ state, send }: SharedProps) {
     if (row.id === 'R8' && state.setup?.projectName && row.state === 'done') return state.setup.projectName;
     if (row.id === 'R5' && state.setup?.folderOpen === false && row.state === 'next') return 'No folder is open.';
     if (!ready && (row.id === 'R5' || row.id === 'R6' || row.id === 'R8')) return 'When AIRK Service is running.';
-    if (row.id === 'R7' && ready && row.state !== 'done') {
-      if (state.setup?.meaningSearch === 'not_set_up') return 'Not set up.';
-      if (state.setup?.meaningSearch === 'not_ready' || state.setup?.facts.textReady === 'building') return 'Not ready yet.';
-    }
     if (row.id === 'R10' && ready) {
       if (state.setup?.facts.agentConnected === false) return 'No agent is connected.';
       const name = state.setup?.connectedAgent && agentName(state.setup.connectedAgent);
@@ -546,10 +541,7 @@ function FocusedIndex({ state, send }: { state: SharedState; send(message: Focus
   const value = observation?.output as { structuredContent?: unknown; result?: { page?: { records?: unknown[] } } } | undefined;
   const statusCall = focusedStatusCall(statusRead);
   const status = !job && statusCall ? indexStatusView(statusCall, focusedProgressCall(progressRead)) : undefined;
-  const progressEnvelope = rec(progressRead?.output);
-  const progressResult = rec(progressEnvelope?.result);
   const canResume = focusedIndexIsPaused(state.observations);
-  const vectorBuild = !job && progressRead?.ok === true ? vectorBuildDisplay(progressResult) : undefined;
   const count = job && observation?.ok && Array.isArray(value?.result?.page?.records) ? value.result.page.records.length : undefined;
   return <section class="panel">
     <h2>{state.focusedIndex}</h2>
@@ -577,7 +569,6 @@ function FocusedIndex({ state, send }: { state: SharedState; send(message: Focus
     {status && <p role="status">{status.reindexRequired ? 'Rebuild required' : READINESS_LABEL[status.readiness]}
       {status.files === null ? '' : ' · ' + status.files.toLocaleString() + ' indexed files'}</p>}
     {status?.reason && <p role="alert">{status.reason}</p>}
-    {vectorBuild && <p role="status">{vectorBuild.headline}</p>}
     {count !== undefined && <p role="status">{count} recent log entries for this folder.</p>}
     {job && observation?.ok === false && <p role="alert">AIRK could not read folder logs. Check again or return to Workbench.</p>}
     {progressRead?.ok === false && !change && !status?.reason
@@ -590,8 +581,7 @@ function FocusedIndex({ state, send }: { state: SharedState; send(message: Focus
       accepted: name => ({ title: 'Index update queued', status: 'Follow the indexing job in Jobs and logs for ' + name + '.' }),
       success: name => ({ title: 'Indexing resumed', status: 'AIRK can index ' + name + ' again.' }),
     }))}
-    {observation && ui.TechnicalDetails({ filename: 'airk-selected-folder.json', value: state.observations.map(technical),
-      extraActions: vectorBuild?.semanticUnits === undefined ? undefined : <span>Semantic units: {vectorBuild.semanticUnits}</span> })}
+    {observation && ui.TechnicalDetails({ filename: 'airk-selected-folder.json', value: state.observations.map(technical) })}
   </section>;
 }
 

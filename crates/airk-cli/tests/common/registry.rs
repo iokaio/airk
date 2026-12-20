@@ -73,7 +73,6 @@ fn settlement(method: &Method) -> Settlement {
         | Method::InactiveConsole { .. }
         | Method::Workers { .. }
         | Method::Worker { .. }
-        | Method::EmbeddingStatus
         | Method::SourceStatus
         | Method::Resources
         | Method::ToolsCatalog { .. }
@@ -114,7 +113,6 @@ fn settlement(method: &Method) -> Settlement {
         | Method::Cancel { .. }
         | Method::CancelPending { .. }
         | Method::ConfigureResources { .. }
-        | Method::StopEmbedding { .. }
         | Method::CatalogPolicyResume { .. }
         | Method::CatalogSourceChangeResolve { .. }
         | Method::CatalogIndexSetupApply { .. }
@@ -132,7 +130,6 @@ fn settlement(method: &Method) -> Settlement {
         | Method::Shutdown
         | Method::Connect { .. }
         | Method::RestartProject { .. }
-        | Method::StartEmbedding
         | Method::WorkspaceScopeDefault(_)
         | Method::StoragePurge { .. }
         | Method::RecordClientError { .. }
@@ -673,7 +670,6 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
             operation_id: *operation_id,
         },
         Method::ConfigureResources { .. } => Method::Resources,
-        Method::StopEmbedding { .. } => Method::EmbeddingStatus,
         Method::WindowClose { window_id, lease } => {
             // An incorrect lease observes whether this window exists without renewing it.
             let byte = if lease.as_str().starts_with('0') {
@@ -749,25 +745,6 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
                     return Ok(Some(current));
                 }
             }
-            (
-                Method::StopEmbedding { worker, .. },
-                Response::EmbeddingStatus {
-                    available: false,
-                    process_id: None,
-                    worker: None,
-                    provider: None,
-                    ..
-                },
-            ) => return Ok(Some(Response::EmbeddingStopped { worker: *worker })),
-            (
-                Method::StopEmbedding { worker, .. },
-                Response::EmbeddingStatus {
-                    worker: Some(current),
-                    ..
-                },
-            ) if worker == current => {}
-            (Method::StopEmbedding { .. }, Response::Failure { code })
-                if code == "embedding_observation_busy" => {}
             (Method::WindowClose { .. }, Response::Failure { code })
                 if code == "window_unknown" =>
             {

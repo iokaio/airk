@@ -797,8 +797,6 @@ fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Resu
         }
         for view in [
             "extraction_policy",
-            "vector_selection",
-            "vector_status",
             "roots",
             "scan_limits",
             "quota_policy",

@@ -10,8 +10,6 @@ mod tests;
 
 pub(super) struct Tracker {
     snapshot: WorkProgress,
-    vector_build: bool,
-    vector_file_counts: Option<(u64, u64)>,
     started: Instant,
     phase_started: Instant,
     advanced: Instant,
@@ -51,8 +49,6 @@ impl Tracker {
                 completed_semantic_units: None,
                 publication: None,
             },
-            vector_build: false,
-            vector_file_counts: None,
             started: now,
             phase_started: now,
             advanced: now,
@@ -148,10 +144,6 @@ impl Tracker {
         self.snapshot.prepared_changes = self.snapshot.prepared_changes.saturating_add(changes);
         self.advance(now);
     }
-    pub(super) fn semantic_prepared(&mut self, now: Instant) {
-        // Real candidate work advances the watchdog without claiming publication.
-        self.advance(now);
-    }
     pub(super) fn committed(&mut self, changes: u64, now: Instant) {
         self.snapshot.committed_changes = self.snapshot.committed_changes.saturating_add(changes);
         self.snapshot.publications = self.snapshot.publications.saturating_add(1);
@@ -166,32 +158,12 @@ impl Tracker {
     pub(super) fn indexed(&mut self, event: &IndexProgress, now: Instant) {
         let phase = match event.phase {
             "scan_started" => WorkPhase::Discovering,
-            "enrichment_started" => {
-                self.vector_build = true;
-                WorkPhase::Embedding
-            }
-            "enrichment_prepared" => WorkPhase::Embedding,
-            "enrichment_committed" => WorkPhase::Publishing,
             _ => WorkPhase::Preparing,
         };
         self.phase(phase, now);
         if event.phase.starts_with("base_") {
             self.snapshot.indexed_files = Some(event.committed_artifacts);
             self.snapshot.total_files = event.total_artifacts;
-        }
-        if event.phase == "enrichment_committed" {
-            if self.vector_build {
-                self.snapshot.publications = self.snapshot.publications.saturating_add(1);
-                self.advance(now);
-            }
-            if let (Some(selected), Some(completed)) =
-                (event.selected_artifacts, event.completed_artifacts)
-            {
-                self.vector_file_counts = (completed <= selected).then_some((selected, completed));
-            }
-        }
-        if let Some(units) = event.completed_units {
-            self.snapshot.completed_semantic_units = Some(units);
         }
         if let Some(revision) = event
             .revision
@@ -203,15 +175,6 @@ impl Tracker {
             self.changed();
         }
     }
-    pub(super) fn vector_counts(&self) -> Option<airk_core::service_progress::VectorFileCounts> {
-        self.vector_file_counts.map(|(selected, completed)| {
-            airk_core::service_progress::VectorFileCounts {
-                vector_selected_files: selected,
-                vector_completed_files: completed,
-            }
-        })
-    }
-
     pub(super) fn snapshot(&self, now: Instant) -> WorkProgress {
         let now = self.finished.unwrap_or(now);
         let mut value = self.snapshot.clone();

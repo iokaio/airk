@@ -489,7 +489,6 @@ fn explicit_native_retention_migration_keeps_old_publication_then_reuses_only_eq
         );
     }
     drop(edited_snapshot);
-    assert!(!kernel.status()?.vectors_enabled);
     assert!(
         kernel.configure_retained_migration(&review).is_err(),
         "old publication review must not become fresh retry authority"

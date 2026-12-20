@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit, resumable disposal of obsolete derived state, including retained
-//! source/extraction copies and captured models. Source files and saved settings stay.
+//! source and extraction copies. Source files, model assets and saved settings stay.
 use super::{CurrentScope, database, gate};
 use crate::{FileStore, WriterLock, quota::Quota};
 use anyhow::{Context, Result, ensure};
@@ -103,11 +103,13 @@ impl FileStore {
         writer.invalidate_census_before_mutation()?;
         let mut count = 0;
         let mut targets = Vec::new();
+        let preserve_objects =
+            crate::reset::retired_vector_assets(&directory)?.contains(&"objects/models");
         for entry in fs::read_dir(&directory)? {
             let entry = entry?;
             let name = entry.file_name();
             let name = name.to_str().context("non-UTF-8 collection entry")?;
-            if derived(name) || name == MARKER {
+            if (derived(name) || name == MARKER) && !(preserve_objects && name == "objects") {
                 validate_tree(&entry.path(), &directory, &mut count, 0)?;
                 targets.push(entry.path());
             }
@@ -176,6 +178,8 @@ impl FileStore {
         );
         let mut targets = Vec::new();
         let mut count = 0;
+        let preserve_objects =
+            crate::reset::retired_vector_assets(&directory)?.contains(&"objects/models");
         for (root_entries, entry) in fs::read_dir(&directory)?.enumerate() {
             ensure!(
                 root_entries < 16_384,
@@ -184,7 +188,7 @@ impl FileStore {
             let entry = entry?;
             let name = entry.file_name();
             let name = name.to_str().context("non-UTF-8 collection entry")?;
-            if derived(name) {
+            if derived(name) && !(preserve_objects && name == "objects") {
                 validate_tree(&entry.path(), &directory, &mut count, 0)?;
                 targets.push(entry.path());
             }

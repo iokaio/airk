@@ -899,7 +899,6 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
             && projects["projects"][0]["collection"] == "demo",
         "projects listed {projects}"
     );
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     // Submit one real CLI index request and observe its exact accepted job;
     // a read failure never authorizes replaying the mutation.
     let accepted = headless_write(&source, &data, &["index"])?;

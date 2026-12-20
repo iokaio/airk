@@ -108,6 +108,7 @@ pub struct WorkerDrainObligation {
     pub index_id: IndexId,
     pub backing: ProjectBinding,
     pub workers: Vec<WorkerIdentity>,
+    /// Serialized only on preserved predecessor receipts. It conveys no live authority.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub providers: Vec<WorkerProviderObligation>,
 }
@@ -208,7 +209,8 @@ impl FencePlan {
                 previous = Some(key);
             }
             ensure!(
-                obligation.providers.len() == obligation.workers.len(),
+                obligation.providers.is_empty()
+                    || obligation.providers.len() == obligation.workers.len(),
                 "catalog provider census coverage incomplete"
             );
             for (worker, provider) in obligation.workers.iter().zip(&obligation.providers) {

@@ -465,7 +465,7 @@ pub(crate) enum SettingsCommand {
     Show,
     /// Read or validate one project setting view.
     Project {
-        #[arg(value_parser = ["extraction_policy", "vector_selection", "vector_status", "roots", "scan_limits", "quota_policy", "quota_status"])]
+        #[arg(value_parser = ["extraction_policy", "roots", "scan_limits", "quota_policy", "quota_status"])]
         view: String,
         #[arg(long)]
         validate_file: Option<std::path::PathBuf>,

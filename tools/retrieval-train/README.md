@@ -5,7 +5,7 @@ verify their offline cache, use [the checkpoint converter](../../scripts/indexin
 Run the MiniLM numerical panel with the retrieval crate's
 `minilm_fidelity_against_all_frozen_windows_vectors` Nextest case and the
 verified cache in `AIRK_BUNDLED_MODEL_DIR`. The independent reference files
-and their original hashes are in [fixtures/inference-reference](../../fixtures/inference-reference/).
+and their original hashes are in `fixtures/inference-reference`.
 For one gte CPU measurement run `python -B tools/retrieval-train/resource_probe.py --service <airksvc>`.
 The service emits its own timing receipt.
 

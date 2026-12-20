@@ -27,10 +27,6 @@ impl ReadSettlement {
         matches!(self.phase, Phase::Awaiting | Phase::Unknown)
     }
 
-    pub(super) fn sealed(&self) -> bool {
-        matches!(self.phase, Phase::Sealed)
-    }
-
     fn accept(
         &mut self,
         identity: WorkerIdentity,

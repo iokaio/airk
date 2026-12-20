@@ -107,12 +107,7 @@ impl Kernel {
     pub fn readiness_observation(
         &self,
         expected: airk_core::identity::RevisionToken,
-    ) -> anyhow::Result<
-        Option<(
-            airk_core::readiness::DiscoveryReadiness,
-            airk_core::readiness::SemanticReadiness,
-        )>,
-    > {
+    ) -> anyhow::Result<Option<airk_core::readiness::DiscoveryReadiness>> {
         if self.cached_restricted_metadata(expected)? {
             return Ok(None);
         }
@@ -121,9 +116,9 @@ impl Kernel {
         if crate::current::runtime::revision(read.token()?) != expected {
             return Ok(None);
         }
-        Ok(Some((
-            crate::current::progress::readiness(&read, &self.store)?,
-            crate::current::enrichment::readiness(&read, &self.store)?,
-        )))
+        Ok(Some(crate::current::progress::readiness(
+            &read,
+            &self.store,
+        )?))
     }
 }

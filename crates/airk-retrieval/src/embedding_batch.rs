@@ -215,9 +215,7 @@ pub(crate) fn embed(
     stats.plan_cache_peak_bytes = stats
         .plan_cache_peak_bytes
         .max(model.plan_cache_peak_bytes()?);
-    if !(matches!(model, EmbeddingModel::MiniLm(_))
-        || matches!(model, EmbeddingModel::Remote(remote) if remote.is_minilm()))
-    {
+    if !matches!(model, EmbeddingModel::Remote(remote) if remote.is_minilm()) {
         let inferences = stats.inferences;
         let result = texts
             .iter()
@@ -241,9 +239,6 @@ pub(crate) fn embed(
     let started = Instant::now();
     let texts: Vec<_> = pending.iter().map(|group| group.text).collect();
     let (computed, execution) = match model {
-        EmbeddingModel::MiniLm(minilm) => {
-            minilm.embed_batch_measured(&texts, limit, memory_budget)?
-        }
         EmbeddingModel::Remote(remote) => {
             remote.embed_batch_measured(&texts, limit, memory_budget)?
         }
@@ -448,188 +443,6 @@ mod tests {
             .is_err()
         );
         assert_eq!(cache.lookups.load(Ordering::Relaxed), 0);
-        Ok(())
-    }
-
-    #[cfg(feature = "local-inference")]
-    #[test]
-    #[ignore = "requires AIRK_TEST_MODEL_DIR with verified local MiniLM assets"]
-    fn real_model_parallel_vectors_cache_and_bypass_are_exact() -> Result<()> {
-        let _native_owner = crate::native_inference::fixture::NativeCompute::admit()?;
-        let model =
-            EmbeddingModel::open(std::path::Path::new(&std::env::var("AIRK_TEST_MODEL_DIR")?))?;
-        ensure!(
-            matches!(model, EmbeddingModel::MiniLm(_)),
-            "MiniLM assets required"
-        );
-        let descriptor = model.cache_descriptor()?;
-        let long = "A bounded original input with Unicode café. ".repeat(600);
-        let blank_prefix = format!("{}suffix", " ".repeat(crate::model::MAX_INPUT_BYTES));
-        let split_unicode = format!("{}é suffix", " ".repeat(crate::model::MAX_INPUT_BYTES - 1));
-        let texts = [
-            "Reset an account password.",
-            "Bake bread with flour and yeast.",
-            "",
-            "  ",
-            "Search for a parser definition.",
-            "Reset an account password.",
-            long.as_str(),
-            "An original final evidence passage.",
-            blank_prefix.as_str(),
-            split_unicode.as_str(),
-        ];
-        let serial: Vec<_> = texts
-            .iter()
-            .map(|text| model.embed_text(text))
-            .collect::<Result<_>>()?;
-        let cache = Cache::default();
-        let mut cold = EmbeddingCacheStats::default();
-        let parallel = embed(
-            &model,
-            &texts,
-            &descriptor,
-            Some(&cache),
-            false,
-            &mut cold,
-            4,
-            1 << 30,
-        )?;
-        assert_eq!(
-            parallel, serial,
-            "parallel inference must preserve exact float bits and input order"
-        );
-        assert_eq!(cold.inferences, texts.len() as u64);
-        assert_eq!(cold.no_vector, 4);
-        assert_eq!(
-            (cold.inputs, cold.blank_inputs, cold.duplicate_inputs),
-            (10, 4, 1)
-        );
-        assert_eq!(cold.actual_forwards, 5);
-        assert_eq!(cache.lookups.load(Ordering::Relaxed), 5);
-        assert_eq!(cache.stores.load(Ordering::Relaxed), 5);
-        assert_eq!(
-            cold.workers, 4,
-            "five pending texts use the four requested pooled sessions"
-        );
-        let mut warm = EmbeddingCacheStats::default();
-        assert_eq!(
-            embed(
-                &model,
-                &texts,
-                &descriptor,
-                Some(&cache),
-                false,
-                &mut warm,
-                4,
-                1 << 30
-            )?,
-            serial
-        );
-        assert_eq!(warm.hits, 6);
-        assert_eq!(
-            warm.inferences, 4,
-            "empty outcomes are not persisted as vectors"
-        );
-        assert_eq!(warm.actual_forwards, 0);
-        assert!(
-            warm.plan_cache_peak_bytes > 0,
-            "warm hits still retain the parsed template/plans"
-        );
-        assert_eq!(warm.workers, 0);
-        assert_eq!(cache.lookups.load(Ordering::Relaxed), 10);
-        assert_eq!(cache.stores.load(Ordering::Relaxed), 5);
-        let mut full = EmbeddingCacheStats::default();
-        assert_eq!(
-            embed(
-                &model,
-                &texts,
-                &descriptor,
-                Some(&cache),
-                true,
-                &mut full,
-                4,
-                1 << 30
-            )?,
-            serial
-        );
-        assert_eq!(full.hits, 0);
-        assert_eq!(full.inferences, texts.len() as u64);
-        assert_eq!(full.actual_forwards, 5);
-        assert_eq!(cache.lookups.load(Ordering::Relaxed), 10);
-        assert_eq!(cache.stores.load(Ordering::Relaxed), 10);
-        let mut direct = EmbeddingCacheStats::default();
-        assert!(
-            model
-                .embed_cached(&blank_prefix, &descriptor, Some(&cache), false, &mut direct,)?
-                .is_none()
-        );
-        assert_eq!(
-            (direct.inputs, direct.blank_inputs, direct.actual_forwards),
-            (1, 1, 0)
-        );
-        assert_eq!(cache.lookups.load(Ordering::Relaxed), 10);
-        for positions in [vec![7, 4, 1, 0], vec![0, 1, 7]] {
-            let regrouped: Vec<_> = positions.iter().map(|index| texts[*index]).collect();
-            let expected: Vec<_> = positions
-                .iter()
-                .map(|index| serial[*index].clone())
-                .collect();
-            let mut changed = EmbeddingCacheStats::default();
-            assert_eq!(
-                embed(
-                    &model,
-                    &regrouped,
-                    &descriptor,
-                    Some(&cache),
-                    true,
-                    &mut changed,
-                    4,
-                    1 << 30
-                )?,
-                expected,
-                "regrouping must preserve the cached per-text MiniLM vectors exactly"
-            );
-            assert_eq!(changed.actual_forwards, positions.len() as u64);
-        }
-        let mut rejected = EmbeddingCacheStats::default();
-        assert!(
-            embed(
-                &model,
-                &["original"; MAX_BATCH_CHUNKS + 1],
-                &descriptor,
-                Some(&cache),
-                false,
-                &mut rejected,
-                4,
-                1 << 30
-            )
-            .is_err()
-        );
-        let key = airk_core::embedding::embedding_key(&descriptor, texts[0].as_bytes())?;
-        cache.values.lock().unwrap().get_mut(&key).unwrap().vector[0] += 1.0;
-        assert!(
-            embed(
-                &model,
-                &texts,
-                &descriptor,
-                Some(&cache),
-                false,
-                &mut rejected,
-                4,
-                1 << 30
-            )
-            .is_err()
-        );
-        assert_eq!(
-            rejected.inferences, 0,
-            "corruption must fail before inference"
-        );
-        eprintln!(
-            "cold: {}; warm: {}; full: {}",
-            serde_json::to_string(&cold)?,
-            serde_json::to_string(&warm)?,
-            serde_json::to_string(&full)?
-        );
         Ok(())
     }
 

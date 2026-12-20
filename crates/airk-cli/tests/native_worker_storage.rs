@@ -106,8 +106,6 @@ impl Worker {
                 concurrent_queries: 1,
                 response_bytes: airk_core::service::MAX_FRAME_BYTES,
             },
-            pool: None,
-            pool_pending: false,
         })?;
         ensure!(
             matches!(worker.reply()?, Reply::Activated),
@@ -379,12 +377,9 @@ fn worker_drain_and_reopen(positive: bool) -> Result<()> {
             let Reply::WorkStatus { observation } = worker.reply()? else {
                 anyhow::bail!("work status missing");
             };
-            ensure!(
-                observation.vector_counts.is_none()
-                    && serde_json::to_value(&observation)?
-                        .get("vector_counts")
-                        .is_none(),
-                "standalone worker sent service-only vector counts"
+            assert_eq!(
+                serde_json::to_value(&observation)?["schema"],
+                "airk.worker.work-observation/2"
             );
             ensure!(
                 observation.finished != Some(grant_id),

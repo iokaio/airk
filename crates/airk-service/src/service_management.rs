@@ -1104,6 +1104,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
                     .transpose()?
                     .is_some_and(|runs| !runs);
             ControlResponse::Progress {
+                schema: airk_core::service_progress::ProgressSchema::V2,
                 project,
                 observation: registry.progress_observation(project)?.map(Box::new),
                 pending_job,
@@ -1112,7 +1113,6 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
                 project_paused: Some(paused),
                 pending_paused: Some(pending_paused),
                 observed_unix_ms: Some(now_ms),
-                vector_counts: None,
             }
         }
         ControlMethod::Inspection { project } => ControlResponse::Inspection {
@@ -1231,14 +1231,11 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::CatalogSourceChangeResolve { .. }
         | ControlMethod::CatalogIndexSetupApply { .. }
         | ControlMethod::CatalogIndexSetupReceipt { .. }
-        | ControlMethod::EmbeddingStatus
         | ControlMethod::SourceStatus
         | ControlMethod::Resources
         | ControlMethod::Workers { .. }
         | ControlMethod::Worker { .. }
         | ControlMethod::RestartProject { .. }
-        | ControlMethod::StartEmbedding
-        | ControlMethod::StopEmbedding { .. }
         | ControlMethod::ConfigureResources { .. }
         | ControlMethod::ToolsCatalog { .. }
         | ControlMethod::ToolsCall { .. }
@@ -2645,6 +2642,7 @@ mod tests {
                     .path()
                     .join("sources")
                     .join("s".repeat(160))
+                    .join("r".repeat(180))
                     .join(format!("p-{n}"))
                     .to_str()
                     .unwrap()
@@ -2653,6 +2651,7 @@ mod tests {
                     .path()
                     .join("data")
                     .join("d".repeat(160))
+                    .join("r".repeat(180))
                     .join(format!("p-{n}"))
                     .to_str()
                     .unwrap()
@@ -2669,11 +2668,9 @@ mod tests {
                 fencing_generation: epoch,
             };
             let observation = serde_json::json!({"worker":worker,"current_fencing_generation":epoch,"job":project.binding,"observed_unix_ms":1,
-                "snapshot":{"project":project.binding,"incarnation":worker.worker,"publication":null,"settings_digest":null,
+                "snapshot":{"schema":"airk.index.inspection/2","project":project.binding,"incarnation":worker.worker,"publication":null,"settings_digest":null,
                 "index_state":"unavailable","source_state":"unknown","recovery_required":null,
-                "indexed_files":u64::MAX,"indexed_vectors":u64::MAX,"vectors_enabled":true,
-                "semantic":{"state":"partial","selected_artifacts":u64::MAX,"completed_artifacts":u64::MAX-1,
-                    "selected_units":u64::MAX,"completed_units":u64::MAX-1,"failed":false},
+                "indexed_files":u64::MAX,
                 "discovery":{"state":"ready","processed_artifacts":u64::MAX,"committed_artifacts":u64::MAX,"total_artifacts":u64::MAX,"failed":false},
                 "failure":"index_observation_failed","storage":{"collection_used_bytes":u64::MAX,"collection_reserved_bytes":u64::MAX,
                     "collection_limit_bytes":u64::MAX,"root_available_bytes":u64::MAX,"physical_available_growth_bytes":u64::MAX,"replacement_estimate_bytes":u64::MAX}}});

@@ -24,6 +24,8 @@ service.
 
 ### Build the harness
 
+These commands document the pre-1.10 `vector_performance` harness.
+
 Provision the offline model cache below, then build the harness.
 
 ```console
@@ -40,7 +42,7 @@ python scripts/indexing-plan/baseline.py run --harness <vector_performance.exe> 
 python scripts/indexing-plan/baseline.py run ... --label munarium-rescan --operation index --output <receipt.json>
 python scripts/indexing-plan/baseline.py run ... --label munarium-edit --operation edit --edit-file README.md --marker <unique-token> --output <receipt.json>
 python scripts/indexing-plan/baseline.py run ... --operation install-model --model-dir <profile-folder> --output <receipt.json>
-python scripts/indexing-plan/baseline.py run ... --operation search --query "<text>" --mode vector --output <receipt.json>
+python scripts/indexing-plan/baseline.py run ... --operation search --query "<text>" --mode lexical --output <receipt.json>
 python scripts/indexing-plan/baseline.py summary <receipt.json> <receipt.json>
 ```
 

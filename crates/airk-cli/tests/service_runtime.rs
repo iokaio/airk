@@ -190,30 +190,6 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
             observation.logs.available && observation.logs.write_failures == 0,
             "owned diagnostic log unavailable"
         );
-        ensure!(
-            matches!(
-                request(Method::StartEmbedding).await?,
-                Response::EmbeddingStarting
-            ),
-            "explicit helper recovery request was not admitted"
-        );
-        let until = Instant::now() + Duration::from_secs(15);
-        loop {
-            let Response::Logs { page } = request(Method::Logs { limit: 32 }).await? else {
-                anyhow::bail!("recovery log control unavailable")
-            };
-            if page.records.iter().any(|record| {
-                record.kind == LogKind::ModelRecovery
-                    && record.code.as_deref() == Some("helper_explicit_start")
-            }) {
-                break;
-            }
-            ensure!(
-                Instant::now() < until,
-                "native IPC omitted helper recovery record"
-            );
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
         let Response::Logs { page } = request(Method::Logs { limit: 32 }).await? else {
             anyhow::bail!("cached log control unavailable")
         };
@@ -394,7 +370,9 @@ fn maintenance_preview_survives_restart_and_rejects_changed_settings_before_muta
     ensure!(wait_exit(&mut children.0[0])?, "service did not drain");
     // The next service must retain the exact original preview, then reject its
     // guard after an independently saved setting changes. No source rebuild runs.
-    kernel.configure_vectors(true)?;
+    let mut limits = kernel.scan_limits()?;
+    limits.files = 128;
+    kernel.configure_scan_limits(limits)?;
     children.0.push(start(&runtime)?);
     wait_ready(&runtime)?;
     executor.block_on(async {
@@ -1547,13 +1525,7 @@ fn cold_project_idle(
     until: Instant,
 ) -> Result<bool> {
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response, JobState};
-    let progress = service.request_until(
-        Method::Progress {
-            project,
-            include_vector_counts: false,
-        },
-        until,
-    )?;
+    let progress = service.request_until(Method::Progress { project }, until)?;
     let Response::Progress {
         project: seen,
         pending_job,
@@ -1923,8 +1895,6 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
                 } if observation.resident_workers == 0
                     && observation.running_jobs == 0
                     && observation.waiting_projects == 0
-                    && observation.pending_provider_drains == 0
-                    && !observation.provider_drain_error
                     && observation.extraction_threads_reserved == 0
                     && observation.background_io_reserved_bytes_per_second == 0)
                 && matches!(&console, Response::Console { page }
@@ -2154,7 +2124,6 @@ fn reviewed_https_discovery_and_evidence_preserve_native_contracts() -> Result<(
         "cobalt harbor original evidence\n",
     )?;
     let service = common::Service::reviewed(source.path(), data.path(), "fixture");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     service.job(airk_core::service::JobKind::Index);
     probe_https_mcp(&service)
 }
@@ -2556,9 +2525,7 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
     let project = airk_kernel::service_projects::registration(&source, &data, "fixture")?;
     let mut children = Children(vec![start_qualified(&service)?]);
     wait_ready(&root)?;
-    // Preserve this protocol fixture's original explicit lexical policy through
-    // native configuration, after canonical model/storage ownership is sealed.
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
+    // Save new source evidence after the initial publication is owned.
     fs::write(source.join("original.txt"), text)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let request = |method| crate::common::registry::request(&root, method);
@@ -2622,7 +2589,6 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
                 ..
             } = request(Method::Progress {
                 project: project.binding,
-                include_vector_counts: false,
             })
             .await?
                 && observation.progress.job == job.id
@@ -2845,7 +2811,7 @@ fn foreign_registry_state_is_preserved_and_does_not_disable_native_health() -> R
 #[test]
 fn restarted_service_defers_allocation_until_predecessor_ownership_releases() -> Result<()> {
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
-    use airk_store::service::{EmbeddingLease, ProjectLease, registry::ServiceRegistry};
+    use airk_store::service::{ProjectLease, registry::ServiceRegistry};
     let owner = tempfile::tempdir()?;
     let root = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
@@ -2859,7 +2825,6 @@ fn restarted_service_defers_allocation_until_predecessor_ownership_releases() ->
     registry.register(&project)?;
     let mut predecessor = ProjectLease::acquire(&root, project.binding)?;
     registry.admit_worker(&mut predecessor)?;
-    let embedding_predecessor = EmbeddingLease::acquire(&root)?;
     drop(registry);
     let mut children = Children(vec![start(&root)?]);
     wait_ready(&root)?;
@@ -2868,10 +2833,6 @@ fn restarted_service_defers_allocation_until_predecessor_ownership_releases() ->
         ensure!(matches!(response,Response::Failure{code} if code=="previous_workers_draining"),"replacement ignored predecessor ownership");
         ensure!(matches!(crate::common::registry::request(&root,Method::Health).await?,Response::Health{..}),"predecessor drain blocked health");
         drop(predecessor);
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        let response=crate::common::registry::request(&root,Method::Connect{project:project.binding}).await?;
-        ensure!(matches!(response,Response::Failure{code} if code=="previous_workers_draining"),"replacement ignored surviving inference ownership");
-        drop(embedding_predecessor);
         tokio::time::sleep(Duration::from_millis(500)).await;
         let response=crate::common::registry::request(&root,Method::Connect{project:project.binding}).await?;
         ensure!(matches!(response,Response::Connection{grant,..} if grant.identity.fencing_generation==2),"new worker was not admitted after predecessor exit");
@@ -3011,8 +2972,6 @@ fn private_worker_channel_renews_only_the_live_scoped_generation() -> Result<()>
                     concurrent_queries: 4,
                     response_bytes: 4 * airk_core::service::MAX_FRAME_BYTES,
                 },
-                pool: None,
-                pool_pending: false,
             },
         )?;
         ensure!(
@@ -4193,8 +4152,8 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
             until,
         )?;
         if matches!(response,Response::Inspection { observation:Some(observation),.. }
-            if observation.snapshot.index_state==airk_core::service_inspection::IndexState::Ready
-                && observation.snapshot.semantic.as_ref().is_none_or(|semantic| matches!(semantic.state,airk_core::readiness::SemanticState::Ready | airk_core::readiness::SemanticState::Disabled)))
+        if observation.snapshot.index_state==airk_core::service_inspection::IndexState::Ready
+            )
         {
             break;
         }

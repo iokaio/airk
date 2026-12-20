@@ -1,5 +1,7 @@
 # Local vector models and retrieval
 
+AIRK 1.10 uses lexical search. See the [CLI guide](../../cli.md) for current search commands. The model and retrieval details below describe the pre-1.10 implementation.
+
 The service embeds MiniLM and uses it to publish vectors for hybrid and vector search. Workbench uses the embedded gte model to rerank results. See [model inputs and verification](embedded-models.md).
 
 The panel installs embedded inputs with the `bundled_model` configuration operation (`airk setup-model` from the CLI) under native quota reservations. Explicit custom provisioning remains available through `airk configure` with `{"operation":"install_model","directory":"<directory>"}`. It uses `airk settings vector_status` and `airk configure` with `{"operation":"vectors","enabled":false}` (or `true`) to save the collection setting under the native writer lock. Opt-out immediately selects lexical default queries and rejects vector/hybrid queries; the following index omits the model and DiskANN graph. Re-enabling requires indexing again if vectors were removed. Current evidence and durable pending work retain their owned objects until authenticated cleanup permits removal; shared input model files remain separately managed.
@@ -41,8 +43,7 @@ Tokenization splits on characters other than letters, numbers and underscores, t
 ~~~console
 airk --data-dir /path/to/state --collection project-a index
 airk --data-dir /path/to/state --collection project-a status
-airk --data-dir /path/to/state --collection project-a search login --mode vector
-airk --data-dir /path/to/state --collection project-a search login --mode hybrid
+
 ~~~
 
 Ordinary indexing detects a model digest change, advances the revision and builds coherent components. Invalid/mismatched assets fail indexing while preserving the previous generation. Each publication references verified immutable model objects so a query cannot silently combine new embeddings with an old graph. Status reports `local_model_ready`, `indexed_vectors`, `lexical_backend` and `vector_backend`. Vector counts can differ from citation counts because semantic units combine or split citation partitions, or because a unit has no recognized model evidence. Compare coverage and no-vector counters rather than treating vector/chunk count equality as semantic completeness.
@@ -51,7 +52,7 @@ Indexing reuses vectors only for identical prepared input under the complete emb
 
 ## Query modes and budgets
 
-Omitting the mode selects hybrid when vectors are enabled, and lexical after the collection opts out. Vector mode performs approximate DiskANN retrieval; `--semantic` remains an alias for vector mode. Hybrid mode uses reciprocal-rank fusion with constant 60 over bounded lexical and vector lists from one generation. MCP `airk_search` supports `mode` values `lexical`, `vector`, `hybrid`. Citation paths, hashes and original document locations are preserved.
+Before 1.10, omitting the mode selected hybrid when vectors were enabled and lexical when the collection opted out. Vector mode used approximate DiskANN retrieval. Hybrid mode used reciprocal-rank fusion with constant 60 over bounded lexical and vector lists from one generation. Citation paths, hashes and original document locations were preserved.
 
 The kernel caps hits, response text bytes and vector candidate work. Filtering bounded vector candidates by path can underfill results, and an incomplete scan sets `truncated`. Approximate retrieval does not prove other matching evidence is absent. Each result's generation identifies its source/model revision.
 

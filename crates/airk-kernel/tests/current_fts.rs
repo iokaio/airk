@@ -119,7 +119,7 @@ fn fts_preserves_identifiers_unicode_literal_scope_and_incremental_replacement()
     )?;
     assert_eq!(
         connection.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        2
+        3
     );
     assert!(
         !state
@@ -191,12 +191,10 @@ fn explicit_full_rebuild_replaces_old_state_with_bound_empty_policy() -> Result<
     // supplies that authority; damaged metadata alone cannot establish absence.
     let rebuilding = rebuilding.with_expected_source_policy(None)?;
     assert!(rebuilding.prepare_full_rebuild()?);
-    assert!(!rebuilding.vector_status()?.enabled);
     assert!(!rebuilding.prepare_full_rebuild()?);
     rebuilding.reindex()?;
     assert!(!rebuilding.prepare_full_rebuild()?);
     assert_eq!(rebuilding.status()?.files, 1);
-    assert!(!rebuilding.vectors_enabled()?);
     assert!(!directory.join("lexical-0").exists());
     assert!(!legacy.exists());
     assert!(!directory.join("fts5-rebuild.json").exists());
@@ -218,7 +216,6 @@ fn explicit_full_rebuild_replaces_old_state_with_bound_empty_policy() -> Result<
     rebuilding.scheduled_index(true, false)?;
     assert!(!legacy.exists());
     assert_eq!(rebuilding.status()?.files, 1);
-    assert!(!rebuilding.vectors_enabled()?);
     Ok(())
 }
 

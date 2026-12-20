@@ -2507,7 +2507,6 @@ pub(in crate::setup_role) fn seed_retained(fixture: &Fixture) -> Result<Retained
                 }],
                 selectors: vec![],
                 handles: vec![],
-                vector_pending: false,
             }))],
             meta: vec![(
                 plain::LEXICAL_COMMIT_KEY.into(),

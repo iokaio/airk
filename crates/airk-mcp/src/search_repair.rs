@@ -17,7 +17,6 @@ pub(crate) struct SearchRequest {
     pub(crate) mode: CurrentSearchMode,
     pub(crate) snippet_bytes: Option<usize>,
     pub(crate) filters: SearchFilters,
-    pub(crate) automatic_limit: bool,
     pub(crate) node: airk_core::SearchNodeFilter,
 }
 
@@ -28,7 +27,6 @@ impl SearchRequest {
             self.mode,
             self.snippet_bytes,
             &self.filters,
-            self.automatic_limit,
             &self.node,
         )
     }
@@ -142,7 +140,6 @@ pub(crate) fn search(
                 &request.query,
                 request.snippet_bytes,
                 &request.filters,
-                request.automatic_limit,
             )
             .ok()
             .flatten()

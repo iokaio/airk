@@ -66,7 +66,7 @@ filter = 'package(airk-cli) & kind(test)'
 test-group = "native-service"
 
 [[profile.ci.overrides]]
-filter = 'package(airk-cli) & (binary(native_read_retry) | binary(legacy_native) | binary(unix_guardian) | binary(native_worker_storage))'
+filter = 'package(airk-cli) & (binary(native_read_retry) | binary(legacy_native) | binary(native_worker_storage))'
 test-group = "native-service"
 
 # The 18 December 2026 owner decision applies to Windows source qualification.
@@ -95,7 +95,7 @@ threads-required = "num-test-threads"
 # exclusive within the shared Windows group by reserving both group slots.
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "windows")'
-filter = 'package(airk-cli) & kind(test) & (binary(native_read_retry) | binary(legacy_native) | binary(unix_guardian) | binary(native_worker_storage))'
+filter = 'package(airk-cli) & kind(test) & (binary(native_read_retry) | binary(legacy_native) | binary(native_worker_storage))'
 threads-required = 2
 
 # The 18 December 2026 owner decision caps the Windows default CLI fixtures.

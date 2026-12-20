@@ -16,7 +16,7 @@ fn grant(identity: WorkerIdentity, turn: u8) -> WorkAllowance {
 }
 
 #[test]
-fn cancellation_precedes_pause_and_releasing_a_pause_is_local_to_the_turn() -> Result<()> {
+fn cancellation_precedes_pause_at_a_checkpoint() -> Result<()> {
     let root = tempfile::tempdir()?;
     let identity = WorkerIdentity {
         service: Incarnation::from_bytes([1; 16]),
@@ -35,37 +35,8 @@ fn cancellation_precedes_pause_and_releasing_a_pause_is_local_to_the_turn() -> R
         control(identity, canceled.id, true, true, false)?;
         let stop = checkpoint().expect_err("worker ignored cancellation");
         assert!(stop.is::<Canceled>(), "{stop:#}");
-        assert!(
-            !paused_at_boundary(),
-            "cancellation must take precedence over a pause boundary"
-        );
         Ok(())
     })?;
     checkpoint()?;
-
-    let paused = grant(identity, 5);
-    activate(&paused)?;
-    run(paused.clone(), || {
-        assert!(!paused_at_boundary());
-        control(identity, paused.id, true, false, false)?;
-        assert!(paused_at_boundary());
-        // A turn that ended on the pause finishes its bookkeeping without parking,
-        // and still stops for cancellation.
-        {
-            let _turn = pause_turn();
-            release_pause_wait();
-            assert!(pause_released());
-            checkpoint()?;
-        }
-        // The release ends with its turn: a later turn of the same grant parks
-        // on the pause again instead of running batches while paused.
-        assert!(!pause_released());
-        assert!(paused_at_boundary());
-        control(identity, paused.id, false, false, false)?;
-        assert!(!paused_at_boundary());
-        checkpoint()?;
-        Ok(())
-    })?;
-    assert!(!paused_at_boundary(), "no grant outside accepted work");
     Ok(())
 }

@@ -200,7 +200,11 @@ bounded bytes are rechecked against retained handles/path objects before the
 original recovery under the still-held ServiceLease. Preview scratch is owned
 by the private native control root and is never persisted as registry authority.
 
-A retained canceled job vetoes automatic semantic setup for its own project. The registry checks the worker lease and project epoch before exposing that veto. Its immediate enqueue transaction checks cancellation again alongside the watch, active job and engine/settings signature gates.
+The service does not schedule semantic setup. New registries omit the
+retired `service_provider_drains` table. Existing drain rows and
+`provider-completions/` files remain outside service admission and recovery.
+A checkpoint may retain the legacy table's schema commitment with no row
+observation. Installer replacement owns termination of predecessor images.
 
 ## Bounded lexical check in automatic Verify
 
@@ -312,12 +316,16 @@ schema changes; only rows and dead files are deleted.
   registration with a cleared cleanup guard and an exact removal receipt.
   Readers still use the retained registration for source overlap checks. Test:
   `source_change::tests::retirement_evidence::acknowledged_retirement_cleanup_deletes_the_tombstone_and_frees_its_fence`.
-- **`index-catalog-upgrade.json`** no longer refuses startup. With no owner
-  fence nothing admitted it and nothing reads it, so the read-write open and
-  Genesis admission delete it (`genesis::retire_dead_upgrade_journal`); under a
-  `catalog_upgrade` owner fence it stays and the fence refuses on its own.
-  `index-catalog-genesis.json` and the schema-11 backups are kept. Test:
-  `genesis::tests::competing_intents_unexplained_fences_and_missing_owned_database_refuse`.
+- **`index-catalog-upgrade.json`** is preserved without reading its contents.
+  An unfenced receipt grants no authority. A predecessor receipt under an
+  owner fence refuses startup and directs the user to fresh setup and rebuilding
+  every index.
+- **`index-catalog-genesis.json`** uses schema 2 with row fingerprint
+  `airk/catalog-legacy-rows/2`. Genesis emptiness and fingerprinting skip
+  the retired `service_provider_drains` table. Earlier receipts and schema-11
+  backups remain unchanged. An unfinished schema-1 operation refuses with the
+  same fresh-setup and rebuild instruction. A settled schema-1 receipt retains
+  read-only validation of its completed native identity.
 
 ## Split-written catalogs (decision 85)
 

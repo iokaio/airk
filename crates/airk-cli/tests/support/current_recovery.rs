@@ -21,21 +21,6 @@ fn crash_child() -> Result<()> {
         "project-a",
     )?;
     let store = collection.selected_store()?;
-    // Preserve the installed fixture's executable-owned model references
-    // while constructing the interrupted Current transaction.
-    let runtime = std::env::var_os("AIRK_RUNTIME_CRASH_RUNTIME")
-        .context("missing owner runtime for interrupted Current update")?;
-    #[cfg(feature = "bundled-model")]
-    let store = store.with_embedded_service_models(
-        std::path::Path::new(&runtime),
-        airk_cli::bundled_assets::default_plan()?,
-        Arc::new(airk_cli::bundled_assets::EmbeddedAssets),
-    )?;
-    #[cfg(not(feature = "bundled-model"))]
-    let store = store.with_service_models(
-        std::path::Path::new(&runtime),
-        airk_cli::bundled_assets::default_plan()?,
-    )?;
     let owner: Value =
         serde_json::from_slice(&fs::read(store.directory().join("current-owner.json"))?)?;
     let scope: CurrentScope = serde_json::from_value(owner["scope"].clone())?;
@@ -58,7 +43,6 @@ fn crash_child() -> Result<()> {
         &[ArtifactChange::Upsert(Box::new(CapturedInput::new(
             artifact,
         )))],
-        None,
         &mut |stage| {
             if stage
                 == if boundary == "applying" {
@@ -91,13 +75,7 @@ fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_ol
                 data.path(),
                 std::time::Instant::now() + Duration::from_secs(90),
             )?;
-            service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
-            service.job(airk_core::service::JobKind::Index);
-            service.settle_reviewed_index(
-                root.path(),
-                data.path(),
-                std::time::Instant::now() + Duration::from_secs(90),
-            )?;
+
             super::source_runtime::pause_and_wait(&service)?;
             let ready = common::published_status(root.path(), data.path(), "project-a")?;
             let old: airk_core::identity::RevisionToken = ready["publication"]["token"]
@@ -116,7 +94,6 @@ fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_ol
                             boundary,
                         ))?,
                     );
-                child.env("AIRK_RUNTIME_CRASH_RUNTIME", &service.control);
                 let output = child.output()?;
                 ensure!(
                     output.status.code() == Some(73),

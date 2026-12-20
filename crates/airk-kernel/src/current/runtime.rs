@@ -65,7 +65,6 @@ pub(crate) struct RequestPublication(std::sync::Mutex<Option<Arc<CurrentRead>>>)
 struct SearchPresentation<'a> {
     node: &'a airk_core::SearchNodeFilter,
     navigation: bool,
-    automatic_limit: bool,
 }
 
 impl Kernel {
@@ -83,31 +82,35 @@ impl Kernel {
         mark("status_source_policy_started");
         self.require_source_policy_scope()?;
         let source_policy = self.source_policy_observation()?;
+        let retired = self.retired_vector_inputs()?;
+        let blocked = |error| {
+            self.attach_rebuild_observation(serde_json::json!({
+                "schema": "airk.index.status/2",
+                "version": env!("CARGO_PKG_VERSION"),
+                "health": "needs_attention",
+                "index_state": "unavailable",
+                "collection": self.collection,
+                "generation": null,
+                "publication": null,
+                "files": null,
+                "chunks": null,
+                "source_policy": source_policy,
+                "freshness": {"state":"blocked", "live_source_verified":false},
+                "discovery_readiness": {"state":"unknown"},
+                "retired_vector_inputs": retired,
+                "index_error": error,
+            }))
+        };
         if self.source_policy_for_work().is_err() {
-            return self.attach_rebuild_observation(
-                serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"health":"needs_attention","index_state":"unavailable","collection":self.collection,"generation":null,"publication":null,"files":null,"chunks":null,"indexed_vectors":null,"source_policy":source_policy,"freshness":{"state":"blocked","live_source_verified":false},"discovery_readiness":{"state":"unknown"},"semantic_readiness":{"state":"unknown"},"error":crate::SourcePolicyReadUnavailable.receipt()["error"]}),
-            );
+            return blocked(crate::SourcePolicyReadUnavailable.receipt()["error"].clone());
         }
         mark("status_publication_reader_started");
         let read = match self.metadata_reader() {
             Ok(read) => read,
-            Err(error) => {
-                let Some(refusal) =
-                    error.downcast_ref::<airk_core::readiness::VectorEngineReindexRequired>()
-                else {
-                    return Err(error);
-                };
-                return self.attach_rebuild_observation(serde_json::json!({
-                    "version": env!("CARGO_PKG_VERSION"), "health": "needs_attention",
-                    "index_state": "unavailable", "collection": refusal.collection,
-                    "generation": refusal.indexed_revision.generation,
-                    "publication": {"token": refusal.indexed_revision},
-                    "files": null, "chunks": null, "indexed_vectors": null,
-                    "source_policy": source_policy, "freshness": {"state":"blocked","live_source_verified":false},
-                    "discovery_readiness":{"state":"unknown"}, "semantic_readiness":{"state":"unavailable"},
-                    "index_error": refusal,
-                }));
+            Err(error) if error.is::<airk_store::index::IncompatibleIndex>() => {
+                return blocked(airk_core::readiness::IncompatibleIndex.receipt()["error"].clone());
             }
+            Err(error) => return Err(error),
         };
         mark("status_publication_reader_finished");
         self.require_index_metadata(&read)?;
@@ -115,22 +118,9 @@ impl Kernel {
             .collection_state()?
             .context("current collection configuration missing")?;
         mark("status_collection_metadata_finished");
-        let policy = super::enrichment::read_policy(&read, &self.store)?;
-        let mut semantic =
-            super::enrichment::readiness_with_state(&read, &self.store, &state, policy)?;
-        let legacy_adoption = crate::legacy_adoption::current_observation(&self.store, &read)?;
-        if let Some(legacy) = &legacy_adoption {
-            legacy.qualify(&mut semantic);
-        }
         let discovery = super::progress::readiness_with_state(&read, &self.store, &state)?;
-        let pending = crate::shared_models::semantic_upgrade_pending(
-            &self.store,
-            state.configuration.model.as_ref(),
-        )?;
         let freshness = self.changes_freshness();
-        let health = if semantic.state == airk_core::readiness::SemanticState::Failed
-            || discovery.state == airk_core::readiness::DiscoveryState::Failed
-        {
+        let health = if discovery.state == airk_core::readiness::DiscoveryState::Failed {
             "needs_attention"
         } else {
             match freshness.state {
@@ -141,37 +131,21 @@ impl Kernel {
                 airk_core::changes::FreshnessState::Paused => "paused",
                 airk_core::changes::FreshnessState::Unavailable
                 | airk_core::changes::FreshnessState::Unregistered => "unknown",
-                airk_core::changes::FreshnessState::Idle => {
-                    if matches!(
-                        semantic.state,
-                        airk_core::readiness::SemanticState::Pending
-                            | airk_core::readiness::SemanticState::Partial
-                    ) {
-                        "updating"
-                    } else {
-                        "ok"
-                    }
-                }
+                airk_core::changes::FreshnessState::Idle => "ok",
             }
         };
-        let mut result = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"health":health,"index_state":"available","collection":self.collection,
-            "generation":read.head().sequence,"publication":{"token":envelope(&read)?.token},"files":state.counts.files,
-            "chunks":state.counts.chunks,"indexed_vectors":if pending {0}else{read.head().graph_head.live_nodes},
+        let mut result = serde_json::json!({
+            "schema":"airk.index.status/2", "version":env!("CARGO_PKG_VERSION"),
+            "health":health, "index_state":"available", "collection":self.collection,
+            "generation":read.head().sequence, "publication":{"token":envelope(&read)?.token},
+            "files":state.counts.files, "chunks":state.counts.chunks,
             "freshness":{"state":freshness.state,"live_source_verified":freshness.live_source_verified},
-            "discovery_readiness":{"state":discovery.state},"semantic_readiness":{"state":semantic.state,"completed_artifacts":semantic.completed_artifacts,"selected_artifacts":semantic.selected_artifacts}});
-        if let Some(identity) = read.vector_identity()? {
-            result["vector_identity"] = serde_json::to_value(identity)?;
-        }
+            "discovery_readiness":{"state":discovery.state}, "retired_vector_inputs":retired,
+        });
         if let Some(source_policy) = source_policy {
             result["source_policy"] = source_policy;
         }
-        if state.counts.vector_unavailable > 0 {
-            result["vector_unavailable_artifacts"] = state.counts.vector_unavailable.into();
-        }
-        if let Some(legacy) = legacy_adoption {
-            // Adopted semantics need the same complete readiness qualification
-            // in summary and diagnostics, not a misleading Disabled shorthand.
-            result["semantic_readiness"] = serde_json::to_value(&semantic)?;
+        if let Some(legacy) = crate::legacy_adoption::current_observation(&self.store, &read)? {
             result["legacy_adoption"] = legacy.observation;
         }
         mark("status_rebuild_observation_started");
@@ -180,18 +154,40 @@ impl Kernel {
         result
     }
 
+    /// Record presence at the service-owned runtime root during project open.
+    pub fn with_retired_runtime_models(mut self, runtime: &std::path::Path) -> Self {
+        self.retired_runtime_models =
+            std::fs::symlink_metadata(runtime.join("model-files-1.4")).is_ok();
+        self
+    }
+
+    // These are fixed ownership-relative names. Presence reports the retired input
+    // without opening it, including a damaged file or a dangling link.
+    pub(crate) fn retired_vector_inputs(&self) -> Result<Vec<&'static str>> {
+        if self.scoped_read_fingerprint()?.is_some() {
+            return Ok(Vec::new());
+        }
+        let mut inputs = airk_store::reset::retired_vector_assets(self.store.directory())?;
+        if let Some(collection) = &self.service_collection {
+            inputs.extend(collection.retained_retired_vector_assets()?);
+        }
+        match std::fs::symlink_metadata(self.data_root.join("models/local")) {
+            Ok(_) => inputs.push("models/local"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        if self.retired_runtime_models {
+            inputs.push("model-files-1.4");
+        }
+        inputs.sort_unstable();
+        inputs.dedup();
+        Ok(inputs)
+    }
+
     pub fn maintain_current(&self) -> Result<airk_store::current::maintenance::ReclamationReport> {
         let scope = self.current_scope()?.context("workspace is not indexed")?;
         let writer = self.store.lock()?;
         self.store.reclaim_current_objects(&writer, &scope)
-    }
-
-    pub fn require_current_vector_engine(&self) -> Result<()> {
-        self.store.check_vector_publication(
-            &self.root_id(),
-            &self.collection,
-            self.store.shared_model_runtime(),
-        )
     }
 
     pub(crate) fn current_scope(&self) -> Result<Option<CurrentScope>> {
@@ -322,14 +318,12 @@ impl Kernel {
             .context("current collection configuration missing")?;
         let analysis = read.analysis(&self.store)?;
         let c = &state.configuration;
-        let mut semantic_readiness = super::enrichment::readiness(&read, &self.store)?;
         let legacy_adoption = crate::legacy_adoption::current_observation(&self.store, &read)?;
-        if let Some(legacy) = &legacy_adoption {
-            legacy.qualify(&mut semantic_readiness);
-        }
         let discovery_readiness = super::progress::readiness(&read, &self.store)?;
         let rebuild = self.rebuild_metadata()?;
         Ok(Status {
+            schema: "airk.index.status/2",
+            retired_vector_inputs: self.retired_vector_inputs()?,
             rebuild: rebuild.observation,
             rebuild_unavailable: rebuild.unavailable,
             legacy_adoption: legacy_adoption.map(|legacy| legacy.observation),
@@ -346,7 +340,6 @@ impl Kernel {
                 pending_or_unknown: false,
             },
             publication: Some(envelope(&read)?),
-            semantic_readiness,
             discovery_readiness,
             source_roots: c
                 .roots
@@ -362,23 +355,6 @@ impl Kernel {
             extractor_version: c.extractor_version.clone(),
             exact_fact_backend: "sqlite",
             lexical_backend: "sqlite-fts5-current",
-            vector_backend: "microsoft-diskann-0.59.0/airk-current-provider",
-            local_model_ready: c.model.is_some()
-                && !crate::shared_models::semantic_upgrade_pending(&self.store, c.model.as_ref())?,
-            vectors_enabled: self.vectors_enabled()?,
-            indexed_vectors: if crate::shared_models::semantic_upgrade_pending(
-                &self.store,
-                c.model.as_ref(),
-            )? {
-                0
-            } else {
-                read.head().graph_head.live_nodes as usize
-            },
-            vector_identity: read.vector_identity()?,
-            vector_selection_digest: Some(c.vector_selection.digest()?),
-            vector_eligible_artifacts: usize::try_from(state.counts.vector_eligible)?,
-            vector_excluded_artifacts: usize::try_from(state.counts.vector_excluded)?,
-            vector_unavailable_artifacts: usize::try_from(state.counts.vector_unavailable)?,
             semantic_producer: analysis.as_ref().map(|a| a.manifest.producer.clone()),
             imported_facts: analysis.as_ref().map_or(0, |a| a.facts.len()),
             imported_relationships: analysis.as_ref().map_or(0, |a| a.relationships.len()),
@@ -425,7 +401,6 @@ impl Kernel {
             SearchPresentation {
                 navigation: false,
                 node: &airk_core::SearchNodeFilter::default(),
-                automatic_limit: false,
             },
         )
         .map(|response| response.evidence)
@@ -439,24 +414,11 @@ impl Kernel {
         snippet_bytes: Option<usize>,
         filters: &airk_core::SearchFilters,
     ) -> Result<super::SearchWithDefinitionsResponse> {
-        self.search_response_with_adaptive_limit(query, mode, snippet_bytes, filters, false)
-    }
-
-    /// Carries the caller's omitted result limit into the canonical Search selection.
-    pub fn search_response_with_adaptive_limit(
-        &self,
-        query: &SearchQuery,
-        mode: super::CurrentSearchMode,
-        snippet_bytes: Option<usize>,
-        filters: &airk_core::SearchFilters,
-        automatic_limit: bool,
-    ) -> Result<super::SearchWithDefinitionsResponse> {
         self.search_response_in_node(
             query,
             mode,
             snippet_bytes,
             filters,
-            automatic_limit,
             &airk_core::SearchNodeFilter::default(),
         )
     }
@@ -468,7 +430,6 @@ impl Kernel {
         mode: super::CurrentSearchMode,
         snippet_bytes: Option<usize>,
         filters: &airk_core::SearchFilters,
-        automatic_limit: bool,
         node: &airk_core::SearchNodeFilter,
     ) -> Result<super::SearchWithDefinitionsResponse> {
         self.search_response_on_read(
@@ -480,7 +441,6 @@ impl Kernel {
             SearchPresentation {
                 navigation: true,
                 node,
-                automatic_limit,
             },
         )
     }
@@ -500,66 +460,6 @@ impl Kernel {
             .map(|_| std::time::Instant::now());
         let node = self.search_node_scope(&read, presentation.node)?;
         let disclose_readiness = !read.selected_scope_restricts_paths();
-        if matches!(
-            mode,
-            super::CurrentSearchMode::Vector | super::CurrentSearchMode::Hybrid
-        ) {
-            anyhow::ensure!(
-                self.vectors_enabled()?,
-                "vector search is disabled for this collection"
-            );
-        }
-        let requested_mode = mode.into();
-        let mode =
-            if matches!(mode, super::CurrentSearchMode::Default) && !self.vectors_enabled()? {
-                super::CurrentSearchMode::Lexical
-            } else {
-                mode
-            };
-        let allow_structure = super::search::v2::active()?
-            == super::search::v2::SearchProfile::StructuralDefinitions
-            && matches!(
-                mode,
-                super::CurrentSearchMode::Default | super::CurrentSearchMode::Hybrid
-            );
-        let early_definitions = if allow_structure {
-            query.validate()?;
-            filters.validate()?;
-            Some(super::search::definition_hints(
-                &self.store,
-                &read,
-                query,
-                filters,
-                node.as_ref(),
-            )?)
-        } else {
-            None
-        };
-        let structure = match &early_definitions {
-            Some(hints) => self.structural_search_hits(
-                &read,
-                hints,
-                snippet_bytes.unwrap_or(768).min(query.max_bytes),
-            )?,
-            None => Vec::new(),
-        };
-        #[cfg(feature = "test-support")]
-        if allow_structure
-            && std::env::var("AIRK_ARBITER_EVALUATION_SEARCH").as_deref()
-                == Ok("structural_definitions")
-        {
-            use sha2::{Digest, Sha256};
-            let citations: Vec<_> = structure.iter().map(|hit| &hit.citation).collect();
-            eprintln!(
-                "AIRK_SEARCH_STRUCTURE {}",
-                serde_json::json!({
-                    "query_sha256": format!("{:x}", Sha256::digest(query.text.as_bytes())),
-                    "publication": read.token()?,
-                    "analysis_available": read.resource_reference("analysis")?.is_some(),
-                    "citations": citations,
-                })
-            );
-        }
         let evidence = super::search::search_current_read_with_filters(
             &self.store,
             read.clone(),
@@ -568,11 +468,8 @@ impl Kernel {
             query,
             Arc::new(|_| Ok(())),
             super::search::SearchOptions {
-                requested_mode: Some(requested_mode),
                 snippet_bytes,
-                automatic_limit: presentation.automatic_limit,
                 filters,
-                structural_hits: &structure,
                 node: node.as_ref(),
             },
         )?;
@@ -582,7 +479,6 @@ impl Kernel {
                 self.collection.clone(),
                 revision(evidence.token),
             )),
-            semantic_readiness: disclose_readiness.then_some(evidence.semantic_readiness),
             discovery_readiness: disclose_readiness.then_some(evidence.discovery_readiness),
             generation: evidence.token.sequence,
             collection: evidence.collection,
@@ -590,16 +486,7 @@ impl Kernel {
             truncated: evidence.truncated,
         };
         let definitions = if presentation.navigation {
-            match early_definitions {
-                Some(hints) => hints,
-                None => super::search::definition_hints(
-                    &self.store,
-                    &read,
-                    query,
-                    filters,
-                    node.as_ref(),
-                )?,
-            }
+            super::search::definition_hints(&self.store, &read, query, filters, node.as_ref())?
         } else {
             Vec::new()
         };
@@ -616,54 +503,6 @@ impl Kernel {
             evidence: response,
             definitions,
         })
-    }
-
-    pub(super) fn structural_search_hits(
-        &self,
-        read: &CurrentRead,
-        definitions: &[super::DefinitionHint],
-        max_bytes: usize,
-    ) -> Result<Vec<airk_core::Hit>> {
-        let mut hits: Vec<airk_core::Hit> = Vec::new();
-        for hint in definitions {
-            if !hint.complete || hint.total_matches != Some(1) {
-                continue;
-            }
-            let [target] = hint.matches.as_slice() else {
-                continue;
-            };
-            let citation = &target.citation;
-            if !matches!(citation.location, airk_core::DocumentLocation::Lines { .. }) {
-                continue;
-            }
-            let start = citation.start_line;
-            let end = citation.end_line.min(start.saturating_add(6));
-            let result = self.current_read_lines(
-                read,
-                &citation.path,
-                LineSelection::Range { start, end },
-                max_bytes,
-            )?;
-            let Some(hit) = result.hits.into_iter().next().filter(|hit| {
-                !hit.truncated
-                    && !hit.text.is_empty()
-                    && hit.citation.content_hash == citation.content_hash
-                    && hit.citation.start_line == start
-                    && hit.citation.end_line == end
-            }) else {
-                continue;
-            };
-            if !hits
-                .iter()
-                .any(|existing| super::search::same_citation(&existing.citation, &hit.citation))
-            {
-                hits.push(hit);
-                if hits.len() == 2 {
-                    break;
-                }
-            }
-        }
-        Ok(hits)
     }
 
     pub(crate) fn current_artifact(
@@ -764,7 +603,6 @@ impl Kernel {
                 return Ok(SearchResponse {
                     execution: None,
                     publication: Some(envelope(read)?),
-                    semantic_readiness: None,
                     discovery_readiness: None,
                     generation: read.head().sequence,
                     collection: self.collection.clone(),
@@ -873,7 +711,6 @@ impl Kernel {
         let state = read
             .collection_state()?
             .context("current configuration missing")?;
-        let selection = &state.configuration.vector_selection;
         let scalars = if read.private_query_eligible()? {
             read.observe_private_integrity(read.file_scalars(path))?
         } else {
@@ -899,10 +736,10 @@ impl Kernel {
             None
         };
         Ok(FileInfo {
+            schema: "airk.index.file-info/2",
             legacy_saved_evidence: legacy.cloned().map(|origin| {
                 crate::legacy_adoption::LegacySavedFileCompatibility {
                     origin,
-                    vector_selection_available: false,
                     profile_families_available: false,
                 }
             }),
@@ -931,19 +768,6 @@ impl Kernel {
             } else {
                 "extracted-text; cite original location"
             },
-            vector_selection: if legacy.is_some() {
-                airk_core::vector_selection::VectorSelectionDecision {
-                    eligible: false,
-                    excluded_by: None,
-                }
-            } else {
-                selection.decision(
-                    path,
-                    profile.context("current extraction profile missing")?,
-                    &artifact.language,
-                )?
-            },
-            vector_selection_digest: selection.digest()?,
         })
     }
 

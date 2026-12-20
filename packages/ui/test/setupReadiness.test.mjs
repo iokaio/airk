@@ -29,7 +29,6 @@ test('setupReadiness lists applicable rows in order and marks every unread fact 
     ['R2', 'AIRK Service is running', false, 'not_known'],
     ['R5', 'A folder is indexed', false, 'not_known'],
     ['R6', 'Text search is ready', false, 'not_known'],
-    ['R7', 'Meaning-based search is ready', true, 'not_known'],
     ['R8', 'The folder belongs to a project that Workbench and agents can search', false, 'not_known'],
     ['R9', 'An agent is installed and signed in', true, 'not_known'],
     ['R10', 'Your agent can reach AIRK', true, 'not_known'],
@@ -43,7 +42,6 @@ test('setupReadiness lists applicable rows in order and marks every unread fact 
     ['R4', 'Native execution is on', false, 'not_known'],
     ['R5', 'A folder is indexed', false, 'not_known'],
     ['R6', 'Text search is ready', false, 'not_known'],
-    ['R7', 'Meaning-based search is ready', true, 'not_known'],
     ['R8', 'The folder belongs to a project that Workbench and agents can search', false, 'not_known'],
     ['R9', 'An agent is installed and signed in', true, 'not_known'],
     ['R10', 'Your agent can reach AIRK', true, 'not_known'],
@@ -100,15 +98,12 @@ test('an index still building and an index in no project report waiting and next
   const building = setupReadiness({
     host: 'browser', installed: true, serviceRunning: true, indexCount: 1,
     textReady: 'building', textFilesDone: 312, textFilesTotal: 1040,
-    vectorsReady: 'building', projectHasIndex: true,
+    projectHasIndex: true,
   });
   assert.equal(byId(building, 'R5').state, 'done');
   assert.equal(byId(building, 'R6').state, 'waiting');
   assert.equal(byId(building, 'R6').sentence, 'Reading files 312 of 1,040.');
   assert.deepEqual(byId(building, 'R6').action, { label: 'View progress' });
-  assert.equal(byId(building, 'R7').state, 'waiting');
-  assert.equal(byId(building, 'R7').sentence, 'Meaning-based search improves when vector building finishes.');
-  assert.equal(byId(building, 'R7').action, undefined);
   assert.equal(firstUnmet(building)?.id, 'R6');
 
   const stopped = setupReadiness({ host: 'browser', installed: true, serviceRunning: true, indexCount: 1, textReady: 'failed', projectHasIndex: true });
@@ -146,18 +141,17 @@ test('an index still building and an index in no project report waiting and next
   assert.deepEqual(byId(folderUnindexed, 'R5').action, { label: 'Add this folder' });
 });
 
-test('search is never blocked on vectors, agents or helper, and ready installs settle all rows', async () => {
+test('search opens while agent and helper checks are pending', async () => {
   const { setupReadiness, firstUnmet } = await load();
   const projectId = 'prj_0123456789abcdef0123456789abcdef';
 
   const searchReady = setupReadiness({
     host: 'browser', projectId, installed: true, serviceRunning: true, indexCount: 2,
-    textReady: 'ready', vectorsReady: 'building', projectHasIndex: true,
+    textReady: 'ready', projectHasIndex: true,
     agentReady: 'not_signed_in', agentStatusLabel: 'Not signed in. Run `claude auth login`.',
     helperRunning: false,
   });
   for (const id of ['R1', 'R2', 'R5', 'R6', 'R8']) assert.equal(byId(searchReady, id).state, 'done', id);
-  assert.equal(byId(searchReady, 'R7').state, 'waiting');
   assert.equal(byId(searchReady, 'R9').state, 'next');
   assert.deepEqual(byId(searchReady, 'R9').action, { label: 'Copy command', command: 'claude auth login' });
   assert.equal(byId(searchReady, 'R10').state, 'not_known');
@@ -170,7 +164,7 @@ test('search is never blocked on vectors, agents or helper, and ready installs s
 
   const allDone = setupReadiness({
     host: 'browser', projectId, installed: true, serviceRunning: true, indexCount: 2,
-    textReady: 'ready', vectorsReady: 'ready', projectHasIndex: true,
+    textReady: 'ready', projectHasIndex: true,
     agentReady: 'ready', agentConnected: true, helperRunning: true,
   });
   for (const row of allDone) assert.equal(row.state, 'done', row.id);

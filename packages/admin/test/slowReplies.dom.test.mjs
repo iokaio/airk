@@ -28,7 +28,7 @@ const catalog = {
   sources: [{ kind: 'source', value: { id: sourceId, index_id: indexId, canonical_path: source, enabled: true, owner: true, aliases: [] } }],
 };
 const status = { version: '1.9.1', health: 'unknown', index_state: 'available', publication: { token: 'p-4' }, files: 12, chunks: 40, indexed_vectors: 40,
-  semantic_readiness: { state: 'ready', completed_artifacts: 12, selected_artifacts: 12 }, freshness: { state: 'unavailable', live_source_verified: false } };
+  freshness: { state: 'unavailable', live_source_verified: false } };
 
 /** What the service answers when it is not slow. */
 function answer(operation, body, state) {
@@ -222,8 +222,7 @@ test('An index: a slow indexing status says so and leaves the index usable', opt
   }));
 
 for (const [name, operation, settled, other] of [
-  ['Watch for file changes', 'indexes.watch_state', 'On | Stop watching…', ['Meaning-based search', 'On | Turn off…']],
-  ['Meaning-based search', 'usage.document', 'On | Turn off…', ['Watch for file changes', 'On | Stop watching…']],
+  ['Watch for file changes', 'indexes.watch_state', 'On | Stop watching…', ['Indexing', 'On | Pause indexing…']],
 ]) test(`An index: a slow reading of "${name}" holds back only its own row`, options, () =>
   slowly(indexPage, read(operation), async ({ see, click, reply }) => {
     await see(heading('Field Notes'));

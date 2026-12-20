@@ -4,7 +4,7 @@ import { textIndexCounts } from './indexProgress';
 // and handles the actions; the order and the words are the same everywhere.
 import { helperCommand, signInCommand } from './workbench/composeDraft';
 
-export type SetupRowId = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6' | 'R7' | 'R8' | 'R9' | 'R10' | 'R11' | 'R12';
+export type SetupRowId = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6' | 'R8' | 'R9' | 'R10' | 'R11' | 'R12';
 export type SetupState = 'done' | 'next' | 'waiting' | 'not_known';
 export type SetupAction = { label: string; command?: string };
 export type SetupRow = {
@@ -24,7 +24,6 @@ export type SetupFacts = {
   textReady?: 'ready' | 'building' | 'failed';
   textFilesDone?: number;
   textFilesTotal?: number;
-  vectorsReady?: 'ready' | 'building';
   projectHasIndex?: boolean;
   /** VS Code only: the folders that this window may read are chosen. */
   windowScopeReady?: boolean;
@@ -63,9 +62,6 @@ export function setupReadiness(facts: SetupFacts): SetupRow[] {
     browser ? 'Add a folder so that AIRK can index it.' : 'This folder is not indexed.',
     { label: browser ? 'Add a folder' : 'Add this folder' }));
   add('R6', 'Text search is ready', textStep(facts, unread));
-  add('R7', 'Meaning-based search is ready', facts.vectorsReady === undefined ? unread('meaning-based search')
-    : facts.vectorsReady === 'ready' ? { state: 'done', sentence: 'Meaning-based search is ready.' }
-      : { state: 'waiting', sentence: 'Meaning-based search improves when vector building finishes.' }, true);
   add('R8', 'The folder belongs to a project that Workbench and agents can search', projectStep(facts, unread));
   add('R9', 'An agent is installed and signed in', agentStep(facts, unread, copy), true);
   add('R10', 'Your agent can reach AIRK', either(facts.agentConnected, 'your agent’s connection', 'Your agent can reach AIRK.',

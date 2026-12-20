@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Emitted from packages/ui/src/setupReadiness.ts by scripts/build-explorer.cjs.
-export type SetupRowId = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6' | 'R7' | 'R8' | 'R9' | 'R10' | 'R11' | 'R12';
+export type SetupRowId = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6' | 'R8' | 'R9' | 'R10' | 'R11' | 'R12';
 export type SetupState = 'done' | 'next' | 'waiting' | 'not_known';
 export type SetupAction = {
     label: string;
@@ -26,7 +26,6 @@ export type SetupFacts = {
     textReady?: 'ready' | 'building' | 'failed';
     textFilesDone?: number;
     textFilesTotal?: number;
-    vectorsReady?: 'ready' | 'building';
     projectHasIndex?: boolean;
     /** VS Code only: the folders that this window may read are chosen. */
     windowScopeReady?: boolean;

@@ -4,7 +4,6 @@ use super::*;
 use std::fs;
 
 const ORIGINAL_SOURCE: &[u8] = b"unchanged native diagnostic fixture\n";
-const JSON_EOF: &str = "0: EOF while parsing an object at line 1 column 1\n";
 
 fn fixture() -> Result<(tempfile::TempDir, Kernel, airk_store::FileStore)> {
     let fixture = airk_host::test_support::tempdir()?;
@@ -19,11 +18,7 @@ fn fixture_at(base: &std::path::Path) -> Result<(Kernel, airk_store::FileStore)>
     fs::create_dir_all(&data)?;
     fs::write(source.join("memo.txt"), ORIGINAL_SOURCE)?;
     let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "fixture")?;
-    kernel.configure_vectors(false)?;
     kernel.index()?;
-    // A vector setting exists, but no model is installed. Metadata must refuse
-    // before inference admission or any publication for the new source.
-    kernel.configure_vectors(true)?;
     fs::write(source.join("pending.txt"), b"unpublished source\n")?;
     let collection = airk_store::service::collection::Collection::existing(
         &data,
@@ -90,7 +85,6 @@ fn corrupt_plain_scope_keeps_exact_stage_across_index_paths() -> Result<()> {
     let bare = store
         .current_scope(source.to_str().unwrap(), "fixture")
         .err();
-    let settings = kernel.vectors_enabled().err();
     let failures = index_failures(&kernel);
     assert_eq!(
         database.execute("UPDATE meta SET value=?1 WHERE key='scope'", [&original])?,
@@ -100,15 +94,6 @@ fn corrupt_plain_scope_keeps_exact_stage_across_index_paths() -> Result<()> {
     assert_eq!(
         airk_kernel::diagnostics::indexing_failure_code(&bare).as_deref(),
         Some("metadata_incomplete")
-    );
-    let settings = settings.context("vector policy admitted a corrupt current scope")?;
-    assert_eq!(
-        airk_kernel::diagnostics::indexing_failure_code(&settings).as_deref(),
-        Some("metadata_incomplete")
-    );
-    assert_eq!(
-        airk_host::service_logs::FailureDetail::capture(&settings).chain,
-        JSON_EOF
     );
     assert_index_failures(
         failures,
@@ -138,28 +123,7 @@ fn corrupt_plain_scope_keeps_exact_stage_across_index_paths() -> Result<()> {
 }
 
 #[test]
-fn corrupt_vector_settings_refuse_before_any_plain_publication() -> Result<()> {
-    let (_fixture, kernel, store) = fixture()?;
-    let publication = kernel.status()?.publication;
-    let path = store.directory().join("vector-policy.json");
-    let original = fs::read(&path)?;
-    fs::write(&path, b"{")?;
-    let failures = index_failures(&kernel);
-    fs::write(&path, &original)?;
-    assert_index_failures(
-        failures,
-        "index_vector_settings_metadata_incomplete",
-        "0: vector_settings\n1: EOF while parsing an object at line 1 column 1\n",
-    )?;
-    assert_eq!(fs::read(&path)?, original);
-    assert_eq!(kernel.status()?.publication, publication);
-    assert_eq!(kernel.list_files("", 2, 4096)?.paths, ["memo.txt"]);
-    assert_eq!(fs::read(kernel.root().join("memo.txt"))?, ORIGINAL_SOURCE);
-    Ok(())
-}
-
-#[test]
-fn previous_vector_engine_worker_only_builds_an_explicit_registered_job() -> Result<()> {
+fn previous_index_worker_only_builds_an_explicit_registered_job() -> Result<()> {
     use airk_core::{identity::Incarnation, service::RequestKey};
     use airk_store::service::{ProjectLease, registry::ServiceRegistry};
     use sha2::{Digest, Sha256};
@@ -200,30 +164,11 @@ fn previous_vector_engine_worker_only_builds_an_explicit_registered_job() -> Res
         .execute("UPDATE meta SET value=?1 WHERE key='scope'", [scope])?;
     let before = fs::read(&database)?;
     let old = kernel.status_summary()?["index_error"].clone();
-    assert_eq!(old["code"], "vector_engine_reindex_required");
-    for _ in 0..2 {
-        assert!(previous_vector_publication(&kernel)?);
-        reconcile_semantic_setup(
-            &kernel,
-            &mut registry,
-            &lease,
-            airk_core::identity::Sha256Digest::from_bytes([3; 32]),
-        )?;
-        assert!(registry.claim_job(&lease)?.is_none());
-        assert_eq!(kernel.status_summary()?["index_error"], old);
-    }
+    assert_eq!(old["code"], "index_old_format");
+    assert_eq!(old["retryable"], false);
+    assert!(registry.claim_job(&lease)?.is_none());
+    assert_eq!(kernel.status_summary()?["index_error"], old);
     assert_eq!(fs::read(&database)?, before);
-    let model = data.join("models/local");
-    fs::create_dir_all(&model)?;
-    let words = br#"{"unchanged":[1.0,0.0],"unpublished":[0.0,1.0]}"#;
-    fs::write(model.join("vocabulary.json"), words)?;
-    fs::write(
-        model.join("model.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "schema":1, "name":"worker test", "license":"Apache-2.0", "dimensions":2,
-            "sha256":format!("{:x}", Sha256::digest(words))
-        }))?,
-    )?;
     let (namespace, epoch) = registry.request_epoch()?;
     let receipt = registry.enqueue(
         project.binding,

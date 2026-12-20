@@ -301,7 +301,7 @@ export function searchPageComponents<N>(h: View<N>) {
     h('p', null, rest ? `AIRK has read a part of ${project} and nothing there matches “${query}”.` + (rest === 'more' ? ' Load more results reads on.' : '')
       : `Nothing in ${project} matches “${query}”.`),
     h('p', { class: 'muted' }, kind === 'passages' ? 'Try fewer words, or change Type to Code to look for an exact name.'
-      : 'Try fewer words, or change Type to Passages to search by words or meaning.'));
+      : 'Try fewer words, or change Type to Passages to search indexed text.'));
 
   const BeforeSearch = (): N => h('section', { class: 'wk-card empty' },
     h('p', { class: 'muted' }, 'Search for a name, a setting or a question. Results show the file and lines they come from.'));

@@ -249,10 +249,6 @@ fn validate_arguments(
             let args = typed!(crate::SearchArgs);
             args.node.validate()?;
             evidence!(args);
-            ensure!(
-                !args.semantic || args.mode.is_none(),
-                "choose mode or semantic, not both"
-            );
             airk_core::SearchFilters {
                 language: args.language,
                 evidence_kind: args.evidence_kind.map(Into::into),
@@ -433,6 +429,8 @@ mod tests {
         for (tool, args) in [
             ("airk_search", json!({})),
             ("airk_search", json!({"query":"x","mode":"unknown"})),
+            ("airk_search", json!({"query":"x","mode":"vector"})),
+            ("airk_search", json!({"query":"x","mode":"hybrid"})),
             ("airk_search", json!({"query":"x","limit":0})),
             (
                 "airk_search",

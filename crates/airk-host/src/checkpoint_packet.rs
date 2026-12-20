@@ -30,7 +30,8 @@ pub struct Packet {
     pub state: CheckpointSnapshot,
     pub workers: Vec<crate::project_protocol::WorkerCheckpointObservation>,
     pub source: SourceCheckpointObservation,
-    pub provider: airk_core::inference_provider::CompletionObservation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<airk_core::inference_provider::CompletionObservation>,
 }
 
 pub fn packet_name(operation: Incarnation) -> String {
@@ -110,17 +111,12 @@ pub fn read_packet(control: &Path, operation: Incarnation, sha256: Sha256Digest)
         "native checkpoint packet digest changed"
     );
     let packet: Packet = serde_json::from_slice(&data)?;
-    packet.provider.validate()?;
     packet.source.validate()?;
     ensure!(
-        packet.schema == 1
+        matches!(packet.schema, 1 | 2)
             && packet.operation_id == operation
-            && packet.provider.operation_id == operation
             && packet.source.operation_id == operation
             && packet.source.service == packet.service_instance
-            && packet.provider.provider.service_instance == packet.service_instance
-            && packet.provider.provider.approved_execution_sha256 == packet.execution_sha256
-            && packet.provider.state == airk_core::inference_provider::CompletionState::Complete
             && packet
                 .workers
                 .iter()
@@ -130,15 +126,29 @@ pub fn read_packet(control: &Path, operation: Incarnation, sha256: Sha256Digest)
                     && worker.durable_boundary),
         "native checkpoint packet is incomplete or crossed"
     );
-    ensure!(
-        packet.provider.captured_workers
-            == packet
-                .workers
-                .iter()
-                .map(|worker| worker.identity)
-                .collect::<Vec<_>>(),
-        "native checkpoint packet worker roster changed"
-    );
+    match (packet.schema, &packet.provider) {
+        (1, Some(provider)) => {
+            provider.validate()?;
+            ensure!(
+                provider.operation_id == operation
+                    && provider.provider.service_instance == packet.service_instance
+                    && provider.provider.approved_execution_sha256 == packet.execution_sha256
+                    && provider.state == airk_core::inference_provider::CompletionState::Complete,
+                "native checkpoint packet is incomplete or crossed"
+            );
+            ensure!(
+                provider.captured_workers
+                    == packet
+                        .workers
+                        .iter()
+                        .map(|worker| worker.identity)
+                        .collect::<Vec<_>>(),
+                "native checkpoint packet worker roster changed"
+            );
+        }
+        (2, None) => {}
+        _ => anyhow::bail!("native checkpoint packet has an incompatible provider witness"),
+    }
     packet.state.digest()?;
     Ok(packet)
 }
@@ -208,6 +218,118 @@ impl SourceCheckpointObservation {
             serde_json::to_vec(self)?.len() <= 256 * 1024,
             "source checkpoint receipt capacity exceeded"
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airk_core::{
+        inference_provider::{
+            CompletionBasis, CompletionObservation, CompletionState, ProviderIdentity,
+        },
+        service::WorkerIdentity,
+    };
+
+    #[test]
+    fn checkpoint_packets_keep_schema_one_validation_and_emit_providerless_schema_two() -> Result<()>
+    {
+        let control = crate::test_support::tempdir()?;
+        let control = control.path();
+        let operation = Incarnation::from_bytes([4; 16]);
+        let service = Incarnation::from_bytes([1; 16]);
+        let execution = Sha256Digest::from_bytes([2; 32]);
+        let worker = WorkerIdentity {
+            service,
+            worker: Incarnation::from_bytes([5; 16]),
+            project: Sha256Digest::from_bytes([6; 32]),
+            fencing_generation: 1,
+        };
+        let checkpoint = crate::project_protocol::WorkerCheckpointObservation {
+            schema: 1,
+            identity: worker,
+            operation_id: operation,
+            engine_sha256: execution,
+            admission_closed: true,
+            sealed: true,
+            active_work_grant: None,
+            active_queries: 0,
+            durable_boundary: true,
+        };
+        let provider = CompletionObservation {
+            completion_basis: CompletionBasis::NativeEngineBarrier,
+            schema: 1,
+            provider: ProviderIdentity {
+                schema: 1,
+                service_instance: service,
+                approved_execution_sha256: execution,
+                provider_generation: Incarnation::from_bytes([3; 16]),
+            },
+            operation_id: operation,
+            captured_workers: vec![worker],
+            admitted_high_water: 3,
+            admission_closed: true,
+            queued_outstanding: 0,
+            running_outstanding: 0,
+            callback_outstanding: 0,
+            delivery_outstanding: 0,
+            model_references_outstanding: 0,
+            state: CompletionState::Complete,
+            completion_ledger: None,
+        };
+        let source = SourceCheckpointObservation {
+            schema: 1,
+            operation_id: operation,
+            service,
+            worker: None,
+            process_id: None,
+            exit_boundary: ExitBoundary::NoActiveWatcherAfterNativeExclusion,
+            source_lease_excluded: true,
+            targets: Vec::new(),
+            retained_reconciliations: Vec::new(),
+        };
+        let mut packet = Packet {
+            schema: 1,
+            captured_unix_ms: 1,
+            operation_id: operation,
+            service_instance: service,
+            execution_sha256: execution,
+            candidate_execution_sha256: Sha256Digest::from_bytes([7; 32]),
+            state: airk_store::service::registry::checkpoint::snapshot(control)?,
+            workers: vec![checkpoint],
+            source,
+            provider: Some(provider),
+        };
+        let file = packet_name(operation);
+        let path = control.join(&file);
+        let legacy = serde_json::to_vec(&packet)?;
+        immutable(control, &file, &legacy)?;
+        let digest = packet_digest(control, operation)?;
+        assert_eq!(read_packet(control, operation, digest)?.schema, 1);
+        assert_eq!(std::fs::read(&path)?, legacy);
+
+        // Independently alter the persisted roster while retaining its valid provider witness.
+        packet.workers.clear();
+        let crossed = serde_json::to_vec(&packet)?;
+        std::fs::write(&path, crossed)?;
+        let digest = packet_digest(control, operation)?;
+        let error = read_packet(control, operation, digest)
+            .err()
+            .expect("crossed roster accepted");
+        assert!(error.to_string().contains("worker roster changed"));
+
+        packet.schema = 2;
+        packet.provider = None;
+        let lexical = serde_json::to_vec(&packet)?;
+        assert!(
+            serde_json::from_slice::<serde_json::Value>(&lexical)?
+                .get("provider")
+                .is_none()
+        );
+        std::fs::write(&path, lexical)?;
+        let digest = packet_digest(control, operation)?;
+        assert_eq!(read_packet(control, operation, digest)?.schema, 2);
         Ok(())
     }
 }

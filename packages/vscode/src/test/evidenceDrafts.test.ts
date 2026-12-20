@@ -75,7 +75,7 @@ const combined = (result: Record<string, unknown>, more: Record<string, unknown>
 
 test('an answer names its folders, its passages and what is missing', async () => {
     const { evidenceAnswer } = await import('../workbench/searchProjection');
-    const reply = combined({ semantic_readiness: { state: 'partial' }, discovery_readiness: { state: 'ready' }, truncated: true, total: 3,
+    const reply = combined({ discovery_readiness: { state: 'ready' }, truncated: true, total: 3,
         hits: [{ title: 'High tide', text: 'Record it.', citation: { path: 'guide.md', start_line: 12, end_line: 14, content_hash: 'ab' } }] },
     { cursor: 'page-two', ranking: [{ index_id: index, result_pointer: '/members/0/result/hits/0', origin: { index_id: index, source_root_id: root, project_ids: [project], source_relative_path: 'guide.md' } }] });
     const found = evidenceAnswer(search, reply, name, 'Survey guides');
@@ -84,7 +84,7 @@ test('an answer names its folders, its passages and what is missing', async () =
     assert.deepEqual([row.folder, row.title, row.location, row.text], ['Survey guides', 'High tide', 'guide.md · lines 12–14', 'Record it.']);
     assert.deepEqual([row.source?.origin.source_root_id, row.source?.origin.publication.token, row.source?.start, row.source?.end, row.source?.passage], [root, '7', 12, 14, true]);
     assert.equal(rest.text, 'Showing 1 of 3 results.');
-    assert.deepEqual(found.answer.readiness, ['Meaning-based search partly ready', 'Source discovery ready']);
+    assert.deepEqual(found.answer.readiness, ['Source discovery ready']);
     assert.deepEqual(found.next, { tool: 'airk_search', arguments: { query: 'tide', cursor: 'page-two' } });
 
     const last = evidenceAnswer(found.next!, { ...combined({ hits: [{ title: 'Low tide', text: 'Later.', citation: { path: 'guide.md', start_line: 40 } }] }),

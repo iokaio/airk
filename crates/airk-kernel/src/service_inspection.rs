@@ -4,7 +4,7 @@ use crate::Kernel;
 use airk_core::{
     service::ProjectBinding,
     service_inspection::{
-        DiscoverySummary, IndexState, InspectionFailure, InspectionSnapshot, SemanticSummary,
+        DiscoverySummary, IndexState, InspectionFailure, InspectionSchema, InspectionSnapshot,
         SourceState,
     },
 };
@@ -94,6 +94,7 @@ impl Kernel {
         );
         crate::service_execution::progress_verified(1);
         let mut snapshot = InspectionSnapshot {
+            schema: InspectionSchema::V2,
             configured_retained_profile: None,
             published_retained_profile: None,
             project,
@@ -119,40 +120,22 @@ impl Kernel {
             },
             recovery_required: recovery.as_ref().ok().copied(),
             indexed_files: None,
-            indexed_vectors: None,
-            vectors_enabled: None,
             index_detail: None,
-            semantic: None,
             discovery: None,
             failure: Some(InspectionFailure::IndexObservationFailed),
-            vector_engine_error: None,
             storage: selected.service_storage_summary().ok(),
         };
-        let refusal = status
+        let index_old_format = status
             .as_ref()
-            .err()
-            .and_then(|error| {
-                error.downcast_ref::<airk_core::readiness::VectorEngineReindexRequired>()
-            })
-            .cloned();
+            .is_err_and(|error| error.is::<airk_store::index::IncompatibleIndex>());
         if let Ok(status) = status {
             snapshot.publication = status.publication.map(|revision| revision.token);
             snapshot.indexed_files = Some(status.files.try_into()?);
-            snapshot.indexed_vectors = Some(status.indexed_vectors.try_into()?);
-            snapshot.vectors_enabled = Some(status.vectors_enabled);
             if let Ok(policy) = selected.extraction_policy() {
                 snapshot.index_detail = Some(policy.configured_detail);
                 snapshot.configured_retained_profile = policy.configured_retained_profile;
                 snapshot.published_retained_profile = policy.published_retained_profile;
             }
-            snapshot.semantic = Some(SemanticSummary {
-                state: status.semantic_readiness.state,
-                selected_artifacts: status.semantic_readiness.selected_artifacts,
-                completed_artifacts: status.semantic_readiness.completed_artifacts,
-                selected_units: status.semantic_readiness.selected_units,
-                completed_units: status.semantic_readiness.completed_units,
-                failed: status.semantic_readiness.failure.is_some(),
-            });
             snapshot.discovery = Some(DiscoverySummary {
                 state: status.discovery_readiness.state,
                 processed_artifacts: status.discovery_readiness.processed_artifacts,
@@ -166,20 +149,17 @@ impl Kernel {
                 IndexState::Empty
             };
             snapshot.failure = None;
-        } else if let Some(error) = refusal {
-            snapshot.publication = Some(error.indexed_revision);
-            snapshot.failure = Some(InspectionFailure::VectorEngineReindexRequired);
-            snapshot.vector_engine_error = Some(error);
+        } else if index_old_format {
+            snapshot.failure = Some(InspectionFailure::IndexOldFormat);
         } else if snapshot.recovery_required == Some(true) {
             snapshot.index_state = IndexState::RecoveryRequired;
             snapshot.failure = Some(InspectionFailure::IndexRequiresRecovery);
         }
         if settings.is_err()
-            || recovery.as_ref().is_err_and(|error| {
-                !error.is::<airk_core::readiness::VectorEngineReindexRequired>()
-            })
+            || recovery
+                .as_ref()
+                .is_err_and(|error| !error.is::<airk_store::index::IncompatibleIndex>())
         {
-            snapshot.vector_engine_error = None;
             snapshot.index_state = IndexState::Unavailable;
             snapshot.failure = Some(if settings.is_err() {
                 InspectionFailure::SettingsObservationFailed
@@ -221,7 +201,7 @@ mod tests {
                 .inspect_service(airk_core::identity::Sha256Digest::from_bytes([42; 32]))
                 .is_err()
         );
-        kernel.configure_vectors(true)?;
+        kernel.configure_index_detail(airk_core::extraction::IndexDetail::Detailed)?;
         let changed = kernel.inspect_service(project.binding)?;
         assert_eq!(first.publication, changed.publication);
         assert_ne!(first.guard_digest()?, changed.guard_digest()?);

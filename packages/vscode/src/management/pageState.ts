@@ -60,7 +60,6 @@ export interface ManagementSetupView<Facts> {
     readonly outdated: boolean;
     readonly starting: boolean;
     readonly projectName?: string;
-    readonly meaningSearch?: 'not_ready' | 'not_set_up';
     readonly connectedAgent?: string;
 }
 

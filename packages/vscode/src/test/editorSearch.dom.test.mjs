@@ -87,7 +87,7 @@ test('a window that cannot search yet names its first missing step, and each ste
     const type = WORK_MENU('Type');
     assert.deepEqual(await browser.evaluate(`[...${type}.options].map(option => option.textContent)`), ['Passages', 'Code', 'Document facts by name']);
     assert.equal(await browser.evaluate(`${type}.value`), 'passages');
-    await user.see(WORK_SAYS('Passages find code and text by words or meaning.'));
+    await user.see(WORK_SAYS('Passages find matching words in code and text.'));
     await user.choose(type, 'documents');
     await user.see(WORK_SAYS('Document facts find a named heading, table or definition in a document.'));
   }, { setup });
@@ -254,7 +254,7 @@ test('a search of finished folders says nothing of limits, and a list at its lim
       member.allocation = { limit, max_bytes: 65536 };
       const read = member.result.structuredContent;
       delete read.read;
-      Object.assign(read, { truncated: true, execution: { incomplete: false, requested_mode: 'default', served_mode: 'hybrid' } });
+      Object.assign(read, { truncated: true, execution: { version: 2, requested_mode: 'default', served_mode: 'lexical' } });
       read.hits[0].truncated = true;
     }
     return { ...reply, content: [{ type: 'text', text: JSON.stringify(body) }] };

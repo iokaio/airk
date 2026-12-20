@@ -325,7 +325,7 @@ worth testing:
 - *Renewal misclassified as helper failure.* Every 30 seconds the supervisor
   renews each worker's pool grant
   ([lines 1082-1112](../../../crates/airk-supervisor/src/project_supervisor.rs#L1082-L1112)).
-  [`Pool::renew`](../../../crates/airk-inference/src/embedding_pool_process.rs#L210-L224)
+  `Pool::renew`
   treats any reply other than `Renewed` within 3 seconds as failure, and the
   supervisor then drops a possibly healthy helper. The helper answers
   `Failed` when it has no live, unexpired grant for that exact worker
@@ -351,7 +351,7 @@ coverage. The vector branch is then mandatory:
 [`vector_candidates`](../../../crates/airk-kernel/src/current/search.rs#L512-L528)
 embeds the query through the worker's remote model session, which returns
 `HelperUnavailable` from
-[`Hub::client`](../../../crates/airk-inference/src/embedding_pool_client.rs#L350-L428)
+`Hub::client`
 while no pool access exists. The lexical branch has already been computed at
 that point and is discarded. An explicit `--mode lexical` succeeds because the
 vector branch is skipped.
@@ -512,7 +512,7 @@ rename. Health stayed ok and no error was reported.
 before source work gets a turn.** One vectors job is one 32-artifact batch
 with a 30-second soft deadline
 ([`service_enrichment_turn`](../../../crates/airk-kernel/src/service_enrichment.rs#L51-L66),
-[`resume_current_enrichment_batches_bounded`](../../../crates/airk-kernel/src/current/enrichment.rs#L813-L822)).
+`resume_current_enrichment_batches_bounded`).
 After each turn the worker sets `semantic_pending` while readiness is
 `Pending` or `Partial`
 ([project_worker.rs:1150-1160](../../../crates/airk-supervisor/src/project_worker.rs#L1150-L1160)).
@@ -533,10 +533,10 @@ only when `semantic_pending` clears. The tester's wait therefore scales with
 the embedding backlog, which matches both measurements.
 
 **The kernel's own preemption check is bypassed in service mode.**
-[`drain_current_enrichment`](../../../crates/airk-kernel/src/current/enrichment.rs#L913-L946)
+`drain_current_enrichment`
 breaks out of the batch loop when the scheduler queue reports
 `requested_revision > completed_revision`, but that probe is skipped when
-`self.service_collection.is_some()` ([lines 934-939](../../../crates/airk-kernel/src/current/enrichment.rs#L934-L939));
+`self.service_collection.is_some()` (`lines 934-939`);
 it reads the legacy extension-era queue, not the service watch table. The
 statement in [docs/product/setup/vscode-extension.md](../../product/setup/vscode-extension.md) line 260 that
 "an edit during a drain sends one durable queue notification so source work

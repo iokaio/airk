@@ -616,7 +616,7 @@ impl CatalogControl for CatalogControlHandle {
                 })?,
                 Response::Drained
             ),
-            "unexpected native provider completion response"
+            "unexpected native worker drain response"
         );
         Ok(())
     }
@@ -965,7 +965,7 @@ fn confirmed_reap(
     if workers.contains_key(&worker.project) || !may_allocate {
         return Ok(false);
     }
-    // Actual native owner exclusion, after existing predecessor/provider drain,
+    // Actual native owner exclusion, after existing predecessor exclusion,
     // proves the old scope cannot still be served. A missing map/EOF alone does not.
     let Ok(_exclusion) = ProjectLease::acquire(root, worker.project) else {
         return Ok(false);
@@ -990,7 +990,7 @@ pub(super) fn execute(
 ) -> Result<Response> {
     gate.require_service(instance)?;
     // Before attaching a new empty authority ledger, the existing owner must
-    // prove predecessor project/provider/descendant drain and endpoint cleanup.
+    // prove predecessor project and descendant drain and endpoint cleanup.
     // The caller retries only this typed pre-effect condition while this same
     // Supervisor keeps its recovery loop alive; no listener/Ready is published.
     if matches!(operation, Operation::Attach) {
@@ -1010,25 +1010,6 @@ pub(super) fn execute(
         }
         *bound = Some(gate.clone());
     }
-    let mut live_helpers: Vec<_> = workers
-        .values()
-        .flat_map(|worker| worker.provider_helpers.iter().copied())
-        .collect();
-    live_helpers.extend(admission.drains.referenced_helpers());
-    let mut live_ledgers: Vec<_> = workers
-        .values()
-        .filter_map(|worker| {
-            worker
-                .completed_authorizations()
-                .map(|anchor| anchor.head_sha256)
-        })
-        .collect();
-    live_ledgers.extend(admission.drains.referenced_ledgers());
-    gate.prune_provider_reaps(&live_helpers, &live_ledgers)?;
-    for proof in admission.recovery.reap_witnesses() {
-        gate.observe_provider_reaped(*proof)?;
-    }
-    admission.recovery.clear_reap_witnesses();
     match operation {
         Operation::Attach => Ok(Response::Attached),
         Operation::ResolveSourceChange {
@@ -1112,11 +1093,6 @@ pub(super) fn execute(
                             .any(|confirmation| confirmation.worker == *worker),
                         "durable native worker proof missing"
                     );
-                    if let Some(helper) = admission.pool.as_mut()
-                        && let Some(ticket) = helper.retirement_ticket(*worker)?
-                    {
-                        helper.finish_retirement(&ticket)?;
-                    }
                 }
             }
             Ok(Response::Drained)
@@ -1190,21 +1166,12 @@ pub(super) fn execute(
             ensure!(may_allocate, "predecessor worker census still draining");
             admission.resources.forget_pending(backing);
             let mut census = Vec::new();
-            let mut providers = Vec::new();
             if let Some(worker) = workers.get_mut(&backing) {
                 let identity = worker
                     .identity
                     .context("native census worker identity unavailable")?;
                 worker.catalog_gate = Some(gate.clone());
                 census.push(identity);
-                providers.push(
-                    airk_catalog_control::catalog_admission::native_provider_obligation_completed(
-                        identity,
-                        worker.provider_helpers.clone(),
-                        worker.provider_in_process,
-                        worker.completed_authorizations(),
-                    ),
-                );
             } else {
                 // A missing actor entry is not an empty native census while
                 // another project owner can still hold the writer lease.
@@ -1219,19 +1186,9 @@ pub(super) fn execute(
                 if !census.contains(&identity) {
                     census.push(identity);
                 }
-                if !providers.iter().any(|provider| provider.worker == identity) {
-                    providers.push(
-                        airk_catalog_control::catalog_admission::native_provider_obligation_completed(
-                            identity,
-                            admission.drains.helpers(identity)?,
-                            admission.drains.in_process(identity)?,
-                            admission.drains.completed_authorizations(identity)?,
-                        ),
-                    );
-                }
             }
             Ok(Response::Captured(Box::new(
-                gate.capture_retirement_workers(&ticket, backing, census, providers)?,
+                gate.capture_retirement_workers(&ticket, backing, census)?,
             )))
         }
         Operation::DrainWorker { ticket, worker } => {
@@ -1255,8 +1212,8 @@ pub(super) fn execute(
                 );
                 gate.begin_worker_drain(&ticket, worker)?;
                 // Existing single ownership performs cooperative Stop, bounded
-                // drain, contained termination and actual descendant/provider reap.
-                begin_worker_exit(workers, worker.project, admission.pool, admission.drains)?;
+                // drain, contained termination and actual descendant reap.
+                begin_worker_exit(workers, worker.project, admission.drains)?;
                 if !gate.worker_was_reaped(worker)? && super::stopping_project(worker.project) {
                     return Err(anyhow::Error::new(WorkerDrainPending));
                 }
@@ -1265,52 +1222,17 @@ pub(super) fn execute(
                 gate.worker_was_reaped(worker)?,
                 "native worker drain incomplete"
             );
-            let helpers = gate
-                .worker_provider_history(worker)?
-                .context("native predecessor provider history unknown")?;
             if !admission.drains.contains(worker) {
-                admission.drains.reserve_history_completed(
-                    worker,
-                    helpers,
-                    gate.worker_provider_in_process(worker)?,
-                    gate.worker_completed_authorizations(worker)?,
-                )?;
+                admission.drains.reserve_identity(worker)?;
                 admission.drains.child_reaped(worker)?;
             }
-            let ledger_ready = match admission.drains.completed_authorizations(worker)? {
-                Some(anchor) => recover_completed_ledger(
-                    root,
-                    instance,
-                    &anchor,
-                    Some(&gate),
-                    admission.recovery,
-                )?,
-                None => true,
-            };
             ensure!(
-                admission.drains.poll_completed(
-                    worker,
-                    admission.pool.as_mut(),
-                    |service, helper, in_process| {
-                        recover_retired_helper(
-                            root,
-                            instance,
-                            service,
-                            helper,
-                            in_process,
-                            Some(&gate),
-                            admission.recovery,
-                        )
-                    },
-                    |_| Ok(ledger_ready),
-                )? == DrainProgress::Ready,
-                "native provider drain pending"
+                admission.drains.ready(worker)?,
+                "native worker exit pending"
             );
             gate.observe_worker_resources_drained(worker)?;
             poll_worker_exits(
                 admission.drains,
-                admission.pool,
-                admission.recovery,
                 admission.resources,
                 admission.policy,
                 WorkerOwnerContext {
@@ -1515,9 +1437,6 @@ pub(super) fn execute(
         )?)),
     }
 }
-
-#[cfg(test)]
-mod startup_order_tests;
 
 #[cfg(test)]
 mod install_recovery_tests;

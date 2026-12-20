@@ -12,7 +12,6 @@ pub mod checkpoint_fence;
 pub mod checkpoint_packet;
 pub mod child_job;
 pub mod cli_io;
-pub mod embedding_pool_protocol;
 pub mod install_files;
 pub mod install_layout;
 pub mod native_command;

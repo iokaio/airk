@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Deliberately provisioned local embedding adapters; no runtime asset downloads.
-use crate::{minilm::MiniLmModel, vector::LocalModel};
+use crate::vector::LocalModel;
 use airk_core::{
     embedding::{EmbeddingCache, EmbeddingDescriptor, lookup_embedding, store_embedding},
     identity::{Sha256Digest, framed_digest},
@@ -15,28 +15,6 @@ use std::{
     io::Read,
     path::Path,
 };
-
-/// Materialize a catalog-authenticated safetensors envelope once on the CPU.
-/// Learned tensors widen one at a time. MiniLM position IDs retain integer precision.
-#[cfg(feature = "local-inference")]
-pub fn materialize_fp32(
-    verified_weights: &[u8],
-) -> Result<std::collections::HashMap<String, candle_core::Tensor>> {
-    use candle_core::{DType, Device, safetensors::SliceSafetensors};
-    let input = SliceSafetensors::new(verified_weights)?;
-    let mut weights = std::collections::HashMap::new();
-    for (name, _) in input.tensors() {
-        let tensor = input.load(&name, &Device::Cpu)?;
-        let value = match tensor.dtype() {
-            DType::F16 => tensor.to_dtype(DType::F32)?,
-            DType::I64 if name == "embeddings.position_ids" && tensor.dims() == [1, 512] => tensor,
-            _ => anyhow::bail!("unexpected tensor type or dimensions for {name}"),
-        };
-        weights.insert(name, value);
-    }
-    ensure!(!weights.is_empty(), "empty checkpoint");
-    Ok(weights)
-}
 
 pub(crate) struct DirectoryAssets<'a>(pub &'a Path);
 impl ModelAssetSource for DirectoryAssets<'_> {
@@ -100,29 +78,6 @@ pub(crate) fn verified_source_asset(
     );
     Ok(bytes)
 }
-#[cfg(feature = "local-inference")]
-pub(crate) fn verified_source_bytes<'a>(
-    source: &'a dyn ModelAssetSource,
-    name: ModelAssetName,
-    maximum: u64,
-    digest: &str,
-) -> Result<std::borrow::Cow<'a, [u8]>> {
-    ensure!(valid_digest(digest), "invalid asset SHA-256");
-    let maximum = maximum.min(name.maximum_bytes());
-    let bytes = match source.borrowed_asset(name, maximum)? {
-        Some(bytes) => std::borrow::Cow::Borrowed(bytes),
-        None => std::borrow::Cow::Owned(source.read_asset(name, maximum)?),
-    };
-    ensure!(
-        bytes.len() as u64 <= maximum && format!("{:x}", Sha256::digest(&bytes)) == digest,
-        "local model asset digest mismatch: {}",
-        name.filename()
-    );
-    Ok(bytes)
-}
-#[cfg(all(test, feature = "local-inference"))]
-mod borrowed_asset_tests;
-
 /// CPU pipeline identity used by collection metadata and the native worker.
 pub fn minilm_runtime() -> &'static str {
     static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -173,7 +128,6 @@ pub struct ModelInfo {
 pub enum EmbeddingModel {
     Remote(Box<crate::remote_model::RemoteModel>),
     WordVectors(LocalModel),
-    MiniLm(Box<MiniLmModel>),
 }
 
 /// Untruncated token offsets for one bounded planning slice. Special tokens have
@@ -700,10 +654,6 @@ pub fn require_selected_model_manifest(manifest: &[u8]) -> Result<()> {
     );
     if schema == Some(3) {
         let (definition, _) = minilm_manifest(manifest)?;
-        #[cfg(all(feature = "local-inference", feature = "test-support"))]
-        if crate::native_inference::evaluation_model_lease(manifest).is_some() {
-            return Ok(());
-        }
         crate::model_catalog::approved_manifest(&definition)?;
         ensure!(
             definition == crate::model_catalog::selected_profile()?.manifest,
@@ -873,24 +823,6 @@ pub fn descriptor_from_asset_metadata(
 mod object_metadata_tests;
 
 impl EmbeddingModel {
-    #[cfg(feature = "local-inference")]
-    pub fn open_native_assets(source: &dyn ModelAssetSource, set: &ModelObjectSet) -> Result<Self> {
-        crate::native_inference::require_service_compute()?;
-        set.validate()?;
-        let bytes = source.read_asset(ModelAssetName::ModelJson, 16_384)?;
-        let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-        let model = match value["schema"].as_u64() {
-            Some(1) => Self::WordVectors(LocalModel::open_assets(source)?),
-            Some(3) => Self::MiniLm(Box::new(MiniLmModel::open_assets(source, &bytes)?)),
-            _ => anyhow::bail!("unsupported local embedding model schema"),
-        };
-        ensure!(
-            model.identity() == set.legacy_identity
-                && model.cache_descriptor()?.identity()? == set.pipeline_digest,
-            "embedded model disagrees with authenticated pipeline"
-        );
-        Ok(model)
-    }
     pub fn open_shared(source: &dyn ModelAssetSource, set: &ModelObjectSet) -> Result<Self> {
         Ok(Self::Remote(Box::new(
             crate::remote_model::RemoteModel::open(source, set)?,
@@ -900,7 +832,6 @@ impl EmbeddingModel {
         match self {
             Self::Remote(model) => model.info.max_tokens,
             Self::WordVectors(_) => None,
-            Self::MiniLm(model) => Some(model.manifest.max_tokens),
         }
     }
 
@@ -911,7 +842,6 @@ impl EmbeddingModel {
         );
         match self {
             Self::Remote(model) => model.planning_tokens(text),
-            Self::MiniLm(model) => model.planning_tokens(text),
             Self::WordVectors(_) => {
                 let mut offsets = Vec::new();
                 let mut start = None;
@@ -940,9 +870,6 @@ impl EmbeddingModel {
         let value: serde_json::Value = serde_json::from_slice(&bytes)?;
         let model = match value["schema"].as_u64() {
             Some(1) => Self::WordVectors(LocalModel::open_assets(&source)?),
-            Some(3) => Self::MiniLm(Box::new(MiniLmModel::open_retained(
-                collection, set, &bytes,
-            )?)),
             _ => anyhow::bail!("unsupported local embedding model schema"),
         };
         ensure!(
@@ -957,9 +884,6 @@ impl EmbeddingModel {
         let value: serde_json::Value = serde_json::from_slice(&bytes)?;
         match value["schema"].as_u64() {
             Some(1) => Ok(Self::WordVectors(LocalModel::open(directory)?)),
-            Some(3) => Ok(Self::MiniLm(Box::new(MiniLmModel::open(
-                directory, &bytes,
-            )?))),
             _ => anyhow::bail!("unsupported local embedding model schema"),
         }
     }
@@ -967,21 +891,18 @@ impl EmbeddingModel {
         match self {
             Self::Remote(model) => &model.info.identity,
             Self::WordVectors(model) => &model.manifest.sha256,
-            Self::MiniLm(model) => &model.identity,
         }
     }
     pub fn dimensions(&self) -> usize {
         match self {
             Self::Remote(model) => model.info.dimensions,
             Self::WordVectors(model) => model.manifest.dimensions,
-            Self::MiniLm(model) => model.manifest.dimensions,
         }
     }
     pub fn specification(&self) -> &'static str {
         match self {
             Self::Remote(model) => model.info.backend,
             Self::WordVectors(_) => "local-word-vectors/mean/l2-normalized",
-            Self::MiniLm(_) => minilm_runtime(),
         }
     }
     pub fn asset_names(&self) -> &'static [&'static str] {
@@ -995,27 +916,12 @@ impl EmbeddingModel {
             ],
             Self::Remote(_) => &["model.json", "vocabulary.json"],
             Self::WordVectors(_) => &["model.json", "vocabulary.json"],
-            Self::MiniLm(_) => &[
-                "model.json",
-                "model.fp16.safetensors",
-                "config.json",
-                "tokenizer.json",
-                "LICENSE",
-            ],
-        }
-    }
-    #[cfg(all(feature = "local-inference", feature = "test-support"))]
-    pub fn evaluation_inputs(&self, text: &str) -> Result<serde_json::Value> {
-        match self {
-            Self::MiniLm(model) => model.evaluation_inputs(text),
-            _ => anyhow::bail!("native encoder input capture requires the actual MiniLM adapter"),
         }
     }
     pub fn embed_text(&self, text: &str) -> Result<Option<Vec<f32>>> {
         match self {
             Self::Remote(model) => model.embed_text(text),
             Self::WordVectors(model) => model.embed_text(text),
-            Self::MiniLm(model) => model.embed_text(text),
         }
     }
 
@@ -1046,7 +952,6 @@ impl EmbeddingModel {
         descriptor_from_manifest(match self {
             Self::Remote(_) => unreachable!("shared descriptor handled above"),
             Self::WordVectors(model) => DescriptorManifest::Word(&model.manifest),
-            Self::MiniLm(model) => DescriptorManifest::MiniLm(&model.manifest),
         })
     }
 
@@ -1054,7 +959,6 @@ impl EmbeddingModel {
         match self {
             Self::Remote(model) => model.plan_cache_peak_bytes(),
             Self::WordVectors(_) => Ok(0),
-            Self::MiniLm(model) => model.plan_cache_peak_bytes(),
         }
     }
 
@@ -1072,8 +976,7 @@ impl EmbeddingModel {
             .plan_cache_peak_bytes
             .max(self.plan_cache_peak_bytes()?);
         stats.inputs += 1;
-        let is_minilm = matches!(self, Self::MiniLm(_))
-            || matches!(self, Self::Remote(model) if model.is_minilm());
+        let is_minilm = matches!(self, Self::Remote(model) if model.is_minilm());
         let blank = if is_minilm {
             minilm_input_is_blank(text)
         } else {
@@ -1103,11 +1006,6 @@ impl EmbeddingModel {
                 vector
             }
             Self::WordVectors(model) => model.embed_text(text)?,
-            Self::MiniLm(model) => {
-                let (vector, execution) = model.embed_text_measured(text, 1 << 30)?;
-                stats.add_execution(&execution);
-                vector
-            }
         };
         stats.inference_us += crate::embedding_batch::elapsed_us(started);
         let started = std::time::Instant::now();
@@ -1233,12 +1131,6 @@ pub fn minilm_asset_metadata_uses_active_catalog(
         "active model metadata changed after descriptor authentication"
     );
     let (manifest, _) = minilm_manifest(&bytes)?;
-    #[cfg(all(feature = "local-inference", feature = "test-support"))]
-    if crate::native_inference::evaluation_model_lease(&bytes).is_some() {
-        // Only the existing actual owner/thread-local exact-manifest scope;
-        // no request field, environment role or unowned metadata grants this.
-        return Ok(true);
-    }
     let active = crate::model_catalog::contains_active_manifest(&manifest)?;
     if active {
         ensure!(

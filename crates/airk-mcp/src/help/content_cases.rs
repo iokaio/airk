@@ -288,7 +288,7 @@ fn help_content_manifest_matches_native_owners() {
         "privacy-local",
         "portable-setup",
         "admin-what",
-        "model-stages",
+        "search-modes",
         "help-airk-help",
         "hooks-install",
         "settings-admin",
@@ -390,9 +390,9 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         (
             "search-modes",
             vec![
-                "Search by words",
-                "Search by meaning",
-                "### Command line",
+                "all the terms",
+                "original location",
+                "same search",
                 "`--mode lexical`",
             ],
         ),
@@ -443,10 +443,6 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         (
             "request-recovery",
             vec!["unknown outcome", "original", "identity"],
-        ),
-        (
-            "model-stages",
-            vec!["MiniLM", "semantic retrieval", "original citations"],
         ),
         (
             "workbench-run-activity",

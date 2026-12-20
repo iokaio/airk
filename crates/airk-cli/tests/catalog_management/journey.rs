@@ -12,10 +12,8 @@ use std::{
 };
 
 /// The saved settings of one index, as the index page reads them.
-const SETTINGS: [&str; 7] = [
+const SETTINGS: [&str; 5] = [
     "extraction_policy",
-    "vector_selection",
-    "vector_status",
     "roots",
     "scan_limits",
     "quota_policy",
@@ -90,7 +88,8 @@ pub(super) fn run(
     let mut descriptor = json!({"launch":launch,"settings":settings,
         "index":service.reviewed_scope().index_id,"binding":service.project.binding,
         "control":service.control,"version":env!("CARGO_PKG_VERSION"),"instance":observation.instance,
-        "cli":cli.canonicalize()?,"exportRevision":export_revision,"setup":setup,"members":2});
+        "cli":cli.canonicalize()?,"exportRevision":export_revision,"setup":setup,"members":2,
+        "publicationSource":service.project.root});
     if let Ok(port) = std::env::var("AIRK_TEST_CATALOG_CLIENT_PORT") {
         use std::io::Read;
         use std::net::{Ipv4Addr, Shutdown, TcpStream};
@@ -114,19 +113,28 @@ pub(super) fn run(
         stream.shutdown(Shutdown::Write)?;
         let mut outcome = String::new();
         stream.take(128).read_to_string(&mut outcome)?;
-        ensure!(
-            outcome == "ok",
-            "independent headless browser client: {outcome}"
-        );
+
         descriptor
             .as_object_mut()
             .context("fixture descriptor")?
             .remove("nonce");
         if export_revision.is_some() {
+            ensure!(
+                outcome == "ok",
+                "independent headless browser client: {outcome}"
+            );
             return Ok(());
         }
-        // The page offers only the change that applies, so the browser switched
-        // meaning-based search off and on again. That publishes this index anew.
+        // The browser saved a new source file and queued Update the index.
+        let publication_job = outcome
+            .strip_prefix("ok ")
+            .with_context(|| format!("independent headless browser client: {outcome}"))?
+            .parse()?;
+        let finished = service.wait(publication_job);
+        ensure!(
+            finished.kind == airk_core::service::JobKind::Index,
+            "expected the browser's index job"
+        );
         let left = read_settings(catalog, &binding)?;
         changed_index_is_restored(&settings, &left)?;
         let untouched = other_settings(catalog, &binding)?;
@@ -192,9 +200,10 @@ fn read_settings(catalog: &Catalog<'_>, binding: &str) -> Result<Vec<Value>> {
         .collect()
 }
 
-/// Two replies say only that AIRK is still at work, so the read is made again:
+/// Retry a settings read while its snapshot is still settling.
 /// - The native service drops a read without a reply when the catalog changes while it answers.
 /// - Space is reserved for a write that has not ended, so the sizes are about to change.
+/// - The native reader observed a new snapshot during pagination and refused the old cursor.
 fn settling(output: &Value) -> Option<&'static str> {
     let dropped = json!({
         "message": "native project read failed; see the complete result",
@@ -203,6 +212,13 @@ fn settling(output: &Value) -> Option<&'static str> {
     });
     if output["error"]["code"] == "usage_read_failed" && output["error"]["native"] == dropped {
         return Some("dropped read");
+    }
+    let native = &output["error"]["native"]["native"]["error"];
+    if output["error"]["code"] == "usage_read_failed"
+        && native["code"] == "native_read_failed"
+        && native["message"] == "usage report changed; restart report pagination"
+    {
+        return Some("snapshot changed during pagination");
     }
     let reserved = &output["result"]["document"]["active_reservations"];
     reserved
@@ -241,16 +257,9 @@ const USED: [&str; 3] = [
     "quota_status/collections/catalog-secondary/used_bytes",
 ];
 /// What the service computes anew when it publishes an index. None of it is a setting.
-const PUBLISHED: [&str; 6] = [
-    "extraction_policy/publication",
-    "vector_selection/publication",
-    "roots/generation",
-    "vector_status/discovery_readiness/epoch",
-    "vector_status/semantic_readiness/first_ready_unix_ms",
-    "vector_status/semantic_readiness/fully_ready_unix_ms",
-];
+const PUBLISHED: [&str; 2] = ["extraction_policy/publication", "roots/generation"];
 
-/// Every setting is as the browser found it. The index it switched off and on has a newer publication.
+/// The settings stay as the browser found them, and the source edit publishes a new revision.
 fn changed_index_is_restored(before: &[Value], after: &[Value]) -> Result<()> {
     let mut allowed = PUBLISHED.to_vec();
     allowed.extend(FREE_DISK);
@@ -273,33 +282,14 @@ fn changed_index_is_restored(before: &[Value], after: &[Value]) -> Result<()> {
     let published = version(after, "extraction_policy/publication")?;
     ensure!(
         published > version(before, "extraction_policy/publication")?,
-        "switching meaning-based search off and on published nothing"
+        "the index job after the browser saved a file published nothing"
     );
     ensure!(
-        field(after, "vector_selection/publication")?
-            == field(after, "extraction_policy/publication")?
-            && number(after, "roots/generation")? == published
+        number(after, "roots/generation")? == published
             && number(before, "roots/generation")?
                 == version(before, "extraction_policy/publication")?,
         "the settings name different versions of one index"
     );
-    let epoch = "vector_status/discovery_readiness/epoch";
-    let fresh = field(after, epoch)?.as_str().context("no epoch")?;
-    ensure!(
-        fresh.len() == 32
-            && fresh.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && field(before, epoch)? != fresh,
-        "the new publication kept its epoch: {fresh}"
-    );
-    for path in [
-        "vector_status/semantic_readiness/first_ready_unix_ms",
-        "vector_status/semantic_readiness/fully_ready_unix_ms",
-    ] {
-        ensure!(
-            number(after, path)? > number(before, path)?,
-            "{path} is not later than before"
-        );
-    }
     Ok(())
 }
 

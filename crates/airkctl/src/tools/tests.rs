@@ -55,7 +55,10 @@ fn help_text_echoes_the_typed_name_and_adds_the_search_note_only_for_search() {
     assert!(text.contains(
         "\n  airk tools call airk_search --args-file query.json\nInside the tools console:\n  call airk_search --args-file query.json\n  call airk_search {\"query\":\"<query>\"}\n"
     ));
-    assert!(text.ends_with("Omit mode for the saved collection search policy.\n"));
+    assert!(text.contains(
+        r#"call airk_search {"query":"recover forgotten password","mode":"lexical","limit":5}"#
+    ));
+    assert!(text.ends_with("Omit mode to use the same lexical search.\n"));
     let other = help_text(&json!({"name": "files", "inputSchema": {}}), "files").unwrap();
     assert!(other.starts_with("files\n\n\nInput schema"));
     assert!(other.ends_with("  call files {}\n"));

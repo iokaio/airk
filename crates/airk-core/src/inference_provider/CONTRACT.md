@@ -1,4 +1,4 @@
-# Native inference observations
+# Predecessor provider evidence
 
 Owner: `../inference_provider.rs`; pure serialized observations do not prove
 native ownership, barrier completion or permission to retire workers. The service
@@ -34,3 +34,8 @@ two running owners plus three caches, excessive references, live references unde
 Complete/zero-provider, saturation and queued/count overflow. Existing admission
 and identity/refusal tests remain applicable. Actual service tests must settle
 the execution lane and observe zero model references at completion.
+
+These types decode retained schema-1 checkpoint provider witnesses and
+historical catalog receipts. New checkpoints and catalog worker censuses
+do not issue provider witnesses. The retained evidence verifies its original
+identity, completion basis and worker roster under its predecessor schema.

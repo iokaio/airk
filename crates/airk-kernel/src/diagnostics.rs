@@ -312,7 +312,6 @@ impl Kernel {
             || !response.execution.as_ref().is_some_and(|execution| {
                 execution.requested_mode == RequestedMode::Lexical
                     && execution.served_mode == ServedMode::Lexical
-                    && !execution.incomplete
             })
         {
             return;
@@ -367,7 +366,6 @@ impl Kernel {
         query: &airk_core::SearchQuery,
         snippet_bytes: Option<usize>,
         filters: &airk_core::SearchFilters,
-        automatic_limit: bool,
     ) -> Result<Option<crate::current::SearchWithDefinitionsResponse>> {
         use sha2::{Digest, Sha256};
         let Some(old) = original.publication.as_ref() else {
@@ -386,12 +384,11 @@ impl Kernel {
         let mut selected = self.refresh_service_snapshot()?;
         selected.lexical_nomination_checkpoint = None;
         selected.lexical_repair_reservation = None;
-        let reply = selected.search_response_with_adaptive_limit(
+        let reply = selected.search_response_with_navigation(
             query,
             crate::current::CurrentSearchMode::Lexical,
             snippet_bytes,
             filters,
-            automatic_limit,
         )?;
         let Some(new) = reply.evidence.publication.as_ref() else {
             return Ok(None);
@@ -436,7 +433,6 @@ impl Kernel {
             || !response.execution.as_ref().is_some_and(|execution| {
                 execution.requested_mode == RequestedMode::Lexical
                     && execution.served_mode == ServedMode::Lexical
-                    && !execution.incomplete
             })
         {
             return Ok(false);

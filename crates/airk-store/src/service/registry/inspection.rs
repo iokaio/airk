@@ -165,7 +165,7 @@ mod tests {
             fencing_generation: epoch,
         };
         let snapshot = InspectionSnapshot {
-            vector_engine_error: None,
+            schema: airk_core::service_inspection::InspectionSchema::V2,
             quota_policy_digest: None,
             project: project.binding,
             incarnation: Incarnation::from_bytes([7; 16]),
@@ -175,12 +175,9 @@ mod tests {
             source_state: SourceState::Available,
             recovery_required: Some(false),
             indexed_files: Some(0),
-            indexed_vectors: Some(0),
-            vectors_enabled: Some(false),
             index_detail: None,
             configured_retained_profile: None,
             published_retained_profile: None,
-            semantic: None,
             discovery: None,
             failure: None,
             storage: None,

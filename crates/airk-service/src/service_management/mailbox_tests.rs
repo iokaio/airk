@@ -646,10 +646,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         )
     );
     let progress = management
-        .request(ControlMethod::Progress {
-            project: binding,
-            include_vector_counts: false,
-        })
+        .request(ControlMethod::Progress { project: binding })
         .await;
     assert!(matches!(progress, ControlResponse::Progress {
         project_paused: Some(true), pending_job: Some(pending), queued_jobs, ..

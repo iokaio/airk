@@ -65,13 +65,7 @@ fn wait_until(service: &crate::common::Service, state: &str, until: Instant) -> 
         // and source-intent watermarks. Scoped evidence freshness deliberately
         // cannot expose this whole-project scheduler state, even in Full mode.
         let project = service.project.binding;
-        let progress = service.request_until(
-            ControlMethod::Progress {
-                project,
-                include_vector_counts: false,
-            },
-            until,
-        )?;
+        let progress = service.request_until(ControlMethod::Progress { project }, until)?;
         let watch = service.request_until(ControlMethod::Watch { project }, until)?;
         if settled(&progress, &watch, project, state == "paused")?
             && !service.background_pending_until(project, until)?
@@ -111,13 +105,7 @@ pub(super) fn pause_and_wait(service: &crate::common::Service) -> Result<()> {
         wait_until(service, "idle", until)?;
         set_pause(service, true, until)?;
         let project = service.project.binding;
-        let progress = service.request_until(
-            ControlMethod::Progress {
-                project,
-                include_vector_counts: false,
-            },
-            until,
-        )?;
+        let progress = service.request_until(ControlMethod::Progress { project }, until)?;
         let watch = service.request_until(ControlMethod::Watch { project }, until)?;
         if settled(&progress, &watch, project, true)?
             && !service.background_pending_until(project, until)?
@@ -147,6 +135,7 @@ mod tests {
         truncated: Option<bool>,
     ) -> ControlResponse {
         ControlResponse::Progress {
+            schema: airk_core::service_progress::ProgressSchema::V2,
             project,
             observation: None,
             pending_job: None,
@@ -155,7 +144,6 @@ mod tests {
             project_paused: paused,
             pending_paused: Some(false),
             observed_unix_ms: Some(1),
-            vector_counts: None,
         }
     }
     fn watch(project: ProjectBinding, requested: u64, completed: u64) -> ControlResponse {

@@ -1733,13 +1733,17 @@ mod ownership_tests {
 /// catalog refused read authority, U103; absent: no worker was reached).
 fn unsubmitted_status(work: Option<serde_json::Value>) -> serde_json::Value {
     match work {
-        Some(work) => serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"health":"unknown",
+        Some(work) => {
+            serde_json::json!({"schema":"airk.index.status/2","version":env!("CARGO_PKG_VERSION"),"health":"unknown",
             "index_state":"unknown","publication":null,"files":null,"chunks":null,
             "index_error":{"code":"index_read_unavailable","message":"The current selection cannot read this index. In AIRK Management, open Projects and choose a project that includes it, or open Indexes and sources and select Make this folder searchable."},
-            "work":work}),
-        None => serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"health":"unknown",
+            "work":work})
+        }
+        None => {
+            serde_json::json!({"schema":"airk.index.status/2","version":env!("CARGO_PKG_VERSION"),"health":"unknown",
             "index_state":"unavailable","publication":null,"files":null,"chunks":null,
-            "index_error":{"code":"index_worker_unavailable","message":"No index query was submitted. Call diagnostics for service and queued-job diagnosis."}}),
+            "index_error":{"code":"index_worker_unavailable","message":"No index query was submitted. Call diagnostics for service and queued-job diagnosis."}})
+        }
     }
 }
 

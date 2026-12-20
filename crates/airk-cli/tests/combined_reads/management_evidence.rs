@@ -16,7 +16,7 @@ pub(crate) fn write_documents_and_citations(root: &Path) -> Result<()> {
             .join("../../fixtures/workbench-v2/workspace/payments/Payments.xlsx"),
         root.join("api/payments.xlsx"),
     )?;
-    fs::write(root.join("api/contract.pdf"), evidence_pdf())?;
+    fs::write(root.join("api/export.docx"), OFFICE_DOCUMENT)?;
     fs::write(
         root.join("api/relationship.rs"),
         "pub struct EvidenceSession;\nimpl EvidenceSession { pub fn open() -> Self { Self } }\npub fn reviewer() { EvidenceSession::open(); }\n",
@@ -42,31 +42,10 @@ pub(crate) fn write_relationship_target(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn evidence_pdf() -> Vec<u8> {
-    let text = "BT /F1 10 Tf 10 120 Td (The service must include the settlement date in every export.) Tj ET";
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>".into(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".into(),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
-        format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()),
-    ];
-    let mut pdf = "%PDF-1.4\n".to_owned();
-    let mut offsets = Vec::new();
-    for (index, object) in objects.iter().enumerate() {
-        offsets.push(pdf.len());
-        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
-    }
-    let xref = pdf.len();
-    pdf.push_str("xref\n0 6\n0000000000 65535 f \n");
-    for offset in offsets {
-        pdf.push_str(&format!("{offset:010} 00000 n \n"));
-    }
-    pdf.push_str(&format!(
-        "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
-    ));
-    pdf.into_bytes()
-}
+const OFFICE_DOCUMENT: &[u8] =
+    include_bytes!("../../../../fixtures/split/agent_document/export.docx");
+const UNSUPPORTED_PDF: &[u8] =
+    include_bytes!("../../../../fixtures/split/agent_document/policy.pdf");
 
 struct Browser {
     port: u16,
@@ -461,14 +440,6 @@ fn management_evidence_reads_the_same_owned_i4_publication() -> Result<()> {
         .state
         .artifact_id;
     fs::rename(source.join("rename-old.md"), source.join("rename-new.md"))?;
-    if cfg!(feature = "local-inference") {
-        let kernel = airk_kernel::Kernel::open_service_collection(
-            Path::new(&registration.root),
-            Some(PathBuf::from(&registration.data_root)),
-            &registration.collection,
-        )?;
-        kernel.configure_vectors(true)?;
-    }
     // Settle one whole-index observation before launching the disposable service.
     {
         let binding = fixture.registrations[2].binding;
@@ -519,10 +490,6 @@ async fn publish_evidence(fixture: &Fixture) -> Result<()> {
         "fixture index was not resumed"
     );
     publish_job(fixture, 0, JobKind::Index, [68; 16]).await?;
-    if cfg!(feature = "local-inference") {
-        publish_job(fixture, 0, JobKind::ModelSetup, [69; 16]).await?;
-        publish_job(fixture, 0, JobKind::Vectors, [70; 16]).await?;
-    }
     let paused = crate::common::registry::request(
         control,
         ControlMethod::Pause {
@@ -572,7 +539,23 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
     let path = "api/policy.md";
     let request = json!({"path":path,"phrase":"Original isolated source."});
     let mut mcp = McpSession::start_scope(f, http::Scope::indexes([f.indexes[0]]))?;
-    let public = workbench_mcp(&mut mcp, 2, "read_document", &request)?;
+    let public = mcp.request(
+        2,
+        "tools/call",
+        json!({"name":"read_document","arguments":request}),
+    )?;
+    let refusal = json!({"error":{
+        "code":"scoped_read_unavailable",
+        "message":"Open read refused: scoped_read_unavailable."
+    }});
+    assert_eq!(
+        public["result"],
+        json!({
+            "content":[{"type":"text","text":refusal.to_string()}],
+            "structuredContent":refusal,
+            "isError":true
+        })
+    );
     let native = body(&mcp.pipe(f, "airk_read_document", &request).await?)?;
     let (status, stdout, stderr) = airkctl_full(
         f,
@@ -591,7 +574,6 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
     assert_eq!(status, 0, "{stderr}");
     let cli = body(&serde_json::from_str(&stdout)?)?;
     let expected = stable(native)?;
-    assert_eq!(stable(body(&public)?)?, expected);
     assert_eq!(stable(cli)?, expected);
     assert_eq!(expected["schema"], "airk.agent.document/1");
     assert_eq!(expected["path"], "api/policy.md");
@@ -603,16 +585,15 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
                 .is_some_and(|text| text.contains("Original isolated source."))))
     );
 
-    let foreign = mcp.request(
-        3,
-        "tools/call",
-        json!({
-            "name":"read_document",
-            "arguments":{"path":"api/policy.md","index":f.indexes[2]}
-        }),
-    )?;
+    let foreign = mcp
+        .pipe(
+            f,
+            "airk_read_document",
+            &json!({"path":"api/policy.md","index":f.indexes[2]}),
+        )
+        .await?;
     assert_eq!(
-        foreign["result"]["structuredContent"]["error"]["code"],
+        foreign["structuredContent"]["error"]["code"],
         "scope_refused"
     );
     let listed = mcp.request(4, "tools/list", json!({}))?;
@@ -652,8 +633,7 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
             "{reply}"
         );
     }
-    let mut multiple =
-        McpSession::start_scope(f, http::Scope::indexes([f.indexes[0], f.indexes[1]]))?;
+    let multiple = McpSession::start_scope(f, http::Scope::indexes([f.indexes[0], f.indexes[1]]))?;
     // The earlier reads have started index 0's worker. Observe the matching
     // document on index 1 before testing ambiguity under the five-second read
     // deadline, which otherwise includes cold worker startup.
@@ -677,22 +657,18 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
         body(&result)?["read"]["resolved_path"] == path,
         "second document index did not resolve {path}: {result}"
     );
-    let ambiguous = multiple.request(
-        20,
-        "tools/call",
-        json!({"name":"read_document", "arguments":request}),
-    )?;
+    let ambiguous = multiple.pipe(f, "airk_read_document", &request).await?;
     assert_eq!(
-        ambiguous["result"]["structuredContent"]["error"]["code"], "originating_index_required",
+        ambiguous["structuredContent"]["error"]["code"], "originating_index_required",
         "{ambiguous}"
     );
     let mut narrowed = request;
     narrowed["index"] = json!(f.indexes[0]);
-    let result = workbench_mcp(&mut multiple, 21, "read_document", &narrowed)?;
+    let result = body(&multiple.pipe(f, "airk_read_document", &narrowed).await?)?;
     assert_eq!(result["locations"], expected["locations"]);
     assert_eq!(result["revision"], expected["revision"]);
     narrowed["index"] = json!(f.registrations[0].collection);
-    let named = workbench_mcp(&mut multiple, 22, "read_document", &narrowed)?;
+    let named = body(&multiple.pipe(f, "airk_read_document", &narrowed).await?)?;
     assert_eq!(named["locations"], expected["locations"]);
     assert_eq!(named["revision"], expected["revision"]);
 
@@ -708,73 +684,68 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
         "{private}"
     );
     f.assert_sources_unchanged()?;
-    compare_pdf_document(f).await
+    Ok(())
 }
 
-async fn compare_pdf_document(f: &Fixture) -> Result<()> {
-    use airk_core::service::JobKind;
+#[test]
+fn index_reports_unsupported_pdf_and_retains_office_document_locations() -> Result<()> {
+    use airk_core::agent_assist::{document::DocumentRequest, tools::AgentToolError};
+    use std::time::{Duration, Instant};
 
-    const ORIGINAL: &[u8] = include_bytes!("../../../../fixtures/split/agent_document/policy.pdf");
     const CASES: &str = include_str!("../../../../fixtures/split/agent_document/contract.json");
-    let path = Path::new(&f.registrations[2].root).join("policy.pdf");
-    fs::write(&path, ORIGINAL)?;
-    let project = f.registrations[2].binding;
-    let resumed = crate::common::registry::request(
-        &f.control,
-        ControlMethod::Pause {
-            project,
-            paused: false,
-        },
-    )
-    .await?;
-    ensure!(
-        matches!(resumed, ControlResponse::Registered { project } if !project.paused),
-        "PDF fixture index did not resume"
-    );
-    publish_job(f, 2, JobKind::Index, [81; 16]).await?;
-    let paused = crate::common::registry::request(
-        &f.control,
-        ControlMethod::Pause {
-            project,
-            paused: true,
-        },
-    )
-    .await?;
-    ensure!(
-        matches!(paused, ControlResponse::Registered { project } if project.paused),
-        "PDF fixture index did not pause"
-    );
-    let mut mcp = McpSession::start_scope(f, http::Scope::indexes([f.indexes[2]]))?;
+    const PAYMENTS: &[u8] =
+        include_bytes!("../../../../fixtures/workbench-v2/workspace/payments/Payments.xlsx");
+    let source = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    for (name, bytes) in [
+        ("export.docx", OFFICE_DOCUMENT),
+        ("Payments.xlsx", PAYMENTS),
+        ("policy.pdf", UNSUPPORTED_PDF),
+    ] {
+        fs::write(source.path().join(name), bytes)?;
+    }
+    let kernel = airk_kernel::Kernel::open(source.path(), Some(data.path().into()))?;
+    let report = kernel.index()?;
     let cases: Value = serde_json::from_str(CASES)?;
-    let cases = cases["pdf_cases"].as_array().context("PDF cases missing")?;
-    for (offset, case) in cases.iter().enumerate() {
-        let result = workbench_mcp(
-            &mut mcp,
-            2 + offset as u64,
-            "read_document",
-            &case["request"],
-        )?;
-        assert_eq!(result["schema"], "airk.agent.document/1");
+    assert_eq!(report.indexed, 2);
+    assert_eq!(serde_json::to_value(&report.skipped)?, cases["index_skips"]);
+    let read = |args: &Value| {
+        let request: DocumentRequest = serde_json::from_value(args.clone())?;
+        kernel.read_document(&request, Instant::now() + Duration::from_secs(5))
+    };
+    for case in cases["cases"].as_array().context("document cases")? {
+        let Some(locations) = case.get("locations") else {
+            continue;
+        };
+        let result = serde_json::to_value(read(&case["request"])?)?;
+        assert_eq!(result["schema"], cases["schema"]);
+        assert_eq!(result["outcome"], "found");
+        assert_eq!(result["locations"], *locations);
         assert!(
             result["revision"]
                 .as_str()
-                .is_some_and(|value| value.starts_with("airk-r1:"))
+                .is_some_and(|token| token.starts_with("airk-r1:"))
         );
-        if let Some(expected) = case.get("outcome") {
-            assert_eq!(&result["outcome"], expected);
-            assert_eq!(result["locations"], case["locations"]);
-        } else {
-            assert_eq!(result["outcome"], "found");
-            assert_eq!(result["locations"][0]["location"], case["location"]);
-            assert!(
-                result["locations"][0]["text"]
-                    .as_str()
-                    .context("PDF article text")?
-                    .contains(case["contains"].as_str().context("PDF expected text")?)
-            );
-        }
     }
-    assert_eq!(fs::read(&path)?, ORIGINAL);
+    let refusal = cases["refusals"]
+        .as_array()
+        .context("document refusals")?
+        .iter()
+        .find(|case| case["request"]["path"] == "policy.pdf")
+        .context("PDF refusal")?;
+    let error = read(&refusal["request"])
+        .err()
+        .context("PDF unexpectedly indexed")?;
+    let typed = error
+        .downcast_ref::<AgentToolError>()
+        .context("untyped PDF refusal")?;
+    assert_eq!(typed.code.as_str(), refusal["code"]);
+    assert_eq!(
+        fs::read(source.path().join("export.docx"))?,
+        OFFICE_DOCUMENT
+    );
+    assert_eq!(fs::read(source.path().join("Payments.xlsx"))?, PAYMENTS);
+    assert_eq!(fs::read(source.path().join("policy.pdf"))?, UNSUPPORTED_PDF);
     Ok(())
 }
 
@@ -1151,7 +1122,7 @@ async fn run_roster(
         ),
         (
             "search",
-            json!({"query":"boundaryneedle","mode":"hybrid","path_prefix":"api/","exclude_path_prefix":"api/private/","language":"markdown","limit":2,"index_ids":[comparison.indexes[0]]}),
+            json!({"query":"boundaryneedle","mode":"lexical","path_prefix":"api/","exclude_path_prefix":"api/private/","language":"markdown","limit":2,"index_ids":[comparison.indexes[0]]}),
         ),
         (
             "find_code",
@@ -1183,10 +1154,6 @@ async fn run_roster(
             json!({"path_prefix":"api/payments.xlsx","compact":false,"limit":6}),
         ),
         (
-            "document_facts",
-            json!({"path_prefix":"api/contract.pdf","compact":false,"limit":6}),
-        ),
-        (
             "file_info",
             json!({"path":"api/valid.md","verification":"report"}),
         ),
@@ -1213,7 +1180,7 @@ async fn run_roster(
         ("context", json!({"path":"api/probe.rs","line":1})),
         (
             "read_file",
-            json!({"path":"api/contract.pdf","start_line":1,"end_line":1,"verification":"report"}),
+            json!({"path":"api/export.docx","start_line":1,"end_line":1,"verification":"report"}),
         ),
         (
             "list_files",
@@ -1330,11 +1297,11 @@ fn verify_observation(operation: &str, args: &Value, result: &Value) -> Result<(
         args["path"].as_str(),
         args["path_prefix"].as_str(),
     ) {
-        ("search", _, _) if args["mode"] == "hybrid" && cfg!(feature = "local-inference") => {
+        ("search", _, _) if args["mode"] == "lexical" => {
             ensure!(
-                body["execution"]["served_mode"] == "hybrid"
+                body["execution"]["served_mode"] == "lexical"
                     && body["hits"].as_array().is_some_and(|hits| !hits.is_empty()),
-                "local hybrid fixture did not publish searchable evidence: {body}"
+                "lexical fixture did not publish searchable evidence: {body}"
             );
         }
         ("read_file", Some("api/probe.rs"), _) => {
@@ -1367,14 +1334,6 @@ fn verify_observation(operation: &str, args: &Value, result: &Value) -> Result<(
             ensure!(
                 result["members"][0]["outcome"] == "complete" && body["items"] == json!([]),
                 "a partial source scope exposed an unproved incoming endpoint"
-            );
-        }
-        ("document_facts", _, Some("api/contract.pdf")) => {
-            ensure!(
-                body["items"].as_array().is_some_and(|items| items
-                    .iter()
-                    .any(|fact| { fact["citation"]["location"]["Page"]["number"] == 1 })),
-                "PDF facts did not preserve their original page"
             );
         }
         ("document_facts", _, Some("api/payments.xlsx")) => {

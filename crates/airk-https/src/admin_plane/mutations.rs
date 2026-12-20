@@ -466,9 +466,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::Workers { .. }
         | ControlResponse::Worker { .. }
         | ControlResponse::ProjectRestarting { .. }
-        | ControlResponse::EmbeddingStatus { .. }
-        | ControlResponse::EmbeddingStarting
-        | ControlResponse::EmbeddingStopped { .. }
         | ControlResponse::ToolsCatalog { .. }
         | ControlResponse::ToolResult { .. }
         | ControlResponse::AgentEndpoint { .. }

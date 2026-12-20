@@ -17,7 +17,9 @@ fn begin(root: &Path) -> Result<CatalogGenesis> {
 fn fresh_genesis_uses_real_backup_and_stays_inactive_across_exact_resume() -> Result<()> {
     let root = tempfile::tempdir()?;
     let mut genesis = begin(root.path())?;
-    assert_eq!(genesis.receipt()?.stage, GenesisStage::Admitted);
+    let admitted = genesis.receipt()?;
+    assert_eq!(admitted.stage, GenesisStage::Admitted);
+    assert_eq!(admitted.schema, 2);
     assert!(super::super::super::ServiceRegistry::open_saved(root.path()).is_err());
     let backed = genesis.backup()?;
     assert_eq!(backed.stage, GenesisStage::BackedUp);
@@ -84,22 +86,27 @@ fn competing_intents_unexplained_fences_and_missing_owned_database_refuse() -> R
     let existing = super::super::super::ServiceRegistry::open(root.path(), identity().1)?;
     drop(existing);
     let upgrade = root.path().join("index-catalog-upgrade.json");
-    // A leftover in-place upgrade journal no longer refuses: with no owner
-    // fence nothing admitted it, and the read-write open deletes it (record
-    // cleanups of 23 November 2026, item 5).
+    // An unfenced predecessor receipt is kept without granting it authority.
     fs::write(&upgrade, b"unclaimed upgrade marker")?;
     drop(super::super::super::ServiceRegistry::open(
         root.path(),
         identity().1,
     )?);
-    assert!(!upgrade.exists());
+    assert_eq!(fs::read(&upgrade)?, b"unclaimed upgrade marker");
     let canonical = root.path().canonicalize()?;
     let mut owner = super::super::super::owner_record(&canonical, true, identity().1)?;
     owner.catalog_upgrade = Some(Incarnation::from_bytes([119; 16]));
     owner.complete(&canonical)?;
     // Under an unexplained fence the fence refuses, and the journal stays.
     fs::write(&upgrade, b"fenced upgrade marker")?;
-    assert!(begin(root.path()).is_err());
+    let error = begin(root.path())
+        .err()
+        .context("fenced upgrade must refuse")?;
+    assert!(
+        error
+            .to_string()
+            .contains("fresh setup and rebuild every index")
+    );
     assert!(pending(root.path())?.is_none());
     assert_eq!(fs::read(&upgrade)?, b"fenced upgrade marker");
 
@@ -116,6 +123,61 @@ fn competing_intents_unexplained_fences_and_missing_owned_database_refuse() -> R
         fs::read(missing.path().join("service-1.4.owner.json"))?,
         owner
     );
+    Ok(())
+}
+
+#[test]
+fn unfinished_schema_one_genesis_refuses_without_rewriting_the_receipt() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let genesis = begin(root.path())?;
+    let mut receipt = genesis.receipt()?;
+    drop(genesis);
+    receipt.schema = 1;
+    let path = receipt.root.join(INTENT);
+    let original = serde_json::to_vec(&receipt)?;
+    fs::write(&path, &original)?;
+    let database = fs::read(receipt.root.join(DATABASE))?;
+
+    let error = begin(root.path())
+        .err()
+        .context("schema-1 genesis must refuse")?;
+    assert!(
+        error
+            .to_string()
+            .contains("fresh setup and rebuild every index")
+    );
+    assert_eq!(fs::read(&path)?, original);
+    assert_eq!(fs::read(receipt.root.join(DATABASE))?, database);
+    Ok(())
+}
+
+#[test]
+fn genesis_row_digest_excludes_only_retired_provider_rows() -> Result<()> {
+    let db = Connection::open_in_memory()?;
+    db.execute_batch(super::super::LEGACY_SCHEMA)?;
+    let (_, namespace) = identity();
+    db.execute(
+        "INSERT INTO service_meta VALUES (1,?1,0,0)",
+        [namespace.to_string()],
+    )?;
+    db.execute_batch("INSERT INTO service_lifecycle_state VALUES (1,0,NULL);")?;
+    let original = backup::legacy_data_digest(&db)?;
+
+    db.execute_batch("INSERT INTO service_provider_drains VALUES ('00112233445566778899aabbccddeeff',X'01','0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef');")?;
+    empty_legacy(&db, namespace)?;
+    assert_eq!(backup::legacy_data_digest(&db)?, original);
+    assert_eq!(
+        db.query_row("SELECT payload FROM service_provider_drains", [], |row| row
+            .get::<_, Vec<u8>>(0))?,
+        [1]
+    );
+
+    db.execute_batch("DROP TABLE service_provider_drains;")?;
+    empty_legacy(&db, namespace)?;
+    assert_eq!(backup::legacy_data_digest(&db)?, original);
+    db.execute_batch("UPDATE service_meta SET revision=1;")?;
+    assert_ne!(backup::legacy_data_digest(&db)?, original);
+    assert!(empty_legacy(&db, namespace).is_err());
     Ok(())
 }
 
@@ -476,6 +538,23 @@ pub(in crate::service::registry::catalog) fn s3_observed(
     Ok((serde_json::Value::Array(objects), meta))
 }
 
+/// Fresh registries differ from the reviewed captured layouts only by the
+/// retired provider table and its own triggers. Preserve the captures.
+pub(in crate::service::registry::catalog) fn fresh_registry_assert(
+    table: &[(&str, &str, &str)],
+    connection: &Connection,
+    label: &str,
+) -> Result<()> {
+    let (mut objects, meta) = s3_fixture(table, label)?;
+    objects
+        .as_array_mut()
+        .context("fixture objects")?
+        .retain(|entry| entry["tbl_name"] != "service_provider_drains");
+    let observed = s3_observed(connection)?;
+    assert_eq!(observed, (objects, meta), "{label}: fresh registry differs");
+    Ok(())
+}
+
 pub(in crate::service::registry::catalog) fn s3_assert(
     table: &[(&str, &str, &str)],
     connection: &rusqlite::Connection,
@@ -523,7 +602,7 @@ pub(in crate::service::registry::catalog) fn s3_settled(
     let mut genesis = begin(root)?;
     let receipt = genesis.receipt()?;
     if check_stages {
-        s3_assert(
+        fresh_registry_assert(
             S3_REGISTRY_FIXTURES,
             &registry(&receipt.root, false)?,
             "service-1.4.schema11",
@@ -538,12 +617,12 @@ pub(in crate::service::registry::catalog) fn s3_settled(
             .context("qualified genesis backup missing")?;
         let path = backup::validate(&backed.root, backed.operation, attempt)?;
         let saved = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        s3_assert(S3_REGISTRY_FIXTURES, &saved, "catalog-schema11-backup")?;
+        fresh_registry_assert(S3_REGISTRY_FIXTURES, &saved, "catalog-schema11-backup")?;
     }
     genesis.migrate()?;
     if check_stages {
         // Fresh genesis installs the terminal layout directly.
-        s3_assert(
+        fresh_registry_assert(
             TERMINAL_REGISTRY_FIXTURES,
             &registry(&receipt.root, false)?,
             "service-1.4.terminal-authority0",
@@ -578,7 +657,7 @@ fn current_genesis_and_layers_reproduce_terminal_airk_state_1_registry_schema() 
             crate::service::registry::runtime_contract::arm_in_transaction(&tx)?;
             tx.commit()?;
         }
-        s3_assert(
+        fresh_registry_assert(
             TERMINAL_REGISTRY_FIXTURES,
             &saved.connection,
             &format!("service-1.4.terminal-authority1{suffix}"),
@@ -587,7 +666,7 @@ fn current_genesis_and_layers_reproduce_terminal_airk_state_1_registry_schema() 
             let tx = saved.connection.transaction()?;
             apply(&tx)?;
             tx.commit()?;
-            s3_assert(
+            fresh_registry_assert(
                 TERMINAL_REGISTRY_FIXTURES,
                 &saved.connection,
                 &format!("service-1.4.terminal-{name}{suffix}"),
@@ -737,7 +816,7 @@ fn description_layer_over_policy1_reproduces_its_reviewed_fixture() -> Result<()
     let tx = saved.connection.transaction()?;
     super::super::apply_policy_v1_layout(&tx)?;
     tx.commit()?;
-    s3_assert(
+    fresh_registry_assert(
         TERMINAL_REGISTRY_FIXTURES,
         &saved.connection,
         "service-1.4.terminal-policy1",
@@ -747,7 +826,7 @@ fn description_layer_over_policy1_reproduces_its_reviewed_fixture() -> Result<()
     // Idempotent: a second install is a no-op over the same identity.
     super::super::descriptions::apply_layout(&tx)?;
     tx.commit()?;
-    s3_assert(
+    fresh_registry_assert(
         TERMINAL_REGISTRY_FIXTURES,
         &saved.connection,
         "service-1.4.terminal-policy1-descriptions",

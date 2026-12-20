@@ -64,7 +64,7 @@ fn trim_request(namespace: Incarnation, authority: &Base) -> Result<CatalogReque
 }
 
 #[test]
-fn permanent_trim_requires_unscoped_worker_census_and_provider_drain_before_commit() -> Result<()> {
+fn permanent_trim_requires_unscoped_worker_census_and_exit_before_commit() -> Result<()> {
     let directory = airk_host::test_support::tempdir()?;
     let (gate, worker, authority, namespace) = fixture(directory.path().to_str().unwrap());
     gate.register_worker(worker)?;
@@ -80,12 +80,7 @@ fn permanent_trim_requires_unscoped_worker_census_and_provider_drain_before_comm
             .is_err()
     );
     assert!(gate.require_commit_ready(&plan.ticket).is_err());
-    let plan = gate.capture_retirement_workers(
-        &plan.ticket,
-        worker.project,
-        vec![worker],
-        vec![native_provider_obligation(worker, vec![])],
-    )?;
+    let plan = gate.capture_retirement_workers(&plan.ticket, worker.project, vec![worker])?;
     assert_eq!(plan.drain_workers, vec![worker]);
     gate.begin_worker_drain(&plan.ticket, worker)?;
     gate.observe_worker_reaped(worker)?;
@@ -259,12 +254,7 @@ fn retirement_captures_unscoped_worker_and_reopens_only_after_exact_reap_proof()
     assert!(gate.require_commit_ready(&closed.ticket).is_err());
     assert!(gate.require_worker_start(worker.project).is_err());
     gate.bind_retirement_backing(&closed.ticket, authority.index_id, worker.project)?;
-    let captured = gate.capture_retirement_workers(
-        &closed.ticket,
-        worker.project,
-        vec![worker],
-        vec![native_provider_obligation(worker, Vec::new())],
-    )?;
+    let captured = gate.capture_retirement_workers(&closed.ticket, worker.project, vec![worker])?;
     assert_eq!(captured.drain_workers, vec![worker]);
     assert_eq!(
         captured.durable.worker_obligation.as_ref().unwrap().workers,
@@ -322,14 +312,8 @@ fn retirement_restart_keeps_exact_census_and_cannot_replace_old_worker_with_empt
     };
     let closed = gate.close_request_admission(&request)?;
     gate.bind_retirement_backing(&closed.ticket, authority.index_id, worker.project)?;
-    let captured = gate.capture_retirement_workers(
-        &closed.ticket,
-        worker.project,
-        vec![worker],
-        vec![native_provider_obligation(worker, Vec::new())],
-    )?;
-    let repeated =
-        gate.capture_retirement_workers(&closed.ticket, worker.project, vec![], vec![])?;
+    let captured = gate.capture_retirement_workers(&closed.ticket, worker.project, vec![worker])?;
+    let repeated = gate.capture_retirement_workers(&closed.ticket, worker.project, vec![])?;
     assert_eq!(
         repeated.durable, captured.durable,
         "uncertain census retry must reuse original obligation"

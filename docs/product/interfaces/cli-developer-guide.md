@@ -73,10 +73,10 @@ For a known type or function, start compact with `airk symbol`, inspect exact te
 airk symbol Session --name-match suffix --path-prefix crates/ --limit 30 --include-count
 airk code-facts --name Owner --path-prefix crates/ --compact false
 airk refs Owner --language rust --order path --include-files --include-count
-airk search "ownership policy" --mode hybrid --evidence-kind document
+airk search "ownership policy" --mode lexical --evidence-kind document
 ```
 
-These examples are invocation shapes, not claims about this repository's result counts. Search and refs accept exact indexed `--language`, `--evidence-kind code|document|configuration|unknown`, and a literal `--exclude-path-prefix`. Classification follows saved extraction metadata; mixed or unclassified extraction remains unknown. These query filters neither change saved indexing nor bypass scope authorization. Both search branches filter before top-k selection, with independent bounded candidate-discovery coverage.
+These examples are invocation shapes, not claims about this repository's result counts. Search and refs accept exact indexed `--language`, `--evidence-kind code|document|configuration|unknown`, and a literal `--exclude-path-prefix`. Classification follows saved extraction metadata; mixed or unclassified extraction remains unknown. These query filters neither change saved indexing nor bypass scope authorization. Search filters candidates before selecting results and reports bounded candidate-discovery coverage.
 
 Symbol/code-facts matching stays exact when `--name-match` is omitted. Explicit suffix/contains compares simple or qualified names case-sensitively; opaque symbol IDs are not substring targets. `--include-count` requests qualified count metadata. Exact totals appear only when bounded work establishes them; otherwise inspect lower bound, completeness and count scope. Durable `--symbol-key` lookup excludes these matching/count options.
 

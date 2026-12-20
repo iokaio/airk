@@ -15,8 +15,7 @@ use crate::{
     FileStore, WriterLock,
     index::{
         self, Batch, ChunkEntry, EncodedPayload, FileChange, FileEntry, Handle, HandleKind,
-        IndexReader, IndexWriter, PathLookup, RegenerationGuard, ResourceChange, VectorBatch,
-        VectorCommit, VectorSetup,
+        IndexReader, IndexWriter, PathLookup, ResourceChange,
     },
 };
 use airk_core::{
@@ -230,7 +229,6 @@ pub struct PlainUpsert {
     pub input: CapturedInput,
     pub file: InventoryFile,
     pub captured: CapturedPayload,
-    pub vector_pending: bool,
 }
 
 pub enum PlainChange {
@@ -281,14 +279,14 @@ pub struct PlainRead {
 }
 
 impl PlainRead {
-    fn open(directory: &Path, runtime: Option<&Path>) -> Result<Self> {
+    fn open(directory: &Path) -> Result<Self> {
         let reader = IndexReader::open(directory)?;
         let scope = super::plain::decode_stored_scope(
             &reader
                 .meta(SCOPE_KEY)?
                 .context("plain index has no scope; rebuild the index")?,
         )?;
-        let state = super::plain::publication_state(&reader, &scope, directory, runtime)?;
+        let state = super::plain::publication_state(&reader)?;
         Ok(Self {
             reader,
             scope,
@@ -391,13 +389,8 @@ impl FileStore {
         )
     }
 
-    /// Inspect a selected index without opening its model, sources, or a writer.
-    pub fn check_vector_publication(
-        &self,
-        root: &str,
-        collection: &str,
-        runtime: Option<&Path>,
-    ) -> Result<()> {
+    /// Check the selected index format without opening its sources or a writer.
+    pub fn check_index_format(&self, root: &str, collection: &str) -> Result<()> {
         ensure!(
             self.collection_id()? == collection,
             "foreign collection path"
@@ -413,12 +406,11 @@ impl FileStore {
             scope.root == root && scope.collection == collection,
             "foreign current index scope"
         );
-        super::plain::publication_state(&index, &scope, self.directory(), runtime)?;
         Ok(())
     }
 
     pub fn plain_read(&self) -> Result<PlainRead> {
-        PlainRead::open(self.directory(), self.shared_model_runtime())
+        PlainRead::open(self.directory())
     }
 
     /// Create the owner header (if absent) and an empty plain index for this
@@ -456,7 +448,7 @@ impl FileStore {
         index.apply(Batch {
             meta: vec![
                 (SCOPE_KEY.into(), serde_json::to_vec(scope)?),
-                (COLLECTION_STATE_KEY.into(), state.canonical_bytes()?),
+                (COLLECTION_STATE_KEY.into(), state.plain_bytes()?),
                 (
                     LEXICAL_COMMIT_KEY.into(),
                     lexical_commit(scope, 0).as_bytes().to_vec(),
@@ -473,7 +465,6 @@ impl FileStore {
         Ok(PlainWriter {
             index: IndexWriter::open(self.directory())?,
             scope: read.scope.clone(),
-            runtime: self.shared_model_runtime().map(Path::to_owned),
             directory: self.directory().to_path_buf(),
         })
     }
@@ -482,7 +473,6 @@ impl FileStore {
 /// The single writer of one collection's plain index. The caller holds the
 /// collection writer lock for its lifetime.
 pub struct PlainWriter {
-    runtime: Option<std::path::PathBuf>,
     index: IndexWriter,
     scope: CurrentScope,
     directory: std::path::PathBuf,
@@ -491,105 +481,6 @@ pub struct PlainWriter {
 impl PlainWriter {
     pub fn scope(&self) -> &CurrentScope {
         &self.scope
-    }
-
-    /// Select the embedding pipeline, or turn vectors off with `None`.
-    pub fn configure_vectors(&mut self, setup: Option<&VectorSetup>) -> Result<bool> {
-        self.index.configure_vectors(setup)
-    }
-
-    pub fn vector_row(&self, key: &Sha256Digest) -> Result<Option<u64>> {
-        self.index.vector_row(key)
-    }
-
-    pub fn regeneration_key_is_covered(
-        &self,
-        key: &Sha256Digest,
-        work: &super::semantic_work::SemanticWork,
-    ) -> Result<bool> {
-        self.index.regeneration_key_is_covered(key, work)
-    }
-
-    pub fn unreplaced_vector_rows(
-        &self,
-        before: u64,
-        eligible: &std::collections::BTreeSet<String>,
-        replacing: &[(Sha256Digest, Vec<f32>)],
-    ) -> Result<usize> {
-        self.index.unreplaced_rows(before, eligible, replacing)
-    }
-
-    /// Publish vector rows and the caller's semantic progress together.
-    pub fn commit_vectors(
-        &mut self,
-        batch: VectorBatch,
-        resources: Vec<PlainResource>,
-    ) -> Result<VectorCommit> {
-        self.commit_vector_batch(batch, resources, None)
-    }
-
-    /// Replace authorized ready vectors and advance the same job's manifest.
-    pub fn commit_regeneration(
-        &mut self,
-        batch: VectorBatch,
-        resources: Vec<PlainResource>,
-        publication: CurrentToken,
-        job: Sha256Digest,
-        generation: u64,
-    ) -> Result<VectorCommit> {
-        use super::semantic_work::{SEMANTIC_WORK_RESOURCE, SemanticWork, StaleVectorRegeneration};
-
-        let read = PlainRead::open(&self.directory, self.runtime.as_deref())?;
-        ensure!(
-            read.token() == publication && read.scope() == &self.scope,
-            StaleVectorRegeneration
-        );
-        let manifest = read
-            .resource(SEMANTIC_WORK_RESOURCE)?
-            .ok_or(StaleVectorRegeneration)?;
-        let work = SemanticWork::from_bytes(&manifest)?;
-        ensure!(work.regeneration_job == Some(job), StaleVectorRegeneration);
-        drop(read);
-        let guard = RegenerationGuard {
-            sequence: publication.sequence,
-            generation,
-            work: &work,
-        };
-        self.commit_vector_batch(batch, resources, Some(guard))
-    }
-
-    fn commit_vector_batch(
-        &mut self,
-        batch: VectorBatch,
-        resources: Vec<PlainResource>,
-        regeneration: Option<RegenerationGuard<'_>>,
-    ) -> Result<VectorCommit> {
-        let growth = batch
-            .files
-            .iter()
-            .flat_map(|file| &file.units)
-            .map(|unit| unit.members.len() as u64 + 128)
-            .chain(
-                batch
-                    .vectors
-                    .iter()
-                    .map(|(_, row)| 4 * row.len() as u64 + 128),
-            )
-            .chain(resources.iter().map(|resource| {
-                resource.key.len() as u64
-                    + resource.body.as_ref().map_or(0, |body| body.len() as u64)
-            }))
-            .fold(0u64, u64::saturating_add);
-        self.check_space(growth)?;
-        let resources = resources
-            .into_iter()
-            .map(|resource| ResourceChange {
-                key: resource.key,
-                body: resource.body,
-            })
-            .collect::<Vec<_>>();
-        self.index
-            .commit_vectors_with_resources(batch, &resources, regeneration)
     }
 
     fn check_space(&self, growth: u64) -> Result<()> {
@@ -606,10 +497,10 @@ impl PlainWriter {
                 .all(|pair| pair[0].path() < pair[1].path()),
             "plain publication paths are unsorted or repeated"
         );
-        let read = PlainRead::open(&self.directory, self.runtime.as_deref())?;
+        let read = PlainRead::open(&self.directory)?;
         ensure!(read.scope == self.scope, "plain index scope changed");
         let mut plan =
-            CollectionPlan::from_state(read.collection_state()?, publication.configuration)?;
+            CollectionPlan::from_state(read.collection_state()?, publication.configuration, false)?;
         let mut files = Vec::with_capacity(publication.changes.len());
         let mut resources = Vec::new();
         let mut growth = 0u64;
@@ -697,7 +588,7 @@ impl PlainWriter {
         drop(read);
         let mut meta = Vec::new();
         if let Some(state) = &state {
-            meta.push((COLLECTION_STATE_KEY.to_owned(), state.canonical_bytes()?));
+            meta.push((COLLECTION_STATE_KEY.to_owned(), state.plain_bytes()?));
         }
         let lexical = !files.is_empty();
         if lexical {
@@ -769,7 +660,7 @@ impl FileStore {
             scope.collection == self.collection_id()?,
             "foreign Current repair scope"
         );
-        CollectionState::decode_canonical(&snapshot.collection_state)?;
+        CollectionState::decode_plain(&snapshot.collection_state)?;
         let token = plain_token(&scope, snapshot.sequence);
         let settings =
             crate::service::collection::settings_digest_with_writer(self, &scope.root, writer)?;
@@ -900,7 +791,6 @@ fn file_entry(upsert: PlainUpsert) -> Result<FileEntry> {
         input,
         file,
         captured,
-        vector_pending,
     } = upsert;
     let compact = &input.artifact;
     let path = &compact.path;
@@ -941,7 +831,6 @@ fn file_entry(upsert: PlainUpsert) -> Result<FileEntry> {
         payload: captured.encoded,
         chunks,
         handles,
-        vector_pending,
     })
 }
 

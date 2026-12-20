@@ -160,8 +160,8 @@ fn current_search_handles_lexical_only_state_and_validates_exact_tokens() -> Res
     let response = search(CurrentSearchMode::Lexical, Some(&token))?;
     assert_eq!(response.hits[0].text, "alpha body");
     assert!(!response.truncated);
-    assert!(search(CurrentSearchMode::Vector, None).is_err());
-    assert!(search(CurrentSearchMode::Hybrid, None).is_err());
+    let ordinary = search(CurrentSearchMode::Default, None)?;
+    assert_eq!(ordinary.hits[0].text, "alpha body");
     let mut foreign = token;
     foreign.sequence += 1;
     assert!(search(CurrentSearchMode::Lexical, Some(&foreign)).is_err());
@@ -212,7 +212,6 @@ fn coordinator_process_child() -> Result<()> {
     }
     .apply_observed(
         &[ArtifactChange::Delete("a.txt".into())],
-        None,
         &mut |stage| {
             if stage == stop {
                 std::process::exit(73);

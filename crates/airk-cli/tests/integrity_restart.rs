@@ -504,8 +504,6 @@ fn native_project_worker_runjob_consumes_real_audit_completion() -> Result<()> {
             concurrent_queries: 1,
             response_bytes: airk_core::service::MAX_FRAME_BYTES,
         },
-        pool: None,
-        pool_pending: false,
     })?;
     ensure!(
         matches!(worker.reply()?, Reply::Activated),
@@ -685,8 +683,6 @@ fn native_project_worker_accepted_verify_cancel_and_closed_input_retain_owned_dr
                 concurrent_queries: 1,
                 response_bytes: airk_core::service::MAX_FRAME_BYTES,
             },
-            pool: None,
-            pool_pending: false,
         })?;
         ensure!(
             matches!(worker.reply()?, Reply::Activated),

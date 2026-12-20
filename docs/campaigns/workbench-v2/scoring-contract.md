@@ -72,7 +72,7 @@ The CPU scoring profile uses AIRK's framed SHA-256 digest with the domain `airk.
 
 `airksvc --verify-workbench-scoring-runtime` verifies the embedded scorer on the first frozen query and passage. It reports the model, revision, catalog and profile digests, and the raw logit. Adding `--timing` grades all 30 query-passage pairs and measures one ten-pair request. The 1.9 procedure lived in `crates/airk-service/src/scoring_qualification/README.md`.
 
-Every row must meet all four absolute-error limits. The independent publisher FP32 logit is the reference on every platform. [Frozen publisher logits](../../../fixtures/inference-reference/gte-panel-fp32.json) · [Frozen native rankings](../../../fixtures/inference-reference/gte-scores.json) · [Platform controls](../../../fixtures/inference-reference/gte-precision-controls.json)
+Every row must meet all four absolute-error limits. The independent publisher FP32 logit is the reference on every platform. `Frozen publisher logits` · `Frozen native rankings` · `Platform controls`
 
 | Quantity | Maximum absolute error |
 | --- | --- |

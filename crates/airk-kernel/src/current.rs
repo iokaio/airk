@@ -14,9 +14,8 @@ use anyhow::{Context, Result, ensure};
 const MAX_LEXICAL_VALIDATION_BYTES: u64 = 256 * 1024 * 1024;
 
 mod update;
-pub use update::{CurrentUpdateResult, CurrentUpdateStage, CurrentUpdater, SemanticUpdate};
+pub use update::{CurrentUpdateResult, CurrentUpdateStage, CurrentUpdater};
 mod conditional;
-pub(crate) mod enrichment;
 mod indexing;
 mod metadata;
 #[cfg(test)]
@@ -25,9 +24,6 @@ pub(crate) mod progress;
 mod publication;
 pub(crate) mod runtime;
 mod search;
-/// Private Answer evaluation only: binds the `search_v2` switch for the process.
-#[cfg(feature = "test-support")]
-pub use search::v2::bind_evaluation_search;
 pub use search::{
     CurrentSearchEvidence, CurrentSearchMode, DefinitionHint, DefinitionPointer,
     SearchWithDefinitionsResponse, search_current,

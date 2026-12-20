@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Finite child supervision; allocation survives timeout until child exit is proven.
 use crate::{
-    live_vector_progress::LiveVectorProgress,
     local_ipc,
     project_protocol::{self as protocol, Command as WorkerCommand, Reply},
-    service_inference::Pool,
     service_ipc,
     worker_host::{ObservedExit, OwnerThread, StopStep, WorkerHost},
     worker_transport::{FrameSink, FrameSource},
@@ -17,13 +15,12 @@ use airk_core::{
     service::{ControlResponse, MAX_FRAME_BYTES, ProjectBinding, QueryAllowance, WorkerIdentity},
 };
 use airk_kernel::service_broker::{Broker, new_instance_id};
-use airk_store::service::{EmbeddingLease, ProjectLease, registry::ServiceRegistry};
+use airk_store::service::{ProjectLease, registry::ServiceRegistry};
 use anyhow::{Context, Result, ensure};
 #[cfg(test)]
 use std::process::{Command, Stdio};
-// `Child` is named only by the Unix fixture in `tests` and by the
-// local-inference qualification tests (through `super::*`).
-#[cfg(all(test, any(unix, feature = "local-inference")))]
+// `Child` is named only by the Unix exit fixture.
+#[cfg(all(test, unix))]
 use std::process::Child;
 use std::{
     collections::BTreeMap,
@@ -36,21 +33,11 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-mod helper_recovery;
-use helper_recovery::PoolRecovery;
-#[cfg(all(test, feature = "local-inference"))]
-pub(crate) use helper_recovery::PoolRecovery as TestPoolRecovery;
 mod worker_resource_drains;
-use worker_resource_drains::{DrainProgress, WorkerResourceDrains};
+use worker_resource_drains::WorkerResourceDrains;
 mod worker_read_settlement;
 use worker_read_settlement::ReadSettlement;
 mod catalog;
-#[cfg(all(test, feature = "local-inference"))]
-mod guarded_qualification_tests;
-#[cfg(test)]
-mod pool_tests;
-#[cfg(all(test, feature = "local-inference"))]
-mod provider_restart_tests;
 #[cfg(test)]
 mod worker_exit_capacity_tests;
 pub use catalog::{
@@ -133,7 +120,6 @@ struct ChildWorker {
     child: WorkerHost,
     /// The in-process owner's slots, used to ask it to drain.
     scope: Option<crate::worker_scope::WorkerScope>,
-    live_vector_progress: Option<Arc<LiveVectorProgress>>,
     input: Option<Box<dyn FrameSink<WorkerCommand>>>,
     output: Receiver<Reply>,
     reader: Option<std::thread::JoinHandle<()>>,
@@ -142,48 +128,12 @@ struct ChildWorker {
     role: String,
     runtime: PathBuf,
     last_renewal: Instant,
-    pool_binding: Option<Incarnation>,
-    provider_helpers: Vec<Incarnation>,
-    provider_in_process: bool,
-    #[cfg(feature = "local-inference")]
-    provider_completed: Option<airk_inference::inference_completion_ledger::NativeLedgerWitness>,
-    pool_pending: bool,
     last_status: Instant,
     waiting: Option<(
         Incarnation,
         airk_core::service_resources::WaitReason,
         Instant,
     )>,
-}
-
-#[cfg(feature = "local-inference")]
-pub(crate) fn complete_provider_authorizations(
-    service: Incarnation,
-    in_process: bool,
-    generations: &mut Vec<Incarnation>,
-    completed: &mut Option<airk_inference::inference_completion_ledger::NativeLedgerWitness>,
-    event: &airk_inference::service_inference::CompletedProvider,
-) -> Result<()> {
-    let provider = event.completion.observation().provider;
-    if !in_process || service != provider.service_instance {
-        return Ok(());
-    }
-    if generations.contains(&provider.provider_generation) || completed.is_some() {
-        ensure!(
-            event
-                .completion
-                .matches(service, provider.provider_generation)
-                && event
-                    .ledger
-                    .matches(event.ledger.observation().namespace, service)
-                && event.ledger.observation().approved_execution_sha256
-                    == provider.approved_execution_sha256,
-            "crossed native provider completion delivery"
-        );
-        generations.retain(|generation| *generation != provider.provider_generation);
-        *completed = Some(event.ledger.clone());
-    }
-    Ok(())
 }
 
 fn clean_disconnected_exit(child: &mut impl ObservedExit, error: &anyhow::Error) -> bool {
@@ -229,42 +179,6 @@ const QUARANTINE_RELEASED_CODE: &str = "owner_quarantine_released";
 const OWNER_STACK_BYTES: usize = 8 << 20;
 /// In-process control frames queue like bytes in a child's pipes.
 const CONTROL_FRAMES: usize = 16;
-fn retire_helper(
-    pool: &mut Option<Pool>,
-    gate: Option<&airk_catalog_control::catalog_admission::NativeCatalogAdmission>,
-    recovery: &mut PoolRecovery,
-) {
-    if let Some(mut old) = pool.take() {
-        #[cfg(feature = "local-inference")]
-        if old.terminate().is_err() {
-            // A pending FFI call cannot be killed or unloaded. Keep its actual
-            // owner and charged resources for the next bounded actor turn.
-            *pool = Some(old);
-            return;
-        }
-        #[cfg(not(feature = "local-inference"))]
-        while old.terminate().is_err() {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        // Modern terminate queues the joined, durably appended completion in
-        // its factory. The actor ingests/acknowledges that owned event before
-        // discarding any live worker authorization generation.
-        if let Some(witness) = old.reap_witness() {
-            let retained = match gate {
-                Some(gate) => gate.observe_provider_reaped(witness),
-                None => recovery.record_reaped(witness),
-            };
-            if retained.is_err() {
-                // Preserve the actual native witness in its owning object on
-                // explicit bounded-history refusal; never silently truncate it.
-                *pool = Some(old);
-                return;
-            }
-        }
-        drop(old);
-    }
-}
-
 /// Dropping an owner never waits for an in-process one. Only an owner whose
 /// exit was already observed is finalized here; the supervisor keeps every
 /// other stopping in-process owner in its stopping collection instead, so a
@@ -346,12 +260,6 @@ impl ChildWorker {
         if let Some(containment) = &self._containment {
             containment.drain();
         }
-        #[cfg(unix)]
-        if !self.child.in_process()
-            && let Some(identity) = self.identity
-        {
-            airk_inference::unix_guardian::wait_for_worker(&self.runtime, identity);
-        }
         let _ = local_ipc::remove_exited_endpoint(&self.runtime, &self.role);
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
@@ -363,12 +271,6 @@ impl ChildWorker {
         }
         if let (Some(gate), Some(identity)) = (&self.catalog_gate, self.identity) {
             let _ = gate.observe_worker_reaped(identity);
-            let _ = gate.observe_worker_provider_history_completed(
-                identity,
-                self.provider_helpers.clone(),
-                self.provider_in_process,
-                self.completed_authorizations(),
-            );
         }
     }
 }
@@ -400,7 +302,6 @@ fn run_in_process(
     scope: crate::worker_scope::WorkerScope,
     derived: bool,
     hooks: crate::project_worker::Hooks,
-    live_vector_progress: Option<Arc<LiveVectorProgress>>,
 ) -> Result<()> {
     /// Releases the owner's project lease last: after its runtime, and so
     /// every blocking task still holding owner state, has returned. This
@@ -426,69 +327,13 @@ fn run_in_process(
         .enable_all()
         .build()?;
     let result = runtime.block_on(crate::project_worker::serve(
-        init,
-        commands,
-        replies,
-        residency,
-        hooks,
-        live_vector_progress,
+        init, commands, replies, residency, hooks,
     ));
     drop(runtime);
     result
 }
 
 impl ChildWorker {
-    fn completed_authorizations(
-        &self,
-    ) -> Option<airk_core::inference_provider::CompletionLedgerObservation> {
-        #[cfg(feature = "local-inference")]
-        return self
-            .provider_completed
-            .as_ref()
-            .map(|proof| proof.observation().clone());
-        #[cfg(not(feature = "local-inference"))]
-        None
-    }
-    #[cfg(feature = "local-inference")]
-    fn complete_provider(
-        &mut self,
-        event: &airk_inference::service_inference::CompletedProvider,
-    ) -> Result<()> {
-        let Some(identity) = self.identity else {
-            return Ok(());
-        };
-        complete_provider_authorizations(
-            identity.service,
-            self.provider_in_process,
-            &mut self.provider_helpers,
-            &mut self.provider_completed,
-            event,
-        )
-    }
-    fn record_provider_delivery(
-        &mut self,
-        helper: Option<Incarnation>,
-        in_process: bool,
-    ) -> Result<()> {
-        ensure!(!self.exiting, "native worker resources are draining");
-        if let Some(helper) = helper
-            && !self.provider_helpers.contains(&helper)
-        {
-            ensure!(
-                self.provider_helpers.len() < 32,
-                "native provider history capacity exceeded"
-            );
-            // Set BEFORE the credential can enter a worker stdin; a late or
-            // missing reply never turns uncertain authorization into NEVER.
-            ensure!(
-                self.provider_helpers.is_empty() || self.provider_in_process == in_process,
-                "native provider execution kind changed"
-            );
-            self.provider_in_process = in_process;
-            self.provider_helpers.push(helper);
-        }
-        Ok(())
-    }
     /// Production start: every project and cleanup owner runs in the service.
     fn spawn(
         root: &Path,
@@ -530,8 +375,6 @@ impl ChildWorker {
             worker,
         };
         let owner_scope = scope.clone();
-        let live_vector_progress = (!derived).then(|| Arc::new(LiveVectorProgress::default()));
-        let owner_progress = live_vector_progress.clone();
         let (failures, startup_failure) = mpsc::sync_channel(1);
         // Keep the reply stream open until a startup error has been published.
         // A disconnected Ready channel can then recover the original cause.
@@ -547,7 +390,6 @@ impl ChildWorker {
                     owner_scope,
                     derived,
                     hooks,
-                    owner_progress,
                 )
                 .map_err(|error| match failures.try_send(error) {
                     Ok(()) => anyhow::anyhow!("project owner failed during startup"),
@@ -572,7 +414,6 @@ impl ChildWorker {
             child: WorkerHost::Thread(OwnerThread::new(handle)),
             _containment: None,
             scope: Some(scope),
-            live_vector_progress,
             input: Some(Box::new(commands)),
             output: receiver,
             reader: None,
@@ -581,12 +422,6 @@ impl ChildWorker {
             role: protocol::role(worker),
             runtime: root.into(),
             last_renewal: Instant::now(),
-            pool_binding: None,
-            provider_helpers: Vec::new(),
-            provider_in_process: false,
-            #[cfg(feature = "local-inference")]
-            provider_completed: None,
-            pool_pending: false,
             last_status: Instant::now(),
             waiting: None,
         };
@@ -601,101 +436,6 @@ impl ChildWorker {
             stop_in_process(project, process, Instant::now());
             return Err(startup_failure.try_recv().unwrap_or(error));
         }
-        Ok(process)
-    }
-
-    /// The existing child-process owner, kept for its process fixtures.
-    #[cfg(test)]
-    fn spawn_image(
-        root: &Path,
-        project: ProjectBinding,
-        service: Incarnation,
-        derived: bool,
-        executable: &Path,
-        engine: airk_core::identity::Sha256Digest,
-    ) -> Result<Self> {
-        let worker = new_instance_id()?;
-        let diagnostic_directory = airk_host::process_diagnostics::directory();
-        let mut command = Command::new(executable);
-        command
-            .args(["__airk_role", "setup-interim"])
-            .arg(if derived {
-                "derived-worker"
-            } else {
-                "project-worker"
-            })
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(if diagnostic_directory.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            });
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
-        let mut child =
-            airk_host::native_process::spawn(&mut command).context("start project owner")?;
-        let containment = airk_host::native_process::attach_owned(
-            &mut child,
-            airk_host::child_job::ChildJob::attach,
-        )?;
-        let mut input = child.stdin.take().context("project input missing")?;
-        let output: Box<dyn FrameSource<Reply>> = Box::new(StreamFrames(
-            child.stdout.take().context("project output missing")?,
-        ));
-        let (sender, receiver) = mpsc::sync_channel(1);
-        let mut process = Self {
-            exiting: false,
-            read_settlement: None,
-            catalog_gate: None,
-            catalog_pending: None,
-            catalog_quarantined: false,
-            derived,
-            child: WorkerHost::Child(child),
-            _containment: Some(containment),
-            scope: None,
-            live_vector_progress: None,
-            input: None,
-            output: receiver,
-            reader: None,
-            stderr: None,
-            identity: None,
-            role: protocol::role(worker),
-            runtime: root.into(),
-            last_renewal: Instant::now(),
-            pool_binding: None,
-            provider_helpers: Vec::new(),
-            provider_in_process: false,
-            #[cfg(feature = "local-inference")]
-            provider_completed: None,
-            pool_pending: false,
-            last_status: Instant::now(),
-            waiting: None,
-        };
-        if let Some(directory) = diagnostic_directory {
-            process.stderr = Some(airk_host::process_diagnostics::WorkerStderr::start(
-                process.child.child_mut().context("project child missing")?,
-                &process.role,
-                &directory,
-            )?);
-        }
-        process.reader = Some(spawn_reply_reader(output, sender)?);
-        // Init is the only frame of its type; the boxed carrier owns the rest.
-        service_ipc::write_frame(
-            &mut input,
-            &protocol::Init {
-                engine,
-                runtime: root.into(),
-                project,
-                service,
-                worker,
-            },
-        )?;
-        process.input = Some(Box::new(StreamFrames(input)));
-        process.finish_start(project, service, worker)?;
         Ok(process)
     }
 
@@ -758,32 +498,18 @@ impl ChildWorker {
         }
     }
 
-    fn activate(
-        &mut self,
-        identity: WorkerIdentity,
-        allowance: QueryAllowance,
-        pool: Option<airk_host::embedding_pool_protocol::Access>,
-        helper_pending: bool,
-    ) -> Result<()> {
+    fn activate(&mut self, identity: WorkerIdentity, allowance: QueryAllowance) -> Result<()> {
         ensure!(
             self.read_settlement.is_none(),
             "native read worker is retiring"
         );
         self.require_catalog_ready()?;
-        let pool_binding = pool.as_ref().map(|access| access.grant.pool);
-        self.record_provider_delivery(
-            pool_binding,
-            pool.as_ref().is_some_and(|access| access.in_process),
-        )?;
-        let pool_pending = helper_pending && !self.derived && pool_binding.is_none();
         self.input
             .as_mut()
             .context("project input missing")?
             .send(WorkerCommand::Activate {
                 identity,
                 allowance,
-                pool: pool.map(Box::new),
-                pool_pending,
             })?;
         ensure!(
             matches!(
@@ -792,102 +518,9 @@ impl ChildWorker {
             ),
             "project activation failed"
         );
-        self.pool_binding = pool_binding;
-        self.pool_pending = pool_pending;
         Ok(())
     }
 
-    fn configure_pool(
-        &mut self,
-        pool: Option<airk_host::embedding_pool_protocol::Access>,
-        pool_pending: bool,
-    ) -> Result<()> {
-        self.require_catalog_ready()?;
-        let pool_binding = pool.as_ref().map(|access| access.grant.pool);
-        self.record_provider_delivery(
-            pool_binding,
-            pool.as_ref().is_some_and(|access| access.in_process),
-        )?;
-        self.input.as_mut().context("project input missing")?.send(
-            WorkerCommand::ConfigurePool {
-                identity: self.identity.context("project identity missing")?,
-                pool: pool.map(Box::new),
-                pool_pending,
-            },
-        )?;
-        ensure!(
-            matches!(
-                self.output.recv_timeout(Duration::from_secs(3))?,
-                Reply::PoolConfigured
-            ),
-            "project pool configuration unknown"
-        );
-        self.pool_binding = pool_binding;
-        self.pool_pending = pool_pending;
-        Ok(())
-    }
-
-    fn prepare_pool_binding(
-        &mut self,
-        pool: Option<&mut Pool>,
-        registry: &ServiceRegistry,
-        helper_pending: bool,
-    ) -> Result<Option<(Option<airk_host::embedding_pool_protocol::Access>, bool)>> {
-        ensure!(!self.exiting, "native worker resources are draining");
-        if self
-            .read_settlement
-            .as_ref()
-            .is_some_and(ReadSettlement::sealed)
-        {
-            return Ok(None);
-        }
-        if let Some(gate) = &self.catalog_gate
-            && gate
-                .require_worker_start(self.identity.context("project identity missing")?.project)
-                .is_err()
-        {
-            // Capture is immutable: no new helper credential generation may be
-            // delivered to a retiring worker after its admission/census closes.
-            return Ok(None);
-        }
-        let pool = pool.filter(|_| !self.derived);
-        let desired = pool.as_ref().map(|pool| pool.identity());
-        let pending = desired.is_none() && !self.derived && helper_pending;
-        if self.pool_binding == desired && self.pool_pending == pending {
-            return Ok(None);
-        }
-        let access = match pool {
-            Some(pool) => {
-                let identity = self.identity.context("project identity missing")?;
-                // Register itself may have reached the native helper even if
-                // its reply/access construction later fails. Retain that exact
-                // generation before any wire effect, not merely on success.
-                self.record_provider_delivery(
-                    Some(pool.identity()),
-                    airk_inference::service_inference::in_process(pool),
-                )?;
-                Some(pool.access_worker(identity, registry.get(identity.project)?.registration)?)
-            }
-            None => None,
-        };
-        Ok(Some((access, pending)))
-    }
-
-    fn renew_pool_binding(
-        &mut self,
-        pool: &mut Pool,
-    ) -> Result<airk_inference::embedding_pool_process::Renewal> {
-        let identity = self.identity.context("project identity missing")?;
-        ensure!(
-            self.pool_binding == Some(pool.identity()),
-            "pool renewal binding changed"
-        );
-        let result = pool.renew(identity.worker)?;
-        if result == airk_inference::embedding_pool_process::Renewal::Missing {
-            self.pool_binding = None;
-        }
-        Ok(result)
-    }
     fn run_job(&mut self, allowance: airk_core::service_resources::WorkAllowance) -> Result<()> {
         ensure!(
             self.read_settlement.is_none(),
@@ -989,7 +622,6 @@ struct ResourceCache {
     restarting: std::collections::BTreeSet<ProjectBinding>,
     blocked: std::collections::BTreeSet<ProjectBinding>,
     waiting: BTreeMap<ProjectBinding, WaitSample>,
-    live_vector_progress: BTreeMap<ProjectBinding, Arc<LiveVectorProgress>>,
 }
 
 #[derive(Clone)]
@@ -1056,12 +688,6 @@ enum Envelope {
         seal: bool,
         reply: oneshot::Sender<Result<Vec<protocol::WorkerCheckpointObservation>>>,
     },
-    CheckpointInference {
-        operation_id: Incarnation,
-        workers: Vec<WorkerIdentity>,
-        reply:
-            oneshot::Sender<Result<Option<airk_core::inference_provider::CompletionObservation>>>,
-    },
     Catalog {
         gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
         operation: Box<catalog::Operation>,
@@ -1075,20 +701,9 @@ enum Envelope {
         project: ProjectBinding,
         reply: oneshot::Sender<ControlResponse>,
     },
-    EmbeddingStatus {
-        reply: oneshot::Sender<ControlResponse>,
-    },
     RestartProject {
         project: ProjectBinding,
         expected: Option<WorkerIdentity>,
-        reply: oneshot::Sender<ControlResponse>,
-    },
-    StartEmbedding {
-        reply: oneshot::Sender<ControlResponse>,
-    },
-    StopEmbedding {
-        worker: Incarnation,
-        force: bool,
         reply: oneshot::Sender<ControlResponse>,
     },
 }
@@ -1253,19 +868,14 @@ fn unix_ms() -> Result<u64> {
         .as_millis()
         .try_into()?)
 }
-fn background_engine_admitted(
-    registry: &ServiceRegistry,
-    project: ProjectBinding,
-    runtime: &Path,
-) -> bool {
+fn background_engine_admitted(registry: &ServiceRegistry, project: ProjectBinding) -> bool {
     registry.get(project).is_ok_and(|record| {
-        airk_store::service::collection::Collection::check_registered_vector_engine(
+        airk_store::service::collection::Collection::check_registered_index_format(
             &record.registration,
-            runtime,
         )
         .map_or_else(
             |error| {
-                !error.is::<airk_core::readiness::VectorEngineReindexRequired>()
+                !error.is::<airk_store::index::IncompatibleIndex>()
                     && !error.is::<airk_store::service::collection::SelectionContention>()
             },
             |()| true,
@@ -1273,21 +883,17 @@ fn background_engine_admitted(
     })
 }
 
-fn check_recovery_conditions(
-    registry: &mut ServiceRegistry,
-    runtime: &Path,
-    helper_available: bool,
-) -> Result<()> {
+fn check_recovery_conditions(registry: &mut ServiceRegistry) -> Result<()> {
     use airk_store::service::registry::RecoveryCondition;
     let now = unix_ms()?;
     for waiting in registry.waiting_recoveries(now)? {
-        if !background_engine_admitted(registry, waiting.project, runtime) {
+        if !background_engine_admitted(registry, waiting.project) {
             continue;
         }
         let project = registry.get(waiting.project)?.registration;
         let ready = match waiting.condition {
             RecoveryCondition::Delay => true,
-            RecoveryCondition::Helper => helper_available,
+            RecoveryCondition::Helper => false,
             RecoveryCondition::Source => {
                 let roots = registry.watch(waiting.project)?.additional_roots;
                 std::iter::once(&project.root)
@@ -1319,29 +925,22 @@ fn check_recovery_conditions(
 struct WorkerAdmission<'a> {
     log: &'a airk_host::service_logs::Log,
     policy: &'a Mutex<Broker>,
-    pool: &'a mut Option<Pool>,
     resources: &'a mut airk_kernel::service_resources::Resources,
-    recovery: &'a mut PoolRecovery,
     drains: &'a mut WorkerResourceDrains,
 }
 
 fn begin_worker_exit(
     workers: &mut BTreeMap<ProjectBinding, ChildWorker>,
     project: ProjectBinding,
-    pool: &mut Option<Pool>,
     drains: &mut WorkerResourceDrains,
 ) -> Result<()> {
     let Some(worker) = workers.get_mut(&project) else {
         return Ok(());
     };
     worker.exiting = true;
-    if let Some(progress) = &worker.live_vector_progress {
-        progress.clear();
-    }
     let identity = drains.reserve(worker)?;
     // On any refusal the original ChildWorker, charges and reserved history
     // remain owned; the existing Supervisor turn retries this same exit.
-    drains.begin(identity, pool.as_mut())?;
     let mut child = workers
         .remove(&project)
         .context("native exit child changed")?;
@@ -1358,7 +957,7 @@ fn begin_worker_exit(
 }
 
 /// One in-process owner asked to stop. It stays here, with its admission,
-/// query and provider charges, until its thread's exit is observed.
+/// and query charges, until its thread's exit is observed.
 struct Stopping {
     project: ProjectBinding,
     worker: ChildWorker,
@@ -1589,48 +1188,15 @@ struct WorkerOwnerContext<'a> {
 
 fn poll_worker_exits(
     drains: &mut WorkerResourceDrains,
-    pool: &mut Option<Pool>,
-    recovery: &mut PoolRecovery,
     resources: &mut airk_kernel::service_resources::Resources,
     policy: &Mutex<Broker>,
     owner: WorkerOwnerContext<'_>,
 ) -> Result<()> {
-    let WorkerOwnerContext {
-        root,
-        instance,
-        gate,
-        hooks: _,
-    } = owner;
+    let WorkerOwnerContext { instance, gate, .. } = owner;
     let mut first_error = None;
     for identity in drains.identities() {
         let result = (|| -> Result<()> {
-            let ledger_ready = match drains.completed_authorizations(identity)? {
-                Some(anchor) => recover_completed_ledger(root, instance, &anchor, gate, recovery)?,
-                None => true,
-            };
-            let progress = drains.poll_completed(
-                identity,
-                pool.as_mut(),
-                |service, helper, in_process| {
-                    if !in_process
-                        && recovery
-                            .reap_witnesses()
-                            .iter()
-                            .any(|proof| proof.matches(service, helper))
-                    {
-                        return Ok(true);
-                    }
-                    #[cfg(feature = "local-inference")]
-                    if in_process && recovery.provider_was_completed(service, helper) {
-                        return Ok(true);
-                    }
-                    recover_retired_helper(
-                        root, instance, service, helper, in_process, gate, recovery,
-                    )
-                },
-                |_| Ok(ledger_ready),
-            )?;
-            if progress != DrainProgress::Ready {
+            if !drains.ready(identity)? {
                 return Ok(());
             }
             if !drains.released(identity)? {
@@ -1643,20 +1209,13 @@ fn poll_worker_exits(
                 }
                 drains.mark_released(identity)?;
             }
-            let removed = match gate {
-                Some(gate) => gate
-                    .with_unclaimed_resource_owner(identity, || drains.remove_completed(identity))?
-                    .is_some(),
-                None => {
-                    drains.remove_completed(identity)?;
-                    true
+            match gate {
+                Some(gate) => {
+                    gate.with_unclaimed_resource_owner(identity, || {
+                        drains.remove_completed(identity)
+                    })?;
                 }
-            };
-            if removed
-                && let Some(helper) = pool.as_mut()
-                && let Some(ticket) = helper.retirement_ticket(identity)?
-            {
-                helper.finish_retirement(&ticket)?;
+                None => drains.remove_completed(identity)?,
             }
             Ok(())
         })();
@@ -1665,77 +1224,6 @@ fn poll_worker_exits(
         }
     }
     first_error.map_or(Ok(()), Err)
-}
-
-fn recover_retired_helper(
-    root: &Path,
-    current: Incarnation,
-    service: Incarnation,
-    helper: Incarnation,
-    in_process: bool,
-    gate: Option<&airk_catalog_control::catalog_admission::NativeCatalogAdmission>,
-    recovery: &mut PoolRecovery,
-) -> Result<bool> {
-    if let Some(gate) = gate
-        && gate.provider_was_completed(service, helper, in_process)?
-    {
-        return Ok(true);
-    }
-    if service == current {
-        return Ok(false);
-    }
-    if in_process {
-        let witness = recovery.predecessor_exclusion(root, current, service, helper)?;
-        if let Some(gate) = gate {
-            gate.observe_provider_excluded(witness)?;
-        }
-        return Ok(true);
-    }
-    let Some(witness) = airk_inference::embedding_pool_process::recover_shared_helper(
-        root,
-        airk_store::service::registry::SharedHelperIdentity { service, helper },
-    )?
-    else {
-        return Ok(false);
-    };
-    // Missing rows, EOF and elapsed time never produce this opaque witness.
-    if let Some(gate) = gate {
-        gate.observe_provider_reaped(witness)?;
-    } else {
-        recovery.record_reaped(witness)?;
-    }
-    Ok(true)
-}
-
-fn recover_completed_ledger(
-    root: &Path,
-    current: Incarnation,
-    anchor: &airk_core::inference_provider::CompletionLedgerObservation,
-    gate: Option<&airk_catalog_control::catalog_admission::NativeCatalogAdmission>,
-    recovery: &mut PoolRecovery,
-) -> Result<bool> {
-    anchor.validate()?;
-    if recovery.ledger_was_completed(anchor)
-        || match gate {
-            Some(gate) => gate.ledger_was_completed(anchor)?,
-            None => false,
-        }
-    {
-        return Ok(true);
-    }
-    if anchor.service_instance == current {
-        return Ok(false);
-    }
-    let witness = recovery.predecessor_exclusion(
-        root,
-        current,
-        anchor.service_instance,
-        anchor.factory_generation,
-    )?;
-    if let Some(gate) = gate {
-        gate.observe_provider_excluded(witness)?;
-    }
-    Ok(true)
 }
 
 fn settle_failed_start(root: &Path, instance: Incarnation, project: ProjectBinding) {
@@ -1763,9 +1251,7 @@ fn start_worker(
     let WorkerAdmission {
         log,
         policy,
-        pool,
         resources,
-        recovery,
         drains,
     } = admission;
     let project = registration.binding;
@@ -1867,62 +1353,18 @@ fn start_worker(
             Duration::from_secs(300),
         )?;
     resources.resident_started(identity)?;
-    // Native Register can create membership before its ACK is observed. The
-    // monotonic history covers uncertainty as well as delivered credentials.
-    worker.record_provider_delivery(
-        pool.as_ref().filter(|_| !derived).map(Pool::identity),
-        pool.as_ref()
-            .is_some_and(airk_inference::service_inference::in_process),
-    )?;
-    let access = match pool.as_mut().filter(|_| !derived) {
-        Some(helper) => match helper.access_worker(identity, registration) {
-            Ok(access) => Some(access),
-            Err(error) => {
-                // A failed exchange leaves its reply stream ambiguous. Retire the
-                // helper before admitting any sibling control call, but keep this
-                // project's lexical worker and account one helper outage.
-                let code = airk_inference::embedding_pool_process::failure_code(
-                    &error,
-                    "helper_grant_registration_failed",
-                );
-                retire_helper(pool, catalog_gate, recovery);
-                recovery.failed(Instant::now());
-                let saved = (|| -> Result<_> {
-                    ServiceRegistry::open(root, instance)?.recovery_failed(
-                        "helper",
-                        airk_host::runtime_pair::engine_identity()?,
-                        unix_ms()?,
-                    )
-                })();
-                if saved.is_err() {
-                    recovery.suppressed = true;
-                }
-                log.record_code(
-                    airk_core::service_logs::LogKind::ModelFailed,
-                    None,
-                    None,
-                    Some(&code),
-                );
-                None
-            }
-        },
-        None => None,
-    };
-    let helper_pending = recovery.admission_pending();
-    let activated = worker
-        .activate(identity, allowance, access, helper_pending)
-        .and_then(|_| {
-            if let Some(gate) = catalog_gate {
-                gate.register_worker(identity)?;
-                worker.catalog_gate = Some(gate.clone());
-            }
-            Ok(())
-        });
+    let activated = worker.activate(identity, allowance).and_then(|_| {
+        if let Some(gate) = catalog_gate {
+            gate.register_worker(identity)?;
+            worker.catalog_gate = Some(gate.clone());
+        }
+        Ok(())
+    });
     if let Err(error) = activated {
         trace_worker_control_failure(project, "activation", &error);
         worker.exiting = true;
         workers.insert(project, worker);
-        let _ = begin_worker_exit(workers, project, pool, drains);
+        let _ = begin_worker_exit(workers, project, drains);
         let code = record_worker_error(
             root,
             "project_worker_activate",
@@ -1997,19 +1439,14 @@ impl Supervisor {
             restarting: Default::default(),
             blocked: Default::default(),
             waiting: BTreeMap::new(),
-            live_vector_progress: BTreeMap::new(),
         }));
         let resource_cache = resources.clone();
-        #[cfg(feature = "local-inference")]
-        let mut inference_factory =
-            airk_inference::service_inference::InferenceFactory::new(ownership.clone(), instance)?;
         let thread = std::thread::Builder::new()
             .name("airk-project-supervisor".into())
             .spawn(move || {
+                let _ownership = ownership;
                 let mut workers = BTreeMap::<ProjectBinding, ChildWorker>::new();
                 let mut catalog_gate: Option<airk_catalog_control::catalog_admission::NativeCatalogAdmission> = None;
-                let mut pool: Option<Pool> = None;
-                let mut pool_recovery = PoolRecovery::new_owned(Instant::now(),ownership.clone(),instance);
                 let mut registry: Option<ServiceRegistry> = None;
                 let mut backoff = BTreeMap::<ProjectBinding, (Instant, u32)>::new();
                 // Projects whose in-process owner is quarantined, with its reason.
@@ -2017,13 +1454,6 @@ impl Supervisor {
                 let mut waiting = BTreeMap::<ProjectBinding, WaitSample>::new();
                 let mut restarting = BTreeMap::<ProjectBinding, Option<WorkerIdentity>>::new();
                 let mut predecessors: Option<Vec<ProjectBinding>> = None;
-                let mut predecessor_pool = None;
-                let mut shared_mode = None;
-                let mut shared_predecessors: Option<airk_inference::embedding_pool_process::SharedHelperPredecessorProof> = None;
-                let mut shared_recovery_failed = false;
-                let mut shared_gc_complete = false;
-                let mut next_shared_gc = Instant::now();
-                let mut next_shared_recovery = Instant::now();
                 let mut resources = initial;
                 let mut resource_drains = WorkerResourceDrains::default();
                 let mut configuration_error = configuration_error;
@@ -2035,35 +1465,9 @@ impl Supervisor {
                 let mut next_recovery_check=Instant::now();
                 let mut checkpoint_frozen = false;
                 loop {
-                    #[cfg(feature = "local-inference")]
-                    {
-                        if let Ok(events) = inference_factory.take_completed() {
-                            for event in events { pool_recovery.record_completed(event); }
-                        }
-                        let fallback_ready=match &catalog_gate {
-                            Some(gate)=>pool_recovery.transfer_fallback(gate).is_ok(),
-                            None=>true,
-                        };
-                        if fallback_ready {
-                            let _ = pool_recovery.transfer_completed(catalog_gate.as_ref(), |event| {
-                                for worker in workers.values_mut() { worker.complete_provider(event)?; }
-                                Ok(())
-                            });
-                        }
-                    }
                     if checkpoint_frozen {
                         match receiver.recv_timeout(Duration::from_millis(250)) {
                             Ok(Envelope::Checkpoint { operation_id, seal, reply }) => { let _ = reply.send(checkpoint_workers(&mut workers, operation_id, seal)); },
-                            Ok(Envelope::CheckpointInference {operation_id, workers, reply}) => {
-                                #[cfg(feature = "local-inference")]
-                                let result = match pool.as_mut() {
-                                    Some(pool) => pool.checkpoint_drain(operation_id, workers),
-                                    None => inference_factory.empty_checkpoint(operation_id, workers),
-                                };
-                                #[cfg(not(feature = "local-inference"))]
-                                let result = { let _ = (operation_id, workers); Err(anyhow::anyhow!("in-process inference is unavailable in this build")) };
-                                let _ = reply.send(result);
-                            },
                             Ok(other) => drop(other),
                             Err(mpsc::RecvTimeoutError::Timeout) => {},
                             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -2074,79 +1478,24 @@ impl Supervisor {
                     // poll below quarantines it. Nothing here waits for it.
                     let stuck: Vec<_> = workers.iter().filter(|(_, worker)| worker.quarantine_reason().is_some()).map(|(project, _)| *project).collect();
                     for project in stuck {
-                        let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
+                        let _ = begin_worker_exit(&mut workers, project, &mut resource_drains);
                     }
                     let exiting: Vec<_> = workers.iter().filter(|(_, worker)| worker.exiting).map(|(project, _)| *project).collect();
                     for project in exiting {
-                        let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
+                        let _ = begin_worker_exit(&mut workers, project, &mut resource_drains);
                     }
                     let stop_events = poll_stopping_owners(&mut resource_drains, Instant::now());
                     record_stop_events(stop_events, &root, &mut backoff, &mut quarantined, &log);
                     let _ = poll_worker_exits(&mut resource_drains,
-&mut pool,
-&mut pool_recovery,
 &mut resources,
 &policy,
 WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks });
-                    {
-                        let mut referenced = resource_drains.referenced_helpers();
-                        referenced.extend(workers.values().flat_map(|worker| worker.provider_helpers.iter().copied()));
-                        let mut ledger_heads = resource_drains.referenced_ledgers();
-                        ledger_heads.extend(workers.values().filter_map(|worker| worker.completed_authorizations().map(|anchor| anchor.head_sha256)));
-                        if let Some(gate) = &catalog_gate { let _ = gate.prune_provider_reaps(&referenced, &ledger_heads); }
-                        #[cfg(feature = "local-inference")]
-                        pool_recovery.prune_completed(&referenced,&ledger_heads);
-                    }
                     if registry.is_none() {
                         registry = ServiceRegistry::open(&root, instance).ok();
                     }
-                    if Instant::now() >= next_shared_recovery {
-                        shared_recovery_failed = false;
-                        if shared_mode.is_none() {
-                            match airk_inference::embedding_pool_bootstrap::shared_mode(&root) {
-                                Ok(mode) => shared_mode=Some(mode),
-                                Err(_) => shared_recovery_failed=true,
-                            }
-                        }
-                        if shared_mode==Some(true) && shared_predecessors.is_none() {
-                            match airk_inference::embedding_pool_process::recover_predecessor_shared_helpers(&root,instance) {
-                                Ok(Some(proof)) => {
-                                    let accepted=(|| -> Result<()> {
-                                        ensure!(proof.matches(registry.as_ref().context("native registry unavailable")?.incarnation()?,instance),"foreign shared predecessor proof");
-                                        for witness in proof.witnesses() {
-                                            match &catalog_gate {Some(gate)=>gate.observe_provider_reaped(*witness)?,None=>pool_recovery.record_reaped(*witness)?,}
-                                        }
-                                        Ok(())
-                                    })();
-                                    if accepted.is_ok() {shared_predecessors=Some(proof);} else {shared_recovery_failed=true;}
-                                },
-                                Ok(None)=>{},
-                                Err(_)=>shared_recovery_failed=true,
-                            }
-                        }
-                        next_shared_recovery=Instant::now()+Duration::from_secs(1);
-                    }
                     if Instant::now()>=next_recovery_check {
-                        if let Some(registry)=registry.as_mut(){let _=check_recovery_conditions(registry,&root,pool.is_some());}
+                        if let Some(registry)=registry.as_mut(){let _=check_recovery_conditions(registry);}
                         next_recovery_check=Instant::now()+Duration::from_secs(1);
-                    }
-                    if pool.is_none() {
-                        let refreshed = (|| -> Result<Option<&'static str>> {
-                            pool_recovery.refresh(
-                                registry.as_mut().context("registry unavailable")?,
-                                airk_host::runtime_pair::engine_identity()?, Instant::now(), unix_ms()?,
-                            )
-                        })();
-                        match refreshed {
-                            Ok(Some(code)) => log.record_code(airk_core::service_logs::LogKind::ModelRecovery, None, None, Some(code)),
-                            Ok(None) => {},
-                            Err(_) => {
-                                if !pool_recovery.suppressed {
-                                    log.record_code(airk_core::service_logs::LogKind::ModelRecovery, None, None, Some("helper_recovery_metadata_unavailable"));
-                                }
-                                pool_recovery.suppressed = true;
-                            },
-                        }
                     }
                     // A committed unregister closes fresh brokerage immediately.
                     // Drain only our exact child before releasing resident/query
@@ -2175,7 +1524,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         .map(|(project, _)| *project)
                         .collect::<Vec<_>>();
                     for project in unregistered {
-                        if begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains).is_ok() {
+                        if begin_worker_exit(&mut workers, project, &mut resource_drains).is_ok() {
                             log.record(
                                 airk_core::service_logs::LogKind::WorkerStopped,
                                 Some(project),
@@ -2190,55 +1539,23 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                     for (project, expected) in &mut restarting {
                         if let Some(worker) = workers.get(project)
                             && worker.identity == *expected
-                            && begin_worker_exit(&mut workers, *project, &mut pool, &mut resource_drains).is_err()
+                            && begin_worker_exit(&mut workers, *project, &mut resource_drains).is_err()
                         {
                             continue;
                         }
                         *expected = None;
                     }
-                    #[cfg(unix)]
-                    let provider_drain = registry.as_mut().map(|registry| {
-                        let active = workers
-                            .values_mut()
-                            .filter_map(|worker| {
-                                matches!(worker.child.try_wait(), Ok(None))
-                                    .then_some(worker.identity)
-                                    .flatten()
-                            })
-                            .collect::<Vec<_>>();
-                        airk_inference::unix_guardian::recover(registry, &active)
-                    });
-                    #[cfg(unix)]
-                    let (pending_providers, provider_error) = match provider_drain {
-                        Some(Ok(pending)) => (pending, false),
-                        _ => (0, true),
-                    };
-                    #[cfg(not(unix))]
-                    let (pending_providers, provider_error) = (0, false);
-                    let shared_pending=usize::from(shared_mode==Some(true) && shared_predecessors.is_none());
-                    let pending_providers=pending_providers+shared_pending;
-                    let provider_error=provider_error || shared_mode.is_none() || shared_recovery_failed;
-                    resources.observe_provider_drains(pending_providers, provider_error);
-                    #[cfg(unix)]
-                    let provider_rss = registry
-                        .as_ref()
-                        .and_then(|registry| airk_inference::unix_guardian::rss(registry,pool.as_ref().and_then(airk_inference::service_inference::process_id)).ok());
-                    #[cfg(windows)]
-                    let provider_rss = pool.as_ref().map(Pool::descendant_rss).transpose().ok().map(Option::unwrap_or_default);
                     let observations = std::iter::once(std::process::id())
                         // An in-process owner is part of the service's own resident set.
                         .chain(workers.values().filter_map(|worker| worker.child.id()))
-                        .chain(pool.as_ref().and_then(airk_inference::service_inference::process_id))
                         .chain(
                             std::iter::once(source_pid.load(std::sync::atomic::Ordering::Acquire))
                                 .filter(|pid| *pid != 0),
                         )
                         .map(airk_kernel::service_resource_observations::rss)
-                        .chain(provider_rss.clone().unwrap_or_default())
                         .collect::<Vec<_>>();
                     let complete = observations.iter().all(Option::is_some)
-                        && source_telemetry.load(std::sync::atomic::Ordering::Acquire)
-                        && provider_rss.is_some();
+                        && source_telemetry.load(std::sync::atomic::Ordering::Acquire);
                     let mut rss = None::<u64>;
                     let mut rss_overflow=false;
                     for sample in observations.into_iter().flatten() {
@@ -2247,16 +1564,13 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                             None=>{rss=None;rss_overflow=true;break;},
                         }
                     }
-                    let complete=complete && !rss_overflow && !provider_error && pending_providers==0;
+                    let complete = complete && !rss_overflow;
                     let available = airk_kernel::service_resource_observations::available_memory();
-                    resources.block_admission(
-                        configuration_error || provider_error || pending_providers > 0,
-                    );
+                    resources.block_admission(configuration_error);
                     resources.observe(rss, available, complete && available.is_some());
                     // Registry I/O must never occur while cached observations
                     // are locked by health/console readers.
                     let idle_safe = workers.is_empty() && resource_drains.is_empty() && restarting.is_empty() && stopping_is_empty()
-                        && !provider_error && pending_providers == 0
                         && registry.as_ref().is_some_and(|registry| {
                             registry.pending_projects(1).is_ok_and(|page| page.is_empty())
                                 && registry.has_recovery_waits().is_ok_and(|pending|!pending)
@@ -2295,87 +1609,10 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         cache.configuration_error = configuration_error;
                         cache.idle_safe = idle_safe;
                         cache.waiting = sampled_waits;
-                        cache.live_vector_progress = workers
-                            .iter()
-                            .filter(|(_, worker)| !worker.exiting && worker.read_settlement.is_none())
-                            .filter_map(|(project, worker)| {
-                                worker.live_vector_progress.clone().map(|progress| (*project, progress))
-                            })
-                            .collect();
-                    }
-                    #[cfg(not(feature = "local-inference"))]
-                    {                    match pool.as_mut().map(Pool::exit_status) {
-                        Some(Ok(Some(status))) => {
-                            let code = airk_inference::embedding_pool_process::exit_code(status);
-                            log.record_code(airk_core::service_logs::LogKind::ModelFailed, None, None, Some(&code));
-                            retire_helper(&mut pool,catalog_gate.as_ref(),&mut pool_recovery);
-                            pool_recovery.failed(Instant::now());
-                            if registry.as_mut().is_none_or(|r|airk_host::runtime_pair::engine_identity().and_then(|engine|r.recovery_failed("helper",engine,unix_ms()?)).is_err()){pool_recovery.suppressed=true;}
-                        },
-                        Some(Err(error)) if pool.as_ref().is_some_and(|pool|pool.containment_failed(&error)) => {
-                            // Only the exact owned guardian's actual native
-                            // reap tags this failure. Generic wait errors are
-                            // uncertainty and keep the original owner below.
-                            retire_helper(&mut pool,catalog_gate.as_ref(),&mut pool_recovery);
-                            pool_recovery.failed(Instant::now());
-                            if registry.as_mut().is_none_or(|r|airk_host::runtime_pair::engine_identity().and_then(|engine|r.recovery_failed("helper",engine,unix_ms()?)).is_err()){pool_recovery.suppressed=true;}
-                            log.record_code(airk_core::service_logs::LogKind::ModelFailed,None,None,Some("helper_containment_failed"));
-                        },
-                        Some(Err(_)) => {
-                            if !pool_recovery.suppressed {
-                                log.record_code(airk_core::service_logs::LogKind::ModelFailed, None, None, Some("helper_wait_unavailable"));
-                            }
-                            pool_recovery.suppressed = true; // Unknown exit never authorizes replacement.
-                        },
-                        Some(Ok(None)) => {
-                            if let Some(code) = pool.as_ref().and_then(Pool::control_failure).map(str::to_owned) {
-                                // A timed-out mutation has no correlation-safe reply left.
-                                // This also handles errors ignored during worker cleanup or
-                                // resource rollback; no later control can reuse that stream.
-                                retire_helper(&mut pool,catalog_gate.as_ref(),&mut pool_recovery);
-                                pool_recovery.failed(Instant::now());
-                                if registry.as_mut().is_none_or(|r|airk_host::runtime_pair::engine_identity().and_then(|engine|r.recovery_failed("helper",engine,unix_ms()?)).is_err()){pool_recovery.suppressed=true;}
-                                log.record_code(airk_core::service_logs::LogKind::ModelFailed, None, None, Some(&code));
-                            } else {
-                            let health = pool.as_ref().unwrap().health();
-                            let reset = (|| -> Result<bool> {
-                                pool_recovery.healthy(registry.as_mut().context("registry unavailable")?,
-                                    airk_host::runtime_pair::engine_identity()?, health, Instant::now())
-                            })();
-                            if matches!(reset, Ok(true)) {
-                                log.record_code(airk_core::service_logs::LogKind::ModelRecovery, None, None, Some("helper_healthy_reset"));
-                            }
-                            }
-                        },
-                        None => {},
-                    }
-                    }
-                    #[cfg(feature = "local-inference")]
-                    if let Some(current) = pool.as_mut() {
-                        if current.retiring() {
-                            retire_helper(&mut pool,catalog_gate.as_ref(),&mut pool_recovery);
-                            if pool.is_none() {log.record_code(airk_core::service_logs::LogKind::ModelStopped,None,None,Some("inference_native_drain_complete"));}
-                        } else { match current.failure() {
-                            Ok(Some(code)) => {
-                                log.record_code(airk_core::service_logs::LogKind::ModelFailed,None,None,Some(&code));
-                                retire_helper(&mut pool,catalog_gate.as_ref(),&mut pool_recovery);
-                                pool_recovery.failed(Instant::now());
-                            }
-                            Err(_) => { pool_recovery.suppressed = true; }
-                            Ok(None) => {
-                                let health = current.health();
-                                let reset = (|| -> Result<bool> {
-                                    pool_recovery.healthy(registry.as_mut().context("registry unavailable")?,airk_host::runtime_pair::engine_identity()?,health,Instant::now())
-                                })();
-                                if matches!(reset, Ok(true)) {log.record_code(airk_core::service_logs::LogKind::ModelRecovery,None,None,Some("inference_healthy_reset"));}
-                            }
-                        }
-                    }
                     }
                     if predecessors.is_none()
                         && let Some(registry) = registry.as_ref()
                     {
-                        predecessor_pool = Some(EmbeddingLease::acquire(&root).is_err());
                         predecessors = registry.bindings().ok().map(|bindings| {
                             bindings
                                 .into_iter()
@@ -2383,65 +1620,18 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                                 .collect()
                         });
                     }
-                    if predecessor_pool == Some(true) {
-                        predecessor_pool = Some(EmbeddingLease::acquire(&root).is_err());
-                    }
                     if let Some(predecessors) = predecessors.as_mut() {
                         predecessors
                             .retain(|binding| ProjectLease::acquire(&root, *binding).is_err());
                     }
-                    // A restarted service must not reassign unknown old query/model capacity.
+                    // A restarted service must not reassign unknown old query capacity.
                     // Parent EOF stops old admission, but only OS lock release proves drain.
-                    let predecessors_released = predecessors.as_ref().is_some_and(Vec::is_empty)
-                        && predecessor_pool == Some(false);
+                    let predecessors_released = predecessors.as_ref().is_some_and(Vec::is_empty);
                     if predecessors_released && !endpoints_ready {
                         endpoints_ready =
                             local_ipc::cleanup_predecessor_endpoints(&root).unwrap_or(false);
                     }
-                    let may_allocate = predecessors_released
-                        && endpoints_ready
-                        && !provider_error
-                        && pending_providers == 0;
-                    if may_allocate && !shared_gc_complete && Instant::now()>=next_shared_gc && resource_drains.is_empty()
-                        && catalog_gate.as_ref().is_some_and(|gate| gate.pending_fence_key().is_ok_and(|pending|pending.is_none()))
-                        && let Some(proof)=&shared_predecessors {
-                        // The same native lease and complete predecessor proof
-                        // protect GC; Store rechecks durable pending fences in
-                        // the deletion transaction. Current-service rows remain.
-                        if airk_inference::embedding_pool_process::prune_predecessor_shared_helpers(&root,instance,&ownership,proof).is_ok() {shared_gc_complete=true;}
-                        next_shared_gc=Instant::now()+Duration::from_secs(1);
-                    }
-                    if may_allocate
-                        && pool.is_none()
-                        && pool_recovery.due(Instant::now())
-                        && (workers.values().any(|worker| !worker.derived)
-                            || pool_recovery.requested)
-                    {
-                        pool_recovery.attempted();
-                        #[cfg(feature = "local-inference")]
-                        let started = inference_factory.start(resources.snapshot().inference_threads_limit);
-                        #[cfg(not(feature = "local-inference"))]
-                        let started = Pool::start(&root, instance, resources.snapshot().inference_threads_limit);
-                        match started {
-                            Ok(started) => {
-                                pool_recovery.started(started.identity());
-                                pool = Some(started);
-                                log.record_code(airk_core::service_logs::LogKind::ModelRecovery, None, None, Some("helper_started"));
-                            },
-                            Err(error) => {
-                                let code = airk_inference::embedding_pool_process::failure_code(&error, "helper_start_failed");
-                                pool_recovery.failed(Instant::now());
-                                if registry.as_mut().is_none_or(|r|airk_host::runtime_pair::engine_identity().and_then(|engine|r.recovery_failed("helper",engine,unix_ms()?)).is_err()){pool_recovery.suppressed=true;}
-                                if matches!(code.as_str(), "helper_payload_verification_failed" | "helper_containment_failed" | "helper_start_identity_mismatch" | "helper_start_wait_unavailable" | "helper_permission_denied") {
-                                    pool_recovery.suppressed = true;
-                                    if let Some(registry) = registry.as_mut() {
-                                        let _ = airk_host::runtime_pair::engine_identity().and_then(|engine| registry.suppress_helper_recovery(engine));
-                                    }
-                                }
-                                log.record_code(airk_core::service_logs::LogKind::ModelFailed, None, None, Some(&code));
-                            },
-                        }
-                    }
+                    let may_allocate = predecessors_released && endpoints_ready;
                     let finished: Vec<_> = workers
                         .iter_mut()
                         .filter_map(|(project, worker)| match worker.child.try_wait() {
@@ -2469,7 +1659,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         } else {
                             worker_failed(&root, &mut backoff, project, Instant::now(), &log);
                         }
-                        let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
+                        let _ = begin_worker_exit(&mut workers, project, &mut resource_drains);
                     }
                     let mut failed_renewals = Vec::new();
                     let settled_reads = workers.iter_mut().filter_map(|(project, worker)| {
@@ -2486,10 +1676,9 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                     for project in settled_reads {
                         // The exact native census sealed this worker only after
                         // its accepted work and read charges reached zero.
-                        let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
+                        let _ = begin_worker_exit(&mut workers, project, &mut resource_drains);
                     }
                     let mut clean_renewals = std::collections::BTreeSet::new();
-                    let mut pool_control_failure = None;
                     for (project, worker) in &mut workers {
                         match worker.catalog_poll_ready() {
                             Ok(true) => {},
@@ -2498,35 +1687,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                             Err(error) => {
                                 trace_worker_control_failure(*project, "catalog renewal poll", &error);
                                 failed_renewals.push(*project);
-                                continue;
-                            },
-                        }
-                        if pool_control_failure.is_some() {
-                            continue;
-                        }
-                        let update = (|| -> Result<_> {
-                            worker.prepare_pool_binding(pool.as_mut(),
-                                registry.as_ref().context("registry unavailable")?,
-                                pool_recovery.admission_pending())
-                        })();
-                        match update {
-                            Ok(Some((access, pending))) => {
-                                let registered = access.is_some();
-                                if let Err(error) = worker.configure_pool(access, pending) {
-                                    trace_worker_control_failure(*project, "pool configuration", &error);
-                                    if clean_disconnected_exit(&mut worker.child, &error) {
-                                        clean_renewals.insert(*project);
-                                    }
-                                    failed_renewals.push(*project);
-                                    continue;
-                                }
-                                if registered {
-                                    log.record_code(airk_core::service_logs::LogKind::ModelRecovery, Some(*project), None, Some("helper_grant_registered"));
-                                }
-                            },
-                            Ok(None) => {},
-                            Err(error) => {
-                                pool_control_failure = Some(airk_inference::embedding_pool_process::failure_code(&error, "helper_grant_registration_failed"));
                                 continue;
                             },
                         }
@@ -2551,28 +1711,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                             failed_renewals.push(*project);
                             continue;
                         }
-                        if let Some(pool) = pool.as_mut()
-                            && worker.pool_binding == Some(pool.identity())
-                        {
-                            match worker.renew_pool_binding(pool) {
-                                Ok(airk_inference::embedding_pool_process::Renewal::Renewed) => {},
-                                Ok(airk_inference::embedding_pool_process::Renewal::Missing) => {
-                                    // The exact correlated reply proves only this membership is
-                                    // absent. The next ordinary turn installs a new capability;
-                                    // other workers and the healthy shared model remain owned.
-                                    log.record_code(airk_core::service_logs::LogKind::ModelRecovery, Some(*project), None, Some("helper_grant_missing"));
-                                },
-                                Err(error) => {
-                                    pool_control_failure = Some(airk_inference::embedding_pool_process::failure_code(&error, "helper_grant_renewal_failed"));
-                                },
-                            }
-                        }
-                    }
-                    if let Some(code) = pool_control_failure {
-                        retire_helper(&mut pool,catalog_gate.as_ref(),&mut pool_recovery);
-                        pool_recovery.failed(Instant::now());
-                        if registry.as_mut().is_none_or(|r|airk_host::runtime_pair::engine_identity().and_then(|engine|r.recovery_failed("helper",engine,unix_ms()?)).is_err()){pool_recovery.suppressed=true;}
-                        log.record_code(airk_core::service_logs::LogKind::ModelFailed, None, None, Some(&code));
                     }
                     for project in failed_renewals {
                         let clean = clean_renewals.contains(&project);
@@ -2590,7 +1728,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                             Some(project),
                             None,
                         );
-                        let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
+                        let _ = begin_worker_exit(&mut workers, project, &mut resource_drains);
                     }
                     match receiver.recv_timeout(Duration::from_millis(250)) {
                         Ok(Envelope::SettleRead { identity, operation_id }) => {
@@ -2599,9 +1737,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                                 && worker.read_settlement.is_none()
                             {
                                 worker.read_settlement = Some(ReadSettlement::new(operation_id));
-                                if let Some(progress) = &worker.live_vector_progress {
-                                    progress.clear();
-                                }
                                 resources.forget_pending(identity.project);
                             }
                         },
@@ -2614,14 +1749,10 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                             if seal && result.as_ref().is_ok_and(|workers| workers.iter().all(|worker| worker.sealed && worker.durable_boundary)) { checkpoint_frozen = true; }
                             let _ = reply.send(result);
                         },
-                        Ok(Envelope::CheckpointInference {operation_id, workers, reply}) => {
-                            let _ = (operation_id, workers);
-                            let _ = reply.send(Err(anyhow::anyhow!("worker checkpoint is not sealed")));
-                        },
                         Ok(Envelope::Catalog { gate, operation, reply }) => {
                             let result = catalog::execute(&mut catalog_gate, gate, *operation, &mut workers,
                                 &mut registry, &root, instance, may_allocate, &mut backoff,
-                                WorkerAdmission { log: &log, policy: &policy, pool: &mut pool, resources: &mut resources, recovery: &mut pool_recovery, drains: &mut resource_drains }, hooks);
+                                WorkerAdmission { log: &log, policy: &policy, resources: &mut resources, drains: &mut resource_drains }, hooks);
                             catalog::send_reply(&reply, result);
                         },
                         Ok(Envelope::ReuseOptional {reservation,warm_extra_bytes,reply})=> {
@@ -2648,9 +1779,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                                         .configure_queries(identity, configuration.query_concurrency, Instant::now())?;
                                 }
                                 resources.reconfigure(configuration.clone())?;
-                                if let Some(pool) = pool.as_mut() {
-                                    pool.configure_threads(resources.snapshot().inference_threads_limit)?;
-                                }
                                 airk_host::service_resource_policy::save(&root, &configuration)
                             })();
                             if result.is_err() {
@@ -2663,9 +1791,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                                     }
                                 }
                                 let _ = resources.reconfigure(previous);
-                                if let Some(pool) = pool.as_mut() {
-                                    let _ = pool.configure_threads(resources.snapshot().inference_threads_limit);
-                                }
                             }
                             let response = if result.is_ok() {
                                 configuration_error = false;
@@ -2708,9 +1833,7 @@ false,
 WorkerAdmission {
                                         log: &log,
                                         policy: &policy,
-                                        pool: &mut pool,
                                         resources: &mut resources,
-                                    recovery: &mut pool_recovery,
                                     drains: &mut resource_drains,
                                     })?;
                                 workers
@@ -2730,49 +1853,6 @@ WorkerAdmission {
                                 }
                                 .into(),
                             });
-                            let _ = reply.send(response);
-                        }
-                        Ok(Envelope::EmbeddingStatus { reply }) => {
-                            let response = match pool.as_mut().map(|pool| {
-                                let id = airk_inference::service_inference::process_id(pool);
-                                let status = pool.status()?;
-                                let provider = airk_inference::service_inference::provider_status(pool)?;
-
-                                Ok::<_, anyhow::Error>((id, status, provider))
-                            }) {
-                                Some(Ok((
-                                    id,
-                                    airk_host::embedding_pool_protocol::Observation::Status {
-                                        loads,
-                                        reuses,
-                                        sessions,
-                                        age_ms,
-                                    },
-                                    provider,
-                                ))) => ControlResponse::EmbeddingStatus {
-                                    available: provider.as_ref().is_none_or(|provider|provider.admission_open&&provider.failure.is_none()),
-                                    process_id: id,
-                                    worker: pool.as_ref().map(Pool::identity),
-                                    loads,
-                                    reuses,
-                                    sessions,
-                                    observation_age_ms: Some(age_ms),
-                                    provider,
-                                },
-                                None => ControlResponse::EmbeddingStatus {
-                                    available: false,
-                                    process_id: None,
-                                    worker: None,
-                                    loads: 0,
-                                    reuses: 0,
-                                    sessions: 0,
-                                    observation_age_ms: None,
-                                    provider:None,
-                                },
-                                _ => ControlResponse::Failure {
-                                    code: "embedding_observation_busy".into(),
-                                },
-                            };
                             let _ = reply.send(response);
                         }
                         Ok(Envelope::RestartProject {
@@ -2822,60 +1902,6 @@ WorkerAdmission {
                             };
                             let _ = reply.send(response);
                         }
-                        Ok(Envelope::StartEmbedding { reply }) => {
-                            let response = if pool.is_some() {
-                                ControlResponse::Failure {
-                                    code: "embedding_already_running".into(),
-                                }
-                            } else {
-                                if registry.as_mut().is_none_or(|r|r.reset_recovery_budget("helper").is_err()) {
-                                    let _=reply.send(ControlResponse::Failure{code:"recovery_retry_not_saved".into()});continue;
-                                }
-                                pool_recovery = PoolRecovery::new_owned(Instant::now(),ownership.clone(),instance);
-                                pool_recovery.requested = true;
-                                log.record_code(airk_core::service_logs::LogKind::ModelRecovery, None, None, Some("helper_explicit_start"));
-                                ControlResponse::EmbeddingStarting
-                            };
-                            let _ = reply.send(response);
-                        }
-                        Ok(Envelope::StopEmbedding {
-                            worker,
-                            force,
-                            reply,
-                        }) => {
-                            let response = if pool
-                                .as_ref()
-                                .is_some_and(|pool| pool.identity() == worker)
-                            {
-                                // The actual native owner drains its child/job.
-                                // Caller-supplied numerical PIDs never authorize a signal.
-                                if registry.as_mut().is_none_or(|r|airk_host::runtime_pair::engine_identity().and_then(|engine|r.suppress_helper_recovery(engine)).is_err()) {
-                                    let _=reply.send(ControlResponse::Failure{code:"embedding_stop_not_saved".into()});continue;
-                                }
-                                pool_recovery.suppressed = true;
-                                let failed = force
-                                    && pool.as_mut().is_some_and(|pool| pool.terminate().is_err());
-                                retire_helper(&mut pool,catalog_gate.as_ref(),&mut pool_recovery);
-                                if pool.is_none() {log.record_code(
-                                    airk_core::service_logs::LogKind::ModelStopped,
-                                    None,
-                                    None,
-                                    Some("helper_explicit_stop"),
-                                );}
-                                if failed || pool.is_some() {
-                                    ControlResponse::Failure {
-                                        code: "embedding_stop_outcome_unknown".into(),
-                                    }
-                                } else {
-                                    ControlResponse::EmbeddingStopped { worker }
-                                }
-                            } else {
-                                ControlResponse::Failure {
-                                    code: "embedding_worker_changed".into(),
-                                }
-                            };
-                            let _ = reply.send(response);
-                        }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                     }
@@ -2896,7 +1922,7 @@ WorkerAdmission {
                         if !checkpointing && let Ok(due) = registry.due_source_projects(source_after, now_ms, 32) {
                             source_after = due.last().map(|(project, _)| *project);
                             for (project, revision) in due {
-                                if !background_engine_admitted(registry, project, &root) { continue; }
+                                if !background_engine_admitted(registry, project) { continue; }
                                 let Ok(nonce) = new_instance_id() else {
                                     continue;
                                 };
@@ -2915,7 +1941,7 @@ WorkerAdmission {
                                 None
                             };
                             for (project, revision, kind) in due {
-                                if !background_engine_admitted(registry, project, &root) { continue; }
+                                if !background_engine_admitted(registry, project) { continue; }
                                 if let Ok(nonce) = new_instance_id() {
                                     let _ = registry.enqueue_background_job(
                                         project, revision, kind, instance, nonce, now_ms,
@@ -2925,7 +1951,7 @@ WorkerAdmission {
                         }
                         if !checkpointing && let Ok(due) = registry.due_automatic_audits(now_ms, 8) {
                             for (project,revision) in due {
-                                if !background_engine_admitted(registry, project, &root) { continue; }
+                                if !background_engine_admitted(registry, project) { continue; }
                                 if let Ok(nonce)=new_instance_id() {
                                     let _=registry.enqueue_automatic_audit(project,revision,instance,nonce,now_ms);
                                 }
@@ -2933,7 +1959,7 @@ WorkerAdmission {
                         }
                         if !checkpointing && let Ok(due) = registry.due_maintenance(now_ms) {
                             for project in due {
-                                if !background_engine_admitted(registry, project, &root) { continue; }
+                                if !background_engine_admitted(registry, project) { continue; }
                                 if resources.running(project).is_none() {
                                     let Ok(nonce) = new_instance_id() else {
                                         continue;
@@ -2959,9 +1985,7 @@ false,
 WorkerAdmission {
                                     log: &log,
                                     policy: &policy,
-                                    pool: &mut pool,
                                     resources: &mut resources,
-                                recovery: &mut pool_recovery,
                                 drains: &mut resource_drains,
                                 });
                         }
@@ -2986,7 +2010,7 @@ WorkerAdmission {
                                 let reason = if configuration_error {
                                     airk_core::service_resources::WaitReason::ResourcePolicy
                                 } else if !may_allocate {
-                                    airk_core::service_resources::WaitReason::ProviderDrain
+                                    airk_core::service_resources::WaitReason::WorkerRoleChange
                                 } else {
                                     resources.work_wait_reason(project).unwrap_or(airk_core::service_resources::WaitReason::Scheduler)
                                 };
@@ -3013,9 +2037,7 @@ derived,
 WorkerAdmission {
                                     log: &log,
                                     policy: &policy,
-                                    pool: &mut pool,
                                     resources: &mut resources,
-                                recovery: &mut pool_recovery,
                                 drains: &mut resource_drains,
                                 });
                         }
@@ -3053,33 +2075,6 @@ WorkerAdmission {
                                         resources.forget_pending(project);
                                         continue;
                                     }
-                                    // A newly admitted worker may precede the first helper turn.
-                                    // Wait through finite recovery, then expose failure normally;
-                                    // source jobs never depend on this inference-only gate.
-                                    let needs_pool = matches!(
-                                        job.kind,
-                                        airk_core::service::JobKind::ModelSetup
-                                            | airk_core::service::JobKind::Vectors
-                                    ) || job.kind
-                                        == airk_core::service::JobKind::Configure
-                                        && registry
-                                            .configuration_work(job.id)
-                                            .ok()
-                                            .flatten()
-                                            .is_some_and(|work| {
-                                                work.request.configuration.needs_inference()
-                                            });
-                                    if needs_pool
-                                        && workers
-                                            .get(&project)
-                                            .is_some_and(|worker| worker.pool_binding.is_none())
-                                        && !pool_recovery.suppressed
-                                        && pool_recovery.attempts < 3
-                                    {
-                                        sample_wait(&mut waiting, project, job.id, airk_core::service_resources::WaitReason::EmbeddingRecovery);
-                                        resources.forget_pending(project);
-                                        continue;
-                                    }
                                     let _ = resources.pending(
                                         project,
                                         job.id,
@@ -3087,7 +2082,7 @@ WorkerAdmission {
                                         Instant::now(),
                                     );
                                     if !may_allocate {
-                                        sample_wait(&mut waiting, project, job.id, airk_core::service_resources::WaitReason::ProviderDrain);
+                                        sample_wait(&mut waiting, project, job.id, airk_core::service_resources::WaitReason::WorkerRoleChange);
                                     } else if let Some(reason) = resources.work_wait_reason(project) {
                                         sample_wait(&mut waiting, project, job.id, reason);
                                     }
@@ -3173,14 +2168,8 @@ WorkerAdmission {
                                             .duration_since(std::time::UNIX_EPOCH)
                                             .ok()
                                             .and_then(|time| u64::try_from(time.as_millis()).ok())
-                                        && registry
-                                            .observe_progress(grant.identity, progress, now_ms)
-                                            .is_ok()
-                                        && let Some(live) = &worker.live_vector_progress
                                     {
-                                        let job = observation.vector_counts
-                                            .and_then(|_| registry.job(grant.job).ok());
-                                        live.record(grant, job.as_ref(), observation.vector_counts);
+                                        let _ = registry.observe_progress(grant.identity, progress, now_ms);
                                     }
                                 }
                                 if let Some(finished) = observation.finished
@@ -3212,9 +2201,6 @@ WorkerAdmission {
                                         }
                                     }
                                     let configuration_finished = resources.running(*project).is_some_and(|grant| registry.as_ref().is_some_and(|registry| registry.configuration_work(grant.job).ok().flatten().is_some()));
-                                    if let Some(progress) = &worker.live_vector_progress {
-                                        progress.finish(finished);
-                                    }
                                     let _ = resources.finished(identity, finished);
                                     if configuration_finished && let (Some(gate),Some(registry)) = (catalog_gate.as_ref(),registry.as_ref()) {
                                         let _ = airk_catalog_control::catalog_coordinator::refresh_catalog_clock(gate,registry);
@@ -3264,24 +2250,22 @@ WorkerAdmission {
                             Some(project),
                             None,
                         );
-                        let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
+                        let _ = begin_worker_exit(&mut workers, project, &mut resource_drains);
                     }
                 }
                 // Children stop before the service lock is released. Interrupted jobs retain receipts.
                 // Shutdown retains both owning children and accepted grants
-                // until the same native child+provider barriers complete.
+                // until the same native worker exit checks complete.
                 // A quarantined owner never reaches its exit here; once every
                 // remaining owner is quarantined, the service's own exit is what
                 // releases them, as an explicit service restart requires.
                 loop {
                     for project in workers.keys().copied().collect::<Vec<_>>() {
-                        let _ = begin_worker_exit(&mut workers, project, &mut pool, &mut resource_drains);
+                        let _ = begin_worker_exit(&mut workers, project, &mut resource_drains);
                     }
                     let stop_events = poll_stopping_owners(&mut resource_drains, Instant::now());
                     record_stop_events(stop_events, &root, &mut backoff, &mut quarantined, &log);
                     let _ = poll_worker_exits(&mut resource_drains,
-&mut pool,
-&mut pool_recovery,
 &mut resources,
 &policy,
 WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks });
@@ -3375,25 +2359,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
             .map_err(|_| anyhow::anyhow!("worker checkpoint acknowledgment pending"))?
             .map_err(|_| anyhow::anyhow!("worker checkpoint owner closed"))?
     }
-    pub async fn observe_inference_checkpoint(
-        &self,
-        operation_id: Incarnation,
-        workers: Vec<WorkerIdentity>,
-    ) -> Result<Option<airk_core::inference_provider::CompletionObservation>> {
-        let (reply, receive) = oneshot::channel();
-        self.sender
-            .as_ref()
-            .context("checkpoint supervisor closed")?
-            .try_send(Envelope::CheckpointInference {
-                operation_id,
-                workers,
-                reply,
-            })?;
-        tokio::time::timeout(Duration::from_secs(5), receive)
-            .await
-            .map_err(|_| anyhow::anyhow!("inference checkpoint acknowledgment pending"))?
-            .map_err(|_| anyhow::anyhow!("inference checkpoint owner closed"))?
-    }
     pub fn can_idle_exit(&self) -> bool {
         self.resources
             .lock()
@@ -3482,24 +2447,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
             },
         }
     }
-    pub async fn embedding_status(&self) -> ControlResponse {
-        let (reply, receiver) = oneshot::channel();
-        if self
-            .sender
-            .as_ref()
-            .is_none_or(|queue| queue.try_send(Envelope::EmbeddingStatus { reply }).is_err())
-        {
-            return ControlResponse::Failure {
-                code: "broker_busy".into(),
-            };
-        }
-        match tokio::time::timeout(Duration::from_secs(4), receiver).await {
-            Ok(Ok(response)) => response,
-            _ => ControlResponse::Failure {
-                code: "embedding_observation_busy".into(),
-            },
-        }
-    }
     pub fn workers_status(&self, projects: &[ProjectBinding]) -> ControlResponse {
         let unique: std::collections::BTreeSet<_> = projects.iter().copied().collect();
         if projects.len() > 32 || unique.len() != projects.len() {
@@ -3549,18 +2496,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
             },
         }
     }
-    pub fn live_vector_counts(
-        &self,
-        project: ProjectBinding,
-        worker: WorkerIdentity,
-        observation: Option<&airk_core::service_progress::ProgressObservation>,
-    ) -> Option<airk_core::service_progress::VectorFileCounts> {
-        let cache = self.resources.try_lock().ok()?;
-        cache
-            .live_vector_progress
-            .get(&project)?
-            .counts(worker, observation)
-    }
     pub async fn restart_project(
         &self,
         project: ProjectBinding,
@@ -3587,125 +2522,11 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
             },
         }
     }
-    pub async fn start_embedding(&self) -> ControlResponse {
-        let (reply, receiver) = oneshot::channel();
-        if self
-            .sender
-            .as_ref()
-            .is_none_or(|queue| queue.try_send(Envelope::StartEmbedding { reply }).is_err())
-        {
-            return ControlResponse::Failure {
-                code: "broker_busy".into(),
-            };
-        }
-        match tokio::time::timeout(Duration::from_secs(4), receiver).await {
-            Ok(Ok(response)) => response,
-            _ => ControlResponse::Failure {
-                code: "embedding_start_outcome_unknown".into(),
-            },
-        }
-    }
-    pub async fn stop_embedding(&self, worker: Incarnation, force: bool) -> ControlResponse {
-        let (reply, receiver) = oneshot::channel();
-        if self.sender.as_ref().is_none_or(|queue| {
-            queue
-                .try_send(Envelope::StopEmbedding {
-                    worker,
-                    force,
-                    reply,
-                })
-                .is_err()
-        }) {
-            return ControlResponse::Failure {
-                code: "broker_busy".into(),
-            };
-        }
-        match tokio::time::timeout(Duration::from_secs(4), receiver).await {
-            Ok(Ok(response)) => response,
-            _ => ControlResponse::Failure {
-                code: "embedding_stop_outcome_unknown".into(),
-            },
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn live_vector_counts_follow_only_the_current_grant() {
-        use airk_core::{
-            identity::Sha256Digest,
-            service::{JobKind, JobRecord, JobState},
-            service_progress::VectorFileCounts,
-            service_resources::WorkAllowance,
-        };
-
-        let worker = owner_identity(86);
-        let job_id = Sha256Digest::from_bytes([49; 32]);
-        let first = WorkAllowance {
-            id: Incarnation::from_bytes([57; 16]),
-            identity: worker,
-            job: job_id,
-            extraction_threads: 1,
-            inference_threads: 1,
-            working_memory_bytes: 256 << 20,
-            background_io_bytes_per_second: 8 << 20,
-            ttl_ms: 120_000,
-        };
-        let job = JobRecord {
-            id: job_id,
-            project: worker.project,
-            kind: JobKind::Vectors,
-            state: JobState::Running,
-            fencing_generation: worker.fencing_generation,
-            attempts: 1,
-            outcome: None,
-        };
-        let cache = LiveVectorProgress::default();
-        assert_eq!(cache.counts(worker, None), None);
-        cache.begin(&first);
-        assert_eq!(cache.counts(worker, None), None);
-
-        let counts = VectorFileCounts {
-            vector_selected_files: 7,
-            vector_completed_files: 3,
-        };
-        cache.record(&first, Some(&job), Some(counts));
-        assert_eq!(cache.counts(worker, None), Some(counts));
-        let mut other_worker = worker;
-        other_worker.fencing_generation += 1;
-        assert_eq!(cache.counts(other_worker, None), None);
-
-        cache.finish(first.id);
-        cache.record(&first, Some(&job), Some(counts));
-        assert_eq!(cache.counts(worker, None), None);
-        let mut second = first.clone();
-        second.id = Incarnation::from_bytes([58; 16]);
-        cache.begin(&second);
-        cache.record(&first, Some(&job), Some(counts));
-        assert_eq!(cache.counts(worker, None), None);
-
-        let zero = VectorFileCounts {
-            vector_selected_files: 0,
-            vector_completed_files: 0,
-        };
-        cache.record(&second, Some(&job), Some(zero));
-        assert_eq!(cache.counts(worker, None), Some(zero));
-        let incoherent = VectorFileCounts {
-            vector_selected_files: 3,
-            vector_completed_files: 7,
-        };
-        cache.record(&first, Some(&job), Some(incoherent));
-        assert_eq!(cache.counts(worker, None), Some(zero));
-        cache.record(&second, Some(&job), Some(incoherent));
-        assert_eq!(cache.counts(worker, None), None);
-        cache.record(&second, Some(&job), Some(zero));
-        cache.record(&second, None, None);
-        assert_eq!(cache.counts(worker, None), None);
-        assert_eq!(LiveVectorProgress::default().counts(worker, None), None);
-    }
 
     #[test]
     fn failed_accounting_does_not_charge_or_cross_project_circuits() -> Result<()> {
@@ -3847,7 +2668,6 @@ mod tests {
             _containment: None,
             child: WorkerHost::Thread(OwnerThread::new(handle)),
             scope: Some(scope),
-            live_vector_progress: None,
             input: None,
             output,
             reader: None,
@@ -3856,12 +2676,6 @@ mod tests {
             role: protocol::role(identity.worker),
             runtime: root.to_owned(),
             last_renewal: Instant::now(),
-            pool_binding: None,
-            provider_helpers: Vec::new(),
-            provider_in_process: false,
-            #[cfg(feature = "local-inference")]
-            provider_completed: None,
-            pool_pending: false,
             last_status: Instant::now(),
             waiting: None,
         };
@@ -3894,7 +2708,7 @@ mod tests {
         let scope = crate::worker_scope::WorkerScope::new();
         let (worker, release) = held_thread_owner(&root, identity, scope.clone())?;
         let mut drains = WorkerResourceDrains::default();
-        drains.reserve_history(identity, vec![])?;
+        drains.reserve_identity(identity)?;
         let start = Instant::now();
         let at = |seconds| start + Duration::from_secs(seconds);
         stop_in_process(identity.project, worker, start);
@@ -3917,10 +2731,7 @@ mod tests {
         // its resource drain stays charged and its project stays blocked.
         assert_eq!(stopping_quarantined(), (true, vec![identity]));
         assert!(ProjectLease::acquire(&root, identity.project).is_err());
-        assert_eq!(
-            drains.poll(identity, None, |_, _, _| Ok(false))?,
-            DrainProgress::ChildPending
-        );
+        assert!(!drains.ready(identity)?);
         assert!(stopping_project(identity.project));
         // The stuck call later returns on its own: the owner is reaped
         // normally, and the event keeps the record of its quarantine.
@@ -3933,10 +2744,7 @@ mod tests {
             }]
         );
         assert!(stopping_is_empty());
-        assert_eq!(
-            drains.poll(identity, None, |_, _, _| Ok(false))?,
-            DrainProgress::Ready
-        );
+        assert!(drains.ready(identity)?);
         drop(ProjectLease::acquire(&root, identity.project)?);
         Ok(())
     }
@@ -4184,36 +2992,5 @@ mod tests {
             ));
         }
         Ok(())
-    }
-    #[test]
-    fn helper_recovery_is_bounded_and_manual_stop_remains_stopped() {
-        let now = Instant::now();
-        let mut recovery = PoolRecovery::new(now);
-        for attempt in 1..=3 {
-            assert!(recovery.admission_pending());
-            assert!(recovery.due(now + Duration::from_secs(30 * attempt)));
-            recovery.attempted();
-            let failed = now + Duration::from_secs(30 * attempt);
-            recovery.failed(failed);
-            assert!(!recovery.due(failed));
-        }
-        assert!(
-            !recovery.admission_pending(),
-            "exhaustion must publish unavailable even with no helper identity"
-        );
-        assert!(!recovery.due(now + Duration::from_secs(3600)));
-        let mut explicit = PoolRecovery::new(now);
-        explicit.suppressed = true;
-        assert!(
-            !explicit.admission_pending(),
-            "explicit suppression must wake authority waiters"
-        );
-        assert!(!explicit.due(now + Duration::from_secs(3600)));
-        explicit = PoolRecovery::new(now);
-        assert!(
-            explicit.admission_pending(),
-            "explicit retry restores only a finite admission window"
-        );
-        assert!(explicit.due(now));
     }
 }

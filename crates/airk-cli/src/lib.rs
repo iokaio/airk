@@ -6,10 +6,6 @@ extern crate self as airk_cli;
 pub use airk_endpoint::admin_contract;
 pub use airk_endpoint::http_endpoint;
 pub use airk_frontend::combined_frontend;
-pub use airk_host::embedding_pool_protocol;
-pub use airk_inference::embedding_client;
-pub use airk_inference::embedding_pool_bootstrap;
-pub use airk_inference::embedding_pool_client;
 /// The local transport lives in `airk-ipc` (split G6); `ipc` keeps the old path.
 pub use airk_ipc as ipc;
 /// Compatibility path (split G1): the transport moved to `ipc::endpoint`.
@@ -60,8 +56,6 @@ pub use airk_host::source_protocol;
 
 pub use airk_supervisor::source_worker;
 
-#[cfg(unix)]
-pub use airk_inference::unix_guardian;
 
 pub use airk_frontend::client_requests;
 pub use airk_frontend::console_client;

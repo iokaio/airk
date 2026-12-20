@@ -238,7 +238,7 @@ test('Management export menu preserves all eight exact complete and selected act
     }
 });
 
-test('Focused index keeps navigation while checking and shows live vector progress, pause and refusal', { skip: browserSkip }, async () => {
+test('Focused index keeps navigation while checking and shows index readiness, pause and refusal', { skip: browserSkip }, async () => {
     await load(management);
     const user = person(browser);
     const panel = 'document.getElementById("shared-management")';
@@ -256,11 +256,9 @@ test('Focused index keeps navigation while checking and shows live vector progre
     const status = observe('airk_status', { isError: false, structuredContent: { index_state: 'available', files: 12 } });
     const working = {
         status: 'progress', project_paused: false, pending_job: null, queued_jobs: [],
-        observation: { observed_unix_ms: 1796731200000, job: { kind: 'vectors', state: 'running', id: 'fixture-vector-job' },
-            progress: { phase: 'embedding', elapsed_ms: 10000, last_advance_age_ms: 500, captured_files: 0, total_files: 0,
-                completed_semantic_units: 224 } },
-    };
-    const progress = result => observe('indexes.progress',
+        observation: { observed_unix_ms: 1796731200000, job: { kind: 'index', state: 'running', id: 'fixture-index-job' },
+            progress: { phase: 'extracting', captured_files: 6, total_files: 9 } },
+    };    const progress = result => observe('indexes.progress',
         { schema: 'airk-admin/1', ok: true, operation: 'indexes.progress', result });
     await show(false);
     await user.press(check);
@@ -270,24 +268,12 @@ test('Focused index keeps navigation while checking and shows live vector progre
     await user.see('document.querySelector("#navigation button[aria-label=\'Back to Workbench\']")?.checkVisibility()');
     assert.equal(await browser.evaluate(hasResume), false);
 
-    await show(false, [status, progress({ ...working, pending_job: {
-        kind: 'vectors', state: 'running', id: 'fixture-pending-vector-job',
-    }, observation: null })]);
-    await seeText('Building vectors · started not yet reported · last activity not yet reported');
-    assert.equal(await browser.evaluate(hasResume), false);
     await show(false, [status, progress(working)]);
-    await seeText('Building vectors · started ');
-    await seeText(' · last activity ');
-    assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /0 of 0|0 captured|fixture-vector-job/);
-    assert.equal(await browser.evaluate(hasResume), false);
-    await show(false, [status, progress({ ...working, vector_counts: { vector_selected_files: 7, vector_completed_files: 3 } })]);
-    await seeText('Vectors: 3 of 7 files');
-    assert.doesNotMatch(await browser.evaluate(panel + '.innerText'), /Semantic units/);
+    await seeText('12 indexed files');
     await user.open(panel + '.querySelector("details")');
-    await seeText('Semantic units: 224');
+    await seeText('captured_files');
     await user.press(panel + '.querySelector("details[open] summary")');
-    await user.see('!' + panel + '.querySelector("details").open');
-    assert.equal(await browser.evaluate(hasResume), false);
+    await user.see('!' + panel + '.querySelector("details").open');    assert.equal(await browser.evaluate(hasResume), false);
     const paused = progress({ ...working, observation: null, project_paused: true });
     await show(false, [status, paused]);
     await seeText('Paused');

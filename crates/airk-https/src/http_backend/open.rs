@@ -422,7 +422,6 @@ mod tests {
         let body = json!({"collection":"one",
             "publication":{"token":"airk-r1:01010101010101010101010101010101:1:0202020202020202020202020202020202020202020202020202020202020202"},
             "freshness":{"state":"idle","observed_unix_ms":1},
-            "semantic_readiness":{"state":"ready"},
             "scope_observation":{"schema":1,"qualifier":"selected_subset",
                 "fingerprint":"0303030303030303030303030303030303030303030303030303030303030303",
                 "selection":{"owner":"agent","scope_identity":"0404040404040404040404040404040404040404040404040404040404040404","catalog_revision":1},
@@ -447,10 +446,7 @@ mod tests {
         let repeated = first.call("search_passages".into(), args.clone()).await?;
         let mut expected = body.clone();
         expected.as_object_mut().unwrap().remove("freshness");
-        expected
-            .as_object_mut()
-            .unwrap()
-            .remove("semantic_readiness");
+
         assert_eq!(repeated, airk_mcp::unified::success(expected));
         // The same built-in service connection does not share observations
         // between independently initialized MCP protocol sessions.

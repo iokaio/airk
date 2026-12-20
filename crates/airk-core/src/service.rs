@@ -269,8 +269,6 @@ pub enum ControlMethod {
     },
     Progress {
         project: ProjectBinding,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        include_vector_counts: bool,
     },
     Inspection {
         project: ProjectBinding,
@@ -334,13 +332,6 @@ pub enum ControlMethod {
     RestartProject {
         project: ProjectBinding,
         expected: Option<WorkerIdentity>,
-    },
-    EmbeddingStatus,
-    StartEmbedding,
-    StopEmbedding {
-        worker: Incarnation,
-        #[serde(default)]
-        force: bool,
     },
     SourceStatus,
     Resources,
@@ -709,9 +700,6 @@ impl ControlMethod {
             | Self::Workers { .. }
             | Self::Worker { .. }
             | Self::RestartProject { .. }
-            | Self::EmbeddingStatus
-            | Self::StartEmbedding
-            | Self::StopEmbedding { .. }
             | Self::SourceStatus
             | Self::Resources
             | Self::ConfigureResources { .. } => {}
@@ -1211,6 +1199,7 @@ pub enum ControlResponse {
         observation: crate::service_watch::WatchObservation,
     },
     Progress {
+        schema: crate::service_progress::ProgressSchema,
         project: ProjectBinding,
         observation: Option<Box<crate::service_progress::ProgressObservation>>,
         #[serde(default)]
@@ -1225,8 +1214,6 @@ pub enum ControlResponse {
         pending_paused: Option<bool>,
         #[serde(default)]
         observed_unix_ms: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        vector_counts: Option<crate::service_progress::VectorFileCounts>,
     },
     Inspection {
         project: ProjectBinding,
@@ -1302,21 +1289,6 @@ pub enum ControlResponse {
     ProjectRestarting {
         project: ProjectBinding,
         previous: Option<WorkerIdentity>,
-    },
-    EmbeddingStatus {
-        available: bool,
-        process_id: Option<u32>,
-        worker: Option<Incarnation>,
-        loads: u64,
-        reuses: u64,
-        sessions: usize,
-        observation_age_ms: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        provider: Option<crate::inference_provider::ProviderStatus>,
-    },
-    EmbeddingStarting,
-    EmbeddingStopped {
-        worker: Incarnation,
     },
     /// M2: the requested catalog document as the exact pretty-printed JSON
     /// text the pre-split `airk tools list --json` / `tools help --json`
@@ -1700,27 +1672,18 @@ mod vector_progress_request_tests {
     }
 
     #[test]
-    fn progress_request_round_trips_an_explicit_vector_counts_opt_in() -> anyhow::Result<()> {
+    fn progress_request_refuses_the_removed_vector_counts_option() -> anyhow::Result<()> {
         let opted_in = r#"{"protocol":1,"method":{"progress":{"project":"1111111111111111111111111111111111111111111111111111111111111111","include_vector_counts":true}}}"#;
-        let request: ControlRequest = serde_json::from_str(opted_in)?;
-        assert_eq!(serde_json::to_string(&request)?, opted_in);
+        assert!(serde_json::from_str::<ControlRequest>(opted_in).is_err());
         Ok(())
     }
 
-    const LEGACY_REPLY: &str = r#"{"status":"progress","project":"1111111111111111111111111111111111111111111111111111111111111111","observation":null,"pending_job":null,"queued_jobs":[],"queue_truncated":null,"project_paused":null,"pending_paused":null,"observed_unix_ms":null}"#;
+    const LEXICAL_REPLY: &str = r#"{"status":"progress","schema":"airk.service.progress/2","project":"1111111111111111111111111111111111111111111111111111111111111111","observation":null,"pending_job":null,"queued_jobs":[],"queue_truncated":null,"project_paused":null,"pending_paused":null,"observed_unix_ms":null}"#;
 
     #[test]
-    fn progress_reply_defaults_to_the_1_9_0_bytes() -> anyhow::Result<()> {
-        let reply: ControlResponse = serde_json::from_str(LEGACY_REPLY)?;
-        assert_eq!(serde_json::to_string(&reply)?, LEGACY_REPLY);
-        Ok(())
-    }
-
-    #[test]
-    fn progress_reply_round_trips_transient_vector_counts() -> anyhow::Result<()> {
-        let with_counts = r#"{"status":"progress","project":"1111111111111111111111111111111111111111111111111111111111111111","observation":null,"pending_job":null,"queued_jobs":[],"queue_truncated":null,"project_paused":null,"pending_paused":null,"observed_unix_ms":null,"vector_counts":{"vector_selected_files":7,"vector_completed_files":3}}"#;
-        let reply: ControlResponse = serde_json::from_str(with_counts)?;
-        assert_eq!(serde_json::to_string(&reply)?, with_counts);
+    fn progress_reply_is_versioned() -> anyhow::Result<()> {
+        let reply: ControlResponse = serde_json::from_str(LEXICAL_REPLY)?;
+        assert_eq!(serde_json::to_string(&reply)?, LEXICAL_REPLY);
         Ok(())
     }
 }

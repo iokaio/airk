@@ -133,14 +133,12 @@ export function Overview(props: {
       const status = statusBody(reply);
       if (!status) return;
       const activity = indexActivity(reply);
-      const semantic = fields(status.semantic_readiness).state;
       const { done, total } = activity.work ?? {};
       const facts: Partial<SetupFacts> = {
         textReady: activity.searchable ? 'ready' : activity.changes === 'failed' ? 'failed'
           : activity.changes === 'running' || activity.changes === 'pending' ? 'building' : undefined,
         textFilesDone: done != null && total != null && done <= total ? done : undefined,
         textFilesTotal: total ?? undefined,
-        vectorsReady: semantic === 'ready' ? 'ready' : semantic === 'pending' || semantic === 'partial' ? 'building' : undefined,
       };
       setSetupSample(previous => ({ index: focusedIndex, facts: { ...(previous?.index === focusedIndex ? previous.facts : {}), ...facts } }));
     });

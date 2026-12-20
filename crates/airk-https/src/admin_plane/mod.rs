@@ -1143,10 +1143,7 @@ impl AdminPlane {
         }
         let method = match (operation, method) {
             ("indexes.progress", ControlMethod::Progress { project, .. }) => {
-                ControlMethod::Progress {
-                    project,
-                    include_vector_counts: true,
-                }
+                ControlMethod::Progress { project }
             }
             (_, method) => method,
         };

@@ -121,9 +121,8 @@ test('Overview keeps observed states and full public replies in the real Browser
       } else if (operation === 'indexes.progress') {
         if (vector) await vectorSample.promise;
         result = { status: 'progress', project: binding, project_paused: false, queued_jobs: [],
-          observation: vector ? { job: { kind: 'vectors', state: 'running' }, progress: { phase: 'preparing',
-            completed_semantic_units: 480, committed_changes: 0, captured_files: 0 } } : null,
-          ...(vector ? { vector_counts: { vector_completed_files: 9, vector_selected_files: 32 } } : {}) };
+          observation: vector ? { job: { kind: 'index', state: 'running' }, progress: { phase: 'extracting',
+            extracted_files: 6, captured_files: 9, total_files: 32 } } : null };
       } else if (operation === 'usage.document') {
         const read = input.usage_document.read;
         if (read === 'policy') {
@@ -132,7 +131,7 @@ test('Overview keeps observed states and full public replies in the real Browser
         } else if (read.settings) {
           result = { status: 'usage_document', document: read.settings.view === 'roots'
             ? { primary_root: folder, configured: { archive: folder + '/Archive' }, indexed: {}, generation: 0, pending_index: false }
-            : { policy: { exclusions: [{ suffix: '.generated' }], inclusions: [{ path: 'reference.md' }] }, pending_reindex: true } };
+            : { policy: { rules: [{ selector: { kind: 'scoped', suffix: '.generated' }, adapter_id: 'text' }, { selector: { kind: 'scoped', path: 'reference.md' }, adapter_id: 'text' }] }, adapters: [{ profile: { adapter_id: 'text', language: 'text' } }], pending_reindex: true } };
         } else if (read.report?.format === 'csv') {
           result = { status: 'usage_document', document: csv };
         } else if (usageMode === 'waiting') {
@@ -232,23 +231,20 @@ test('Overview keeps observed states and full public replies in the real Browser
         assert.equal(await browser.evaluate(selection + '.value'), binding);
         await capture('overview-paged');
       });
-      await t.test('a held vector progress read gives way to counts and keeps semantic units in Details', async () => {
+      await t.test('a held indexing progress read gives way to observed counts', async () => {
         vector = true;
         await user.press(button('Check progress'));
         try {
           await seen('Reading progress…');
-          assert.equal(await browser.evaluate('document.querySelector(".progress-panel").innerText.includes("Vectors:")'), false);
+          assert.equal(await browser.evaluate('document.querySelector(".progress-panel").innerText.includes("Captured files")'), false);
         } finally { vectorSample.resolve(); }
-        await seen('Vectors: 9 of 32 files');
+        await seen('Captured files');
         const summary = 'document.querySelector(".progress-panel")';
-        assert.equal(await browser.evaluate(summary + '.innerText.includes("0 of 0 captured files")'), false);
-        assert.equal(await browser.evaluate(summary + '.innerText.includes("Semantic units")'), false);
-        await capture('index-vectors');
-        await user.press('[...document.querySelectorAll(".progress-panel summary")].find(node => node.textContent === "Progress details")');
-        await seen('Semantic units: 480');
+        const counts = await browser.evaluate('[...' + summary + '.querySelectorAll("dt")].slice(2, 5).map(node => [node.textContent, node.nextElementSibling?.textContent])');
+        assert.ok(counts.some(([, count]) => count === '6'));
+        await capture('index-progress');
         vector = false;
-      });
-      await t.test('service recheck retains the prior dated observation', async () => {
+      });      await t.test('service recheck retains the prior dated observation', async () => {
         service = 'waiting';
         await click('Refresh');
         await seen('Checking the service');
@@ -387,15 +383,15 @@ test('Overview keeps observed states and full public replies in the real Browser
           assert.equal(await browser.evaluate(settingsReceipt + '.open'), false);
           assert.deepEqual(await browser.evaluate('JSON.parse(' + settingsReceipt + '.querySelector("pre").textContent).input'),
             { usage_document: { project: binding, read: { settings: { view: 'roots' } } } });
-          const setting = '[...document.querySelectorAll(".admin-usage select")].find(select => [...select.options].some(option => option.value === "vector_selection"))';
-          await browser.evaluate('(() => {const select = ' + setting + '; select.value = "vector_selection"; select.dispatchEvent(new Event("change", { bubbles: true }));})()');
+          const setting = '[...document.querySelectorAll(".admin-usage select")].find(select => [...select.options].some(option => option.value === "extraction_policy"))';
+          await browser.evaluate('(() => {const select = ' + setting + '; select.value = "extraction_policy"; select.dispatchEvent(new Event("change", { bubbles: true }));})()');
           assert.equal(await browser.evaluate(view + '.innerText.includes("Additional folders configured")'), false);
           await browser.evaluate(settingsButton + '.click()');
           const rows = 'document.querySelector(\'.admin-usage table[aria-label="Configured matching rules"] tbody\')';
           await browser.observed(rows + '?.rows.length === 2');
           assert.deepEqual(await browser.evaluate('[...(' + rows + ').rows].map(row => [...row.cells].map(cell => cell.innerText))'), [
-            ['File ending: .generated', 'Exclude from meaning-based search'],
-            ['Path: reference.md', 'Include in meaning-based search'],
+            ['File ending: .generated', 'Extract as text'],
+            ['Path: reference.md', 'Extract as text'],
           ]);
           assert.equal(await browser.evaluate(index + '.value'), binding);
           assert.equal(await browser.evaluate(view + '.innerText.includes(' + JSON.stringify(binding) + ')'), false);

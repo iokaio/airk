@@ -693,7 +693,7 @@ pub(super) async fn prepare_graceful(root: &Path, intent: &Intent) -> Result<()>
             "saved native checkpoint changed approved image bindings"
         );
         let observation = airk_core::service_checkpoint::UpgradeCheckpointObservation {
-            schema: 1,
+            schema: packet.schema,
             operation_id,
             service_instance: packet.service_instance,
             execution_sha256: packet.execution_sha256,
@@ -703,7 +703,7 @@ pub(super) async fn prepare_graceful(root: &Path, intent: &Intent) -> Result<()>
             sealed_workers: packet.workers.len(),
             state_sha256: Some(packet.state.digest()?),
             native_packet_sha256: Some(digest),
-            provider: Some(packet.provider),
+            provider: packet.provider,
             blocked_code: None,
             blocked_details: None,
         };

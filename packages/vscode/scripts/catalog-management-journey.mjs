@@ -86,6 +86,7 @@ export async function editorJourney(fixture, inputs, hostOnly = false, pages) {
   }
   const admin = async (operation, input) => {
     const result = await waitForReply({ type: 'admin.call', operation, payload: { body: input } });
+    assert.ok(result?.reply, 'Editor did not answer ' + operation + ': ' + JSON.stringify(result));
     assert.equal(result.reply.httpStatus, 200);
     const output = JSON.parse(result.reply.body);
     assert.deepEqual(seen.at(-1), { operation, input, status: 200, output });
@@ -103,6 +104,8 @@ export async function editorJourney(fixture, inputs, hostOnly = false, pages) {
     } };
     controller.attach({ webview, visible: true, onDidChangeViewState: subscription, onDidDispose: subscription });
     if (hostOnly) {
+      receive({ type: 'screen', screen: 'indexes' });
+      assert.equal(state.screen, 'indexes');
       const connection = await waitForReply({ type: 'admin.session' });
       assert.equal(connection.serviceInstance, fixture.instance);
       await admin('service.health', 'health');
@@ -168,6 +171,7 @@ export async function editorJourney(fixture, inputs, hostOnly = false, pages) {
       return;
     }
 
+    await press('document.querySelector(\'#navigation button[aria-label="Indexes and sources"]\')');
     await observed('document.querySelector(\'table[aria-label="Indexes"] tbody tr\')');
     const index = seen.filter(row => row.operation === 'catalog.page').flatMap(row => row.output.result.page.items)
       .find(entry => entry.kind === 'index' && entry.value.id === fixture.index);

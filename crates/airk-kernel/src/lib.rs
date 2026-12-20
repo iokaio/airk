@@ -23,7 +23,6 @@ pub mod compression;
 mod continuity;
 pub mod coverage;
 pub mod current;
-pub use current::enrichment::EnrichmentResumeOutcome;
 pub mod diagnostics;
 mod discovery;
 mod execution;
@@ -64,14 +63,9 @@ pub mod source_policy;
 pub use source_policy::SourcePolicyReadUnavailable;
 pub mod source_watch;
 pub mod storage;
-#[cfg(feature = "local-inference")]
-mod tokenization;
-#[cfg(not(feature = "local-inference"))]
-use remote_tokenization as tokenization;
 pub mod usage;
 /// Moved to `airk-core` (split plan C1); re-exported so existing paths resolve.
 pub use airk_core::usage_page;
-pub mod vectors;
 pub mod verification;
 pub mod watcher;
 pub mod workbench;
@@ -127,6 +121,7 @@ pub struct Kernel {
     data_root: PathBuf,
     store: FileStore,
     service_collection: Option<airk_store::service::collection::Collection>,
+    retired_runtime_models: bool,
     service_selection: Option<Arc<airk_store::service::collection::Selection>>,
     service_freshness: Option<Arc<service_freshness::Cache>>,
     lexical_repair_timing: Arc<std::sync::Mutex<Option<LexicalRepairTiming>>>,
@@ -205,6 +200,8 @@ fn managed_data_path(path: PathBuf) -> Result<PathBuf> {
 
 #[derive(Serialize)]
 pub struct Status {
+    pub schema: &'static str,
+    pub retired_vector_inputs: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rebuild: Option<airk_core::rebuild::RebuildObservation>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -220,7 +217,6 @@ pub struct Status {
     pub freshness: airk_core::changes::FreshnessObservation,
     pub retention: maintenance::RetentionObservation,
     pub publication: Option<airk_core::evidence::RevisionEnvelope>,
-    pub semantic_readiness: airk_core::readiness::SemanticReadiness,
     pub discovery_readiness: airk_core::readiness::DiscoveryReadiness,
     pub source_roots: std::collections::BTreeMap<String, String>,
     pub generation: u64,
@@ -231,24 +227,9 @@ pub struct Status {
     pub extractor_version: String,
     pub exact_fact_backend: &'static str,
     pub lexical_backend: &'static str,
-    pub vector_backend: &'static str,
-    pub local_model_ready: bool,
-    pub vectors_enabled: bool,
-    pub indexed_vectors: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub vector_identity: Option<airk_core::readiness::VectorIdentity>,
-    pub vector_selection_digest: Option<airk_core::identity::Sha256Digest>,
-    pub vector_eligible_artifacts: usize,
-    pub vector_excluded_artifacts: usize,
-    #[serde(skip_serializing_if = "zero_unavailable_vectors")]
-    pub vector_unavailable_artifacts: usize,
     pub semantic_producer: Option<String>,
     pub imported_facts: usize,
     pub imported_relationships: usize,
-}
-
-fn zero_unavailable_vectors(value: &usize) -> bool {
-    *value == 0
 }
 
 #[derive(Serialize)]
@@ -264,6 +245,7 @@ pub struct FileList {
 
 #[derive(Serialize)]
 pub struct FileInfo {
+    pub schema: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_saved_evidence: Option<legacy_adoption::LegacySavedFileCompatibility>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -282,8 +264,6 @@ pub struct FileInfo {
     pub facts: usize,
     pub indexed_lines: usize,
     pub line_basis: &'static str,
-    pub vector_selection: airk_core::vector_selection::VectorSelectionDecision,
-    pub vector_selection_digest: airk_core::identity::Sha256Digest,
 }
 
 #[derive(Serialize)]
@@ -438,23 +418,13 @@ impl Kernel {
             store,
             service_collection,
             service_selection: None,
+            retired_runtime_models: false,
             service_freshness: None,
             lexical_audit: Arc::default(),
             lexical_repair_timing: Arc::default(),
             native_owner: Arc::new(std::sync::Mutex::new(None)),
         };
         if recover {
-            if kernel.store.plain_index_present()? {
-                // A previous producer is an explicit Management action. Opening this
-                // collection cannot enter the ordinary bootstrap recovery branch.
-                let check = kernel.require_current_vector_engine();
-                if check.as_ref().is_err_and(|error| {
-                    error.is::<airk_core::readiness::VectorEngineReindexRequired>()
-                        || error.is::<airk_store::current::plain::SharedModelRuntimeRequired>()
-                }) {
-                    check?;
-                }
-            }
             kernel.recover_runtime_bootstrap()?;
             if let Some(scope) = kernel.current_scope()? {
                 let needs_recovery = match kernel
@@ -513,6 +483,7 @@ impl Kernel {
             store,
             service_collection: Some(collection),
             service_selection: None,
+            retired_runtime_models: false,
             service_freshness: None,
             lexical_audit: Arc::default(),
             lexical_repair_timing: Arc::default(),
@@ -653,46 +624,18 @@ impl Kernel {
         self.current_status()
     }
 
+    /// An installer predecessor recipe may carry this value. The replacement
+    /// has no model configuration to apply and keeps the saved inputs in place.
+    pub fn configure_vectors(&self, _predecessor_enabled: bool) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn default_search(&self, query: &SearchQuery) -> Result<SearchResponse> {
+        self.current_search(query, current::CurrentSearchMode::Default)
+    }
+
     pub fn search(&self, query: &SearchQuery) -> Result<SearchResponse> {
         self.current_search(query, current::CurrentSearchMode::Lexical)
-    }
-
-    pub fn semantic_search(&self, query: &SearchQuery) -> Result<SearchResponse> {
-        self.vector_search(query, false)
-    }
-
-    pub fn hybrid_search(&self, query: &SearchQuery) -> Result<SearchResponse> {
-        self.vector_search(query, true)
-    }
-
-    fn vector_search(&self, query: &SearchQuery, hybrid: bool) -> Result<SearchResponse> {
-        // The pinned current reader checks publication compatibility before the
-        // mode-specific vector policy, including a disabled selection.
-        self.current_search(
-            query,
-            if hybrid {
-                current::CurrentSearchMode::Hybrid
-            } else {
-                current::CurrentSearchMode::Vector
-            },
-        )
-    }
-
-    fn configured_model(&self) -> Result<Option<String>> {
-        if self.store.shared_model_runtime().is_some() {
-            return Ok(self
-                .configured_model_objects(false)?
-                .map(|set| set.legacy_identity));
-        }
-        if !self.vectors_enabled()? {
-            return Ok(None);
-        }
-        let directory = self.data_root.join("models/local");
-        if directory.exists() {
-            Ok(Some(airk_retrieval::model::inspect(&directory)?.identity))
-        } else {
-            Ok(None)
-        }
     }
 
     fn publication_reservation(&self) -> Result<airk_store::quota::Reservation> {
@@ -815,7 +758,6 @@ impl Kernel {
         Ok(SearchResponse {
             publication,
             execution: None,
-            semantic_readiness: None,
             discovery_readiness: None,
             generation: snapshot.generation,
             collection: snapshot.collection.clone(),
@@ -1032,7 +974,7 @@ impl Kernel {
                 )?;
             }
             snapshot.storage_format = 1;
-            snapshot.embedding_model = self.configured_model()?;
+            snapshot.embedding_model = None;
             self.publish_v2(
                 &writer,
                 &snapshot,
@@ -1100,7 +1042,6 @@ impl Kernel {
         let mut evidence = SearchResponse {
             execution: None,
             publication: Some(current::runtime::envelope(&read)?),
-            semantic_readiness: Some(current::enrichment::readiness(&read, &self.store)?),
             discovery_readiness: Some(current::progress::readiness(&read, &self.store)?),
             generation: snapshot.generation,
             collection: snapshot.collection.clone(),

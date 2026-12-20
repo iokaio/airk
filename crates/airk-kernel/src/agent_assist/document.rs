@@ -160,7 +160,6 @@ fn document_format(language: &str) -> bool {
         language,
         "docx"
             | "xlsx"
-            | "pdf"
             | "pptx"
             | "markdown"
             | "instruction-markdown"
@@ -173,6 +172,12 @@ fn document_format(language: &str) -> bool {
 }
 
 fn missing_document(path: &str) -> airk_core::agent_assist::tools::AgentToolErrorCode {
+    if Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+    {
+        return UnsupportedFormat;
+    }
     let registry = airk_ingest::adapters::registry::AdapterRegistry::baseline();
     let policy = airk_ingest::adapters::profile::ExtractionPolicy {
         version: 1,

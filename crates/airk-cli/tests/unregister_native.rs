@@ -37,7 +37,6 @@ fn paused_removal_drains_clients_deletes_project_state_preserves_other_projects_
         "two-worker fixture admission unavailable: {}",
         serde_json::to_string(&configured)?
     );
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     service.job(JobKind::Index);
     let other = airk_kernel::service_projects::registration(b.path(), data.path(), "unregister-b")?;
     assert!(matches!(
@@ -64,7 +63,9 @@ fn paused_removal_drains_clients_deletes_project_state_preserves_other_projects_
     let request_b = executor.block_on(airk_cli::service_configuration::prepare(
         &service.control,
         other.binding,
-        airk_cli::service_configuration::Draft::Vectors { enabled: false },
+        airk_cli::service_configuration::Draft::Detail {
+            level: airk_core::extraction::IndexDetail::Balanced,
+        },
     ))?;
     let Response::Job { job } = service.request(Method::ConfigureProject {
         project: other.binding,
@@ -237,7 +238,6 @@ fn deleted_source_is_removed_automatically_with_its_index_without_affecting_othe
     fs::write(source.join("memo.txt"), "original copper evidence")?;
     fs::write(other_source.join("memo.txt"), "untouched sibling evidence")?;
     let service = common::Service::start(&source, &data, "missing-root");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     service.job(JobKind::Index);
     let other = airk_kernel::service_projects::registration(&other_source, &data, "other-root")?;
     assert!(matches!(

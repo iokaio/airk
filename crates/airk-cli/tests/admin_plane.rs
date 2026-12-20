@@ -37,7 +37,7 @@ impl Reply {
 }
 
 #[test]
-fn native_lightweight_status_is_not_a_complete_semantic_readiness_document() -> Result<()> {
+fn native_full_and_summary_status_have_lexical_shape() -> Result<()> {
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     std::fs::write(
@@ -45,29 +45,16 @@ fn native_lightweight_status_is_not_a_complete_semantic_readiness_document() -> 
         "# Native status fixture\nOriginal indexed text.\n",
     )?;
     let kernel = airk_kernel::Kernel::open(source.path(), Some(data.path().into()))?;
-    kernel.configure_vectors(false)?;
     kernel.index()?;
     let summary = kernel.status_summary()?;
-    assert!(summary["semantic_readiness"].get("version").is_none());
-    assert!(summary.get("vectors_enabled").is_none());
-    assert!(
-        serde_json::from_value::<airk_core::readiness::SemanticReadiness>(
-            summary["semantic_readiness"].clone()
-        )
-        .is_err()
-    );
     let complete = serde_json::to_value(kernel.status()?)?;
-    let typed: airk_core::readiness::SemanticReadiness =
-        serde_json::from_value(complete["semantic_readiness"].clone())?;
-    assert_eq!(typed.version, 1);
-    assert_eq!(typed.state, airk_core::readiness::SemanticState::Disabled);
-    let readiness: airk_core::readiness::SemanticReadiness =
-        serde_json::from_value(complete["semantic_readiness"].clone())?;
-    assert_eq!(
-        readiness.state,
-        airk_core::readiness::SemanticState::Disabled
-    );
-    assert_eq!(complete["vectors_enabled"], false);
+    for status in [summary, complete] {
+        assert_eq!(status["schema"], "airk.index.status/2");
+        assert_eq!(status["files"], 1);
+        assert_eq!(status["discovery_readiness"]["state"], "ready");
+        assert!(status.get("semantic_readiness").is_none());
+        assert!(status.get("vectors_enabled").is_none());
+    }
     Ok(())
 }
 

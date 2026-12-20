@@ -1,31 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Transformer tokenization runs in the verified helper; byte-BPE remains local.
-use crate::usage::LocalByteBpe;
-#[cfg(any(test, not(feature = "local-inference")))]
+//! Calibration calls a supplied tokenizer session and retains no provider runtime.
+#[cfg(test)]
 use crate::usage::read_usage_input;
 use airk_core::usage::TokenizerIdentity;
 use airk_retrieval::embedding_worker::{self, RemoteSession, Request, Response};
 use anyhow::{Result, bail, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Arc};
 
-pub(crate) enum LocalTokenizer {
-    Byte(LocalByteBpe),
-    Remote {
-        session: Arc<dyn RemoteSession>,
-        identity: TokenizerIdentity,
-        description: Value,
-    },
+pub(crate) struct RemoteTokenizer {
+    session: Arc<dyn RemoteSession>,
+    identity: TokenizerIdentity,
+    description: Value,
 }
 
-impl LocalTokenizer {
-    #[cfg(any(test, not(feature = "local-inference")))]
+impl RemoteTokenizer {
+    #[cfg(test)]
     pub(crate) fn open(path: &Path) -> Result<Self> {
         Self::open_checked(path, None)
     }
-    #[cfg(any(test, not(feature = "local-inference")))]
-    pub(crate) fn open_checked(
+    #[cfg(test)]
+    fn open_checked(
         path: &Path,
         expected: Option<airk_core::identity::Sha256Digest>,
     ) -> Result<Self> {
@@ -45,12 +41,9 @@ impl LocalTokenizer {
             "selected calibration definition changed before setup"
         );
         let value: Value = serde_json::from_slice(&bytes)?;
-        if value["schema"] == 1 {
-            return Ok(Self::Byte(LocalByteBpe::parse(&bytes)?));
-        }
         ensure!(
             value["schema"] == 2,
-            "unsupported tokenizer manifest schema"
+            "remote tokenizer requires manifest schema 2"
         );
         // The owning Kernel authorized this spelling; protected input readers
         // and the helper must retain it instead of resolving a replacement link.
@@ -73,7 +66,7 @@ impl LocalTokenizer {
                     identity.definition_sha256 == format!("{:x}", hash.finalize()),
                     "calibration definition changed during helper setup"
                 );
-                Ok(Self::Remote {
+                Ok(Self {
                     session,
                     identity,
                     description,
@@ -83,29 +76,21 @@ impl LocalTokenizer {
         }
     }
     pub(crate) fn identity(&self) -> &TokenizerIdentity {
-        match self {
-            Self::Byte(bpe) => &bpe.identity,
-            Self::Remote { identity, .. } => identity,
-        }
+        &self.identity
     }
+
     pub(crate) fn count(&self, text: &str) -> Result<u64> {
         ensure!(text.len() <= 262_144, "tokenizer text exceeds bound");
-        match self {
-            Self::Byte(bpe) => bpe.count(text),
-            Self::Remote { session, .. } => {
-                match session.request(Request::TokenCount { text: text.into() })? {
-                    Response::TokenCount { count } => Ok(count),
-                    _ => bail!("invalid tokenizer worker response"),
-                }
-            }
+        match self
+            .session
+            .request(Request::TokenCount { text: text.into() })?
+        {
+            Response::TokenCount { count } => Ok(count),
+            _ => bail!("invalid tokenizer response"),
         }
     }
+
     pub(crate) fn description(&self) -> Value {
-        match self {
-            Self::Byte(_) => {
-                json!({"runtime":"utf8-byte-bpe/1", "framing":"none", "special_tokens":false})
-            }
-            Self::Remote { description, .. } => description.clone(),
-        }
+        self.description.clone()
     }
 }

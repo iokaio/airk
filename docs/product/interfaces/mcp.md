@@ -112,7 +112,7 @@ Build receipts are bounded and checked against the local inventory and observed 
 
 | Tool | Main inputs | Result |
 |---|---|---|
-| search | query; mode, path_prefix, language, evidence_kind, exclude_path_prefix, limit, max_bytes, full_chunks | Lexical, local vector or hybrid evidence; focused snippets, original locations, truncation and bounded native-definition pointers |
+| search | query; mode, path_prefix, language, evidence_kind, exclude_path_prefix, limit, max_bytes, full_chunks | Lexical evidence with focused snippets, original locations, truncation and bounded native-definition pointers |
 | read_file | path, start_line, end_line; max_bytes | Inclusive indexed line range |
 | list_files | prefix, limit, max_bytes, cursor | Indexed paths only |
 | status | none | Lightweight published counts, exact publication, freshness and semantic coverage; no editor/runtime probes |
@@ -157,23 +157,22 @@ Search returns a focused excerpt of at most 768 UTF-8 bytes per hit by default, 
 
 Set `AIRK_MCP_RESPONSE_MODE=terse` on the MCP worker to omit repeated full readiness, freshness and indexing blocks from ordinary evidence replies. Terse replies retain a compact `coverage` state, exact `publication.token`, collection, citations, hashes, validators and truncation. `status` and `capabilities` remain detailed. Terse is the default; Full is available explicitly.
 
-`search.mode` accepts `lexical` (explicit normalized AND-term retrieval; punctuation and quotes separate terms, so quotes do not enable phrase matching; lexical order follows stable index identity rather than relevance), `vector` (approximate similarity using a local word-vector model or the embedded MiniLM CPU encoder), or `hybrid` (bounded reciprocal-rank fusion of both branches from one pinned generation). Omitting `mode` uses the saved collection policy: partial hybrid by default, lexical while vectors are pending if selected, or an explicit unavailable result until vectors are complete if required. The panel's vector opt-out selects lexical and rejects explicit vector/hybrid requests. Search results and `status` disclose pending, partial, ready or failed semantic coverage against the exact current publication. Explicit vector requests never silently fall back to lexical evidence. These read-only tools do not start enrichment, download models or use cloud inference. `semantic: true` is a compatibility alias for vector and cannot be combined with an explicit mode. Similarity is not complete language understanding, answer generation, resolved references or a relevance guarantee.
+`search.mode` accepts `lexical`. Omitting the mode runs the same normalized AND-term search. Punctuation and quotes separate terms. Quotes do not enable phrase matching. Candidate order follows stable index identity. Search refuses the retired vector and hybrid modes.
 
 Successful result objects can include an opaque `request_id` for optional local usefulness feedback. [Usage reporting](../usage/usage-reporting.md) defaults to content-free daily aggregates and measures the serialized tool-result envelope once per outer call. `AIRK_USAGE_MODE=disabled` opts out. Recording failures never change tool success/error results; reports, feedback and recording controls remain CLI/extension maintenance operations and add no MCP tools.
 
-To explicitly request vector retrieval from a connected coding agent, ask: “Call AIRK `search_passages` with `mode: \"vector\"` and query `how is a forgotten password recovered`. Show the tool arguments and cite the returned evidence.” The arguments are:
+Ask a connected coding agent to call AIRK `search_passages` for `password recovery` and cite the returned evidence. These arguments explicitly select lexical search.
 
 ```json
-{"query":"how is a forgotten password recovered","mode":"vector","limit":5,"max_bytes":8192}
+{"query":"password recovery","mode":"lexical","limit":5,"max_bytes":8192}
 ```
 
-The existing native CLI can run the same search without a coding agent and print JSON. Use the same root, storage directory and collection as the MCP connection:
+The native CLI runs the same search against the selected index and prints JSON.
 
 ```console
-airk --root <workspace> --data-dir <storage> --collection <collection> search "how is a forgotten password recovered" --mode vector --limit 5
+airk search "password recovery" --index <index> --mode lexical --limit 5
 ```
 
-This CLI command exercises the same native retrieval; agents use the service's HTTPS `/mcp` endpoint (the stdio `airk mcp` command is retired). An enabled collection needs a published model and DiskANN index before explicit vector retrieval can succeed.
 
 ## Call tools without a coding agent
 
@@ -213,7 +212,7 @@ For an interactive session, run `airk --root <workspace> --data-dir <storage> --
 list
 help airk_search
 call airk_status
-call airk_search {"query":"how is a forgotten password recovered","mode":"vector","limit":5}
+call airk_search {"query":"password recovery","mode":"lexical","limit":5}
 call airk_search --args-file query.json
 exit
 ```

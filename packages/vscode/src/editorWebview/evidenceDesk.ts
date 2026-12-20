@@ -30,7 +30,7 @@ const readinessLabels: Record<string, string> = {
 
 function readiness(result: EvidenceInput): string[] {
     const details: string[] = [];
-    for (const [key, label] of [['semantic_readiness', 'Meaning-based search'], ['discovery_readiness', 'Source discovery']]) {
+    for (const [key, label] of [['discovery_readiness', 'Source discovery']]) {
         const state = readinessLabels[string(fields(result[key]).state)];
         if (state) details.push(label + ' ' + state);
     }

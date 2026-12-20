@@ -187,7 +187,7 @@ impl Coordinator {
             "checkpoint preparation owner changed"
         );
         Ok(UpgradeCheckpointObservation {
-            schema: 1,
+            schema: 2,
             operation_id,
             service_instance: state.instance,
             execution_sha256: saved.execution_sha256,
@@ -216,7 +216,7 @@ impl Coordinator {
             "checkpoint observation crossed its service owner"
         );
         let mut observation = UpgradeCheckpointObservation {
-            schema: 1,
+            schema: 2,
             operation_id,
             service_instance: state.instance,
             execution_sha256: saved.execution_sha256,
@@ -245,7 +245,6 @@ impl Coordinator {
             observation.state_sha256 = Some(packet.state.digest()?);
             observation.native_packet_sha256 = Some(digest);
             observation.sealed_workers = packet.workers.len();
-            observation.provider = Some(packet.provider);
             observation.validate()?;
             return Ok(observation);
         }
@@ -333,29 +332,6 @@ impl Coordinator {
             return Ok(observation);
         }
         observation.sealed_workers = workers.len();
-        let identities = workers.iter().map(|worker| worker.identity).collect();
-        let Some(provider) = state
-            .supervisor
-            .observe_inference_checkpoint(operation_id, identities)
-            .await?
-        else {
-            observation.blocked_code = Some("native_inference_completion_pending".into());
-            return Ok(observation);
-        };
-        provider.validate()?;
-        ensure!(
-            provider.captured_workers
-                == workers
-                    .iter()
-                    .map(|worker| worker.identity)
-                    .collect::<Vec<_>>(),
-            "native inference proof crossed sealed worker roster"
-        );
-        if provider.state != airk_core::inference_provider::CompletionState::Complete {
-            observation.provider = Some(provider);
-            observation.blocked_code = Some("native_inference_completion_pending".into());
-            return Ok(observation);
-        }
         let snapshot = store::snapshot(&self.control)?;
         ensure!(
             snapshot.unfinished.is_empty(),
@@ -363,7 +339,7 @@ impl Coordinator {
         );
         let state_digest = snapshot.digest()?;
         let packet = Packet {
-            schema: 1,
+            schema: 2,
             captured_unix_ms: u64::try_from(
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)?
@@ -376,14 +352,13 @@ impl Coordinator {
             state: snapshot,
             workers,
             source,
-            provider: provider.clone(),
+            provider: None,
         };
         let packet_bytes = serde_json::to_vec(&packet)?;
         immutable(&self.control, &packet_name(operation_id), &packet_bytes)?;
         observation.state = CheckpointState::Ready;
         observation.state_sha256 = Some(state_digest);
         observation.native_packet_sha256 = Some(packet_digest(&self.control, operation_id)?);
-        observation.provider = Some(provider);
         observation.validate()?;
         Ok(observation)
     }

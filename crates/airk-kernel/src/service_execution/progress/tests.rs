@@ -27,27 +27,6 @@ fn tracker(now: Instant) -> Result<Tracker, anyhow::Error> {
     ))
 }
 #[test]
-fn long_semantic_preparation_advances_without_claiming_committed_coverage() -> anyhow::Result<()> {
-    let start = Instant::now();
-    let mut tracker = tracker(start)?;
-    for seconds in [120, 400, 700, 1000] {
-        let now = start + Duration::from_secs(seconds);
-        tracker.semantic_prepared(now);
-        assert_eq!(tracker.watchdog(now), (false, false));
-    }
-    let snapshot = tracker.snapshot(start + Duration::from_secs(1001));
-    assert_eq!(snapshot.last_advance_age_ms, Some(1000));
-    assert_eq!(snapshot.publications, 0);
-    assert_eq!(snapshot.committed_changes, 0);
-    assert_eq!(snapshot.completed_semantic_units, None);
-    assert_eq!(
-        tracker.watchdog(start + Duration::from_secs(1600)),
-        (true, false)
-    );
-    Ok(())
-}
-
-#[test]
 fn resource_wait_and_overlapping_pause_do_not_trigger_stall_or_invent_progress()
 -> anyhow::Result<()> {
     let start = Instant::now();
@@ -163,73 +142,6 @@ fn pause_excludes_idle_time_and_only_actual_boundaries_advance_counts() -> anyho
 }
 
 #[test]
-fn vector_build_reports_embedding_and_counts_committed_batches() -> anyhow::Result<()> {
-    let start = Instant::now();
-    let mut tracker = tracker(start)?;
-    let embedding_started = IndexProgress {
-        phase: "enrichment_started",
-        ..Default::default()
-    };
-    tracker.indexed(&embedding_started, start);
-    let initial = tracker.snapshot(start);
-    assert_eq!(initial.phase, WorkPhase::Embedding);
-    assert_eq!(initial.publications, 0);
-    assert_eq!(tracker.vector_counts(), None);
-
-    let first_commit = start + Duration::from_secs(1);
-    tracker.indexed(
-        &IndexProgress {
-            phase: "enrichment_committed",
-            selected_artifacts: Some(7),
-            completed_artifacts: Some(3),
-            completed_units: Some(21),
-            ..Default::default()
-        },
-        first_commit,
-    );
-    let first = tracker.snapshot(first_commit);
-    assert_eq!(first.phase, WorkPhase::Publishing);
-    assert_eq!(first.publications, 1);
-    assert_eq!(first.completed_semantic_units, Some(21));
-    let counts = tracker.vector_counts().expect("first batch counts");
-    assert_eq!(
-        (counts.vector_selected_files, counts.vector_completed_files),
-        (7, 3)
-    );
-
-    let next_batch = start + Duration::from_secs(2);
-    tracker.indexed(&embedding_started, next_batch);
-    tracker.semantic_prepared(next_batch);
-    let between = tracker.snapshot(next_batch);
-    assert_eq!(between.phase, WorkPhase::Embedding);
-    assert_eq!(between.publications, 1);
-    assert_eq!(tracker.vector_counts(), Some(counts));
-
-    let second_commit = start + Duration::from_secs(3);
-    tracker.indexed(
-        &IndexProgress {
-            phase: "enrichment_committed",
-            selected_artifacts: Some(7),
-            completed_artifacts: Some(7),
-            completed_units: Some(45),
-            ..Default::default()
-        },
-        second_commit,
-    );
-    let second = tracker.snapshot(second_commit);
-    assert_eq!(second.phase, WorkPhase::Publishing);
-    assert_eq!(second.publications, 2);
-    assert_eq!(second.completed_semantic_units, Some(45));
-    assert_eq!(second.committed_changes, 0);
-    let counts = tracker.vector_counts().expect("second batch counts");
-    assert_eq!(
-        (counts.vector_selected_files, counts.vector_completed_files),
-        (7, 7)
-    );
-    Ok(())
-}
-
-#[test]
 fn file_reading_keeps_its_phases_and_publication_count() -> anyhow::Result<()> {
     let now = Instant::now();
     let mut tracker = tracker(now)?;
@@ -259,8 +171,6 @@ fn file_reading_keeps_its_phases_and_publication_count() -> anyhow::Result<()> {
             phase: "base_coverage_complete",
             committed_artifacts: 1,
             total_artifacts: Some(1),
-            selected_artifacts: Some(1),
-            completed_artifacts: Some(0),
             ..Default::default()
         },
         now,
@@ -274,44 +184,5 @@ fn file_reading_keeps_its_phases_and_publication_count() -> anyhow::Result<()> {
     assert_eq!(coverage.publications, 1);
     assert_eq!(coverage.indexed_files, Some(1));
     assert_eq!(coverage.total_files, Some(1));
-    assert_eq!(tracker.vector_counts(), None);
-
-    // A rebuild can embed inline after reading sources.
-    tracker.phase(WorkPhase::Preparing, now);
-    tracker.semantic_prepared(now);
-    assert_eq!(tracker.snapshot(now).phase, WorkPhase::Preparing);
-    tracker.phase(WorkPhase::Publishing, now);
-    tracker.indexed(
-        &IndexProgress {
-            phase: "enrichment_committed",
-            selected_artifacts: Some(1),
-            completed_artifacts: Some(1),
-            completed_units: Some(3),
-            ..Default::default()
-        },
-        now,
-    );
-    let inline = tracker.snapshot(now);
-    assert_eq!(inline.phase, WorkPhase::Publishing);
-    assert_eq!(inline.publications, 1);
-    assert_eq!(inline.committed_changes, 1);
-    assert_eq!(inline.completed_semantic_units, Some(3));
-    Ok(())
-}
-
-#[test]
-fn vector_commit_drops_incoherent_file_counts() -> anyhow::Result<()> {
-    let start = Instant::now();
-    let mut tracker = tracker(start)?;
-    tracker.indexed(
-        &IndexProgress {
-            phase: "enrichment_committed",
-            selected_artifacts: Some(3),
-            completed_artifacts: Some(7),
-            ..Default::default()
-        },
-        start + Duration::from_secs(1),
-    );
-    assert_eq!(tracker.vector_file_counts, None);
     Ok(())
 }

@@ -68,22 +68,10 @@ fn service_calibration_rejects_changed_helper_definition_before_counting_or_reco
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     let runtime = owner.path().join("runtime");
-    let model = owner.path().join("model");
-    for path in [&source, &data, &runtime, &model] {
+    for path in [&source, &data, &runtime] {
         fs::create_dir(path)?;
     }
-    let vocabulary = br#"{"copper":[1.0,0.0]}"#;
-    fs::write(model.join("vocabulary.json"), vocabulary)?;
-    fs::write(
-        model.join("model.json"),
-        serde_json::to_vec(&serde_json::json!({"schema":1,
-        "name":"unused original fixture","license":"Apache-2.0","dimensions":2,"sha256":format!("{:x}",Sha256::digest(vocabulary))}))?,
-    )?;
-    let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "fixture")?
-        .with_service_models(
-            &runtime,
-            airk_retrieval::model::inspect_object_plan(&model)?,
-        )?;
+    let kernel = Kernel::open_service_collection(&source, Some(data), "fixture")?;
     let definition = owner.path().join("definition.json");
     fs::write(
         &definition,

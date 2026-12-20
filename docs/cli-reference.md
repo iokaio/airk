@@ -6,8 +6,6 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 
 For combined reads, `members[].allocation.deadline_ms` is the member’s share of execution time. AIRK divides the time among indexes with a positive count and byte allowance, in index ID order. An index with no count or bytes gets zero time. The original request deadline still bounds every member.
 
-Run `airksvc --verify-model-smoke` to verify the embedded MiniLM encoder. Its schema-2 JSON identifies the `candle-cpu` engine, Candle version, MiniLM weight and pipeline digests, vector dimensions and repeat result.
-
 ## Contents
 
 - [`airk`](#airk)
@@ -5162,7 +5160,7 @@ Options:
 ```text
 Search indexed evidence; results carry file, line and revision citations.
 
-Without --mode the saved search policy applies. Eligible policies can return lexical matches during helper outages; execution reports the served mode and semantic incompleteness. Explicit vector/hybrid and saved RequireComplete refuse helper outages. Hybrid can still serve lexical evidence during a pending index upgrade, with that separate limitation disclosed. --mode lexical uses normalized AND terms: punctuation and quotation marks separate terms; quotes do not enable phrase matching. Lexical order is stable index identity, not relevance.
+Lexical search matches all normalized terms in stable index order. Quotes and punctuation separate terms.
 
 Usage: airk search [OPTIONS] [QUERY]
 
@@ -5243,10 +5241,7 @@ Options:
           Read the saved scope of this absolute workspace folder
 
       --mode <MODE>
-          [possible values: lexical, vector, hybrid]
-
-      --semantic
-          Use the configured local embedding model and disk-backed vector graph
+          [possible values: lexical]
 
       --path-prefix <PATH_PREFIX>
 
@@ -6754,7 +6749,7 @@ Usage: airk settings project [OPTIONS] <VIEW>
 
 Arguments:
   <VIEW>
-          [possible values: extraction_policy, vector_selection, vector_status, roots, scan_limits, quota_policy, quota_status]
+          [possible values: extraction_policy, roots, scan_limits, quota_policy, quota_status]
 
 Options:
       --output <OUTPUT>

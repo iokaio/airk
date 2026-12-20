@@ -278,6 +278,34 @@ fn removed_model_operations_are_rejected_at_control_decode() -> Result<()> {
 }
 
 #[test]
+fn retired_embedding_controls_are_unknown_control_methods() {
+    for (name, method) in [
+        ("embedding_status", serde_json::json!("embedding_status")),
+        ("start_embedding", serde_json::json!("start_embedding")),
+        (
+            "stop_embedding",
+            serde_json::json!({"stop_embedding":{
+                "worker":"11111111111111111111111111111111", "force":false
+            }}),
+        ),
+    ] {
+        let frame = serde_json::json!({
+            "protocol": PROTOCOL_VERSION,
+            "method": method,
+        });
+        let Err(error) = serde_json::from_value::<ControlRequest>(frame) else {
+            panic!("retired {name} request decoded");
+        };
+        assert_eq!(error.classify(), serde_json::error::Category::Data);
+        let message = error.to_string();
+        assert!(
+            message.starts_with("unknown variant ") && message.contains(name),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn retired_workbench_scoring_is_an_unknown_control_method() {
     for request in [
         serde_json::json!({"operation":"status"}),

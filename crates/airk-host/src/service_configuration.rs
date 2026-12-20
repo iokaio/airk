@@ -97,9 +97,11 @@ pub trait PrepareDraft {
 impl PrepareDraft for Draft {
     fn prepare(self) -> Result<ProjectConfiguration> {
         let configuration = match self {
-            Self::Vectors { enabled } => ProjectConfiguration::Vectors { enabled },
+            Self::Vectors { .. }
+            | Self::VectorSelection { .. }
+            | Self::InstallModel { .. }
+            | Self::BundledModel => anyhow::bail!("retired_vector_configuration"),
             Self::Detail { level } => ProjectConfiguration::Detail { level },
-            Self::VectorSelection { policy } => ProjectConfiguration::VectorSelection { policy },
             Self::AddRoot { alias, path } => ProjectConfiguration::AddRoot {
                 alias,
                 path: selected(&path)?
@@ -112,7 +114,6 @@ impl PrepareDraft for Draft {
             Self::ResetScanLimits => ProjectConfiguration::ResetScanLimits,
             Self::PrepareDerivedCleanup => ProjectConfiguration::PrepareDerivedCleanup,
             Self::DeleteDerived { preview } => ProjectConfiguration::DeleteDerived { preview },
-            Self::BundledModel => ProjectConfiguration::BundledModel,
             Self::Usage { mode } => ProjectConfiguration::Usage { mode },
             Self::ClearUsage => ProjectConfiguration::ClearUsage,
             Self::UsageFeedback {
@@ -123,7 +124,6 @@ impl PrepareDraft for Draft {
                 usefulness,
             },
             Self::RetainedProfile { .. }
-            | Self::InstallModel { .. }
             | Self::ImportUsage { .. }
             | Self::ExtractionPolicy { .. }
             | Self::ScanLimits { .. }
@@ -141,6 +141,15 @@ pub async fn prepare<R: ConfigurationReads + ?Sized>(
     project: ProjectBinding,
     draft: Draft,
 ) -> Result<ConfigurationRequest> {
+    if matches!(
+        &draft,
+        Draft::Vectors { .. }
+            | Draft::VectorSelection { .. }
+            | Draft::InstallModel { .. }
+            | Draft::BundledModel
+    ) {
+        anyhow::bail!("retired_vector_configuration");
+    }
     if matches!(
         &draft,
         Draft::PrepareDerivedCleanup | Draft::DeleteDerived { .. }
@@ -180,22 +189,6 @@ pub async fn prepare<R: ConfigurationReads + ?Sized>(
             ensure!(review.target == target, "crossed retained migration target");
             ProjectConfiguration::RetainedProfile {
                 review: Box::new(review),
-            }
-        }
-        Draft::InstallModel { directory } => {
-            // Preserve the user's original path until the native policy guard
-            // has checked both its spelling and resolved source location.
-            let manifest =
-                native_input(runtime, project, &directory.join("model.json"), 16_384).await?;
-            let directory = Path::new(&manifest.path)
-                .parent()
-                .context("native model manifest has no directory")?
-                .to_str()
-                .context("model directory must be UTF-8")?
-                .to_owned();
-            ProjectConfiguration::InstallModel {
-                directory,
-                manifest_sha256: manifest.sha256,
             }
         }
         Draft::ImportUsage {
@@ -276,9 +269,6 @@ mod tests {
             },
             Draft::QuotaPolicy {
                 path: sample.clone(),
-            },
-            Draft::InstallModel {
-                directory: directory.path().into(),
             },
         ] {
             assert!(

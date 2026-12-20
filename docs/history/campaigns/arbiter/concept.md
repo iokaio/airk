@@ -133,9 +133,9 @@ No new crate is proposed. Add owned modules and narrow facades inside existing c
 | Owner | Responsibility | Source to inspect before implementation |
 | --- | --- | --- |
 | `airk-core` | Cross-owner task, advice, profile/status and configuration contracts only | [Workbench](../../../../crates/airk-core/src/workbench.rs), [service](../../../../crates/airk-core/src/service.rs) |
-| `airk-retrieval` | Catalog, tokenization, native scoring, feature recipes and calibration primitives | [model catalog](../../../../crates/airk-retrieval/src/model_catalog.rs), [model assets](../../../../crates/airk-retrieval/src/model.rs), [compute scope](../../../../crates/airk-retrieval/src/native_inference.rs) |
+| `airk-retrieval` | Catalog, tokenization, native scoring, feature recipes and calibration primitives | [model catalog](../../../../crates/airk-retrieval/src/model_catalog.rs), [model assets](../../../../crates/airk-retrieval/src/model.rs), `compute scope` |
 | `airk-kernel` | Collection eligibility, bounded reads, proposal preparation and selection | [Workbench](../../../../crates/airk-kernel/src/workbench.rs), including `parse_text` |
-| `airk-cli` | Service inference lifecycle, admission, provisioning, drain and management | [service inference](../../../../crates/airk-inference/src/service_inference.rs), [inference owner](../../../../crates/airk-inference/src/inference_engine/pool/owner.rs), [completion ledger](../../../../crates/airk-inference/src/inference_completion_ledger.rs) |
+| `airk-cli` | Service inference lifecycle, admission, provisioning, drain and management | `service inference`, `inference owner`, `completion ledger` |
 | `airk-store` | Ownership-checked persistence, quotas and cleanup | [store filesystem contract](../../../../crates/airk-store/src/store_fs/CONTRACT.md); define state ownership before records |
 | `airk-mcp` | Canonical read schemas, handlers and full result conversion | [Workbench adapter](../../../../crates/airk-mcp/src/workbench.rs) |
 | `airk`, Workbench/Admin | Presentation and authorized service requests | [service tool path](../../../../crates/airk-service/src/service_runtime/tools_call.rs), [CLI contract](../../../../crates/airkctl/src/contract/CONTRACT.md) |

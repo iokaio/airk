@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Indexes page shows each index's readiness, file count and semantic
+// The Indexes page shows each index's readiness, file count and reported
 // status from its own `indexes.status` reply. The production Admin shell runs
 // in Chromium against a disposable loopback fixture; every expected value is
 // written out below.
@@ -41,12 +41,10 @@ const rows = [
 const tool = status => ({ status: 'tool_result',
   result: { content: [{ type: 'text', text: 'status' }], structuredContent: status, isError: false } });
 const ready = { version: '1.9.0', health: 'ok', index_state: 'available', publication: { token: 'p-17' },
-  files: 1441, chunks: 20250, indexed_vectors: 20250,
-  semantic_readiness: { state: 'ready', completed_artifacts: 1441, selected_artifacts: 1441 },
+  files: 1441, chunks: 20250,
   freshness: { state: 'idle', live_source_verified: false } };
 const indexing = { version: '1.9.0', health: 'ok', index_state: 'available', publication: { token: 'p-3' },
-  files: 312, chunks: 4100, indexed_vectors: 1900,
-  semantic_readiness: { state: 'partial', completed_artifacts: 140, selected_artifacts: 312 },
+  files: 312, chunks: 4100,
   freshness: { state: 'running', live_source_verified: false } };
 const failed = { version: '1.9.0', health: 'degraded', index_state: 'unavailable', publication: null, files: null, chunks: null,
   freshness: { state: 'failed' },
@@ -57,8 +55,7 @@ const starting = { version: '1.9.0', health: 'unknown', index_state: 'unknown', 
     message: 'The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.',
     warm_up: { uptime_ms: 41000, startup_window_ms: 300000 } } };
 const warmed = { version: '1.9.0', health: 'ok', index_state: 'available', publication: { token: 'p-9' },
-  files: 58, chunks: 600, indexed_vectors: 0, vectors_enabled: false,
-  semantic_readiness: { state: 'disabled' }, freshness: { state: 'idle', live_source_verified: false } };
+  files: 58, chunks: 600, freshness: { state: 'idle', live_source_verified: false } };
 
 /** What the open index page states. Detailed coverage stays under Details. */
 const shown = index => `(() => {
@@ -68,7 +65,7 @@ const shown = index => `(() => {
   const field = name => { const node = [...page.querySelectorAll('[data-field="' + name + '"]')].find(node => !node.closest('[hidden]'));
     return node ? { text: node.textContent, value: node.getAttribute('data-value') } : null; };
   return { state: status.getAttribute('data-index-status'), readiness: status.firstElementChild.textContent,
-    files: field('files'), semantic: field('semantic'), reason: field('reason')?.text ?? null,
+    files: field('files'), reason: field('reason')?.text ?? null,
     item: [...page.querySelectorAll('h1')].find(node => !node.closest('[hidden]'))?.textContent ?? null };
 })()`;
 
@@ -180,8 +177,8 @@ test('index settings show the observed value and clear it when the selected sett
     assert.equal(await browser.evaluate(fact('Total file size limit')), 'Not reported');
     assert.equal(await browser.evaluate(fact('Files allowed')), '150');
     assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="File scan limits for ready-index"]\').nextElementSibling.open'), false);
-    // The tab reads the meaning-based search setting for its own row. Everything else waits for Check settings.
-    const checks = requests.filter(request => request.usage_document.read.settings.view !== 'vector_status');
+    // The setting document is read after selecting a view.
+    const checks = requests;
     assert.deepEqual(checks, ['roots', 'scan_limits'].map(view => ({
       usage_document: { project: '5c'.repeat(32), read: { settings: { view } } },
     })));
@@ -189,10 +186,9 @@ test('index settings show the observed value and clear it when the selected sett
 });
 
 // What the service really returns for one index: its status covers the published
-// index only. Jobs, the pause, watching and the meaning-based setting are separate reads.
+// index only. Jobs, pause and watching are separate reads.
 const observed = { version: '1.9.1', health: 'unknown', index_state: 'available', publication: { token: 'p-4' },
-  files: 12, chunks: 40, indexed_vectors: 40, query_concurrency: 16,
-  semantic_readiness: { state: 'ready', completed_artifacts: 12, selected_artifacts: 12 },
+  files: 12, chunks: 40, query_concurrency: 16,
   freshness: { state: 'unavailable', live_source_verified: false } };
 const unpublished = { version: '1.9.1', health: 'unknown', index_state: 'unavailable', publication: null, files: null, chunks: null,
   freshness: { state: 'unavailable', live_source_verified: false },
@@ -203,7 +199,7 @@ const setting = name => `(() => { const row = [...document.querySelectorAll('.se
 
 test('index settings show each reported state and read it again after a change', edge, async t => {
   const project = '5c'.repeat(32);
-  const service = { paused: false, watching: true, meaning: true, refuse: false };
+  const service = { paused: false, watching: true, refuse: false };
   const sent = [];
   const refusal = { refusal: { status: 404, error: { class: 'not_found', code: 'admin_operation_unknown', retryable: false } } };
   const answer = (operation, input) => {
@@ -215,12 +211,11 @@ test('index settings show each reported state and read it again after a change',
       case 'indexes.progress': return service.refuse ? refusal : { status: 'progress', project, project_paused: service.paused, pending_job: null, queued_jobs: [],
         observation: { job: jobOf('verify', 'succeeded'), progress: { phase: 'finished', captured_files: 12, total_files: null } } };
       case 'indexes.watch_state': return service.refuse ? refusal : { status: 'watch', project, observation: { enabled: service.watching } };
-      case 'usage.document': return service.refuse ? refusal : { status: 'usage_document', document: { enabled: service.meaning, indexed_vectors: 40, pending_reindex: false } };
+      case 'usage.document': return service.refuse ? refusal : { status: 'usage_document', document: { pending_reindex: false } };
       // The reply claims the opposite of the state, so a page that trusted it would be wrong.
       case 'indexes.watch': sent.push(input); service.watching = input.configure_watch.enabled; return { status: 'watch', project, observation: { enabled: !service.watching } };
       case 'indexes.pause': sent.push(input); service.paused = input.pause.paused; return { status: 'project', project: { paused: !service.paused } };
-      case 'indexes.prepare_configuration': return { status: 'configuration_prepared', request: { configuration: input.prepare_configuration.draft } };
-      case 'indexes.configure': return { status: 'job', job: jobOf('configure', 'running') };
+
       default: return {};
     }
   };
@@ -231,7 +226,6 @@ test('index settings show each reported state and read it again after a change',
     await clickButton(browser, 'Settings', '[aria-label="Index views"] button');
     await state('Indexing', 'On | Pause indexing…');
     await state('Watch for file changes', 'On | Stop watching…');
-    await state('Meaning-based search', 'On | Turn off…');
     await state('Saved source changes', 'None waiting | Update the index…');
 
     await clickButton(browser, 'Stop watching…');
@@ -251,91 +245,17 @@ test('index settings show each reported state and read it again after a change',
       { configure_watch: { project, enabled: false } }, { configure_watch: { project, enabled: true } }, { pause: { project, paused: true } },
     ]);
 
-    // A saved setting changes when its job ends. The service reports no running job of this kind, and the page shows it without a reload.
-    await clickButton(browser, 'Turn off\u2026');
-    await clickButton(browser, 'Apply setting');
-    await until(browser, "document.querySelector('main').innerText.includes('Configuration job: Running.')", 'the accepted change');
-    await state('Meaning-based search', 'On | Turn off\u2026');
-    service.meaning = false;
-    await state('Meaning-based search', 'Off | Turn on\u2026');
+    assert.deepEqual(await browser.evaluate("[...document.querySelectorAll('main .setting strong')].filter(node => node.checkVisibility()).map(node => node.textContent)"),
+      ['Indexing', 'Watch for file changes', 'Saved source changes']);
 
     service.refuse = true;
     await clickButton(browser, 'Refresh', '.page-head button, header button');
     await state('Watch for file changes', 'Not reported | Stop watching… | Start watching… | Refresh');
     await state('Indexing', 'Not reported | Pause indexing… | Resume indexing… | Refresh');
-    await state('Meaning-based search', 'Not reported | Turn off… | Turn on… | Refresh');
     assert.deepEqual(await browser.evaluate("[...document.querySelectorAll('main [role=alert]')].filter(node => node.checkVisibility()).map(node => node.textContent)"), []);
     service.refuse = false;
-    service.meaning = true;
     await clickButton(browser, 'Refresh', '.setting button');
-    await state('Meaning-based search', 'On | Turn off…');
     await state('Indexing', 'Paused | Resume indexing…');
-  });
-});
-
-test('a settings read that AIRK dropped is made again while its row says so, and not after leaving', edge, async t => {
-  let dropping = false;
-  const reads = [];
-  const dropped = { refusal: { status: 409, error: { class: 'refused', code: 'usage_read_failed', retryable: false,
-    native: { message: 'native project read failed; see the complete result', status: 'usage_read_failed',
-      native: { code: 'service_request_outcome_unknown', status: 'failure' } } } } };
-  const answer = (operation, input) => {
-    switch (operation) {
-      case 'service.health': return { observation: { instance: '11'.repeat(16) } };
-      case 'catalog.page': return { page: { namespace, revision: 7, continuation: null, items: input.catalog_page.request.kind === 'indexes' ? [rows[0]] : [] } };
-      case 'catalog.detail': return { detail: { namespace, revision: 7, item: rows[0] } };
-      case 'indexes.status': return tool(observed);
-      case 'indexes.progress': return { status: 'progress', project: '5c'.repeat(32), project_paused: false, pending_job: null, queued_jobs: [], observation: null };
-      case 'indexes.watch_state': return { status: 'watch', project: '5c'.repeat(32), observation: { enabled: true } };
-      case 'usage.document': reads.push(input.usage_document.read.settings.view);
-        return dropping ? dropped : { status: 'usage_document', document: { enabled: true } };
-      default: return {};
-    }
-  };
-  await withStatusPage(t, answer, async browser => {
-    const state = expected => until(browser, `${setting('Meaning-based search')} === ${JSON.stringify(expected)}`, 'meaning-based search as ' + expected);
-    const pauses = expected => until(browser, `JSON.stringify(window.pauses.map(pause => pause.state)) === ${JSON.stringify(JSON.stringify(expected))}`, 'pauses ' + expected);
-    const refresh = () => clickButton(browser, 'Refresh', '.page-head button, header button');
-    const view = name => clickButton(browser, name, '[aria-label="Index views"] button');
-    await openStatus(browser, READY, 'ready-index');
-    await view('Settings');
-    await state('On | Turn off\u2026');
-    // Only the pause before a repeated read lasts 500 ms, and the test decides when it ends.
-    await browser.evaluate(`{ const later = window.setTimeout.bind(window), cancel = window.clearTimeout.bind(window);
-      window.pauses = [];
-      window.setTimeout = (run, ms, ...rest) => ms === 500 ? -window.pauses.push({ state: 'waiting', end() { this.state = 'ended'; run(); } }) : later(run, ms, ...rest);
-      window.clearTimeout = id => { if (id < 0) { const pause = window.pauses[-id - 1]; if (pause.state === 'waiting') pause.state = 'cancelled'; } else cancel(id); }; }`);
-
-    dropping = true;
-    await refresh();
-    await pauses(['waiting']);
-    await state('Checking\u2026 | Turn off\u2026');
-    await browser.evaluate('window.pauses[0].end()');
-    await pauses(['ended', 'waiting']);
-    dropping = false;
-    await browser.evaluate('window.pauses[1].end()');
-    await state('On | Turn off\u2026');
-    assert.equal(reads.length, 4);
-
-    // Another view of the index ends the read. Coming back starts a new one.
-    dropping = true;
-    await refresh();
-    await pauses(['ended', 'ended', 'waiting']);
-    await view('Overview');
-    await pauses(['ended', 'ended', 'cancelled']);
-    dropping = false;
-    await view('Settings');
-    await state('On | Turn off\u2026');
-    assert.equal(reads.length, 6);
-
-    // So does leaving the index.
-    dropping = true;
-    await refresh();
-    await pauses(['ended', 'ended', 'cancelled', 'waiting']);
-    await backToList(browser);
-    await pauses(['ended', 'ended', 'cancelled', 'cancelled']);
-    assert.equal(reads.length, 7);
-    assert.deepEqual([...new Set(reads)], ['vector_status']);
   });
 });
 
@@ -468,7 +388,7 @@ test('legacy index labels use their source folder in the list, filter and detail
 });
 
 test('a previous-engine index starts one replacement only after its named rebuild review is confirmed', edge, async t => {
-  const message = 'This index was built with a previous vector engine. Open Management and reindex it to search again.';
+  const message = 'The saved index requires a fresh rebuild.';
   const binding = '6d'.repeat(32);
   const affected = row(REFUSED, 'retained index', 'old');
   affected.value.backing.binding = binding;
@@ -481,8 +401,7 @@ test('a previous-engine index starts one replacement only after its named rebuil
       items: input.catalog_page.request.kind === 'indexes' ? [rows[0], affected] : [] } };
     if (operation === 'catalog.detail') return { detail: { namespace, revision: 7, item: input.catalog_detail.entity.id === READY ? rows[0] : affected } };
     if (operation === 'indexes.status') return input.index_id === READY ? tool(ready) :
-      tool({ ...failed, index_error: { code: 'vector_engine_reindex_required', collection: 'local', expected_engine: 'candle-cpu',
-      indexed_revision: 'airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476', retryable: false, action: 'reindex', message } });
+      tool({ ...failed, index_error: { code: 'index_old_format', retryable: false, message } });
     if (operation === 'jobs.enqueue') {
       queued.push(input);
       return { status: 'job', job: input.enqueue.kind === 'rebuild' ? job
@@ -523,7 +442,7 @@ test('a previous-engine index starts one replacement only after its named rebuil
   });
 });
 
-test('browser Admin Indexes shows readiness, file count and semantic status from each status reply', edge, async t => {
+test('browser Admin Indexes shows readiness, file count and reported status from each status reply', edge, async t => {
   let warm = false, refuse = true;
   const answer = (operation, body) => {
     if (operation === 'service.health') return { observation: { instance: '11'.repeat(16) } };
@@ -550,26 +469,23 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
     await openStatus(browser, READY, 'ready-index');
     assert.deepEqual(await browser.evaluate(shown(READY)), { item: 'ready-index', state: 'ready', readiness: 'Ready',
       files: { text: '1,441 files', value: '1441' },
-      semantic: { text: 'Meaning-based search: Semantic coverage ready · 1,441 of 1,441 selected files · 20,250 vectors', value: 'ready' },
       reason: null });
     await openStatus(browser, INDEXING, 'indexing-index');
     assert.deepEqual(await browser.evaluate(shown(INDEXING)), { item: 'indexing-index', state: 'indexing', readiness: 'Indexing',
       files: { text: '312 files', value: '312' },
-      semantic: { text: 'Meaning-based search: Semantic coverage is partial · 140 of 312 selected files · 1,900 vectors', value: 'partial' },
       reason: null });
     await openStatus(browser, FAILED, 'failed-index');
     assert.deepEqual(await browser.evaluate(shown(FAILED)), { item: 'failed-index', state: 'failed', readiness: 'Failed',
       files: null,
-      semantic: { text: 'Meaning-based search: Semantic status unknown', value: 'unknown' },
       reason: 'AIRK could not open the published index. Check Service and recovery before trying again.' });
-    // Decision 84: a starting service shows its state and message, with no file or semantic field at all.
+    // Decision 84: a starting service shows its state and message, with file counts unobserved.
     await openStatus(browser, STARTING, 'starting-index');
     assert.deepEqual(await browser.evaluate(shown(STARTING)), { item: 'starting-index', state: 'starting',
-      readiness: 'Service starting', files: null, semantic: null,
+      readiness: 'Service starting', files: null,
       reason: 'AIRK Service is starting. Check index status again shortly.' });
     await openStatus(browser, REFUSED, 'refused-index');
     assert.deepEqual(await browser.evaluate(shown(REFUSED)), { item: 'refused-index', state: 'unavailable',
-      readiness: 'Status unavailable', files: null, semantic: null,
+      readiness: 'Status unavailable', files: null,
       reason: 'The selected action is unavailable for this folder or permission. Review which folders this connection can access.' });
     // Folder names such as 9001 and 4242 are on the page, but never as a count.
     assert.equal(await browser.evaluate("document.querySelector('main').textContent.includes('C:\\\\fixture\\\\9001')"), true);
@@ -589,7 +505,7 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
     await openStatus(browser, STARTING, 'starting-index');
     assert.deepEqual(await browser.evaluate(shown(STARTING)), { item: 'starting-index', state: 'ready', readiness: 'Ready',
       files: { text: '58 files', value: '58' },
-      semantic: { text: 'Meaning-based search: Vector search is turned off · 0 vectors', value: 'disabled' }, reason: null });
+      reason: null });
     // Only states that change by themselves are read again.
     assert.ok(calls.slice(5).some(call => call.index_id === STARTING));
     assert.deepEqual(calls.slice(5).filter(call => call.index_id !== STARTING && call.index_id !== INDEXING), []);
@@ -611,7 +527,7 @@ test('browser Admin Indexes shows readiness, file count and semantic status from
     await openStatus(browser, INDEXING, 'indexing-index');
     await openFold(browser, 'Details');
     await openFold(browser, 'Raw data');
-    await until(browser, `[...document.querySelectorAll('main pre')].some(node => node.checkVisibility() && node.textContent.includes('"indexed_vectors": 1900'))`, 'the complete status result');
+    await until(browser, `[...document.querySelectorAll('main pre')].some(node => node.checkVisibility() && node.textContent.includes('"chunks": 4100'))`, 'the complete status result');
     assert.equal(widest(), 1, 'status reads overlapped');
   });
 });
@@ -668,7 +584,7 @@ test('retiring an open index does not send status reads for the selected tombsto
     await until(browser, "document.querySelector('main').textContent.includes('This index is retired')", 'retirement details');
     await until(browser, `${tableStatus(INDEXING)} === 'Indexing'`, 'refreshed live status');
     assert.deepEqual(await browser.evaluate(shown(READY)), { item: 'ready-index', state: 'pending', readiness: 'Retired',
-      files: null, semantic: null, reason: null });
+      files: null, reason: null });
     assert.deepEqual(readsAfterRetirement, [{ index_id: INDEXING }]);
   });
 });

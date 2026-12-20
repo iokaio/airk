@@ -14,6 +14,10 @@ of durable fences. The native administrative read diagnostic identifies
 admission or the producer boundary before the client receives its existing
 rebind response. It reports fixed reason codes without request payloads.
 
+Ordinary foreground startup returns the retired catalog admission refusal
+before opening a service endpoint. The user must perform fresh setup and
+rebuild every index.
+
 ## Exact set selection
 
 W4 and A2 validate a nonempty roster of exact index IDs at the requested
@@ -249,8 +253,7 @@ A catalog receipt read can report its durable proof immediately. An applied
 receipt proves the metadata commit. The live gate can still retain its
 reservation while the owner is busy. The owner’s scheduled catalog turn
 resumes the exact saved fence, reopens the gate when it reconciles the
-terminal proof, and finishes provider drain and policy cleanup. Failed
-provider cleanup remains queued on the coordinator for a later turn. This
+terminal proof, and finishes worker and policy cleanup. This
 settlement keeps the existing live admission checks and needs no second
 receipt request or replay. A missing receipt for a retained intent still
 goes through serialized reconciliation to prove its outcome. Requests
@@ -313,6 +316,17 @@ narrowing and foreign Project/index refusal under W4, Catalog and Open. Open
 retains its actual empty Project attribution. Native qualification still needs
 the matched-pair real Workbench rerun after this source is built.
 
+## Upgrade checkpoints
+
+The service writes immutable schema-2 checkpoint packets and returns
+schema-2 observations. A Ready observation follows the existing source,
+metadata and worker seals, with zero unfinished work and a verified state
+and packet digest. Current packets omit the retired provider witness. The
+packet reader still verifies a schema-1 provider witness against the
+original execution and sealed worker roster. Installer recovery binds
+either valid packet to the original predecessor and approved candidate
+images before consuming it.
+
 ## Native Search delivery
 
 Search uses the canonical indexed results under the original granted scope.
@@ -323,8 +337,14 @@ through the actual handoff.
 
 Passage Search and Find Code deliver the canonical native ordering and
 complete evidence envelope. Both retain their read-attempt cancellation,
-deadline and source custody through delivery. The service uses the shared
-Candle CPU pool for the MiniLM encoder.
+deadline and source custody through delivery. The execution receipt carries
+version 2, the requested mode and the lexical served mode. Removed mode
+arguments receive a typed refusal before a worker query is submitted.
+
+Index status uses `airk.index.status/2` and inspection uses
+`airk.index.inspection/2`. Progress replies use `airk.service.progress/2`.
+The worker's live vector-count projection and the embedding control methods
+have retired. Ordinary resource observations use `airk.service.resources/3`.
 
 ## Setup fences are typed (23 November 2026, change-log entry 67)
 

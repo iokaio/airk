@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! End-to-end writes of the base pass into the plain index (`airk-index/1`),
+//! End-to-end writes of the base pass into the plain index (`airk-index/2`),
 //! observed through the engine's own `IndexReader`, never the old store.
 //! Expectations are computed from the fixture bytes, not from the writer.
 use airk_core::{Citation, publication::InventoryFile};
 use airk_kernel::Kernel;
 use airk_store::{
     current::{CapturedInput, collection::CollectionState},
-    index::{
-        Handle, HandleKind, IndexReader, LexicalQuery, PathLookup, Selector, SelectorKind,
-        VectorState,
-    },
+    index::{Handle, HandleKind, IndexReader, LexicalQuery, PathLookup, Selector, SelectorKind},
 };
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
@@ -133,7 +130,6 @@ fn cold_index_writes_records_payloads_chunks_lexical_selectors_and_state() -> Re
         assert_eq!(row.language, input.artifact.language);
         let retained = input.artifact.retained.as_ref().context("retained")?;
         assert_eq!(row.payload.to_string(), retained.object);
-        assert_eq!(row.vector_state, VectorState::NotSelected);
         // The payload is the path-free extraction; its digest names its bytes.
         let payload = reader.payload(&row.payload)?;
         assert_eq!(sha256_hex(&payload), retained.object);
@@ -567,9 +563,6 @@ fn trim_payments_lexical_read_preserves_independent_witnesses() -> Result<()> {
     let packed = search(&query("needle", None, 2, 5))?;
     assert!(packed.truncated);
     assert!(packed.hits.iter().map(|hit| hit.text.len()).sum::<usize>() <= 5);
-    for mode in [CurrentSearchMode::Vector, CurrentSearchMode::Hybrid] {
-        assert!(kernel.search_response(&equal, mode, None).is_err());
-    }
 
     let changed = String::from_utf8(writer_bytes.to_vec())?.replace("submitted_at", "posted_at");
     fs::write(root.path().join(writer), &changed)?;

@@ -13,8 +13,7 @@ fn refusal(code: AgentToolErrorCode) -> Value {
 
 fn call_refusal(error: &anyhow::Error, context: &ReadAttemptContext) -> Value {
     if Instant::now() < context.deadline()
-        && let Some(refusal) =
-            error.downcast_ref::<airk_core::readiness::VectorEngineReindexRequired>()
+        && let Some(refusal) = error.downcast_ref::<airk_core::readiness::IncompatibleIndex>()
     {
         return native_envelope(refusal.receipt());
     }
@@ -37,15 +36,14 @@ async fn locate_document_member<'a, T, F>(
 where
     F: std::future::Future<Output = Result<Value>>,
 {
-    use airk_core::readiness::VectorEngineReindexRequired;
+    use airk_core::readiness::IncompatibleIndex;
     let mut found = None;
     let mut admissible = None;
     for member in members {
         let result = match probe(member).await {
             Ok(result) => result,
             Err(error)
-                if Instant::now() < context.deadline()
-                    && error.is::<VectorEngineReindexRequired>() =>
+                if Instant::now() < context.deadline() && error.is::<IncompatibleIndex>() =>
             {
                 continue;
             }
@@ -55,14 +53,10 @@ where
         if result_failed(&result) {
             match body["error"]["code"].as_str() {
                 Some("scoped_read_unavailable" | "scope_refused") => continue,
-                Some(VectorEngineReindexRequired::CODE) => {
-                    let valid = serde_json::from_value::<VectorEngineReindexRequired>(
-                        body["error"].clone(),
-                    )
-                    .is_ok_and(|refusal| refusal.validate().is_ok());
-                    if valid {
-                        continue;
-                    }
+                Some(IncompatibleIndex::CODE)
+                    if IncompatibleIndex::matches_receipt(&body["error"]) =>
+                {
+                    continue;
                 }
                 _ => {}
             }
@@ -172,9 +166,7 @@ mod tests {
 
     #[tokio::test]
     async fn document_probe_skips_previous_engine_members_on_either_side_of_the_owner() {
-        use airk_core::readiness::VectorEngineReindexRequired;
-        let token = "airk-r1:79bfd9a098a3b500afde39b3d79a0305:4:614df4ccbc98515c1da95b5e37b49c9dc4d7aaf44cecea857b0b9aefdeffc476".parse().unwrap();
-        let old = VectorEngineReindexRequired::new("local".into(), token, None);
+        use airk_core::readiness::IncompatibleIndex;
         let context = ReadAttemptContext::new(
             Instant::now() + std::time::Duration::from_secs(5),
             tokio_util::sync::CancellationToken::new(),
@@ -182,8 +174,8 @@ mod tests {
         let path = "sample.md";
         let probe = |member: &&str| {
             std::future::ready(match *member {
-                "old" => Ok(native_envelope(old.receipt())),
-                "old-transport" => Err(anyhow::Error::new(old.clone())),
+                "old" => Ok(native_envelope(IncompatibleIndex.receipt())),
+                "old-transport" => Err(anyhow::Error::new(IncompatibleIndex)),
                 "current" => Ok(native_envelope(json!({"read":{"resolved_path":path}}))),
                 _ => Ok(refusal(ScopeRefused)),
             })

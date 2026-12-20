@@ -24,7 +24,7 @@ function combined(facts = false): Record<string, any> {
 
 test('Explorer Search resolves qualified combined ranks and preserves complete native member results', () => {
     const payload = combined(), refs = new RefRegistry();
-    const view = searchView(project, { v: 1, requestId: 'combined', type: 'search.run', query: 'member', mode: 'lexical', limit: 2, maxBytes: 8192, fullChunks: false }, payload, undefined, refs, {});
+    const view = searchView(project, { v: 1, requestId: 'combined', type: 'search.run', query: 'member', mode: 'lexical', limit: 2, maxBytes: 8192, fullChunks: false }, payload, undefined, refs);
     assert.equal(view.returned, 2);
     assert.equal(view.ordering, 'fused_rank');
     assert.equal(view.publication, undefined, 'no scalar publication is invented');
@@ -140,7 +140,7 @@ test('Explorer adapters use decoded metadata while copies and continued pages re
     assert.equal(facts.items.length, 2);
     assert.deepEqual(facts.nativeResult, raw);
     const searchPayload = combined();
-    const search = searchView(project, { v: 1, requestId: 'raw', type: 'search.run', query: 'member', mode: 'lexical', limit: 2, maxBytes: 8192, fullChunks: false }, searchPayload, undefined, refs, {}, raw);
+    const search = searchView(project, { v: 1, requestId: 'raw', type: 'search.run', query: 'member', mode: 'lexical', limit: 2, maxBytes: 8192, fullChunks: false }, searchPayload, undefined, refs, raw);
     assert.equal(search.returned, 2);
     assert.deepEqual(search.nativeResult, raw);
     const { statusSummary } = await import('../explorerStatus');

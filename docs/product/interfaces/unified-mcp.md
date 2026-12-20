@@ -51,7 +51,7 @@ The service advertises six tools to coding agents. The table below describes the
 
 | `capabilities` | Describe extraction adapters and supported evidence capabilities. |
 
-| `search_passages` | Search indexed code/documents and return bounded, cited lexical, vector or hybrid evidence. |
+| `search_passages` | Search indexed code/documents and return bounded, cited lexical evidence. |
 
 | `read_indexed_range` | Read an indexed line range with its revision and source identity. |
 

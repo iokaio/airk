@@ -4,6 +4,14 @@
 use super::*;
 use rusqlite::params;
 
+fn fresh_objects(compiled: &[SchemaObject]) -> Vec<SchemaObject> {
+    compiled
+        .iter()
+        .filter(|object| object.table != "service_provider_drains")
+        .cloned()
+        .collect()
+}
+
 fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry)> {
     let root = tempfile::tempdir()?;
     let mut registry = ServiceRegistry::open(root.path(), Incarnation::from_bytes([1; 16]))?;
@@ -41,14 +49,17 @@ fn authority_layout_preserves_exact_legacy_shapes_and_never_promotes_on_read() -
     let registry = ServiceRegistry::open(root.path(), Incarnation::from_bytes([1; 16]))?;
     assert_eq!(
         schema_objects(&registry.connection)?,
-        *expected_layout(CatalogLayout::Schema11)?
+        fresh_objects(expected_layout(CatalogLayout::Schema11)?)
     );
     assert!(validate_existing(&registry.connection).is_err());
     assert!(registry.catalog_state()?.is_none());
     let (_root, registry) = fixture()?;
     let before = schema_objects(&registry.connection)?;
-    assert_eq!(before, *expected(12)?);
-    assert_eq!(before, *expected_layout(CatalogLayout::Schema12)?);
+    assert_eq!(before, fresh_objects(expected(12)?));
+    assert_eq!(
+        before,
+        fresh_objects(expected_layout(CatalogLayout::Schema12)?)
+    );
     assert_eq!(
         validate_catalog_layout(&registry.connection)?,
         CatalogLayout::Schema12
@@ -127,7 +138,7 @@ fn authority_layout_requires_matching_marker_and_rejects_foreign_objects() -> Re
             apply_authority_v1_layout(&tx).is_err(),
             "promotion starts only from exact authority 0"
         );
-        assert_eq!(schema_objects(&tx)?, *expected(12)?);
+        assert_eq!(schema_objects(&tx)?, fresh_objects(expected(12)?));
     }
     registry.connection.execute(
         "UPDATE index_catalog_meta SET authority_contract=0 WHERE id=1",

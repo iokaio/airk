@@ -73,18 +73,10 @@ pub enum Command {
     Renew {
         identity: WorkerIdentity,
     },
+    #[serde(rename = "activate_v2")]
     Activate {
         identity: WorkerIdentity,
         allowance: QueryAllowance,
-        pool: Option<Box<crate::embedding_pool_protocol::Access>>,
-        #[serde(default)]
-        pool_pending: bool,
-    },
-    ConfigurePool {
-        identity: WorkerIdentity,
-        pool: Option<Box<crate::embedding_pool_protocol::Access>>,
-        #[serde(default)]
-        pool_pending: bool,
     },
     RunJob {
         identity: WorkerIdentity,
@@ -135,7 +127,6 @@ pub enum Reply {
     QueriesConfigured,
     Renewed,
     Activated,
-    PoolConfigured,
     WorkAccepted,
     WorkStatus {
         #[serde(flatten)]
@@ -348,61 +339,6 @@ mod helper_admission_tests {
         assert!(!serde_json::to_string(&proof)?.contains(nonce_text));
         Ok(())
     }
-
-    #[test]
-    fn legacy_activation_and_pool_updates_never_invent_pending_authority() -> anyhow::Result<()> {
-        let identity = WorkerIdentity {
-            service: Incarnation::from_bytes([1; 16]),
-            worker: Incarnation::from_bytes([2; 16]),
-            project: ProjectBinding::from_bytes([3; 32]),
-            fencing_generation: 1,
-        };
-        for (kind, body) in [
-            (
-                "activate",
-                serde_json::json!({"identity":identity,"allowance":{"concurrent_queries":1,"response_bytes":airk_core::service::MAX_FRAME_BYTES},"pool":null}),
-            ),
-            (
-                "configure_pool",
-                serde_json::json!({"identity":identity,"pool":null}),
-            ),
-        ] {
-            let mut frame = serde_json::json!({});
-            frame[kind] = body;
-            let command: Command = serde_json::from_value(frame.clone())?;
-            assert!(matches!(
-                command,
-                Command::Activate {
-                    pool: None,
-                    pool_pending: false,
-                    ..
-                } | Command::ConfigurePool {
-                    pool: None,
-                    pool_pending: false,
-                    ..
-                }
-            ));
-            let mut pending = frame.clone();
-            pending[kind]["pool_pending"] = true.into();
-            let command: Command = serde_json::from_value(pending)?;
-            assert!(matches!(
-                command,
-                Command::Activate {
-                    pool: None,
-                    pool_pending: true,
-                    ..
-                } | Command::ConfigurePool {
-                    pool: None,
-                    pool_pending: true,
-                    ..
-                }
-            ));
-            let mut invalid = frame;
-            invalid[kind]["pool_pending"] = "true".into();
-            assert!(serde_json::from_value::<Command>(invalid).is_err());
-        }
-        Ok(())
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -417,12 +353,11 @@ pub struct WorkControl {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkObservation {
+    pub schema: WorkObservationSchema,
     pub active: Option<Incarnation>,
     pub finished: Option<Incarnation>,
     pub maintenance: Option<airk_core::service::MaintenanceObservation>,
     pub progress: Option<Box<airk_core::service_progress::WorkProgress>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vector_counts: Option<airk_core::service_progress::VectorFileCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<airk_core::service_resources::WaitReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -431,56 +366,8 @@ pub struct WorkObservation {
     pub integrity_observation_failure: Option<String>,
 }
 
-#[cfg(test)]
-mod vector_work_status_tests {
-    use super::Reply;
-    use serde_json::json;
-
-    #[test]
-    fn work_status_without_vector_counts_preserves_legacy_bytes() -> anyhow::Result<()> {
-        let legacy = r#"{"status":"work_status","active":null,"finished":null,"maintenance":null,"progress":null}"#;
-        let reply: Reply = serde_json::from_str(legacy)?;
-        assert_eq!(serde_json::to_string(&reply)?, legacy);
-        Ok(())
-    }
-
-    #[test]
-    fn work_status_carries_vector_counts_beside_current_progress() -> anyhow::Result<()> {
-        let frame = json!({
-            "status": "work_status",
-            "active": "33333333333333333333333333333333",
-            "finished": null,
-            "maintenance": null,
-            "progress": {
-                "job": "4444444444444444444444444444444444444444444444444444444444444444",
-                "grant": "33333333333333333333333333333333",
-                "sequence": 1,
-                "phase": "publishing",
-                "paused": false,
-                "stalled": false,
-                "elapsed_ms": 10,
-                "phase_elapsed_ms": 5,
-                "phase_totals_ms": {},
-                "last_advance_age_ms": 0,
-                "unpaused_idle_ms": 0,
-                "captured_files": 0,
-                "extracted_files": 0,
-                "prepared_changes": 0,
-                "committed_changes": 0,
-                "publications": 0,
-                "verified_objects": 0,
-                "indexed_files": null,
-                "total_files": null,
-                "completed_semantic_units": 19,
-                "publication": null
-            },
-            "vector_counts": {
-                "vector_selected_files": 7,
-                "vector_completed_files": 3
-            }
-        });
-        let reply: Reply = serde_json::from_value(frame.clone())?;
-        assert_eq!(serde_json::to_value(reply)?, frame);
-        Ok(())
-    }
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub enum WorkObservationSchema {
+    #[serde(rename = "airk.worker.work-observation/2")]
+    V2,
 }

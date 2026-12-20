@@ -185,7 +185,7 @@ fn permanent_deny_searches_the_whole_retained_corpus_not_a_first_path_page() -> 
     fs::write(root.join("zz-late.txt"), "beacon\n")?;
     let kernel = Kernel::open(&root, Some(data))?;
     kernel.index()?;
-    let search = |kernel: &Kernel| -> Result<[Vec<String>; 3]> {
+    let search = |kernel: &Kernel| -> Result<[Vec<String>; 2]> {
         let query = SearchQuery {
             text: "beacon".into(),
             path_prefix: None,
@@ -193,7 +193,6 @@ fn permanent_deny_searches_the_whole_retained_corpus_not_a_first_path_page() -> 
             max_bytes: 4096,
         };
         Ok([
-            kernel.semantic_search(&query)?.hits,
             kernel.default_search(&query)?.hits,
             kernel.search(&query)?.hits,
         ]
@@ -207,10 +206,7 @@ fn permanent_deny_searches_the_whole_retained_corpus_not_a_first_path_page() -> 
     }
     let denied = policy(&kernel, "private.txt", PathScope::Exact)?;
     kernel.apply_source_policy(&denied, Incarnation::from_bytes([71; 16]))?;
-    for (family, after) in ["vector", "hybrid", "lexical"]
-        .into_iter()
-        .zip(search(&kernel)?)
-    {
+    for (family, after) in ["default", "lexical"].into_iter().zip(search(&kernel)?) {
         ensure!(
             after.first().map(String::as_str) == Some("zz-late.txt"),
             "{family} search lost a retained path after a permanent deny: {after:?}"

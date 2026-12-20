@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
-import type { VectorStatus } from './vectorModel';
 import { HttpConnectionInfo, credentialEnvironment, validateHttpConnection } from './serviceHttp';
 
 export interface LaunchSpec { command: string; root: string; dataDir: string; collection: string; name: string;
@@ -24,7 +23,7 @@ export interface IndexReport { generation: number; indexed: number; reused: numb
     repaired_retained_artifacts?: number; retained_repair_retries?: number; skipped: { path: string; reason: string }[];
     path_scoped?: boolean; yield_to_source?: boolean; scan_extract_us?: number; publish_us?: number; first_ready_us?: number | null; fully_ready_us?: number | null;
     embedding_model_load_us?: number; embedding_inference_us?: number; vector_graph_insert_us?: number;
-    indexed_vectors?: number; semantic_readiness?: VectorStatus['semantic_readiness']; discovery_readiness?: VectorStatus['discovery_readiness'];
+    discovery_readiness?: { state?: string };
     maintenance_error?: string | null }
 export type IndexMode = 'manual' | 'onSave' | 'debounced' | 'idle';
 /** Result of the extension's own MCP handshake check for one collection (not proof that an agent connected). */

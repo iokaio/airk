@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The 1.4 CLI is a native service client. Source/store ownership stays in workers.
-#[cfg(feature = "local-inference")]
-mod candle_startup;
 use airk_cli::cli_io::CliIo;
 
 use airk_cli::standalone_setup::SetupPrompt;
@@ -143,11 +141,6 @@ fn on_cli_stack<T: Send + 'static>(test: impl FnOnce() -> T + Send + 'static) ->
 }
 
 fn main() -> std::process::ExitCode {
-    #[cfg(feature = "local-inference")]
-    // SAFETY: this is the first operation in main, before run_cli starts native or Tokio threads.
-    if let Err(error) = unsafe { candle_startup::configure() } {
-        return finish_cli(Err(error), &CliIo::process());
-    }
     finish_cli(run_cli(), &CliIo::process())
 }
 
@@ -167,58 +160,6 @@ fn finish_cli(result: Result<()>, io: &CliIo) -> std::process::ExitCode {
 }
 
 fn run_cli() -> Result<()> {
-    if std::env::args_os()
-        .skip(1)
-        .eq([std::ffi::OsStr::new("--verify-model-smoke")])
-    {
-        #[cfg(all(feature = "local-inference", feature = "bundled-model"))]
-        {
-            let report = airk_cli::bundled_assets::verify_model_smoke()?;
-            println!("{report}");
-            return Ok(());
-        }
-        #[cfg(not(all(feature = "local-inference", feature = "bundled-model")))]
-        anyhow::bail!("this build does not include bundled inference model verification");
-    }
-    if std::env::args_os()
-        .skip(1)
-        .eq([std::ffi::OsStr::new("--verify-bundled-models")])
-    {
-        #[cfg(feature = "local-inference")]
-        {
-            println!("{}", airk_cli::bundled_assets::verify_inventory()?);
-            return Ok(());
-        }
-        #[cfg(not(feature = "local-inference"))]
-        anyhow::bail!("this build does not include bundled inference models");
-    }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "shared-process-guardian")
-    {
-        ensure!(
-            std::env::args_os().count() == 2,
-            "invalid shared guardian invocation"
-        );
-        airk_cli::runtime_pair::require_legacy_inference_process(&std::env::current_exe()?)?;
-        #[cfg(unix)]
-        return airk_cli::unix_guardian::serve_shared();
-        #[cfg(not(unix))]
-        anyhow::bail!("shared provider guardians require Unix");
-    }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "process-guardian")
-    {
-        ensure!(
-            std::env::args_os().count() == 2,
-            "invalid guardian invocation"
-        );
-        #[cfg(unix)]
-        return airk_cli::unix_guardian::serve();
-        #[cfg(not(unix))]
-        anyhow::bail!("provider guardians require Unix");
-    }
     let result = std::thread::Builder::new()
         .name("airk-cli".into())
         .stack_size(CLI_STACK_BYTES)

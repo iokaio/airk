@@ -359,7 +359,7 @@ test('Evidence adds a late page to its own answer, and reads with the current pr
       response.cursor = 'fixture-cursor-' + reads.length;
       if (args.method.tools_call.tool === 'airk_search') {
         const observed = response.members[0].result.structuredContent;
-        Object.assign(observed, { coverage: 'partial', semantic_readiness: { state: 'partial' }, truncated: true, total: 4 });
+        Object.assign(observed, { coverage: 'partial', truncated: true, total: 4 });
       }
       if (args.method.tools_call.tool === 'airk_list_files') {
         const member=response.members[0], index=indexes.find(index=>index.id===member.index_id);
@@ -446,7 +446,7 @@ test('Evidence adds a late page to its own answer, and reads with the current pr
   await browser.observed(next + ' && ' + shown + ' === 2');
   const evidenceText = evidence + '.innerText';
   await browser.observed(evidenceText + '.includes("src/csv.rs")');
-  assert.match(await browser.evaluate(evidenceText), /2 matches · 2 of 2 selected folders · Meaning-based search partly ready/);
+  assert.match(await browser.evaluate(evidenceText), /2 matches · 2 of 2 selected folders/);
   await captureReview(t, browser, origin, 'evidence');
 
   // Another folder in the form does not touch the answer on view, or the page that is on its way to it.

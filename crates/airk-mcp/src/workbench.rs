@@ -172,9 +172,6 @@ mod tests {
         let kernel = Kernel::open(&root, Some(temp.path().join("state")))?;
         kernel.configure_vectors(false)?;
         kernel.configure_index_detail(airk_core::extraction::IndexDetail::Essential)?;
-        kernel.configure_vector_selection(serde_json::from_value(
-            json!({"version":1,"exclusions":[{"id":"exclude-queue","path_prefix":"queue.rs"}]}),
-        )?)?;
         kernel.index()?;
         let publication = kernel.status_summary()?["publication"].clone();
         let mut tools = local::LocalTools::new(kernel.clone()).await?;
@@ -193,11 +190,6 @@ mod tests {
                 "airk_search",
                 json!({"query":"AbsentIdentifier","mode":"lexical","response_mode":"full"}),
                 "unknown",
-            ),
-            (
-                "airk_file_info",
-                json!({"path":"queue.rs","response_mode":"full"}),
-                "excluded",
             ),
             (
                 "airk_search",

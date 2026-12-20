@@ -197,8 +197,8 @@ pub(in crate::service::registry) fn integrity(connection: &Connection) -> Result
     Ok(())
 }
 
-/// Whole legacy registry rows only, used offline to prove preservation through
-/// SQLite checkpoint/backup and additive migration. Never on a retrieval path.
+/// Fingerprint the retained registry rows for owned genesis, backup, and
+/// recovery. Version 2 excludes the retired provider-drain table.
 pub(super) fn legacy_data_digest(connection: &Connection) -> Result<Sha256Digest> {
     fn part(hash: &mut Sha256, bytes: &[u8]) {
         hash.update((bytes.len() as u64).to_be_bytes());
@@ -206,11 +206,11 @@ pub(super) fn legacy_data_digest(connection: &Connection) -> Result<Sha256Digest
     }
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut hash = Sha256::new();
-    part(&mut hash, b"airk/catalog-legacy-rows/1");
+    part(&mut hash, b"airk/catalog-legacy-rows/2");
     let mut total = 0u64;
     for table in super::expected(11)?
         .iter()
-        .filter(|object| object.kind == "table")
+        .filter(|object| object.kind == "table" && object.name != super::RETIRED_PROVIDER_TABLE)
     {
         ensure!(
             table

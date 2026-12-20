@@ -36,7 +36,6 @@ pub mod relationships;
 pub mod resources;
 #[cfg(test)]
 mod scoped_import_tests;
-pub mod semantic_work;
 pub mod source_policy;
 pub mod text_range;
 pub mod vector_map;

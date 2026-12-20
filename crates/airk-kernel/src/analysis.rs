@@ -57,7 +57,7 @@ impl Kernel {
                 .context("generation overflow")?;
             snapshot.persistent_indexes = true;
             snapshot.storage_format = 1;
-            snapshot.embedding_model = self.configured_model()?;
+            snapshot.embedding_model = None;
             self.publish_v2(
                 &writer,
                 &snapshot,

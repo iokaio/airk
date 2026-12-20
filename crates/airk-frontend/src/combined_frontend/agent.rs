@@ -260,13 +260,10 @@ pub(super) async fn receive_member(
     let code = match tokio::time::timeout_at(deadline, result).await {
         Ok(Ok(value)) => {
             let body = canonical_body(&value);
-            if body["error"]["code"] == airk_core::readiness::VectorEngineReindexRequired::CODE {
-                let refusal: airk_core::readiness::VectorEngineReindexRequired =
-                    serde_json::from_value(body["error"].clone())?;
-                refusal.validate()?;
+            if airk_core::readiness::IncompatibleIndex::matches_receipt(&body["error"]) {
                 return Ok(AgentCodeMemberRead {
                     result: if run_query {
-                        refusal.receipt()
+                        airk_core::readiness::IncompatibleIndex.receipt()
                     } else {
                         Value::Null
                     },

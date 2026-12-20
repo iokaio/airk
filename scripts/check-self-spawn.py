@@ -40,20 +40,9 @@ ALLOWED = {
 # Each is reported on every run and must be deleted by its owner; it is not
 # permission to add another.
 LEGACY_PENDING = {
-    ("crates/airk-inference/src/embedding_client.rs", "spawn"):
-        "paired 1.8.14 payload's airk-embed helper; verify_helper refuses a single "
-        "executable (installer/inference owner)",
     ("crates/airk-cli/src/runtime_commands.rs", "run_with_owned"):
         "paired-payload `runtime foreground` forwarding; a single executable serves "
         "directly (installer owner)",
-    ("crates/airk-inference/src/unix_guardian/shared.rs", "serve"):
-        "Unix shared provider guardian for paired legacy inference; removed with the "
-        "process roles (step H10)",
-    ("crates/airk-inference/src/unix_guardian/shared.rs", "spawn"):
-        "Unix shared provider guardian start; removed with the process roles (step H10)",
-    ("crates/airk-inference/src/unix_guardian.rs", "spawn"):
-        "Unix process-guardian of a child-process project owner (`airk project-worker`); "
-        "the service's in-process owners never start it; removed with the roles (step H10)",
 }
 
 # Every production function that creates any process, reviewed. A function
@@ -87,14 +76,6 @@ STARTS = {
         "primitive: verified native argv, cwd and environment; assigns the job chain at creation",
     ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_pipe"):
         "primitive: atomic job assignment with explicit inherited stdio; no ambient handles",
-    ("crates/airk-inference/src/embedding_client.rs", "spawn"):
-        "legacy: paired airk-embed helper; verify_helper refuses a single executable",
-    ("crates/airk-inference/src/embedding_pool_process.rs", "start_from_main"):
-        "legacy: paired pool helper; runtime_pair::verify_helper refuses a single executable",
-    ("crates/airk-inference/src/embedding_pool_process/owned.rs", "spawn"):
-        "primitive: legacy paired pool helper start (callers build the helper command)",
-    ("crates/airk-inference/src/embedding_pool_process/shared.rs", "spawn"):
-        "legacy: shared guarded pool helper in a named job (paired payloads only)",
     ("crates/airkctl/src/feedback/gh.rs", "invocation"):
         "external: a foreground feedback client checks gh sign-in and submits exact "
         "reviewed issue bytes to the pinned tracker through the bounded runner",
@@ -190,14 +171,6 @@ STARTS = {
     ("crates/airk-installer/src/universal_launcher.rs", "run"):
         "one-shot: the universal launcher forwards a typed command to the selected "
         "installation and waits for it",
-    ("crates/airk-inference/src/unix_guardian.rs", "serve"):
-        "legacy: Unix process-guardian provider start for a child-process owner (step H10)",
-    ("crates/airk-inference/src/unix_guardian.rs", "spawn"):
-        "legacy: Unix process-guardian start for a child-process owner (step H10)",
-    ("crates/airk-inference/src/unix_guardian/shared.rs", "serve"):
-        "legacy: Unix shared provider guardian for paired inference (step H10)",
-    ("crates/airk-inference/src/unix_guardian/shared.rs", "spawn"):
-        "legacy: Unix shared provider guardian start (step H10)",
     ("crates/airk-ingest/src/provider_process.rs", "run"):
         "primitive: bounded provider run for a caller-built ProviderCommand",
     ("crates/airk-ingest/src/provider_process.rs", "spawn_limited"):

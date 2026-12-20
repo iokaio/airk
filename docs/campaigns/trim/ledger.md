@@ -847,3 +847,236 @@ The state contract proposal review required changes (review-state-contract.md 4A
 The state contract r2 delta review (F202545E…D434) found all 6 earlier items resolved and nothing that needs the owner. r2 introduced one blocker: the Unix wrapper_lease re-exec drops the review arguments before the initial Prepare. A deferred note covers the cfg placement of unix_replacement tests. A narrow r3 went to the lead.
 
 The state contract r3 delta review accepted (6C0E1468…6BC1), and the coordinator recorded Decision 179 (fresh managed storage when replacing 1.9.x, airk-state/2). This unblocks T05a's replacement edits and T05b's fresh-rebuild witness, subject to the T04c and C5 holds and T04d's script holds. T05 implementation dispatch waits for T04c candidate 1 and C5 to land.
+
+## Generation 5 coordinator; T04c review and T05 started (19 December 2026, night)
+
+The owner asked to carry out the rest of the plan through the night ("Can you carry out the rest of the plan through the night?"). Pushes stay off. The coordinator role passed from Claude Code session 88c861dc… (generation 4) to Claude Code session 753441c1… (Orca chat c76634b8…, claude-opus-5-5 high), generation 5, under nonce 196c9db0. Retirement was committed at 03:55:46Z on 20 December. The Run run_b53355df7d27 is bound at consumer generation 5. All 100 earlier dispatches were settled and no mail was unread at transfer.
+
+**T04c candidate 1 frozen.** The lead (ctx_3615af40801b) froze C1–C4, E1–E9 and Decision 178 at a4903de97. The coordinator verified implementation.patch 21BBC615…5DE6, the manifest 3182F912…B1ED (349 paths) and the receipt CBE0050A…DC65. The patch reverse-applies cleanly to the worktree. The lead reports:
+
+- both Clippy lanes passed;
+- 77 native acceptance cases and 13 supplemental cases passed;
+- Admin/UI: 873 passed and 5 were skipped;
+- VS Code: 851 passed, 3 failed, 2 were skipped.
+
+A fresh Grok 4.7 high reviewer, ctx_42d8d3fa89b5, is reviewing the candidate and is kept open.
+
+**Ruling: the receipt's four known failures are fixed in this candidate's correction batch, not deferred to T04d.** The candidate cannot land while check-repo or package tests fail, and each failure is stale only because of this candidate's removals. T04d has not started, so the T04c lead is the single writer for these lines:
+
+- the check-repo link from ledger.md:11786 to the deleted fixtures/inference-reference/provenance.json, and any other broken link;
+- the self-spawn roster entries for the removed encoder, embedding pool and Unix guardian;
+- the two `.config/nextest.toml` filters naming the retired unix_guardian binary;
+- the stale vector expectations in packages/vscode/scripts/management-dom.test.mjs (around lines 162, 268, 426–460 and 992–1015).
+
+The surviving lexical, readiness and recovery assertions stay. T04d keeps the remaining text-only references.
+
+**T05a and T05b leads started before C5.** Decision 179 unblocked both writers. The only T04c overlaps are crates/airkctl/src/cli.rs and cli/tests.rs for T05b, and transaction/tests.rs, serviceExtension.ts and the two C5 installer files for T05a. Each lead holds those files until the coordinator relays the landing. The T04d script, workflow and nextest holds and all Cargo manifests stay held, and the coordinator remains the only regeneration writer. The third active pair is within the accepted plan: capacity is verified (Codex 2%, Grok 23%, Antigravity 41% of weekly allowance used), and only T04c candidate 1 awaits integration.
+
+| Seat | Dispatch | Worktree |
+| --- | --- | --- |
+| T05a lead (Sol high) | ctx_5207c0e2d0da | trim-t05a-setup, tylerje/trim-t05a-setup at 495e61fe8 |
+| T05b lead (Sol high) | ctx_946924755082 | trim-t05b-launch, tylerje/trim-t05b-launch at 495e61fe8 |
+
+Each lead builds on its own worktree target and never on the shared landing target. Reviewers start when the candidates freeze: Antigravity for T05a and Grok for T05b. C: had 1,233.6 GiB free and D: 1,812.6 GiB.
+
+**T05b reservation ruling.**
+- T05b now holds crates/airk-cli/src/role_admission.rs and its tests, crates/airk-ipc/src/lib.rs and one new portable-verification module in airk-ipc.
+- It also holds service_runtime.rs and service_runtime/CONTRACT.md. Its edits there rebase after T04c candidate 1 lands.
+- Cross-copy startup exclusion belongs to T05b, not T05a. The portable child reads the managed service state without adopting or opening it, then refuses with identification and stop guidance (installation-and-migration.md:36).
+- Detecting a portable copy from the managed side would need a new persisted marker. It stays an open item for a recorded decision.
+- Doctor reads the verified alias choice from cli-alias-owner.json and cli-alias-note-owner.json (setup_role/CONTRACT.md:1095–1106). The reply is message msg_dd27476f9ba4.
+
+**T05a reservation ruling** (reply msg_f37fe99245eb; T05b notified in msg_d835263ae77f).
+- **role_admission.rs and its tests.** T05a and T05b share these in a fixed order with disjoint hunks. T05a edits only the setup and wrapper-lease argument parsing. T05b edits only the service and portable role variants and run(). T05a lands first, then T05b rebases.
+- **T04c handoff.** setup_role/transaction/tests.rs and store service/registry/ go to T05a when T04c candidate 1 lands.
+- **Unix explicit program path.** No new Plan field. The wrapper passes a private, non-persisted role argument saying whether the user gave an explicit path. Native setup keeps the verified predecessor program location, custom or default. It refuses an explicit path that differs from that location, under Decision 179. A verified-location scalar projection may come from native prepare or probe.
+- **Released to T05a.** scripts/tests/test_installer_shell_json.py is not a T04d or T04c path, so it is released.
+
+**T05b airk-ipc ruling** (reply in T05/T05b/lead/reply-msg_ed41e21f7a72.txt).
+- **Reservations.** T05b holds airk-ipc endpoint.rs, control.rs and CONTRACT.md, plus a new install_shortcut reader module. The reader adds no receipt schema. control/tests.rs moves to T05b after T04c lands.
+- **Observation-only endpoint mode.** Approved. It creates neither a directory nor a receipt.
+- **Portable Unix socket namespace.** A portable copy may use the existing short socket namespace (XDG_RUNTIME_DIR or /tmp, ak-<hash> of the user and the portable control root) outside the extraction. The socket path length limit requires it, and it holds the runtime endpoint only.
+- **Conditions.** `rk service stop` retires the namespace, and installers/CONTRACT.md discloses it. The Unix behavior stays unverified until it runs on Linux or macOS.
+
+### T04c candidate 1 review: REVISE; correction batch r1 sent
+
+The Grok review (candidate1-review.md 06FB1ABD…BDE7) found the core of the candidate holds:
+- the lexical path;
+- the predecessor refusal;
+- the typed refusals;
+- the remote calibration;
+- the independently recomputed Balanced numbers (2,048 / 1,184 / 128 / 768 MiB);
+- the I2, I3, packet, reads and Help drift checks.
+
+It found six blockers:
+1. check-repo broken links;
+2. self-spawn roster entries;
+3. the Nextest unix_guardian filters;
+4. the VS Code management-dom vector expectations;
+5. the catalog journey (catalogJourney.mjs and journey.rs) still toggling meaning-based search;
+6. the `airk_search` tool help and its two tests still prescribing vector mode.
+
+The coordinator accepted all six for one batch. The deferrals:
+- D1 (boundary-exceptions roster), D2 (ui-review and appearance-review scripts) and D3 (prose) go to T04d.
+- D4 (the semantic_readiness header allow-list) and the leftover embedding_batch model-byte constants go to C5.
+
+The r1 batch went to the same lead as follow-up ctx_aef23b58d85e (task_7736b9a059da), and the lead owns the shared target again. The Grok reviewer ctx_42d8d3fa89b5 stays open for the delta review.
+
+**T05b continued.** T05b ended a turn without reporting. Its portable admission, managed-probe, shortcut-verification and fixture source were written, and only the Python checks had run. The coordinator released airkctl cli.rs and cli/tests.rs to T05b now. T04c's frozen hunks there are in its implementation.patch, and correction r1 does not touch them. T05b rebases after T04c lands. It was told to compile and validate natively now, and to freeze with the pending rebases listed.
+
+**recovery_child.** T05b may remove only RecoveryChild::wait from crates/airkctl/src/uninstall/recovery_child.rs, a T05a file. Retiring `service setup --portable` removed its last caller, and strict Clippy proves it. T05a keeps the rest of the file and has been told.
+
+**check-self-spawn.py.** T05b may remove the retired portable.rs invoke_plan entry and update the start.rs launch entry. T04c r1 removes the encoder, embedding pool and Unix guardian entries in the same file. The two sets of entries are disjoint, and T05b rebases after T04c lands.
+
+**T05b Help.** T05b owns the authored portable Help topic, its content case and the management Help assertions.
+- T05b found that the management Help test expects 159 command-list lines while the base cli_commands.json yields 152 and still lists the retired service setup. The likely source is the drift T04c's candidate regenerates.
+- The coordinator delegated one regeneration to T05b, after its rebase onto the T04c landing and again after T05a's landing if that comes later. It covers CLI Help, cli_commands.json, the help manifest and the Admin and browser assets, through their native owners only.
+- T05b may freeze before the rebase, listing these items as pending. The review then covers the rebase as a delta.
+
+**Base Help failures.** T05a's integration batch on 495e61fe8 had 19 passes, 2 failures and 119 filtered. Both failures exist on the base.
+- management_help.rs:28-31 expects scope_name_unknown where landed T02 returns scoped_read_unavailable. T05b owns the fix.
+- The CLI 152 versus service 159 command catalog drift resolves through the regeneration delegated to T05b after rebase.
+
+T05a proceeds unchanged.
+
+### T05b candidate 1 frozen; Grok review started
+
+The T05b lead (ctx_946924755082) froze source candidate 1 on 495e61fe8. It changes 34 paths. The coordinator verified the hashes and that the patch reverse-applies:
+- implementation.patch AA992020…7D5B;
+- the manifest 9BDCF277…1631;
+- the receipt 39C60A0F…EA59.
+
+The lead reports strict Clippy, 330 library tests, 18 native integration cases and the combined cancellation and resource witness passing. Still open:
+- the T04c and T05a rebases;
+- the Help regeneration, the management Help checks and the loopback assertion;
+- the managed fresh-rebuild witness, which needs T05a's roots;
+- signed qualification.
+
+A fresh Grok 4.7 high reviewer, ctx_8ae65148fdd2 (task_3735b8f3c53c), is reviewing the candidate and is kept open.
+
+**T05a freeze now.** T05a ended a turn while waiting for the T04c handoff. Its setup source is done and Windows production Clippy passed. It was told to freeze now so an Antigravity review can run in parallel. The transaction tests, the registry retired-state witness, the rebase and the gate reruns follow as a delta after T04c lands.
+
+### T05a candidate 1 frozen; Antigravity review started
+
+The T05a lead (ctx_5207c0e2d0da) froze source candidate 1 on 495e61fe8 with 25 modified paths. The coordinator verified the hashes and that the patch reverse-applies:
+- implementation.patch 733FD3E1…EAEDF;
+- the manifest B4AE0A96…17263;
+- the receipt 499B7E52…1C30A.
+
+Held files are untouched, apart from the allowed role_admission parser hunks. Pending on the T04c handoff, as a delta: the rebase, the transaction tests, the registry retired-state witness and the source gate rerun. A fresh Antigravity Gemini 4 Neon high reviewer is reviewing and kept open; its dispatch is in T05/T05a/review/candidate1-review-start.json.
+
+**T04c r1 frozen.** The lead (ctx_aef23b58d85e) fixed all six findings at a4903de97, and the coordinator verified the files:
+- correction-r1.patch 84787C0F…6F7D;
+- the delta 9F006CF0…6A93, 26 paths;
+- the manifest B5777385…6178;
+- the receipt 53B8E5BD…945F.
+
+The lead reports both Clippy lanes, 38 Tools cases, 24 Admin Plane cases, both package suites, drift, check-repo and self-spawn passing. The lead released the shared target. The delta went to Grok reviewer ctx_42d8d3fa89b5.
+
+**T05b review: not accepted** (candidate1-review.md 8E90B6CC…D690). The reviewer found one blocker and four deferrable items. The coordinator put all of them in one r1 batch to the same lead:
+- the online_admission test roster still lists the retired setup commands, and the reported selector missed that test;
+- portable `rk open` can reach the managed start path on the portable control root (upgraded to a blocker by the coordinator);
+- the running-copy refusal uses the ServiceMissing exit class instead of the existing `portable_service_conflict` code, and has no verified-running witness;
+- there is no extra-file witness;
+- the setup contracts, README, operations, agent-integration and deployment docs still teach `service setup --portable`.
+
+scripts/package-portable.py and its test still emit the retired command. They are held by T04d and go to T05a after release, so they are recorded for T05a. The review confirmed:
+- the shortcut receipts and doctor;
+- the cancellation witness;
+- no new wire, persisted or digest shape;
+- no Cargo, generated-file or crate-edge change;
+- the RecoveryChild and self-spawn changes as approved.
+
+**T04c r1 delta review: REVISE** (candidate1-r1-review.md 4195C7BC…2FAA). Findings 1–5 are fixed, and the named search-help lines are lexical. One blocker remains: the `tools shell` console banner (airkctl cli/shell.rs:15) still teaches `"mode":"vector"`. A narrow r2 went to the same lead. It covers the banner, a negative assertion and a repository sweep for retired-mode instructions. The nextest lines 18 and 29 still name retired test filters without failing discovery, so they go to T04d.
+
+**T05a review: REVISE** (candidate1-review.md 6D2D1349…EC21). These hold:
+- the Decision 179 architecture, schemas and digests;
+- the verify_state bypasses at all three sites;
+- the scalar-only wrappers;
+- the Unix lease review tuple;
+- the file boundaries.
+
+Blockers:
+- **B1.** Uncompiled Windows replacement tests use forward-slash paths.
+- **B2.** Seven broken assertions in four sibling Python installer suites.
+- **B3.** The 16 KiB scalar bound is counted in characters, not bytes.
+- **B4.** The additive I4 retained-fixture proof from Proposal §7 is missing.
+- **B5.** A test deletion is undisclosed, and native tests are missing.
+- **B6.** verify_installation refuses 1.9.x replacement when the old data or state folders are absent.
+
+The coordinator also folded the four deferred items into the same r1 batch:
+- **D1.** The lock re-observation.
+- **D2.** The custody ordering.
+- **D3.** Restoring the absolute Unix tool paths, a regression.
+- **D4.** The Inno recovery text and removal coverage.
+
+The batch went to the same lead and runs now, before the T04c rebase.
+
+**T05a narrow releases.** Each release is limited to one purpose, and T05a names each hunk in its receipt.
+- **setup_role/transaction/tests.rs:** the SetupRequest literal and compatibility with existing Trim fixtures only, so airk-service compiles with all targets. T04c changes one disjoint hunk there, and T05a rebases over it later.
+- **test_standalone_windows.py, test_package_standalone_linux.py and test_standalone_macos.py:** the B2 wrapper assertions only. T04d still holds builder expectations.
+- **test_installer_cli_alias.py:** one B2 assertion only. The file stays reserved to T05b.
+
+**T04c r2 frozen.** Files: correction-r2.patch 70B4E29B…AF78, the delta 0AC3EBEC…98AF (9 paths), the manifest 6E1AB2A6…FF0D and the receipt BEA3A563…0CEA. The coordinator verified them. The lead reports strict model-free Clippy, 38 Tools cases, 70 Workbench Search cases, Help and reference drift, check-repo and whitespace passing. The delta went to the same Grok reviewer.
+
+**T04c r2 accepted.** The Grok delta review (candidate1-r2-review.md, 5195E5E6…FBEA79) returned ACCEPT with no finding. The r2 patch applied cleanly to the main checkout; its 381 changed paths match the manifest exactly. Coordinator native validation runs in the T04c worktree, which has the same code inputs, on the shared trim-t00-baseline target with members cleaned: both strict Clippy lanes, the airk and airksvc build, the 77-case acceptance selector under the checked-in ci profile, and the tools and admin_plane binaries. Logs are in T04/T04c/coordinator-native.
+
+**T05b r1 frozen.** Files: correction-r1.patch 83DC6D1A…AEBD1 (41 paths), the delta D74A71BB…70BE (16 paths), the manifest 4E97382D…BB88 and the receipt C10F9EA2…CC8. The coordinator verified them, and the full patch reverse-applies. The lead reports strict Clippy, check-repo and whitespace passing, and 295 of 298 in the expanded Nextest run. The three failures are the expected generated Help drift, regenerated after the T04c rebase. The delta went to the same Grok reviewer.
+
+**T04c coordinator Clippy failed; r3 sent.** Strict Clippy with `--all-targets`, as the required qualification uses (CONTRIBUTING.md:94), failed on one clippy::collapsible_if at crates/airkctl/src/cli/workbench/chat/live/search.rs:437. Removing semantic_coverage_reason left the nested `if`. The lead's runs omitted `--all-targets`, so the lib test build was never linted. The run stopped there (logs in T04/T04c/coordinator-native); the other steps did not run. Correction r3 (lead/correction-r3-task.md) went to the same lead: collapse the condition and rerun both lanes with `--all-targets`. The r2 patch stays applied, uncommitted, in the main checkout until r3 lands. The C5 brief is ready at lead/c5-task.md and goes out after the landing.
+
+**T05b r1 accepted.** The Grok delta review (candidate1-r1-review.md, 6A3C46F6…C458) returned ACCEPT: all five findings are closed, with no new blocker or deferred item. check-repo passed on 7,226 files. T05b now waits for the T04c landing and T05a's setup-parsing hunks. It then rebases, regenerates Help through the native owners and goes to coordinator validation.
+
+**T05a r1 frozen.** Files: correction-r1.patch 730FDDF6…4DF (37 paths, four of them new), the delta 3AF82D38…0E4A, the manifest 0F463238…FA03 and the receipt 5CC50C78…3025. The coordinator verified them, and the full patch reverse-applies. The lead reports 297 native tests passing, strict Clippy with `--all-targets` on the four touched packages, 12 complete Python files, one compile-only Inno scenario, check-repo and the new I4 fixture check. The delta went to the same Antigravity reviewer. The rebase, the held transaction tests, the Decision 178 registry witness and the post-rebase checks follow the T04c landing.
+
+**T05a r1 accepted.** The Antigravity delta review (candidate1-r1-review.md, AD45EDF6…C1B) returned ACCEPT: B1–B6 and D1–D4 are resolved, and the narrow releases and file holds were respected. Six affected Python suites ran 120 cases with no failures and 10 platform skips. One deferred note, R1-D1: /usr/bin/sed is absent on non-usr-merged Linux. The coordinator assigns it to T05a's post-rebase delta, which should use a tool path that exists on both layouts. T05a now waits for the T04c landing.
+
+**T04c r3 frozen; runtime failures under triage.** Files: correction-r3.patch 4A630343…3691 (382 paths), the delta BC7B3C34…9B81 (7 paths), the manifest 1D0A73AE…205E and the receipt BB8AD7FD…71AE. The coordinator verified them. Both workspace Clippy lanes now pass with `--all-targets`. The lead fixed seven lint and compile leftovers from candidate 1's removals, all in tests or dead test helpers except the search.rs condition. The lead also ran broad suites: 2,033 of 2,042 library cases and 548 of 601 airk-cli integration cases passed, under the retained local-inference feature. The failures were reported, not edited. To separate regressions from failures already on the base, the coordinator created a detached worktree trim-base-a4903de97 and runs the same 9 library and 53 integration cases on the base and on the candidate, model-free, one thread. Logs: T04/T04c/coordinator-native/triage.
+
+**T04c failure triage and correction r4.** The coordinator ran the 9 library and 53 integration cases from the r3 receipt model-free, one thread, on the base a4903de97 (detached worktree trim-base-a4903de97) and on the candidate. Base: 6 of 9 library and 42 of 52 integration cases failed. Candidate: 9 of 9 and 52 of 53 failed. Findings:
+- **T04c regressions, sent as correction r4 (lead/correction-r4-task.md) to the same lead:**
+  - 17 integration cases fail because the shared `configure()` test helper (common/mod.rs:1173) still sends vector configuration, now refused with `retired_vector_configuration`.
+  - The maintenance-preview rejection test changes a retired setting.
+  - catalog_upgrade in-place refusal now times out after 31 s; it passed on the base in 1.3 s.
+  - The tools Help test expects the removed search note.
+  - One airk-https and one airk-service library case.
+  - The lead also classifies the agent_hooks and two MCP cases. They have no base result because base indexing never settles model-free; the lead reruns them on the base with local-inference.
+- **Pre-existing on the base (not T04c), for a repair slice after the T04c landing:**
+  - About 15 combined_reads and MCP open reads refused with `scoped_read_unavailable`, probably test expectations left stale by T02 scoping.
+  - The admin scoring-bookmark test, left stale by the T04b landing.
+  - The skills roster test.
+  - Four Workbench children_route fixture cases.
+  - record_witnesses and the agent_code `/agent_evidence` mismatch.
+  Earlier landings validated selected cases only, so these were not seen.
+- **Harness-gated:** the console, ui_review, management_help and management_impact cases need AIRK_TEST_UI_PYTHON, AIRK_TEST_I4_AIRKCTL or AIRK_TEST_I4_CONSOLE. They were not provisioned in either run. The repair slice provisions them.
+
+Coordinator ruling: T04c lands once it adds no failure against the base. The pre-existing failures get their own repair slice, with complete-binary runs, before the .201 checkpoint. From now on, every landing runs the complete affected test binaries, not only selected cases.
+
+**T04c r4 frozen.** Files: correction-r4.patch E1D21965…67F5, the delta A321DA49…DD1B, the manifest E3DCA97D…E83D and the receipt 0C681E47…22B1. The coordinator verified them, and the full patch reverse-applies. The lead fixed every listed regression. Both Clippy lanes pass with `--all-targets`. Model-free results:
+- 2,849 of 2,859 library cases;
+- 219 of 229 cases in 11 complete integration binaries;
+- 817 of 817 store cases.
+
+Every remaining failure has base evidence: 6 airkctl library cases, 6 agent_hooks cases and 2 MCP cases, which also fail on the base with local-inference, and the HTTPS Help and usage scheduler cases, which fail with the same messages. Coordinator validation is running: both Clippy lanes, the native pair, the 77-case acceptance selector, the complete tools, admin_plane and combined_reads binaries. Logs: T04/T04c/coordinator-native/r4.
+
+**T04c r4 coordinator validation, first pass.** Logs are in T04/T04c/coordinator-native/r4.
+- Passed: Clippy with `--all-targets` in both lanes (132.8 s and 120.0 s), and the model-free airk and airksvc build (126.9 s).
+- Nextest: acceptance 76 of 77, tools 37 of 38, admin_plane 23 of 24, and the complete combined_reads binary 81 of 114.
+- The four single failures in acceptance, tools and admin_plane, plus 13 fast combined_reads failures, are coordinator harness errors, not product results:
+  - the run script left AIRK_BUNDLED_MODEL_DIR set after the local-inference lane;
+  - AIRK_TEST_I4_AIRKCTL, AIRK_TEST_I4_CONSOLE and AIRK_TEST_UI_PYTHON were not provisioned.
+- The other 20 combined_reads failures are all in the base triage list.
+
+A rerun of the 36 failing cases with the harness provisioned is running: coordinator-native/rerun.ps1, logs in r4-env.
+
+**T04c harness rerun.** All 36 failing cases were rerun with the harness provisioned, log coordinator-native/r4-env: 10 passed and 26 failed.
+- **Passed:** acceptance single_model_free_service, tools agents_connect, admin_plane unknown_read, the five project_disposition cases, and two ui_review cases.
+- **Still failing, matching the base:** 20 of the 26 fail on the base with the same scoped_read_unavailable, record-witness or agent-evidence messages.
+- **Six cases need a base result:** on the base these were blocked only by missing harness inputs, so there is no base result for them yet.
+  - management_help_matches_the_project_free_i4_service (Help topic content);
+  - management_impact (`/commands` present on only one side);
+  - ui_review console_and_cli_share_clipped_citation_ranges and console_keeps_passages, console_projects and project_record_browsing (the Python console drivers fail).
+
+  These six now run on the base with local-inference and the same harness, log coordinator-native/r4-base6.
+
+**T04c r4 base comparison complete; landing.** The six cases that the base lacked harness inputs for were rerun on the base with local-inference and the same harness (coordinator-native/r4-base6). All six fail there with the same messages as on the candidate: the four console driver failures, the management_impact `/commands` mismatch and the management_help topic mismatch. T04c therefore adds no failure against the base. Every remaining failure has base evidence and belongs to the T04r repair slice. Two coordinator script bugs cost three reruns: AIRK_BUNDLED_MODEL_DIR stayed set after the local-inference lane, and a PowerShell variable shadowed the type-constrained `Names` parameter, so the filter selected nothing. Both are fixed in coordinator-native/rerun.ps1. In the main checkout, r2 was reversed and correction-r4.patch applied cleanly. All 393 changed paths match the r4 manifest, with 0 SHA-256 mismatches.

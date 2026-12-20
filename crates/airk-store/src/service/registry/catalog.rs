@@ -19,6 +19,7 @@ const V12_SCHEMA: &str = include_str!("../../service_catalog_schema_v12.sql");
 const AUTHORITY_V1_SCHEMA: &str = include_str!("../../service_catalog_authority_v1.sql");
 const POLICY_V1_SCHEMA: &str = include_str!("../../service_catalog_policy_v1.sql");
 const LEGACY_SCHEMA: &str = include_str!("../../service_registry_schema11.sql");
+const RETIRED_PROVIDER_TABLE: &str = "service_provider_drains";
 const MAX_SCHEMA_OBJECTS: usize = 512;
 const MAX_SCHEMA_BYTES: usize = 512 * 1024;
 const MAX_OBJECT_SQL: usize = 16384;
@@ -464,9 +465,19 @@ fn physical_catalog_layout(objects: &[SchemaObject]) -> Result<CatalogLayout> {
     }
 }
 
+/// The predecessor provider table has no live readers. New registries omit
+/// only that table and the write barriers belonging to it. Existing objects
+/// still have to match the complete predecessor layout byte for byte.
+fn matches_registry_layout(objects: &[SchemaObject], expected: &[SchemaObject]) -> bool {
+    objects == expected
+        || objects.iter().eq(expected
+            .iter()
+            .filter(|object| object.table != RETIRED_PROVIDER_TABLE))
+}
+
 fn base_catalog_layout(objects: &[SchemaObject]) -> Result<CatalogLayout> {
     for layout in [CatalogLayout::Schema12, CatalogLayout::Schema12Policy1] {
-        if objects == expected_layout(layout)?.as_slice() {
+        if matches_registry_layout(objects, expected_layout(layout)?) {
             return Ok(layout);
         }
     }
@@ -571,16 +582,42 @@ pub(super) fn apply_authority_v1_layout(connection: &Connection) -> Result<()> {
 
 pub(super) fn validate_shape(connection: &Connection, version: u32) -> Result<()> {
     ensure!(
-        schema_objects(connection)? == *expected(version)?,
+        matches_registry_layout(&schema_objects(connection)?, expected(version)?),
         "unsupported registry table, index, foreign-key or trigger shape"
     );
     Ok(())
 }
 pub(super) fn schema_digest(connection: &Connection) -> Result<Sha256Digest> {
+    schema_objects_digest(&schema_objects(connection)?.iter().collect::<Vec<_>>())
+}
+
+fn schema_objects_digest(objects: &[&SchemaObject]) -> Result<Sha256Digest> {
     Ok(framed_digest(
         b"airk/registry-ddl/1",
-        &[&serde_json::to_vec(&schema_objects(connection)?)?],
+        &[&serde_json::to_vec(objects)?],
     ))
+}
+
+/// The admitted schema-11 identity follows the exact physical lineage:
+/// new registries omit the retired table, and predecessor DDL survives as-is.
+fn legacy_schema_identity(retained_provider_table: bool) -> Result<Sha256Digest> {
+    static IDENTITIES: [OnceLock<Result<Sha256Digest, String>>; 2] = [const { OnceLock::new() }; 2];
+    IDENTITIES[usize::from(retained_provider_table)]
+        .get_or_init(|| {
+            (|| -> Result<Sha256Digest> {
+                let objects = expected(11)?
+                    .iter()
+                    .filter(|object| {
+                        retained_provider_table || object.table != RETIRED_PROVIDER_TABLE
+                    })
+                    .collect::<Vec<_>>();
+                schema_objects_digest(&objects)
+            })()
+            .map_err(|error| format!("{error:#}"))
+        })
+        .as_ref()
+        .copied()
+        .map_err(|error| anyhow::anyhow!("compiled legacy registry identity is invalid: {error}"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -610,12 +647,14 @@ pub(super) fn state(connection: &Connection) -> Result<CatalogState> {
         matches!(raw.1, 0 | 1) && matches!(raw.2, 0 | 1) && (raw.2 == 0 || raw.1 == 1),
         "invalid catalog activation or write barrier"
     );
-    let expected_legacy = framed_digest(
-        b"airk/registry-ddl/1",
-        &[&serde_json::to_vec(expected(11)?)?],
-    );
+    let retained_provider_table: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+        [RETIRED_PROVIDER_TABLE],
+        |row| row.get(0),
+    )?;
+    let legacy_schema_digest: Sha256Digest = raw.6.parse()?;
     ensure!(
-        raw.6 == expected_legacy.to_string(),
+        legacy_schema_digest == legacy_schema_identity(retained_provider_table)?,
         "catalog legacy schema identity is unsupported"
     );
     ensure!(
@@ -632,7 +671,7 @@ pub(super) fn state(connection: &Connection) -> Result<CatalogState> {
         authority_contract: raw.3,
         policy_contract: raw.4,
         upgrade_id: raw.5.parse()?,
-        legacy_schema_digest: raw.6.parse()?,
+        legacy_schema_digest,
         backup_digest: raw.7.parse()?,
     })
 }

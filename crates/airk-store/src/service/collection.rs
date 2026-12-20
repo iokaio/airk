@@ -6,10 +6,7 @@ use crate::{
     current::{CurrentToken, gate::Gate},
     quota::Quota,
 };
-use airk_core::{
-    graph_storage::GraphRecordReader,
-    identity::{Incarnation, Sha256Digest, framed_digest},
-};
+use airk_core::identity::{Incarnation, Sha256Digest, framed_digest};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -621,11 +618,12 @@ impl Collection {
             let _lock = manifest_lock(&self.directory)?;
             self.manifest()?
         };
+        let disposable = self.disposable_retired_slots(&snapshot)?;
         let mut report = RetirementReport {
-            pending: snapshot.retired.len(),
+            pending: disposable.len(),
             ..Default::default()
         };
-        for retired in snapshot.retired.iter().take(1) {
+        for retired in disposable.into_iter().take(1) {
             let directory = self.slot(retired.slot);
             // Recreate only a receipt-bound empty slot when a crash separated
             // deletion from allowance retirement; never initialize a database.
@@ -691,7 +689,7 @@ impl Collection {
             manifest.retired.retain(|entry| entry.slot != retired.slot);
             write(self, "active.json", &manifest)?;
             report.removed_directories += 1;
-            report.pending = manifest.retired.len();
+            report.pending = self.disposable_retired_slots(&manifest)?.len();
         }
         Ok(report)
     }
@@ -824,9 +822,8 @@ impl Collection {
     }
     /// Inspect an already registered publication before admitting background work.
     /// Registrations with no collection yet keep the normal initial setup path.
-    pub fn check_registered_vector_engine(
+    pub fn check_registered_index_format(
         project: &airk_core::service::ProjectRegistration,
-        runtime: &Path,
     ) -> Result<()> {
         crate::validate_collection(&project.collection)?;
         let data = Path::new(&project.data_root);
@@ -841,7 +838,7 @@ impl Collection {
         let selection = collection.select_existing_locked()?;
         selection
             .store
-            .check_vector_publication(&project.root, &project.collection, Some(runtime))
+            .check_index_format(&project.root, &project.collection)
     }
 
     pub(crate) fn validate_metadata(&self) -> Result<()> {
@@ -1011,7 +1008,28 @@ impl Collection {
     /// Selection remains usable even when classification/cleanup needs a retry.
     pub fn pending_retirements(&self) -> Result<usize> {
         let _lock = manifest_lock(&self.directory)?;
-        Ok(self.manifest()?.retired.len())
+        Ok(self.disposable_retired_slots(&self.manifest()?)?.len())
+    }
+
+    fn disposable_retired_slots<'a>(&self, manifest: &'a Manifest) -> Result<Vec<&'a Retired>> {
+        let mut slots = Vec::with_capacity(manifest.retired.len());
+        for retired in &manifest.retired {
+            if crate::reset::retired_vector_assets(&self.slot(retired.slot))?.is_empty() {
+                slots.push(retired);
+            }
+        }
+        Ok(slots)
+    }
+
+    pub fn retained_retired_vector_assets(&self) -> Result<Vec<&'static str>> {
+        let _lock = manifest_lock(&self.directory)?;
+        let mut assets = std::collections::BTreeSet::new();
+        for retired in &self.manifest()?.retired {
+            assets.extend(crate::reset::retired_vector_assets(
+                &self.slot(retired.slot),
+            )?);
+        }
+        Ok(assets.into_iter().collect())
     }
     pub fn recover_abandoned_replacement(&self) -> Result<()> {
         let _lease = acquire_file(&self.directory, "replacement.lock")?;
@@ -1098,10 +1116,18 @@ impl Replacement {
         let old = self
             .collection
             .context_store(self.collection.slot(manifest.active))?;
-        let old_scope = old.current_scope(
+        let old_scope = match old.current_scope(
             &self.collection.owner.root,
             &self.collection.owner.collection,
-        )?;
+        ) {
+            Ok(scope) => scope,
+            Err(error)
+                if expected_head.is_none() && error.is::<crate::index::IncompatibleIndex>() =>
+            {
+                None
+            }
+            Err(error) => return Err(error),
+        };
         if let Some(expected) = expected_head {
             let scope = old_scope.as_ref().context("replacement base disappeared")?;
             let base = selected.unwrap_or(&old);
@@ -1109,18 +1135,7 @@ impl Replacement {
                 base.directory() == old.directory(),
                 "replacement selection differs from reviewed base"
             );
-            let token = match base.current_read(scope).and_then(|read| read.token()) {
-                Ok(token) => token,
-                Err(error) => {
-                    let refusal =
-                        error.downcast::<airk_core::readiness::VectorEngineReindexRequired>()?;
-                    CurrentToken {
-                        incarnation: refusal.indexed_revision.incarnation,
-                        sequence: refusal.indexed_revision.generation,
-                        digest: refusal.indexed_revision.revision,
-                    }
-                }
-            };
+            let token = base.current_read(scope)?.token()?;
             ensure!(token == expected, "replacement publication base changed");
         }
         ensure!(
@@ -1151,21 +1166,6 @@ impl Replacement {
             "replacement publication is incomplete"
         );
         read.verify_lexical_integrity()?;
-        let counts = read.counts()?;
-        ensure!(
-            counts.allocated_count <= 1_000_000,
-            "replacement graph validation count exceeded"
-        );
-        let mut bytes = 0u64;
-        for id in 0..counts.allocated_count {
-            bytes = bytes
-                .checked_add(read.read(u32::try_from(id)?)?.bytes.len() as u64)
-                .context("replacement graph validation overflow")?;
-            ensure!(
-                bytes <= 1 << 30,
-                "replacement graph validation byte budget exceeded"
-            );
-        }
         // The plain index has no keyed map: SQLite's own checks of the
         // replacement database stand in for the map traversal.
         crate::index::IndexWriter::open(store.directory())?.verify()?;
@@ -1240,7 +1240,10 @@ const SETTINGS: [&str; 5] = [
 fn settings(source: &FileStore, root: &str) -> Result<Vec<(&'static str, Vec<u8>)>> {
     let mut result = Vec::new();
     let mut total = 0usize;
-    for name in SETTINGS {
+    for name in SETTINGS
+        .into_iter()
+        .filter(|name| *name != "vector-policy.json")
+    {
         let path = source.directory().join(name);
         if !path.try_exists()? {
             continue;
@@ -1288,7 +1291,7 @@ fn settings_id(settings: &[(&str, Vec<u8>)]) -> Sha256Digest {
         parts.push(name.as_bytes());
         parts.push(bytes.as_slice());
     }
-    framed_digest(b"service-saved-configuration/1.4", &parts)
+    framed_digest(b"service-saved-configuration/1.10", &parts)
 }
 /// Read-only native review uses the already existing writer advisory without
 /// creating or rewriting a writer marker.

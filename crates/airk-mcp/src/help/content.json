@@ -93,7 +93,7 @@
     "scope defaults": "Print every stored workspace default: {\"schema\":1,\"entries\":[...]}\n\nUsage: airk scope defaults [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --runtime-dir <RUNTIME_DIR>\n          The service's control directory (default: --service-runtime-dir, else the installation's)\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "scope resolve": "Resolve the covering index and memberships of --root (default: current directory)\n\nUsage: airk scope resolve [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "scope select": "Apply an exact catalog selection for this invocation, optionally running one scoped read\n\nUsage: airk scope select [OPTIONS] --namespace <NAMESPACE> --revision <REVISION> --set <SETS>\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --runtime-dir <RUNTIME_DIR>\n          The service's control directory (default: --service-runtime-dir, else the installation's)\n\n      --namespace <NAMESPACE>\n          Catalog namespace shown by the index library\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --revision <REVISION>\n          Exact catalog revision the indexes and sets were selected from\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --index <INDEXES>\n          Narrow the chosen sets to these index IDs (repeatable)\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --set <SETS>\n          Selected index set ID (repeatable, in the order selected)\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --tool <TOOL>\n          Optionally run a native read under the exact selection\n\n      --args <ARGS>\n          Complete native tool argument object\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --args-file <ARGS_FILE>\n          Read the complete native tool argument object from a JSON file\n\n  -h, --help\n          Print help\n",
-    "search": "Search indexed evidence; results carry file, line and revision citations.\n\nWithout --mode the saved search policy applies. Eligible policies can return lexical matches during helper outages; execution reports the served mode and semantic incompleteness. Explicit vector/hybrid and saved RequireComplete refuse helper outages. Hybrid can still serve lexical evidence during a pending index upgrade, with that separate limitation disclosed. --mode lexical uses normalized AND terms: punctuation and quotation marks separate terms; quotes do not enable phrase matching. Lexical order is stable index identity, not relevance.\n\nUsage: airk search [OPTIONS] [QUERY]\n\nArguments:\n  [QUERY]\n          \n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --language <LANGUAGE>\n          Exact indexed extraction-language label; not a filename-extension filter\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --evidence-kind <EVIDENCE_KIND>\n          Indexed evidence classification; unknown includes unclassified extraction\n          \n          [possible values: code, document, configuration, unknown]\n\n      --exclude-path-prefix <EXCLUDE_PATH_PREFIX>\n          Exclude one literal collection-relative prefix from this query only\n\n      --args <ARGS>\n          Native JSON argument object, up to 64 KiB\n\n      --args-file <ARGS_FILE>\n          Read the native JSON argument object from a regular file\n\n      --index <INDEXES>\n          Read a whole index by name or ID (repeatable)\n\n      --set <SETS>\n          Read an index set by name or ID (repeatable)\n\n      --workspace <WORKSPACE>\n          Read the saved scope of this absolute workspace folder\n\n      --mode <MODE>\n          [possible values: lexical, vector, hybrid]\n\n      --semantic\n          Use the configured local embedding model and disk-backed vector graph\n\n      --path-prefix <PATH_PREFIX>\n          \n\n      --exact-path <EXACT_PATH>\n          Search only this exact indexed file in the selected project and index\n\n      --source-root-id <SOURCE_ROOT_ID>\n          Search only this canonical source root in the selection\n\n      --limit <LIMIT>\n          Maximum number of results. Omit to let Search choose the count\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
+    "search": "Search indexed evidence; results carry file, line and revision citations.\n\nLexical search matches all normalized terms in stable index order. Quotes and punctuation separate terms.\n\nUsage: airk search [OPTIONS] [QUERY]\n\nArguments:\n  [QUERY]\n          \n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --language <LANGUAGE>\n          Exact indexed extraction-language label; not a filename-extension filter\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --evidence-kind <EVIDENCE_KIND>\n          Indexed evidence classification; unknown includes unclassified extraction\n          \n          [possible values: code, document, configuration, unknown]\n\n      --exclude-path-prefix <EXCLUDE_PATH_PREFIX>\n          Exclude one literal collection-relative prefix from this query only\n\n      --args <ARGS>\n          Native JSON argument object, up to 64 KiB\n\n      --args-file <ARGS_FILE>\n          Read the native JSON argument object from a regular file\n\n      --index <INDEXES>\n          Read a whole index by name or ID (repeatable)\n\n      --set <SETS>\n          Read an index set by name or ID (repeatable)\n\n      --workspace <WORKSPACE>\n          Read the saved scope of this absolute workspace folder\n\n      --mode <MODE>\n          [possible values: lexical]\n\n      --path-prefix <PATH_PREFIX>\n          \n\n      --exact-path <EXACT_PATH>\n          Search only this exact indexed file in the selected project and index\n\n      --source-root-id <SOURCE_ROOT_ID>\n          Search only this canonical source root in the selection\n\n      --limit <LIMIT>\n          Maximum number of results. Omit to let Search choose the count\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
     "service": "The AIRK service: start, stop, status, logs, requests and management\n\nUsage: airk service [OPTIONS] <COMMAND>\n\nCommands:\n  setup                  Register this extracted portable archive and start the service if kept data is adopted\n  setup-receipt          Validate the native setup receipt for the current verified installation, without starting it\n  start                  Start the installed service (the install record's verified airk) and wait until it is healthy\n  stop                   Stop the service and wait until its process exits; a saved Stop keeps automatic starts off\n  restart                Stop the service, wait until its process exits, then start the installed service again\n  uninstall              Remove this AIRK Service installation through its signed setup step: stop the service, remove login startup, the certificate trust an older HTTPS build added, and the install pointer and record\n  logs                   Read the service's diagnostic logs (recent from the running service; all, raw or stopped-service reads from the local files)\n  abandon-lifecycle      Mark a stuck stop or restart record abandoned (U80); a finished record is printed unchanged\n  status                 Report the installation and whether the service is running, with its saved Stop and any unfinished stop or restart\n  record-error           Record a bounded client error (JSON on stdin) without needing the service to run\n  register               Register --root/--data-dir/--collection with the service at --runtime-dir. The data directory must exist\n  prepare-registration   Print the canonical registration for --root/--data-dir/--collection, including its binding. Read-only\n  prepare-configuration  Prepare a guarded configuration request for --service-project; submit it with `airk service requests retry`\n  prepare-storage        Create reserved index storage for --service-project (owner-only on Unix)\n  requests               Saved client requests: list, prepare, retry or forget by nonce\n  rpc                    Send one raw management request (ControlMethod JSON) and print the service's answer\n  inventory              The service's locations (program, data, state, cache, logs) with sizes (U100)\n  purge-plan             The exact files a purge of the cache or the closed logs would delete now, and its plan digest\n  purge                  Delete exactly the plan --plan-digest names; --confirm must be the location's path as `inventory` lists it\n  login                  Login startup on Windows: status, install or uninstall (U101)\n  health                 Check that the service for --runtime-dir is running and healthy; exits non-zero otherwise\n  shutdown               Ask the service for --runtime-dir to drain its workers and exit\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "service abandon-lifecycle": "Mark a stuck stop or restart record abandoned (U80); a finished record is printed unchanged\n\nUsage: airk service abandon-lifecycle [OPTIONS] --request-id <REQUEST_ID>\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --runtime-dir <RUNTIME_DIR>\n          The service's control directory (default: --service-runtime-dir, else the installation's)\n\n      --request-id <REQUEST_ID>\n          \n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "service health": "Check that the service for --runtime-dir is running and healthy; exits non-zero otherwise\n\nUsage: airk service health [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --runtime-dir <RUNTIME_DIR>\n          The service's control directory (default: --service-runtime-dir)\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
@@ -127,7 +127,7 @@
     "settings apply": "Apply the revision-checked owner settings request from stdin\n\nUsage: airk settings apply [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "settings child-limit": "Set the limit for child starts per turn on the owner channel\n\nUsage: airk settings child-limit [OPTIONS] --expected-revision <EXPECTED_REVISION> <LIMIT>\n\nArguments:\n  <LIMIT>\n          Maximum logical child starts per turn with Allow sub-agents enabled\n\nOptions:\n      --expected-revision <EXPECTED_REVISION>\n          Revision returned by settings show\n\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --accept-caution-for <ACCEPT_CAUTION_FOR>\n          Confirm the exact limit above four after reviewing the model use and cost caution\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "settings permission": "Review or change a saved agent level or the Full access acknowledgement\n\nUsage: airk settings permission [OPTIONS] <AGENT> [ACTION]\n\nArguments:\n  <AGENT>\n          \n\n  [ACTION]\n          [default: show]\n          [possible values: show, full-access, automatic, ask-before-editing, clear, acknowledge-full-access, revoke-full-access]\n\nOptions:\n      --expected-revision <EXPECTED_REVISION>\n          Current revision from settings permission <agent> show. Required for changes\n\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --accept-risk\n          I acknowledge that Full access lets the agent edit files and run commands without asking\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
-    "settings project": "Read or validate one project setting view\n\nUsage: airk settings project [OPTIONS] <VIEW>\n\nArguments:\n  <VIEW>\n          [possible values: extraction_policy, vector_selection, vector_status, roots, scan_limits, quota_policy, quota_status]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --validate-file <VALIDATE_FILE>\n          \n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
+    "settings project": "Read or validate one project setting view\n\nUsage: airk settings project [OPTIONS] <VIEW>\n\nArguments:\n  <VIEW>\n          [possible values: extraction_policy, roots, scan_limits, quota_policy, quota_status]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --validate-file <VALIDATE_FILE>\n          \n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "settings show": "Show the global settings document and its revision\n\nUsage: airk settings show [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "settings tool": "Enable or disable an on-demand tool that replaces hook output\n\nUsage: airk settings tool [OPTIONS] --expected-revision <EXPECTED_REVISION> <TOOL> <STATE>\n\nArguments:\n  <TOOL>\n          [possible values: session-map, covering-tests, related]\n\n  <STATE>\n          [possible values: on, off]\n\nOptions:\n      --expected-revision <EXPECTED_REVISION>\n          Revision returned by settings show\n\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "setup-model": "Queue the explicit model setup job for the project\n\nUsage: airk setup-model [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
@@ -2571,7 +2571,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Use to find a concept, behavior or phrase across the index, or within one area with path_prefix, when you do not have its exact name. Prose, comments and code are searched together. Returns cited passages: ranked by relevance in the default hybrid or vector mode; in explicit lexical mode, passages containing every term, in stable index order rather than by relevance. Omit mode to follow the configured policy: while the semantic helper is unavailable it serves lexical results and says so; an explicit vector or hybrid mode is refused instead. An empty result reports its served mode, filters and readiness. If a passage is not enough, read more of its file with airk_read_file.",
+      "description": "Find cited passages containing all query terms across code and documents. Quotes and punctuation separate terms. Use path_prefix to narrow the search. Results use stable index order and disclose the served mode and any truncation. Use airk_read_file to read more of a cited file.",
       "inputSchema": {
         "$defs": {
           "EvidenceKind": {
@@ -2592,9 +2592,7 @@
           },
           "SearchMode": {
             "enum": [
-              "lexical",
-              "vector",
-              "hybrid"
+              "lexical"
             ],
             "type": "string"
           }
@@ -2647,7 +2645,7 @@
             ]
           },
           "limit": {
-            "description": "Maximum number of results. Omission lets Search choose the count.",
+            "description": "Maximum number of results. The default is ten.",
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
@@ -2668,7 +2666,7 @@
                 "type": "null"
               }
             ],
-            "description": "Omit to follow the configured policy, which serves lexical results during a semantic helper outage and says so. An explicit vector or hybrid mode is refused when the semantic index cannot serve it."
+            "description": "Explicit lexical mode. Omitting it uses the same lexical search."
           },
           "path_prefix": {
             "description": "Optional literal collection-relative path prefix, not a glob.",
@@ -2678,7 +2676,7 @@
             ]
           },
           "query": {
-            "description": "What to find. In lexical mode the words are AND terms; quotes and punctuation do not make a phrase.",
+            "description": "Words to find together. Quotes and punctuation separate terms.",
             "type": "string"
           },
           "reply_detail": {
@@ -2703,11 +2701,6 @@
               }
             ],
             "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
-          },
-          "semantic": {
-            "default": false,
-            "description": "Compatibility alias for vector-only retrieval.",
-            "type": "boolean"
           },
           "source_root_id": {
             "description": "Canonical source root in the selected scope.",
@@ -2844,7 +2837,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, semantic readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
+      "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
       "inputSchema": {
         "$defs": {
           "ResponseMode": {
@@ -3142,7 +3135,6 @@
       "map-session": "Enable Session map in Agent settings to request the map.",
       "map-size": "The budget follows the index size: under 500 files 1,000 tokens; under 5,000 files 2,500; under 50,000 files 4,000; otherwise 6,000.",
       "mcp": "The address takes no token and there is no certificate to trust.",
-      "model-stages": "MiniLM encodes indexed text and queries for semantic retrieval.",
       "old-tools-gone": "Both use the scope granted to the connection.",
       "overview": "AIRK indexes local code and documents so you can find passages and open their original locations.",
       "privacy-local": "Indexing, search and the bundled models run locally.",
@@ -3157,7 +3149,7 @@
       "scope-default": "In Management, open Settings, then Folder defaults.",
       "scope-required": "Check the folders selected on the agent's connection.",
       "scope-which-index": "Your agent reads the folders you selected when you connected it, or the default folders for this workspace.",
-      "search-modes": "Search by words when you know the terms that appear in a file.",
+      "search-modes": "AIRK looks for all the terms you enter and treats quotes and punctuation as separators.",
       "service-check": "A healthy service answers requests; that alone does not show that indexing is advancing.",
       "service-login": "Installing registers per-user login startup (Windows Task Scheduler, or a Linux user systemd unit) unless you turned it off.",
       "service-logs": "Raw logs can contain paths and error values; review them before sharing.",
@@ -3576,7 +3568,7 @@
           "not readable",
           "publication",
           "counts",
-          "semantic readiness",
+          "discovery readiness",
           "watcher failure",
           "index status"
         ],
@@ -3703,12 +3695,6 @@
           "map too long",
           "large repository",
           "map truncated"
-        ],
-        "model-stages": [
-          "MiniLM",
-          "model",
-          "embeddings",
-          "semantic retrieval"
         ],
         "old-tools-gone": [
           "search_passages",
@@ -3882,15 +3868,12 @@
           "what can the agent see"
         ],
         "search-modes": [
-          "semantic search",
-          "vector",
-          "hybrid",
+          "text search",
           "lexical",
-          "search modes",
-          "conceptual search",
+          "search terms",
           "airk search",
-          "embedding",
-          "similar code"
+          "citations",
+          "search modes"
         ],
         "service-check": [
           "service status",
@@ -7032,7 +7015,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Use to find a concept, behavior or phrase across the index, or within one area with path_prefix, when you do not have its exact name. Prose, comments and code are searched together. Returns cited passages: ranked by relevance in the default hybrid or vector mode; in explicit lexical mode, passages containing every term, in stable index order rather than by relevance. Omit mode to follow the configured policy: while the semantic helper is unavailable it serves lexical results and says so; an explicit vector or hybrid mode is refused instead. An empty result reports its served mode, filters and readiness. If a passage is not enough, read more of its file with read_indexed_range.",
+      "description": "Find cited passages containing all query terms across code and documents. Quotes and punctuation separate terms. Use path_prefix to narrow the search. Results use stable index order and disclose the served mode and any truncation. Use read_indexed_range to read more of a cited file.",
       "inputSchema": {
         "$defs": {
           "EvidenceKind": {
@@ -7053,9 +7036,7 @@
           },
           "SearchMode": {
             "enum": [
-              "lexical",
-              "vector",
-              "hybrid"
+              "lexical"
             ],
             "type": "string"
           }
@@ -7108,7 +7089,7 @@
             ]
           },
           "limit": {
-            "description": "Maximum number of results. Omission lets Search choose the count.",
+            "description": "Maximum number of results. The default is ten.",
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
@@ -7129,7 +7110,7 @@
                 "type": "null"
               }
             ],
-            "description": "Omit to follow the configured policy, which serves lexical results during a semantic helper outage and says so. An explicit vector or hybrid mode is refused when the semantic index cannot serve it."
+            "description": "Explicit lexical mode. Omitting it uses the same lexical search."
           },
           "path_prefix": {
             "description": "Optional literal collection-relative path prefix, not a glob.",
@@ -7144,7 +7125,7 @@
             "type": "string"
           },
           "query": {
-            "description": "What to find. In lexical mode the words are AND terms; quotes and punctuation do not make a phrase.",
+            "description": "Words to find together. Quotes and punctuation separate terms.",
             "type": "string"
           },
           "reply_detail": {
@@ -7169,11 +7150,6 @@
               }
             ],
             "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
-          },
-          "semantic": {
-            "default": false,
-            "description": "Compatibility alias for vector-only retrieval.",
-            "type": "boolean"
           },
           "source_root_id": {
             "description": "Canonical source root in the selected scope.",
@@ -7315,7 +7291,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, semantic readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. On a combined connection it reports each selected project and index. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
+      "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. On a combined connection it reports each selected project and index. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
       "inputSchema": {
         "$defs": {
           "ResponseMode": {
@@ -7590,7 +7566,7 @@
     },
     {
       "id": "what-is-airk",
-      "text": "AIRK is the Artifact Indexing and Retrieval Kernel. It builds a searchable local index of your code and documents, then gives you and your coding agent bounded, cited evidence with original file locations, hashes and the exact indexed revision. Your source files are only read, never changed.\n\nEverything runs on your machine: indexing, text search and semantic search use bundled models, and AIRK needs no cloud service or API key. One per-user service does the work. `airk` is the command-line client; AIRK Management in the browser, VS Code and coding agents all talk to that service.\n\nAIRK returns evidence. Your agent still does the reasoning and the editing. AIRK does not promise complete language understanding, live-file freshness or universal token savings.",
+      "text": "AIRK is the Artifact Indexing and Retrieval Kernel. It builds a searchable local index of your code and documents, then gives you and your coding agent bounded, cited evidence with original file locations, hashes and the exact indexed revision. Your source files are only read, never changed.\n\nIndexing and search run on your machine without a cloud service or API key. One per-user service does the work. `airk` is the command-line client; AIRK Management in the browser, VS Code and coding agents all talk to that service.\n\nAIRK returns evidence. Your agent still does the reasoning and the editing. AIRK does not promise complete language understanding, live-file freshness or universal token savings.",
       "title": "What is AIRK and what does it do?"
     },
     {
@@ -7660,7 +7636,7 @@
     },
     {
       "id": "service-check",
-      "text": "- `airk service status`: the installation, whether the service runs, a saved Stop, and any unfinished stop or restart. It never starts the service.\n- `airk service health`: exits nonzero unless the service is running and healthy.\n- `airk index status`: the selected index's publication, freshness, coverage and job status. Text can summarize vector progress or readiness. Use `airk index status --output json` in scripts that read the full status.\n\nA healthy service answers requests; that alone does not show that indexing is advancing. Use `airk progress` for that. If the service is down, open the service startup guide.",
+      "text": "- `airk service status`: the installation, whether the service runs, a saved Stop, and any unfinished stop or restart. It never starts the service.\n- `airk service health`: exits nonzero unless the service is running and healthy.\n- `airk index status`: the selected index's publication, freshness, coverage and job status. The status includes source discovery and can report when an index needs a fresh rebuild. Use `airk index status --output json` in scripts that read the full status.\n\nA healthy service answers requests; that alone does not show that indexing is advancing. Use `airk progress` for that. If the service is down, open the service startup guide.",
       "title": "How do I check that the service is running?"
     },
     {
@@ -7685,7 +7661,7 @@
     },
     {
       "id": "index-progress",
-      "text": "Open **Jobs and logs** and choose the job by folder and time. Check its current phase, observed counts and whether it is queued, paused or running.\n\nAn accepted job is scheduled. A job finishes when its outcome says it did. Totals stay unknown until AIRK measures them. Text search may become ready before semantic work finishes. Open the job for its available retry or cancel action.",
+      "text": "Open **Jobs and logs** and choose the job by folder and time. Check its current phase, observed counts and whether it is queued, paused or running.\n\nAn accepted job is scheduled. A job finishes when its outcome says it did. Totals stay unknown until AIRK measures them. Open the job for its available retry or cancel action.",
       "title": "How do I see indexing progress and whether it finished?"
     },
     {
@@ -7735,8 +7711,8 @@
     },
     {
       "id": "search-modes",
-      "text": "Search by words when you know the terms that appear in a file. AIRK looks for all the terms you enter, treats quotes and punctuation as separators, and returns matches in a stable order. Search by meaning when you want related passages that may use different words. Meaning-based search needs the local model and the relevant passages to finish indexing. If that search is unavailable, you can choose to search by words.\n\nFilter by path, language or evidence type to narrow the results. Each result keeps its original location and indexed revision. Meaning-based search uses the bundled MiniLM encoder. Searching does not download a model.\n\n### Command line\n\nUse `--mode lexical` to match words, `--mode vector` to match meaning, or `--mode hybrid` to combine them. Omit `--mode` to use the index's saved search policy. When the model or selected vectors are unavailable, vector and hybrid searches report the problem without changing modes.",
-      "title": "How do I search by meaning instead of exact words?"
+      "text": "AIRK looks for all the terms you enter and treats quotes and punctuation as separators. Filter by path, language or evidence type to narrow the results. Each result keeps its original location and indexed revision.\n\nOmit `--mode` to search by words. `--mode lexical` explicitly requests the same search.",
+      "title": "How does AIRK search indexed text?"
     },
     {
       "id": "scope-which-index",
@@ -8060,18 +8036,13 @@
     },
     {
       "id": "index-health",
-      "text": "Open **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness and semantic readiness are independent; lexical evidence may be useful while selected vectors are pending or partial.\nAn index outside every project can be unavailable to search. Review its project memberships in AIRK Management in VS Code or in the browser before requesting evidence. Deleting a project keeps its member indexes and their data.\nFreshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.\nThe work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption.",
+      "text": "Open **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness reports how much of the admitted source has been observed. Older indexes require a fresh rebuild. An index can report saved vector settings or model assets it has left in place.\nAn index outside every project can be unavailable to search. Review its project memberships in AIRK Management in VS Code or in the browser before requesting evidence. Deleting a project keeps its member indexes and their data.\nFreshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.\nThe work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption.",
       "title": "How do I tell whether an index is healthy and ready?"
     },
     {
       "id": "request-recovery",
       "text": "AIRK saves who made a management request and what it was allowed to change before it is submitted. A lost response can leave an unknown outcome even when the work was accepted or completed. The extension keeps the original request, logs unresolved outcomes and checks saved receipts in the background.\nIf a change has an unknown outcome, check the original request before repeating it. AIRK uses the saved request’s identity and target to look up its receipt. AIRK leaves unrelated actions available and waits for you before retrying the request. Reopening a completed request returns its saved result without repeating the change.\nCanceling queued work, pausing an index and stopping the service are different operations. Changed selections, expired epochs, stale previews and unproven ownership are explicit refusals: inspect again rather than editing journal files or weakening guards.",
       "title": "What happens if a management request's answer is lost?"
-    },
-    {
-      "id": "model-stages",
-      "text": "MiniLM encodes indexed text and queries for semantic retrieval. Search returns passages from the selected indexes with their original citations.",
-      "title": "How does MiniLM retrieve passages?"
     },
     {
       "id": "workbench-open-help",

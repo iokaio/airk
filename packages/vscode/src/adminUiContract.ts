@@ -64,7 +64,7 @@ export const OPS = {
 } as const;
 
 export const PROJECT_SETTING_VIEWS = [
-    'extraction_policy', 'vector_selection', 'vector_status', 'roots', 'scan_limits', 'quota_policy', 'quota_status',
+    'extraction_policy', 'roots', 'scan_limits', 'quota_policy', 'quota_status',
 ] as const;
 
 export function projectSettingsBody(project: string, view: typeof PROJECT_SETTING_VIEWS[number]) {

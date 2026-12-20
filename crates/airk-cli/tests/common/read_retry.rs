@@ -961,9 +961,7 @@ pub fn normalize_dated_readiness_pair(
     b: &mut Value,
     expected_artifacts: u64,
 ) -> Result<()> {
-    use airk_core::readiness::{
-        DefaultSearchPolicy, DiscoveryReadiness, DiscoveryState, SemanticReadiness, SemanticState,
-    };
+    use airk_core::readiness::{DiscoveryReadiness, DiscoveryState};
     use anyhow::ensure;
     if (a["discovery_observation"] == "unavailable_after_read")
         == (b["discovery_observation"] == "unavailable_after_read")
@@ -974,15 +972,11 @@ pub fn normalize_dated_readiness_pair(
     for value in [&*a, &*b] {
         if value["discovery_observation"] == "unavailable_after_read" {
             ensure!(value.get("discovery_readiness").is_none());
-            ensure!(value.get("semantic_readiness").is_none());
         } else {
             ensure!(value.get("discovery_observation").is_none());
             let discovery: DiscoveryReadiness =
                 serde_json::from_value(value["discovery_readiness"].clone())?;
-            let semantic: SemanticReadiness =
-                serde_json::from_value(value["semantic_readiness"].clone())?;
             ensure!(serde_json::to_value(&discovery)? == value["discovery_readiness"]);
-            ensure!(serde_json::to_value(&semantic)? == value["semantic_readiness"]);
             ensure!(
                 discovery.version == 1
                     && discovery.state == DiscoveryState::Ready
@@ -991,24 +985,6 @@ pub fn normalize_dated_readiness_pair(
                     && discovery.committed_artifacts == expected_artifacts
                     && discovery.total_artifacts == Some(expected_artifacts)
                     && discovery.failure.is_none()
-            );
-            ensure!(
-                semantic.version == 1
-                    && semantic.state == SemanticState::Disabled
-                    && semantic.default_search_policy == DefaultSearchPolicy::PartialHybrid
-                    && semantic.selected_artifacts == 0
-                    && semantic.completed_artifacts == 0
-                    && semantic.selected_units.is_none()
-                    && semantic.completed_units == 0
-                    && semantic.first_ready_unix_ms.is_none()
-                    && semantic.fully_ready_unix_ms.is_none()
-                    && semantic.selection_digest
-                        == Some(
-                            airk_core::vector_selection::VectorSelectionPolicy::default()
-                                .digest()?
-                        )
-                    && semantic.pipeline_digest.is_none()
-                    && semantic.failure.is_none()
             );
         }
         if let Some(receipt) = value.get("source_verification") {
@@ -1029,7 +1005,6 @@ pub fn normalize_dated_readiness_pair(
         }
         let fields = value.as_object_mut().unwrap();
         fields.remove("discovery_readiness");
-        fields.remove("semantic_readiness");
         fields.remove("discovery_observation");
     }
     Ok(())
@@ -1055,9 +1030,6 @@ pub fn evidence_for_comparison(value: &mut Value) -> Result<()> {
             .and_then(Value::as_object_mut)
             .unwrap()
             .remove("observed_unix_ms");
-    }
-    if let Some(readiness) = fields.get("semantic_readiness").cloned() {
-        let _: airk_core::readiness::SemanticReadiness = serde_json::from_value(readiness)?;
     }
     if let Some(readiness) = fields.get("discovery_readiness").cloned() {
         let _: airk_core::readiness::DiscoveryReadiness = serde_json::from_value(readiness)?;

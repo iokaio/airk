@@ -8,9 +8,8 @@ import type { SetupFacts } from './setupReadiness';
 
 export const indexIdPattern = /^idx_[0-9a-f]{32}$/;
 type Session = Pick<AirkctlSession, 'control' | 'invoke' | 'json'>;
-type TextFacts = Pick<SetupFacts, 'textReady' | 'textFilesDone' | 'textFilesTotal' | 'vectorsReady'>;
+type TextFacts = Pick<SetupFacts, 'textReady' | 'textFilesDone' | 'textFilesTotal'>;
 type IndexRead = TextFacts & {
-    meaningSearch?: 'not_ready' | 'not_set_up';
     removed?: true;
 };
 export type FolderFacts = Pick<SetupFacts, 'indexCount' | 'projectHasIndex'> & { indexId?: string; projectIds?: readonly string[] };
@@ -84,9 +83,6 @@ export async function observeSetupIndex(session: Session, indexId: string): Prom
     if (detail.status === 'fulfilled' && !detail.value) return { removed: true };
     const published = (summary: ReturnType<typeof statusSummary>): IndexRead => ({
         textReady: 'ready',
-        ...(summary.semantic === 'ready' ? { vectorsReady: 'ready' }
-            : summary.semantic === 'disabled' ? { meaningSearch: 'not_set_up' }
-                : summary.semantic !== 'unknown' ? { meaningSearch: 'not_ready' } : {}),
     });
     if (status.status === 'fulfilled' && status.value?.indexState === 'available') return published(status.value);
     const binding = detail.status === 'fulfilled' ? record(detail.value?.backing).binding : undefined;
@@ -291,9 +287,6 @@ export class SetupObservationReader {
         value.textReady = text.textReady;
         value.textFilesDone = text.textFilesDone;
         value.textFilesTotal = text.textFilesTotal;
-        if (text.vectorsReady) value.vectorsReady = text.vectorsReady;
-        else delete value.vectorsReady;
-        value.meaningSearch = text.meaningSearch;
     }
 
     private publish(next: SetupObservation, folderFailed: boolean, indexFailed: boolean, backedOff: boolean): void {

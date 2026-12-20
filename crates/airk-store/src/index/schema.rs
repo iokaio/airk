@@ -4,19 +4,11 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
-pub(super) const USER_VERSION: i64 = 2;
+pub(super) const USER_VERSION: i64 = 3;
 /// "AIRX" as a big-endian integer. The old store never sets an application id.
 pub(super) const APPLICATION_ID: i64 = 0x4149_5258;
 
-/// The folder holds a database this version cannot read. The caller rebuilds.
-#[derive(Clone, Copy, Debug)]
-pub struct IncompatibleIndex;
-impl std::fmt::Display for IncompatibleIndex {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("index database has an incompatible format; rebuild the index")
-    }
-}
-impl std::error::Error for IncompatibleIndex {}
+pub use airk_core::readiness::IncompatibleIndex;
 
 const TABLES: &str = "
 CREATE TABLE meta(key TEXT PRIMARY KEY, value NOT NULL) WITHOUT ROWID;
@@ -31,11 +23,9 @@ CREATE TABLE files(
   stat_size INTEGER,
   stat_modified_ns INTEGER,
   stat_file_id BLOB,
-  vector_state INTEGER NOT NULL CHECK(vector_state BETWEEN 0 AND 3),
   changed_sequence INTEGER NOT NULL);
 CREATE INDEX files_language ON files(language, path);
 CREATE INDEX files_payload ON files(payload);
-CREATE INDEX files_pending ON files(path) WHERE vector_state=1;
 CREATE TABLE payloads(
   digest BLOB PRIMARY KEY CHECK(length(digest)=32),
   raw_bytes INTEGER NOT NULL,
@@ -62,17 +52,6 @@ CREATE TABLE handles(
   file_id INTEGER NOT NULL,
   PRIMARY KEY(kind, value)) WITHOUT ROWID;
 CREATE INDEX handles_file ON handles(file_id);
-CREATE TABLE units(
-  id INTEGER PRIMARY KEY,
-  file_id INTEGER NOT NULL,
-  ordinal INTEGER NOT NULL,
-  embedding_key BLOB NOT NULL CHECK(length(embedding_key)=32),
-  members BLOB NOT NULL,
-  UNIQUE(file_id, ordinal));
-CREATE INDEX units_key ON units(embedding_key);
-CREATE TABLE vector_rows(
-  embedding_key BLOB PRIMARY KEY CHECK(length(embedding_key)=32),
-  row INTEGER NOT NULL UNIQUE) WITHOUT ROWID;
 CREATE TABLE resources(key TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
 ";
 
@@ -114,6 +93,14 @@ fn check_format(connection: &Connection) -> Result<()> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if application != APPLICATION_ID || version != USER_VERSION {
         return Err(anyhow::Error::new(IncompatibleIndex));
+    }
+    let current: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM meta WHERE key='format' AND value=?1)",
+        [super::FORMAT],
+        |row| row.get(0),
+    )?;
+    if !current {
+        return Err(IncompatibleIndex.into());
     }
     Ok(())
 }
@@ -209,6 +196,7 @@ pub(super) fn meta_integer(connection: &Connection, key: &str) -> Result<Option<
         .optional()?)
 }
 
+#[cfg(test)]
 pub(super) fn meta_blob(connection: &Connection, key: &str) -> Result<Option<Vec<u8>>> {
     use rusqlite::OptionalExtension;
     Ok(connection

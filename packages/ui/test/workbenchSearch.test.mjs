@@ -161,8 +161,8 @@ const searched = (changes = {}, { hits = 1, limit = 16 } = {}) => {
   const raw = passagesOf(indexes[0]), [member] = raw.members, result = member.result.structuredContent;
   delete result.read;
   result.hits = Array.from({ length: hits }, () => result.hits[0]);
-  Object.assign(result, { truncated: true, execution: { version: 1, requested_mode: 'default', served_mode: 'hybrid', incomplete: false },
-    semantic_readiness: { state: 'ready' }, discovery_readiness: { state: 'ready' } }, changes);
+  Object.assign(result, { truncated: true, execution: { version: 2, requested_mode: 'default', served_mode: 'lexical' },
+    discovery_readiness: { state: 'ready' } }, changes);
   member.allocation = { index_id: member.index_id, limit, max_bytes: 4096 };
   raw.truncated = true;
   return raw;
@@ -179,10 +179,6 @@ test('a finished passage search shows no limit, and each real limit gives its re
   const long = searched();
   long.members[0].allocation.max_bytes = exporterText.length;
   assert.deepEqual(said(long), ['', 'Results were cut short: response size limit reached; narrow the search.']);
-  const building = { execution: { incomplete: true, incomplete_reason: 'semantic_coverage_incomplete' }, semantic_readiness: { state: 'partial' } };
-  assert.deepEqual(said(searched(building)), ['Partial coverage · Exporter was partly searched: its meaning-based search is not finished yet.', '']);
-  assert.deepEqual(said(searched({ ...building, semantic_readiness: { state: 'failed' } })),
-    ['Partial coverage · Exporter was partly searched: its meaning-based search could not be built.', '']);
   assert.deepEqual(said(searched({ discovery_readiness: { state: 'partial' } })),
     ['Partial coverage · Exporter was partly searched: some of its files are not indexed yet.', '']);
 });
@@ -360,7 +356,7 @@ test('the header search counts available indexes and links only hits from the di
 
 test('a search has three types, Passages first, each with one line that says what it finds', () => {
   assert.deepEqual(owner.SEARCH_KINDS.map(kind => [kind.id, kind.label, kind.description]), [
-    ['passages', 'Passages', 'Passages find code and text by words or meaning.'],
+    ['passages', 'Passages', 'Passages find matching words in code and text.'],
     ['code', 'Code', 'Code finds a function, type or other name in source code.'],
     ['documents', 'Document facts by name', 'Document facts find a named heading, table or definition in a document.'],
   ]);

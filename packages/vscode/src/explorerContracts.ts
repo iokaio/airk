@@ -34,7 +34,6 @@ export type IndexState = 'not_registered' | 'not_indexed' | 'indexing' | 'availa
 
 export type FreshnessState = 'unregistered' | 'unavailable' | 'idle' | 'pending' | 'running' | 'paused' | 'blocked' | 'failed' | 'unknown';
 
-export type SemanticState = 'pending' | 'partial' | 'ready' | 'failed' | 'disabled' | 'unavailable' | 'unknown';
 
 export type EvidenceClass = 'E1' | 'E2' | 'E3' | 'E4';
 
@@ -50,11 +49,7 @@ export interface ProjectSummary {
     readonly watching?: boolean;
     readonly publication?: string;
     readonly indexedFiles?: number;
-    readonly semanticCompleted?: number;
-    readonly semanticSelected?: number;
     readonly discoveryState?: string;
-    readonly semantic?: SemanticState;
-    readonly semanticReadiness?: Record<string, unknown>;
     readonly legacyAdoption?: Record<string, unknown>;
     readonly indexState?: string;
     readonly jobState?: string;
@@ -71,6 +66,7 @@ export interface ProjectSummary {
 }
 
 export interface StatusSummary {
+    readonly retiredVectorInputs?: readonly string[];
     readonly nativeFailure?: Record<string, unknown>;
     /** Independent member observations; their counts are sums, never unique-source counts. */
     readonly combined?: {
@@ -86,17 +82,10 @@ export interface StatusSummary {
     readonly publication?: string;
     readonly files?: number;
     readonly chunks?: number;
-    readonly vectors?: number;
     readonly discoveryState?: string;
-    readonly semantic: SemanticState;
-    readonly semanticReadiness?: Record<string, unknown>;
     readonly legacyAdoption?: Record<string, unknown>;
-    readonly semanticCompleted?: number;
-    readonly semanticSelected?: number;
     readonly freshness: FreshnessState;
     readonly liveSourceVerified?: boolean;
-    readonly vectorsEnabled?: boolean;
-    readonly localModelReady?: boolean;
     readonly versionsMatch?: boolean | null;
     readonly runtimeVersions?: readonly FactRow[];
     readonly workPhase?: string;
@@ -181,7 +170,6 @@ export interface SearchResultView {
     readonly limit: number;
     readonly truncated: boolean;
     readonly publication?: string;
-    readonly semantic?: SemanticState;
     readonly hits: readonly HitView[];
     readonly warnings: readonly string[];
 }

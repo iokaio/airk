@@ -354,11 +354,12 @@ fn in_place_upgrade_commands_are_refused_before_any_state_access() -> Result<()>
             service
                 .args(["__airk_role", "service-foreground", "--runtime-dir"])
                 .arg(root.path());
-            let output = run(&service)?;
+            let output = run(&service).context("ordinary startup with a retired upgrade fence")?;
+            let stderr = String::from_utf8_lossy(&output.stderr);
             ensure!(
                 !output.status.success()
-                    && String::from_utf8_lossy(&output.stderr)
-                        .contains("catalog upgrade is pending"),
+                    && stderr.contains("catalog upgrade is pending")
+                    && stderr.contains("fresh setup and rebuild every index"),
                 "ordinary service started before catalog settlement: {output:?}"
             );
             assert_eq!(

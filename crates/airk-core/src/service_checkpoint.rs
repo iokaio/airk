@@ -27,6 +27,8 @@ pub struct UpgradeCheckpointObservation {
     pub sealed_workers: usize,
     pub state_sha256: Option<Sha256Digest>,
     pub native_packet_sha256: Option<Sha256Digest>,
+    /// Retained for replies from a schema-1 predecessor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<CompletionObservation>,
     pub blocked_code: Option<String>,
     pub blocked_details: Option<String>,
@@ -34,7 +36,8 @@ pub struct UpgradeCheckpointObservation {
 impl UpgradeCheckpointObservation {
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            self.schema == 1
+            matches!(self.schema, 1 | 2)
+                && (self.schema == 1 || self.provider.is_none())
                 && self.pending_operations.is_none_or(|count| count <= 32_768)
                 && self.sealed_workers <= 1024
                 && self
@@ -63,10 +66,10 @@ impl UpgradeCheckpointObservation {
                 self.pending_operations == Some(0)
                     && self.state_sha256.is_some()
                     && self.native_packet_sha256.is_some()
-                    && self
-                        .provider
-                        .as_ref()
-                        .is_some_and(|provider| provider.state == CompletionState::Complete)
+                    && (self.schema == 2
+                        || self.provider.as_ref().is_some_and(|provider| {
+                            provider.state == CompletionState::Complete
+                        }))
                     && self.blocked_code.is_none()
                     && self.blocked_details.is_none(),
                 "checkpoint_ready lacks native completion proof"

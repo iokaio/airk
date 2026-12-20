@@ -4,11 +4,7 @@
 //! Every publication of the current index goes through `CurrentUpdater` and
 //! becomes one `PlainWriter::publish`. Extraction payloads travel with the
 //! batch (`PlainPayloads`); a caller without them (producer imports, policy
-//! trims, semantic rebinds) reuses the payload already stored for the file.
-//! Vectors are not computed here: a configured model marks selected files
-//! pending and selects the vector pipeline; embedding is a later step.
-use airk_core::{model_objects::ModelObjectSet, vector_selection::VectorSelectionPolicy};
-use airk_retrieval::model::{EmbeddingCacheContext, EmbeddingModel};
+//! trims) reuses the payload already stored for the file.
 use airk_store::{
     FileStore, WriterLock,
     current::{
@@ -18,7 +14,6 @@ use airk_store::{
             CapturedPayload, PlainChange, PlainPublication, PlainRead, PlainResource, PlainUpsert,
         },
     },
-    index::VectorSetup,
     quota::{Quota, Reservation},
 };
 use anyhow::{Context, Result, ensure};
@@ -26,15 +21,6 @@ use std::collections::BTreeMap;
 
 /// Extractions captured by the scan, by path, waiting for their batch.
 pub(crate) type PlainPayloads = BTreeMap<String, CapturedPayload>;
-
-pub struct SemanticUpdate<'a> {
-    pub model: &'a EmbeddingModel,
-    pub objects: ModelObjectSet,
-    pub selection: &'a VectorSelectionPolicy,
-    pub cache: EmbeddingCacheContext<'a>,
-    /// Publish exact evidence and retire incompatible vectors before inference.
-    pub defer: bool,
-}
 
 pub struct LexicalPublicationWork {
     pub changed: airk_store::current::lexical::LexicalWork,
@@ -44,7 +30,6 @@ pub struct CurrentUpdateResult {
     pub commit: CurrentCommit,
     pub lexical: LexicalPublicationWork,
     pub graph: GraphStatistics,
-    pub occurrences: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,8 +65,6 @@ pub(crate) struct PlainOptions<'a> {
     pub moves: Option<&'a BTreeMap<String, String>>,
     /// Recount every file after this batch (a configuration change).
     pub recount: bool,
-    /// The vector dimensions of the configured model, when known.
-    pub dimensions: Option<usize>,
 }
 
 impl CurrentUpdater<'_> {
@@ -90,9 +73,8 @@ impl CurrentUpdater<'_> {
     pub fn apply(
         &self,
         changes: &[ArtifactChange],
-        semantic: Option<SemanticUpdate<'_>>,
     ) -> Result<CurrentUpdateResult> {
-        self.apply_observed(changes, semantic, &mut |_| {})
+        self.apply_observed(changes, &mut |_| {})
     }
 
     /// Progress notifications occur only after their durable boundary. An
@@ -101,27 +83,17 @@ impl CurrentUpdater<'_> {
     pub fn apply_observed(
         &self,
         changes: &[ArtifactChange],
-        semantic: Option<SemanticUpdate<'_>>,
         observer: &mut dyn FnMut(CurrentUpdateStage),
     ) -> Result<CurrentUpdateResult> {
-        let options = PlainOptions {
-            dimensions: semantic.as_ref().map(|s| s.model.dimensions()),
-            ..Default::default()
-        };
-        self.apply_plain(changes, &[], options, observer)
+        self.apply_plain(changes, &[], PlainOptions::default(), observer)
     }
 
     pub fn apply_with_resources(
         &self,
         changes: &[ArtifactChange],
-        semantic: Option<SemanticUpdate<'_>>,
         resources: &[airk_store::current::resources::ResourceChange],
     ) -> Result<CurrentUpdateResult> {
-        let options = PlainOptions {
-            dimensions: semantic.as_ref().map(|s| s.model.dimensions()),
-            ..Default::default()
-        };
-        self.apply_plain(changes, resources, options, &mut |_| {})
+        self.apply_plain(changes, resources, PlainOptions::default(), &mut |_| {})
     }
 
     /// One scan batch, with the extractions the scan captured for it.
@@ -172,8 +144,6 @@ impl CurrentUpdater<'_> {
             .context("current sequence overflow")?;
         let resources = self.plain_resources(&read, resources, changes, next)?;
         let roots = configuration.map(|c| c.roots.clone()).unwrap_or_default();
-        let model = configuration.and_then(|c| c.model.as_ref());
-        let selection = configuration.map(|c| &c.vector_selection);
         let mut plain = Vec::with_capacity(changes.len());
         let mut metadata_bytes = 0usize;
         for change in changes {
@@ -205,52 +175,16 @@ impl CurrentUpdater<'_> {
                         metadata_bytes <= airk_store::current::MAX_CURRENT_METADATA_READ_BYTES,
                         "current captured metadata admission exceeded"
                     );
-                    let vector_pending = match (model, selection) {
-                        (Some(_), Some(selection)) => {
-                            let profile = artifact
-                                .retained
-                                .as_ref()
-                                .and_then(|retained| retained.profile.as_ref())
-                                .context("current profile missing")?;
-                            selection
-                                .decision(&artifact.path, profile, &artifact.language)?
-                                .eligible
-                        }
-                        _ => false,
-                    };
                     plain.push(PlainChange::Upsert(Box::new(PlainUpsert {
                         input: input.as_ref().clone(),
                         file,
                         captured,
-                        vector_pending,
                     })));
                 }
             }
         }
         drop(read);
-        let model_replacement = if self.configuration.is_some() {
-            self.store
-                .begin_local_model_replacement(self.writer, self.scope, model)?
-        } else {
-            None
-        };
         let mut writer = self.store.plain_writer(self.writer)?;
-        // Vectors follow the applied model: a new pipeline starts an empty
-        // generation and returns every selected file to pending.
-        let vectors_reconfigured = if self.configuration.is_some() {
-            match (model, options.dimensions) {
-                (Some(objects), Some(dimensions)) => {
-                    writer.configure_vectors(Some(&VectorSetup {
-                        dimensions: u32::try_from(dimensions)?,
-                        pipeline: objects.pipeline_digest,
-                    }))?
-                }
-                (Some(_), None) => false,
-                (None, _) => writer.configure_vectors(None)?,
-            }
-        } else {
-            false
-        };
         crate::service_execution::progress_prepared(changes.len() as u64);
         observer(CurrentUpdateStage::Prepared);
         crate::service_execution::progress_phase(
@@ -267,18 +201,10 @@ impl CurrentUpdater<'_> {
             .context("publish current batch")?;
         crate::service_execution::progress_committed(changes.len() as u64);
         observer(CurrentUpdateStage::Committed);
-        let mut maintenance_error = model_replacement
-            .and_then(|replacement| replacement.reclaim().err())
-            .map(crate::diagnostics::index_maintenance_error);
-        if vectors_reconfigured
-            && let Err(error) = self.store.reclaim_obsolete_vector_generations(self.writer)
-        {
-            maintenance_error = Some(crate::diagnostics::index_maintenance_error(error));
-        }
         Ok(CurrentUpdateResult {
             commit: CurrentCommit {
                 token: committed.token,
-                maintenance_error,
+                maintenance_error: None,
             },
             lexical: LexicalPublicationWork {
                 changed: airk_store::current::lexical::LexicalWork {
@@ -287,7 +213,6 @@ impl CurrentUpdater<'_> {
                 },
             },
             graph: GraphStatistics::default(),
-            occurrences: 0,
         })
     }
 

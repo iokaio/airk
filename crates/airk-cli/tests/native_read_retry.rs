@@ -154,17 +154,11 @@ fn readiness_pair() -> Result<(Value, Value)> {
     let mut available = json!({
         "request_id":"one", "items":["x".repeat(4096)],
         "discovery_readiness":{"version":1,"state":"ready","epoch":"00".repeat(16),
-            "processed_artifacts":2,"committed_artifacts":2,"total_artifacts":2,"failure":null},
-        "semantic_readiness":{"version":1,"state":"disabled","default_search_policy":"partial_hybrid",
-            "selected_artifacts":0,"completed_artifacts":0,"selected_units":null,"completed_units":0,
-            "first_ready_unix_ms":null,"fully_ready_unix_ms":null,
-            "selection_digest":airk_core::vector_selection::VectorSelectionPolicy::default().digest()?,
-            "pipeline_digest":null,"failure":null}
+            "processed_artifacts":2,"committed_artifacts":2,"total_artifacts":2,"failure":null}
     });
     let mut unavailable = available.clone();
     let fields = unavailable.as_object_mut().unwrap();
     fields.remove("discovery_readiness");
-    fields.remove("semantic_readiness");
     fields.insert(
         "discovery_observation".into(),
         json!("unavailable_after_read"),
@@ -215,7 +209,6 @@ fn optional_readiness_normalization_checks_original_headroom_and_fixture_state()
         ("/source_verification/limits/receipt_bytes_budget", json!(1)),
         ("/discovery_readiness/committed_artifacts", json!(3)),
         ("/discovery_readiness/state", json!("partial")),
-        ("/semantic_readiness/state", json!("ready")),
     ] {
         let (mut a, mut b) = readiness_pair()?;
         *a.pointer_mut(pointer).unwrap() = value;
@@ -224,7 +217,7 @@ fn optional_readiness_normalization_checks_original_headroom_and_fixture_state()
         assert_eq!((a, b), original, "failed validation mutated the inputs");
     }
     let (mut a, mut b) = readiness_pair()?;
-    a["semantic_readiness"]["unexpected"] = json!(true);
+    a["discovery_readiness"]["unexpected"] = json!(true);
     assert!(read_retry::normalize_dated_readiness_pair(&mut a, &mut b, 2).is_err());
     let (mut a, mut b) = readiness_pair()?;
     b["discovery_readiness"] = a["discovery_readiness"].clone();
@@ -830,7 +823,6 @@ fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result
         fs::write(root.path().join(name), original)?;
     }
     let service = common::Service::start(root.path(), data.path(), "read-retry");
-    service.configure(airk_cli::service_configuration::Draft::Vectors { enabled: false });
     service.job(JobKind::Index);
     ensure!(
         matches!(service.request(ControlMethod::Pause { project: service.project.binding, paused:true }),

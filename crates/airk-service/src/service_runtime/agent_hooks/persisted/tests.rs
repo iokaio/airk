@@ -800,7 +800,6 @@ fn search_replies_report_truncation_and_the_file_cap() {
     let reply = |count: usize, truncated: bool| SearchResponse {
         execution: None,
         publication: None,
-        semantic_readiness: None,
         discovery_readiness: None,
         generation: 1,
         collection: "c".into(),
