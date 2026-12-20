@@ -70,8 +70,7 @@ for a project created by `airk library setup`, projects with one or several
 indexes, and an empty project. It uses `test-i4-fixture` and
 `AIRK_ISOLATED_FIXTURE_CLIENT`. The clipped citation case compares the same
 search through the native CLI and framed editor session using the debug I4
-client selected by `AIRK_TEST_I4_CONSOLE`. The old interactive console journeys
-belonged to the retired terminal Workbench route.
+client selected by `AIRK_TEST_I4_AIRKCTL`.
 
 The MCP regression `frozen_find_observations_preserve_exact_results_through_native_and_framed_mcp` publishes two local indexes once, then drives the same Find evidence through the direct adapter and an in-memory framed MCP connection. The test scripts the second member's response and checks the complete envelope, member coverage, rank count and continuation against each case. A cancellation message reaches an admitted reader before the test releases its response. Run it with `cargo nextest run -p airk-mcp --lib -E 'test(frozen_find_observations)' --locked --timings`.
 

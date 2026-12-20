@@ -5,7 +5,7 @@
 use airk_core::{Citation, publication::InventoryFile};
 use airk_kernel::Kernel;
 use airk_store::{
-    current::{CapturedInput, collection::CollectionState},
+    current::CapturedInput,
     index::{Handle, HandleKind, IndexReader, LexicalQuery, PathLookup, Selector, SelectorKind},
 };
 use anyhow::{Context, Result};
@@ -50,12 +50,13 @@ fn inventory(reader: &IndexReader, path: &str) -> Result<InventoryFile> {
     Ok(serde_json::from_slice(&row.metadata)?)
 }
 
-fn state(reader: &IndexReader) -> Result<CollectionState> {
-    CollectionState::decode_canonical(
-        &reader
-            .meta("collection_state")?
-            .context("collection state missing")?,
-    )
+fn state(reader: &IndexReader) -> Result<serde_json::Value> {
+    let bytes = reader
+        .meta("collection_state")?
+        .context("collection state missing")?;
+    let state: serde_json::Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(state["version"], "airk.index.collection/3");
+    Ok(state)
 }
 
 fn token(term: &str) -> String {
@@ -202,13 +203,14 @@ fn cold_index_writes_records_payloads_chunks_lexical_selectors_and_state() -> Re
         ["src/alpha.rs"]
     );
     let state = state(&reader)?;
-    assert_eq!(state.counts.files, 4);
+    assert_eq!(state["counts"]["files"], 4);
     let source_bytes = [ALPHA, NOTES, PLAIN, MOVED]
         .iter()
         .map(|s| s.len() as u64)
         .sum::<u64>();
-    assert_eq!(state.counts.source_bytes, source_bytes);
-    assert!(state.configuration.model.is_none());
+    assert_eq!(state["counts"]["source_bytes"], source_bytes);
+    assert!(state["configuration"].get("model").is_none());
+    assert!(state["configuration"].get("vector_selection").is_none());
     let scope: serde_json::Value =
         serde_json::from_slice(&reader.meta("scope")?.context("scope")?)?;
     assert_eq!(scope["collection"], "default");
@@ -321,7 +323,7 @@ fn rescans_publish_only_what_changed_and_keep_identities() -> Result<()> {
             .is_none()
     );
     assert_eq!(lexical(&after_delete, &["pinecone"])?, ["docs/notes.md"]);
-    assert_eq!(state(&after_delete)?.counts.files, 3);
+    assert_eq!(state(&after_delete)?["counts"]["files"], 3);
     Ok(())
 }
 
@@ -346,7 +348,7 @@ fn full_rebuild_replaces_every_file_and_keeps_identities() -> Result<()> {
     ] {
         assert!(after.file(path)?.context("row")?.changed_sequence > sequence);
     }
-    assert_eq!(state(&after)?.counts.files, 4);
+    assert_eq!(state(&after)?["counts"]["files"], 4);
     Ok(())
 }
 

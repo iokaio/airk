@@ -1329,8 +1329,9 @@ mod ownership_tests {
         let mut listener = local_ipc::Listener::bind(&endpoint)?;
         let (sent, submitted) = tokio::sync::oneshot::channel();
         let (release, finish) = tokio::sync::oneshot::channel();
-        let receipt: airk_mcp::response::StatusReceipt =
-            serde_json::from_value(serde_json::json!({"freshness":"cd".repeat(32)}))?;
+        let receipt: airk_mcp::response::StatusReceipt = serde_json::from_value(
+            serde_json::json!({"schema":"airk.status.receipt/2","freshness":"cd".repeat(32)}),
+        )?;
         let peer = tokio::spawn(async move {
             let mut stream = listener.accept().await?;
             let query: Query = local_ipc::read_message(&mut stream, Duration::from_secs(5))
@@ -1646,8 +1647,9 @@ mod ownership_tests {
         };
         owner.source_scope(old);
         let captured = owner.receipt_fence();
-        let receipt: airk_mcp::response::StatusReceipt =
-            serde_json::from_value(serde_json::json!({"freshness":"cd".repeat(32)}))?;
+        let receipt: airk_mcp::response::StatusReceipt = serde_json::from_value(
+            serde_json::json!({"schema":"airk.status.receipt/2","freshness":"cd".repeat(32)}),
+        )?;
         owner.source_scope(SourceFence { revision: 8, ..old });
         owner.adopt_receipt(captured, receipt);
         assert_eq!(owner.receipt(), Default::default());
@@ -1675,7 +1677,9 @@ mod ownership_tests {
         }));
         let mut cached = CachedStatus::new(CacheScope::Source(fence), &result).unwrap();
         cached.observed_unix_ms = 123;
-        let receipt = serde_json::from_value(serde_json::json!({"freshness":"cd".repeat(32)}))?;
+        let receipt = serde_json::from_value(
+            serde_json::json!({"schema":"airk.status.receipt/2","freshness":"cd".repeat(32)}),
+        )?;
         let authority = owner.authority.lock().unwrap().generation;
         let snapshot = Snapshot {
             authority,

@@ -432,8 +432,8 @@ async fn compare(
 
 fn assert_project_free_command_catalog(reply: &Value) -> Result<()> {
     // The reviewed T04c roster had 150 paths, including the root. T05b
-    // retires service setup, and Decision 180 removes package-only paths.
-    const PUBLIC_PATHS: u64 = 150 - 1;
+    // retires service setup and C6 removes model-catalog.
+    const PUBLIC_PATHS: u64 = 150 - 2;
     const PAGE_LINES: u64 = PUBLIC_PATHS + 2;
     assert_bounded_help_page(reply, 1, PAGE_LINES, PAGE_LINES, None)?;
     let contents = reply["content"].as_str().context("command list")?;
@@ -463,11 +463,11 @@ fn assert_project_free_command_catalog(reply: &Value) -> Result<()> {
     ] {
         assert!(commands.contains(&expected), "missing command {expected}");
     }
-    assert!(
-        !commands.iter().any(|path| {
-            *path == "airk service setup" || path.starts_with("airk service setup ")
-        })
-    );
+    assert!(!commands.iter().any(|path| {
+        *path == "airk model-catalog"
+            || *path == "airk service setup"
+            || path.starts_with("airk service setup ")
+    }));
     Ok(())
 }
 

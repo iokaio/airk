@@ -220,7 +220,7 @@ def owned_client_fixture():
         temporary.cleanup()
 
 # Parse can already have partial work; never replay that finite execution here.
-RETRYABLE_TOOLS = TOOLS - {"airk_parse"}
+RETRYABLE_TOOLS = (TOOLS - {"airk_parse"}) | {"airk_find_code", "airk_related_code"}
 
 # The public MCP catalog is distinct from the native CLI's compatible aliases.
 MCP_TOOLS = {tool_names.public(name) for name in TOOLS} | {"projects"}
@@ -337,6 +337,17 @@ def scope_refusal(envelope, *, configured=True):
                 else ("list_scopes",))
     assert all(action in message for action in recovery), envelope
     return error
+
+
+def loopback_scope_refusal(envelope):
+    """The public transport refuses this evidence before resolving the index."""
+    assert envelope.get("isError") is True, envelope
+    body = tool_value(envelope)
+    if "structuredContent" in envelope:
+        assert envelope["structuredContent"] == body, envelope
+    assert body.get("error", {}).get("code") == "scoped_read_unavailable", envelope
+    assert not any(field in body for field in ("read_scope", "hits", "results", "publication")), body
+
 
 def assert_legacy_query_scope(value):
     """The public discovery addition must never broaden a legacy connection."""
@@ -1523,6 +1534,22 @@ class Fixture:
         envelope, _ = read_envelope(read, deadline)
         return envelope
 
+    def owner_tool(self, name, tool, arguments, deadline=None):
+        """One complete read on the same-user owner pipe, with explicit index authority."""
+        listing = tool == "list_scopes"
+        method = {"tools_call": {
+            "tool": tool if listing else tool_names.native(tool), "arguments": arguments,
+            "selection": {"open": {"index_ids": [] if listing else [self.scopes[name]["index_id"]],
+                                   "index_set_ids": []}},
+            "response_mode": "full", "usage_client": "unknown",
+        }}
+        with owner_session(self, deadline=deadline) as (exchange, _, _):
+            reply = exchange({"control": {"method": method}})
+        assert reply["status"] == "control", reply
+        response = reply["response"]
+        assert response["status"] == "tool_result", response
+        return response["result"]
+
     def http_endpoint(self):
         """Tokenless discovery: the CLI endpoint record must equal the owner-private endpoint.json."""
         transport = http_transport()
@@ -1597,27 +1624,38 @@ class Fixture:
             transport = http_transport()
             arguments = {"view": "projects"}
             scope = network.api_read("query_scope", arguments)
+            if self.cli is not None:
+                loopback_scope_refusal(scope)
+                scope = self.owner_tool(name, "query_scope", arguments)
             cli = self.open_tool(name, "airk_query_scope", arguments)
-            assert transport.parity_envelope(scope) == transport.parity_envelope(cli), "Complete open-path CLI/API query scope differs"
+            assert transport.parity_envelope(scope) == transport.parity_envelope(cli), "Complete protected query scope differs"
             # U110: a read that names no scope is refused identically on both surfaces.
             search = {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"}
             configured = self.cli is not None
-            scope_refusal(network.api_read("search_passages", search, scoped=False), configured=configured)
+            refused = network.api_read("search_passages", search, scoped=False)
+            if configured:
+                loopback_scope_refusal(refused)
+            else:
+                scope_refusal(refused, configured=False)
             workspace = str(self.owner)  # absolute, and no workspace default is stored
             api_refused = network.api_read("search_passages", {**search, "workspace": workspace})
             code, cli_refused = self.open_call(name, "airk_search", search, workspace=workspace)
             assert code == 1, "CLI open read without a stored workspace default was not refused"
-            scope_refusal(api_refused, configured=configured)
             scope_refusal(cli_refused, configured=configured)
-            assert transport.parity_envelope(api_refused) == transport.parity_envelope(cli_refused), "Complete scope_required refusal differs"
+            if configured:
+                loopback_scope_refusal(api_refused)
+            else:
+                scope_refusal(api_refused, configured=False)
+                assert transport.parity_envelope(api_refused) == transport.parity_envelope(cli_refused), "Complete scope_required refusal differs"
             if configured and workbench:
                 # Exercise the operator recovery with the exact refused search on both
                 # transports. The fixture's own index was selected during native setup.
                 index_id = self.scopes[name]["index_id"]
                 recovered, _ = read_envelope(
-                    lambda until: network.api_read("search_passages", {**search, "index_ids": [index_id]}, scoped=False),
+                    lambda until: self.owner_tool(name, "search_passages", search, until),
                     time.monotonic() + 60)
                 cli_recovered = self.open_tool(name, "airk_search", search)
+                assert transport.parity_envelope(recovered) == transport.parity_envelope(cli_recovered)
                 for envelope in (recovered, cli_recovered):
                     assert result_scope(envelope) == {"source": "named", "index_ids": [index_id]}, envelope
                     assert tool_value(envelope)["hits"], envelope
@@ -1677,22 +1715,30 @@ class Fixture:
                         ("find_code", {"query": "polar_fixture_0"}),
                         ("related_code", {"target": "polar_fixture_0"}),
                         ("airk_help", {"question": "How do I install the hooks for Claude Code?"})), 20):
-                    if tool in DEFAULT_OFF_AGENT_TOOLS:
-                        # The catalog lists this tool and default settings keep it
-                        # off. Each surface is asked once, never replayed, and must
-                        # give the same typed refusal that names the setting.
-                        setting = DEFAULT_OFF_AGENT_TOOLS[tool]
-                        refused, api_refused = mcp_call(tool, arguments, identifier), api_read(tool, arguments)
-                        assert_tool_disabled(refused, tool, setting)
-                        assert_tool_disabled(api_refused, tool, setting)
-                        # The two transports wrap the refusal differently, so the
-                        # complete refusal bodies are compared.
-                        assert tool_value(refused) == tool_value(api_refused), \
-                            f"{tool} disabled refusal differs between MCP and the JSON API"
-                        continue
-                    def read_agent(until):
-                        return mcp_call(tool, arguments, identifier, until)
-                    envelope, api_reply = read_agent_pair(read_agent, api_read, tool, arguments)
+                    if tool == "airk_help":
+                        envelope, api_reply = read_agent_pair(
+                            lambda until: mcp_call(tool, arguments, identifier, until),
+                            api_read, tool, arguments)
+                    else:
+                        mcp_reply = mcp_call(tool, arguments, identifier)
+                        json_reply = api_read(tool, arguments)
+                        native_tool = tool_names.native(tool)
+                        if tool in DEFAULT_OFF_AGENT_TOOLS:
+                            setting = DEFAULT_OFF_AGENT_TOOLS[tool]
+                            refused = self.owner_tool(name, tool, arguments)
+                            code, cli_refused = self.open_call(name, native_tool, arguments)
+                            assert code == 1
+                            for reply in (mcp_reply, json_reply, refused, cli_refused):
+                                assert_tool_disabled(reply, tool, setting)
+                            assert tool_value(mcp_reply) == tool_value(json_reply)
+                            assert tool_value(refused) == tool_value(cli_refused)
+                            continue
+                        loopback_scope_refusal(mcp_reply)
+                        loopback_scope_refusal(json_reply)
+                        envelope, _ = read_envelope(
+                            lambda until: self.owner_tool(name, tool, arguments, until),
+                            time.monotonic() + 60)
+                        api_reply = self.open_tool(name, native_tool, arguments)
                     assert envelope.get("isError") is not True, envelope
                     body = tool_value(envelope)
                     if tool == "find_code":
@@ -1708,7 +1754,7 @@ class Fixture:
 
         def operator_read(tool, arguments, identifier, until=None):
             if api_read is not None:
-                return api_read(tool, arguments)
+                return self.owner_tool(name, tool, arguments, until)
             return mcp_call(tool, arguments, identifier, until)
 
         def read(until):
@@ -1786,13 +1832,9 @@ def mixed_mcp_clients(fixture, project):
             "lifecycles": [mode for mode, _ in modes], "reconnect": True, "same_project_reads": True}
 
 
-def airkctl_session_smoke(fixture):
-    """One real `airk session` (session/2, contracts §3.7) against the owned service.
-
-    hello and a control health relay, then end of input. airk is the client
-    under test; the service identity it relays must be the observed airk instance.
-    Frames are a 4-byte big-endian length then JSON; events are recorded, not replied to.
-    """
+@contextmanager
+def owner_session(fixture, *, deadline=None):
+    """Open a framed session to the owned service and verify the CLI identity at hello."""
     assert fixture.cli is not None, "The session smoke needs the split pair's airk"
     child = subprocess.Popen(fixture.user_command("--service-runtime-dir", fixture.control, "session"),
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -1816,10 +1858,12 @@ def airkctl_session_smoke(fixture):
         child.stdin.write(len(encoded).to_bytes(4, "big") + encoded)
         child.stdin.flush()
     events = []
-    def reply(identifier):
-        deadline = time.monotonic() + 60
+    def exchange(request):
+        identifier = uuid.uuid4().hex
+        until = min(time.monotonic() + 60, deadline if deadline is not None else float("inf"))
+        send(identifier, request)
         while True:
-            frame = frames.get(timeout=remaining(deadline, 60))
+            frame = frames.get(timeout=remaining(until, 60))
             assert frame is not None and "invalid_frame" not in frame, f"airk session closed or framed invalidly: {frame}"
             if "event" in frame:
                 events.append(frame["event"].get("kind"))
@@ -1827,21 +1871,13 @@ def airkctl_session_smoke(fixture):
             assert frame.get("id") == identifier, frame
             return frame["outcome"]
     try:
-        hello_id, health_id = uuid.uuid4().hex, uuid.uuid4().hex
-        send(hello_id, {"hello": {"protocol": 2, "client": {"name": "airk-native-check", "version": "fixture"},
-                                  "i2_contracts": [1]}})
-        hello = reply(hello_id)
+        hello = exchange({"hello": {"protocol": 2, "client": {"name": "airk-native-check", "version": "fixture"},
+                                    "i2_contracts": [1]}})
         assert hello["status"] == "hello" and hello["protocol"] == 2, hello
         assert hello["executable_sha256"] == file_sha256(fixture.cli), "Session hello names another airk image"
-        send(health_id, {"control": {"method": "health"}})
-        relayed = reply(health_id)
-        assert relayed["status"] == "control", relayed
-        observation = relayed["response"]["observation"]
-        expected = fixture.rpc("health")["observation"]
-        assert observation["instance"] == expected["instance"], "Session relayed another service instance"
-        assert observation["executable_sha256"] == file_sha256(fixture.binary), "Session relayed another service image"
         if "service_instance" in hello:
-            assert hello["service_instance"] == expected["instance"], hello
+            assert hello["service_instance"] == fixture.managed_health["instance"], hello
+        yield exchange, hello, events
         child.stdin.close()
         child.wait(timeout=30)
         errors = child.stderr.read()
@@ -1850,6 +1886,16 @@ def airkctl_session_smoke(fixture):
         if child.poll() is None:
             child.kill()  # Only this owned airkctl child; the service is never signaled.
             child.wait(timeout=15)
+
+
+def airkctl_session_smoke(fixture):
+    with owner_session(fixture) as (exchange, hello, events):
+        relayed = exchange({"control": {"method": "health"}})
+        assert relayed["status"] == "control", relayed
+        observation = relayed["response"]["observation"]
+        expected = fixture.rpc("health")["observation"]
+        assert observation["instance"] == expected["instance"], "Session relayed another service instance"
+        assert observation["executable_sha256"] == file_sha256(fixture.binary), "Session relayed another service image"
     fixture.assert_alive()
     return {"protocol": hello["protocol"], "capabilities": hello["capabilities"], "control_relay": "health",
             "service_instance_matched": True, "events": events, "clean_exit": True}
@@ -1876,18 +1922,19 @@ def damaged_index_scope(fixture, project, data):
     for database in (data / "collections-1.4").rglob("index.sqlite3"):
         assert database.resolve(strict=True) == database and database.is_relative_to(fixture.owner), database
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=10)) as connection:
-            # Old SQLite indexes can use this same filename. Only select a
-            # proven plain catalog row for this fixture's saved registration.
+            # The current plain index owns this scope row. Select it only
+            # when its format and saved registration match the fixture.
             if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
                 continue
             format_row = connection.execute("SELECT CAST(value AS TEXT) FROM meta WHERE key='format'").fetchone()
-            if format_row != ("airk-index/1",):
+            if format_row != ("airk-index/2",):
                 continue
             row = connection.execute("SELECT value FROM meta WHERE key='scope'").fetchone()
             assert row is not None and isinstance(row[0], bytes), database
             scope = json.loads(row[0])
             if scope["collection"] == project:
                 assert Path(scope["root"]).samefile(fixture.projects[project]["root"]), database
+                assert scope["incarnation"] == database.parent.name, database
                 candidates.append((database, row[0]))
     assert len(candidates) == 1, [database for database, _ in candidates]
     database, original = candidates[0]
@@ -1916,7 +1963,7 @@ def retained_job_failure(fixture, project):
     with damaged_index_scope(fixture, project, data):
         failed = fixture.wait(fixture.enqueue(project, "index"), expected="failed")
         code = failed["outcome"]["code"]
-        assert code.startswith("index_") and code.endswith("metadata_incomplete"), failed
+        assert code == "index_current_scope_metadata_incomplete", failed
         deadline = time.monotonic() + 30
         while True:
             page = fixture.rpc({"logs": {"limit": 32}}, deadline=deadline)["page"]
@@ -2022,7 +2069,7 @@ def automatic_orphan_recovery(fixture, root):
 
 
 def cold_first_status(fixture, admission, *, case_deadline=None):
-    """Four real HTTPS clients; no diagnostics or index job."""
+    """Four cold client observations with HTTPS discovery and no index job."""
     assert admission in ("sequential", "concurrent")
     assert fixture.single_image and fixture.catalog_authority, "Cold clients require a reviewed HTTPS catalog runtime"
     sessions, failures = [], []
@@ -2050,7 +2097,7 @@ def cold_first_status(fixture, admission, *, case_deadline=None):
             if network.connection.sock is not None:
                 network.connection.sock.settimeout(budget)
             if fixture.cli is not None:
-                return network.api_read("index_status", {"index_ids": [selected["index_id"]]})
+                return fixture.owner_tool("cold", "index_status", {}, until)
             network.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                           "params": {"name": "index_status", "arguments": {"index_ids": [selected["index_id"]]}}})
             return network.receive(2)["result"]
@@ -2100,11 +2147,17 @@ def cold_first_status(fixture, admission, *, case_deadline=None):
         deadline = min(time.monotonic() + 60, case_deadline if case_deadline is not None else float("inf"))
         with ThreadPoolExecutor(max_workers=4) as pool:
             observations = list(pool.map(observe, sessions))
-        embedding = fixture.rpc("embedding_status", deadline=deadline)
-        assert embedding["status"] == "embedding_status" and embedding["loads"] == 0, embedding
+        if fixture.cli is not None:
+            # Public scope refusal is a separate disclosure check. The four
+            # concurrent first reads belong to the protected owner transport.
+            network = sessions[0]
+            network.connection.timeout = remaining(deadline, 60)
+            if network.connection.sock is not None:
+                network.connection.sock.settimeout(network.connection.timeout)
+            loopback_scope_refusal(network.api_read("index_status", {"index_ids": [selected["index_id"]]}))
         fixture.assert_alive()
         return {"admission": admission, "clients": 4, "observations": observations,
-                "diagnostic_warmup": False, "embedding_loads": 0}
+                "diagnostic_warmup": False}
     finally:
         active_error = sys.exc_info()[1]
         cleanup_errors = []
@@ -2138,7 +2191,7 @@ def qualify_cold(runtime, *, preserve_pair_metadata=False):
                 (owner / "cold-status.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
                 results.append(result)
             remaining(case_deadline, 240)
-    return {"schema": 1, "runtime_manifest_sha256": file_sha256(runtime / "airk-install.json"),
+    return {"schema": 2, "runtime_manifest_sha256": file_sha256(runtime / "airk-install.json"),
             "cold_first_status": results}
 
 
@@ -2221,7 +2274,7 @@ def qualify(runtime, files, *, preserve_pair_metadata=False):
             rebuilt_read = fixture.tool("project-a", "airk_search", {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"})
             assert rebuilt_read["hits"] == a["hits"], rebuilt_read
             assert all(hashlib.sha256(path.read_bytes()).hexdigest() == expected for path, expected in original.items())
-            report = {"schema": 2, "version": json.loads((runtime / "airk-runtime.json").read_text(encoding="utf-8"))["version"],
+            report = {"schema": 3, "version": json.loads((runtime / "airk-runtime.json").read_text(encoding="utf-8"))["version"],
                       "runtime_manifest_sha256": hashlib.sha256((runtime / "airk-install.json").read_bytes()).hexdigest(),
                       "projects": 2, "files_per_project": files, "tools": len(TOOLS), "mcp_tools": mcp_tools, "missing_source_recovered_same_job": True,
                       "obsolete_request_automatically_published": automatic_healed,

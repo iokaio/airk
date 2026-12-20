@@ -14,7 +14,7 @@ fn feedback_cli_refuses_redirected_invocation() {
 }
 
 #[test]
-fn feedback_console_requires_a_terminal() {
+fn retired_workbench_console_refuses_redirected_invocation() {
     let result = std::process::Command::new(env!("CARGO_BIN_EXE_airk"))
         .args(["workbench", "--console", "--output", "json"])
         .env_remove("PATH")
@@ -23,12 +23,6 @@ fn feedback_console_requires_a_terminal() {
     assert!(!result.status.success());
     assert!(result.stdout.is_empty());
     let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
-    assert_eq!(error["code"], "usage");
-    assert!(error["message"].as_str().unwrap().contains("one-shot"));
-    assert!(
-        error["message"]
-            .as_str()
-            .unwrap()
-            .contains("Workbench needs interactive input and diagnostics")
-    );
+    assert_eq!(error["code"], "workbench_terminal_owner_unavailable");
+    assert_eq!(error["retryable"], false);
 }

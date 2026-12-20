@@ -86,7 +86,10 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(rows["dependency-policy"][-1], str(Path("/owned space/run/dependency-policy.json")))
         self.assertIn("--offline", rows["npm-inputs"])
         self.assertFalse(any("--download" in command for command in rows.values()))
-        self.assertEqual(rows["runtime-build"][-3], str(Path("/owned space/run/runtime")))
+        self.assertEqual(rows["runtime-build"][-6:], [
+            "--destination", str(Path("/owned space/run/runtime")), "--profile", "debug",
+            "--admin-inventory", str(Path("/owned space/run/admin-assets.json")),
+        ])
         args.download = True
         args.no_tests = False
         args.fast = True

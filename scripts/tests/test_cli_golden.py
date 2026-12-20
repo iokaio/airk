@@ -124,11 +124,9 @@ class CliGolden(unittest.TestCase):
         self.assertEqual(actual, expected)
 
     def test_retained_windows_golden_rows_match_the_reviewed_captures(self):
-        # 58 original rows from b3279d989 plus both model-catalog rows captured with
-        # AIRK_PRINT_MODEL_CATALOG_FIXTURES=1 and airkctl_model_catalog_matches_airk.
+        # The 58 original rows from b3279d989 remain byte-exact.
         # The digest keeps this check independent of Git history on shallow CI checkouts.
         preserved = {
-            "model-catalog",
             "service-legacy-list-missing",
             "service-logs-json",
             "service-logs-missing-text",
@@ -173,7 +171,7 @@ class CliGolden(unittest.TestCase):
         expected = {(case, mode) for case in preserved for mode in (False, True)}
         self.assertCountEqual([identity for identity, _ in rows], expected)
         self.assertEqual(sha256(b"".join(data for _, data in rows)).hexdigest(),
-                         "25b5f5bc757c999fc1d8b48cd03a90ee6ba8ac5286956017428cf895b490b2a9")
+                         "1d293f88fbfc0c383ee51823feb5a732c61c82c6b53489df55cf1641c4a9c5d4")
 
 
 class Differential(unittest.TestCase):

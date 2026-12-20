@@ -767,7 +767,7 @@ class ContainerCheckTests(unittest.TestCase):
         after = result["publications_after_restart"]
         if split:
             self.assertEqual({key: value["generation"] for key, value in before.items()}, {"project-a": 2, "project-b": 2})
-            self.assertEqual(status_reads, {(1, "project-a"): 4, (1, "project-b"): 4, (2, "project-a"): 4, (2, "project-b"): 4})
+            self.assertEqual(status_reads, {(1, "project-a"): 5, (1, "project-b"): 5, (2, "project-a"): 4, (2, "project-b"): 4})
         if publication_moved:
             self.assertEqual(result["status"], "failed")
             self.assertEqual(before["project-b"]["token"], f"airk-r1:{'c' * 32}:2:{'b' * 64}")

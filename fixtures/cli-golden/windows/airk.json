@@ -914,32 +914,6 @@
    "stderr": "{\"airk_error\":1,\"code\":\"operation_failed\",\"message\":\"runtime installation is missing\",\"retryable\":false}\n"
   },
   {
-   "id": "model-catalog",
-   "argv": [
-    "model-catalog"
-   ],
-   "stdin": null,
-   "error_format": false,
-   "exit": 3,
-   "stdout_encoding": "utf-8",
-   "stdout": "",
-   "stderr_encoding": "utf-8",
-   "stderr": "airk: No AIRK installation was found for this user.\n"
-  },
-  {
-   "id": "model-catalog",
-   "argv": [
-    "model-catalog"
-   ],
-   "stdin": null,
-   "error_format": true,
-   "exit": 3,
-   "stdout_encoding": "utf-8",
-   "stdout": "",
-   "stderr_encoding": "utf-8",
-   "stderr": "{\"airkctl_error\":1,\"class\":\"service_missing\",\"code\":\"installation_not_found\",\"retryable\":false,\"message\":\"No AIRK installation was found for this user.\"}\n"
-  },
-  {
    "id": "help-bridge",
    "argv": [
     "bridge",
@@ -1330,34 +1304,6 @@
    "stdout": "",
    "stderr_encoding": "utf-8",
    "stderr": "airk: This command is not served by this AIRK Service version.\n"
-  },
-  {
-   "id": "help-model-catalog",
-   "argv": [
-    "model-catalog",
-    "--help"
-   ],
-   "stdin": null,
-   "error_format": false,
-   "exit": 0,
-   "stdout_encoding": "utf-8",
-   "stdout": "Print the offline model catalog and the CPU choice for this host\n\nUsage: airk model-catalog [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line [default: text] [possible values: json, text]\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n      --root <ROOT>\n          The project folder (default: the current folder) [default: .]\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n      --collection <COLLECTION>\n          [default: default]\n  -h, --help\n          Print help\n",
-   "stderr_encoding": "utf-8",
-   "stderr": ""
-  },
-  {
-   "id": "help-model-catalog",
-   "argv": [
-    "model-catalog",
-    "--help"
-   ],
-   "stdin": null,
-   "error_format": true,
-   "exit": 0,
-   "stdout_encoding": "utf-8",
-   "stdout": "Print the offline model catalog and the CPU choice for this host\n\nUsage: airk model-catalog [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line [default: text] [possible values: json, text]\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n      --project <PROJECT>\n          Catalog project ID, including its prj_ prefix\n      --root <ROOT>\n          The project folder (default: the current folder) [default: .]\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n      --collection <COLLECTION>\n          [default: default]\n  -h, --help\n          Print help\n",
-   "stderr_encoding": "utf-8",
-   "stderr": ""
   },
   {
    "id": "help-outline",

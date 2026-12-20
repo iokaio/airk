@@ -432,18 +432,18 @@ for line in sys.stdin:
         self.assertEqual(detail['failed_stages'], ['graceful_wait'])
         self.assertEqual(detail['owned_reap'], 'succeeded')
 
-    def test_probe_report_distinguishes_modes_with_opaque_query_identity(self):
+    def test_probe_report_preserves_opaque_lexical_identity_and_refuses_retired_modes(self):
         secret = 'PRIVATE_QUERY_TEXT'
-        observed = [BENCH.probe_identity(n, 'search', {'query': secret, 'mode': mode})
-                    for n, mode in enumerate(('lexical', 'vector', 'hybrid'))]
-        self.assertEqual([row['ordinal'] for row in observed], [0, 1, 2])
-        self.assertEqual([row['mode'] for row in observed], ['lexical', 'vector', 'hybrid'])
-        self.assertEqual([row['kind'] for row in observed], ['lexical', 'vector', 'hybrid'])
-        self.assertEqual(len({row['query_sha256'] for row in observed}), 1)
-        self.assertEqual(observed[0]['query_sha256'], BENCH.hashlib.sha256(secret.encode()).hexdigest())
+        observed = BENCH.probe_identity(1, 'search', {'query': secret, 'mode': 'lexical'})
+        self.assertEqual(observed, {'ordinal': 1, 'tool': 'search', 'kind': 'lexical', 'mode': 'lexical',
+                                    'query_sha256': BENCH.hashlib.sha256(secret.encode()).hexdigest()})
         self.assertNotIn(secret, json.dumps(observed))
-        self.assertEqual(BENCH.probe_identity(3, 'read_file', {'path': 'PRIVATE_PATH'})['kind'], 'excerpt')
-        self.assertNotIn('PRIVATE_PATH', json.dumps(BENCH.probe_identity(3, 'read_file', {'path': 'PRIVATE_PATH'})))
+        for mode in ('vector', 'hybrid'):
+            with self.subTest(mode=mode), self.assertRaisesRegex(BENCH.CampaignError, 'probe_kind_invalid'):
+                BENCH.probe_identity(1, 'search', {'query': secret, 'mode': mode})
+        excerpt = BENCH.probe_identity(2, 'read_file', {'path': 'PRIVATE_PATH'})
+        self.assertEqual(excerpt['kind'], 'excerpt')
+        self.assertNotIn('PRIVATE_PATH', json.dumps(excerpt))
 
     def test_environment_fields_are_minimal_and_unknown_capacity_stays_unmeasured(self):
         with patch.object(BENCH.platform, 'system', return_value='Windows'), \
@@ -526,7 +526,7 @@ for line in sys.stdin:
         self.assertIsNone(missing['first_status_p50_ms'])
 
     def test_probe_counters_preserve_initial_errors_then_later_usable_without_unbounded_log(self):
-        probes = [('search', {'query': 'PRIVATE_QUERY', 'mode': 'vector'}), ('read_file', {'path': 'PRIVATE_PATH'})]
+        probes = [('search', {'query': 'PRIVATE_QUERY', 'mode': 'lexical'}), ('read_file', {'path': 'PRIVATE_PATH'})]
         counter = BENCH.ProbeCounters(probes)
         counter.observe(0, {'is_error': True, 'code': 'native_tool_error'}, 12)
         for _ in range(100):
@@ -559,7 +559,7 @@ for line in sys.stdin:
 
     def test_independent_availability_retains_first_errors_then_reports_later_recovery(self):
         calls = []
-        probes = [('search', {'query': 'configuration', 'mode': 'vector'})]
+        probes = [('search', {'query': 'configuration', 'mode': 'lexical'})]
         counter = BENCH.ProbeCounters(probes)
         counter.observe(0, {'is_error': True, 'code': 'native_tool_error'}, 10)
         class Session:
@@ -582,7 +582,7 @@ for line in sys.stdin:
 
     def test_independent_availability_never_replays_uncertain_transport_failure(self):
         calls = []
-        probes = [('search', {'query': 'configuration', 'mode': 'vector'})]
+        probes = [('search', {'query': 'configuration', 'mode': 'lexical'})]
         counter = BENCH.ProbeCounters(probes)
         class Session:
             def __init__(self, *args, **kwargs): calls.append('new_session')
@@ -601,15 +601,15 @@ for line in sys.stdin:
         self.assertEqual(counter.report['probes'][0]['transport_protocol_failure'], 1)
 
     def test_workflow_completion_does_not_relabel_observed_probe_errors(self):
-        counter = BENCH.ProbeCounters([('search', {'query': 'configuration', 'mode': 'vector'})])
+        counter = BENCH.ProbeCounters([('search', {'query': 'configuration', 'mode': 'lexical'})])
         counter.observe(0, {'is_error': True, 'code': 'native_tool_error'}, 10)
         report = {'completed': True, 'corpora': [{'reopen': {'probe_summary': counter.report}}]}
         self.assertEqual(BENCH.observation_outcome(report), 'native_errors_observed')
 
     def test_initial_polling_keeps_failed_observations_before_later_usable_result(self):
-        probes = [('search', {'query': 'configuration', 'mode': 'vector'})]
+        probes = [('search', {'query': 'configuration', 'mode': 'lexical'})]
         first = {'initialize_ms': 1, 'first_status': {'is_error': False, 'index_state': 'available'},
-                 'reads': [{'ordinal': 0, 'tool': 'search', 'kind': 'vector', 'completed_ms': 2,
+                 'reads': [{'ordinal': 0, 'tool': 'search', 'kind': 'lexical', 'completed_ms': 2,
                             'is_error': True, 'code': 'native_tool_error'}], 'aborted': False}
         job_calls, search_calls = [], []
         class Fixture:
@@ -631,7 +631,7 @@ for line in sys.stdin:
         with patch.object(BENCH, 'sample', side_effect=sample), patch.object(BENCH, 'Session', Session), \
              patch.object(BENCH, 'enqueue_owned', return_value={'job': {'id': 'accepted', 'project': 'binding'}}), \
              patch.object(BENCH.time, 'sleep'):
-            result = BENCH.initial_index_campaign(Fixture(), 'project', probes, True)
+            result = BENCH.initial_index_campaign(Fixture(), 'project', probes)
         row = result['probe_summary']['probes'][0]
         self.assertEqual(row['observed'], 3)
         self.assertEqual(row['native_error'], 2)
@@ -641,7 +641,7 @@ for line in sys.stdin:
         self.assertEqual(len(job_calls), 2)
 
     def test_reopen_preserves_first_sample_before_availability_and_labels_single_restart(self):
-        probes = [('search', {'query': 'configuration', 'mode': 'vector'})]
+        probes = [('search', {'query': 'configuration', 'mode': 'lexical'})]
         events = []
         with tempfile.TemporaryDirectory() as temporary:
             fixture = SimpleNamespace(managed_installation=False, owner=Path(temporary), child=None, command_timeout=5,
@@ -664,7 +664,8 @@ for line in sys.stdin:
                      patch.object(BENCH, 'independent_availability', side_effect=availability):
                     result = BENCH.reopen_campaign(fixture, 'project', probes, 2)
             finally:
-                fixture.log.close()
+                if hasattr(fixture, 'log'):
+                    fixture.log.close()
         self.assertEqual(events, ['shutdown', 'service_start', 'sample', 'availability', 'sample'])
         self.assertEqual(result['service_restarts'], 1)
         self.assertEqual(result['first_after_restart_sample_index'], 0)

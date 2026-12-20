@@ -70,10 +70,7 @@ pub(crate) struct PlainOptions<'a> {
 impl CurrentUpdater<'_> {
     /// Apply a bounded sorted batch. An empty/no-op scan is handled by the
     /// caller without publication; an explicit full rebuild supplies all paths.
-    pub fn apply(
-        &self,
-        changes: &[ArtifactChange],
-    ) -> Result<CurrentUpdateResult> {
+    pub fn apply(&self, changes: &[ArtifactChange]) -> Result<CurrentUpdateResult> {
         self.apply_observed(changes, &mut |_| {})
     }
 

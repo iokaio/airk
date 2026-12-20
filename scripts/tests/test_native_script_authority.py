@@ -98,8 +98,7 @@ class NativeScriptAuthorityTests(unittest.TestCase):
         fixture.run = Mock(return_value=SimpleNamespace(stdout='{"native":true}'))
         for topology in ("split_pair", "single_image"):
             fixture.compatibility = {"topology": topology}
-            for view in ("quota_policy", "quota_status", "extraction_policy", "vector_selection",
-                         "vector_status", "roots", "scan_limits"):
+            for view in ("quota_policy", "quota_status", "extraction_policy", "roots", "scan_limits"):
                 with self.subTest(topology=topology, view=view):
                     self.assertEqual(fixture.project_setting("registered", view), {"native": True})
                     if topology == "split_pair":
@@ -109,11 +108,12 @@ class NativeScriptAuthorityTests(unittest.TestCase):
                     else:
                         expected = ("--catalog-session", "original-grant", "settings", view)
                     self.assertEqual(fixture.run.call_args.args, expected)
-        self.assertEqual(fixture.arguments.call_count, 5)
-        self.assertEqual(fixture.management_arguments.call_count, 9)
-        with self.assertRaisesRegex(AssertionError, "Unsupported"):
-            fixture.project_setting("registered", "unknown_future_view")
-        self.assertEqual(fixture.run.call_count, 14)
+        self.assertEqual(fixture.arguments.call_count, 3)
+        self.assertEqual(fixture.management_arguments.call_count, 7)
+        for view in ("vector_selection", "vector_status", "unknown_future_view"):
+            with self.subTest(view=view), self.assertRaisesRegex(AssertionError, "Unsupported"):
+                fixture.project_setting("registered", view)
+        self.assertEqual(fixture.run.call_count, 10)
 
     def test_replacement_requires_new_owned_storage_and_native_index_grant(self):
         with tempfile.TemporaryDirectory() as temporary:

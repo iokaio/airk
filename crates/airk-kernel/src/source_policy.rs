@@ -1430,7 +1430,7 @@ mod tests {
         );
         let status = reopened.status_summary()?;
         assert_eq!(status["index_state"], "unavailable");
-        assert_eq!(status["error"]["code"], "source_policy_unavailable");
+        assert_eq!(status["index_error"]["code"], "source_policy_unavailable");
         assert!(reopened.list_files("", 10, 8192).is_err());
         assert!(root.join("blocked/private.rs").is_file());
         let owner = reopened.store.directory().join("current-owner.json");

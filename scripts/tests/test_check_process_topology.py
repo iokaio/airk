@@ -46,7 +46,6 @@ class TopologyTests(unittest.TestCase):
             proc(1, "runtime", "managed-serve"),
             proc(2, "service", "session"),
             proc(3, "service", "session"),
-            proc(4, "__airk_pdf_worker"),
         ]
         self.assertEqual(
             MODULE.evaluate(processes, services=1, max_sessions=2, allow_one_shots=False), [])
@@ -56,15 +55,13 @@ class TopologyTests(unittest.TestCase):
             proc(1, "serve"),
             proc(2, "serve"),
             proc(3, "service", "session"),
-            proc(4, "__airk_pdf_worker"),
-            proc(5, "__airk_pdf_worker"),
             proc(6, "project-worker"),
             proc(7, "runtime", "location"),
         ]
         failures = MODULE.evaluate(processes, services=1, max_sessions=0, allow_one_shots=False)
         joined = "\n".join(failures)
         for expected in ("worker role process", "expected 1 service", "at most 0 window",
-                         "more than one PDF", "one-shot(s) still running"):
+                         "one-shot(s) still running"):
             self.assertIn(expected, joined)
         self.assertEqual(
             MODULE.evaluate([proc(1, "serve")], services=1, max_sessions=0,

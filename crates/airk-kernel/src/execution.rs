@@ -181,5 +181,4 @@ mod tests {
         let budget = working_budget(ExecutionMode::Throughput, Some(128 * gib), 2);
         assert!((budget - airk_ingest::MAX_FILE_BYTES) / worker >= 4);
     }
-
 }

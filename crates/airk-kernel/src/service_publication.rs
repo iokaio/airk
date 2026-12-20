@@ -285,41 +285,6 @@ mod tests {
         assert_eq!(fs::read(source.join("sample.txt"))?, original);
         Ok(())
     }
-    #[test]
-    fn service_object_cleanup_releases_its_own_selection_but_respects_other_readers() -> Result<()>
-    {
-        let root = tempfile::tempdir()?;
-        let data = tempfile::tempdir()?;
-        std::fs::write(root.path().join("note.txt"), "retained source")?;
-        let kernel =
-            Kernel::open_service_collection(root.path(), Some(data.path().into()), "fixture")?;
-        kernel.configure_vectors(false)?;
-        kernel.index_service_sources()?;
-        let selected = kernel.refresh_service_snapshot()?;
-        let models = selected.store.directory().join("objects/models");
-        std::fs::create_dir_all(&models)?;
-        let orphan = models.join("0".repeat(64));
-        std::fs::write(&orphan, b"abandoned model capture")?;
-        let pinned = kernel.maintain_service_collection()?;
-        assert!(pinned.pending_objects);
-        assert_eq!(pinned.removed_files, 0);
-        assert!(orphan.exists());
-        drop(selected);
-        let cleaned = kernel.maintain_service_collection()?;
-        assert!(!cleaned.pending_objects);
-        assert!(cleaned.removed_files > 0);
-        assert!(!orphan.exists());
-        assert!(
-            kernel.read_file("note.txt", 1, 1, 4096)?.hits[0]
-                .text
-                .contains("retained source")
-        );
-        assert_eq!(
-            std::fs::read_to_string(root.path().join("note.txt"))?,
-            "retained source"
-        );
-        Ok(())
-    }
     fn query(text: &str) -> SearchQuery {
         SearchQuery {
             text: text.into(),

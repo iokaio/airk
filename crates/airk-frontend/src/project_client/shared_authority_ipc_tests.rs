@@ -68,7 +68,7 @@ fn test_identity(project: ProjectBinding, generation: u64, byte: u8) -> WorkerId
 }
 fn worker_receipt(identity: WorkerIdentity) -> airk_mcp::response::StatusReceipt {
     serde_json::from_value(
-        serde_json::json!({"freshness":format!("{:064x}",identity.fencing_generation)}),
+        serde_json::json!({"schema":"airk.status.receipt/2","freshness":format!("{:064x}",identity.fencing_generation)}),
     )
     .unwrap()
 }

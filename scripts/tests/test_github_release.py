@@ -38,8 +38,7 @@ def pair_files(target, signed, version):
     files = {name: ("signed " if signed else "tested ").encode() + name.encode() for name in executables}
     for name in builder.signing_names(operating_system, version):
         files.setdefault(name, ("signed " if signed else "tested ").encode() + name.encode())
-    for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "notices/bom.cdx.json",
-                 "notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json"):
+    for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "notices/bom.cdx.json"):
         files[name] = b"fictional legal metadata"
     files["notices/inventory.json"] = b"[]"
     if operating_system == "macos":
@@ -636,9 +635,14 @@ class SplitReleaseContracts(MainReleaseFixture):
                     write_receipt(directory, {**receipt, "schema": "airk-native-candidate/2"})
                 elif mutation == "linux_drift":
                     directory = inputs / f"airk-native-x86_64-unknown-linux-gnu-{COMMIT}-456"
+                    target = "x86_64-unknown-linux-gnu"
                     receipt = json.loads((directory / "manifest.json").read_text())
-                    receipt["source"] = {"sha256": "f" * 64, "files": 4}
-                    write_receipt(directory, receipt)
+                    files, executables = split_files(target, version=SPLIT)
+                    build = json.loads(files["airk-build.json"])
+                    build["source"] = receipt["source"] = {"sha256": "f" * 64, "files": 4}
+                    files["airk-build.json"] = json.dumps(build).encode()
+                    seal_pair_files(files)
+                    save_pair_candidate(directory, files, receipt, executables)
                 with patch.object(release.producers, "verify_record"), self.assertRaisesRegex(ValueError, reason):
                     release.assemble(inputs, root / "out", COMMIT, SPLIT, "v" + SPLIT, "preview", "456", "1", producer,
                                      pinned=True, source_records=source_records)

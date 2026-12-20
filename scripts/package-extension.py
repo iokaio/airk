@@ -37,7 +37,7 @@ MODULES = (
  "sourceVerification.js", "savedSourceObservation.js",
     "agentFacts.js", "airkctl/index.js", "airkctl/install.js", "airkctl/runner.js",
     "airkctl/session.js", "airkctl/adminChunks.js", "airkctl/workbenchOwner.js",
-    "scoringPresentation.js", "airkctl/signingIdentity.js", "airkctl/states.js", "airkctl/tools.js",
+    "airkctl/signingIdentity.js", "airkctl/states.js", "airkctl/tools.js",
     "airkctl/verify.js", "airkctl/version.js", "airkctl/agents/index.js", "airkctl/agents/jsonc.js",
     "airkctl/agents/management.js", "airkctl/agents/managementHost.js",
     "airkctl/agents/locations.js",

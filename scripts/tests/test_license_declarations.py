@@ -61,9 +61,7 @@ class ReleaseDispositionTests(unittest.TestCase):
         # Historical records (for example htmlescape) left the graph and need no current disposition.
         current = [item for item in sources if item.get("missing_text")
                    and f'name = "{item["name"]}"\nversion = "{item["version"]}"' in lock]
-        self.assertEqual(len(current), 3)
-        for record in current:
-            self.assertIsNotNone(MODULE.release_disposition(record, record["version"]), record["name"])
+        self.assertEqual(current, [], "review the disposition of any restored unresolved license")
 
 if __name__ == "__main__":
     unittest.main()

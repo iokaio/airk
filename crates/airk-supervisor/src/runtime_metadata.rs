@@ -624,28 +624,14 @@ mod tests {
     #[test]
     fn build_metadata_requires_bounded_receipt_and_inventory_bound_to_this_executable() -> Result<()>
     {
-        let root = airk_host::test_support::tempdir()?;
-        let main = root.path().join("airk.exe");
-        fs::write(&main, b"original fictional executable")?;
-        let executable = airk_host::runtime_pair::digest_file(&main)?;
-        let receipt = serde_json::to_vec(
-            &serde_json::json!({"schema":1,"source":{"sha256":"a".repeat(64),"files":42},
-            "profile":"debug","rustc":"rustc original fixture"}),
-        )?;
-        let save = |receipt: &[u8]| -> Result<()> {
-            fs::write(root.path().join("airk-build.json"), receipt)?;
-            fs::write(
-                root.path().join("airk-install.json"),
-                serde_json::to_vec(&serde_json::json!({"schema":1,
-                "version":env!("CARGO_PKG_VERSION"),"files":{"airk.exe":executable,"airk-build.json":format!("{:x}",Sha256::digest(receipt))}}))?,
-            )?;
-            Ok(())
-        };
-        save(&receipt)?;
-        let (_, observed) = build(&main, &executable)?;
-        assert_eq!(observed.source_files, 42);
-        assert_eq!(observed.profile, "debug");
-        let inventory_path = root.path().join("airk-install.json");
+        let fixture = super::build_tests::Fixture::new()?;
+        let main = &fixture.main;
+        let executable = &fixture.executable;
+        let save = |bytes: &[u8]| fixture.save_bytes(bytes, &fixture.metadata, None);
+        let (_, observed) = build(main, executable)?;
+        assert_eq!(observed.source_files, 1834);
+        assert_eq!(observed.profile, "release");
+        let inventory_path = fixture.root.path().join("airk-install.json");
         let mut inventory: serde_json::Value = serde_json::from_slice(&fs::read(&inventory_path)?)?;
         for index in 0..800 {
             inventory["files"][format!("notices/fictional-{index}/LICENSE")] =
@@ -655,15 +641,18 @@ mod tests {
         assert!(inventory.len() > 65536);
         fs::write(&inventory_path, inventory)?;
         assert_eq!(
-            build(&main, &executable)?.1.source_files,
-            42,
+            build(main, executable)?.1.source_files,
+            1834,
             "real legal inventories can exceed 64 KiB"
         );
-        assert!(build(&main, &"b".repeat(64)).is_err());
-        fs::write(root.path().join("airk-build.json"), b"changed receipt")?;
-        assert!(build(&main, &executable).is_err());
+        assert!(build(main, &"b".repeat(64)).is_err());
+        fs::write(
+            fixture.root.path().join("airk-build.json"),
+            b"changed receipt",
+        )?;
+        assert!(build(main, executable).is_err());
         save(&vec![b' '; 16385])?;
-        assert!(build(&main, &executable).is_err());
+        assert!(build(main, executable).is_err());
         Ok(())
     }
 }

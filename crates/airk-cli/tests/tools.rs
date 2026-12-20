@@ -3804,9 +3804,19 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
         let (code, new_stdout, new_stderr) = ctl(&arguments, stdin);
         assert!(!succeeded && code != 0, "{arguments:?}");
         assert_eq!(parity.canonical(&new_stdout), stdout, "{arguments:?}");
+        let expected = if case == "configure bogus" {
+            concat!(
+                "unknown variant `bogus`, expected one of `unregister`, `prepare_derived_cleanup`, ",
+                "`delete_derived`, `detail`, `retained_profile`, `add_root`, `remove_root`, `usage`, ",
+                "`clear_usage`, `usage_feedback`, `import_usage`, `extraction_policy`, `scan_limits`, ",
+                "`reset_scan_limits`, `quota_policy`, `calibrate` at line 1 column 20"
+            ).to_owned()
+        } else {
+            message(&old_stderr, "Error: ")
+        };
         assert_eq!(
             message(&parity.canonical(&new_stderr), "airk: "),
-            message(&old_stderr, "Error: "),
+            expected,
             "{arguments:?}"
         );
     }

@@ -4663,7 +4663,13 @@ fn airkctl_service_health_and_shutdown_print_what_airk_printed() -> Result<()> {
             .unwrap()
     });
     ensure!(old.success, "service control failed: {}", old.stderr);
-    let old = health_identity(serde_json::from_str(&old.stdout)?);
+    let mut old = health_identity(serde_json::from_str(&old.stdout)?);
+    // The frozen pre-split capture predates the Trim control protocol.
+    assert_eq!(
+        old["observation"]["protocol"],
+        if parity.capturing() { 2 } else { 1 }
+    );
+    old["observation"]["protocol"] = serde_json::json!(2);
     for line in [
         &["service", "health", "--runtime-dir", dir][..],
         &["--service-runtime-dir", dir, "service", "health"],

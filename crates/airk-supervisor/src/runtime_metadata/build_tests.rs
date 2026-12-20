@@ -5,18 +5,18 @@ use anyhow::Context;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-struct Fixture {
-    root: tempfile::TempDir,
+pub(super) struct Fixture {
+    pub(super) root: tempfile::TempDir,
     runtime: PathBuf,
     inventory_schema: u32,
-    main: PathBuf,
+    pub(super) main: PathBuf,
     cli: PathBuf,
-    executable: String,
-    metadata: Value,
-    receipt: Value,
+    pub(super) executable: String,
+    pub(super) metadata: Value,
+    pub(super) receipt: Value,
 }
 impl Fixture {
-    fn new() -> Result<Self> {
+    pub(super) fn new() -> Result<Self> {
         Self::with_layout(None, 1)
     }
 
@@ -83,7 +83,12 @@ impl Fixture {
     fn save(&self, receipt: &Value, metadata: &Value, omit: Option<&str>) -> Result<()> {
         self.save_bytes(&serde_json::to_vec(receipt)?, metadata, omit)
     }
-    fn save_bytes(&self, receipt: &[u8], metadata: &Value, omit: Option<&str>) -> Result<()> {
+    pub(super) fn save_bytes(
+        &self,
+        receipt: &[u8],
+        metadata: &Value,
+        omit: Option<&str>,
+    ) -> Result<()> {
         let metadata_bytes = serde_json::to_vec(metadata)?;
         fs::write(self.runtime.join("airk-runtime.json"), &metadata_bytes)?;
         fs::write(self.runtime.join("airk-build.json"), receipt)?;
@@ -220,7 +225,7 @@ fn c7_build_observation_refuses_unknown_missing_tampered_or_projected_authority(
             "version" => receipt["runtime"]["version"] = "0.0.1".into(),
             "target" => receipt["runtime"]["os"] = "unknown".into(),
             "receipt_pair" => receipt["runtime"]["airk_sha256"] = "9".repeat(64).into(),
-            "metadata_pair" => metadata["i1_protocol"] = 1.into(),
+            "metadata_pair" => metadata["i1_protocol"] = 2.into(),
             "legacy_wrapper" => {
                 metadata = json!({"schema":2,"version":env!("CARGO_PKG_VERSION"),
                 "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"airk_sha256":fixture.executable.clone()})

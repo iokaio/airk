@@ -35,8 +35,7 @@ class ArchiveContracts(unittest.TestCase):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 source = {"sha256": "1" * 64, "files": 1}
-                legal = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "notices/bom.cdx.json",
-                         "notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json")
+                legal = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "notices/bom.cdx.json")
                 for name in (main, *legal):
                     path = root / name
                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -80,7 +79,7 @@ class ArchiveContracts(unittest.TestCase):
             builder.arrange_macos_bundle(root, version)
             main, helper = builder.runtime_names("macos")
             launcher = builder.launcher_name("macos", version)
-            for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "notices/bom.cdx.json", "notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json"):
+            for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "notices/bom.cdx.json"):
                 target = root / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(b"fictional fixture legal metadata")
@@ -151,7 +150,7 @@ class ArchiveContracts(unittest.TestCase):
             for name in ("airk", "airk-embed"):
                 (root / name).write_bytes(name.encode())
             builder.arrange_macos_bundle(root, "1.4.0")
-            for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "notices/bom.cdx.json", "notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json"):
+            for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "notices/bom.cdx.json"):
                 target = root / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(b"original fixture legal metadata")
@@ -204,7 +203,7 @@ class ArchiveContracts(unittest.TestCase):
             pair = {"schema": 1, "version": "1.4.0", "os": "linux", "arch": "x86_64",
                     "airk_sha256": package.sha256(root / "airk"), "embed_sha256": package.sha256(root / "airk-embed")}
             source = {"sha256": "1" * 64, "files": 4}
-            for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "notices/bom.cdx.json", "notices/all-MiniLM-L6-v2/LICENSE", "notices/all-MiniLM-L6-v2/provenance.json"):
+            for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "notices/bom.cdx.json"):
                 destination = root / name
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(b"fixture legal/metadata")

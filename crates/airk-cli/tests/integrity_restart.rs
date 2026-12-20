@@ -550,10 +550,8 @@ fn native_project_worker_runjob_consumes_real_audit_completion() -> Result<()> {
                 .progress
                 .context("actual verified delta missing")?;
             ensure!(
-                // The existing post-success settings inspection contributes
-                // one verification event in addition to the65physical files.
-                progress.verified_objects == 66,
-                "actual worker aggregate must include65files plus1inspection: got {}; progress={progress:?}",
+                progress.verified_objects == 65,
+                "actual worker aggregate must verify all 65 files: got {}; progress={progress:?}",
                 progress.verified_objects
             );
             break;
@@ -830,8 +828,8 @@ fn native_project_worker_accepted_verify_cancel_and_closed_input_retain_owned_dr
                 "closed-input owner did not consume exact completion proof"
             );
             ensure!(
-                progress.verified_objects == 66,
-                "closed-input aggregate did not retain65files plus1inspection"
+                progress.verified_objects == 65,
+                "closed-input aggregate did not retain all 65 file verifications"
             );
         }
         let connection = rusqlite::Connection::open_with_flags(

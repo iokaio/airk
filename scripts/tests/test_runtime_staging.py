@@ -109,12 +109,6 @@ class LocalStagingTests(unittest.TestCase):
                 elif drift == "seal-image":
                     (staging / "airksvc.exe").write_bytes(b"changed during sealing")
                 return "sealed fixture"
-            def embedded(*args):
-                calls.append(("embedded",))
-                if drift == "source":
-                    observations["source"]["sha256"] = "f" * 64
-                elif drift == "probe-image":
-                    (args[0] / "airksvc.exe").write_bytes(b"changed during model probe")
             def compile_installer(steps, iscc, layout, output, artifact, uninstallers=None, name="iscc", allow_failure=False):
                 calls.append(("iscc",))
                 if allow_failure:
@@ -153,6 +147,10 @@ class LocalStagingTests(unittest.TestCase):
                 metadata = json.loads((staging / "airk-runtime.json").read_text())
                 self.assertEqual(metadata["schema"], 4, "smoke observes the actual split receipt")
                 self.assertEqual(metadata["airk_sha256"], hashlib.sha256((staging / "airksvc.exe").read_bytes()).hexdigest())
+                if drift == "source":
+                    observations["source"]["sha256"] = "f" * 64
+                elif drift == "probe-image":
+                    (staging / "airksvc.exe").write_bytes(b"changed during runtime self-test")
                 return {"self_test": "passed", "version": "1.8.35"}
             compiler = SimpleNamespace(compiler_identity=lambda path: {"sha256": "c" * 64})
             # Like the compiler, the compiled-installer audit is the Inno
@@ -315,9 +313,6 @@ class ContainerDriverTests(unittest.TestCase):
                 "build-admin-assets": Admin,
 
             }
-            def embedded(*args):
-                if drift:
-                    source["sha256"] = "f" * 64
             def pair(profile):
                 calls.append(["cargo-pair", profile])
                 return images / "airksvc", images / "airk"
@@ -335,6 +330,9 @@ class ContainerDriverTests(unittest.TestCase):
                 metadata = json.loads((staging / "airk-runtime.json").read_text())
                 self.assertEqual(metadata["schema"], 4)
                 self.assertEqual(metadata["airkctl_sha256"], hashlib.sha256((staging / "airk").read_bytes()).hexdigest())
+                if drift:
+                    source["sha256"] = "f" * 64
+                calls.append([str(staging / "airksvc"), "__airk_role", "setup-interim", "runtime", "self-test"])
                 return {"self_test": "passed", "version": "1.8.35"}
             for owner, key, value in [
                 (container, "ROOT", root),
@@ -365,7 +363,7 @@ class ContainerDriverTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 container.main()
             self.assertIn(["cargo-pair", "release"], calls)
-            self.assertIn(["cli-closure", {"unified": True}], calls)
+            self.assertIn(["cli-closure", {}], calls)
             staged = output / "runtime"
             self.assertEqual((staged / "airk").read_bytes(), b"Linux image fixture airk")
             self.assertEqual((staged / "airksvc").read_bytes(), b"Linux image fixture airksvc")

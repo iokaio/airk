@@ -195,7 +195,7 @@ class ServiceClientTests(unittest.TestCase):
                     patch.object(CLIENTS, "owned_client_fixture", side_effect=lambda: tempfile.TemporaryDirectory(dir=root)), \
                     patch.object(CLIENTS, "Fixture", side_effect=FixtureReached) as fixture:
                 with self.assertRaises(FixtureReached):
-                    CLIENTS.qualify(pair, 1, False, preserve_pair_metadata=True)
+                    CLIENTS.qualify(pair, 1, preserve_pair_metadata=True)
                 cold.assert_called_once_with(pair, preserve_pair_metadata=True)
                 self.assertTrue(fixture.call_args.kwargs["preserve_pair_metadata"])
             for flag in (True,False):

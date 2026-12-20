@@ -106,7 +106,6 @@ For a relationship investigation, a returned type/impl ID may provide bounded as
 - [airk init](#airk-init)
 - [airk inspect](#airk-inspect)
 - [airk jobs](#airk-jobs)
-- [airk model-catalog](#airk-model-catalog)
 - [airk outline](#airk-outline)
 - [airk parse](#airk-parse)
 - [airk index pause](#airk-index-pause)
@@ -378,18 +377,6 @@ Usage: airk jobs [OPTIONS] <COMMAND>
 ```
 
 **Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs), [journal.rs](../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../cli-reference.md#airk-jobs).
-
-## airk model-catalog
-
-**Purpose:** Print the offline model catalog and the CPU choice for this host
-
-**Behavior and developer use:** Served by the running service from bundled model metadata and its CPU selection.
-
-```text
-Usage: airk model-catalog [OPTIONS]
-```
-
-**Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../cli-reference.md#airk-model-catalog).
 
 ## airk outline
 

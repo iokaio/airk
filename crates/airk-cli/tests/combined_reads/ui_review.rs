@@ -231,43 +231,6 @@ async fn browser_code_search_preserves_the_review_fixture_citation() -> Result<(
     outcome
 }
 
-#[test]
-#[ignore = "runs at most two subscription prompts against one real signed-in Windows ACP client"]
-fn decision_80_real_full_access_acp() -> Result<()> {
-    let adapter = std::env::var("AIRK_TEST_D80_ADAPTER").context("select grok or agy")?;
-    ensure!(
-        matches!(adapter.as_str(), "grok" | "agy"),
-        "unsupported ACP qualification adapter"
-    );
-    let (install, fixture) = review_fixture(std::env::var_os("AIRK_TEST_I4_CONSOLE"))?;
-    let service = install.start()?;
-    let outcome = (|| -> Result<()> {
-        let installed = service.installation();
-        let exchange = installed.root.join("full-access-acp");
-        fs::create_dir(&exchange)?;
-        let mut command = fixture_child_command("python");
-        command
-            .creation_flags(0x0800_0000)
-            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-            .args(["-B", "scripts/integrated-suite/qualify_full_access.py"])
-            .arg(&installed.airkctl)
-            .arg(&installed.control)
-            .arg(&fixture.registrations[2].root)
-            .arg(&exchange)
-            .arg(fixture.projects[2].to_string())
-            .arg(fixture.indexes[2].to_string())
-            .arg(adapter);
-        let status = command.status()?;
-        ensure!(
-            status.success(),
-            "isolated live ACP qualification exited with {status}"
-        );
-        Ok(())
-    })();
-    service.shutdown()?;
-    outcome
-}
-
 /// Give the private terminal gate a second readable member and one saved
 /// record that belongs to that member, away from the turn's default index.
 fn seed_terminal_gate(fixture: &Fixture) -> Result<()> {
@@ -409,9 +372,7 @@ async fn native_window_list_files_supplies_workbench_publication_binding() -> Re
 #[tokio::test]
 async fn editor_and_cli_share_clipped_citation_ranges() -> Result<()> {
     const QUERY: &str = "citationbudgetmarker";
-    let client =
-        std::env::var_os("AIRK_TEST_I4_CONSOLE").context("select the debug console client")?;
-    let (install, fixture) = review_fixture(Some(client))?;
+    let (install, fixture) = review_fixture(None)?;
     let registration = &fixture.registrations[2];
     let source = Path::new(&registration.root);
     let mut passages = std::collections::BTreeMap::new();

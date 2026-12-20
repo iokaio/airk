@@ -1283,7 +1283,7 @@ mod library_json {
     async fn unknown_registry_reply_gives_watch_and_inspection_recovery_in_text_and_json()
     -> anyhow::Result<()> {
         let draft = tempfile::NamedTempFile::new()?;
-        std::fs::write(draft.path(), r#"{"operation":"vectors","enabled":false}"#)?;
+        std::fs::write(draft.path(), r#"{"operation":"reset_scan_limits"}"#)?;
         let binding = "05".repeat(32);
         let unknown = json!({"status":"failure","code":"registry_response_unknown_retry_with_key"});
         for format in ["text", "json"] {

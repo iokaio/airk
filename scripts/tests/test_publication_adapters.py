@@ -83,32 +83,37 @@ class PortableAssembly(unittest.TestCase):
         # tests. Only universal VSIX verification is replaced here: this case
         # targets real portable construction, assembly and final bundle rechecks.
         from scripts.tests import test_github_release as fixtures
-        release=fixtures.release;owner=load('package-portable');version='1.8.35';producer=fixtures.split_producer()
+        release=fixtures.release;owner=load('package-portable');version='1.9.201';producer=fixtures.split_producer()
         artifacts = ROOT / 'artifacts'
         artifacts.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=artifacts) as temporary:
             root=Path(temporary);inputs=root/'inputs';inputs.mkdir()
+            _, vsix = fixtures.universal.universal_candidate(
+                root / "universal", version=version, preview=True, commit=fixtures.COMMIT, tree=fixtures.SPLIT_TREE)
+            manifest = vsix.with_name("manifest.json")
             for target in ('x86_64-unknown-linux-gnu','x86_64-pc-windows-msvc','aarch64-apple-darwin','x86_64-apple-darwin'):
                 original=root/'originals'/target;fixtures.split_fixture(original,target,version=version)
                 release.write_source_record(inputs/f'airk-source-{target}-{fixtures.COMMIT}-456',original,producer,target,fixtures.COMMIT)
                 signed=target!='x86_64-unknown-linux-gnu'
                 native_dir=inputs/f"{'airk-signed' if signed else 'airk'}-native-{target}-{fixtures.COMMIT}-456"
                 fixtures.split_fixture(native_dir,target,signed,version=version)
-                packaged=root/'portable'/target;owner.package(native_dir,packaged,channel='preview')
+                packaged=root/'portable'/target;owner.package(native_dir,packaged,channel='preview',vsix_dir=vsix.parent)
                 import shutil
                 shutil.copytree(packaged/'publish',inputs/f'airk-portable-{target}-{fixtures.COMMIT}-456')
-            _, vsix = fixtures.universal.universal_candidate(root / "universal", version=version, preview=True)
-            manifest = vsix.with_name("manifest.json")
             output=root/'release'
-            with patch.object(release,'universal_vsix',return_value=(manifest,vsix)):
-                record=release.assemble_split(inputs,output,fixtures.COMMIT,version,'v1.8.35-build.1','preview','456','1',producer,
+            screens = fixtures.write_screenshots(root / "screenshots")
+            with patch.object(release,'universal_vsix',return_value=(manifest,vsix)), \
+                    patch.object(release, "SCREENSHOT_SOURCE", screens):
+                record=release.assemble_split(inputs,output,fixtures.COMMIT,version,'v1.9.201-build.1','preview','456','1',producer,
                                               tree=fixtures.SPLIT_TREE,pinned=True,source_records=True)
             self.assertEqual(record['schema'],'airk-github-release/2');self.assertEqual(record['installers'],{})
             self.assertEqual(len(record['assets']),18)
-            verified=release.verify_bundle(output,fixtures.COMMIT,version,'v1.8.35-build.1','456','1')
+            verified=release.verify_bundle(output,fixtures.COMMIT,version,'v1.9.201-build.1','456','1')
             self.assertEqual(verified,record)
-            path=output/'airk-1.8.35-x86_64-unknown-linux-gnu-portable.zip';path.write_bytes(b'changed after assembly')
+            path = output / f'airk-{version}-x86_64-unknown-linux-gnu-portable.tar.gz'
+            self.assertTrue(path.is_file())
+            path.write_bytes(b'changed after assembly')
             with self.assertRaisesRegex(ValueError,'digest mismatch'):
-                release.verify_bundle(output,fixtures.COMMIT,version,'v1.8.35-build.1','456','1')
+                release.verify_bundle(output,fixtures.COMMIT,version,'v1.9.201-build.1','456','1')
 
 if __name__=='__main__':unittest.main()

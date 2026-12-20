@@ -1374,3 +1374,16 @@ Coordinator rulings:
 
   Astra then checks that her position is represented fairly.
 **usinggit.md revision 3 landed.** Fable revision 2 (395F741D…DB7CB) reframed the document as research that current rules do not bound. It states that nothing is built for 1.10, gives trial A (branch comparison) and trial B (Astra's test co-change) equal treatment, and records fifteen Fable/Astra disagreements across sixteen open questions. Astra's fairness check (r2-fairness.md D3A734F4…5981) returned CORRECT with eight wording replacements. Fable applied all of them (revision 3, 890440A3…647D, 50,230 bytes). The coordinator copied it into the main checkout.
+**Foundation phase repairs frozen** (T04r, ctx_52bf86590c81, from 90a09648). Files:
+- phase-repair.patch 3580A4AE…36D2, 55 paths;
+- manifest C7972A3D…202D;
+- receipt 79B58FFB…257C.
+
+Run 2 of the complete Windows model-free workspace passed 6,176 tests with 69 skipped. All package and preflight gates passed. Both real-profile snapshots matched. The worker cleared 59 disposable directories and left no compiler or fixture process. Unix socket qualification and the installed 1.9.x replacement stay in their assigned lanes. The coordinator verified the hashes, and the patch applies cleanly at 9d702edba. The review went to Grok (ctx_3ec2c95a55e0, T04\T04r\review\phase-review-task.md).
+**Foundation phase passed.** Grok returned ACCEPT (phase-review.md A8C767AA…6AC0), with no blocker or should-fix. Its notes:
+- the boundary baseline also shrank other stale cycles;
+- check-process-topology.py still has an unused PDF worker label;
+- agent_turn_suite.py and agent_turn_console.py remain for live screenshot and browser-Records owners;
+- the Unix socket and installed 1.9.x replacement checks are assigned elsewhere.
+
+The coordinator applied phase-repair.patch at 9d702edba. All 55 manifest blobs match (54 modified, 1 deleted). check-repo, `git diff --check`, boundary_check and d6_archive_docs passed. Under the owner's push-after-each-phase instruction, feat/1.10-trim is pushed to origin with this commit. Next: bump to 1.9.201 just before building the private installer, run the installed checks here, then start T06 to T11 with Opus writers and Sol reviewers.

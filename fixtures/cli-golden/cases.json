@@ -282,12 +282,6 @@
    ]
   },
   {
-   "id": "model-catalog",
-   "argv": [
-    "model-catalog"
-   ]
-  },
-  {
    "id": "help-bridge",
    "argv": [
     "bridge",
@@ -382,13 +376,6 @@
    "id": "help-mcp",
    "argv": [
     "mcp",
-    "--help"
-   ]
-  },
-  {
-   "id": "help-model-catalog",
-   "argv": [
-    "model-catalog",
     "--help"
    ]
   },

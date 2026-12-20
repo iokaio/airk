@@ -481,8 +481,8 @@
       "method": "M9",
       "methods": [
         {
-          "name": "vectors",
-          "bytes": "{\"prepare_configuration\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"draft\":{\"operation\":\"vectors\",\"enabled\":false}}}",
+          "name": "detail",
+          "bytes": "{\"prepare_configuration\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"draft\":{\"operation\":\"detail\",\"level\":\"balanced\"}}}",
           "request_frame_budget": 65536,
           "response_frame_budget": 65536
         },
@@ -506,7 +506,7 @@
         },
         {
           "name": "draft_extra_field",
-          "bytes": "{\"prepare_configuration\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"draft\":{\"operation\":\"vectors\",\"enabled\":false,\"force\":true}}}"
+          "bytes": "{\"prepare_configuration\":{\"project\":\"abababababababababababababababababababababababababababababababab\",\"draft\":{\"operation\":\"detail\",\"level\":\"balanced\",\"force\":true}}}"
         },
         {
           "name": "without_draft",
@@ -516,7 +516,7 @@
       "responses": [
         {
           "name": "prepared",
-          "bytes": "{\"status\":\"configuration_prepared\",\"request\":{\"incarnation\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"settings\":\"abababababababababababababababababababababababababababababababab\",\"configuration\":{\"operation\":\"vectors\",\"enabled\":false}}}"
+          "bytes": "{\"status\":\"configuration_prepared\",\"request\":{\"incarnation\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"settings\":\"abababababababababababababababababababababababababababababababab\",\"configuration\":{\"operation\":\"detail\",\"level\":\"balanced\"}}}"
         },
         {
           "name": "refused",
@@ -530,7 +530,7 @@
         },
         {
           "name": "request_extra_field",
-          "bytes": "{\"status\":\"configuration_prepared\",\"request\":{\"incarnation\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"settings\":\"abababababababababababababababababababababababababababababababab\",\"configuration\":{\"operation\":\"vectors\",\"enabled\":false},\"submitted\":true}}"
+          "bytes": "{\"status\":\"configuration_prepared\",\"request\":{\"incarnation\":\"1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a\",\"settings\":\"abababababababababababababababababababababababababababababababab\",\"configuration\":{\"operation\":\"detail\",\"level\":\"balanced\"},\"submitted\":true}}"
         }
       ]
     },

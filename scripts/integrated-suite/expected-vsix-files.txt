@@ -80,7 +80,6 @@ out/recentSetupProjects.js
 out/resultPanelWebview.js
 out/reviewGitChanges.js
 out/savedSourceObservation.js
-out/scoringPresentation.js
 out/serviceExtension.js
 out/serviceLifecycle.js
 out/setupObservation.js

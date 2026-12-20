@@ -141,9 +141,11 @@ class ServiceRuntimeBuildTests(unittest.TestCase):
             files = {"airk": builder.digest(root / "airk")}
             self.assertTrue(builder.runtime_metadata_matches(metadata, "1.8.14", "linux", "x86_64", files))
             self.assertFalse(builder.runtime_metadata_matches({**metadata, "embed_sha256": "0" * 64}, "1.8.14", "linux", "x86_64", files))
-            with mock.patch.object(builder.subprocess, "check_output", return_value="{}") as probe, mock.patch.object(builder, "load_script"):
+            with mock.patch.object(builder.subprocess, "check_output",
+                                   return_value='{"self_test":"passed","version":"1.8.14"}') as probe:
                 builder.verify_runtime_self_test(root, "linux", "1.8.14")
-                self.assertEqual(probe.call_args.args[0], [str(root / "airk"), "--verify-bundled-models"])
+                self.assertEqual(probe.call_args.args[0],
+                                 [str(root / "airk"), "__airk_role", "setup-interim", "runtime", "self-test"])
 
     def test_historical_mac_bundle_has_a_separate_launcher_and_legacy_layout_stays_exact(self):
         script = Path(__file__).resolve().parents[1] / "build-service-runtime.py"

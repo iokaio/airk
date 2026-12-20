@@ -2159,13 +2159,12 @@ mod selection_session_tests {
             JobKind::Index,
             Instant::now(),
         )?;
-        let reserved = resources.snapshot().memory_reserved_bytes;
         resources.reconfigure(ResourceConfiguration {
-            memory_bytes: Some(reserved),
+            memory_bytes: Some(1 << 30),
             ..config.clone()
         })?;
         let full = resources.snapshot();
-        assert_eq!(full.memory_limit_bytes, full.memory_reserved_bytes);
+        assert_eq!(full.memory_limit_bytes, 1 << 30);
         assert_eq!(
             (
                 full.resident_workers,
@@ -2910,8 +2909,9 @@ mod source_brokerage_ipc_tests {
         let counted = queries.clone();
         let began = query_began.clone();
         let release = query_release.clone();
-        let receipt: airk_mcp::response::StatusReceipt =
-            serde_json::from_value(serde_json::json!({"freshness":"ef".repeat(32)}))?;
+        let receipt: airk_mcp::response::StatusReceipt = serde_json::from_value(
+            serde_json::json!({"schema":"airk.status.receipt/2","freshness":"ef".repeat(32)}),
+        )?;
         let received_receipts = Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorded_receipts = received_receipts.clone();
         let received_options = Arc::new(std::sync::Mutex::new(Vec::new()));

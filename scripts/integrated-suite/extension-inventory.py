@@ -51,8 +51,8 @@ def archive_payload(file, expected_digest, *, predecessor=False):
                 raise ValueError(f"VSIX link: {member.filename}")
             with archive.open(member) as stream:
                 reason = packager.native_content(member.filename.removeprefix("extension/"), stream.read(16), mode)
-            historical_renderer = roster == "expected-vsix-files-1.8.230.txt" and member.filename == "extension/out/workbench/evidenceWebview.js"
-            if reason and not (historical_renderer and reason == "outside the reviewed client file inventory"):
+            historical_member = predecessor and member.filename.removeprefix("extension/") in sealed
+            if reason and not (historical_member and reason == "outside the reviewed client file inventory"):
                 raise ValueError(f"VSIX payload {member.filename}: {reason}")
         if names - {"[Content_Types].xml", "extension.vsixmanifest"} != {name for name in names if name.startswith("extension/")}:
             raise ValueError("Unexpected content beside the VSIX extension directory")

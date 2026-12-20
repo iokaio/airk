@@ -62,7 +62,6 @@
         "airk-kernel",
         "airk-mcp",
         "airk-process",
-        "airk-retrieval",
         "airk-store"
       ],
       "airk-https": [
@@ -173,25 +172,15 @@
         "catalog_fences",
         "catalog_host",
         "catalog_legacy_adoption",
-        "catalog_legacy_authority",
         "catalog_management",
-        "catalog_policy",
-        "catalog_refresh",
         "catalog_setup",
         "catalog_source_change",
         "catalog_source_draft",
-        "combined_reads",
-        "grant_provenance",
-        "native_reads",
-        "scoped_reads",
-        "service",
-        "service_configuration",
-        "service_http",
-        "verification"
+        "service"
       ],
       [
-        "changes",
-        "evidence"
+        "combined_reads",
+        "verification"
       ],
       [
         "continuity",
@@ -201,12 +190,7 @@
       ]
     ],
     "airk-endpoint": [],
-    "airk-frontend": [
-      [
-        "project_client",
-        "usage_client"
-      ]
-    ],
+    "airk-frontend": [],
     "airk-host": [
       [
         "process_roles",
@@ -235,11 +219,8 @@
         "languages_b_r_perl_groovy",
         "msbuild",
         "notebook",
-        "ocr",
-        "pdf_worker",
         "project_build",
         "project_schemas",
-        "providers",
         "razor",
         "repository_binding",
         "retention",
@@ -280,11 +261,6 @@
         "execution",
         "limits",
         "service_execution"
-      ],
-      [
-        "remote_tokenization",
-        "tokenization",
-        "usage"
       ]
     ],
     "airk-mcp": [
@@ -294,16 +270,7 @@
       ]
     ],
     "airk-process": [],
-    "airk-retrieval": [
-      [
-        "embedding_worker",
-        "model",
-        "model_catalog",
-        "minilm",
-        "remote_model",
-        "vector"
-      ]
-    ],
+    "airk-retrieval": [],
     "airk-service": [
       [
         "service_runtime",
@@ -317,7 +284,6 @@
         "compression",
         "current",
         "diagnostics",
-        "extraction_policy",
         "history",
         "history_policy",
         "index",

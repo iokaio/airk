@@ -12,11 +12,7 @@ use airk_core::{
 };
 use airk_store::{
     FileStore,
-    current::{
-        CapturedInput, CurrentScope,
-        collection::{CollectionConfiguration, CollectionState},
-        lexical,
-    },
+    current::{CapturedInput, CurrentScope, lexical},
     index::{
         Batch, ChunkEntry, EncodedPayload, FileChange, FileEntry, Handle, HandleKind, IndexWriter,
         Selector, SelectorKind,
@@ -229,24 +225,16 @@ fn kernel_reads_a_plain_index_of_real_extractions() -> Result<()> {
             .push(FileChange::Upsert(Box::new(entry(&scope.root, value)?)));
     }
     writer.apply(batch)?;
-    let state = CollectionState {
-        version: 1,
-        configuration: CollectionConfiguration {
-            retained_profile: None,
-            source_policy_digest: None,
-            roots: BTreeMap::new(),
-            extractor_version: "plain-kernel-test/1".into(),
-            extraction_policy_digest: Sha256Digest::from_bytes([4; 32]),
-            index_detail: airk_core::extraction::IndexDetail::Balanced,
-            vector_selection: Default::default(),
-            model: None,
-        },
-        counts: Default::default(),
-    };
+    let state = concat!(
+        r#"{"version":"airk.index.collection/3","configuration":{"roots":{},"#,
+        r#""extractor_version":"plain-kernel-test/1","extraction_policy_digest":"#,
+        "\"0404040404040404040404040404040404040404040404040404040404040404\",",
+        r#""index_detail":"balanced"},"counts":{"files":0,"chunks":0,"facts":0,"source_bytes":0,"extracted_bytes":0}}"#,
+    );
     let connection = rusqlite::Connection::open(store.directory().join("index.sqlite3"))?;
     for (key, value) in [
         ("scope", serde_json::to_vec(&scope)?),
-        ("collection_state", serde_json::to_vec(&state)?),
+        ("collection_state", state.as_bytes().to_vec()),
         (
             "lexical_commit",
             airk_store::current::plain::lexical_commit(&scope, 1)

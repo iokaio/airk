@@ -31,9 +31,6 @@ fixtures/vector-engine-predecessor/**
 !fixtures/vector-engine-predecessor/local-manifest.json
 !fixtures/vector-engine-predecessor/local.sqlite
 !fixtures/models/model-policy.json
-!fixtures/split/i4/i4_trim_cases.json
-!fixtures/split/i4/setup_active_trim_2.json
-!fixtures/split/i4/setup_recovery_trim_2.json
 !fixtures/split/
 fixtures/split/**
 !fixtures/wire/
@@ -48,8 +45,6 @@ packages/ui/**
 packages/vscode/**
 !third_party/licenses/
 third_party/licenses/**
-!third_party/models/
-third_party/models/**
 !tools/parser-train/
 tools/parser-train/**
 !docs/research/contracts-v190/
@@ -314,8 +309,6 @@ packages/vscode/src/test/fixtures/**
 !scripts/license-notices.py
 !scripts/macho-identity.py
 !scripts/signing-identity.json
-!scripts/indexing-plan/
-scripts/indexing-plan/**
 !scripts/split_receipts.py
 !scripts/standalone-installer-contract.py
 !tools/parser-train/conversational-regression-v4.json
@@ -454,6 +447,9 @@ scripts/dev/workbench-probes/**
 !fixtures/split/i4/portable_records_2.json
 !fixtures/split/i4/setup_active_2.json
 !fixtures/split/i4/setup_recovery_2.json
+!fixtures/split/i4/i4_trim_cases.json
+!fixtures/split/i4/setup_active_trim_2.json
+!fixtures/split/i4/setup_recovery_trim_2.json
 !fixtures/split/receipts/build_receipt_4.json
 !fixtures/split/receipts/pair_metadata_4.json
 !fixtures/split/workbench_help/no-project.json

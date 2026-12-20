@@ -151,8 +151,8 @@ class RetrievalQualityTests(unittest.TestCase):
 
     def test_static_sibling_retains_all_planned_slots_and_native_refusal_without_replay(self):
         measurement = QUALITY.static_measurement(32, 2)
-        self.assertEqual(measurement["scheduled_attempts"], 46)
-        self.assertEqual(len(measurement["attempts"]), 46)
+        self.assertEqual(measurement["scheduled_attempts"], 42)
+        self.assertEqual(len(measurement["attempts"]), 42)
         refusal = {"isError": True, "content": [{"text": "native refusal"}], "future": {"unknown": True}}
         session = SimpleNamespace(last_attempt=None)
         def fail(case):
@@ -163,7 +163,7 @@ class RetrievalQualityTests(unittest.TestCase):
         with self.assertRaises(AssertionError): QUALITY.capture_static_search(session, QUALITY.CASES[0], row)
         self.assertEqual(row["status"], "error")
         self.assertEqual(row["native_attempt"]["responses"], [refusal])
-        self.assertEqual(sum(item["status"] == "not_run" for item in measurement["attempts"]), 45)
+        self.assertEqual(sum(item["status"] == "not_run" for item in measurement["attempts"]), 41)
         session.search.assert_called_once()
         self.assertFalse(measurement["complete"])
 

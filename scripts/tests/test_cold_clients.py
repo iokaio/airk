@@ -31,7 +31,10 @@ class Network:
             self.replies[2] = {'result': self.read_status(request['params']['name'], request['params']['arguments'])}
     def api_read(self, name, arguments):
         self.fixture.calls.append('api_read')
-        return self.read_status(name, arguments)
+        assert name == 'index_status' and arguments == {'index_ids': ['index']}
+        body = {'error': {'code': self.fixture.loopback_code}}
+        return {'isError': True, 'content': [{'type': 'text', 'text': json.dumps(body)}],
+                'structuredContent': body}
     def read_status(self, name, arguments):
         assert name == 'index_status' and arguments == {'index_ids': ['index']}
         if self.fixture.barrier:
@@ -51,8 +54,16 @@ class Fixture:
         self.sessions = []; self.calls = []; self.status = copy.deepcopy(STATUS)
         self.fail_open = fail_open
         self.barrier = None
-        self.rpc = Mock(return_value={'status':'embedding_status','loads':0})
+        self.loopback_code = 'scoped_read_unavailable'
+        self.deadlines = []
         self.assert_alive = Mock()
+
+    def owner_tool(self, project, tool, arguments, deadline):
+        assert project == 'cold' and tool == 'index_status' and arguments == {}
+        self.calls.append('owner_tool')
+        self.deadlines.append(deadline)
+        return self.sessions[0].read_status(tool, {'index_ids': ['index']})
+
     def open_http(self, name, client):
         assert name == 'cold'
         if self.fail_open and client.endswith('-1'):
@@ -70,12 +81,17 @@ class ColdClientsTests(unittest.TestCase):
                     result = CLIENTS.cold_first_status(fixture, mode)
                     self.assertEqual(result['clients'], 4)
                     self.assertEqual(len(result['observations']), 4)
-                    self.assertEqual(fixture.calls.count(read), 4)
-                    self.assertEqual(set(fixture.calls), {'initialize', 'notifications/initialized', read})
+                    self.assertEqual(fixture.calls.count(read), 1 if split else 4)
+                    expected = {'initialize', 'notifications/initialized', read}
+                    if split:
+                        expected.add('owner_tool')
+                        self.assertEqual(fixture.calls.count('owner_tool'), 4)
+                        self.assertGreater(fixture.calls.index('api_read'),
+                                           max(i for i, call in enumerate(fixture.calls) if call == 'owner_tool'))
+                    self.assertEqual(set(fixture.calls), expected)
                     self.assertEqual(len(fixture.sessions), 4)
                     self.assertTrue(all(session.closed for session in fixture.sessions))
-                    fixture.rpc.assert_called_once()
-                    self.assertEqual(fixture.rpc.call_args.args, ('embedding_status',))
+                    fixture.assert_alive.assert_called_once()
     def test_status_keeps_original_sixty_second_budget_starting_after_admission(self):
         fixture = Fixture(); clock = {"now": 1000}
         original = fixture.open_http
@@ -85,11 +101,11 @@ class ColdClientsTests(unittest.TestCase):
         fixture.open_http = opened
         with patch.object(CLIENTS.time, "monotonic", side_effect=lambda: clock["now"]):
             CLIENTS.cold_first_status(fixture, "sequential")
-        self.assertEqual(fixture.rpc.call_args.kwargs["deadline"], 1064)
+        self.assertEqual(fixture.deadlines, [1064] * 4)
         fixture = Fixture()
         with patch.object(CLIENTS.time, "monotonic", return_value=1000):
             CLIENTS.cold_first_status(fixture, "sequential", case_deadline=1010)
-        self.assertEqual(fixture.rpc.call_args.kwargs["deadline"], 1010)
+        self.assertEqual(fixture.deadlines, [1010] * 4)
 
     def test_failed_concurrent_open_collects_and_closes_every_successful_sibling(self):
         fixture = Fixture(fail_open=True)
@@ -110,10 +126,10 @@ class ColdClientsTests(unittest.TestCase):
             with self.subTest(status=fixture.status), self.assertRaises(AssertionError):
                 CLIENTS.cold_first_status(fixture,'sequential')
             self.assertTrue(all(session.closed for session in fixture.sessions))
-    def test_zero_load_invariant_and_unavailable_empty_status(self):
+    def test_loopback_refusal_and_unavailable_empty_status(self):
         fixture=Fixture();fixture.status.update(index_state='unavailable',files=None,publication=None)
         self.assertEqual(len(CLIENTS.cold_first_status(fixture,'concurrent')['observations']),4)
-        fixture=Fixture();fixture.rpc.return_value['loads']=1
+        fixture=Fixture();fixture.loopback_code='scope_required'
         with self.assertRaises(AssertionError):
             CLIENTS.cold_first_status(fixture,'sequential')
         self.assertTrue(all(session.closed for session in fixture.sessions))

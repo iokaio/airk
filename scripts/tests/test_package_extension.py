@@ -402,6 +402,9 @@ class VsixContracts(unittest.TestCase):
                      "images/icon.png", "images/local-evidence.png", "images/index-to-context.png"):
             values[name] = b"fixture content"
         update = json.loads(values["airk-update.json"])
+        scoring = "out/scoringPresentation.js"
+        values[scoring] = b"fictional published predecessor presentation"
+        update["files"][scoring] = package.digest(values[scoring])
         # The fixture starts with the current payload. These runtime files
         # were added in 1.9.1 and cannot occur in a published 1.9.0 predecessor.
         for path in (
@@ -422,7 +425,7 @@ class VsixContracts(unittest.TestCase):
             digest = package.digest(archive.read_bytes())
             manifest, _, _ = release.archive_payload(archive, digest, predecessor=True)
             self.assertEqual(manifest["version"], "1.9.0")
-            with self.assertRaisesRegex(ValueError, "Sealed VSIX inventory differs"):
+            with self.assertRaisesRegex(ValueError, r"VSIX payload extension/out/scoringPresentation\.js: outside"):
                 release.archive_payload(archive, digest)
 
             values["package.json"] = json.dumps({"name": "airk", "publisher": "iokaio", "version": "1.9.99"}).encode()
@@ -566,7 +569,6 @@ class VsixContracts(unittest.TestCase):
         base = "https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/"
         expected = [
             "host/w08-outgoing-evidence-human-readable-covering-tests-and-exact-attachment-disclosure/dark-wide.png",
-            "workbench/005-search-scored-matches-and-inspected-passage/dark-wide.png",
             "host/c07-search-indexed-passages-and-pagination/dark-120-columns.png",
             "management/008-indexes-and-sources-index-list/dark-wide.png",
             "admin/001-overview-service-running-and-named-index-observations/dark-wide.png",
@@ -737,8 +739,9 @@ class VsixContracts(unittest.TestCase):
             stage = Path(directory) / "out"
             package.stage_runtime_modules(package.EXTENSION / "out", stage)
             self.assertEqual({p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()}, set(package.MODULES))
-            self.assertEqual((stage / "scoringPresentation.js").read_bytes(),
-                             (package.EXTENSION / "out/scoringPresentation.js").read_bytes())
+            self.assertFalse((stage / "scoringPresentation.js").exists())
+            self.assertEqual((stage / "airkctl/tools.js").read_bytes(),
+                             (package.EXTENSION / "out/airkctl/tools.js").read_bytes())
             contracts, capabilities = package.extension_requirements(Path(directory))
             self.assertEqual(contracts, [1])
             self.assertIn("session/2", capabilities)

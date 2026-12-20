@@ -210,14 +210,11 @@ fn coordinator_process_child() -> Result<()> {
         reservation: &reservation,
         configuration: None,
     }
-    .apply_observed(
-        &[ArtifactChange::Delete("a.txt".into())],
-        &mut |stage| {
-            if stage == stop {
-                std::process::exit(73);
-            }
-        },
-    )?;
+    .apply_observed(&[ArtifactChange::Delete("a.txt".into())], &mut |stage| {
+        if stage == stop {
+            std::process::exit(73);
+        }
+    })?;
     anyhow::bail!("requested current update boundary was not observed")
 }
 
