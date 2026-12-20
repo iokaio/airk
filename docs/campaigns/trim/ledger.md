@@ -1612,3 +1612,24 @@ The writer also rebases onto c799626c0. Its compile gate is the first over T06f,
 - No installer may be built from this commit on Windows before T06w lands.
 
 **Started:** T06w part 2 (P202/T06w/lead/part2-task.md) and T06b part 2 (P202/T06b/lead/part2-task.md). T06w lands first. T06c rebases onto this commit.
+
+**Answers to two writer questions, 20 Dec.**
+- T06c may move the whole `airk/scanned-root-identities/1` digest rule into airk-core, with a test that holds a literal expected digest. The rule's inputs do not change. A repository roster is trusted only when the digest over exactly the approved roots equals the record's `roots` and the record names the publication being read. Anything else is unproven.
+- T06b part 2 reads the root IDs of each index before each job, fixed together with the scan's configuration. Without a match there is no roster. It may add the optional `likely_omitted` field to the add-folder draft reply: counts by file extension only, within the draft's exclusions and a time limit, labeled as likely.
+
+**T06c frozen and reviewed: CORRECT** (t06c.patch 60372516…291A, 322 files, base 321651a8b; review P202/T06c/review/review.md CADD0B24…86E3). Sol found seven blockers. The coordinator accepted all seven and the four should-fix items. Rulings are in P202/T06c/lead/correction-r1-task.md. The governing rule: when AIRK cannot prove that a location lies outside a folder that is off, unreviewed or excluded, it withholds. A refusal the owner can resolve is acceptable. A false "available" is not.
+- Exclusions are stored with the spelling the system reports, and a later change of spelling or identity withholds the folder until the owner reviews it again.
+- On Linux and macOS, a mount boundary, an unknown alias or a missing root that cannot be placed makes containment unproven. AIRK does not try to prove every mount arrangement.
+- Saving binds to the exact roots that the owner reviewed. A change in between refuses the save as stale.
+- The no-overlap check against the five installed locations compares directories, not spellings.
+- The owner's folder tree keeps its publication and the owner's own access through delivery, stays within its byte and time limits, and reports coverage only for the requested part.
+- Fresh setup creates the schema-14 registry directly. The remaining promotion and migration steps are deleted (Decision 180).
+
+**T06w r3 recheck: CORRECT** (t06w-r3.patch FF1A47A3…F581, base 321651a8b; review P202/T06w/review/r2-review.md 9E25A62F…BD49). Rulings are in P202/T06w/lead/correction-r3-task.md.
+- When watching stops for good, every folder gets a dated stopped state, and Admin shows "Watching stopped. AIRK checks for changes about every 5 minutes." The coordinator approved this text under the screen delegation; Sol confirmed that the periodic check is requested every 300 seconds.
+- Limit accepted for 1.10: a folder on a network drive is watched, but watching alone never makes it `current`; its freshness rests on the periodic check. On local drives the check of queued notices covers only notices already queued. If any notice arrives during the check, the answer is "not yet".
+- A known teardown withdraws every affected folder before the watcher closes.
+- A watch on the wrong directory counts as missing in the same turn and is registered again. A working watch whose identity cannot be read stays and claims no continuity.
+- The coordinator checks this correction and Sol rechecks only the notice check.
+
+**Started:** T06d (P202/T06d/lead/task.md, worktree trim-t06d-changed, target trim-t05a-setup) on 321651a8b, before T06w lands, to keep Decision 186 moving. It rebases onto each landing before it freezes. T06b part 2 is still being written.
