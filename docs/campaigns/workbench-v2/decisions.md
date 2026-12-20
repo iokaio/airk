@@ -345,3 +345,21 @@ T06f amends the three contracts that required the full check on every read: docs
 - **Pages and batches** are stateless. Their tokens bind the request, the selection and the publications. They are not authenticated and grant nothing, because each request is admitted again.
 - **Command line.** No hidden adapter accepts a retired command. T08 moves the live VS Code and script callers to `airk.cli/1`.
 - **Freshness.** `current` is a dated statement with no known outstanding change. A caller without authority for the whole folder gets only `current` with its date, or `unknown` with one reason.
+
+## Decision 186 · Automatic checks read only files that look changed
+
+**Recorded by the coordinator on 20 December 2026.** The owner was concerned that one saved file makes AIRK read a whole large folder again. The coordinator recommended this change for 1.10, and the owner answered: "Remember it has to work on all platforms". The coordinator takes that as approval with a requirement. The owner may revise it.
+
+Today every automatic check reads and hashes every eligible file, after each change and every 5 minutes, even when nothing changed. That conflicts with the idle CPU target in docs/drastically-simplify/acceptance-criteria.md.
+
+- **Automatic checks** still visit every file in the folder. They open a file only if its size, modified time, change time or file identity differs from the values stored with its index entry, or if it has no complete stored values.
+- **Every platform.** Windows, macOS and Linux use the same rule, with the native change time and file identity of each. Where a file system cannot supply one of these values reliably, as on some removable and network drives, AIRK reads the file. It never guesses that a file is unchanged.
+- **Recent changes.** A file modified shortly before the earlier check is read again. The margin covers file systems with coarse timestamps.
+- **Full reads** stay for a refresh that the user asks for, for a rebuild, and once a day for each watched folder.
+- **What is lost.** A program that changes a file and keeps all of these values is noticed only by the next full read.
+- **Other inputs.** A change to the ignore rules, the extraction settings or the extractor version applies to unchanged files too.
+- **Stored format.** The values are stored in the index file. 1.10 rebuilds every index, so no migration is needed.
+- **Watching** is on by default in every way to add a folder. Today Admin and `airk library setup` turn it on, and `airk folder add` does not.
+- **Proof.** The phase pair runs the cases on Windows, on Linux in WSL and on the Mac. It also measures an automatic check of a large folder in which nothing changed, and one after a single edit.
+
+The work is slice T06d. It starts after T06a and T06w land. T08 changes the default for watching.
