@@ -1518,3 +1518,11 @@ The coordinator checks this correction and lands T10 without a fifth Sol round, 
 - **Marker checks.** A link in place of a Git control file is never read as absent. The coordinator did not require protection against a change between two metadata checks: no content is read, and the next full scan corrects the label.
 - **PDF files.** They are reported without being opened. The report before approval calls its counts likely, because it judges by file name.
 - **Git changes.** A `.git` entry that appears, disappears or is renamed starts a full scan. Ordinary Git commands do not. Changes inside `.git` wait for the periodic scan.
+
+**T06a r1 frozen** (t06a-r1.patch A3CBAAFE…873F, base b6004f4c4, 121 files). The writer accepted every review finding. The compile gate passed on Windows, no test has run, and the macOS and Linux branches are uncompiled. Sol rechecks it (ctx_ba66756f3278).
+- An index is `current` only when the watcher observed without a gap from the start of the last full scan. Clock times no longer decide it.
+- An explicit refresh of a folder becomes visible in one step. If it fails or is canceled, the earlier index and the date of its last check stay.
+- macOS watching never makes an index `current`. There, only a refresh that the caller waited for gives a dated check.
+- On Windows, T06a is sound only together with T06w, so no installer is built between the two.
+
+**Screen change.** Admin and the VS Code summary show a short freshness sentence, with the date of the last check, beside the state of an index. The coordinator approves it under the standing delegation, and the owner sees it in the final installer.
