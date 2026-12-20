@@ -1639,3 +1639,11 @@ The writer also rebases onto c799626c0. Its compile gate is the first over T06f,
 - **T09a part 1** (P202/T09a/lead/task.md, trim-t09a-profile, target trim-t05b-launch): the native profile, its rules and the 4 KiB briefing. Part 2 adds `overview` to the native read after T07.
 
 **T06b part 2 frozen** (t06b-part2.patch 1C6B27F0…214E, base 321651a8b). The compile gate passed and no test has run. Sol reviews it (P202/T06b/review/r2-task.md).
+**Writer questions answered, 20 Dec afternoon.**
+- T08: a stopped batch line carries an optional error member `reason` (`read_context_changed`, `scoped_read_unavailable`, `output_limit` or `deadline`), only with `batch_stopped`, and the message repeats it. `airk.cli/1` is new in 1.10, so no released shape changes. Part 1 retires only the old evidence-read commands; the management families and `--output json` retire in part 2.
+- T07: older Workbench recordings and exports keep their stored shape through one Workbench-only projection, `QueryProject::subtree_atoms`, which refuses a group with a repository or exclusion rule. Every native read uses the new location arms. `airk/scoped-cursor/admin-selection/1` is removed as row 18 says; an Admin continuation from another grant is refused.
+- T06c may change only the three test fixtures in `airk-service/src/setup_role/transaction/tests.rs` that called the removed registry promotion steps.
+
+**T06b part 2 reviewed: CORRECT, two blockers** (P202/T06b/review/r2-review.md C2DFAAD4…36C5). Status could still report a removed root's omitted files before the next scan, and the add-folder preview could count a folder that now leads elsewhere. Both were accepted as Sol wrote them, with smaller wording corrections. The coordinator approved the new Admin and VS Code text under the screen delegation.
+
+**T06b part 2 landed as ffc6a6aac** (t06b-part2-r1.patch 63BAF120…DD25, 53 files). The coordinator checked the correction against the rulings, without another Sol round, and matched every file to the manifest. Contract row 10 is completed and new row 28 records `omissions` in index status and `likely_omitted` in the add-folder draft. The compile gate passed on Windows. No test has run, and macOS and Linux are uncompiled. It landed before T06w because it was ready first; T06w rebases onto it and keeps T06b's `.git` handling.
