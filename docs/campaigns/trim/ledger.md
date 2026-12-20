@@ -1340,3 +1340,16 @@ In the main checkout, correction-r1.patch applied at 9f5cb12e3, and all 206 path
 - ten owner decisions, each with a recommendation.
 
 The coordinator copied it into the main checkout, and check-repo and d6_archive_docs passed. It is committed with this ledger.
+**C6 frozen** (ctx_02849978103b) from 45bcf1cb4. Files:
+- c6.patch 3AEFEFAF…9CA0, 59 paths;
+- manifest A2A7EA6F…45FC;
+- receipt 64E1B8DC…1D89.
+
+The compile gate passed. The coordinator verified the hashes, and the patch applies cleanly at 93030c344. The review went to the Grok seat (review/c6-review-task.md).
+
+**C6 landed.** Grok returned ACCEPT (c6-review.md 9D3EE5E3…B1D0). The coordinator applied c6.patch at 93030c344; all 59 manifest blobs match (54 modified, 4 deleted, 1 added). check-repo, `git diff --check`, boundary_check and d6_archive_docs passed. These review deferrals go to the Foundation test-and-repair pass:
+- `docs/product/interfaces/cli-developer-guide.md` still documents `airk model-catalog` (lines 109 and 382);
+- `scripts/dev/boundary-exceptions.json` still allows the unused `airk-host -> airk-retrieval` edge (line 65) and names `model_catalog` in the held cycle baseline (line 297); boundary_check warns that the retired modules left their baseline cycles;
+- the dated Windows CLI golden and `scripts/tests/test_cli_golden.py` still include `model-catalog` and `help-model-catalog`.
+
+Historical plans and inventories that name the command stay as history.

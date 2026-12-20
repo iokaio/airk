@@ -78,8 +78,6 @@ export async function createCatalogEntries(ui, fixture) {
 
   await openPage(ui,'Indexes and sources');
   await click('Add a folder');
-  const model = await pageCall(ui,'models.catalog',{model_catalog:{}});
-  assert.equal(model.output.result.status,'model_catalog');
   await fill('Folder to index',fixture.setup.source);
   await fill('Name','Browser management index');
   await open("[...document.querySelectorAll('summary')].find(el => el.checkVisibility() && el.textContent === 'Advanced')?.parentElement");

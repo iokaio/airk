@@ -182,7 +182,6 @@ dependencies = [
  "airk-kernel",
  "airk-mcp",
  "airk-process",
- "airk-retrieval",
  "airk-store",
  "anyhow",
  "bytes",

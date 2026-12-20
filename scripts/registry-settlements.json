@@ -60,7 +60,6 @@
   "login_startup": "LoginStatus",
   "logs": "Observe",
   "maintenance": "Observe",
-  "model_catalog": "Observe",
   "native_read": "Observe",
   "observe_upgrade_checkpoint": "Observe",
   "pause": "Status",

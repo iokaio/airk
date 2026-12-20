@@ -88,7 +88,6 @@ fn settlement(method: &Method) -> Settlement {
         | Method::PlanRegistration { .. }
         | Method::PrepareConfiguration { .. }
         | Method::UsageDocument { .. }
-        | Method::ModelCatalog {}
         | Method::AgentHookCapabilities {}
         | Method::AgentHookPromptContext { .. }
         | Method::AgentSettings { .. } => Settlement::Observe,

@@ -997,7 +997,6 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         "--limit",
         "4",
     ])?;
-    ctl_json_observation(&["--service-runtime-dir", &control_text, "model-catalog"])?;
     // Usage feedback needs a recorded request ID from a real response.
     headless_write(
         &source,

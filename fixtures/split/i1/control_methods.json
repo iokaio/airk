@@ -1,5 +1,5 @@
 {
-  "schema": "airk.split-fixture.i1-control-methods/1",
+  "schema": "airk.split-fixture.i1-control-methods/2",
   "contract": "docs/split/contracts.md §2.1–§2.3 and §2.8; owner airk_core::service (ControlMethod, ControlResponse). One group per landed C2 variant: exact request and response bytes, the response frame budget and reviewed refusals. Written independently of the code under test.",
   "variants": [
     {
@@ -615,36 +615,20 @@
       ]
     },
     {
-      "variant": "model_catalog",
+      "variant": "model_catalog_retired",
       "method": "M10",
-      "methods": [
-        {
-          "name": "report",
-          "bytes": "{\"model_catalog\":{}}",
-          "request_frame_budget": 65536,
-          "response_frame_budget": 65536
-        }
-      ],
+      "methods": [],
       "rejected_methods": [
         {
-          "name": "unit_spelling",
-          "bytes": "\"model_catalog\""
-        },
-        {
-          "name": "cpu_argument_not_taken",
-          "bytes": "{\"model_catalog\":{\"cpu\":\"x86_64\"}}"
+          "name": "retired_request",
+          "bytes": "{\"model_catalog\":{}}"
         }
       ],
-      "responses": [
-        {
-          "name": "report",
-          "bytes": "{\"status\":\"model_catalog\",\"document\":{\"bundled_model\":{\"manifest\":{}},\"profiles\":[]}}"
-        }
-      ],
+      "responses": [],
       "rejected_responses": [
         {
-          "name": "document_missing",
-          "bytes": "{\"status\":\"model_catalog\"}"
+          "name": "retired_response",
+          "bytes": "{\"status\":\"model_catalog\",\"document\":{\"bundled_model\":{\"manifest\":{}},\"profiles\":[]}}"
         }
       ]
     },

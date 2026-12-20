@@ -2638,13 +2638,10 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
             airk_store::service::ProjectLease::acquire(&root, project.binding).is_err(),
             "worker lost its ownership lock"
         );
-        let pinned = airk_cli::bundled_assets::bind_service_models(
-            airk_kernel::Kernel::open_service_collection_for_diagnostics(
-                Path::new(&project.root),
-                Some(data.clone()),
-                "fixture",
-            )?,
-            &root,
+        let pinned = airk_kernel::Kernel::open_service_collection_for_diagnostics(
+            Path::new(&project.root),
+            Some(data.clone()),
+            "fixture",
         )?
         .refresh_service_snapshot()?;
         let pinned_revision = pinned

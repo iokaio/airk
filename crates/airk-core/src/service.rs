@@ -12,7 +12,7 @@ pub use crate::service_records::{
     RegisteredProject, RequestKey, WorkerIdentity,
 };
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_FRAME_BYTES: usize = 65_536;
 /// The worker query reply frame that carries a Parse result: the hard plan
 /// output bound its validation enforces (524,288 bytes) plus the same 16 KiB
@@ -477,9 +477,6 @@ pub enum ControlMethod {
         project: ProjectBinding,
         read: UsageDocumentRead,
     },
-    /// M10 (split step 3c.5d): the model catalog report `model-catalog`
-    /// printed (the kernel's catalog inspection and the bundled manifest).
-    ModelCatalog {},
     /// Read the agent hook extensions this running service consumes.
     AgentHookCapabilities {},
     /// Resolve enabled prompt detectors for a bounded cwd/profile probe (A64-W).
@@ -614,7 +611,6 @@ impl ControlMethod {
             | Self::PrepareStorage { .. }
             | Self::PrepareConfiguration { .. }
             | Self::UsageDocument { .. }
-            | Self::ModelCatalog {}
             | Self::WindowOpen { .. }
             | Self::WindowRenew { .. }
             | Self::WindowClose { .. }
@@ -1402,10 +1398,6 @@ pub enum ControlResponse {
     },
     /// W4b: the grant is released (or there was none).
     WindowScopeReleased {},
-    /// M10: the model catalog report.
-    ModelCatalog {
-        document: serde_json::Value,
-    },
     /// The answer to [`ControlMethod::AgentHookCapabilities`].
     AgentHookCapabilities {
         instance: Incarnation,

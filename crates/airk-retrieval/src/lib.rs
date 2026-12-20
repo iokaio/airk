@@ -5,7 +5,8 @@ pub mod embedding_worker;
 pub mod intent;
 #[cfg(test)]
 mod macho_identity;
-pub mod model_catalog;
+#[cfg(test)]
+mod model_catalog;
 use airk_core::{Citation, Hit, SearchQuery, SearchResponse, Snapshot};
 use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};

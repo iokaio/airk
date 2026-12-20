@@ -1064,21 +1064,6 @@ fn canonical_control(
                 collection,
                 storage,
             } => registration::plan(&root, &data_root, &collection, storage),
-            // M10: the report `model-catalog` printed, unchanged.
-            ControlMethod::ModelCatalog {} => {
-                match airk_kernel::inspect_model_catalog().and_then(|catalog| {
-                    let mut document = serde_json::to_value(catalog)?;
-                    document["bundled_model"] =
-                        serde_json::json!({"manifest": airk_host::bundled_assets::manifest()?});
-                    Ok(document)
-                }) {
-                    Ok(document) => ControlResponse::ModelCatalog { document },
-                    Err(error) => ControlResponse::UsageReadFailed {
-                        message: tools_call::failure_message(&error),
-                        native: None,
-                    },
-                }
-            }
             // W4 (U77, selection authority S1b): the catalog check runs with
             // the windows lock released; the stored grant's nonce is
             // registered live, and every dropped nonce is revoked after the

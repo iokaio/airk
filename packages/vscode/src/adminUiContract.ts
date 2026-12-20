@@ -15,7 +15,6 @@ export const OPS = {
   indexesPrepareConfiguration: 'indexes.prepare_configuration',
   indexesConfigure: 'indexes.configure',
   jobsEnqueue: 'jobs.enqueue',
-  modelsCatalog: 'models.catalog',
   catalogPage: 'catalog.page',
   catalogDetail: 'catalog.detail',
   catalogPreview: 'catalog.preview',

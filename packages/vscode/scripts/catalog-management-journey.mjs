@@ -122,7 +122,6 @@ export async function editorJourney(fixture, inputs, hostOnly = false, pages) {
         if (view !== 'quota_status') assert.deepEqual(result, http.output);
       }
       await admin('indexes.inspect', { inspection: { project: fixture.binding } });
-      await admin('models.catalog', { model_catalog: {} });
       for (const paused of [true, false]) {
         const result = await admin('indexes.pause', { pause: { project: fixture.binding, paused } });
         assert.equal(result.result.project.paused, paused);

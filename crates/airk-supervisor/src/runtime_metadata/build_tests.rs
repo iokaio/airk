@@ -220,7 +220,7 @@ fn c7_build_observation_refuses_unknown_missing_tampered_or_projected_authority(
             "version" => receipt["runtime"]["version"] = "0.0.1".into(),
             "target" => receipt["runtime"]["os"] = "unknown".into(),
             "receipt_pair" => receipt["runtime"]["airk_sha256"] = "9".repeat(64).into(),
-            "metadata_pair" => metadata["i1_protocol"] = 2.into(),
+            "metadata_pair" => metadata["i1_protocol"] = 1.into(),
             "legacy_wrapper" => {
                 metadata = json!({"schema":2,"version":env!("CARGO_PKG_VERSION"),
                 "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"airk_sha256":fixture.executable.clone()})

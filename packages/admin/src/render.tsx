@@ -115,7 +115,6 @@ const readLabels: Readonly<Record<string, string>> = {
   'scope.defaults': 'Reading saved folder defaults',
   'tools.catalog': 'Reading available tools',
   'search.call': 'Searching the selected folders',
-  'models.catalog': 'Checking local models',
   'workbench.client_inventory': 'Checking installed agents',
 };
 

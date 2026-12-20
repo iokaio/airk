@@ -34,7 +34,7 @@ WINDOWS = {WINDOW_A: LEASE_A, WINDOW_B: LEASE_B, WINDOW_A2: LEASE_A2}
 
 
 def pipe(at, method, instance=INSTANCE):
-    return {"at_ms": at, "channel": "pipe", "send": {"protocol": 1, "expected_instance": instance, "method": method}}
+    return {"at_ms": at, "channel": "pipe", "send": {"protocol": 2, "expected_instance": instance, "method": method}}
 
 
 def answer(at, response, channel="pipe"):

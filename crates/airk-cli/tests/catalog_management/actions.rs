@@ -192,14 +192,6 @@ impl Catalog<'_> {
             }
         }
         ensure!(pages >= 2 && names.len() == airk_core::folder_browse::MAX_FOLDER_ENTRIES + 1);
-        let (status, envelope) = self.both("models.catalog", &json!({"model_catalog":{}}))?;
-        ensure!(status == 200);
-        let model = &envelope["result"];
-        let (code, named) = self.cli(&["model-catalog"], &Value::Null)?;
-        ensure!(
-            code == 0 && named == [model["document"].clone()],
-            "model catalog CLI differs"
-        );
         Ok(())
     }
 

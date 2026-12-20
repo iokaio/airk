@@ -1,5 +1,5 @@
 {
- "schema": "airk.split-fixture.i3-operations/1",
+ "schema": "airk.split-fixture.i3-operations/2",
  "contract": "docs/split/contracts.md \u00a74, \u00a74.11; docs/split/security-review-i3.md; split plan \u00a77.3; contracts.md \u00a72.2",
  "generator": "fixtures/split/i3/admission_cases.py",
  "status": "Reviewed table (C5, amended by U98 on 12 November 2026). admin_plane/CONTRACT.md lists the rows the service serves and the rows it refuses.",
@@ -852,27 +852,6 @@
   {
    "operation": "agents.settings",
    "method": "AgentSettings",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ]
-  },
-  {
-   "operation": "models.catalog",
-   "method": "ModelCatalog",
    "plane": "management",
    "surfaces": [
     "pipe",

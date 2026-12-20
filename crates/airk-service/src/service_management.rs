@@ -1262,7 +1262,6 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::PrepareStorage { .. }
         | ControlMethod::PrepareConfiguration { .. }
         | ControlMethod::UsageDocument { .. }
-        | ControlMethod::ModelCatalog {}
         | ControlMethod::WindowOpen { .. }
         | ControlMethod::WindowRenew { .. }
         | ControlMethod::WindowClose { .. }

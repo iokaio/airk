@@ -70,7 +70,6 @@ For combined reads, `members[].allocation.deadline_ms` is the member’s share o
 - [`airk library setup-apply`](#airk-library-setup-apply)
 - [`airk library show`](#airk-library-show)
 - [`airk map`](#airk-map)
-- [`airk model-catalog`](#airk-model-catalog)
 - [`airk open`](#airk-open)
 - [`airk outline`](#airk-outline)
 - [`airk parse`](#airk-parse)
@@ -174,7 +173,6 @@ Commands:
   version        Print the version document: airk, its contracts and the installation
   tools          The unified tools: list, help and call
   init           Acknowledge an existing reviewed index mapping and prepare its reserved storage
-  model-catalog  Print the offline model catalog and the CPU choice for this host
   session        Serve one editor window's framed session (protocol 2) on stdin/stdout
   agents         Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110)
   scope          Workspace default scopes agents read when a call names no index or index set (U110)
@@ -3418,44 +3416,6 @@ Options:
 
       --focus <FOCUS>
           Choose the full map or focus it on components or testing
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --project <PROJECT>
-          Catalog project ID, including its prj_ prefix
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --collection <COLLECTION>
-          [default: default]
-
-  -h, --help
-          Print help
-```
-
-## airk model-catalog
-
-```text
-Print the offline model catalog and the CPU choice for this host
-
-Usage: airk model-catalog [OPTIONS]
-
-Options:
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory

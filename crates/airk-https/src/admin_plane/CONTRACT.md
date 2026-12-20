@@ -252,7 +252,9 @@ runtime contract.
   when its surfaces list `admin`, the body names the row's `method` (or the
   method its mapping names, below), and no never-over-HTTP item names it.
   Calls go through the injected `Dispatch` to this service's own control
-  endpoint, never a second handler.
+  endpoint, never a second handler. The operation table uses
+  `airk.split-fixture.i3-operations/2` after removing `models.catalog`.
+  The dispatcher refuses the retired operation as unknown.
 - **Mapping of table methods that name no `ControlMethod`**
   (`operations::MAPPINGS`, reviewed by
   `rows_without_a_control_method_follow_the_reviewed_mapping`; contracts

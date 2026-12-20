@@ -83,7 +83,7 @@ tests still select and pass.
 | Consumers | `airk` (one-shots and session), the admin dispatcher (in-process, same handlers), `airk` composition root |
 | Surfaces | Owner pipe only. The operation table (§4.3) decides which methods the session relay and `/admin` may reach |
 | Authorization | Same OS user by owner/peer check [V `require_owner_private`, `caller_identity`]; per-method rules below; checkpoint admission unchanged (`runtime_upgrade_in_progress`, `service_runtime.rs:157-185` [V]) |
-| Version | `PROTOCOL_VERSION = 1` kept [P]: additions are new variants. `airksvc`/`airk` keep exact pair equality (plan §4.2): `Health.version` equals the client version and `Health.executable_sha256` equals the I4 record's `airk` digest, checked before any mutation |
+| Version | `PROTOCOL_VERSION = 2` removes the M10 model-catalog request and reply under Decision 180. `airksvc`/`airk` keep exact pair equality (plan §4.2): `Health.version` equals the client version and `Health.executable_sha256` equals the I4 record's `airk` digest, checked before any mutation |
 | Unknown fields | `deny_unknown_fields` on every new record and enum, as today [V `service.rs:122,430,503`]. Unknown variant → request refused before dispatch |
 | Limits | One request per connection, request read deadline 5 s [V `service_runtime.rs:138`]; default frame ≤ `MAX_FRAME_BYTES` 65,536 both ways [V `service.rs:14`, `local_ipc.rs:257,291`]; per-method raised budgets in §2.8 |
 | Deadlines | Client deadlines 5/10/20/30 s and `registry_busy` retry ≤ 6 within 3 s [V dependencies.md A2, `service_runtime.rs:808-871`]; long reads carry `ReadAttemptBudget` |
@@ -116,7 +116,7 @@ current classes, `session_commands.rs:102` [V]).
 | M7 [served 3c.3b] | `ClientRequestSubmit { nonce }` | existing `Job { job }` or `Failure { code }` | `request_journal::saved` + `check_receipt` (crossed-receipt check kept) | M | Keyed by the saved key |
 | M8 [served 3c.3b] | `ClientRequestForget { nonce }` | `ClientRequestForgotten { nonce, existed }` | `request_journal::forget_existed` | M | Absent → `existed:false` |
 | M9 [served 3c.5b; amended] | `PrepareConfiguration { project, draft: ConfigurationDraft }`: the typed `configure --file` draft, now owned by `airk_core::service_configuration` (moved from `airk-cli`'s `Draft` by `scripts/dev/split_3c5a_configuration_draft.py`, same JSON), so `airk` builds the `usage` drafts without a mirror; paths are absolute | `ConfigurationPrepared { request: ConfigurationRequest }` or `ConfigurationRefused { message }` (the CLI's error chain, ≤ 4,096 characters) | `service_configuration::prepare` :175 | R | No effect |
-| M10 [served 3c.5d; amended] | `ModelCatalog {}` (the command takes no CPU argument; the kernel inspects the host) | `ModelCatalog { document: Value }` (≈4.5 KiB; the default frame), or `UsageReadFailed { message }` with the error chain | `airk_retrieval::model_catalog::inspect_catalog` :260; `bundled_assets::manifest` :72 | R | Read |
+| M10 [retired in I1 protocol 2] | — | — | The predecessor model policy remains a retained fixture. | — | — |
 | M13 [amended U88: not added] | — (recent pages use the existing `Logs { limit }`) | `Logs { page }` | `service_logs::recent` :496 for recent; `--all`/`--raw` stay local reads in `airk` through `airk_core::service_logs` (U86), never over IPC | R | Read |
 | M14 [amended 3b.2: the CLI's own inputs] | `RecordClientError { operation, input }` (`input` is the `{code, detail}` JSON text, ≤ 16 KiB; request budget 128 KiB for escaping) | `ClientErrorRecorded` | `service_logs::record_client_error` `raw.rs:122`, unchanged; while the service is down `airk` runs the private role `record-error`, which appends through the same writer (U75). No nonce/dedup: the canonical function has none | M | Append |
 | M15a [served 3e.2; added] | `AgentEndpoint {}` (`agents endpoint`) | `AgentEndpoint { endpoint }` or `AgentRefused { message }` | `http_commands::endpoint` :139 (the service's own `Health` and `HttpEndpoint`, then `check_endpoint` against the installation binding), split as `endpoint_at(control)` | R | Read |
@@ -655,7 +655,7 @@ service, so it works when the service is down.
 
 ```json
 {"schema": "airkctl-version/1", "product": "AIRK Service", "version": "1.9.0", "channel": "stable",
- "i2_contract": 1, "i2_contracts_supported": [1], "i1_protocol": 1,
+ "i2_contract": 1, "i2_contracts_supported": [1], "i1_protocol": 2,
  "capabilities": ["session/2", "events/1", "journal/1", "tools/1", "window-scope/1",
    "agents/1", "agents-launch/1", "agents-verify/1", "admin-launch/1",
    "offline-recovery/1"],
@@ -1501,7 +1501,7 @@ beside `AIRK.app`, U78):
 |---|---|
 | `schema` | `airk-install-record/1` |
 | `install_id`, `version`, `channel`, `target` | Identity of this installation |
-| `contracts` | `{ "i1_protocol": 1, "i2_contract": 1, "i3_admin": 1, "i4_record": 1, "state": "airk-state/1" }` |
+| `contracts` | `{ "i1_protocol": 2, "i2_contract": 1, "i3_admin": 1, "i4_record": 1, "state": "airk-state/1" }` |
 | `executables` | `{ "airkctl": {path, sha256, bytes}, "airk": {path, sha256, bytes} }`, paths relative to the program folder (plan §9.5 layout) |
 | `admin_assets` | `{ inventory_sha256, bundle_sha256 }` (C7) |
 | `locations` | Absolute `program`, `data`, `state`, `cache`, `logs` (U39) |

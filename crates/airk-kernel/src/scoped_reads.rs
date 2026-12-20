@@ -29,8 +29,6 @@ pub const MAX_SCOPED_AUTHORITY_BYTES: usize = 48 * 1024;
 #[derive(Clone, Copy)]
 pub enum ScopedIndexMetadataView {
     ExtractionPolicy,
-    VectorSelection,
-    VectorStatus,
     Roots,
     ScanLimits,
 }
@@ -845,11 +843,6 @@ impl Kernel {
         }
         let value = match view {
             ScopedIndexMetadataView::Roots => serde_json::to_value(self.roots()?)?,
-            // Canonical bodies keep the installed scope attached. Their status
-            // projection deliberately never probes mutable source availability.
-            ScopedIndexMetadataView::VectorStatus | ScopedIndexMetadataView::VectorSelection => {
-                anyhow::bail!("retired_vector_configuration")
-            }
             ScopedIndexMetadataView::ExtractionPolicy => {
                 serde_json::to_value(self.rebuild_extraction_policy()?)?
             }

@@ -4062,57 +4062,6 @@ fn airkctl_usage_documents_match_airk() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The complete current service model catalog reaches the CLI unchanged.
-#[test]
-fn airkctl_model_catalog_matches_airk() -> anyhow::Result<()> {
-    let root = tempfile::tempdir()?;
-    let state = tempfile::tempdir()?;
-    let service = common::Service::reviewed(root.path(), state.path(), "ctl-models");
-    let airk_core::service::ControlResponse::ModelCatalog { document } =
-        service.request(airk_core::service::ControlMethod::ModelCatalog {})
-    else {
-        anyhow::bail!("missing current native model catalog");
-    };
-    let output = common::ctl::Ctl::new()
-        .arg("--service-runtime-dir")
-        .arg(&service.control)
-        .arg("model-catalog")
-        .output()?;
-    if std::env::var("AIRK_PRINT_MODEL_CATALOG_FIXTURES").as_deref() == Ok("1") {
-        let case = |out: &Output| {
-            json!({
-                "code": out.status.code(), "success": out.status.success(),
-                "stdout": String::from_utf8_lossy(&out.stdout), "stderr": String::from_utf8_lossy(&out.stderr),
-            })
-        };
-        let ready = case(&output);
-        let bare = |structured| {
-            let mut cli = common::ctl::Ctl::new();
-            cli.arg("model-catalog").env_remove("AIRK_ERROR_FORMAT");
-            if structured {
-                cli.env("AIRK_ERROR_FORMAT", "json");
-            }
-            cli.output()
-        };
-        println!(
-            "catalog_capture={}",
-            json!({
-                "service": ready, "offline": case(&bare(false)?), "offline_json": case(&bare(true)?),
-            })
-        );
-    }
-    assert_eq!(success(output), document);
-    assert_eq!(
-        document["catalog"]["default_profile"],
-        "minilm-l6-v2-candle-fp16-v1"
-    );
-    assert_eq!(
-        document["catalog"]["profiles"][0]["runtime"],
-        "candle-cpu/0.11.1"
-    );
-    Ok(())
-}
-
 /// Modern endpoint output carries the entire checked native descriptor and
 /// all three canonical manual entries, outside the persisted descriptor.
 #[test]

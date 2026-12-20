@@ -22,7 +22,6 @@ airk-process.workspace = true
 airk-kernel.workspace = true
 airk-mcp.workspace = true
 airk-store.workspace = true
-airk-retrieval = { workspace = true, default-features = false }
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true

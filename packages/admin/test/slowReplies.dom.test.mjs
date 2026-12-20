@@ -46,7 +46,6 @@ function answer(operation, body, state) {
         ...(state.withAnotherFolder ? [{ registration: { binding: otherVerificationFolder, root: source + ' Archive', collection: 'archive' }, paused: false }] : []),
       ] } };
     case 'service.resources': return { status: 'resources', observation: { running_jobs: 3 } };
-    case 'models.catalog': return { status: 'model_catalog', document: { bundled_model: { manifest: { name: 'Fixture embedding model' } } } };
     case 'agents.settings': return { status: 'agent_settings', document: { schema: 'airk.agent.settings/1',
       path: 'agent-settings.json', exists: true, revision: '0123456789abcdef', digest: 'e1'.repeat(32), section: '',
       sections: [], problems: [], entries: [

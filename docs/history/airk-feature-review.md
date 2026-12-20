@@ -757,7 +757,7 @@ Linux x64, macOS ARM64 and macOS x64.
 - **What is embedded.** The executable embeds the target's MiniLM weights,
   tokenizer and configuration, checked by digest at build time
   ([`build.rs`](../../crates/airk-https/build.rs),
-  [`bundled_assets.rs`](../../crates/airk-host/src/bundled_assets.rs)). It also links
+  [`bundled_assets.rs`](https://github.com/iokaio/airk/blob/b35943aede6ac8fd211290b4d5f9a87be2e46de6/crates/airk-host/src/bundled_assets.rs)). It also links
   ONNX Runtime CPU 1.22.1 statically.
 - **What is gone.** There is no `airk-embed` helper, no separately deployed ORT
   library and no launcher.

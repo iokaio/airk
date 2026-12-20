@@ -4,7 +4,6 @@ extern crate self as airk_host;
 pub use airk_ipc as ipc;
 pub use ipc::endpoint as local_ipc;
 pub use ipc::frame as service_ipc;
-pub mod bundled_assets;
 #[cfg(any(test, feature = "test-support"))]
 pub mod catalog_test_fixture;
 pub mod checkpoint_fence;

@@ -35,7 +35,6 @@ pub mod legacy_adoption;
 pub mod limits;
 pub mod maintenance;
 /// Read-only native capability/catalog inspection; does not open collection state.
-pub use airk_retrieval::model_catalog::inspect_catalog as inspect_model_catalog;
 mod publication;
 mod rebuild_observation;
 mod references;

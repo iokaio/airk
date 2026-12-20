@@ -32,7 +32,6 @@ pub use airk_frontend::tool_call;
 pub use airk_frontend::tool_catalog;
 
 pub use airk_frontend::project_client;
-pub use airk_host::bundled_assets;
 pub use airk_host::project_protocol;
 pub use airk_supervisor::derived_worker;
 pub use airk_supervisor::project_worker;
@@ -55,7 +54,6 @@ pub(crate) use airk_host::process_roles;
 pub use airk_host::source_protocol;
 
 pub use airk_supervisor::source_worker;
-
 
 pub use airk_frontend::client_requests;
 pub use airk_frontend::console_client;

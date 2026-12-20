@@ -487,7 +487,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::WindowClosed { .. }
         | ControlResponse::WindowScopeGranted { .. }
         | ControlResponse::WindowScopeReleased { .. }
-        | ControlResponse::ModelCatalog { .. }
         | ControlResponse::UsageDocument { .. }
         | ControlResponse::ConfigurationPrepared { .. }
         | ControlResponse::ClientErrorRecorded { .. }

@@ -222,7 +222,6 @@
     {"kind":"management_operation","id":"indexes/indexes.configure","topic":"workbench-manage-indexes","section":"manage-the-selected-indexes"},
     {"kind":"management_operation","id":"indexes/usage.document","topic":"workbench-manage-indexes","section":"manage-the-selected-indexes"},
     {"kind":"management_operation","id":"indexes/jobs.enqueue","topic":"workbench-manage-indexes","section":"manage-the-selected-indexes"},
-    {"kind":"management_operation","id":"indexes/models.catalog","topic":"workbench-manage-indexes","section":"manage-the-selected-indexes"},
     {"kind":"management_operation","id":"indexes/catalog.page","topic":"workbench-manage-indexes","section":"manage-the-selected-indexes"},
     {"kind":"management_operation","id":"indexes/catalog.detail","topic":"workbench-manage-indexes","section":"manage-the-selected-indexes"},
     {"kind":"management_operation","id":"indexes/catalog.preview","topic":"workbench-manage-indexes","section":"manage-the-selected-indexes"},

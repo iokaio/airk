@@ -1071,7 +1071,7 @@ pub(super) mod tests {
     #[test]
     fn non_window_methods_are_not_handled() {
         let (_, mut plane) = new_plane();
-        assert!(plane.handle(&ControlMethod::ModelCatalog {}).is_none());
+        assert!(plane.handle(&ControlMethod::RequestEpoch).is_none());
     }
 
     #[test]

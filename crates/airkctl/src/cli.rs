@@ -164,8 +164,6 @@ enum Command {
     /// In an authority-1 catalog, --root/--data-dir/--collection must exactly match an existing ready index. New indexes use the reviewed index setup: `airk library setup` (or the admin pages' Index library); init creates no index or grant.
     /// Authority-zero services retain their legacy registration behavior. For a service on an explicit control directory (the `service-foreground` role), use `airk service register --runtime-dir <control>` instead.
     Init,
-    /// Print the offline model catalog and the CPU choice for this host.
-    ModelCatalog,
     /// Serve one editor window's framed session (protocol 2) on stdin/stdout.
     Session {
         /// The window label shown to agents (at most 128 bytes).
@@ -4178,23 +4176,6 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
         Command::Agents { action } => agents_command(cx, selection, action),
         Command::Scope { action } => scope_command(cx, selection, action),
         Command::Admin { action } => admin_command(cx, selection, action),
-        Command::ModelCatalog => {
-            let control = match selection.control.clone() {
-                Some(control) => control,
-                None => match installed(cx) {
-                    Ok(verified) => PathBuf::from(&verified.record.locations.state),
-                    Err(code) => return code,
-                },
-            };
-            match crate::service::request(&control, ControlMethod::ModelCatalog {}, VERSION) {
-                Ok(ControlResponse::ModelCatalog { document }) => json_line(cx, &document),
-                Ok(ControlResponse::UsageReadFailed { message, .. }) => {
-                    fail(cx, &crate::registration::failed(&message))
-                }
-                Ok(other) => fail(cx, &crate::service::refusal(&other)),
-                Err(line) => fail(cx, &line),
-            }
-        }
         Command::Settings { action } => workbench::settings::run(cx, selection, action),
         Command::Records { action } => workbench::records(cx, selection, action),
         Command::General(action) => workbench::general(cx, selection, *action),

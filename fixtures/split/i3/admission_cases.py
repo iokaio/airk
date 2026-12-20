@@ -500,7 +500,6 @@ def operations():
         # .verify) were removed with the credential.
         # Local trust plan C: https.trust_status and https.rotation_status were
         # removed with the loopback issuer.
-        ("models.catalog", "ModelCatalog", MGMT),
         ("indexes.resolve", "ResolveProject", ["pipe", "airkctl", "session"]),
     ]
     for operation, method, surfaces in reads:
@@ -628,7 +627,7 @@ def invalid_tables():
 
 def operations_document():
     return {
-        "schema": "airk.split-fixture.i3-operations/1",
+        "schema": "airk.split-fixture.i3-operations/2",
         "contract": CONTRACT + "; split plan §7.3; contracts.md §2.2",
         "generator": GENERATOR,
         "status": "Reviewed table (C5, amended by U98 on 12 November 2026). admin_plane/CONTRACT.md lists the rows the service serves and the rows it refuses.",
