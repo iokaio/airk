@@ -646,8 +646,7 @@ persisted state format.
 weights. Related locations list the definition first, followed by callers
 and callees, configuration and documents. Structural facts precede
 candidates, with paths and lines ordering equivalent locations. The reply
-identifies its rule order. Workbench Search and Screen context have their
-own local scoring controls.
+identifies its rule order.
 
 ## Decision A13: the agent surface becomes the two tools
 
@@ -732,6 +731,11 @@ value of the section. Refusals: `settings_revision_changed`,
 `fixtures/split/i3/admin_operations.json`; the I3 schema carries both shapes.
 The Admin page is the "Agent settings" view of the Agents destination, with
 Restore Default on each row and Restore All Defaults for a section.
+
+The retired keys `workbench.scoring.search` and `workbench.scoring.screenContext`
+report `unknown_key` on load and leave the file usable. Applying either key
+returns `settings_unknown_key`. The resolved digest covers the retained
+settings in their declared order. [Decision 177](../../../../docs/campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim)
 
 The flag `hooks.facts.coveringTests` controls all covering-test additions.
 With that flag enabled, `hooks.covering.onRead` (default true) offers at

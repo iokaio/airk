@@ -60,7 +60,6 @@ export type ResultRow<N> = {
   title: string;
   locator: string;
   excerpt?: string;
-  score?: { label: string; title: string };
   added: boolean;
   opening?: boolean;
   adding?: boolean;
@@ -75,7 +74,6 @@ export type ResultRow<N> = {
 
 export type ResultsOptions<N> = {
   status: string;
-  order?: N | null;
   notices?: readonly N[];
   details?: N | null;
   rows: readonly ResultRow<N>[];
@@ -93,10 +91,6 @@ export type SearchDetailsOptions<N> = {
   searched: number;
   indexing: number;
   notes: readonly string[];
-  /** What the local model did with the order, when it scored the results. */
-  scoring?: string;
-  /** Why the results were not scored. It also stands on the closed line. */
-  unscored?: string;
   extra?: readonly (N | null)[];
 };
 
@@ -128,7 +122,6 @@ export type ReviewOptions<N> = {
   stale?: boolean;
   message: string;
   history?: readonly ReviewHistoryItem[];
-  scoringLines?: readonly string[];
   bytes: number;
   budget: number;
   excerpts: readonly ReviewExcerpt[];
@@ -252,7 +245,6 @@ export function searchPageComponents<N>(h: View<N>) {
       h('button', { type: 'button', class: 'wk-result-title', 'data-help-action': 'open-citation', 'aria-expanded': String(open), 'aria-busy': row.opening ? 'true' : undefined,
         disabled: row.opening, ref: row.titleRef, onClick: row.open }, row.title),
       h('code', { class: 'wb-locator' }, ...breakablePath(h, row.locator)),
-      row.score ? h('span', { class: 'wk-score', title: row.score.title }, row.score.label) : null,
       h('button', { type: 'button', class: 'wk-result-add', 'data-help-action': 'add-to-context', 'aria-pressed': row.added ? 'true' : undefined,
         'aria-busy': row.adding ? 'true' : undefined, disabled: row.adding, ref: row.addRef, onClick: row.toggle },
         row.adding ? 'Adding…' : row.added ? '✓ In context · Remove' : '+ Add to context'),
@@ -266,7 +258,7 @@ export function searchPageComponents<N>(h: View<N>) {
   function Results(options: ResultsOptions<N>): N {
     return h('section', { class: 'wk-card wk-task' },
       h('div', { class: 'results-head' }, h('h2', null, 'Results'),
-        options.status || options.order ? h('p', { role: 'status' }, options.status, options.order ?? null) : null),
+        options.status ? h('p', { role: 'status' }, options.status) : null),
       ...(options.notices ?? []), options.details ?? null,
       options.rows.length ? h('ul', { class: 'wb-citations', 'aria-label': 'Search results' }, ...options.rows.map(Result)) : options.empty ?? null,
       options.more ? h('div', { class: 'more' }, options.more) : null);
@@ -325,8 +317,7 @@ export function searchPageComponents<N>(h: View<N>) {
           (row.summary ?? (row.name + ' · ' + (row.state === 'complete' ? 'searched' : row.state))) + ' · ' + count + (count === 1 ? ' match' : ' matches'));
       }), ...notes.groups.map(group => h('li', { key: group.title }, group.title + ': ',
         ...group.files.flatMap((file, at) => [at ? ', ' : '', h('code', { key: file }, file)]))),
-      ...notes.other.map(note => h('li', { key: note }, note)),
-      options.scoring ? h('li', { key: 'scoring' }, options.scoring) : null), ...(options.extra ?? []));
+      ...notes.other.map(note => h('li', { key: note }, note))), ...(options.extra ?? []));
   }
 
   const PathText = (path: string): N => h('span', null, ...breakablePath(h, path));
@@ -347,7 +338,6 @@ export function searchPageComponents<N>(h: View<N>) {
         ...options.history.map((item, at) => h('p', { key: 'h-' + at, class: 'said' }, h('strong', null, item.role + ': '), item.text)),
       ] : []),
       h('h2', null, 'Included evidence'),
-      ...(options.scoringLines ?? []).map((line, at) => h('p', { key: 's-' + at }, line)),
       h('p', null, summary),
       ...options.excerpts.flatMap(item => [
         h('p', { key: item.key + '-loc' },

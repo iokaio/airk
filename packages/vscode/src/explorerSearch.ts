@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { HitView, PassageView, SearchResultView, SearchScopeSummary, SemanticState } from './explorerContracts';
-import { orderSearchHitsByRank } from './explorerContracts';
-import type { SearchLocation, SearchState } from './workbench/contracts';
-import type { WorkbenchSearchScoring } from './generated/i3';
-import { VERIFIED_SCORING_LABEL, scoredTokens, scoringCoverageNotes } from './scoringPresentation';
-export { VERIFIED_SCORING_LABEL, SCORING_RELEVANCE, scoredPassageNote, scoringStatusFacts, scoringStatusLines } from './scoringPresentation';
 import { CHANGED_VERSION, explorerError } from './explorerErrors';
 import { EvidenceFailure } from './explorerEvidenceCore';
 import { evidenceRows } from './evidenceRows';
@@ -23,25 +18,20 @@ export type SearchReadScope = {
     projects: readonly string[];
 };
 
-export const SEARCH_SCORING_META = 'airk.workbench.search-scoring/1';
 const matchingIds = (observed: unknown, expected: readonly string[]) =>
     Array.isArray(observed) && observed.length === expected.length
     && new Set(observed).size === expected.length && observed.every(id => expected.includes(id));
 
-/** Only project native scores attached to this exact admitted ordinary response. */
-export function scoredSearch(raw: unknown, payload: Value, expected?: SearchReadScope): WorkbenchSearchScoring | undefined {
+/** Verify the reply matches the admitted selection and ranked origins. */
+export function validateSearchScope(payload: Value, expected?: SearchReadScope): void {
     // Nothing here compares a citation with the index, so the general sentence of this code would be wrong.
     const failed = (message: string) => new EvidenceFailure({ code: 'EVIDENCE_MISMATCH', message });
     const refusal = () => failed('The search reply does not match the folders that this window searches.');
     const unverified = () => failed('The search reply could not be verified. Search again.');
-    if (!expected) {
-        if (raw === undefined) return undefined;
-        throw unverified();
-    }
-    const value = obj(raw);
+    if (!expected) return;
     const matches = (scope: unknown) => {
         const record = obj(scope);
-        return expected && record.owner === expected.owner && record.scope_identity === expected.identity
+        return record.owner === expected.owner && record.scope_identity === expected.identity
             && record.catalog_revision === expected.revision;
     };
 
@@ -69,32 +59,11 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
         if (!matches(scope.selection) || expected.indexes.length !== 1 || rows.length !== 1 || rows[0].index_id !== expected.indexes[0]
             || !Array.isArray(rows[0].source_root_ids) || rows[0].source_root_ids.length === 0) throw refusal();
     }
-    if (raw === undefined) return undefined;
-    if (!matches(value.scope)) throw refusal();
-    if (value.state === 'ordinary') {
-        if (typeof value.reason !== 'string' || !/^[a-z_]{1,40}$/.test(value.reason)) throw unverified();
-        return value as unknown as WorkbenchSearchScoring;
-    }
-    const hits = combined ? payload.ranking : payload.hits;
-    const rows = Array.isArray(value.scored) ? value.scored.map(obj) : [];
-    if (value.state !== 'scored' || !Array.isArray(hits) || value.ordinary_count !== hits.length || rows.length === 0
-        // The scored prefix may stop early at the time limit (decision 86).
-        || value.eligible_count !== Math.min(10, hits.length) || rows.length > value.eligible_count
-        || !scoredTokens(value.scored_query_tokens, 256) || rows.some(row => !scoredTokens(row.scored_passage_tokens, 509))
-        || !['verified', 'unverified'].includes(String(value.availability))
-        || typeof value.profile_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.profile_sha256)
-        || new Set(rows.map(row => row.ordinary_rank)).size !== rows.length
-        || rows.some((row, index) => typeof row.ordinary_rank !== 'number' || !Number.isSafeInteger(row.ordinary_rank)
-            || row.ordinary_rank < 1 || row.ordinary_rank > rows.length || typeof row.score !== 'number'
-            || !(row.score >= 0 && row.score <= 1) || (index > 0 && Number(rows[index - 1].score) < row.score))) throw unverified();
-    return value as unknown as WorkbenchSearchScoring;
 }
 
-const sameIds = (observed: unknown, expected: readonly string[]) => Array.isArray(observed) && observed.length === expected.length
-    && new Set(observed).size === observed.length && observed.every(id => typeof id === 'string' && expected.includes(id));
 /**
  * Whether an Open reply was admitted at a catalog revision other than the one the stored default
- * was resolved at before the request. Applies to every Open reply, scored or not.
+ * was resolved before the request.
  */
 export function openRevisionChanged(payload: Value, expected: OpenDefaultSelection | undefined): boolean {
     if (!expected) return false;
@@ -102,106 +71,8 @@ export function openRevisionChanged(payload: Value, expected: OpenDefaultSelecti
     const revision = obj(observed.selection).catalog_revision;
     return typeof revision === 'number' && revision !== expected.revision;
 }
-/** Shown when an unscored Open reply is out of date. */
+/** Shown when an Open reply is out of date. */
 export const OPEN_RESULTS_STALE = 'The index library or stored workspace default changed during the read. These results may be out of date; search again.';
-export type OpenScoringWithheld = 'catalog_changed' | 'default_changed' | 'selection_differs';
-/** Why local scoring was not shown for an Open read; the ordinary results still are. */
-export function openScoringWithheld(reason: OpenScoringWithheld): string {
-    return reason === 'catalog_changed'
-        ? 'Local scoring was withheld because the index library changed during the read. These results may be out of date; search again.'
-        : reason === 'default_changed'
-            ? 'Local scoring was withheld because the stored workspace default changed during the read. These results may be out of date; search again.'
-            : 'Local scoring was withheld because the reply could not be matched exactly to the stored workspace default.';
-}
-/**
- * The project IDs of `index`'s own scope observation in one member body, or undefined when it cannot
- * be read exactly. Every member, ranked or not, must observe the reply's own admitted agent stamp.
- */
-function memberGrants(member: Value, stamp: Value): unknown[] | undefined {
-    const result = obj(member.result), body = Object.keys(obj(result.structuredContent)).length ? obj(result.structuredContent) : result;
-    const observed = obj(obj(body.scope_observation).selection);
-    if (observed.owner !== stamp.owner || observed.scope_identity !== stamp.scope_identity
-        || observed.catalog_revision !== stamp.catalog_revision) return undefined;
-    const rows = Array.isArray(obj(body.scope_observation).members) ? (obj(body.scope_observation).members as unknown[]).map(obj) : [];
-    const own = rows.filter(row => row.index_id === member.index_id);
-    if (own.length !== 1 || !Array.isArray(own[0].memberships)) return undefined;
-    return own[0].memberships.map(item => obj(item).project_id);
-}
-
-/**
- * Local scoring is display enrichment on a stored-default (Open) read, so it binds fail-closed.
- * `expected` is the default's selection resolved from the catalog before the request was sent,
- * with the catalog revision it was resolved at; nothing about it comes from the reply. Scoring
- * binds only when the reply was admitted at that same revision and its `agent` selection equals
- * the resolution exactly: the same indexes and set Projects, and for every member exactly the
- * sets that grant it (none for a directly named index). Anything else withholds scoring.
- */
-export function bindOpenScoring(payload: Value, expected: OpenDefaultSelection | undefined): { scope: SearchReadScope } | { withheld: OpenScoringWithheld } {
-    const differs = { withheld: 'selection_differs' as const };
-    if (!expected) return differs;
-    const combined = payload.schema === 'airk.combined-read/1';
-    const observed = combined ? obj(payload.selection) : obj(payload.scope_observation);
-    const selection = obj(observed.selection);
-    if (selection.owner !== 'agent' || typeof selection.scope_identity !== 'string' || !/^[0-9a-f]{64}$/.test(selection.scope_identity)
-        || typeof selection.catalog_revision !== 'number' || !Number.isSafeInteger(selection.catalog_revision)) return differs;
-    if (selection.catalog_revision !== expected.revision) return { withheld: 'catalog_changed' };
-    const grants = (index: unknown) => typeof index === 'string' ? expected.via[index] ?? [] : [];
-    if (combined) {
-        const members = Array.isArray(payload.members) ? payload.members.map(obj) : [];
-        if (!sameIds(observed.index_ids, expected.indexes) || !sameIds(observed.project_ids, expected.projects)
-            || !sameIds(members.map(member => member.index_id), expected.indexes)
-            || members.some(member => !sameIds(memberGrants(member, selection), grants(member.index_id)))) return differs;
-    } else {
-        const members = Array.isArray(observed.members) ? observed.members.map(obj) : [];
-        const memberships = members.length === 1 && Array.isArray(members[0].memberships)
-            ? members[0].memberships.map(item => obj(item).project_id) : undefined;
-        if (expected.indexes.length !== 1 || members.length !== 1 || members[0].index_id !== expected.indexes[0]
-            || !sameIds(memberships, grants(expected.indexes[0]))) return differs;
-    }
-    return { scope: { owner: 'agent', identity: selection.scope_identity, revision: selection.catalog_revision,
-        indexes: [...expected.indexes], projects: combined ? [...expected.projects] : [] } };
-}
-
-/** Finds the row of each scored result. The best score of a row counts. A result that is not on view has no row, and the other scores stay. */
-export function projectScoredCode(
-    payload: Record<string, unknown>,
-    ordinary: readonly Pick<SearchLocation, 'id' | 'indexId' | 'resultPointer' | 'mergedPointers'>[],
-    scoring: WorkbenchSearchScoring,
-): Pick<SearchState, 'scoredCodeIds' | 'codeScoring'> {
-    if (scoring.state !== 'scored') return { codeScoring: scoring };
-    const ranking = payload.ranking;
-    if (!Array.isArray(ranking)) throw new Error('AIRK gave an answer without the order of its results. Search again.');
-    const byPointer = new Map(ordinary.flatMap(row => [row.resultPointer, ...row.mergedPointers ?? []].map(pointer => [pointer, row] as const)));
-    const taken = new Set<string>();
-    const ids = scoring.scored.map(({ ordinary_rank }) => {
-        const item = obj(ranking[ordinary_rank - 1]);
-        const row = typeof item.result_pointer === 'string' && byPointer.get(item.result_pointer);
-        if (!row || row.indexId !== item.index_id || taken.has(row.id)) return null;
-        taken.add(row.id);
-        return row.id;
-    });
-    return { codeScoring: scoring, scoredCodeIds: ids };
-}
-export function scoringMessage(scoring: WorkbenchSearchScoring): string {
-    if (scoring.state === 'scored') {
-        const label = scoring.availability === 'verified' ? VERIFIED_SCORING_LABEL : scoring.availability;
-        const shortened = scoring.scored.filter(row => row.scored_passage_tokens != null)
-            .sort((left, right) => left.ordinary_rank - right.ordinary_rank)
-            .map(row => ['passage ' + row.ordinary_rank, row.scored_passage_tokens as number] as const);
-        return ['Local scoring · ' + label + ' · '
-            + scoring.scored.length + ' of ' + scoring.ordinary_count + ' passages scored.',
-        ...scoringCoverageNotes('search', scoring.scored.length, scoring.eligible_count, shortened, scoring.scored_query_tokens)].join(' ');
-    }
-    if (scoring.reason === 'timed_out') return 'Showing ordinary order because local scoring missed its deadline.';
-    if (scoring.reason === 'insufficient_host_memory') return 'Showing ordinary order because local scoring needs more system memory.';
-    return 'Showing ordinary order because local scoring was unavailable.';
-}
-
-export function orderSearchHits<T>(hits: readonly T[], scoring: WorkbenchSearchScoring | undefined, ordinary: boolean): readonly T[] {
-    if (ordinary || scoring?.state !== 'scored' || hits.length !== scoring.ordinary_count) return hits;
-    return orderSearchHitsByRank(hits, scoring.scored.map(row => row.ordinary_rank), ordinary);
-}
-
 export function windowSearchScope(summary: SearchScopeSummary | undefined): SearchReadScope | undefined {
     if (!summary?.active || summary.outOfDate || typeof summary.scopeIdentity !== 'string'
         || !/^[a-f0-9]{64}$/.test(summary.scopeIdentity)
@@ -391,13 +262,10 @@ function hitViews(project: string, payload: Value, publication: string | undefin
 
 export function searchView(project: string, message: SearchInput, payload: Value, publication: string | undefined,
     refs: RefRegistry, fallback: { semantic?: SemanticState; vectorsEnabled?: boolean }, rawPayload: Value = payload,
-    scoring?: WorkbenchSearchScoring, complete = false): SearchResultView {
+    complete = false): SearchResultView {
     const combined = payload.schema === 'airk.combined-read/1';
     const applied: ReturnType<typeof appliedMode> = combined ? { mode: message.mode === 'policy' ? 'independent member policies' : message.mode, ordering: 'fused_rank' } : appliedMode(message.mode, payload, fallback);
     const hits = hitViews(project, payload, publication, refs);
-    if (scoring?.state === 'scored' && hits.length !== scoring.ordinary_count) {
-        throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The scored response omitted an ordinary passage.'));
-    }
     const warnings = applied.ordering === 'index_identity'
         ? ['Lexical results are ordered by index identity, not relevance. All query words must appear.']
         : [];
@@ -411,11 +279,7 @@ export function searchView(project: string, message: SearchInput, payload: Value
     }
     return { query: message.query, appliedMode: applied.mode, ordering: applied.ordering, returned: hits.length, limit: message.limit,
         truncated: payload.truncated === true || payload.partial === true, ...(publication ? { publication } : {}), ...(applied.semantic ? { semantic: applied.semantic } : {}), hits, warnings,
-        ...(scoring ? { scoring: { message: scoringMessage(scoring),
-            ...(scoring.state === 'scored' ? { scores: scoring.scored.map(row => ({ ordinaryRank: row.ordinary_rank, score: row.score,
-                ...(row.scored_passage_tokens != null ? { scoredPassageTokens: row.scored_passage_tokens } : {}) })) } : {}),
-        } } : {}),
-        ...(combined || scoring || complete || applied.semantic === 'unavailable' || payload.legacy_adoption !== undefined ? { nativeResult: rawPayload } : {}) };
+        ...(combined || complete || applied.semantic === 'unavailable' || payload.legacy_adoption !== undefined ? { nativeResult: rawPayload } : {}) };
 }
 
 export function passageView(project: string, payload: Value, publication: string | undefined, refs: RefRegistry): PassageView {

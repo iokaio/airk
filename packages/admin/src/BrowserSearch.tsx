@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser Workbench Search: one form, one list of results, per-row open/add state,
-// and closed Details holding coverage, outline groups, local scoring status, export and raw replies.
+// and closed Details holding coverage, outline groups, export and raw replies.
 import type { JSX } from 'preact';
-import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-gen/i3';
+import type { QualifiedOrigin } from '../../contracts-gen/i3';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import {
-  currentVersionNote, cutLine, EMPTY_PAGES, fields, indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchQuery, searchResultOrder, searchStatusLine, string, VERSION_SUPERSEDED,
+  currentVersionNote, cutLine, EMPTY_PAGES, fields, indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchQuery, searchStatusLine, string, VERSION_SUPERSEDED,
   type SearchCitation, type SearchCoverage, type SearchKind,
 } from '../../ui/src/workbench/search';
 import type { ResultRow } from '../../ui/src/workbench/searchPage';
-import { nativeScoringStatus, searchScoreLabel, searchScoringSummary, unscoredReason, unscoredSentence } from '../../vscode/src/scoringPresentation';
-import { scoringStatusLines } from '../../vscode/src/explorerSearch';
-import { observeBrowserScoring } from './api';
 import { browserPath } from './browserRoutes';
 import type { TreeSearch } from './browserProjectTree';
 import { workbench } from './graphicalWorkbench';
@@ -68,7 +65,6 @@ type SearchFailureState = {
   result?: WorkbenchSearchResult;
 };
 
-const SCORING_SETTINGS_PATH = '/admin/spaces/service/manage/scoring';
 
 function retainedKey(citation: SearchCitation): string {
   return JSON.stringify([
@@ -155,8 +151,6 @@ export function BrowserSearch(props: {
   const [failure, setFailure] = useState<SearchFailureState>();
   const [copied, setCopied] = useState<{ failure: SearchFailureState; said: string }>();
   const [rows, setRows] = useState<Record<string, RowState>>({});
-  const [ordinaryOrder, setOrdinaryOrder] = useState(false);
-  const [scoringStatus, setScoringStatus] = useState<WorkbenchScoringStatus>();
   const [indexingJobs, setIndexingJobs] = useState<ReadonlyMap<string, string>>(new Map());
   const [focus, setFocus] = useState<FocusRequest>();
 
@@ -205,8 +199,6 @@ export function BrowserSearch(props: {
       setResult(undefined);
       setFailure(undefined);
       setRows({});
-      setOrdinaryOrder(false);
-      setScoringStatus(undefined);
       setIndexingJobs(new Map());
       progressChecked.current = 0;
     };
@@ -247,27 +239,6 @@ export function BrowserSearch(props: {
     if (command.tree) inputRef.current?.focus();
   }, [props.command]);
 
-  useEffect(() => {
-    if (!result) return;
-    const readSession = currentSession();
-    let live = true;
-    let reading = false;
-    const refresh = async () => {
-      if (!live || reading) return;
-      reading = true;
-      const reply = await observeBrowserScoring().finally(() => { reading = false; });
-      if (!live || !mounted.current || currentSession() !== readSession) return;
-      const observed = reply.kind === 'ok'
-        ? (reply.envelope.result as { scoring?: WorkbenchScoringStatus } | undefined)?.scoring
-        : undefined;
-      setScoringStatus(nativeScoringStatus(observed));
-    };
-    const focused = () => { void refresh(); };
-    window.addEventListener('focus', focused);
-    void refresh();
-    return () => { live = false; window.removeEventListener('focus', focused); };
-  }, [result?.native, scopeIdentity]);
-
   async function runSearch(
     overrideQuery = queryRef.current,
     overrideKind: SearchKind = kindRef.current,
@@ -292,10 +263,8 @@ export function BrowserSearch(props: {
     setLoadingMore(false);
     setMoreError(undefined);
     setResult(undefined);
-    setScoringStatus(undefined);
     setFailure(undefined);
     setRows({});
-    setOrdinaryOrder(false);
     setIndexingJobs(new Map());
     progressChecked.current = 0;
     const checkUnpublished = (coverage: readonly SearchCoverage[]) => {
@@ -581,28 +550,16 @@ export function BrowserSearch(props: {
     }}>Search whole project</button>,
   );
 
-  // Ordering keeps local scoring tied to the first page and leaves later pages in service order.
-  const scoredSlice = result
-    ? (result.scoredCount !== undefined ? result.citations.slice(0, result.scoredCount) : result.citations)
-    : [];
-  const tailSlice = result && result.scoredCount !== undefined ? result.citations.slice(result.scoredCount) : [];
-  const firstOrder = result
-    ? searchResultOrder(scoredSlice, row => row.key, result.scoring, result.scoredCodeIds, ordinaryOrder)
-    : undefined;
-  const orderedCitations = firstOrder ? [...firstOrder.ordered, ...tailSlice] : [];
-
   const indexingSet = new Set(indexingJobs.keys());
   // An index that was searched in part was searched: its matches are on view, and the coverage line names it.
   const searchedIndexes = result ? result.coverage.filter(row => row.state === 'complete' || row.state === 'partial').length : 0;
   const totalIndexes = result ? (result.coverage.length || busyCount || readable.length) : busyCount;
 
-  const resultRows: ResultRow<JSX.Element>[] = orderedCitations.map(citation => {
+  const resultRows: ResultRow<JSX.Element>[] = (result?.citations ?? []).map(citation => {
     const state = rows[citation.key] ?? {};
     const shown = state.open?.citation ?? citation;
     const collected = props.chatItems.find(row => row.key === retainedKey(shown) && !row.evidence.removed);
     const pinned = !!collected?.evidence.pinned;
-    const ranked = firstOrder?.scores.get(citation.key);
-    const score = ranked ? { label: 'Score ' + ranked.score.toFixed(2), title: searchScoreLabel(ranked, 2) } : undefined;
     const locator = citation.indexName + ' · ' + citation.relative + ' · ' + formatLocatorLabel(citation.label)
       + (citation.sourceState === 'moved'
         ? ' · Original moved'
@@ -656,7 +613,6 @@ export function BrowserSearch(props: {
       title: citation.title,
       locator,
       excerpt: citation.excerpt || citation.text || undefined,
-      score,
       added: !!collected,
       opening: state.opening,
       adding: state.adding,
@@ -697,33 +653,17 @@ export function BrowserSearch(props: {
     }
   }
 
-  const unscored = result?.citations.length ? unscoredReason(treeFilter ? 'passages' : kind, result.scoring, scoringStatus) : undefined;
   const detailsBlock = result ? workbench.SearchDetails({
     coverage: result.coverage, found: result.citations.map(row => row.indexId), notes: result.notices,
     indexes: totalIndexes, searched: searchedIndexes, indexing: indexingSet.size,
-    unscored, scoring: result.scoring ? searchScoringSummary(result.scoring) : unscored && unscoredSentence(unscored),
     extra: [<>
-    {scoringStatus && <section aria-label="Local scoring">
-      {scoringStatusLines(scoringStatus).map(line => <p key={line}>{line}</p>)}
-      <p><a href={SCORING_SETTINGS_PATH} target="_blank" rel="noopener">Open Local scoring settings</a></p>
-    </section>}
     {result.native.length > 0 && <details>
       <summary>Raw result</summary>
-      <pre>{JSON.stringify({ search: result.native, outlines: result.titleReads ?? [], localScoring: result.scoring }, null, 2)}</pre>
+      <pre>{JSON.stringify({ search: result.native, outlines: result.titleReads ?? [] }, null, 2)}</pre>
     </details>}
     {exportPages.length > 0 && <WorkbenchExportControls project={props.project.id} kind="evidence" label="Export…" pages={exportPages} />}
     </>],
   }) : null;
-
-  const orderControl = result && firstOrder?.canToggle
-    ? <>
-      {!ordinaryOrder && firstOrder.scores.size > 0 ? ' · Locally scored' : ''}
-      {' · '}
-      <button type="button" class="wk-link" data-help-action="show-order" aria-pressed={ordinaryOrder} onClick={() => setOrdinaryOrder(!ordinaryOrder)}>
-        {ordinaryOrder ? 'Show scored order' : 'Show ordinary order'}
-      </button>
-    </>
-    : null;
 
   const emptyMatches = result && !result.citations.length
     ? workbench.NoMatches(props.project.name, result.query, treeFilter ? 'passages' : kind, result.rest) : null;
@@ -761,7 +701,6 @@ export function BrowserSearch(props: {
         indexes: totalIndexes,
         rest: result.rest,
       }),
-      order: orderControl,
       notices,
       details: detailsBlock,
       rows: resultRows,

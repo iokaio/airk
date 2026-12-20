@@ -15,24 +15,16 @@ Admission compares a sum of reservations with the memory limit. The reservations
 |---|---|---|
 | Service and watcher | once per service | 32 MiB plus 1/64 of detected memory, 128–768 MiB |
 | Shared embedding model | once per service | 384 MiB for the first MiniLM lane, plus 96 MiB per additional lane ever granted |
-| Optional native compute (for example a scorer) | once per reservation, service level | the size the native owner requests; at most 16 reservations |
+| Optional native compute (for example the recording hasher) | once per reservation, service level | the size the native owner requests; at most 16 reservations |
 | Resident project | once per resident worker | 512 MiB: the worker's baseline and one bounded query materialization |
 | Running job | once per grant | 768 MiB, plus the bounded extra-extractor charge per further extraction thread |
 
-No shared model is charged per project. The built-in scoring session runs on CPU (decision 86) and is not charged to a project. It reserves 1,280 MiB for the first Candle lane and 256 MiB for a second. The host observation must cover that charge plus 256 MiB of headroom. The configured service memory limit and current reservations apply independently. Its thread count follows the resource preset.
-
-With local inference and the default Balanced memory policy, the automatic
-limit can grow to fit the scorer, service, encoder, ordinary query reserve
-and one minimum background job together. The floor includes a second scorer
-lane from eight logical CPUs onward. When the ordinary query reserve budgets
-one resident, the floor includes the second resident slot if the extra 512 MiB
-fits within the half-memory guard. If only the query-reserve floor fits, that
-floor still applies. The increase requires known total memory, and the selected
-floor must fit within half of it. The original preset budget determines encoder
-threads and query reserves at startup. Where
-that budget could already admit the first scorer lane, background work gains
-the added headroom only while optional compute holds a reservation. Other
-presets and explicit memory limits keep their original admission rules.
+The service charges the shared encoder once. The default Balanced memory limit
+is one quarter of detected memory, clamped to 2–32 GiB and capped by known
+physical memory. Explicit overrides retain their existing validation and cap.
+Background work and optional reservations use the same limit and leave the
+ordinary query reserve available. The recording hasher continues to reserve
+memory through the existing optional admission path.
 
 ## Resident limit and caps
 

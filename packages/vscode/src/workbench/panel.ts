@@ -15,12 +15,12 @@ import { WorkbenchImpactController } from '../workbenchImpact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { CONTEXT_FULL, contextScopeNotice, currentVersion, currentVersionNote, draftItems, EMPTY_PAGES, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, projectEditorDocuments, projectEditorPassages, searchMemberPacket, VERSION_SUPERSEDED, workerStartRefusal, type PassageIndex, workbenchName } from './searchProjection';
 import type { OpenDefaultSelection } from '../explorerContracts';
-import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
+import { combinedRows, openRevisionChanged, originArgs, validateSearchScope, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState, readResultBody } from '../sourceVerification';
 import { confirmedNativeMetadata } from '../nativeMetadata';
 import {
-    editItem, forgetItems, initialState, projectScoredCode, projectSearch, withQuery, type WorkbenchNativePort,
+    editItem, forgetItems, initialState, projectSearch, withQuery, type WorkbenchNativePort,
 } from './model';
 import { indexedRelativePath, parseWebviewMessage, type ComposerState, type ContextDraft, type EditorSearchKind, type IndexedRoot, type MissingRoot, type ResultRowState, type RowProblem, type SearchAsk, type SearchLocation, type SearchState, type WebviewMessage, type WindowStep } from './contracts';
 
@@ -32,7 +32,6 @@ import type { Airkctl } from '../airkctl';
 import { savedDecisions } from '../workbenchSavedDecisions';
 import type { ReviewListMessage, ReviewListResult, ReviewProject } from './reviewIntents';
 import { freshNonce, workbenchHtml } from './webview';
-import { searchScoringSummary } from '../scoringPresentation';
 import { contextMarks, failureOf, itemOf, linesOf, messageOf, passageOf, readFailure, withPage } from '../workbenchSearchRows';
 
 const MAX_SELECTION = 32;
@@ -62,9 +61,9 @@ const blankState = initialState;
 /** Everything that belongs to one search and to nothing else. */
 const NO_RESULTS = {
     results: [], coverage: [], partial: false, initialized: false, error: undefined, failure: undefined, rest: undefined, cut: undefined, loadingMore: undefined,
-    moreError: undefined, scoredCount: undefined, rows: undefined, scoring: undefined, codeScoring: undefined, scoredCodeIds: undefined,
+    moreError: undefined, rows: undefined,
     searchRead: undefined, titleReads: undefined, outlineEntries: undefined, outlineNotes: undefined, searchLimitNote: undefined,
-    scoringWithheld: undefined, resultStale: undefined,
+    resultStale: undefined,
 } satisfies Partial<SearchState>;
 type AskedScope = { readonly project_ids: readonly string[]; readonly index_ids?: readonly string[]; readonly member_availability: 'report' };
 interface SearchPages {
@@ -233,7 +232,6 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private reviewSnapshotProvider?: vscode.Disposable;
     private activeTransport?: AirkctlToolSession;
     private readonly outlineTransports = new Set<AirkctlToolSession>();
-    private scoringObservation = 0;
     private pages?: SearchPages;
     private laterReads: NonNullable<SearchState['searchRead']>[] = [];
     /** The last press on one row for one action. A later press, or Close, makes an earlier reply worthless. */
@@ -705,11 +703,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const payload = toolBody(observed.observation.response);
             const refusal = workerStartRefusal(payload.error);
             if (refusal) throw new Error(refusal, { cause: payload.error });
-            const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
             const verified = confirmedNativeMetadata(payload);
-            const { scoring, scoringWithheld, resultStale } = open
-                ? await this.openScoring(route, captured, metadata, verified)
-                : { scoring: scoredSearch(metadata, verified, this.answeredScope(verified, asked)), scoringWithheld: undefined, resultStale: undefined };
+            const resultStale = open ? await this.openResultStale(route, captured, verified) : undefined;
+            if (!open) validateSearchScope(verified, this.answeredScope(verified, asked));
             const selection = record(payload.selection);
             const indexes = open
                 ? (await owner.openIndexRoots(selection.index_ids, record(selection.selection).catalog_revision))
@@ -718,19 +714,16 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (generation !== this.generation || this.disposed || scope !== this.bound()) return;
             const projected = projectSearch(payload, indexes, workspace.missing, this.state);
             if (projected.error) throw new Error(projected.error, { cause: payload.error });
-            const order = scoring ? projectScoredCode(payload, projected.results, scoring) : {};
             owner.observeSelectedScope?.(payload.selection);
-            this.state = { ...this.state, ...projected, ...order, scoringWithheld, resultStale,
-                ...(scoring ? { scoredCount: projected.results.length } : {}) };
+            this.state = { ...this.state, ...projected, resultStale };
             this.state = { ...this.state, failure: this.unanswered(payload), ...this.keepPages('airk_find_code', request.arguments, asked, payload, async page => {
-                if (!open) scoredSearch(undefined, confirmedNativeMetadata(page), this.answeredScope(page, asked));
+                if (!open) validateSearchScope(confirmedNativeMetadata(page), this.answeredScope(page, asked));
                 const next = projectSearch(page, indexes, workspace.missing, this.state);
                 if (next.error) throw new Error(next.error, { cause: page.error });
                 return { ...next, results: next.results.map(row => ({ ...row, id: randomBytes(16).toString('hex') })) };
             }) };
             this.send();
             this.noteSearched();
-            void this.refreshScoring(generation);
         } catch (error) {
             if (await this.searchAgain(generation, sent)) return this.findCode(generation, query, index);
             if (generation !== this.generation || this.disposed) return;
@@ -794,30 +787,19 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         void vscode.commands.executeCommand('setContext', 'airk.setup.searched', true);
     }
 
-    /** The stored default's exact catalog selection, resolved before an Open read is sent (bindOpenScoring). */
+    /** The stored default's exact catalog selection, resolved before an Open read is sent. */
     private async captureOpenScope(route: { readonly state: string; readonly workspaceDefault?: string } | undefined) {
         if (route?.state !== 'workspace' || !route.workspaceDefault) return undefined;
         try { return await this.deps.host.windowScope.openDefaultSelection(route.workspaceDefault); }
         catch { return undefined; }
     }
-    /** Scoring is display enrichment: anything short of an exact binding withholds it and keeps the results. */
-    private async openScoring(route: { readonly state: string; readonly workspace?: string; readonly workspaceDefault?: string } | undefined,
-        captured: OpenDefaultSelection | undefined, metadata: unknown, verified: Record<string, unknown>,
-    ): Promise<{ scoring?: ReturnType<typeof scoredSearch>; scoringWithheld?: string; resultStale?: boolean }> {
-        // Every Open reply, scored or not, is checked against the request-time revision and stored default.
-        if (metadata === undefined) {
-            const stale = openRevisionChanged(verified, captured) || route?.state !== 'workspace'
-                || await Promise.resolve().then(() => this.deps.host.windowScope.confirmWorkspaceDefault(route)).then(same => !same, () => true);
-            return stale ? { resultStale: true } : {};
-        }
-        const bound = bindOpenScoring(verified, captured);
-        // As in the Explorer, a catalog or default change also marks the ordinary results stale.
-        if ('withheld' in bound) return { scoringWithheld: openScoringWithheld(bound.withheld), resultStale: bound.withheld === 'catalog_changed' };
-        if (route?.state !== 'workspace' || !await this.deps.host.windowScope.confirmWorkspaceDefault(route)) {
-            return { scoringWithheld: openScoringWithheld('default_changed'), resultStale: true };
-        }
-        try { return { scoring: scoredSearch(metadata, verified, bound.scope) }; }
-        catch { return { scoringWithheld: openScoringWithheld('selection_differs') }; }
+    private async openResultStale(route: { readonly state: string; readonly workspace?: string; readonly workspaceDefault?: string } | undefined,
+        captured: OpenDefaultSelection | undefined, verified: Record<string, unknown>,
+    ): Promise<true | undefined> {
+        const stale = openRevisionChanged(verified, captured) || route?.state !== 'workspace'
+            || await Promise.resolve().then(() => this.deps.host.windowScope.confirmWorkspaceDefault(route))
+                .then(same => !same, () => true);
+        return stale ? true : undefined;
     }
 
     private async searchNode(handle: string | undefined, query: string, kind: 'passages' | 'documents' = 'passages', indexId?: string): Promise<void> {
@@ -856,7 +838,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (!current()) return;
 
             /** Checks which folders answered, and reads the source folders that the passages come from. */
-            const admit = async (payload: Record<string, unknown>, metadata: unknown, channel: AirkctlToolSession) => {
+            const admit = async (payload: Record<string, unknown>, channel: AirkctlToolSession) => {
                 const selected = record(payload.selection), indexes = selected.index_ids, stamp = record(selected.selection);
                 if (!Array.isArray(indexes) || !indexes.length || !indexes.every(i => typeof i === 'string' && (open || summary?.indexes.includes(i)))
                     || open && stamp.owner !== 'agent'
@@ -864,9 +846,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                     throw new Error('AIRK answered for other folders than the ones you searched. Search again.');
                 }
                 const verified = confirmedNativeMetadata(payload);
-                const scored = open
-                    ? await this.openScoring(route, captured, metadata, verified)
-                    : { scoring: scoredSearch(metadata, verified, summary && { ...summary, indexes: [...indexes], projects: [...asked.project_ids] }), scoringWithheld: undefined, resultStale: undefined };
+                const resultStale = open ? await this.openResultStale(route, captured, verified) : undefined;
+                if (!open) validateSearchScope(verified, summary && { ...summary, indexes: [...indexes], projects: [...asked.project_ids] });
                 const byIndex = new Map<string, Set<string>>();
                 const openRoots = new Map<string, Set<string>>();
                 for (const { row, origin, body } of combinedRows(verified) ?? []) {
@@ -903,7 +884,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                             original_root: source.canonical_path, aliases: source.aliases, scope }] : [];
                     })) };
                 }));
-                return { selected, catalog, ...scored };
+                return { selected, catalog, resultStale };
             };
 
             const observed = await readEditorEvidence(transport, { tool, arguments: args }, { ...asked });
@@ -912,16 +893,15 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             this.state = { ...this.state, searchRead: observed.observation };
             const payload = toolBody(observed.observation.response);
             if (payload.error) throw refusedRead(payload.error);
-            const { selected, catalog, scoring, scoringWithheld, resultStale } = await admit(payload, record(record(observed.observation.response)._meta)[SEARCH_SCORING_META], transport);
+            const { selected, catalog, resultStale } = await admit(payload, transport);
             if (!current()) return;
             const { loadOutlines, ...projected } = kind === 'passages' ? projectEditorPassages(payload, catalog, query, generation)
                 : { ...projectEditorDocuments(payload, catalog, generation), loadOutlines: undefined };
             owner.observeSelectedScope?.(payload.selection);
-            this.state = { ...this.state, ...projected, busy: false, initialized: true, codeScoring: scoring, scoringWithheld, resultStale,
-                ...(scoring ? { scoredCount: projected.results.length } : {}),
+            this.state = { ...this.state, ...projected, busy: false, initialized: true, resultStale,
                 roots: catalog.map(({ id, name, root }) => ({ id, name, root })), scope: selected as unknown as SearchState['scope'] };
             this.state = { ...this.state, failure: this.unanswered(payload), ...this.keepPages(tool, args, asked, payload, async (page, channel) => {
-                const { catalog } = await admit(page, undefined, channel);
+                const { catalog } = await admit(page, channel);
                 return kind === 'passages' ? projectEditorPassages(page, catalog, query, generation) : projectEditorDocuments(page, catalog, generation);
             }) };
             this.send();
@@ -959,19 +939,6 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             transport?.close();
             if (this.activeTransport === transport) this.activeTransport = undefined;
         }
-    }
-
-    private async refreshScoring(generation: number): Promise<void> {
-
-        const observation = ++this.scoringObservation;
-        const owner = this.deps.host.windowScope, scope = owner.searchScopeSummary().scopeIdentity;
-        if (!scope || !this.state.scope || !this.panel || !vscode.workspace.isTrusted || generation !== this.generation) return;
-        const status = await vscode.commands.executeCommand<import('../generated/i3').WorkbenchScoringStatus | undefined>('airk.management2.readScoringStatus').then(
-            value => value, () => undefined);
-        if (!this.panel || this.disposed || observation !== this.scoringObservation || generation !== this.generation || !vscode.workspace.isTrusted
-            || owner.searchScopeSummary().scopeIdentity !== scope) return;
-        this.state = { ...this.state, scoring: status };
-        this.send();
     }
 
     private evidenceTransport(originIndex?: string, observeRefusal = true): AirkctlToolSession {
@@ -1507,16 +1474,6 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             await vscode.commands.executeCommand(IMPACT_COMMAND, 'workbench');
             return;
         }
-        if (message.type === 'scoring.settings') {
-            if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace first.');
-            if (!this.state.initialized || !this.state.scope) {
-                throw new Error('Search the project before you review local scoring.');
-            }
-            const generation = this.generation;
-            await vscode.commands.executeCommand('airk.management2.scoring');
-            await this.refreshScoring(generation);
-            return;
-        }
         if (message.type === 'search') {
             if (message.kind === 'passages' || message.kind === 'documents') await this.searchNode(undefined, message.query, message.kind, message.scope);
             else await this.search(message.query, undefined, message.scope);
@@ -1869,13 +1826,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const places = this.evidenceTools.locations(), marks = contextMarks(this.state.composer.items, [...this.state.results, ...places]);
         this.state = { ...this.state, ...marks };
         if (!this.panel) return;
-        const scoringLines = this.state.scoring && scoringStatusLines(this.state.scoring);
-        const codeScoringMessage = this.state.codeScoring && searchScoringSummary(this.state.codeScoring);
         const folders = this.folders(), project = this.currentProject(), reviewProjects = this.tree.reviewProjects();
         const scope = this.deps.host.windowScope.managementSelection?.();
         const currentReview = reviewProjects.find(row => row.id === project);
         if (scope && currentReview) this.dropImport(this.imports.reconcile(currentReview, scope));
-        void this.panel.webview.postMessage({ type: 'state', state: { ...this.state, scoringLines, codeScoringMessage, tree:this.tree.forDisplay(this.state), reviewProjects,
+        void this.panel.webview.postMessage({ type: 'state', state: { ...this.state, tree:this.tree.forDisplay(this.state), reviewProjects,
             recordScopeGeneration: this.recordScopeGeneration, recordTransferNotice: this.transfers.notice(project), recordImportRecovery: project && this.imports.recovery(project),
             projects: this.tree.projectIndexes(), project, step: this.step(), elsewhere: [...this.state.results, ...[...places, ...this.impactTools.locations()].filter(row => row.root)].filter(row => !this.inWindow(row)).map(row => row.id),
             composer: { ...confirmedText(this.state.composer), folders, folder: this.folder() },

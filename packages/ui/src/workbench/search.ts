@@ -2,7 +2,7 @@
 import { savedSourceObservation } from '../../../vscode/src/savedSourceObservation';
 import { presentError } from '../errorCatalog';
 import type { VectorEngineReindexRequired } from '../../../contracts-gen/vector_engine';
-import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, QualifiedOrigin, RankedOrigin, ScoredSearchPosition, WorkbenchSearchScoring } from '../../../contracts-gen/i3';
+import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, QualifiedOrigin, RankedOrigin } from '../../../contracts-gen/i3';
 
 export const ROLE_GUIDES = [
   { role: 'Architect', question: 'Which behavior governs when the contract and implementation disagree?', query: 'Manuscript DOCX' },
@@ -189,30 +189,6 @@ export type SearchCoverage = {
   /** What the summary says, so that a later page of the same search can be added to it. */
   facts?: MemberFacts;
 };
-// Code scores carry a verified location ID. Passage scores refer directly to
-// the ordinary native ranking. Both graphical hosts retain that original list.
-export function searchResultOrder<T>(rows: readonly T[], keyOf: (row: T) => string,
-  scoring: WorkbenchSearchScoring | undefined, codeIds: readonly (string | null | undefined)[] | undefined, ordinary: boolean) {
-  const original = { ordered: rows, scores: new Map<string, ScoredSearchPosition>(), canToggle: false };
-  if (scoring?.state !== 'scored' || !scoring.scored.length) return original;
-  if (codeIds ? codeIds.length !== scoring.scored.length : rows.length !== scoring.ordinary_count) return original;
-  const scores = new Map<string, ScoredSearchPosition>();
-  const byId = new Map(rows.map(row => [keyOf(row), row]));
-  const prefix: T[] = [];
-  for (const [offset, position] of scoring.scored.entries()) {
-    const id = codeIds?.[offset];
-    // A scored code result without a row of its own leaves the other scores in place.
-    if (codeIds && id == null) continue;
-    const row = id != null ? byId.get(id) : rows[position.ordinary_rank - 1];
-    if (row === undefined || scores.has(keyOf(row))) return original;
-    scores.set(keyOf(row), position);
-    prefix.push(row);
-  }
-  if (!prefix.length) return original;
-  if (ordinary) return { ...original, canToggle: true };
-  return { ordered: [...prefix, ...rows.filter(row => !scores.has(keyOf(row)))], scores, canToggle: true };
-}
-
 export function searchSummary(options: {
   busy: boolean; completed: boolean; failed?: boolean; partial: boolean; stale?: boolean;
   matches: number; folders: readonly { id: string; state: string }[];
@@ -929,13 +905,11 @@ export function searchDetailsLabel(facts: {
   searched: number;
   indexing: number;
   notes: readonly string[];
-  unscored?: string;
 }): string {
   const partial = outlineFiles(facts.notes, PARTIAL_OUTLINE).length, unavailable = outlineFiles(facts.notes, NO_OUTLINE).length;
   const missing = Math.max(0, facts.indexes - facts.searched);
   const unsearched = Math.max(0, missing - facts.indexing);
-  const scoring = facts.unscored ? [facts.unscored] : [];
-  if (!missing && !partial && !unavailable) return ['Details', ...scoring].join(' · ');
+  if (!missing && !partial && !unavailable) return 'Details';
   const parts = ['Details'];
   if (missing) {
     parts.push(facts.searched + (facts.searched === 1 ? ' index searched' : ' indexes searched'));
@@ -946,7 +920,7 @@ export function searchDetailsLabel(facts: {
   }
   if (partial) parts.push(partial + (partial === 1 ? ' partial source outline' : ' partial source outlines'));
   if (unavailable) parts.push(unavailable + (unavailable === 1 ? ' source outline unavailable' : ' source outlines unavailable'));
-  return [...parts, ...scoring].join(' · ');
+  return parts.join(' · ');
 }
 
 /** One line naming each index that was not fully searched and the service's reason. */

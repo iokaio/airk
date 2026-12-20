@@ -11,7 +11,7 @@ import { ADMIN_UI_BODY_BYTES, parseAdminUiRequest, type AdminUiObservation, type
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import {
     MANAGEMENT_VIEW_ID, MAX_MANAGEMENT_COPY_BYTES, exportManagement, retainedUsageDocument,
-    lifecycleReply, parseManagementMessage, reviewedScoringStatus, type ScoringChange, type ManagementExportFormat,
+    lifecycleReply, parseManagementMessage, type ManagementExportFormat,
     type AgentConnectionWrite, type ManagementMessage, type IndexFocus, type ManagementScreen, type ManagementState, type NativeObservation,
 } from './contracts';
 import { agentManagementConfirmation, isAgentManagementMessage } from '../airkctl/agents/management';
@@ -19,7 +19,6 @@ import { ManagementNative } from './native';
 import { chooseWorkbenchExport, nativeExportDocument } from '../workbench/export';
 import type { CatalogExportRequest, ManagementOverviewChecks, ManagementSetupView } from './pageState';
 import type { WorkbenchClientCapability } from '../generated/i2';
-import { nativeScoringStatus } from '../scoringPresentation';
 import type { SetupFacts } from '../setupReadiness';
 import { manageWorkbenchRecipes, RecipeHandoffError } from '../workbenchRecipes';
 import type { CopilotRegistration } from './contracts';
@@ -75,8 +74,6 @@ export class ManagementController implements vscode.Disposable {
     private lifecycleBusy = false;
     private serviceRefreshPending = false;
     private lifecycleStatus?: vscode.Disposable;
-    private scoringChangeInProgress = false;
-    private overviewScoring?: ManagementOverviewChecks['scoring'];
     private lastAgentCheck?: ManagementOverviewChecks['agents'];
     private agentCheckSequence = 0;
     private recipesInProgress = false;
@@ -471,7 +468,6 @@ export class ManagementController implements vscode.Disposable {
             if (!this.disposed && this.state.screen === 'records') await this.read();
             return;
         }
-        if (message.type === 'scoring-setting') { await this.changeScoring(message); return; }
     }
 
     private agentFolders(): string[] {
@@ -645,46 +641,6 @@ export class ManagementController implements vscode.Disposable {
         }
     }
 
-    async readScoringStatus() {
-        const state = this.native.readiness();
-        if (!state.trusted || !state.nativeEnabled || state.service !== 'ready') return;
-        return reviewedScoringStatus([await this.native.scoringStatus()]);
-    }
-
-    private async changeScoring(message: ScoringChange): Promise<void> {
-        const generation = this.generation;
-        const admitted = () => {
-            const current = this.native.readiness();
-            const status = reviewedScoringStatus(this.state.observations);
-            return !this.disposed && generation === this.generation && this.state.screen === 'scoring'
-                && current.trusted && current.nativeEnabled && current.service === 'ready'
-                && status?.configuration_revision === message.expectedRevision;
-        };
-        if (this.scoringChangeInProgress || this.state.busy || !admitted()) {
-            void vscode.window.showWarningMessage('Refresh local scoring status before making another change.');
-            return;
-        }
-        this.scoringChangeInProgress = true;
-        this.state = { ...this.state, scoringApplying: true, scoringChange: undefined };
-        this.sendAll();
-        try {
-            const receipt = await this.native.changeScoring(message);
-            const status = await this.native.scoringStatus();
-            if (!this.disposed) {
-                // A screen switch must never replay the mutation. Keep its
-                // receipt alongside the fresh status if the scoring screen is still open.
-                if (this.state.screen === 'scoring') {
-                    this.state = { ...this.state, observations: [...this.state.observations, status],
-                        scoringChange: { message, receipt } };
-                }
-            }
-        } finally {
-            this.scoringChangeInProgress = false;
-            this.state = { ...this.state, scoringApplying: false };
-            if (!this.disposed) this.sendAll();
-        }
-    }
-
     private finishLifecycle(): void {
         this.lifecycleBusy = false;
         if (this.serviceRefreshPending && !this.disposed && this.state.screen === 'service') void this.read();
@@ -767,7 +723,6 @@ export class ManagementController implements vscode.Disposable {
             busy: false, agentCheckPending: false, copilotRegistrationPending: false };
         this.updateSetupVisibility();
         if (screen === 'overview') {
-            this.overviewScoring = undefined;
             this.setup?.refresh();
         }
         this.sendAll(); await this.read();
@@ -781,10 +736,7 @@ export class ManagementController implements vscode.Disposable {
             || this.state.screen === 'service' && (ready.service === 'stopped' || ready.service === 'refused');
         this.state = { ...this.state, ready, serviceAdmin: undefined, busy: ready.trusted && ready.nativeEnabled && readable,
             agentCheckPending: false, error: undefined };
-        const checkScoring = this.state.screen === 'overview' && this.state.busy;
-        this.overviewScoring = checkScoring ? 'checking' : undefined;
         this.sendAll();
-        if (checkScoring) void this.readOverviewScoring(generation);
         if (this.state.screen === 'agents') void this.readCopilotRegistration();
         if (!ready.trusted || !ready.nativeEnabled || !readable) {
             return;
@@ -825,16 +777,6 @@ export class ManagementController implements vscode.Disposable {
             if (generation !== this.generation || this.disposed) return;
             this.state = { ...this.state, busy: false, error: error instanceof Error ? error.message : String(error) };
         }
-        this.sendAll();
-    }
-
-    private async readOverviewScoring(generation: number): Promise<void> {
-        const observation = await this.native.scoringStatus().catch(() => undefined);
-        if (this.disposed || generation !== this.generation || this.state.screen !== 'overview') return;
-        const status = observation?.ok ? nativeScoringStatus(observation.output) : undefined;
-        this.overviewScoring = !status ? undefined
-            : (!status.search_enabled && !status.screen_context_enabled) || status.verification === 'missing' ? 'not_set_up'
-                : status.verification === 'verified' ? 'verified' : 'not_verified';
         this.sendAll();
     }
 
@@ -964,7 +906,7 @@ export class ManagementController implements vscode.Disposable {
         void webview.postMessage({ type: 'state', state: { ...structuredClone(this.state),
             serviceInstance: readyServiceInstance(this.airkctl.state),
             ...(this.state.screen === 'overview' ? {
-                setup: this.setup?.read(), overview: { scoring: this.overviewScoring, agents: this.lastAgentCheck },
+                setup: this.setup?.read(), overview: { agents: this.lastAgentCheck },
             } : {}),
             ...(this.state.screen === 'records' || this.state.screen === 'agents' ? {
                 workspaceChoices: this.native.recordActivityFolders(),

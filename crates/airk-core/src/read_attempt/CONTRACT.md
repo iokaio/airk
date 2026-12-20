@@ -31,7 +31,7 @@ Clients and services carrying this extension require a matched rebuilt pair;
 old same-version development images may refuse honestly.
 
 The Core literal cases establish owner type/byte/strict-reader semantics only.
-They do not qualify the service, OS endpoint, scorer or cancellation lifetime.
+They do not qualify the service, OS endpoint or cancellation lifetime.
 Consumer tests must establish validation before effects and one original
 attempt through every Window/Open/Project/combined routing branch.
 
@@ -49,7 +49,7 @@ retry or automatic cancellation of accepted effects.
 For Some, transport connect/encoding/write/read consume one absolute original
 deadline; existing shorter connect/write caps remain. Service validates before
 scope/backend work and checks the same context again before dispatch and result
-delivery. Canonical reads, Kernel, native callback, IPC and scorer may narrow
+delivery. Canonical reads, Kernel, native callback and IPC may narrow
 that deadline but never refresh it. Legacy None retains its existing125s
 canonical/135s response behavior. Actual accepted-capacity/cleanup owners stay
 held until their existing completion/settlement proof.

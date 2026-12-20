@@ -409,8 +409,6 @@ async fn native_window_list_files_supplies_workbench_publication_binding() -> Re
 
 #[tokio::test]
 async fn console_and_cli_share_clipped_citation_ranges() -> Result<()> {
-    use airk_core::workbench_scoring::SEARCH_KEY;
-
     const QUERY: &str = "citationbudgetmarker";
     let client =
         std::env::var_os("AIRK_TEST_I4_CONSOLE").context("select the debug console client")?;
@@ -439,7 +437,6 @@ async fn console_and_cli_share_clipped_citation_ranges() -> Result<()> {
 
     let service = install.start()?;
     let outcome = async {
-        set_agent_tool(&fixture.control, SEARCH_KEY, false).await?;
         let installed = service.installation();
         let project = fixture.projects[2].to_string();
         let index = fixture.indexes[2].to_string();

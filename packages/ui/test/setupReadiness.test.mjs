@@ -34,7 +34,6 @@ test('setupReadiness lists applicable rows in order and marks every unread fact 
     ['R9', 'An agent is installed and signed in', true, 'not_known'],
     ['R10', 'Your agent can reach AIRK', true, 'not_known'],
     ['R11', 'Browser chat helper is running', true, 'not_known'],
-    ['R12', 'Local scoring model is verified', true, 'not_known'],
   ]);
   const vscode = setupReadiness({ host: 'vscode' });
   assert.deepEqual(vscode.map(row => [row.id, row.label, row.optional, row.state]), [
@@ -48,7 +47,6 @@ test('setupReadiness lists applicable rows in order and marks every unread fact 
     ['R8', 'The folder belongs to a project that Workbench and agents can search', false, 'not_known'],
     ['R9', 'An agent is installed and signed in', true, 'not_known'],
     ['R10', 'Your agent can reach AIRK', true, 'not_known'],
-    ['R12', 'Local scoring model is verified', true, 'not_known'],
   ]);
   for (const row of [...browser, ...vscode]) {
     assert.equal(typeof row.sentence, 'string');
@@ -148,7 +146,7 @@ test('an index still building and an index in no project report waiting and next
   assert.deepEqual(byId(folderUnindexed, 'R5').action, { label: 'Add this folder' });
 });
 
-test('search is never blocked on vectors, agents, helper or scoring, and ready installs settle all rows', async () => {
+test('search is never blocked on vectors, agents or helper, and ready installs settle all rows', async () => {
   const { setupReadiness, firstUnmet } = await load();
   const projectId = 'prj_0123456789abcdef0123456789abcdef';
 
@@ -156,7 +154,7 @@ test('search is never blocked on vectors, agents, helper or scoring, and ready i
     host: 'browser', projectId, installed: true, serviceRunning: true, indexCount: 2,
     textReady: 'ready', vectorsReady: 'building', projectHasIndex: true,
     agentReady: 'not_signed_in', agentStatusLabel: 'Not signed in. Run `claude auth login`.',
-    helperRunning: false, scoringVerified: false,
+    helperRunning: false,
   });
   for (const id of ['R1', 'R2', 'R5', 'R6', 'R8']) assert.equal(byId(searchReady, id).state, 'done', id);
   assert.equal(byId(searchReady, 'R7').state, 'waiting');
@@ -167,15 +165,13 @@ test('search is never blocked on vectors, agents, helper or scoring, and ready i
   assert.deepEqual(byId(searchReady, 'R11').action, {
     label: 'Copy command', command: 'airk workbench --web --project ' + projectId,
   });
-  assert.equal(byId(searchReady, 'R12').state, 'next');
-  assert.equal(byId(searchReady, 'R12').action, undefined);
   assert.equal(firstUnmet(searchReady), undefined);
   assert.equal(firstUnmet(searchReady, ['R11', 'R9'])?.id, 'R11');
 
   const allDone = setupReadiness({
     host: 'browser', projectId, installed: true, serviceRunning: true, indexCount: 2,
     textReady: 'ready', vectorsReady: 'ready', projectHasIndex: true,
-    agentReady: 'ready', agentConnected: true, helperRunning: true, scoringVerified: true,
+    agentReady: 'ready', agentConnected: true, helperRunning: true,
   });
   for (const row of allDone) assert.equal(row.state, 'done', row.id);
   assert.equal(firstUnmet(allDone), undefined);

@@ -5,7 +5,7 @@ import { App } from './app';
 import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
 import { BrowserProjectPage } from './BrowserProjectPage';
 import { opensOnce } from './folderPrefill';
-import { browserPath, isWorkspaceSwitchingBookmark, managementBookmarkParams, parseBrowserPath, projectId, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, PROJECTS, WORKBENCH_REVIEW_ANCHOR } from './browserRoutes';
+import { browserPath, isWorkspaceSwitchingBookmark, managementBookmarkParams, parseBrowserPath, projectId, INDEX_LIBRARY, PROJECTS, WORKBENCH_REVIEW_ANCHOR } from './browserRoutes';
 import { browserServiceUnreachable, observeBrowserHealth, observedInstance } from './api';
 import { adoptBrowserSpace, currentSession, dropSession } from './session';
 import { endsSession } from './envelope';
@@ -29,8 +29,7 @@ async function start(): Promise<void> {
     return;
   }
   const searchAnchor = route.area === 'workbench'
-    && (route.view === 'search' && hash === LOCAL_SCORING_ANCHOR
-      || route.view === 'search' && hash === WORKBENCH_REVIEW_ANCHOR
+    && (route.view === 'search' && hash === WORKBENCH_REVIEW_ANCHOR
       || route.view === 'activity' && (hash === WORKBENCH_REVIEW_ANCHOR || hash === '#review/impact' || hash === '#review/tests')
       || route.view === 'evidence' && isBrowserEvidenceRoute(hash.slice(1)) && !hash.startsWith('#review/'));
   const evidenceAnchor = route.area === 'manage' && route.space === 'service' && route.view === 'search'

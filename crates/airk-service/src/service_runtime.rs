@@ -53,11 +53,6 @@ mod tools_call;
 mod usage;
 mod window_plane;
 mod workbench_reads;
-mod workbench_scoring;
-#[cfg(feature = "local-inference")]
-pub(crate) use workbench_scoring::qualification::run as verify_workbench_runtime;
-#[cfg(feature = "local-inference")]
-pub(crate) use workbench_scoring::qualification::run_threads as verify_workbench_threads;
 
 fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a str {
     if error.is::<tools_call::RegistrySetupBusy>()
@@ -91,8 +86,6 @@ pub use airk_frontend::usage_client::administrative_read;
 
 struct State {
     draining: std::sync::atomic::AtomicBool,
-    #[cfg(feature = "local-inference")]
-    scoring_runtime: workbench_scoring::runtime::Owner,
     http: std::sync::OnceLock<Arc<http::Owner>>,
     checkpoint: Arc<checkpoint::Coordinator>,
     control_root: std::path::PathBuf,
@@ -788,19 +781,6 @@ async fn connection(
                 agent_hooks::permission_apply(&update)
             }
             ControlMethod::AgentSettingsApplyOwner { request } => {
-                #[cfg(feature = "local-inference")]
-                {
-                    if request.changes_workbench_scoring() {
-                        let (response, ticket) = state.scoring_runtime.apply_settings(&request);
-                        if let Some(ticket) = ticket {
-                            workbench_scoring::runtime::prewarm(&state, ticket);
-                        }
-                        response
-                    } else {
-                        agent_hooks::settings_apply(&request, true)
-                    }
-                }
-                #[cfg(not(feature = "local-inference"))]
                 agent_hooks::settings_apply(&request, true)
             }
             ControlMethod::AgentHookReceipt {
@@ -936,14 +916,6 @@ fn canonical_control(
         {
             return Ok((ControlResponse::Failure { code: code.into() }, false));
         }
-        if effect_check.is_some() && scoring_owner_control(&method) {
-            return Ok((
-                ControlResponse::Failure {
-                    code: "owner_control_required".into(),
-                },
-                false,
-            ));
-        }
         let mut shutdown = matches!(method, ControlMethod::Shutdown);
         let response = match method {
             method @ (ControlMethod::AdminNativeOpen { .. }
@@ -1051,11 +1023,12 @@ fn canonical_control(
             ControlMethod::SourceStatus => state.sources.status(),
             ControlMethod::Resources => state.supervisor.resource_status(),
             ControlMethod::ConfigureResources { configuration } => {
-                update_resources(
-                    &state,
-                    airk_supervisor::project_supervisor::ResourceUpdate::Replace(configuration),
-                )
-                .await
+                state
+                    .supervisor
+                    .update_resources(
+                        airk_supervisor::project_supervisor::ResourceUpdate::Replace(configuration),
+                    )
+                    .await
             }
             ControlMethod::ToolsCatalog { detail } => {
                 let mut catalog = airk_mcp::unified::tools();
@@ -1448,9 +1421,6 @@ fn canonical_control(
             ControlMethod::AgentSessions { .. } => ControlResponse::Failure {
                 code: "workbench_trail_scope_required".into(),
             },
-            ControlMethod::WorkbenchScoring { request } => {
-                workbench_scoring::response(&state, request, effect_check.is_none()).await
-            }
             ControlMethod::AgentSettings { section } => agent_hooks::settings_read(&section),
             ControlMethod::AgentSettingsApply { request } => {
                 agent_hooks::settings_apply(&request, false)
@@ -1499,21 +1469,6 @@ fn canonical_control(
 }
 
 /// Accepted shutdown belongs to the service, independently of reply delivery.
-async fn update_resources(
-    state: &Arc<State>,
-    update: airk_supervisor::project_supervisor::ResourceUpdate,
-) -> ControlResponse {
-    #[cfg(feature = "local-inference")]
-    let before = workbench_scoring::runtime::resource_policy(state);
-    let response = state.supervisor.update_resources(update).await;
-    #[cfg(feature = "local-inference")]
-    if before != workbench_scoring::runtime::resource_policy(state) {
-        let ticket = state.scoring_runtime.reset_resources();
-        workbench_scoring::runtime::prewarm(state, ticket);
-    }
-    response
-}
-
 async fn deliver_control_response(
     shutdown: &Notify,
     requested_shutdown: bool,
@@ -1523,14 +1478,6 @@ async fn deliver_control_response(
         shutdown.notify_one();
     }
     write.await
-}
-
-fn scoring_owner_control(method: &ControlMethod) -> bool {
-    match method {
-        ControlMethod::WorkbenchScoring { request } => request.requires_owner(),
-        ControlMethod::AgentSettingsApply { request } => request.changes_workbench_scoring(),
-        _ => false,
-    }
 }
 
 /// The admin plane's calls reach this instance's own control endpoint, so
@@ -1552,8 +1499,7 @@ fn admin_dispatch(
                     | ControlMethod::AgentSettingsApply { .. }
                     | ControlMethod::WorkbenchRecordsOwner { .. }
                     | ControlMethod::WorkbenchRecordDisclosure { .. }
-            ) || scoring_owner_control(&method)
-            {
+            ) {
                 return Ok(ControlResponse::Failure {
                     code: "owner_control_required".into(),
                 });
@@ -1939,8 +1885,6 @@ async fn run_resident(
     };
     let state = Arc::new(State {
         draining: std::sync::atomic::AtomicBool::new(false),
-        #[cfg(feature = "local-inference")]
-        scoring_runtime: Default::default(),
         http: std::sync::OnceLock::new(),
         checkpoint: Arc::new(checkpoint::Coordinator::new(root)?),
         control_root: root.canonicalize()?,
@@ -1977,8 +1921,6 @@ async fn run_resident(
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let _recording = recording::Recording::start(&state).ok();
     agent_hooks::install_settings(&state.control_root);
-    #[cfg(feature = "local-inference")]
-    workbench_scoring::runtime::prewarm(&state, state.scoring_runtime.ticket());
     let _ = reader_state.set(Arc::downgrade(&state));
     let mut http_task = if let Some((owner, task)) =
         http::Owner::start(&state, ownership.clone()).context(terminal::Failure::HttpStart)?
@@ -2059,7 +2001,7 @@ async fn run_resident(
                     if let Ok(mut activity)=state.last_client_activity.lock() { *activity=Instant::now(); }
                     continue;
                 }
-                if state.management.can_idle_exit() && state.supervisor.can_idle_exit() && state.sources.can_idle_exit() && connections.is_empty() && !workbench_scoring::busy(&state)
+                if state.management.can_idle_exit() && state.supervisor.can_idle_exit() && state.sources.can_idle_exit() && connections.is_empty()
                     && state.last_client_activity.lock().is_ok_and(|activity| activity.elapsed() >= idle_grace.unwrap_or(Duration::MAX)) {
                     log.record(airk_core::service_logs::LogKind::IdleExit,None,None);
                     break;
@@ -2072,10 +2014,6 @@ async fn run_resident(
     state
         .draining
         .store(true, std::sync::atomic::Ordering::Release);
-    #[cfg(feature = "local-inference")]
-    {
-        state.scoring_runtime.close().await;
-    }
     state.browser_workbench.close();
     if let Some(owner) = state.http.get() {
         owner.stop().context(terminal::Failure::Drain)?;

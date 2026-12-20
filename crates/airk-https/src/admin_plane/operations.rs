@@ -115,15 +115,7 @@ pub(super) fn names(method: &str, encoded: &Value) -> bool {
         Value::Object(object) if object.len() == 1 => match (object.get(&variant), action) {
             (Some(_), None) => true,
             (Some(inner), Some(action)) => {
-                if variant == "workbench_scoring" {
-                    inner
-                        .get("request")
-                        .and_then(|request| request.get("operation"))
-                        .and_then(Value::as_str)
-                        == Some(snake(action).as_str())
-                } else {
-                    inner.get("action").and_then(Value::as_str) == Some(snake(action).as_str())
-                }
+                inner.get("action").and_then(Value::as_str) == Some(snake(action).as_str())
             }
             (None, _) => false,
         },

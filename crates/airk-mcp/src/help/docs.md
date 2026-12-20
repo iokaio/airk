@@ -492,7 +492,7 @@ words: related_code arguments, related_code parameters, target, change, purpose,
 - Time limit: 1 millisecond to 30 seconds. The default is 15 seconds.
 - detail: true gives a larger reply (up to 32 KiB; concise is 12 KiB).
 
-The reply reports its rule order. Workbench scoring applies to its own Search and Screen context paths.
+The reply reports its rule order.
 
 ## related-cli
 title: How do I run related_code from the terminal?
@@ -611,7 +611,7 @@ words: agent settings, settings file, agent-settings.json, where are settings, s
 
 Open **Agent settings** in AIRK Management to review and change settings for hooks, the session map and the agent’s indexed searches. AIRK stores only the values that differ from the defaults.
 
-Use Workbench Management to inspect local record and scoring policies. The Composer shows the settings that apply to a turn.
+Use Workbench Management to inspect record policies. The Composer shows the settings that apply to a turn.
 
 ## settings-admin
 title: How do I change agent settings in AIRK Management?
@@ -694,36 +694,6 @@ words: edit settings file, hand edit, json settings, comments, trailing commas, 
 Yes. Comments (// and /* */) and trailing commas are accepted when read, and the file is read again when its size or modification time changes, so an edit applies on the next call. The file is at most 256 KiB with at most 64 sections. A write from Admin rewrites the whole file in catalog order without comments.
 
 A value that cannot be used (an unknown key, a value outside its limit, a global only key in a section, an unknown profile, or a minimum above its maximum) is listed under problems on the Agent settings page in AIRK Management and its default is used.
-
-## model-what
-title: What does the built-in gte model score?
-words: gte, local scoring, search reranking, context selection, relevance, MiniLM
-
-MiniLM retrieves candidates from the selected indexes. The resident service uses gte-reranker-modernbert-base to score the relevance of a bounded set of those passages to the query. Search reranking changes their display order. Screen context selection helps choose attachments for review. Each passage retains its source citation.
-
-## model-when
-title: When does Workbench use local scoring?
-words: when is model used, model cold, model ready, scoring unsupported, search and screen context
-
-The service reports the Search and Screen context policies separately. An enabled policy permits scoring only when the applicable verified model, provider, memory and bounded evidence input are available. Inspect the result for its observed applied or unavailable state. Ordinary Search and Screen context selection remain available with the same evidence scope, revisions and citations.
-
-## model-idle
-title: Where can I check the local scorer's resource use?
-words: idle model, memory, unload, resource usage, CPU status, scoring readiness
-
-Open Local scoring for model verification, CPU scoring readiness and the two effective settings. Open Service resources for the resident service's resource budget. Looking up Help or reading status does not load the model.
-
-## model-enable
-title: How do I turn local scoring on or off?
-words: enable model, disable reranking, local scoring, scoring status, scoring off, gte
-
-Run `{{client}} scoring off` to turn off Search reranking, or `{{client}} scoring off --screen-context` to turn off Screen context selection. Use `on` with the same options to restore either setting. In VS Code, open Management → Local scoring to change either switch. Run `{{client}} scoring status` to check the effective values.
-
-## model-settings
-title: Which settings control local scoring?
-words: local scoring settings, search reranking switch, screen context selection, gte settings
-
-Search reranking and Screen context selection each default on. Their effective values and configuration revision appear under Local scoring. Disabling Search restores ordinary order. Disabling Screen context uses the unscored selection.
 
 ## workbench-what
 title: What is the AIRK Workbench?
@@ -877,22 +847,10 @@ If a change has an unknown outcome, check the original request before repeating 
 Canceling queued work, pausing an index and stopping the service are different operations. Changed selections, expired epochs, stale previews and unproven ownership are explicit refusals: inspect again rather than editing journal files or weakening guards.
 
 ## model-stages
-title: How do MiniLM retrieval and gte scoring work together?
-words: MiniLM, gte-reranker-modernbert-base, search reranking, screen context, separate switches
+title: How does MiniLM retrieve passages?
+words: MiniLM, model, embeddings, semantic retrieval
 
-MiniLM encodes indexed text and queries for candidate retrieval. Search reranking uses the built-in gte-reranker-modernbert-base to order a bounded set of retrieved passages. Screen context selection scores eligible attachments for review. Both settings default on. Scores preserve the original source citations and scope.
-
-## model-enrollment
-title: Which source passages can local scoring use?
-words: local scoring scope, excluded index, candidate scope, context selection
-
-Scoring uses only the bounded candidate passages admitted for the current Search or Screen context request. Scope, publication and source-read restrictions apply. Inspect the coverage and omissions, including which items were scored, before using the result.
-
-## model-limits
-title: What determines whether the local gte scorer can run?
-words: model requirements, CPU, Candle, provider, memory, offline scoring, verification
-
-Local scoring status shows the model revision, verification, CPU scoring readiness and configuration revision. Indexing runs on the CPU on every platform. The service runs the embedded gte reranker on the CPU with Candle. AIRK sizes its inference thread pools from the service CPU budget at startup. A budget change takes effect after the next service restart. AIRK honors an existing thread limit configured for either runtime. A failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.
+MiniLM encodes indexed text and queries for semantic retrieval. Search returns passages from the selected indexes with their original citations.
 
 ## workbench-open-help
 title: How do I find a Workbench guide before setup?
@@ -1460,30 +1418,6 @@ words: workspace trust, restricted mode, trusted workspace, VS Code trust
 ### Check the workspace you opened
 
 VS Code Workspace Trust controls whether AIRK can run native commands from the editor. In Restricted Mode, use bundled Help without enabling native execution. To review the current setting, run **Workspaces: Manage Workspace Trust** from the Command Palette. Trust a folder only if you recognize its contents and are willing to run code from it. Once trusted, Management shows the workspace trust, native execution and service readiness states separately.
-
-## workbench-local-scoring
-title: How does built-in Workbench scoring work?
-words: local scoring, gte, offline search ranking, screen context, CPU, Candle, ordinary order
-
-### Compare search order and screen context
-
-Search reranking scores passages already found in your selected indexes. Choose Show ordinary order to compare the same results. Screen context identifies the items scored when suggesting attachments. You review the selection before Send. Reranking results may vary with the query, indexed content, and scoring model.
-
-### Change the settings
-
-Both settings default on. Run `airk scoring off` for Search or `airk scoring off --screen-context` for Screen context. Use `on` to restore either setting. You can also change each switch in VS Code Management → Local scoring.
-
-### Inspect local scoring status
-
-Run `airk scoring status` to see the model revision, verification and CPU scoring readiness. “Verified: matches this build's fingerprints” means each file matched its pinned length and SHA-256. The embedded gte-reranker-modernbert-base works offline with no download. Indexing runs on the CPU on every platform. The service runs the embedded gte reranker on the CPU with Candle. AIRK re-ranks up to the top 10 results within 6 seconds, or 12 seconds when any result is long. The same limits apply to Screen context. A query and passage count as long when the compiled pair has more than 256 tokens. AIRK scores long passages on the leading tokens that fit the 512-token input and identifies each item. If the time limit ends scoring early, the result says how many were scored, and the rest keep their ordinary order. If no score is ready, AIRK explains the ordinary order or unscored selection.
-
-### Licence and attribution
-
-The model ships under Apache-2.0 with attribution to Alibaba-NLP for gte and to Answer.AI and LightOn for ModernBERT.
-
-### Activity instruction
-
-Compare scored and ordinary results using their original locators.
 
 ## workbench-connect-editor
 title: How do I open the bundled editor Workbench?

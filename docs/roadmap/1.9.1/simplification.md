@@ -469,8 +469,8 @@ Twelve decisions shape the work; the [full table](#decisions) gives each recomme
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-059 | M25 | "Local scoring status" page and per-project "Scoring options" links | **Move.** Under Management "Settings" (S-003). In Search, say that scoring changed the order only when it did. Full status, error and fallback stay in Details. | One home for the scorer. 1.9.1 #6 removes the loop between this page and the Workbench. | [app.tsx:469](../../../packages/admin/src/app.tsx#L469) · [localScoring.tsx:80](../../../packages/admin/src/localScoring.tsx#L80) |
-| S-060 | M25 | The two disabled checkboxes | **Show only when relevant.** A working switch where the host can change it; elsewhere "On" or "Off" as text and one hand-off line. | Same as 1.9.1 #17. | [localScoring.tsx:14](../../../packages/admin/src/localScoring.tsx#L14) · [localScoring.tsx:116](../../../packages/admin/src/localScoring.tsx#L116) |
+| S-059 | M25 | "Local scoring status" page and per-project "Scoring options" links | **Move.** Under Management "Settings" (S-003). In Search, say that scoring changed the order only when it did. Full status, error and fallback stay in Details. | One home for the scorer. 1.9.1 #6 removes the loop between this page and the Workbench. | [app.tsx:469](../../../packages/admin/src/app.tsx#L469) · `localScoring.tsx:80` |
+| S-060 | M25 | The two disabled checkboxes | **Show only when relevant.** A working switch where the host can change it; elsewhere "On" or "Off" as text and one hand-off line. | Same as 1.9.1 #17. | `localScoring.tsx:14` · `localScoring.tsx:116` |
 
 **Proposed first view.** Local scoring availability → passage ranking state, context selection state.
 
@@ -849,7 +849,7 @@ Where each of the 19 entries goes:
 | --- | --- | --- | --- | --- | --- |
 | S-125 | E5 | "This window" and "Saved folder defaults" | **Keep.** Name both effects at review time: one applies now, the other changes future sessions. | The user knows which scope a change touches. | [workspaceDefaults.tsx:99](../../../packages/admin/src/workspaceDefaults.tsx#L99) |
 | S-126 | E5 | "Browse saved run activity" and "Saved searches and workflow guides" inside Record settings | **Move.** To Activity and Records. Capture, retention and access reviews stay together. | A settings page holds settings. | [management.tsx:69](../../../packages/vscode/src/editorWebview/management.tsx#L69) |
-| S-127 | E5 | Indicator checkbox plus "Review setting", twice | **Merge.** One row per setting: its state as text and one action, confirmed before it changes. | No checkbox that cannot be clicked. Same as 1.9.1 #17. | [localScoring.tsx:86](../../../packages/admin/src/localScoring.tsx#L86) · [management.tsx:42](../../../packages/vscode/src/editorWebview/management.tsx#L42) |
+| S-127 | E5 | Indicator checkbox plus "Review setting", twice | **Merge.** One row per setting: its state as text and one action, confirmed before it changes. | No checkbox that cannot be clicked. Same as 1.9.1 #17. | `localScoring.tsx:86` · [management.tsx:42](../../../packages/vscode/src/editorWebview/management.tsx#L42) |
 
 **Proposed first view.** Choose scope → settings or status → review the exact change → changed, queued or unknown.
 

@@ -90,8 +90,6 @@ def path_cases():
     yield path("/admin/api/v1/session", gone)
     # Browser logout is in the scoped Rust-owned local_trust_cases.json.
     yield path("/admin/api/v1/call/storage.purge", route({"kind": "call", "operation": "storage.purge"}))
-    yield path("/admin/api/v1/call/workbench.scoring_status",
-               route({"kind": "call", "operation": "workbench.scoring_status"}))
     yield path("/admin/api/v1/call/catalog.index_setup_draft",
                route({"kind": "call", "operation": "catalog.index_setup_draft"}))
     yield path("/admin/api/v1/call/" + "a" * 30 + "." + "b" * 33, route({"kind": "call",
@@ -515,8 +513,6 @@ def operations():
               "read", "read", read_m, local_read=True)
     yield row("workbench.client_inventory", "WorkbenchClientInventory", "management", ["admin"],
               "read", "read", read_m, local_read=True)
-    yield row("workbench.scoring_status", "WorkbenchScoring.Status", "management", ["pipe", "admin"],
-              "read", "read", read_m, local_read=True)
     yield row("search.select_scope", "AdminScopeGrant", "evidence", ["admin"], "mutation", "natural", natural)
     management_operations = [
         ("indexes.prepare_storage", "PrepareStorage", MGMT, "mutation", "natural", natural),
@@ -561,8 +557,6 @@ def operations():
 
 
 NEVER = [
-    {"item": "workbench_scoring_owner", "methods": ["WorkbenchScoring.ScoreScreenContext"],
-     "reason": "Screen-context scoring requires the private owner channel."},
     {"item": "bearer_credentials", "methods": [],
      "reason": "Bearer tokens and credential files never leave the owner plane."},
     {"item": "connection_grants", "methods": ["Connect", "ConnectScoped"], "reason": "Raw ConnectionGrant."},

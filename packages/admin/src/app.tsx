@@ -11,7 +11,7 @@ import { ServiceCommand, type ServiceTab } from './service';
 import type { CallState } from './render';
 import { Agents } from './agents';
 import { AdminAgentProfiles } from './BrowserAgentProfiles';
-import { BrowserScoringStatus, Overview, ServiceWorkspace } from './pages';
+import { Overview, ServiceWorkspace } from './pages';
 import { browserSignOutStartedAt, confirmBrowserSignOut, currentSession, dropSession, logout, onSessionChange, type BrowserSession, type Session } from './session';
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
@@ -57,7 +57,7 @@ const serviceTabRoutes: Record<ServiceTab, 'service' | 'storage' | 'recovery'> =
 };
 /** The tabs of the Settings page, each with its own address. */
 const SETTINGS = [
-  ['workspace-switching', pageName('folder-defaults')], ['records', pageName('records')], ['scoring', pageName('scoring')],
+  ['workspace-switching', pageName('folder-defaults')], ['records', pageName('records')],
 ] as const;
 type SettingsPage = (typeof SETTINGS)[number][0];
 export type PageId = (typeof PAGES)[number][0] | SettingsPage;
@@ -517,7 +517,6 @@ export function App(props: { initialGate: Gate; browserView: ManageView; service
             })) : undefined}
         />)}
         {page === 'records' && <div key={settingsRead}><BrowserRecordSettings /><BrowserProjects purpose="records" /></div>}
-        {page === 'scoring' && <div key={settingsRead}><BrowserScoringStatus allowDownload={false} /></div>}
         {view('search', <BrowserProjects purpose={isBrowserReviewRoute(pageRoute('search').params.get('tool')) ? 'review' : 'search'}
           tool={pageRoute('search').params.get('tool')} />)}
         {view('help', <BrowserServiceHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp}

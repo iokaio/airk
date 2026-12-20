@@ -139,20 +139,20 @@ setting, child limit and caution acceptance. Preserve the private
 CLI/I2 full-text projection and MCP's existing decision 8 projection.
 [Disclosure design and checks](../../../../docs/campaigns/workbench-v2/local-trust.md#browser-record-disclosure)
 
-### Admin Records and Local scoring
+### Admin Records
 
-The service bookmarks `manage/records` and `manage/scoring` serve the ordinary authenticated shell under the same loopback, peer and origin admission as the other Manage pages. Opening Records reads only service health and the project catalog. Local scoring adds the existing scoring-status read. Project links open the selected records view or the built-in scoring details in Workbench Search. [Decision 67](../../../../docs/campaigns/workbench-v2/decisions.md)
+The service bookmark `manage/records` serves the authenticated shell under the
+same loopback, peer and origin admission as the other Manage pages. Project
+links open the selected records view.
 
-### Browser scoring status
-
-The authenticated service-management `workbench.scoring_status` call forwards
-only the fixed native Status request after I3 admission. Its successful
-result preserves the full `airk.workbench.scoring-status/3` observation, including the model and revision, file verification, both enabled flags, target and ordinary retrieval. Scoring runs on CPU on every platform. The body accepts an empty JSON object.
+The retired `workbench.scoring_status` operation returns `admin_operation_unknown`.
+The retired `manage/scoring` bookmark returns `admin_not_found`. Both refuse
+before native dispatch. [Decision 177](../../../../docs/campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim)
 
 ## Interface
 
-The reviewed operation table has 76 rows. Admin admits 73 of them, including
-44 reads, 26 mutations and three destructive calls, as counted from
+The reviewed operation table has 75 rows. Admin admits 72 of them, including
+43 reads, 26 mutations and three destructive calls, as counted from
 `fixtures/split/i3/admin_operations.json` on 13 December 2026. Agent
 settings use `agents.settings` and `agents.settings_apply`
 (`airk-core/src/agent_assist/CONTRACT.md` A14). Every admitted method

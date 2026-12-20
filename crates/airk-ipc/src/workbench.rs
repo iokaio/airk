@@ -10,7 +10,7 @@ pub const HELPER_REQUEST_BYTES: usize = 192 * 1024;
 pub const HELPER_REPLY_BYTES: usize = 2 * 1024 * 1024;
 pub const HELPER_FRAME_DEADLINE: Duration = Duration::from_secs(5);
 
-/// Context preparation can wait for the scorer and still has time to assemble its reply.
+/// Context preparation has a longer budget to gather evidence and assemble its reply.
 pub fn owner_reply_budget(request: &WorkbenchOwnerRequest, ordinary: Duration) -> Duration {
     if matches!(request, WorkbenchOwnerRequest::PrepareTurn(turn) if turn.draft.context_enabled) {
         Duration::from_secs(20)

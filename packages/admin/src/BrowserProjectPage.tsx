@@ -2,9 +2,8 @@
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { pageName, WORKBENCH_DESTINATIONS, type WorkbenchDestinationId } from '../../ui/src/destinations';
-import { browserPath, managementBookmark, managementBookmarkParams, INDEX_LIBRARY, LOCAL_SCORING_ANCHOR, parseBrowserPath, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR, type BrowserRoute } from './browserRoutes';
+import { browserPath, managementBookmark, managementBookmarkParams, INDEX_LIBRARY, parseBrowserPath, PROJECTS, WORKBENCH_REVIEW_ANCHOR, WORKSPACE_SWITCHING_ANCHOR, type BrowserRoute } from './browserRoutes';
 import { useBrowserFeedback } from './BrowserFeedback';
-import { ProjectScoringLink } from './BrowserProjects';
 import { BrowserWorkbench } from './BrowserWorkbench';
 import { waitingDraftLine, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { describeProjectScope, lastObservedIndexing, listProjects, projectHolds, rememberProject, type KnownProject, type ProjectSpace } from './projectSpace';
@@ -259,10 +258,6 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       if (!selectBrowserProject(found.space)) return;
       historyPosition.current = position;
       if (found.space !== session.space) setSwitchTarget(undefined);
-      if (found.area === 'workbench' && found.view === 'search' && window.location.hash === LOCAL_SCORING_ANCHOR) {
-        window.location.replace(browserPath({ space: 'service', area: 'manage', view: 'scoring' }));
-        return;
-      }
       const next = currentPage(found), anchor = next.area === 'workbench' && next.view === 'activity' ? window.location.hash : '';
       if (browserPath(next) !== window.location.pathname) window.history.replaceState(window.history.state, '', browserPath(next) + anchor);
       setRoute(next);
@@ -419,7 +414,6 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
             <button type="button" class="secondary" data-help-action="refresh-project" onClick={readAgain}>Refresh project</button>
             <button type="button" class="secondary" onClick={() => openPage({ space, area: 'manage', view: 'logs' })}>Project logs</button>
             <button type="button" class="secondary" onClick={() => openPage({ space, area: 'manage', view: 'agent-settings' })}>Policy settings</button>
-            <ProjectScoringLink project={space} />
             {project.state === 'unindexed' ? <span>Index a folder before opening Workbench.</span>
               : <button type="button" class="secondary" onClick={() => navigate('search')}>Open Workbench</button>}
           </div>

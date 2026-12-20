@@ -1,6 +1,6 @@
 # AIRK Architecture
 
-This guide maps the crate owners and request paths in AIRK 1.9.0. The [release record](../releases/release-1.9.0.md#publication-2026-12-13) identifies the published source and signed packages. The [Workbench ledger](../campaigns/workbench-v2/ledger.md) records the builds, platforms and installed journeys tested.
+This guide maps the crate owners and request paths in AIRK 1.9.0. Decision 177 retires Workbench scoring for Trim. The scoring paths in the figures and sections below describe the 1.9.0 release. [Decision 177](../campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim) The [release record](../releases/release-1.9.0.md#publication-2026-12-13) identifies the published source and signed packages. The [Workbench ledger](../campaigns/workbench-v2/ledger.md) records the builds, platforms and installed journeys tested.
 
 AIRK is a local Artifact Indexing and Retrieval Kernel. Original workspaces are
 authoritative; indexes are derived. Users and AI agents obtain scoped evidence

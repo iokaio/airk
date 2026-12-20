@@ -6,10 +6,9 @@ import * as path from 'node:path';
 import Module from 'node:module';
 import { WindowScope, type ScopeSession } from '../airkctl/features/windowScope';
 import {
-    MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS, exportManagement, parseManagementMessage, reviewedScoringStatus,
+    MANAGEMENT_OPERATIONS, MANAGEMENT_SCREENS, exportManagement, parseManagementMessage,
     resultSignals, retryObservation, type ManagementState, type NativeObservation,
 } from '../management/contracts';
-import { scoringStatusLines } from '../scoringPresentation';
 import { managementHtml } from '../management/webview';
 import { settingsApplyInput } from '../airkctl/agents/management';
 import { parseAdminUiRequest } from '../adminUiContract';
@@ -25,7 +24,7 @@ const state = (observations: readonly NativeObservation[]): Pick<ManagementState
 
 test('management destinations expose their reviewed operation groups', () => {
     assert.deepEqual(MANAGEMENT_SCREENS.map(screen => screen.id),
-        ['overview', 'indexes', 'jobs', 'service', 'workspace', 'agents', 'records', 'scoring']);
+        ['overview', 'indexes', 'jobs', 'service', 'workspace', 'agents', 'records']);
     assert.equal(new Set(MANAGEMENT_SCREENS.map(screen => screen.title)).size, MANAGEMENT_SCREENS.length);
     assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.index_setup_apply'));
     assert.ok(MANAGEMENT_OPERATIONS.indexes.includes('catalog.source_resolve'));
@@ -34,7 +33,6 @@ test('management destinations expose their reviewed operation groups', () => {
     assert.ok(MANAGEMENT_OPERATIONS.service.includes('recovery.plan_items'));
     assert.ok(MANAGEMENT_OPERATIONS.service.includes('service.configure_resources'));
     assert.ok(MANAGEMENT_OPERATIONS.agents.includes('agents.settings_apply'));
-    assert.deepEqual(MANAGEMENT_OPERATIONS.scoring, []);
     const commands = readFileSync(path.resolve(__dirname, '../../src/management/index.ts'), 'utf8');
     assert.match(commands, /'airk\.management2\.open': 'overview'/);
     assert.match(commands, /'airk\.management2\.indexes': 'indexes'/);
@@ -84,47 +82,11 @@ test('run activity only accepts exact session IDs and bounded continuations', ()
     ]) assert.equal(parseManagementMessage(forged), undefined);
 });
 
-test('scoring requests have fixed owner actions, exact revision, and no renderer-controlled path', () => {
-    const expectedRevision = 'absent';
-    const profileSha256 = 'b'.repeat(64);
-    const setting = { type: 'scoring-setting', setting: 'screen-context', enabled: false, expectedRevision };
-    const importModel = { type: 'scoring-acquisition', action: 'import', expectedRevision, profileSha256 };
-    assert.deepEqual(parseManagementMessage(setting), setting);
-    assert.deepEqual(parseManagementMessage({ ...setting, setting: 'search', enabled: true }), { ...setting, setting: 'search', enabled: true });
-    assert.equal(parseManagementMessage(importModel), undefined);
-    for (const invalid of [
-        { ...setting, setting: 'other' },
-        { ...setting, expectedRevision: 'stale-or-malformed' },
-        { ...setting, enabled: 'false' },
-        { ...importModel, directory: '/forged' },
-        { ...importModel, action: 'initialize' },
-        { ...importModel, profileSha256: null },
-    ]) assert.equal(parseManagementMessage(invalid), undefined);
-});
-
-test('scoring write binding uses the newest successful exact owner status only', () => {
-    const fixture = JSON.parse(readFileSync(path.resolve(__dirname, '../../../../fixtures/split/i3/cpu-scoring.json'), 'utf8'));
-    const status = fixture.status;
-    const current: NativeObservation = { ...observation('status', 'workbench.scoring_status'), screen: 'scoring', output: status };
-    assert.deepEqual(reviewedScoringStatus([current]), status);
-    for (const readiness of fixture.readiness) {
-        const output = { ...status, ...readiness };
-        assert.deepEqual(reviewedScoringStatus([{ ...current, output }]), output);
-    }
-    const { availability: _availability, ...incomplete } = status;
-    assert.equal(reviewedScoringStatus([{ ...current, output: incomplete }]), undefined);
-    const missing = reviewedScoringStatus([{ ...current, output: { ...status, verification: 'integrity_failed', availability: null } }]);
-    assert.ok(missing);
-    const lines = scoringStatusLines(missing);
-    assert.ok(lines.includes('CPU scorer Idle'));
-    assert.ok(lines.includes('Verification Failed: files differ from this build'));
-    assert.ok(!lines.some(line => line.includes('Verified:')));
-    assert.ok(scoringStatusLines(status as never).includes('CPU scorer Ready'));
-
-    assert.equal(reviewedScoringStatus([current, { ...current, ok: false }]), undefined);
-    assert.equal(reviewedScoringStatus([{ ...current, output: { ...status, verification: 'forged' } }]), undefined);
-    assert.equal(reviewedScoringStatus([{ ...current, output: { ...status, verification: ['verified'] } }]), undefined);
-    assert.equal(reviewedScoringStatus([{ ...current, output: { ...status, availability: ['verified'] } }]), undefined);
+test('retired scoring requests are refused by the management parser', () => {
+    assert.equal(parseManagementMessage({ type: 'screen', screen: 'scoring' }), undefined);
+    assert.equal(parseManagementMessage({
+        type: 'scoring-setting', setting: 'search', enabled: true, expectedRevision: 'absent',
+    }), undefined);
 });
 
 test('agent management keeps explicit probing and exact settings requests on their owner routes', () => {

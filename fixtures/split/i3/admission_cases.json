@@ -94,16 +94,6 @@
    }
   },
   {
-   "target": "/admin/api/v1/call/workbench.scoring_status",
-   "expect": {
-    "match": "route",
-    "route": {
-     "kind": "call",
-     "operation": "workbench.scoring_status"
-    }
-   }
-  },
-  {
    "target": "/admin/api/v1/call/catalog.index_setup_draft",
    "expect": {
     "match": "route",

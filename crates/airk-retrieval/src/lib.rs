@@ -19,8 +19,6 @@ use remote_minilm as minilm;
 pub mod remote_model;
 pub mod vector;
 pub mod vector_units;
-#[cfg(feature = "local-inference")]
-pub mod workbench_scoring;
 use airk_core::{Citation, Hit, SearchQuery, SearchResponse, Snapshot};
 use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};

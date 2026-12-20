@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -12,7 +12,6 @@ import { captureFixturePage } from '../../../scripts/ui-review/capture-fixture.m
 
 const require = createRequire(import.meta.url);
 const { managementHtml } = require('../out/management/webview.js');
-const fixture = JSON.parse(readFileSync(new URL('../../../fixtures/split/i3/cpu-scoring.json', import.meta.url), 'utf8'));
 const nonce = 'fixture-nonce';
 const html = managementHtml(nonce).replace('</head>', `<script nonce="${nonce}">
 window.fixtureMessages = [];
@@ -141,7 +140,7 @@ test('Opening Management clears on direct entry and refresh in every editor dest
   const origin = 'http://127.0.0.1:' + server.address().port;
   for (const [screen, title] of [
     ['overview', 'Overview'], ['indexes', 'Indexes and sources'], ['jobs', 'Jobs and logs'], ['service', 'Service and recovery'],
-    ['agents', 'Agents'], ['workspace', 'Projects'], ['records', 'Record settings'], ['scoring', 'Local scoring status'],
+    ['agents', 'Agents'], ['workspace', 'Projects'], ['records', 'Record settings'],
   ]) {
     await browser.call('Page.navigate', { url: origin + '/' + screen });
     await see('location.pathname === ' + JSON.stringify('/' + screen)
@@ -313,7 +312,6 @@ test('Management checklist and notices share live readiness and keep recovery vi
 
   await show({ setup: completeSetup, observations: [health] });
   await contains('Beacon Atlas is ready to search.');
-  await contains('Local scoring model is verified (optional)');
   await press(button('Open Workbench'));
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
   await capture('editor-setup-overview-ready');
@@ -322,15 +320,12 @@ test('Management checklist and notices share live readiness and keep recovery vi
   const indexed = { indexCount: 1, textReady: 'ready', projectHasIndex: true, windowScopeReady: true };
   const note = label => '[...document.querySelectorAll(".management-setup-list li")].find(row => row.firstElementChild.textContent.startsWith('
     + JSON.stringify(label) + ')).querySelector(".management-setup-status")';
-  const scoringNote = note('Local scoring model');
   const agentNote = note('An agent is installed');
   const connectionNote = note('Your agent can reach');
   const vectorNote = note('Meaning-based search');
   const checkNote = (selector, text) => see(selector + '?.textContent === ' + JSON.stringify(text));
 
-  await show({ setup: { ...project, meaningSearch: 'not_ready', facts: { ...indexed, agentConnected: false } },
-    overview: { scoring: 'checking' } });
-  await checkNote(scoringNote, 'Checking local scoring…');
+  await show({ setup: { ...project, meaningSearch: 'not_ready', facts: { ...indexed, agentConnected: false } } });
   await checkNote(agentNote, 'Check this on the Agents page.');
   await checkNote(connectionNote, 'No agent is connected.');
   await checkNote(vectorNote, 'Not ready yet.');
@@ -343,36 +338,31 @@ test('Management checklist and notices share live readiness and keep recovery vi
   await capture('editor-setup-overview-optional-checking');
 
   await show({ setup: { ...project, meaningSearch: 'not_set_up', facts: { ...indexed, agentConnected: false } },
-    overview: { scoring: 'not_set_up', agents: [{ id: 'codex', state: 'not_signed_in' }] } });
-  await checkNote(scoringNote, 'Not set up.');
+    overview: { agents: [{ id: 'codex', state: 'not_signed_in' }] } });
   await checkNote(vectorNote, 'Not set up.');
   await checkNote(agentNote, 'Codex is not signed in.');
   await capture('editor-setup-overview-optional-unconfigured');
 
   await show({ setup: { ...project, facts: indexed },
-    overview: { scoring: 'not_verified', agents: [{ id: 'codex', state: 'not_installed' }] } });
-  await checkNote(scoringNote, 'Not verified yet.');
+    overview: { agents: [{ id: 'codex', state: 'not_installed' }] } });
   await checkNote(agentNote, 'No agent with a sign-in check was found.');
   await checkNote(connectionNote, 'Not checked yet.');
   await checkNote(vectorNote, 'Not checked yet.');
   await capture('editor-setup-overview-optional-unverified');
 
   await show({ setup: { ...project, connectedAgent: 'codex', facts: { ...indexed, agentConnected: true, vectorsReady: 'ready' } },
-    overview: { scoring: 'verified', agents: [{ id: 'codex', state: 'ready' }] } });
-  await checkNote(scoringNote, 'Done');
+    overview: { agents: [{ id: 'codex', state: 'ready' }] } });
   await checkNote(agentNote, 'Codex is signed in.');
   await checkNote(connectionNote, 'Codex is connected.');
   await checkNote(vectorNote, 'Done');
-  assert.equal(await browser.evaluate('[' + [scoringNote, agentNote, connectionNote, vectorNote].join(', ')
+  assert.equal(await browser.evaluate('[' + [agentNote, connectionNote, vectorNote].join(', ')
     + '].every(node => { const style = getComputedStyle(node);'
     + ' return node.matches("strong") && Number(style.fontWeight) >= 600'
     + ' && style.color !== getComputedStyle(document.querySelector(".management-setup-list .muted")).color; })'), true);
   await capture('editor-setup-overview-optional-ready');
 
   await show({ setup: { ...project, facts: indexed }, overview: { agents: [] } });
-  await checkNote(scoringNote, 'Not checked yet.');
   await checkNote(agentNote, 'Sign-in could not be confirmed.');
-  assert.equal(await browser.evaluate(scoringNote + '.classList.contains("muted")'), true);
   await capture('editor-setup-overview-optional-unknown');
 
   await show({ screen: 'workspace', workspaceFolders: ['C:/Fixture/Beacon Atlas'],
@@ -389,7 +379,7 @@ test('Management checklist and notices share live readiness and keep recovery vi
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-guides' });
 });
 
-test('Management scoring exposes loading, unavailable, ready, and error states with closed technical details', {
+test('Management Settings retains compact navigation at 600 px', {
   skip: browserSkip,
 }, async t => {
   const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(html));
@@ -409,67 +399,11 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
   assert.equal(await browser.evaluate('document.querySelectorAll("#navigation button").length'), 9);
   assert.equal(await browser.evaluate('document.querySelectorAll(".wk-title-bar [role=switch]").length'), 1);
   const state = {
-    screen: 'scoring', busy: true, ready: { trusted: true, nativeEnabled: true, service: 'ready' },
+    screen: 'records', busy: false, ready: { trusted: true, nativeEnabled: true, service: 'ready' },
     observations: [], workspaceChoices: [], workspaceFolders: [],
   };
-  async function show(update) {
-    Object.assign(state, update);
-    await browser.evaluate('window.dispatchEvent(new MessageEvent("message", {data: {type: "state", state: ' + JSON.stringify(state) + '}}))');
-  }
-  const page = 'document.querySelector("#shared-management")';
-  const captureDirectory = process.env.AIRK_MANAGEMENT_CAPTURE_DIR;
-  const captureScenes = process.env.AIRK_MANAGEMENT_CAPTURE_SCENES?.split(',');
-  const narrowFailures = [];
-  async function captureScoring(scene) {
-    narrowFailures.push(...await checkNarrowManagement(t, browser, scene, origin));
-    if (!captureDirectory || (captureScenes && !captureScenes.includes(scene))) return;
-    assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").textContent'), 'Local scoring status');
-    t.diagnostic(JSON.stringify({ screenshots: await captureFixturePage(browser, { origin, directory: captureDirectory, scene }) }));
-  }
-  const includes = value => page + '?.innerText.includes(' + JSON.stringify(value) + ')';
-  function read(output, ok = true) {
-    return {
-      id: 'scoring-read', operation: 'workbench.scoring_status', input: { argv: ['scoring', 'status', '--output', 'json'] },
-      output, ok, capturedAt: '2026-12-10T00:00:00.000Z', retryable: false, ...(ok ? {} : { error: 'scoring_owner_required' }),
-    };
-  }
-
-  await show({});
-  await see(includes('Checking local scoring…'));
-  await captureScoring('editor-scoring-loading');
-  assert.equal(await browser.evaluate(page + '.querySelectorAll("input").length'), 0);
-
-  const missing = { ...fixture.status, ...fixture.readiness.find(row => row.verification === 'missing') };
-  await show({ busy: false, observations: [read(missing)] });
-  await see(includes('Search is available in ordinary order.'));
-  assert.equal(await browser.evaluate(page + '.querySelector("details.airk-technical-details").open'), false);
-  assert.equal(await browser.evaluate(includes(missing.model_revision)), false);
-  await captureScoring('editor-scoring-unavailable');
-  await press(page + '.querySelector(".airk-technical-details summary")');
-  const details = await browser.evaluate(page + '.querySelector(".airk-technical-details pre").textContent');
-  assert.deepEqual(JSON.parse(details).output, missing);
-  await press(page + '.querySelector(".airk-technical-details summary")');
-
-  const ready = { ...fixture.status, search_enabled: true, verification: 'verified', availability: 'verified' };
-  await show({ observations: [read(ready)] });
-  await see(includes('Local scoring is ready'));
-  assert.deepEqual(await browser.evaluate('[...' + page + '.querySelectorAll("input[type=checkbox]")].map(node => node.checked)'),
-    [ready.search_enabled, ready.screen_context_enabled]);
-  await captureScoring('editor-scoring');
-  await press(page + '.querySelector(".airk-scoring-choice button")');
-  await see(includes('Turn off sort passage search results'));
-  await captureScoring('editor-scoring-review');
-  const apply = '[aria-label="Review Sort passage search results"] button';
-  await press(page + '.querySelector(' + JSON.stringify(apply) + ')');
-  assert.deepEqual(await browser.evaluate('window.fixtureMessages.find(message => message.type === "scoring-setting")'),
-    { type: 'scoring-setting', setting: 'search', enabled: false, expectedRevision: ready.configuration_revision });
-
-  await show({ observations: [read({ code: 'scoring_owner_required' }, false)] });
-  await see(page + '.querySelector("[role=alert]") !== null');
-  assert.equal(await browser.evaluate(includes('scoring_owner_required')), false);
-  assert.equal(await browser.evaluate(page + '.querySelector(".airk-technical-details").open'), false);
-  await captureScoring('editor-scoring-error');
-
+  await browser.evaluate('window.dispatchEvent(new MessageEvent("message", {data: {type: "state", state: ' + JSON.stringify(state) + '}}))');
+  await see('document.querySelector("#management-settings [aria-current=page]")?.textContent === "Record settings"');
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 600, height: 900, deviceScaleFactor: 1, mobile: false });
   await see('window.innerWidth === 600');
   assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('#navigation button')].map(button => ({
@@ -478,16 +412,15 @@ test('Management scoring exposes loading, unavailable, ready, and error states w
       && button.querySelector('svg').getBoundingClientRect().width > 0,
   }))`), [
     'Overview', 'Projects', 'Indexes and sources', 'Jobs and logs', 'Service and recovery',
-    'Agents', 'Settings', 'Folder defaults', 'Record settings', 'Local scoring status', 'Open Workbench', 'Help',
+    'Agents', 'Settings', 'Folder defaults', 'Record settings', 'Open Workbench', 'Help',
   ].map(label => ({ label, tooltip: label, compact: true })), 'the 600 px rail shows icons and retains the complete destination names');
   assert.equal(await browser.evaluate('document.querySelector("#navigation [aria-current=page]").getAttribute("aria-label")'), 'Settings');
-  assert.equal(await browser.evaluate('document.querySelector("#management-settings [aria-current=page]").textContent'), 'Local scoring status');
+  assert.equal(await browser.evaluate('document.querySelector("#management-settings [aria-current=page]").textContent'), 'Record settings');
   await press('document.querySelector(\'#navigation [aria-label="Open Workbench"]\')');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-workbench' });
   await press('[...document.querySelectorAll("#navigation button")].find(button => button.textContent === "Help")');
   assert.deepEqual(await browser.evaluate('window.fixtureMessages.at(-1)'), { type: 'open-guides' });
   assert.equal(await browser.evaluate('document.querySelector("[placeholder*=Topic]")'), null);
-  assert.deepEqual(narrowFailures, [], 'all scoring states fit at 600 px');
 });
 
 test('Management mounts shared pages using scoped fixture responses and named controls', {
@@ -754,7 +687,7 @@ window.adminReply = function(message) {
   await press('document.querySelector(\'#navigation button[aria-label="Settings"]\')');
   await see('document.querySelector("#management-settings")?.checkVisibility()');
   await see('document.querySelector(\'#navigation button[aria-current="page"]\')?.getAttribute("aria-label") === "Indexes and sources"');
-  await see('[...document.querySelectorAll("#management-settings button")].map(button => button.textContent).join(", ") === "Folder defaults, Record settings, Local scoring status"');
+  await see('[...document.querySelectorAll("#management-settings button")].map(button => button.textContent).join(", ") === "Folder defaults, Record settings"');
   assert.equal(await browser.evaluate('[...document.querySelectorAll("#navigation button svg")].every(icon => icon.checkVisibility())'), true);
   await capture('editor-settings-rail');
   await click('Folder defaults', '#management-settings button');

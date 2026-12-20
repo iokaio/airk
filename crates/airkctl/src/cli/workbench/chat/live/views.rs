@@ -166,23 +166,6 @@ pub(super) fn skills(inventory: &airk_core::workbench_skills::AgentSkillInventor
     out
 }
 
-pub(super) fn scoring(status: &super::ScoringStatus) -> String {
-    use airk_core::workbench_scoring::Verification::*;
-    let verification = match status.verification {
-        Unchecked => "Verification pending",
-        Verified => "Verified",
-        Missing => "Built-in files missing",
-        IntegrityFailed => "Could not verify the built-in files",
-    };
-    let setting = |enabled| if enabled { "On" } else { "Off" };
-    format!(
-        "Local scoring\nBuilt-in model: {}\nModel files: {verification}\nSearch ordering: {}\nScreen context selection: {}",
-        status.model,
-        setting(status.search_enabled),
-        setting(status.screen_context_enabled)
-    )
-}
-
 pub(super) fn record_operation(
     request: &airk_core::workbench_records::transfer::owner::Request,
     result: &serde_json::Value,
@@ -1404,7 +1387,7 @@ impl Panels {
         unverified: &std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
     ) -> Self {
         let count = page.passages.len();
-        let mut body = if page.cursor.is_some() {
+        let body = if page.cursor.is_some() {
             format!(
                 "Query: {}\n{count} loaded · More available (/more)",
                 page.query
@@ -1413,13 +1396,6 @@ impl Panels {
             let noun = if count == 1 { "passage" } else { "passages" };
             format!("Query: {}\n{count} selectable {noun}", page.query)
         };
-        if let Some(scoring) = &page.scoring {
-            let _ = write!(
-                body,
-                "\n{}",
-                super::super::super::scoring_order_text(scoring, true)
-            );
-        }
         let choices = page
             .display_positions()
             .into_iter()
@@ -1603,12 +1579,6 @@ impl Panels {
         );
         let evidence = |id| chat.draft.evidence.iter().find(|item| item.id == id);
         let mut lines = Vec::new();
-        if let Some(selection) = &review.screen_context_scoring {
-            lines.push(PanelLine::text(super::context_scoring_text(
-                selection,
-                &chat.draft.evidence,
-            )));
-        }
         lines.push(PanelLine::text(header));
         for id in &receipt.included_item_ids {
             if let Some(item) = evidence(*id) {
@@ -1776,9 +1746,6 @@ impl Chat {
             }
             if !page.coverage_notice.is_empty() {
                 let _ = write!(out, "\n{}", page.coverage_notice);
-            }
-            if let Some(notice) = self.search_scoring_off_notice() {
-                let _ = write!(out, "\n{notice}");
             }
         }
         if (matches!(view, "Outgoing preview" | "Confirm Send") || self.confirmation.is_some())

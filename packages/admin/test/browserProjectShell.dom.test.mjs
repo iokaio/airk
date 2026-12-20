@@ -258,7 +258,7 @@ test('Add a folder opens the index page inside the project, and the way back kee
 test('every installation-wide Admin page uses the Management shell',
   { skip: browserSkip, timeout: 60_000 }, async () => {
     const views = ['overview', 'index-library', 'activity', 'agents', 'agent-settings', 'storage', 'recovery',
-      'service', 'logs', 'usage', 'search', 'help', 'records', 'scoring'];
+      'service', 'logs', 'usage', 'search', 'help', 'records'];
     const fixture = await projectShellFixture(files);
     const transitions = new EventEmitter();
     let browser;
@@ -382,7 +382,7 @@ test('Record settings provides read-only policy beside the same scoped project p
       await browser.observed(policyView + '?.innerText.includes("Reading saved settings")');
       await browser.observed('document.querySelector(\'#console-navigation [aria-label="Settings"][aria-current=page]\')');
       assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(\'main [aria-label="Settings views"] button\')].map(tab => [tab.textContent, tab.getAttribute("aria-pressed")])'),
-        [['Folder defaults', 'false'], ['Record settings', 'true'], ['Local scoring status', 'false']]);
+        [['Folder defaults', 'false'], ['Record settings', 'true']]);
       policy.resolve();
       await browser.observed(policyView + '?.innerText.includes("The policy applies to this AIRK installation.")');
       const selects = await browser.evaluate('[...' + policyView + '.querySelectorAll("select")].map(node=>[node.selectedOptions[0].textContent,node.disabled])');

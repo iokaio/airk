@@ -78,7 +78,7 @@ ${MANAGEMENT_PAGE_STYLE}
 .airk-management .summary { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); column-gap: var(--airk-gap, 6px); }
 .airk-management .summary > :is(dt,dd) { margin: 0; padding-block: 3px; overflow-wrap: anywhere; }
 .airk-management .field.wide { flex: 1 1 20rem; }
-.airk-management :is(.actions,.row,.airk-toolbar,.airk-scoring-choice) { display: flex; flex-wrap: wrap; gap: var(--airk-gap, 6px); align-items: center; }
+.airk-management :is(.actions,.row,.airk-toolbar) { display: flex; flex-wrap: wrap; gap: var(--airk-gap, 6px); align-items: center; }
 .airk-management :is(input,select,textarea) { color: var(--wk-ink); background: var(--wk-white); border: 1px solid var(--wk-edge); font: inherit; max-width: 100%; }
 .airk-management input[type="checkbox"] { accent-color: var(--wk-action); }
 .airk-management .field { display: grid; gap: .2rem; }
@@ -132,9 +132,9 @@ const vscode = acquireVsCodeApi();
 initializeAirkAppearance(vscode);
 const definitions = ${screens};
 const destinations = EditorManagement.DESTINATIONS;
-const desktopScreen = { overview: 'overview', projects: 'workspace', settings: 'records', scoring: 'scoring' };
+const desktopScreen = { overview: 'overview', projects: 'workspace', settings: 'records' };
 const screenFor = entry => entry.vscode ?? desktopScreen[entry.id];
-const settingsScreens = ['records', 'scoring'];
+const settingsScreens = ['records'];
 const navigation = document.getElementById('navigation');
 const root = document.getElementById('shared-management');
 const send = message => vscode.postMessage(message);
@@ -144,7 +144,7 @@ const exportLabels = {
     'requests.list': 'Saved requests', 'logs.recent': 'Service logs', 'logs.project_recent': 'Folder logs',
     'service.health': 'Service status', 'service.resources': 'Resource use', 'storage.inventory': 'Storage use',
     'agents.list': 'Agent connections', 'workbench.clients': 'Agent sign-in check',
-    'workbench.records.settings': 'Capture and retention', 'workbench.scoring_status': 'Local scoring status',
+    'workbench.records.settings': 'Capture and retention',
     'window.scope': 'This window', 'scope.defaults': 'Saved folder defaults',
 };
 const selections = new Set();
@@ -258,7 +258,7 @@ function renderNavigation(state) {
                     settings.id = 'management-settings';
                     settings.setAttribute('role', 'group');
                     settings.setAttribute('aria-label', 'Settings views');
-                    for (const child of destinations.filter(item => ['folder-defaults', 'records', 'scoring'].includes(item.id))) {
+                    for (const child of destinations.filter(item => ['folder-defaults', 'records'].includes(item.id))) {
                         const target = child.id === 'folder-defaults' ? 'workspace' : screenFor(child);
                         settings.append(navButton(child.label, child.icon, () => {
                             folderDefaultsRequested = child.id === 'folder-defaults';
@@ -291,7 +291,6 @@ window.addEventListener('message', ({data}) => {
     }
     renderExport(state);
     if (focused) EditorManagement.renderFocused(root, state, send);
-    else if (state.screen === 'scoring') EditorManagement.renderScoring(root, state, send);
     else if (state.screen === 'records') EditorManagement.renderRecords(root, state, send);
     else EditorManagement.renderManagement(root, state, send);
     const folderDefaultSequence = state.folderDefault?.sequence;

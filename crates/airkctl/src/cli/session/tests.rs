@@ -479,37 +479,9 @@ fn an_oversize_request_frame_closes_the_session() {
 }
 
 #[test]
-fn scoring_names_are_refused_only_in_the_workbench_action_position() {
+fn a_search_for_scoring_remains_a_read() {
     let read = ["search", "scoring"].map(str::to_owned);
-    let owner = ["--output", "json", "scoring", "status"].map(str::to_owned);
     assert!(!refused_command(&read));
-    assert!(refused_command(&owner));
-}
-#[test]
-fn settings_scoring_requires_native_owner_after_parsing() {
-    for action in ["status", "on"] {
-        let argv = ["airk", "--output", "json", "scoring", action]
-            .map(OsString::from)
-            .to_vec();
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let mut io = crate::cli::Io {
-            read_attempt: None,
-            stdin: &mut std::io::empty(),
-            stdout: &mut out,
-            stderr: &mut err,
-            full_responses: false,
-            window: None,
-        };
-        let code = super::super::run_command_line(argv, &mut io, false);
-        assert_eq!(code, ExitClass::Refused.code());
-        assert!(out.is_empty());
-        assert!(
-            String::from_utf8(err)
-                .unwrap()
-                .contains("workbench_owner_unverified")
-        );
-    }
 }
 
 #[test]
@@ -528,10 +500,6 @@ fn one_shot_commands_and_budget_violations_are_refused_before_running() {
         json!(["service", "uninstall"]),
         json!(["session"]),
         json!(["tools", "shell"]),
-        json!(["scoring", "status"]),
-        json!(["scoring", "remove"]),
-        json!(["scoring", "on"]),
-        json!(["scoring", "off"]),
         json!(["--service-runtime-dir", "C:\\x", "service", "rpc", "health"]),
     ] {
         let invoke = frame(9, json!({"invoke": {"argv": argv, "deadline_ms": 1000}}));

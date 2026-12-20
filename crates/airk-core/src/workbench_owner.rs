@@ -324,8 +324,6 @@ pub enum WorkbenchOwnerOutcome {
         preview_binding: Option<Box<WorkbenchPublicationBinding>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         evidence_warnings: Vec<WorkbenchEvidenceWarning>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        screen_context_scoring: Option<crate::workbench_scoring::ContextSelection>,
         billing: WorkbenchBilling,
     },
     WorkbenchAdmissionHeld {},

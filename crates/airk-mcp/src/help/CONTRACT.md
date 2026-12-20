@@ -148,7 +148,7 @@ shipping behavior, including terminal chat and the executable rename.
   publication as CLI and `airk_help`. Keep selector validation,
   continuation, response budgets, and exact generated command/tool
   descriptions. Browser and IDE-native VS Code expose guide search before
-  project or agent setup, with external network access and local scoring off.
+  project or agent setup, including offline use.
   The browser uses the local `airksvc` service. VS Code uses `airk` over I2
   for native reads. Distinguish an unavailable service from an empty search
   and identify the publication whenever bundled Help is served.

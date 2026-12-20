@@ -339,11 +339,6 @@
       },
       {
         "category": "AIRK",
-        "command": "airk.management2.scoring",
-        "title": "Local Scoring Status"
-      },
-      {
-        "category": "AIRK",
         "command": "airk.management2.help",
         "title": "Open Help"
       },

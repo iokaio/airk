@@ -5,7 +5,7 @@ import { workbenchName } from './searchProjection';
 import { evidenceAnswer, evidenceFolderLabel, evidenceReadFailure, publicationNotice } from './searchProjection';
 import { createHash, randomBytes } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
-import { combinedRows, scoredSearch } from '../explorerSearch';
+import { combinedRows, validateSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { confirmedNativeMetadata } from '../nativeMetadata';
 import { indexedRelativePath, type TreeState, type SearchLocation, type WindowProject } from './contracts';
@@ -502,7 +502,7 @@ export class WindowProjectTree {
             if (node.kind==='root') {
                 if (!branch.index || !branch.path || payload.schema !== 'airk.combined-read/1') throw Error(TREE_UNREADABLE);
                 const files=confirmedNativeMetadata(payload);
-                scoredSearch(undefined,files,{owner:'window',identity:scope.scope_identity,revision:scope.window_scope_selection.expected_catalog_revision,
+                validateSearchScope(files,{owner:'window',identity:scope.scope_identity,revision:scope.window_scope_selection.expected_catalog_revision,
                     indexes:[branch.index],projects:[branch.project]});
                 const revisions = records(object(payload.publication_vector).members);
                 const notice = publicationNotice(revisions[0] ?? {});

@@ -14,7 +14,7 @@ const shows = text => `document.body.innerText.includes(${JSON.stringify(text)})
 
 // [screen, fixture, path, text that shows it has loaded, then clicks and their loaded text]
 const screens = [
-  ...['overview', 'activity', 'agents', 'agent-settings', 'storage', 'recovery', 'service', 'logs', 'usage', 'search', 'records', 'scoring']
+  ...['overview', 'activity', 'agents', 'agent-settings', 'storage', 'recovery', 'service', 'logs', 'usage', 'search', 'records']
     .map(view => ['Management ' + view, 'ready', manage + view, 'Management']),
   ['Indexes and sources', 'ready', manage + 'index-library', 'Exporter'],
   ['Indexes and sources, no folders', 'empty', manage + 'index-library', 'Add your first folder'],

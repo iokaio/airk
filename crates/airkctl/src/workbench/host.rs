@@ -1166,15 +1166,12 @@ impl<'a> Host<'a> {
             false,
         )?;
         let preview_binding = input.preview_binding.clone();
-        let transport = (self.permission_root().ok(), self.permission_instance);
-        let (result, evidence_warnings, screen_context_scoring) =
-            self.previews.prepare(input, &binding, owner, transport)?;
+        let (result, evidence_warnings) = self.previews.prepare(input, &binding, owner)?;
         outcome(WorkbenchOwnerOutcome::TurnPrepared {
             result: Box::new(result),
             binding: Box::new(binding),
             preview_binding,
             evidence_warnings,
-            screen_context_scoring,
             billing: WorkbenchBilling::Unknown,
         })
     }

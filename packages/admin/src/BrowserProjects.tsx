@@ -37,10 +37,6 @@ function ProjectLinks({ project, purpose, task }: { project: KnownProject; purpo
   }
 }
 
-export function ProjectScoringLink({ project }: { project: string }): JSX.Element {
-  return <a class="admin-action secondary" href={managementBookmark(browserPath({ space: 'service', area: 'manage', view: 'scoring' }), { from: project })}>Scoring options</a>;
-}
-
 export function BrowserProjects({ purpose, tool }: { purpose: PickerPurpose; tool?: string | null }): JSX.Element {
   const task = isBrowserEvidenceRoute(tool) ? tool : undefined;
   const [projects, setProjects] = useState<KnownProject[]>();

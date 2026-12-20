@@ -9,7 +9,7 @@ import { resultManagementDestinations, resultWorkbenchDestinations, type ResultP
 
 const managementRoutes = [
     ['Manage', ['indexes', 'jobs', 'service', 'agents', 'impact']],
-    ['Settings', ['workspace', 'records', 'scoring']],
+    ['Settings', ['workspace', 'records']],
     ['Help', ['help']],
 ] as const;
 

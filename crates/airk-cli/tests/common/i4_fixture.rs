@@ -428,7 +428,7 @@ impl I4Service {
             }
         })?;
         self.instance = Some(instance);
-        super::block_on(super::scorer_settled(&control))
+        Ok(())
     }
 
     pub fn request(&self, method: ControlMethod) -> Result<ControlResponse> {

@@ -137,7 +137,6 @@ export interface ComposerClient {
 }
 export interface DraftHistory extends HistoryEntry { readonly kept: boolean; /** The agent that answered. */ readonly agent?: string }
 export interface PreviewProjection {
-    readonly screenContextScoring?: import('../generated/i2').WorkbenchContextSelection;
     readonly permission?: PermissionReview;
     readonly readOnly?: boolean;
     readonly request?: TurnRequest;
@@ -250,18 +249,12 @@ export interface SearchState {
     readonly outlineEntries?: readonly { title: string; file: string; location: string; index: string }[];
     readonly outlineNotes?: readonly string[];
     readonly searchLimitNote?: string;
-    /** Why local scoring was withheld from a stored-default read whose results are still shown. */
-    readonly scoringWithheld?: string;
     /** The ordinary results came from a catalog revision or stored default other than the one resolved for the request. */
     readonly resultStale?: boolean;
     readonly generation: number;
     readonly query: string;
     readonly busy: boolean;
     readonly initialized: boolean;
-    readonly scoring?: import('../generated/i3').WorkbenchScoringStatus;
-    readonly codeScoring?: import('../generated/i3').WorkbenchSearchScoring;
-    /** The row of each scored result. A result without a row of its own is null. */
-    readonly scoredCodeIds?: readonly (string | null)[];
     readonly exportReady?: boolean;
     readonly error?: string;
     readonly asked?: SearchAsk;
@@ -273,7 +266,6 @@ export interface SearchState {
     readonly loadingMore?: boolean;
     readonly moreError?: string;
     /** How many of the results the local model could order. Later pages come after them. */
-    readonly scoredCount?: number;
     readonly rows?: Readonly<Record<string, ResultRowState>>;
     /** Results whose folder is not open in this window. */
     readonly elsewhere?: readonly string[];
@@ -372,7 +364,6 @@ export type WebviewMessage =
     | { readonly type: 'project'; readonly id: string }
     | { readonly type: 'notice.close'; readonly text: string }
     | { readonly type: 'collapse'; readonly collapsed: boolean }
-    | { readonly type: 'scoring.settings' }
     | { readonly type: 'open'; readonly id: string; readonly target?: 'source' }
     | { readonly type: 'context' | 'pin'; readonly id: string; /** What the person pressed: add or remove. Without it the item changes over. */ readonly on?: boolean }
     | { readonly type: 'index'; readonly root: string }
@@ -424,7 +415,7 @@ export function indexedRelativePath(value: unknown): string | undefined {
 }
 const searchKinds: readonly EditorSearchKind[] = ['passages', 'code', 'documents'];
 const resultId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(value);
-const destinations = ['open', 'indexes', 'agents', 'service', 'jobs', 'workspace', 'help', 'scoring', 'records', 'impact'] as const;
+const destinations = ['open', 'indexes', 'agents', 'service', 'jobs', 'workspace', 'help', 'records', 'impact'] as const;
 type ManagementDestination = typeof destinations[number];
 export function parseWebviewMessage(value: unknown): WebviewMessage | undefined {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -459,7 +450,6 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
             const query = searchQuery(row.query);
             return query ? { type: row.type, id: row.id, query } : undefined;
         }
-        case 'scoring.settings': return keys.length === 1 ? { type: row.type } : undefined;
         case 'ready': case 'help': case 'export': return keys.length === 1 ? { type: row.type } : undefined;
         case 'evidence.read': {
             const input = evidenceRequest(row.tool, row.arguments);

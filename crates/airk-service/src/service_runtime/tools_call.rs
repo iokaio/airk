@@ -296,7 +296,10 @@ pub(super) async fn selection_read(
         };
         return super::workbench_reads::call(state, admitted, tool, arguments, context).await;
     }
-    if airk_core::tool_names::operation(&tool) == "search" {
+    if matches!(
+        airk_core::tool_names::operation(&tool),
+        "search" | "find_code"
+    ) {
         super::source_delivery::retain_selection(state, &context, grant.selection_ref)
             .map_err(SelectionRead::Failed)?;
     }
@@ -379,28 +382,7 @@ pub(super) async fn selection_read(
             arguments,
         ),
     };
-    let human_search = matches!(caller, crate::workbench_records::reads::Caller::Browser)
-        || human_search_client(client)
-        || grant.selection_ref.owner == airk_core::scoped_reads::SelectionOwnerKind::Agent
-            && airk_core::tool_names::operation(&tool) == "find_code";
-    let scoring = super::workbench_scoring::presentation::Search::capture(
-        grant.selection_ref,
-        &grant.selection.index_ids,
-        &tool,
-        &arguments,
-        mode,
-        human_search,
-        state,
-    );
-    if scoring.is_some() && !context.has_source_delivery() {
-        super::source_delivery::retain_selection(state, &context, grant.selection_ref)
-            .map_err(SelectionRead::Failed)?;
-    }
-    let mut result = read_through(backend, tool, arguments, mode, context.clone()).await?;
-    if let Some(scoring) = scoring {
-        scoring.apply(state, &context, &mut result).await?;
-    }
-    Ok(result)
+    read_through(backend, tool, arguments, mode, context).await
 }
 
 pub(super) fn human_search_client(client: airk_core::usage::ClientFamily) -> bool {

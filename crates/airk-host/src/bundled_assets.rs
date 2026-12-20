@@ -61,32 +61,6 @@ use std::{fs, io::Write};
 #[cfg(feature = "bundled-model")]
 include!(concat!(env!("OUT_DIR"), "/bundled_model.rs"));
 
-/// Return a borrowed scorer asset after checking its signed catalog binding.
-#[cfg(feature = "bundled-model")]
-pub fn gte_asset(name: &str) -> Result<&'static [u8]> {
-    use anyhow::Context;
-    let catalog = airk_core::workbench_scoring::GteCatalog::decode(include_bytes!(
-        "../../../scripts/workbench-scoring/gte-catalog.json"
-    ))?;
-    let row = catalog
-        .files
-        .iter()
-        .find(|r| r.path == name)
-        .context("unknown gte asset")?;
-    let bytes = GTE
-        .iter()
-        .find(|(key, _)| *key == name)
-        .context("missing embedded gte asset")?
-        .1;
-    ensure!(
-        bytes.len() as u64 == row.bytes
-            && airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(bytes).into())
-                == row.sha256,
-        "embedded gte asset differs from its catalog: {name}"
-    );
-    Ok(bytes)
-}
-
 fn manifest_bytes() -> Result<&'static [u8]> {
     Ok(include_bytes!(concat!(
         env!("OUT_DIR"),
@@ -306,20 +280,10 @@ pub fn verify_inventory() -> Result<serde_json::Value> {
             == serde_json::to_value(&profile.manifest)?,
         "embedded manifest differs"
     );
-    let scorer = airk_core::workbench_scoring::GteCatalog::decode(include_bytes!(
-        "../../../scripts/workbench-scoring/gte-catalog.json"
-    ))?;
-    ensure!(
-        GTE.len() == scorer.files.len(),
-        "unexpected embedded scorer inventory"
-    );
-    for row in &scorer.files {
-        gte_asset(&row.path)?;
-    }
     Ok(serde_json::json!({
         "schema": 1,
         "fp32_included": false,
-        "scorer_assets": scorer.files.iter().map(|row| serde_json::json!({"name":row.path, "bytes":row.bytes, "sha256":row.sha256})).collect::<Vec<_>>(),
+        "scorer_assets": [],
         "profiles": [{
             "id": profile.id,
             "precision": profile.precision,
@@ -343,10 +307,5 @@ mod tests {
                 == "e0d20df3bf952fe167a1d822e435f1d8d7a63f13e1f8c33cc3881ae1d707dfb0"
         );
         Ok(())
-    }
-
-    #[test]
-    fn unknown_scorer_asset_is_refused() {
-        assert!(gte_asset("unknown").is_err());
     }
 }

@@ -447,8 +447,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::AgentSettings { .. }
         | ControlResponse::WorkbenchRecords { .. }
         | ControlResponse::WorkbenchRecordDisclosure { .. }
-        | ControlResponse::WorkbenchScoring { .. }
-        | ControlResponse::WorkbenchContextScoring { .. }
         | ControlResponse::Maintenance { .. }
         | ControlResponse::Watch { .. }
         | ControlResponse::Progress { .. }

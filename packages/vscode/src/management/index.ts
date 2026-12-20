@@ -15,7 +15,6 @@ const COMMANDS: Readonly<Record<string, ManagementScreen | 'help'>> = {
     'airk.management2.workspace': 'workspace',
     'airk.management2.agents': 'agents',
     'airk.management2.records': 'records',
-    'airk.management2.scoring': 'scoring',
     'airk.management2.help': 'help',
 };
 
@@ -30,7 +29,6 @@ export function registerManagementVscode(context: vscode.ExtensionContext, host:
         help,
         controller,
         registerImpactManagement(host, airkctl, addScreenEvidence),
-        vscode.commands.registerCommand('airk.management2.readScoringStatus', () => controller.readScoringStatus()),
         ...Object.entries(COMMANDS).map(([command, screen]) => vscode.commands.registerCommand(command, (guide?: unknown) => screen === 'help' ? help.open(guide) : controller.open(screen))),
     );
     return Object.assign(registration, {

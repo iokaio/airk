@@ -709,7 +709,7 @@ test('editor selection keeps keyboard focus and preserves the original excerpt o
   } finally { await browser.close(); }
 });
 
-test('shipped editor cards follow native scores across indexes and restore ordinary order from the same read',
+test('shipped editor cards keep native order and details across indexes',
   { skip: browserSkip }, async t => {
     const browser = await browserHarness();
     try {
@@ -728,61 +728,31 @@ test('shipped editor cards follow native scores across indexes and restore ordin
           undefined, { state: 'complete' }),
       }));
       const details = 'document.querySelector(".wk-work details")';
-      const scored = {state:'scored',availability:'verified',profile_sha256:'09'.repeat(32),ordinary_count:3,eligible_count:3,
-        scored:[{ordinary_rank:2,score:0.9,scored_passage_tokens:30},{ordinary_rank:1,score:0.6}]};
-      for (const [generation, ids, expected] of [[1, undefined, ['Beta','Alpha','Gamma']], [2,['c','a'],['Gamma','Alpha','Beta']]]) {
-        const searchRead = {request:{arguments:{query:'combined'}}, response:{structuredContent:{members:[{index_id:'first'},{index_id:'second'}],
-          ranking:['a','b','c'],cursor:'retained'},_meta:{'airk.workbench.search-scoring/1':scored}}};
-        await present({...state,generation,initialized:true,query:'combined',asked:{query:'combined',kind:'code'},results,codeScoring:scored,scoredCodeIds:ids,searchRead,
-          coverage, rows: { a: { opened: { text: 'Full Alpha', truncated: false, observation: searchRead } } }});
-        await browser.observed('document.querySelectorAll(".wb-citations .wk-result-title").length === 3');
-        assert.deepEqual(await browser.evaluate('[...' + details + '.querySelectorAll(".detail-list li")].map(el=>el.textContent.trim())'), [
-          'Survey guides · Indexed version 1 · Up to date · Searched · Text not checked · 2 matches',
-          'Harbor handbook · Indexed version 2 · Up to date · Searched · Text not checked · 1 match',
-          '2 of 3 passages scored before the time limit.',
-        ]);
-        assert.equal(await browser.evaluate(details + '.open'), false);
-        assert.equal(await browser.evaluate('!!(' + details + '.compareDocumentPosition(document.querySelector(".wb-citations")) & Node.DOCUMENT_POSITION_FOLLOWING)'), true);
-        const titles = () => browser.evaluate('[...document.querySelectorAll(".wb-citations .wk-result-title")].map(el=>el.textContent)');
-        assert.deepEqual(await titles(), expected);
-        assert.match(await browser.evaluate('document.querySelector(".wb-citations .wk-score").title'), /0[.]90.*position before scoring 2.*30 tokens/);
-        const order = 'document.querySelector(\'[data-help-action="show-order"]\')';
-        assert.equal(await browser.evaluate(order + '.textContent'), 'Show ordinary order');
-        await browser.evaluate(order + '.click()');
-        assert.deepEqual(await titles(), ['Alpha','Beta','Gamma']);
-        assert.equal(await browser.evaluate('document.querySelectorAll(".wb-citations .wk-score").length'),0);
-        await browser.evaluate(order + '.click()');
-        assert.deepEqual(await titles(), expected);
-        assert.deepEqual(await browser.evaluate('JSON.parse(' + details + '.querySelector("pre").textContent)'), { search: searchRead, outlines: [] });
-      }
+      const searchRead = { request: { arguments: { query: 'combined' } },
+        response: { structuredContent: { members: [{ index_id: 'first' }, { index_id: 'second' }],
+          ranking: ['b', 'a', 'c'], cursor: 'retained' } } };
+      const searchLimitNote = 'Outlines are limited to 25 files.';
+      await present({ ...state, generation: 1, initialized: true, query: 'combined', asked: { query: 'combined', kind: 'code' },
+        results: [results[1], results[0], results[2]], searchRead, coverage, searchLimitNote,
+        rows: { a: { opened: { text: 'Full Alpha', truncated: false, observation: searchRead } } } });
+      await browser.observed('document.querySelectorAll(".wb-citations .wk-result-title").length === 3');
+      assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".wb-citations .wk-result-title")].map(el=>el.textContent)'),
+        ['Beta', 'Alpha', 'Gamma']);
+      assert.deepEqual(await browser.evaluate('[...' + details + '.querySelectorAll(".detail-list li")].map(el=>el.textContent.trim())'), [
+        'Survey guides · Indexed version 1 · Up to date · Searched · Text not checked · 2 matches',
+        'Harbor handbook · Indexed version 2 · Up to date · Searched · Text not checked · 1 match',
+        searchLimitNote,
+      ]);
+      assert.equal(await browser.evaluate(details + '.open'), false);
+      assert.equal(await browser.evaluate('!!(' + details + '.compareDocumentPosition(document.querySelector(".wb-citations")) & Node.DOCUMENT_POSITION_FOLLOWING)'), true);
+      assert.deepEqual(await browser.evaluate('JSON.parse(' + details + '.querySelector("pre").textContent)'), { search: searchRead, outlines: [] });
       await browser.observed('document.querySelector(".wb-citations .passage")?.innerText.includes("Full Alpha")');
-      // What the search left out waits in Details, and is said once. Above the results there is only the status line.
-      const notes = ['Outlines are limited to 25 files.', 'Local scoring was withheld because the reply could not be matched exactly to the stored workspace default.'];
-      await present({ ...state, generation: 3, initialized: true, query: 'combined', asked: { query: 'combined', kind: 'code' }, results, coverage,
-        codeScoring: scored, searchLimitNote: notes[0], scoringWithheld: notes[1], scoring: { state: 'fixture' }, scoringLines: ['Local scoring is on.'] });
-      await browser.observed(details + '?.textContent.includes(' + JSON.stringify(notes[0]) + ')');
       const card = 'document.querySelector(".wk-work section.wk-task")';
       assert.deepEqual(await browser.evaluate('(()=>{const card=' + card + ',list=card.querySelector(".wb-citations");return [...card.children].slice(0,[...card.children].indexOf(list)).map(node=>node.className||node.tagName);})()'),
         ['results-head', 'DETAILS']);
-      assert.equal(await browser.evaluate(details + '.open'), false);
-      const shown = await browser.evaluate(card + '.innerText'), all = await browser.evaluate(card + '.textContent');
-      for (const note of [...notes, '2 of 3 passages scored before the time limit.']) {
-        assert.equal(shown.includes(note), false, 'closed: ' + note);
-        assert.equal(all.split(note).length, 2, 'once: ' + note);
-      }
-      await browser.evaluate(buttonNamed('Open Local scoring settings') + '.click()');
-      assert.deepEqual(await browser.evaluate('posts.filter(message=>message.type==="scoring.settings")'), [{ type: 'scoring.settings' }]);
+      assert.equal((await browser.evaluate(card + '.innerText')).includes(searchLimitNote), false);
+      assert.equal((await browser.evaluate(card + '.textContent')).split(searchLimitNote).length, 2);
       await capture('search');
-      for (const [scoring, codeScoring, kind, said] of [
-        [{ search_enabled: false }, undefined, 'passages', 'local scoring is off'], [{ search_enabled: false }, undefined, 'code', 'local scoring is off'],
-        [{ search_enabled: false }, undefined, 'documents', ''], [{ search_enabled: true }, undefined, 'passages', ''],
-        [{ search_enabled: true }, { state: 'ordinary', reason: 'timed_out' }, 'passages', 'scoring did not finish in time'],
-      ]) {
-        await present({ ...state, generation: 4, initialized: true, query: 'combined', asked: { query: 'combined', kind }, results, coverage, codeScoring, scoring, scoringLines: [] });
-        await browser.observed(details + '?.querySelector("summary").textContent === ' + JSON.stringify(said ? 'Details · ' + said : 'Details'));
-        assert.equal(await browser.evaluate(details + '.open'), false);
-        assert.equal((await browser.evaluate(card + '.textContent')).split('Showing index order because ' + said + '.').length, said ? 2 : 1);
-      }
       for (const [scene, disposition, selector, text] of [
         ['search-fresh', {}, '.wk-work .empty', 'Search for a name, a setting or a question'],
         ['search-loading', { busy: true, query: 'high tide' }, '.wk-work [role=status]', 'Searching 2 indexes'],
@@ -794,7 +764,6 @@ test('shipped editor cards follow native scores across indexes and restore ordin
         await present({ ...state, ...disposition });
         await browser.observed('document.querySelector(' + JSON.stringify(selector) + ')?.innerText.includes(' + JSON.stringify(text) + ')');
         assert.equal(await browser.evaluate(current), 'Search');
-        assert.equal(await browser.evaluate(buttonNamed('Open Local scoring settings')), null, scene + ': scoring is offered only beside its state');
         await capture(scene);
       }
       assert.ok(!(await browser.evaluate('document.querySelector(".wk-work [role=alert]").innerText')).includes('workbench_search_unavailable'));

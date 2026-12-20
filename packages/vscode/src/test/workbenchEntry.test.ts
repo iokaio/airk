@@ -50,7 +50,7 @@ test('the untrusted Command Palette has all 28 reviewed AIRK commands', () => {
         'AIRK: Choose Folders for This Window', 'AIRK: Review Changes and Agent Facts', 'AIRK: Open Agents',
         'AIRK: Connect Coding Agent…', 'AIRK: Repair Agent Connections…', 'AIRK: VS Code / Copilot MCP Controls',
         'AIRK: Search Selection in Workbench', 'AIRK: Read and Export Workbench Records', 'AIRK: Manage Record Settings',
-        'AIRK: Local Scoring Status', 'AIRK: Open Help', 'AIRK: Feedback and Issue Reporting',
+        'AIRK: Open Help', 'AIRK: Feedback and Issue Reporting',
     ].sort());
 });
 

@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { parseAgentManagementMessage } from '../airkctl/agents/management';
-import type { AgentDefaultOffer, CopilotRegistration, LifecycleState, PublicManagementObservation, ScoringChange, ScoringPanelState } from './pageState';
+import type { AgentDefaultOffer, CopilotRegistration, LifecycleState, PublicManagementObservation, ManagementPanelState } from './pageState';
 import type { AgentConnectionClient, AgentConnectionNotice, AgentConnectionWrite as ReviewedAgentAction } from './pageState';
-export type { CopilotRegistration, CopilotRegistrationState, LifecycleState, ManagementReadiness, ScoringChange, ScoringSetting } from './pageState';
-import { nativeScoringStatus } from '../scoringPresentation';
-import type { WorkbenchScoringStatus } from '../generated/i3';
+export type { CopilotRegistration, CopilotRegistrationState, LifecycleState, ManagementReadiness } from './pageState';
 import type { Operation } from '../adminUiContract';
 import type { ServiceLifecycleAction } from '../serviceLifecycle';
 
@@ -19,7 +17,6 @@ export const MANAGEMENT_SCREENS = [
     { id: 'workspace', title: 'Projects' },
     { id: 'agents', title: 'Agents' },
     { id: 'records', title: 'Record settings' },
-    { id: 'scoring', title: 'Local scoring status' },
 ] as const;
 export type ManagementScreen = (typeof MANAGEMENT_SCREENS)[number]['id'];
 
@@ -39,7 +36,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly O
         'service.login_startup_status', 'service.login_startup_install', 'service.login_startup_uninstall', 'catalog.page'],
     workspace: ['catalog.page', 'files.browse', 'scope.defaults', 'scope.default'],
     agents: ['agents.endpoint', 'agents.settings', 'agents.settings_apply', 'tools.catalog'],
-    records: [], scoring: [],
+    records: [],
 };
 
 export interface ResultSignals {
@@ -93,7 +90,7 @@ export function lifecycleReply(observation: NativeObservation, action: ReviewedL
     return { kind: 'unknown' };
 }
 
-export interface ManagementState extends ScoringPanelState {
+export interface ManagementState extends ManagementPanelState {
     readonly lifecycle?: LifecycleState;
     readonly serviceAdmin?: { readonly kind: 'connected' } | { readonly kind: 'reconnect'; readonly detail: string };
     readonly focusedIndex?: string;
@@ -114,11 +111,6 @@ export interface ManagementState extends ScoringPanelState {
     readonly agentDefaultOffer?: AgentDefaultOffer;
     readonly recordActivityPending?: boolean;
 }
-export const SCORING_KEYS = {
-    search: 'workbench.scoring.search',
-    'screen-context': 'workbench.scoring.screenContext',
-} as const;
-
 export type ManagementExportFormat = 'json' | 'markdown';
 
 // Register the three reviewed editor requests alongside the other Management actions.
@@ -146,7 +138,6 @@ export type ManagementMessage =
     | { readonly type: 'record-disclosure'; readonly enabled: boolean }
     | { readonly type: 'recipes' }
     | { readonly type: 'run-activity'; readonly session: string; readonly cursor?: string; readonly index?: string }
-    | { readonly type: 'scoring-setting' } & Omit<ScoringChange, 'type'>
     | { readonly type: 'open-folder' }
     | { readonly type: 'open-workbench'; readonly projectId?: string }
     | { readonly type: 'open-guides' }
@@ -226,12 +217,6 @@ export function parseManagementMessage(value: unknown, limit?: (message: string)
         return { type: 'record-settings', recordClass: row.recordClass, expectedRevision: row.expectedRevision, ...(row.capture ? { capture: row.capture } : {}), ...(row.retention ? { retention: row.retention } : {}) } as ManagementMessage;
     }
     if (row.type === 'record-disclosure') return Object.keys(row).length === 2 && typeof row.enabled === 'boolean' ? { type: 'record-disclosure', enabled: row.enabled } : undefined;
-    if (row.type === 'scoring-setting') {
-        if (Object.keys(row).length !== 4 || typeof row.expectedRevision !== 'string'
-            || !/^(?:absent|[a-f0-9]{16})$/.test(row.expectedRevision)) return undefined;
-        if ((row.setting !== 'search' && row.setting !== 'screen-context') || typeof row.enabled !== 'boolean') return undefined;
-        return { type: row.type, setting: row.setting, expectedRevision: row.expectedRevision, enabled: row.enabled };
-    }
     if (row.type === 'usage-document') return Object.keys(row).length === 3 && typeof row.id === 'string' && /^[a-zA-Z0-9_.-]{1,160}$/.test(row.id)
         && (row.delivery === 'copy' || row.delivery === 'save') ? { type: row.type, id: row.id, delivery: row.delivery } : undefined;
     if (row.type === 'copy' || row.type === 'save' || row.type === 'export-catalog') {
@@ -246,11 +231,6 @@ export function parseManagementMessage(value: unknown, limit?: (message: string)
         return { type: row.type, selected, ...(row.format === undefined ? {} : { format: row.format }) };
     }
     return undefined;
-}
-
-export function reviewedScoringStatus(observations: readonly NativeObservation[]): WorkbenchScoringStatus | undefined {
-    const observation = [...observations].reverse().find(item => item.screen === 'scoring' && item.operation === 'workbench.scoring_status');
-    return observation?.ok ? nativeScoringStatus(observation.output) : undefined;
 }
 
 /** Only a native refusal may establish retryability. Transport loss leaves it unknown. */

@@ -1134,11 +1134,10 @@ test('A project agent profiles bookmark retains the project-scoped reviews and r
   assert.ok(calls.every(call => call.path === '/admin/api/v1/spaces/' + project + '/call/' + call.operation && call.marker === '1'));
 });
 
-test('Admin Records and Local scoring admit only service reads, and no link on Local scoring leads back to it', {
+test('Admin Records reads the service catalog and opens project records', {
   skip: browserSkip, timeout: 30_000,
 }, async t => {
   const calls = [];
-  let statusRead;
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url.startsWith('/admin/spaces/')) {
       return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
@@ -1151,7 +1150,6 @@ test('Admin Records and Local scoring admit only service reads, and no link on L
     const request = JSON.parse(Buffer.concat(chunks).toString());
     const operation = req.url.split('/').at(-1);
     calls.push(operation);
-    if (operation === 'workbench.scoring_status') statusRead?.resolve();
     const result = operation === 'service.health' ? { observation: { instance: 'af'.repeat(16) } }
       : operation === 'agents.settings' ? { document: {
         schema: 'airk.agent.settings/1', path: 'agent-settings.json', exists: true, section: '',
@@ -1159,13 +1157,6 @@ test('Admin Records and Local scoring admit only service reads, and no link on L
       } }
       : operation === 'catalog.page' ? { page: { namespace: 'af'.repeat(16), revision: 1, continuation: null,
         items: [{ kind: 'project', value: { id: project, name: 'Payout project' } }] } }
-      : operation === 'workbench.scoring_status' ? { scoring: {
-        schema: 'airk.workbench.scoring-status/3', search_enabled: true, screen_context_enabled: true,
-        model: 'Alibaba-NLP/gte-reranker-modernbert-base', model_revision: 'f7481e6055501a30fb19d090657df9ec1f79ab2c',
-        catalog_sha256: 'c'.repeat(64),
-        verification: 'verified', availability: 'verified',
-        configuration_revision: 'absent', target: 'x86_64-pc-windows-msvc', ordinary_retrieval: true,
-      } }
       : operation === 'project.describe' ? describe() : undefined;
     if (!result) return res.writeHead(409, Object.fromEntries(cspFixture.kinds.api)).end(JSON.stringify({
       schema: 'airk-admin/1', ok: false, error: { class: 'refused', code: 'fixture_unavailable', retryable: false },
@@ -1188,30 +1179,4 @@ test('Admin Records and Local scoring admit only service reads, and no link on L
   assert.ok(calls.includes('project.describe'));
   assert.ok(!calls.includes('workbench.record.details'));
 
-  calls.length = 0;
-  await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/scoring' });
-  const options = projectBase + '/workbench/search#local-scoring', scoringPage = '/admin/spaces/service/manage/scoring';
-  const score = 'document.querySelector(\'main section[aria-label="Local scoring"]\')';
-  await browser.observed(score + '?.innerText.includes("Local scoring is ready")');
-  assert.equal(await browser.evaluate(score + '.querySelector("input[type=checkbox]") === null'), true);
-  const settings = await browser.evaluate('[...' + score + '.querySelectorAll(".airk-scoring-choice")].map(row => [row.querySelector("span").textContent, row.querySelector("strong").textContent])');
-  assert.deepEqual(settings, [['Sort passage search results', 'On'], ['Select screen context', 'On']]);
-  const details = score + '.querySelector(".airk-technical-details")';
-  assert.equal(await browser.evaluate(details + '?.open'), false);
-  const scoring = await browser.evaluate('JSON.parse(' + details + '.querySelector("pre").textContent).result.scoring');
-  assert.equal(scoring.model_revision, 'f7481e6055501a30fb19d090657df9ec1f79ab2c');
-  assert.equal(scoring.verification, 'verified');
-  assert.equal(await browser.evaluate(score + '.innerText.includes(' + JSON.stringify(scoring.model_revision) + ')'), false);
-  assert.deepEqual([...calls].sort(), ['service.health', 'workbench.scoring_status']);
-  const links = await browser.evaluate('[...document.querySelectorAll("main a")].map(node => new URL(node.href)).map(url => url.pathname + url.hash)');
-  assert.deepEqual(links.filter(target => target === scoringPage || target.endsWith('#local-scoring')), []);
-  assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("button, a")].map(node => node.innerText).filter(label => /download/i.test(label))'), []);
-  // A bookmark of the scoring panel that Search had opens this page.
-  statusRead = Promise.withResolvers();
-  await browser.call('Page.navigate', { url: origin + options });
-  // The page leaves at once, which ends any script running in it, so wait for the next page to read its status.
-  await statusRead.promise;
-  await browser.observed(score + '?.innerText.includes("Local scoring is ready")');
-  assert.equal(await browser.evaluate('location.pathname + location.hash'), scoringPage);
-  assert.ok(!calls.includes('workbench.scoring.review') && !calls.includes('workbench.scoring.download'));
 });

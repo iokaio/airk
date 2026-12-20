@@ -922,9 +922,7 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         | M::AgentSettingsApplyOwner { .. }
         | M::WorkbenchPermissionApply { .. }
         | M::WorkbenchRecordsOwner { .. }
-        | M::WorkbenchRecordDisclosure { .. }
-        | M::WorkbenchScoring { .. } => Relay::Refuse,
-        M::AgentSettingsApply { request } if request.changes_workbench_scoring() => Relay::Refuse,
+        | M::WorkbenchRecordDisclosure { .. } => Relay::Refuse,
         _ if method_name(method).is_some_and(|name| session_methods().contains(&name)) => {
             Relay::Forward
         }
@@ -965,7 +963,6 @@ fn refused_command(argv: &[String]) -> bool {
             .iter()
             .any(|arg| matches!(arg.as_str(), "-h" | "--help")),
         Some((&"records", ["owner", ..])) => true,
-        Some((&"scoring", _)) => true,
         Some((&"settings", ["apply", ..])) => true,
         Some((&"workbench", [action, ..])) => REFUSED_COMMANDS.contains(&("workbench", action)),
         Some((group, rest)) => REFUSED_COMMANDS

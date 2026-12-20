@@ -83,22 +83,13 @@ fails. Do not write a release for this test by hand.
 published release and never starts an installer. Run it after a release is
 published, with `--download` on each platform that can be reached.
 
-## Proposed Workbench successor bootstrap
+## Workbench bootstrap
 
-WB-4-SCORING proposes a successor bootstrap projection and release record
-for the Workbench service. The VSIX verifies the supported bootstrap and
-operation ranges, strict installer inventory, exact installer hash,
-platform signatures/notarization, GitHub/Sigstore provenance and its
-deterministically built bootstrap and UI bytes. The VSIX retains its single
+The VSIX verifies the supported bootstrap and operation ranges, installer
+inventory and hash, platform signatures and notarization, GitHub/Sigstore
+provenance, and its built bootstrap and UI bytes. It includes one
 `extension/out/help-manifest.json` entry for offline IDE Help and authenticated
-published Help extraction. It reads optional scoring
-capability from the authenticated installed service through the existing native
-client paths. Render the service's typed scoring status. 1.9 scoring is CPU-only ([decision 86](../../../../../docs/campaigns/workbench-v2/decisions.md)). Service
-capability drives UI availability. The service owns the scoring roster,
-qualification, status,
-acquisition and execution. Retain the full existing Publication /3 checks
-and supported predecessor decode and trust routes. [Proposed service package
-and bootstrap contract](../../../../../docs/campaigns/workbench-v2/scoring-contract.md#service-package-and-editor-bootstrap)
+published Help extraction.
 
 On a trusted local Windows activation with native execution enabled and a
 verified installation, check this extension's global storage for the old

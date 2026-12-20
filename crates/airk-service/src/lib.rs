@@ -11,7 +11,6 @@ pub(crate) use airk_supervisor::project_supervisor;
 pub use ipc::endpoint as local_ipc;
 pub use ipc::frame as service_ipc;
 pub mod native_admin_connections;
-pub mod scoring_qualification;
 pub mod service_management;
 pub mod service_runtime;
 /// Phase 7: the private `setup` and `service-login` roles (I4 writer).

@@ -208,11 +208,6 @@ enum Command {
         #[command(subcommand)]
         action: crate::workbench::RecordsCommand,
     },
-    /// Inspect and manage the Workbench scoring model.
-    Scoring {
-        #[command(subcommand)]
-        action: crate::workbench::ScoringCommand,
-    },
     #[command(flatten)]
     General(Box<crate::workbench::GeneralCommand>),
     /// Apply a guarded project configuration draft from --file or --stdin (JSON with an "operation").
@@ -4172,7 +4167,6 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
         }
         Command::Settings { action } => workbench::settings::run(cx, selection, action),
         Command::Records { action } => workbench::records(cx, selection, action),
-        Command::Scoring { action } => workbench::scoring(cx, &selection, action),
         Command::General(action) => workbench::general(cx, selection, *action),
         Command::Configure { file, stdin: _ } => configure_command(cx, selection, file),
         Command::Usage { action } => usage_command(cx, selection, action),
@@ -4429,8 +4423,7 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
             action.as_ref(),
             crate::workbench::GeneralCommand::Project { .. }
         ),
-        Command::Scoring { .. }
-        | Command::Case { .. }
+        Command::Case { .. }
         | Command::Agents {
             action: AgentsCommand::Skills(_),
         } => true,

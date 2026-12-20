@@ -553,134 +553,6 @@ impl Drop for AgentParitySession {
     }
 }
 
-#[tokio::test]
-async fn bearer_scoring_status_matches_the_owner_channel_and_cli() -> Result<()> {
-    use airk_core::{
-        agent_assist::settings::{SettingChange, SettingsApply},
-        workbench_scoring::{CONTEXT_KEY, Request, SEARCH_KEY, Status, Verification},
-    };
-    use bytes::Bytes;
-    use http_body_util::{BodyExt, Full};
-    use hyper::client::conn::http1;
-    use hyper_util::rt::TokioIo;
-
-    let fixture = Fixture::with_agent_code(false, false)?;
-    let _service = fixture.start().await?;
-    let native = crate::common::registry::request(
-        &fixture.control,
-        ControlMethod::WorkbenchScoring {
-            request: Request::Status,
-        },
-    )
-    .await?;
-    let ControlResponse::WorkbenchScoring { scoring } = &native else {
-        anyhow::bail!(
-            "owner scoring status missing: {}",
-            serde_json::to_string(&native)?
-        );
-    };
-    assert!(scoring.search_enabled && scoring.screen_context_enabled);
-    assert!(scoring.ordinary_retrieval);
-    if cfg!(feature = "local-inference") {
-        assert_eq!(scoring.verification, Verification::Verified);
-        assert_eq!(
-            scoring.availability,
-            Some(airk_core::workbench_scoring::Availability::Verified)
-        );
-    } else {
-        assert_eq!(scoring.verification, Verification::Unchecked);
-        assert!(scoring.availability.is_none());
-    }
-
-    let listener = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
-    let token = airk_ipc::http_access::load(&fixture.control, &listener.endpoint)?;
-    let bearer = format!("Bearer {token}");
-    let port = listener.endpoint.url.port();
-    let address = (std::net::Ipv4Addr::LOCALHOST, port);
-    let host = format!("127.0.0.1:{port}");
-    let origin = format!("http://{host}");
-    let (mut client, connection) =
-        http1::handshake(TokioIo::new(tokio::net::TcpStream::connect(address).await?)).await?;
-    let connection = tokio::spawn(connection);
-    for (body, expected_status) in [
-        ("{}", 200),
-        (r#"{"workbench.scoring.search":true}"#, 400),
-        (
-            r#"{"workbench_scoring":{"request":{"operation":"remove"}}}"#,
-            400,
-        ),
-    ] {
-        let request = hyper::Request::post("/admin/api/v1/call/workbench.scoring_status")
-            .header("host", &host)
-            .header("origin", &origin)
-            .header("authorization", &bearer)
-            .header("x-airk-request", "1")
-            .header("content-type", "application/json")
-            .body(Full::new(Bytes::from_static(body.as_bytes())))?;
-        let response = client.send_request(request).await?;
-        assert_eq!(response.status(), expected_status);
-        assert!(!response.headers().contains_key("set-cookie"));
-        let value: Value =
-            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
-        if expected_status == 200 {
-            assert_eq!(value["operation"], "workbench.scoring_status");
-            assert_eq!(value["result"], serde_json::to_value(&native)?);
-        }
-    }
-    let mut revision = scoring.configuration_revision.clone();
-    for key in [SEARCH_KEY, CONTEXT_KEY] {
-        let applied = crate::common::registry::request(
-            &fixture.control,
-            ControlMethod::AgentSettingsApplyOwner {
-                request: SettingsApply {
-                    expected_revision: revision.clone(),
-                    section: String::new(),
-                    changes: vec![SettingChange {
-                        key: key.into(),
-                        value: Some(json!(false)),
-                    }],
-                    restore_all: false,
-                    remove_section: false,
-                },
-            },
-        )
-        .await?;
-        assert!(matches!(applied, ControlResponse::AgentSettings { .. }));
-        let (code, stdout, stderr) = airkctl_full(&fixture, &["scoring", "status"]).await?;
-        ensure!(code == 0, "{stderr}");
-        let cli: Status = serde_json::from_str(&stdout)?;
-        assert!(!cli.search_enabled);
-        assert_eq!(cli.screen_context_enabled, key == SEARCH_KEY);
-        assert_ne!(cli.configuration_revision, revision);
-        revision = cli.configuration_revision.clone();
-        assert!(cli.ordinary_retrieval);
-        if !cfg!(feature = "local-inference") {
-            assert_eq!(cli.verification, Verification::Unchecked);
-            assert!(cli.availability.is_none());
-        }
-        let request = hyper::Request::post("/admin/api/v1/call/workbench.scoring_status")
-            .header("host", &host)
-            .header("origin", &origin)
-            .header("authorization", &bearer)
-            .header("x-airk-request", "1")
-            .header("content-type", "application/json")
-            .body(Full::new(Bytes::from_static(b"{}")))?;
-        let response = client.send_request(request).await?;
-        assert_eq!(response.status(), 200);
-        assert!(!response.headers().contains_key("set-cookie"));
-        let value: Value =
-            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
-        assert_eq!(value["operation"], "workbench.scoring_status");
-        assert_eq!(
-            value["result"],
-            serde_json::to_value(&ControlResponse::WorkbenchScoring { scoring: cli })?
-        );
-    }
-    drop(client);
-    connection.await??;
-    Ok(())
-}
-
 /// Run the search step of each role with the committed fictional inputs.
 /// Dispositions, claims, and saved-record reads have separate owners.
 #[tokio::test]
@@ -1877,9 +1749,6 @@ impl Fixture {
                         serde_json::to_vec(&observation)?,
                     )?;
                 }
-                // The resource change above restarts the scorer warm-up, so
-                // wait for it last.
-                common::scorer_settled(&self.control).await?;
                 return Ok(service);
             }
             ensure!(
@@ -6006,59 +5875,6 @@ fn ctl_outcome(
     Ok(json!({"exit":code,"stdout":stdout,"message":message}))
 }
 
-#[test]
-fn scored_and_busy_search_annotations_remain_distinct_in_cli_parity() -> Result<()> {
-    use airk_core::workbench_scoring::{SEARCH_SCORING_META, SearchScoring};
-
-    let scope = json!({"owner":"window","catalog_revision":2,"scope_identity":"ab".repeat(32)});
-    let verified = json!({
-        "state":"scored","availability":"verified","scope":scope,"profile_sha256":"ef".repeat(32),
-        "ordinary_count":1,"eligible_count":1,"scored":[{"ordinary_rank":1,"score":0.75}]
-    });
-    let busy = json!({"state":"ordinary","reason":"busy","scope":scope});
-    let outcome = |annotation: &Value| -> Result<Value> {
-        let body = json!({"hits":[{"path":"probe.rs"}]});
-        let envelope = json!({
-            "isError":false,"content":[{"type":"text","text":body.to_string()}],
-            "structuredContent":body,"_meta":{(SEARCH_SCORING_META):annotation}
-        });
-        let decoded = SearchScoring::from_tool_result(&envelope).context("typed annotation")?;
-        assert_eq!(serde_json::to_value(decoded)?, *annotation);
-        let actual = ctl_outcome(
-            Some(0),
-            &serde_json::to_vec(&envelope)?,
-            &[],
-            "airk: ",
-            false,
-        )?;
-        assert_eq!(actual["stdout"]["_meta"][SEARCH_SCORING_META], *annotation);
-        Ok(actual)
-    };
-    assert_eq!(
-        first_difference(&outcome(&verified)?, &outcome(&busy)?, "").as_deref(),
-        Some(
-            "/stdout/_meta/airk.workbench.search-scoring~11/availability: field present on only one side"
-        )
-    );
-    Ok(())
-}
-
-async fn search_provider_status(
-    control: &std::path::Path,
-) -> Result<airk_core::workbench_scoring::Status> {
-    let reply = airk_cli::service_runtime::request(
-        control,
-        ControlMethod::WorkbenchScoring {
-            request: airk_core::workbench_scoring::Request::Status,
-        },
-    )
-    .await?;
-    match reply {
-        ControlResponse::WorkbenchScoring { scoring } => Ok(scoring),
-        _ => anyhow::bail!("expected the service scoring status before Search"),
-    }
-}
-
 /// Complete CURRENT CLI results equal the actual service's canonical handlers,
 /// with reads routed through the session's window (the `airk session`
 /// route). The nine command and refusal cases of the combined session
@@ -6133,7 +5949,6 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             .collect();
         // Explicit independent input rows: shorthand commands must preserve the
         // same arguments and narrowing, not merely return plausible output.
-        let mut native_search = None;
         let expected = if case == 0 {
             json!({"exit":0,"message":"","stdout":airkctl::tools::list_text(&current_catalog)})
         } else if case == 1 {
@@ -6159,13 +5974,6 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
                 ),
                 _ => unreachable!("independent nine-case input table"),
             };
-            if tool == "airk_search" {
-                native_search = Some((
-                    tool,
-                    arguments.clone(),
-                    search_provider_status(&f.control).await?,
-                ));
-            }
             // airk answers help in process for an unselected call; a
             // session-routed help names no selection.
             let selection = if tool == "help" {
@@ -6247,11 +6055,6 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             .chain(full.iter().copied())
             .map(Into::into)
             .collect();
-        let cli_provider = if native_search.is_some() {
-            Some(search_provider_status(&f.control).await?)
-        } else {
-            None
-        };
         let mut route = window.route();
         let discovery = f.discovery();
         let new = tokio::task::spawn_blocking(move || {
@@ -6302,39 +6105,12 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
         }
         if current != expected {
             anyhow::bail!(
-                "current combined {line:?}: first difference {:?}\nwindow scope {:?}\nnative Search (tool, arguments, provider before call): {native_search:?}\nCLI provider before call: {cli_provider:?}\nnative metadata: {}\nCLI metadata: {}",
+                "current combined {line:?}: first difference {:?}\nwindow scope {:?}\nnative metadata: {}\nCLI metadata: {}",
                 first_difference(&current, &expected, ""),
                 window.source(),
                 expected["stdout"]["_meta"],
                 current["stdout"]["_meta"],
             );
-        }
-        if case == 3 {
-            use airk_core::workbench_scoring::SearchScoring;
-
-            // A full human Search for the seeded marker has hits. Matching
-            // envelopes with both annotations stripped would lose that intent.
-            for (name, outcome, provider) in [
-                ("native", &expected, &native_search.as_ref().unwrap().2),
-                ("CLI", &current, cli_provider.as_ref().unwrap()),
-            ] {
-                assert!(
-                    provider.search_enabled,
-                    "{name} fixture disabled Search scoring"
-                );
-                let annotation = SearchScoring::from_tool_result(&outcome["stdout"])
-                    .with_context(|| format!("{name} Search lost its scoring annotation"))?;
-                let scope = match annotation {
-                    SearchScoring::Scored { scope, .. } | SearchScoring::Ordinary { scope, .. } => {
-                        scope
-                    }
-                };
-                assert_eq!(
-                    scope,
-                    window.source(),
-                    "{name} scored a different selection"
-                );
-            }
         }
         if current["exit"] != json!(0) {
             failures.push(format!("{} {}", line.join(" "), current["message"]));
@@ -6596,8 +6372,7 @@ async fn open_reads_keep_cli_and_pipe_results_and_expand_sets() -> Result<()> {
     f.assert_sources_unchanged()
 }
 
-/// The human Search path and the public MCP find_code path both consume
-/// ranked set origins when optional scoring is enabled.
+/// Search and Find Code preserve the origins of ranked results in a named set.
 #[tokio::test]
 async fn two_member_open_set_retains_ranked_scope_through_cli_and_mcp() -> Result<()> {
     for additional_sets in [false, true] {
@@ -6610,7 +6385,6 @@ async fn check_two_member_open_set(additional_sets: bool) -> Result<()> {
     use airk_core::{
         combined_reads::materialize_ranked_origin,
         scoped_reads::{ScopeObservation, SelectionOwnerKind},
-        workbench_scoring::{ReadRefusal, SEARCH_KEY, SearchScoring},
     };
 
     let fixture = Fixture::with_agent_code(true, true)?;
@@ -6642,7 +6416,6 @@ async fn check_two_member_open_set(additional_sets: bool) -> Result<()> {
             }
         }
     }
-    seed_retained_scoring(&fixture.control, &[SEARCH_KEY], true)?;
     let _service = fixture.start().await?;
     let set = "Fictional Project 0";
     let (code, stdout, stderr) = airkctl_full(
@@ -6753,15 +6526,11 @@ async fn check_two_member_open_set(additional_sets: bool) -> Result<()> {
     assert_eq!(origin.project_ids, [project]);
     assert_eq!(origin.source_relative_path, "api/probe.rs");
     for envelope in [&search, &cli, public] {
-        let scoring = SearchScoring::from_tool_result(envelope);
-        match scoring {
-            Some(SearchScoring::Scored { .. }) if cfg!(feature = "local-inference") => {}
-            Some(SearchScoring::Ordinary {
-                reason: ReadRefusal::Unsupported,
-                ..
-            }) if !cfg!(feature = "local-inference") => {}
-            other => anyhow::bail!("unexpected scorer outcome: {other:?}"),
-        }
+        assert!(
+            envelope["_meta"]
+                .get("airk.workbench.search-scoring/1")
+                .is_none()
+        );
     }
     fixture.assert_sources_unchanged()
 }
@@ -8263,53 +8032,10 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
     ));
     Ok(())
 }
-// Represent an owner setting retained from an earlier working installation.
-// This fixture has an empty private model cache.
-fn seed_retained_scoring(control: &Path, keys: &[&str], enabled: bool) -> Result<()> {
-    use airk_core::agent_assist::settings::{
-        MAX_FILE_BYTES, SETTINGS_FILE, SettingChange, SettingsApply, Store,
-    };
-    // Render changes with the Core settings writer in a disposable directory.
-    // Only the private-record writer may publish the live control record.
-    let staging = tempfile::tempdir()?;
-    let directory = staging.path().join("private");
-    airk_cli::local_ipc::prepare_root(&directory)?;
-    let path = directory.join(SETTINGS_FILE);
-    if let Some(existing) =
-        airk_ipc::private_record::read_private(control, SETTINGS_FILE, MAX_FILE_BYTES)?
-    {
-        fs::write(&path, existing)?;
-    }
-    let store = Store::new(path.clone());
-    store
-        .apply_owner(&SettingsApply {
-            expected_revision: store.document("").revision,
-            section: String::new(),
-            changes: keys
-                .iter()
-                .map(|key| SettingChange {
-                    key: (*key).into(),
-                    value: Some(json!(enabled)),
-                })
-                .collect(),
-            restore_all: false,
-            remove_section: false,
-        })
-        .map_err(|(code, message)| anyhow::anyhow!("{code}: {message}"))?;
-    airk_ipc::private_record::write_private(
-        control,
-        SETTINGS_FILE,
-        &fs::read(path)?,
-        MAX_FILE_BYTES,
-        true,
-    )
-}
-
 #[cfg(unix)]
 #[test]
 fn retained_scoring_seed_is_private_under_unix_umask_022() -> Result<()> {
     use airk_core::agent_assist::settings::{MAX_FILE_BYTES, SETTINGS_FILE};
-    use airk_core::workbench_scoring::SEARCH_KEY;
     use std::os::unix::{fs::PermissionsExt, process::CommandExt};
 
     const CHILD: &str = "AIRK_TEST_RETAINED_SCORING_UMASK_CHILD";
@@ -8317,16 +8043,20 @@ fn retained_scoring_seed_is_private_under_unix_umask_022() -> Result<()> {
         let owner = tempfile::tempdir()?;
         let control = owner.path().join("control");
         airk_cli::local_ipc::prepare_root(&control)?;
-        // Search scoring is now on by default. Persist the nondefault value
-        // so the fixture exercises publication of an actual retained entry.
-        seed_retained_scoring(&control, &[SEARCH_KEY], false)?;
+        airk_ipc::private_record::write_private(
+            &control,
+            SETTINGS_FILE,
+            br#"{"workbench.scoring.search":false}"#,
+            MAX_FILE_BYTES,
+            true,
+        )?;
         let path = control.join(SETTINGS_FILE);
         assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
         let bytes =
             airk_ipc::private_record::read_private(&control, SETTINGS_FILE, MAX_FILE_BYTES)?
                 .context("missing retained settings")?;
         let settings: Value = serde_json::from_slice(&bytes)?;
-        assert_eq!(settings[SEARCH_KEY], false);
+        assert_eq!(settings["workbench.scoring.search"], false);
         return Ok(());
     }
     let mut child = Command::new(std::env::current_exe()?);
@@ -8354,132 +8084,6 @@ fn retained_scoring_seed_is_private_under_unix_umask_022() -> Result<()> {
         String::from_utf8_lossy(&output.stdout).contains("1 passed"),
         "umask child selected no tests"
     );
-    Ok(())
-}
-
-#[cfg(not(feature = "local-inference"))]
-#[tokio::test]
-async fn scoring_preserves_ordinary_search_without_local_inference() -> Result<()> {
-    use airk_core::workbench_scoring::{
-        CONTEXT_KEY, ReadRefusal, Request, SEARCH_KEY, SearchScoring, Status,
-    };
-
-    let fixture = Fixture::with_agent_code(true, false)?;
-    let predecessor = fixture.control.join("arbiter-v3");
-    fs::create_dir(&predecessor)?;
-    let settings_path = predecessor.join("configuration.json");
-    let predecessor_bytes = b"intentionally invalid predecessor data";
-    fs::write(&settings_path, predecessor_bytes)?;
-    seed_retained_scoring(&fixture.control, &[SEARCH_KEY, CONTEXT_KEY], true)?;
-    let _service = fixture.start().await?;
-
-    let read_status = || async {
-        let (code, stdout, stderr) = airkctl_full(&fixture, &["scoring", "status"]).await?;
-        ensure!(code == 0, "{stderr}");
-        let status: Status = serde_json::from_str(&stdout)?;
-        assert!(status.ordinary_retrieval);
-        assert!(status.availability.is_none());
-        Ok::<_, anyhow::Error>(status)
-    };
-    let read_search = || async {
-        let args = r#"{"query":"boundaryneedle","mode":"lexical","limit":8}"#;
-        let index = fixture.indexes[0].to_string();
-        let (code, stdout, stderr) = airkctl_full(
-            &fixture,
-            &["search", "--index", &index, "--args", args, "--output=json"],
-        )
-        .await?;
-        ensure!(code == 0, "{stderr}");
-        let envelope: Value = serde_json::from_str(&stdout)?;
-        let result = body(&envelope)?;
-        assert!(
-            result.to_string().contains("Original isolated source"),
-            "{result}"
-        );
-        assert!(result.get("focus").is_none_or(Value::is_null), "{result}");
-        Ok::<_, anyhow::Error>((result, SearchScoring::from_tool_result(&envelope)))
-    };
-    let initial = read_status().await?;
-    assert!(initial.search_enabled && initial.screen_context_enabled);
-    let (fallback, order) = read_search().await?;
-    assert!(
-        matches!(
-            order,
-            Some(SearchScoring::Ordinary {
-                reason: ReadRefusal::Unsupported,
-                ..
-            })
-        ),
-        "{order:?}"
-    );
-    set_agent_tool(&fixture.control, SEARCH_KEY, false).await?;
-    let observed = read_status().await?;
-    assert!(!observed.search_enabled && observed.screen_context_enabled);
-    assert_ne!(
-        observed.configuration_revision,
-        initial.configuration_revision
-    );
-    let (ordinary, order) = read_search().await?;
-    assert!(order.is_none(), "{order:?}");
-    assert_parity(
-        "ordinary Search without local inference",
-        &ordinary,
-        &fallback,
-    )?;
-    let owner_status = crate::common::registry::request(
-        &fixture.control,
-        ControlMethod::WorkbenchScoring {
-            request: Request::Status,
-        },
-    )
-    .await?;
-    assert!(
-        matches!(owner_status, ControlResponse::WorkbenchScoring { scoring }
-        if !scoring.search_enabled && scoring.screen_context_enabled && scoring.ordinary_retrieval)
-    );
-    assert_eq!(fs::read(settings_path)?, predecessor_bytes);
-    fixture.assert_sources_unchanged()
-}
-
-#[cfg(not(feature = "local-inference"))]
-#[tokio::test]
-async fn screen_context_reports_unsupported_and_honors_opt_out_without_local_inference()
--> Result<()> {
-    use airk_core::workbench_scoring::{
-        CONTEXT_KEY, ContextCandidate, ContextScoring, ReadRefusal, Request,
-    };
-
-    let fixture = Fixture::with_agent_code(false, false)?;
-    let _service = fixture.start().await?;
-    let request = || ControlMethod::WorkbenchScoring {
-        request: Request::ScoreScreenContext {
-            query: "Which scope is active?".into(),
-            ordinary_count: 2,
-            candidates: vec![
-                ContextCandidate {
-                    item_id: airk_core::identity::Incarnation::from_bytes([81; 16]),
-                    text: "The selected project owns this scope.".into(),
-                },
-                ContextCandidate {
-                    item_id: airk_core::identity::Incarnation::from_bytes([82; 16]),
-                    text: "The vendor chooser lists available agent tools.".into(),
-                },
-            ],
-        },
-    };
-    let score = || crate::common::registry::request(&fixture.control, request());
-    let expected = ReadRefusal::Unsupported;
-    assert!(matches!(score().await?,
-        ControlResponse::WorkbenchContextScoring { scoring: ContextScoring::Ordinary { reason } }
-            if reason == expected
-    ));
-    set_agent_tool(&fixture.control, CONTEXT_KEY, false).await?;
-    assert!(matches!(
-        score().await?,
-        ControlResponse::WorkbenchContextScoring {
-            scoring: ContextScoring::Disabled
-        }
-    ));
     Ok(())
 }
 
@@ -8528,8 +8132,7 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
     let ControlResponse::AgentSettings { document } = response else {
         anyhow::bail!("owner apply failed: {}", serde_json::to_string(&response)?);
     };
-    // This is the core witness for both scoring defaults on and the (8, 8) child policy.
-    assert_eq!(document.digest, "3b0e843fe869ee12");
+    assert_eq!(document.digest, "5b35439b7b287d48");
     let data: Value =
         serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;
     assert_eq!(data["workbench.childLimit"], 8);
@@ -12107,11 +11710,9 @@ mod surface_closure {
                 ScopeMemberObservation, ScopeMembershipObservation, ScopeObservation,
                 SelectionOwnerKind,
             },
-            workbench_scoring::{SEARCH_KEY, SEARCH_SCORING_META, SearchScoring},
         };
 
         let fixture = Fixture::with_agent_code(true, true)?;
-        seed_retained_scoring(&fixture.control, &[SEARCH_KEY], true)?;
         let _service = fixture.start().await?;
         let index = fixture.indexes[2];
         let project = fixture.projects[2];
@@ -12188,17 +11789,11 @@ mod surface_closure {
                 .context("native body")?
                 .remove("read_scope");
             normalized["content"][0]["text"] = normalized["structuredContent"].clone();
-            let scoring =
-                SearchScoring::from_tool_result(envelope).context("missing scoring observation")?;
-            let scoring_scope = match scoring {
-                SearchScoring::Ordinary { scope, .. } | SearchScoring::Scored { scope, .. } => {
-                    scope
-                }
-            };
-            assert_eq!(scoring_scope, scope.selection);
-            normalized["_meta"][SEARCH_SCORING_META]["scope"]["owner"] = json!("<delivery-owner>");
-            normalized["_meta"][SEARCH_SCORING_META]["scope"]["scope_identity"] =
-                json!("<delivery-scope>");
+            assert!(
+                envelope["_meta"]
+                    .get("airk.workbench.search-scoring/1")
+                    .is_none()
+            );
             if let Some(expected) = &expected {
                 assert_eq!(&normalized, expected, "equal-input Find Code bodies differ");
             } else {
@@ -13139,283 +12734,268 @@ mod surface_closure {
     }
 
     #[tokio::test]
-    async fn full_find_code_preserves_scoring_and_results_through_cli_i3_and_mcp() -> Result<()> {
+    async fn model_free_full_reads_preserve_native_order_and_scope() -> Result<()> {
         use airk_core::{
+            agent_assist::settings::{MAX_FILE_BYTES, SETTINGS_FILE, SettingChange, SettingsApply},
             scoped_reads::{ScopeObservation, SelectionOwnerKind},
-            workbench_scoring::{ReadRefusal, SEARCH_KEY, SearchScoring},
         };
 
         let fixture = Fixture::with_agent_code(true, true)?;
-        seed_retained_scoring(&fixture.control, &[SEARCH_KEY], true)?;
+        let retired_key = "workbench.scoring.search";
+        airk_ipc::private_record::write_private(
+            &fixture.control,
+            SETTINGS_FILE,
+            br#"{"workbench.scoring.search":false}"#,
+            MAX_FILE_BYTES,
+            false,
+        )?;
+        #[cfg(windows)]
+        let cache = fixture.launch_root()?.join("cache");
+        #[cfg(windows)]
+        assert!(cache.read_dir()?.next().is_none());
         let _service = fixture.start().await?;
         let index = fixture.indexes[2];
         let project = fixture.projects[2];
-        let project_id = project.to_string();
+        let set = project.to_string();
         let clock = pipe::clock(&fixture.control).await?;
-        let mut mcp = McpSession::start_scope(&fixture, http::Scope::none())?;
+        let selection = json!({"namespace":clock.namespace,
+            "expected_catalog_revision":clock.revision,"index_ids":[index],"project_ids":[project]});
+        let mut mcp = McpSession::start_configured(&fixture, &set)?;
         let endpoint = mcp.transport.endpoint.clone();
-        let input = json!({"query":"wb_probe","kind":"definition","response_mode":"full"});
+        let settings = crate::common::registry::request(
+            &fixture.control,
+            ControlMethod::AgentSettings {
+                section: String::new(),
+            },
+        )
+        .await?;
+        let ControlResponse::AgentSettings { document } = settings else {
+            anyhow::bail!("old settings prevented an ordinary settings read");
+        };
+        assert!(
+            document
+                .problems
+                .iter()
+                .any(|p| p.key == retired_key && p.code == "unknown_key")
+        );
+        let applied = crate::common::registry::request(
+            &fixture.control,
+            ControlMethod::AgentSettingsApplyOwner {
+                request: SettingsApply {
+                    expected_revision: document.revision,
+                    section: String::new(),
+                    changes: vec![SettingChange {
+                        key: retired_key.into(),
+                        value: Some(json!(true)),
+                    }],
+                    restore_all: false,
+                    remove_section: false,
+                },
+            },
+        )
+        .await?;
+        assert!(
+            matches!(applied, ControlResponse::Failure { ref code } if code == "settings_unknown_key")
+        );
+        for bookmark in [None, Some(project)] {
+            let (status, refusal) = browser_exchange(
+                &fixture,
+                &endpoint,
+                bookmark,
+                "workbench.scoring_status",
+                json!({}),
+            )
+            .await?;
+            assert_eq!(
+                (status.as_u16(), &refusal["error"]["code"]),
+                (404, &json!("admin_operation_unknown"))
+            );
+        }
 
-        let cli = || async {
-            let args = input.to_string();
+        for (id, tool, input) in [
+            (
+                2,
+                "find_code",
+                json!({"query":"wb_probe","kind":"definition","response_mode":"full"}),
+            ),
+            (
+                3,
+                "search",
+                json!({"query":"wb_probe","mode":"lexical","verification":"off",
+                "index_ids":[index],"project_ids":[project]}),
+            ),
+        ] {
+            let name = format!("airk_{tool}");
+            let native = pipe_read(&fixture, open_selection(&[], &[&set]), &name, &input)
+                .await?
+                .map_err(|refusal| anyhow::anyhow!("native {tool} refused: {refusal}"))?;
             let (code, stdout, stderr) = airkctl_full(
                 &fixture,
                 &[
                     "tools",
                     "call",
-                    "airk_find_code",
+                    &name,
                     "--set",
-                    &project_id,
+                    &set,
                     "--args",
-                    &args,
+                    &input.to_string(),
                 ],
             )
             .await?;
-            ensure!(code == 0, "{stderr}");
-            Ok::<Value, anyhow::Error>(serde_json::from_str(&stdout)?)
-        };
-        let admin = || async {
-            let response = browser(
+            assert_eq!(code, 0, "{stderr}");
+            let cli: Value = serde_json::from_str(&stdout)?;
+            let public_tool = if tool == "search" {
+                "search_passages"
+            } else {
+                "find_code"
+            };
+            let public = mcp.call_mcp(id, public_tool, input.clone())?["result"].clone();
+            let admin = browser(
                 &fixture,
                 &endpoint,
                 project,
                 "search.call",
                 json!({
-                    "selection":{"namespace":clock.namespace,
-                        "expected_catalog_revision":clock.revision,"index_ids":[index],
-                        "project_ids":[project]},
-                    "method":{"tools_call":{"tool":"airk_find_code","arguments":input,
+                    "selection":selection, "method":{"tools_call":{"tool":name,"arguments":input,
                         "selection":"admin","response_mode":"full","usage_client":"unknown"}}
                 }),
             )
             .await?;
-            assert_eq!(response["status"], "tool_result", "{response}");
-            Ok::<Value, anyhow::Error>(response["result"].clone())
-        };
-        let mcp_args = json!({"query":"wb_probe","kind":"definition","response_mode":"full",
-            "index_set_ids":[project]});
-        let settings_digest = || async {
-            let response = crate::common::registry::request(
-                &fixture.control,
-                ControlMethod::AgentSettings {
-                    section: String::new(),
-                },
-            )
-            .await?;
-            match response {
-                ControlResponse::AgentSettings { document } => Ok(document.digest),
-                _ => anyhow::bail!("fixture agent settings unavailable"),
-            }
-        };
-        let scored_digest = settings_digest().await?;
-        let mut expected_session = AgentParitySession::with_full_responses(&fixture, true)?;
-        let grant = expected_session.call(json!({"scope_select":{"selection":{
-            "namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-            "index_ids":[index],"project_ids":[project]
-        }}}))?;
-        assert_eq!(grant["status"], "scope", "{grant}");
-        let expected = workbench_session(&mut expected_session, "airk_find_code", &input)?;
-        let cli_full = cli().await?;
-        let admin_full = admin().await?;
-        let mcp_full = mcp.call(2, "find_code", mcp_args.clone())?["result"].clone();
-        for (envelope, owner) in [
-            (&cli_full, SelectionOwnerKind::Agent),
-            (&mcp_full, SelectionOwnerKind::Agent),
-            (&admin_full, SelectionOwnerKind::Admin),
-        ] {
-            let payload = body(envelope)?;
-            assert_eq!(payload["outcome"], "found");
-            assert_eq!(payload["results"][0]["path"], "api/probe.rs");
-            assert_eq!(payload["results"][0]["name"], "wb_probe");
-            assert_eq!(payload["results"][0]["kind"], "definition");
-            let scope: ScopeObservation =
-                serde_json::from_value(payload["scope_observation"].clone())?;
-            scope.validate()?;
-            assert_eq!(scope.selection.owner, owner);
-            assert_eq!(scope.selection.catalog_revision, clock.revision);
-            assert_eq!(scope.members.len(), 1);
-            assert_eq!(scope.members[0].index_id, index);
-            if owner == SelectionOwnerKind::Admin {
+            assert_eq!(admin["status"], "tool_result", "{admin}");
+            let replies = [
+                (&native, SelectionOwnerKind::Agent),
+                (&cli, SelectionOwnerKind::Agent),
+                (&admin["result"], SelectionOwnerKind::Admin),
+            ];
+            // Trim's loopback owner refuses evidence before admission. Passage
+            // search is outside the public catalog and refuses even earlier.
+            let (code, message) = if tool == "search" {
+                (
+                    "UNKNOWN_TOOL",
+                    "Use the tools/list catalog. Other AIRK operations are available through airk.",
+                )
+            } else {
+                (
+                    "scoped_read_unavailable",
+                    "Open read refused: scoped_read_unavailable.",
+                )
+            };
+            let refusal = json!({"error": {"code": code, "message": message}});
+            let text = public
+                .pointer("/content/0/text")
+                .and_then(Value::as_str)
+                .context("MCP refusal text")?;
+            assert_eq!(serde_json::from_str::<Value>(text)?, refusal);
+            assert_eq!(
+                public,
+                json!({
+                    "content": [{"type": "text", "text": text}],
+                    "structuredContent": refusal,
+                    "isError": true
+                })
+            );
+            let mut expected = None;
+            for (envelope, owner) in replies {
+                assert_eq!(envelope["isError"], false, "{tool} {owner:?}: {envelope}");
+                assert!(
+                    envelope["_meta"]
+                        .get("airk.workbench.search-scoring/1")
+                        .is_none()
+                );
+                let mut normalized = current_envelope_copy(envelope, false)?;
+                let payload = &mut normalized["structuredContent"];
+                let read_scope = if tool == "find_code" && owner == SelectionOwnerKind::Agent {
+                    json!({"source":"named","index_ids":[index]})
+                } else {
+                    Value::Null
+                };
+                assert_eq!(payload["read_scope"], read_scope, "{tool} {owner:?}");
+                payload
+                    .as_object_mut()
+                    .context("native read body")?
+                    .remove("read_scope");
+                let scope_pointer = if tool == "find_code" {
+                    assert_eq!(payload["outcome"], "found");
+                    assert_eq!(payload["results"][0]["path"], "api/probe.rs");
+                    assert_eq!(payload["results"][0]["name"], "wb_probe");
+                    "/scope_observation"
+                } else {
+                    assert_eq!(payload["selection"]["index_ids"], json!([index]));
+                    assert_eq!(payload["selection"]["project_ids"], json!([project]));
+                    assert!(
+                        payload["ranking"]
+                            .as_array()
+                            .is_some_and(|rows| !rows.is_empty())
+                    );
+                    let origin = airk_core::combined_reads::materialize_ranked_origin(
+                        payload,
+                        &payload["ranking"][0],
+                    )?;
+                    assert_eq!(origin.source_relative_path, "api/probe.rs");
+                    let delivered = &payload["delivery_observation"]["receipt"]["scope_identity"];
+                    assert_eq!(&payload["publication_vector"]["authority"], delivered);
+                    let selection =
+                        &payload["members"][0]["result"]["scope_observation"]["selection"];
+                    assert_eq!(&payload["selection"]["selection"], selection);
+                    payload["selection"]["selection"]["owner"] = json!("<delivery-owner>");
+                    payload["selection"]["selection"]["scope_identity"] = json!("<delivery-scope>");
+                    // These authenticated digests bind each owner grant. All
+                    // membership, provenance and publication fields compare.
+                    for pointer in [
+                        "/selection/identity",
+                        "/publication_vector/authority",
+                        "/delivery_observation/receipt/scope_identity",
+                        "/members/0/result/source_verification/scope_digest",
+                        "/members/0/result/source_verification/selection_digest",
+                    ] {
+                        if let Some(binding) = payload.pointer_mut(pointer) {
+                            let _: Sha256Digest = serde_json::from_value(binding.take())?;
+                        }
+                    }
+                    "/members/0/result/scope_observation"
+                };
+                let observed = payload
+                    .pointer_mut(scope_pointer)
+                    .context("scope observation")?;
+                let scope: ScopeObservation = serde_json::from_value(observed.clone())?;
+                scope.validate()?;
+                assert_eq!(scope.selection.owner, owner);
+                assert_eq!(scope.selection.catalog_revision, clock.revision);
+                assert_eq!(scope.members.len(), 1);
+                assert_eq!(scope.members[0].index_id, index);
                 assert_eq!(scope.members[0].memberships.len(), 1);
                 assert_eq!(scope.members[0].memberships[0].project_id, project);
-            } else {
-                assert_eq!(
-                    payload["read_scope"],
-                    json!({"source":"named","index_ids":[index]})
-                );
-            }
-            let scoring = SearchScoring::from_tool_result(envelope);
-            let binding = match scoring {
-                Some(SearchScoring::Scored { scope, .. }) if cfg!(feature = "local-inference") => {
-                    scope
-                }
-                Some(SearchScoring::Ordinary {
-                    reason: ReadRefusal::Unsupported,
-                    scope,
-                }) if !cfg!(feature = "local-inference") => scope,
-                other => anyhow::bail!("unexpected scorer outcome: {other:?}"),
-            };
-            assert_eq!(binding, scope.selection);
-        }
-        assert_eq!(
-            current_envelope_copy(&cli_full, false)?,
-            current_envelope_copy(&mcp_full, false)?
-        );
-        let mut admin_body = current_body_copy(&body(&admin_full)?, false)?;
-        let mut expected_body = current_body_copy(&expected, false)?;
-        for (payload, owner) in [(&mut admin_body, "admin"), (&mut expected_body, "window")] {
-            let observation = &mut payload["scope_observation"];
-            assert_eq!(observation["selection"]["owner"].take(), owner);
-            assert_eq!(
-                observation["selection"]["scope_identity"],
-                grant["scope_identity"]
-            );
-            let _: Sha256Digest = serde_json::from_value(observation["fingerprint"].take())?;
-        }
-        assert_eq!(admin_body, expected_body);
-
-        set_agent_tool(&fixture.control, SEARCH_KEY, false).await?;
-        let ordinary_digest = settings_digest().await?;
-        assert_ne!(scored_digest, ordinary_digest);
-        let cli_ordinary = cli().await?;
-        let admin_ordinary = admin().await?;
-        let mcp_ordinary = mcp.call(3, "find_code", mcp_args)?["result"].clone();
-        assert_eq!(
-            current_envelope_copy(&cli_ordinary, false)?,
-            current_envelope_copy(&mcp_ordinary, false)?
-        );
-        for (full, ordinary, new_grant) in [
-            (&cli_full, &cli_ordinary, false),
-            (&mcp_full, &mcp_ordinary, false),
-            (&admin_full, &admin_ordinary, true),
-        ] {
-            assert!(SearchScoring::from_tool_result(ordinary).is_none());
-            let mut scored_body = current_body_copy(&body(full)?, false)?;
-            let mut ordinary_body = current_body_copy(&body(ordinary)?, false)?;
-            // The settings owner supplies each digest before its reads run.
-            assert_eq!(scored_body["settings"]["digest"].take(), scored_digest);
-            assert_eq!(ordinary_body["settings"]["digest"].take(), ordinary_digest);
-            if new_grant {
-                // The I3 bookmark grants each HTTP call a new nonce. Its
-                // fingerprint includes that nonce; keep the scope selection
-                // identity, memberships and all native evidence literal.
-                for payload in [&mut scored_body, &mut ordinary_body] {
-                    let fingerprint = &mut payload["scope_observation"]["fingerprint"];
-                    let _: Sha256Digest = serde_json::from_value(fingerprint.take())?;
+                observed["selection"]["owner"] = json!("<delivery-owner>");
+                observed["selection"]["scope_identity"] = json!("<delivery-scope>");
+                observed["fingerprint"] = json!("<delivery-fingerprint>");
+                normalized["content"][0]["text"] = normalized["structuredContent"].clone();
+                if let Some(expected) = &expected {
+                    if let Some(difference) = first_difference(&normalized, expected, "") {
+                        anyhow::bail!("{tool} {owner:?}: {difference}");
+                    }
+                } else {
+                    expected = Some(normalized);
                 }
             }
-            assert_eq!(scored_body, ordinary_body);
         }
-        fixture.assert_sources_unchanged()
-    }
-
-    #[cfg(not(feature = "local-inference"))]
-    #[tokio::test]
-    async fn workbench_search_scoring_fallback_keeps_the_browser_project_scope() -> Result<()> {
-        use airk_core::{
-            scoped_reads::{ScopeObservation, SelectionOwnerKind},
-            workbench_scoring::{ReadRefusal, SEARCH_KEY, SearchScoring},
+        // This fresh fixture has no indexing work or recording activity.
+        // The documented ordinary reservations account for every charged byte.
+        let resources =
+            crate::common::registry::request(&fixture.control, ControlMethod::Resources).await?;
+        let ControlResponse::Resources { observation, .. } = resources else {
+            anyhow::bail!("missing service resource snapshot");
         };
-
-        let fixture = Fixture::with_agent_code(true, true)?;
-        seed_retained_scoring(&fixture.control, &[SEARCH_KEY], true)?;
-        let _service = fixture.start().await?;
-        let project = fixture.projects[2];
-        let index = fixture.indexes[2];
-        let clock = pipe::clock(&fixture.control).await?;
-        let endpoint = McpSession::start_scope(&fixture, http::Scope::indexes([index]))?;
-        let read = || async {
-            let packet = browser(
-                &fixture,
-                &endpoint.transport.endpoint,
-                project,
-                "search.call",
-                json!({
-                    "selection": {"namespace":clock.namespace, "expected_catalog_revision":clock.revision,
-                        "index_ids":[index], "project_ids":[project]},
-                    "method":{"tools_call":{"tool":"airk_search", "response_mode":"full", "selection":"admin",
-                        "usage_client":"unknown", "arguments":{"query":"wb_probe", "mode":"lexical",
-                            "index_ids":[index], "project_ids":[project]}}}
-                }),
-            )
-            .await?;
-            assert_eq!(packet["status"], "tool_result", "{packet}");
-            let envelope = &packet["result"];
-            let ordinary = body(envelope)?;
-            assert_eq!(
-                ordinary["selection"]["index_ids"],
-                json!([index]),
-                "{ordinary}"
-            );
-            assert_eq!(ordinary["selection"]["project_ids"], json!([project]));
-            assert!(
-                ordinary["ranking"]
-                    .as_array()
-                    .is_some_and(|rows| !rows.is_empty())
-            );
-            Ok::<_, anyhow::Error>((ordinary, SearchScoring::from_tool_result(envelope)))
-        };
-        let (fallback, scoring) = read().await?;
-        let Some(SearchScoring::Ordinary {
-            reason: ReadRefusal::Unsupported,
-            scope,
-        }) = scoring
-        else {
-            panic!("unexpected scoring annotation: {scoring:?}");
-        };
-        assert_eq!(scope.owner, SelectionOwnerKind::Admin);
-        assert_eq!(scope.catalog_revision, clock.revision);
+        assert_eq!(observation.running_jobs, 0);
+        let watcher_bytes =
+            (observation.detected_memory_bytes.unwrap_or(8 << 30) / 64).clamp(128 << 20, 768 << 20);
+        let encoder_bytes = (384 + 96 * (u64::from(observation.inference_threads_limit) - 1)) << 20;
+        let project_bytes = (observation.resident_workers as u64) * (512 << 20);
         assert_eq!(
-            serde_json::to_value(scope)?,
-            fallback["selection"]["selection"]
+            observation.memory_reserved_bytes,
+            (32 << 20) + watcher_bytes + encoder_bytes + project_bytes
         );
-        set_agent_tool(&fixture.control, SEARCH_KEY, false).await?;
-        let (ordinary, scoring) = read().await?;
-        assert!(scoring.is_none());
-        for packet in [&ordinary, &fallback] {
-            let observation: ScopeObservation = serde_json::from_value(
-                packet["members"][0]["result"]["scope_observation"].clone(),
-            )?;
-            observation.validate()?;
-            assert_eq!(
-                serde_json::to_value(observation.selection)?,
-                packet["selection"]["selection"]
-            );
-            assert_eq!(observation.members.len(), 1);
-            assert_eq!(observation.members[0].index_id, index);
-            assert!(!observation.members[0].source_root_ids.is_empty());
-            assert!(
-                observation.members[0]
-                    .memberships
-                    .iter()
-                    .any(|member| member.project_id == project)
-            );
-            assert_eq!(
-                packet["publication_vector"]["authority"],
-                packet["delivery_observation"]["receipt"]["scope_identity"]
-            );
-        }
-        // The bookmark admits each request independently. First authenticate
-        // both complete native packets. On comparison copies normalize the
-        // per-read authority digests and keep roots and evidence literal.
-        let mut earlier = parity_comparison_copy(&ordinary)?;
-        let mut later = parity_comparison_copy(&fallback)?;
-        for packet in [&mut earlier, &mut later] {
-            for pointer in [
-                "/members/0/result/scope_observation/fingerprint",
-                "/members/0/result/source_verification/scope_digest",
-                "/members/0/result/source_verification/selection_digest",
-                "/publication_vector/authority",
-            ] {
-                let value = packet
-                    .pointer_mut(pointer)
-                    .context("fresh bookmark authority digest absent")?;
-                let _: Sha256Digest = serde_json::from_value(value.take())?;
-            }
-        }
-        if let Some(difference) = first_difference(&earlier, &later, "") {
-            anyhow::bail!("browser Search without local inference: {difference}");
-        }
+        #[cfg(windows)]
+        assert!(cache.read_dir()?.next().is_none());
         fixture.assert_sources_unchanged()
     }
 

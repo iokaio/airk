@@ -270,7 +270,6 @@ impl SearchBinding {
 
 #[derive(Default)]
 pub(super) struct SearchPage {
-    pub scoring: Option<airk_core::workbench_scoring::SearchScoring>,
     pub binding: Option<SearchBinding>,
     pub query: String,
     pub coverage: String,
@@ -526,7 +525,6 @@ impl SearchPage {
                     .any(|m| m["is_error"] == true || m["outcome"] != "complete"),
             truncated: body["truncated"] == true,
             binding: Some(binding),
-            scoring: None,
             query: query.to_owned(),
             cursor: body["cursor"].as_str().map(str::to_owned),
             passages,
@@ -556,71 +554,17 @@ impl SearchPage {
     }
 
     pub(super) fn displayed_passage(&self, offset: usize) -> Option<&Passage> {
-        self.display_positions()
-            .get(offset)
-            .and_then(|position| self.passages.get(*position))
+        self.passages.get(offset)
     }
 
-    pub fn with_scoring(mut self, result: &Value) -> Option<Self> {
-        use airk_core::workbench_scoring::{GteRoute, SearchScoring};
-        let Some(observation) = SearchScoring::from_tool_result(result) else {
-            return Some(self);
-        };
-        let scope = match &observation {
-            SearchScoring::Ordinary { scope, .. } => scope,
-            SearchScoring::Scored {
-                scope,
-                scored,
-                ordinary_count,
-                eligible_count,
-                ..
-            } => {
-                let ranks: std::collections::BTreeSet<_> =
-                    scored.iter().map(|row| row.ordinary_rank).collect();
-                if *ordinary_count != self.passages.len()
-                    || scored.is_empty()
-                    || *eligible_count != (*ordinary_count).min(GteRoute::MAX_PAIRS)
-                    || scored.len() > *eligible_count
-                    || !ranks.into_iter().eq(1..=scored.len())
-                    || scored.iter().any(|row| !(0.0..=1.0).contains(&row.score))
-                    || scored.windows(2).any(|pair| pair[0].score < pair[1].score)
-                {
-                    return None;
-                }
-                scope
-            }
-        };
-        if scope != &self.binding.as_ref()?.scope.selection {
-            return None;
-        }
-        self.scoring = Some(observation);
-        Some(self)
-    }
-
-    pub fn display_positions(&self) -> Vec<usize> {
-        if let Some(airk_core::workbench_scoring::SearchScoring::Scored { scored, .. }) =
-            &self.scoring
-        {
-            return scored
-                .iter()
-                .map(|row| row.ordinary_rank - 1)
-                .chain(scored.len()..self.passages.len())
-                .collect();
-        }
-        (0..self.passages.len()).collect()
+    pub fn display_positions(&self) -> std::ops::Range<usize> {
+        0..self.passages.len()
     }
 
     pub fn summary(&self) -> String {
         let mut output = String::new();
         if !self.coverage_notice.is_empty() {
             let _ = writeln!(output, "{}", self.coverage_notice);
-        }
-        if let Some(scoring) = &self.scoring {
-            let _ = writeln!(
-                output,
-                "{}",
-                super::super::super::scoring_order_text(scoring, true)
-            );
         }
         for (offset, index) in self.display_positions().into_iter().enumerate() {
             let entry = &self.passages[index];

@@ -72,8 +72,6 @@ pub struct BrowserPreview {
     pub outcome: BrowserPreviewOutcome,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence_warnings: Vec<airk_core::workbench_admission::WorkbenchEvidenceWarning>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub screen_context_scoring: Option<airk_core::workbench_scoring::ContextSelection>,
 }
 
 #[derive(Serialize, JsonSchema)]

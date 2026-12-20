@@ -823,12 +823,6 @@ mod tests {
             ("Activity", "", "Requests 2"),
             ("Commands", "", "Requests 2"),
             ("Help", "", "Requests 2"),
-            ("Local scoring", "", "Requests 2"),
-            (
-                "Local scoring",
-                "Model download · 1234 bytes · CPU",
-                "1234 bytes",
-            ),
             (
                 "Permissions",
                 "Write guide.md · Outside the intended write folder",

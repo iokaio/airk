@@ -4,26 +4,22 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { captureScene } from '../../../../scripts/ui-review/capture-fixture.mjs';
 import { browserSkip } from '../../../ui/test/browserHarness.mjs';
-import { exporterText, indexes, project, query, revision, scopeIdentity } from '../../../ui/test/fixtures/workbenchSearch.mjs';
+import { exporterText, indexes, project, query } from '../../../ui/test/fixtures/workbenchSearch.mjs';
 import { readReply, toolResult, withEditor } from './editorFixture.mjs';
 import { CONTEXT_COUNT, IN_ROW, MAIN_HEADING, MENU_ENTRY, PANE_SAYS, ROW_TEXT, ROWS, SEARCH_BOX, searchFor, WORK_ALERTS, WORK_BUTTON, WORK_MENU, WORK_SAYS, waitUntil } from './editorPerson.mjs';
 
 const options = { skip: browserSkip, timeout: 60_000 };
 
-test('a definition and its use in the same lines are one Code result, and the other scores stay', options, async () => {
-  // AIRK scores four rows: the definition, its use, a row that the window cannot verify, and the other file.
-  const scoring = { state: 'scored', scope: { owner: 'window', scope_identity: scopeIdentity, catalog_revision: revision }, availability: 'verified',
-    profile_sha256: '09'.repeat(32), ordinary_count: 4, eligible_count: 4,
-    scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 3, score: 0.8 }, { ordinary_rank: 4, score: 0.7 }, { ordinary_rank: 1, score: 0.4 }] };
+test('a definition and its use in the same lines are one Code result in native order', options, async () => {
   await withEditor(async ({ browser, user, panel }) => {
     await user.see('!!document.querySelector("main")');
     panel.received.fire({ type: 'search', query });
     await user.see(`document.querySelectorAll('ul[aria-label="Search results"] > li').length === 4`);
     const shown = await browser.evaluate(`[...document.querySelectorAll('ul[aria-label="Search results"] > li')].map(row => row.innerText.replace(/\\s+/g, ' '))`);
-    for (const text of ['tests/payout.rs', 'fn reads_v1_payout()', '0.90']) assert.ok(shown[0].includes(text), 'the definition stays, with the best score: ' + shown[0]);
-    for (const text of ['src/csv.rs', '0.40']) assert.ok(shown[1].includes(text), shown[1]);
+    const paths = ['src/csv.rs', 'src/csv.rs', 'checks/test_csv_export.py', 'tests/payout.rs'];
+    for (const [position, path] of paths.entries()) assert.ok(shown[position].includes(path), shown.join('\n'));
+    assert.ok(shown[3].includes('fn reads_v1_payout()'), shown[3]);
     assert.equal(shown.filter(row => row.includes('tests/payout.rs')).length, 1);
-    assert.ok(shown.slice(2).every(row => !/0\.\d\d/.test(row)));
     // A name is searched like any question: one list of results, and no card in its place.
     const page = await browser.evaluate('document.body.innerText');
     for (const gone of ['Where does', 'Find the definition behind the code', 'Result order and pin controls']) assert.equal(page.includes(gone), false, gone);
@@ -42,7 +38,7 @@ test('a definition and its use in the same lines are one Code result, and the ot
       result_pointer: '/members/' + position + '/result/structuredContent/results/' + row,
       origin: { index_id: indexes[position].id, project_ids: [project], source_root_id: indexes[position].rootId,
         source_relative_path: ['src/csv.rs', 'tests/payout.rs'][position], publication_ref: { member: position } } }));
-    return { ...reply, content: [{ type: 'text', text: JSON.stringify(body) }], _meta: { 'airk.workbench.search-scoring/1': scoring } };
+    return { ...reply, content: [{ type: 'text', text: JSON.stringify(body) }] };
   } });
 });
 

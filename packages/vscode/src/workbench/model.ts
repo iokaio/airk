@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { nativeContextSelection } from '../scoringPresentation';
 import { codeCoverageReasons, codeMemberCoverage, draftItems, nativeCodeLocation, publicationNotice, searchMemberPacket, searchMemberSummary, workerStartRefusal } from './searchProjection';
 import type {
     AgentCli, PermissionChange, PermissionLevel, PermissionReview,
@@ -58,7 +57,6 @@ export function nativePreview(value: unknown): PreviewProjection {
     const envelope = object(value);
     const result = envelope.result === undefined ? envelope : object(envelope.result), outcome = object(result.outcome);
     const binding = envelope.binding === undefined ? undefined : object(envelope.binding);
-    const screenContextScoring = nativeContextSelection(envelope.screen_context_scoring);
     if (envelope.binding !== undefined && !Object.keys(binding!).length) throw new Error(NOT_PREPARED);
     if (outcome.status === 'ready') {
         const request = turnRequest(outcome.request), receipt = object(outcome.receipt);
@@ -77,13 +75,13 @@ export function nativePreview(value: unknown): PreviewProjection {
         const { owner_generation, conversation_id, click_id } = address;
         const receiptAddress = typeof owner_generation === 'string' && typeof conversation_id === 'string' && typeof click_id === 'string'
             ? {owner_generation, conversation_id, click_id} : undefined;
-        return { request, receipt, screenContextScoring, evidenceWarnings, receiptAddress, previewBinding: previewBinding as unknown as WorkbenchPublicationBinding,
+        return { request, receipt, evidenceWarnings, receiptAddress, previewBinding: previewBinding as unknown as WorkbenchPublicationBinding,
             ...(binding ? { binding: binding as unknown as import('../generated/i2').WorkbenchAdmissionBinding } : {}) };
     }
     const reason = stringValue(outcome.reason);
     if (outcome.status === 'blocked' && reason) {
         const required = nonnegative(outcome.required_bytes), budget = nonnegative(outcome.attachment_budget_bytes);
-        return { receipt: outcome, screenContextScoring, blocked: { reason, pinIds: stringList(outcome.pin_ids), ...(required !== undefined ? { requiredBytes: required } : {}), ...(budget !== undefined ? { budget } : {}) } };
+        return { receipt: outcome, blocked: { reason, pinIds: stringList(outcome.pin_ids), ...(required !== undefined ? { requiredBytes: required } : {}), ...(budget !== undefined ? { budget } : {}) } };
     }
     throw new Error(NOT_PREPARED);
 }
@@ -237,7 +235,6 @@ export function projectSearch(payload: Record<string, unknown>, indexes: readonl
         context: prior?.context.filter(item => results.some(result => result.id === item)) ?? [], pinned: prior?.pinned.filter(item => results.some(result => result.id === item)) ?? [],
         composer: prior?.composer ?? initialComposer(), feedback: prior?.feedback ?? initialFeedback(), ...(scope ? { scope } : {}) };
 }
-export { projectScoredCode } from '../explorerSearch';
 export function initialState(): SearchState {
     return { generation: 0, query: '', busy: false, initialized: false, results: [], coverage: [], partial: false, missing: [], roots: [], context: [], pinned: [], composer: initialComposer(), feedback: initialFeedback() };
 }

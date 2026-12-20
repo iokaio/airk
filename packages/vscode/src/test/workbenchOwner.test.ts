@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { contextScoringLines, nativeContextSelection } from '../scoringPresentation';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
@@ -828,38 +827,6 @@ test('a lost reply to send throws WorkbenchSendUnconfirmedError and keeps a live
         error?.code === 'workbench_turn_lost' && /no longer holds this turn/.test(error.message));
 });
 
-test('owner Prepare preserves native context fallback and refuses a scored ID outside the submitted draft', async () => {
-    const owner = (selection: unknown) => factory(request => 'prepare_turn' in request
-        ? { ...preparedOutcome(), screen_context_scoring: selection } : hostHandler(request));
-    const fallback = { ordinary_selected_item_ids: [], scoring: { state: 'ordinary', reason: 'timed_out' } };
-    const fixture = owner(fallback);
-    try {
-        const preview = nativePreview(await fixture.client.prepare(draft, hex('9')));
-        assert.deepEqual(preview.screenContextScoring, fallback);
-        assert.deepEqual(contextScoringLines(preview.screenContextScoring, () => undefined), [
-            'Using the unscored selection because local scoring did not finish in time.', 'Unscored selection: None.',
-        ]);
-    } finally { fixture.client.close(); fixture.session.dispose(); }
-    const first = hex('1'), second = hex('2');
-    const scores = { ordinary_selected_item_ids: [first], scoring: { state: 'scored', ranked_item_ids: [second, first],
-        ordinary_count: 12, eligible_count: 10, profile_sha256: 'b'.repeat(64),
-        truncated: [{ item_id: second, scored_passage_tokens: 300 }] } };
-    const lines = contextScoringLines(nativeContextSelection(scores, new Set([first, second])), id => id === first ? 'History' : 'References');
-    assert.deepEqual(lines, [
-        'Scored 2 of 12 eligible screen items, in relevance order: References, History.'
-            + ' Scored 2 of the first 10 screen items before the time limit; the rest are unscored.'
-            + ' Long passages were scored on their first tokens: References (300 tokens).',
-        'Unscored selection: History.',
-    ]);
-    // An eligible count other than the leading min(10, ordinary) is refused, as is a shortened item that was not scored.
-    for (const bad of [{ eligible_count: 8 }, { truncated: [{ item_id: hex('7'), scored_passage_tokens: 300 }] },
-        { truncated: [{ item_id: second, scored_passage_tokens: 0 }] }, { scored_query_tokens: 257 }]) {
-        assert.throws(() => nativeContextSelection({ ...scores, scoring: { ...scores.scoring, ...bad } }), /does not match this preview/);
-    }
-    const forged = owner(scores);
-    try { await assert.rejects(forged.client.prepare(draft, hex('9')), /does not match this preview/); }
-    finally { forged.client.close(); forged.session.dispose(); }
-});
 
 for (const answer of ['held', 'snapshot_warning', 'refused'] as const) {
     test(`Stop during admission gives the claim back and sends nothing, whatever AIRK answers (${answer})`, async t => {

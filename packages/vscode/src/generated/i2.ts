@@ -538,8 +538,6 @@ export type RankedOrigin = {
     source_root_id: string;
 };
 
-export type ReadRefusal = "unsupported" | "model_absent" | "integrity" | "insufficient_host_memory" | "budget" | "busy" | "timed_out" | "configuration_changed" | "runtime";
-
 export type RecordClass = "conversation" | "brief" | "decision" | "selected_evidence" | "change_report" | "review_note" | "activity" | "saved_query" | "reusable_read_plan";
 
 export type RecordLineRange = {
@@ -1210,48 +1208,6 @@ export type WorkbenchClientCapability = {
     write_root_enforced: boolean;
 };
 
-export type WorkbenchContextScoring = {
-    state: "disabled";
-} | {
-    reason: ReadRefusal;
-    state: "ordinary";
-} | {
-    /**
-     * The leading candidates offered for scoring, at most ten.
-     */
-    eligible_count: number;
-    ordinary_count: number;
-    profile_sha256: string;
-    /**
-     * The scored items, best first. Fewer than `eligible_count` means
-     * the time limit ended scoring early; the rest stay unscored.
-     */
-    ranked_item_ids: Array<string>;
-    /**
-     * Present when the query was scored on its first N tokens.
-     */
-    scored_query_tokens?: number | null;
-    state: "scored";
-    /**
-     * Items scored on a shortened passage. Each item keeps its full text.
-     */
-    truncated?: Array<WorkbenchContextTruncation>;
-};
-
-export type WorkbenchContextSelection = {
-    ordinary_selected_item_ids: Array<string>;
-    scoring: WorkbenchContextScoring;
-};
-
-/**
- * One Screen context item that was scored on the first N tokens of its
- * passage because the pair exceeded the model input (decision 86).
- */
-export type WorkbenchContextTruncation = {
-    item_id: string;
-    scored_passage_tokens: number;
-};
-
 export type WorkbenchEditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
 export type WorkbenchEvidenceWarning = {
@@ -1392,7 +1348,6 @@ export type WorkbenchOwnerOutcome = {
     evidence_warnings?: Array<WorkbenchEvidenceWarning>;
     preview_binding?: WorkbenchPublicationBinding | null;
     result: TurnResult;
-    screen_context_scoring?: WorkbenchContextSelection | null;
     status: "turn_prepared";
 } | {
     status: "workbench_admission_held";

@@ -13,9 +13,9 @@ do not add an evidence mutation alias to make surfaces appear equivalent.
 
 Run from the repository root. Native commands use pinned Rust/Nextest and the
 `ci` profile; add the existing persistent `--target-dir` when applicable. The
-`combined_reads` process fixtures require the verified two-model build cache
-for `local-inference`, a supported native host and owner-controlled temporary
-storage (`AIRK_PRIVATE_CENSUS_BASE` where needed). Follow CONTRIBUTING.md for
+`combined_reads` process fixtures require a supported native host and
+owner-controlled temporary storage (`AIRK_PRIVATE_CENSUS_BASE` where needed).
+Builds with `local-inference` require the verified MiniLM build cache. Follow CONTRIBUTING.md for
 those prerequisites. Keep any supplied immutable runtime's original identity.
 Node selections require pinned Node 24.15.0 and each package's locked npm
 dependencies. Compile the extension once before its Node selections; its tests
@@ -34,7 +34,7 @@ consume `out/test/`, while Admin tests bundle their source through esbuild.
 **A — native full-result and input-catalog selection:**
 
 ```console
-cargo nextest run --profile ci -p airk-cli --no-default-features --features local-inference --test combined_reads --locked --timings -E 'test(actual_native_cli_and_mcp_preserve_shared_index_scope_and_complete_results) | test(all_native_read_families_keep_complete_results_through_cli_and_mcp) | test(capabilities_plans_keep_complete_native_cli_and_mcp_results_above_read_frame) | test(actual_query_scope_discovery_keeps_three_views_and_continuations_in_parity) | test(opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_catalog_parity) | test(installed_single_index_scope_disclosure_matches_native_cli_mcp_and_workbench) | test(airkctl_combined_reads_match_current_native_handlers) | test(open_reads_keep_cli_and_pipe_results_and_expand_sets) | test(agent_reads_use_the_configured_scope_or_a_workspace_default) | test(full_find_code_preserves_scoring_and_results_through_cli_i3_and_mcp) | test(two_member_open_set_retains_ranked_scope_through_cli_and_mcp)'
+cargo nextest run --profile ci -p airk-cli --no-default-features --features local-inference --test combined_reads --locked --timings -E 'test(actual_native_cli_and_mcp_preserve_shared_index_scope_and_complete_results) | test(all_native_read_families_keep_complete_results_through_cli_and_mcp) | test(capabilities_plans_keep_complete_native_cli_and_mcp_results_above_read_frame) | test(actual_query_scope_discovery_keeps_three_views_and_continuations_in_parity) | test(opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_catalog_parity) | test(installed_single_index_scope_disclosure_matches_native_cli_mcp_and_workbench) | test(airkctl_combined_reads_match_current_native_handlers) | test(open_reads_keep_cli_and_pipe_results_and_expand_sets) | test(agent_reads_use_the_configured_scope_or_a_workspace_default) | test(two_member_open_set_retains_ranked_scope_through_cli_and_mcp)'
 ```
 
 **B — compiled frontend/session consumer selection:**
@@ -43,7 +43,7 @@ cargo nextest run --profile ci -p airk-cli --no-default-features --features loca
 node --test packages/vscode/out/test/airkctlSession.test.js packages/vscode/out/test/workbenchOpenSelection.test.js packages/vscode/out/test/workbenchMcpOptimizations.test.js packages/vscode/out/test/profileFamilies.test.js packages/vscode/out/test/installedCompletion.test.js
 ```
 
-For multi-index Workbench Search, run the compiled editor shell and the browser Workbench DOM tests with the existing Chromium harness. Both display scores against the native ordinary rank, preserve the unscored suffix, and restore the ordinary view from the same result. Code scores identify their exact result pointers. A first use or covering test has its own qualified location and can share a source file with a definition. The tests exercise the compiled renderers with controlled inputs. The native selections above exercise the authenticated transports. For decision 88 and r5 together, select `workbench_transfer_v3_on_project_admin_and_owner_routes` in the provisioned I4 fixture. It reopens a stored file-change witness, compares its portable bytes across the native owner and Admin, and checks the narrowed index selection.
+For multi-index Workbench Search, run the compiled editor shell and browser Workbench DOM checks. Both preserve native order and qualify each location, including definitions, uses and tests in the same file. The model-free Windows transport check `model_free_full_reads_preserve_native_order_and_scope` compares complete Find Code and Passage Search envelopes across the owner pipe, CLI and authenticated Admin route with `airk-cli/test-i4-fixture`. It checks the Trim loopback refusal `scoped_read_unavailable` for `find_code` and the MCP catalog refusal `UNKNOWN_TOOL` for `search_passages`. For decision 88 and r5 together, select `workbench_transfer_v3_on_project_admin_and_owner_routes` in the provisioned I4 fixture. It reopens a stored file-change witness, compares its portable bytes across the native owner and Admin, and checks the narrowed index selection.
 
 ```console
 node --test packages/vscode/src/test/editorShell.dom.test.mjs packages/admin/test/workbenchSearch.dom.test.mjs

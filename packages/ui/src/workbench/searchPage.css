@@ -36,7 +36,6 @@
 .wk-shell .wk-card.wk-task .wk-result { padding: 5px 4px; }
 .wk-shell .wk-result .wk-result-title { color: var(--wk-purple); min-height: 22px; }
 .wk-shell .wk-card.wk-task .wk-result.open { background: var(--wk-native-card, color-mix(in srgb, var(--wk-lilac) 35%, transparent)); box-shadow: inset 2px 0 var(--wk-purple); }
-.wk-shell .wk-result > .wk-score { justify-self: end; }
 .wk-shell .wk-result > .passage { grid-column: 2 / -1; margin-top: 5px; }
 .wk-shell .passage-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .wk-shell .passage h3 { margin: 0; font-size: var(--airk-body-size); }

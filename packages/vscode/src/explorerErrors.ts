@@ -60,7 +60,7 @@ export const PLAIN_ERRORS: Record<ExplorerErrorCode, string> = {
     INVALID_MESSAGE: 'AIRK cannot use this request. Check what you chose, then try again.',
 };
 
-/** Refusals of one file or passage. The general catalog words these codes for other work, such as local scoring. */
+/** Refusals of one file or passage. The general catalog also serves other operations. */
 const GONE = 'AIRK no longer has this version of the file. Search again, then use the new result.', BUSY = 'AIRK is busy. Wait a moment, then try again.';
 export const PLAIN_READS: Readonly<Record<string, string>> = {
     not_found: 'AIRK did not find this in the index. Search again, then use the new result.',

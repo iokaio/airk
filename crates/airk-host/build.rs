@@ -90,27 +90,10 @@ fn main() {
         &model_dir,
     );
     encoder.push(format!("(\"model.json\", include_bytes!({manifest:?}))"));
-    let gte = json(&workspace.join("scripts/workbench-scoring/gte-catalog.json"));
-    assert_eq!(gte["schema"], "airk.workbench.gte-catalog/2");
-    let scorer = verified_files(
-        gte["files"].as_array().unwrap(),
-        "path",
-        &[
-            "model.fp16.safetensors",
-            "config.json",
-            "tokenizer.json",
-            "LICENSE-Apache-2.0.txt",
-            "NOTICE.md",
-        ],
-        &cache.join("gte-reranker-modernbert-base"),
-        &out.join("gte"),
-    );
     let generated = format!(
         "pub type EmbeddedProfileFiles = &'static [(&'static str, &'static [u8])];\n\
-         pub static PROFILES: &[(&str, EmbeddedProfileFiles)] = &[({id:?}, &[{}])];\n\
-         static GTE: EmbeddedProfileFiles = &[{}];\n",
+         pub static PROFILES: &[(&str, EmbeddedProfileFiles)] = &[({id:?}, &[{}])];\n",
         encoder.join(",\n"),
-        scorer.join(",\n"),
     );
     fs::write(out.join("bundled_model.rs"), generated).unwrap();
 }

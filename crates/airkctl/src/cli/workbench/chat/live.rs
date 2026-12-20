@@ -56,10 +56,6 @@ use airk_core::{
             READ_WORK_TOOL, WorkReadRef,
         },
     },
-    workbench_scoring::{
-        ContextScoring, ContextSelection, Request as ScoringRequest, ScoringUse,
-        Status as ScoringStatus,
-    },
 };
 use link::Owner;
 use scope::Scope;
@@ -97,7 +93,6 @@ static PAGE_TITLES: LazyLock<WorkbenchPageTitles> = LazyLock::new(|| {
 });
 
 const TICK: Duration = Duration::from_millis(125);
-const SEARCH_SCORING_STATUS_BUDGET: Duration = Duration::from_millis(500);
 const INPUT_LIMIT: usize = 65_536;
 const ACTIVITY_LIMIT: usize = 128 * 1024;
 const EVIDENCE_EVICTED: &str = "Removed evidence limit reached. ";
@@ -144,7 +139,6 @@ const COMMANDS: &str = concat!(
     "/help [question]    Search the release guides in plain words\n",
     "/help-chat <question>  Preview a read-only Help chat turn\n",
     "/feedback           Review a public issue before posting\n",
-    "/scoring [on|off|screen on|screen off]  Inspect or change local scoring\n",
     "/worksheet <present source> <absent source> | <present> | <absent>   Check indexed output excerpts\n",
     "/review new <approval|patch|hold|wording> [evidence number]   Start a local role decision\n",
     "/review subject|first|second|basis|author <text>   Edit a review field\n",
@@ -174,90 +168,9 @@ struct Review {
     receipt: airk_core::workbench_packet::PacketReceipt,
     read_binding: search::SearchBinding,
     evidence_warnings: Vec<WorkbenchEvidenceWarning>,
-    screen_context_scoring: Option<ContextSelection>,
     binding: WorkbenchAdmissionBinding,
     allow_subagents: bool,
     send_anyway: bool,
-}
-
-fn context_scoring_text(selection: &ContextSelection, draft: &[EvidenceDraft]) -> String {
-    let names = |ids: &[Incarnation]| {
-        if ids.is_empty() {
-            return "None".to_owned();
-        }
-        ids.iter()
-            .map(|id| {
-                let label =
-                    draft
-                        .iter()
-                        .find(|item| item.id == *id)
-                        .map(|item| match &item.origin {
-                            EvidenceOrigin::Source(src) => src.source_relative_path.as_str(),
-                            EvidenceOrigin::Screen(src) => {
-                                views::screen_name(src.screen_context.operation)
-                            }
-                        });
-                match label {
-                    Some(name) => safe(name, false),
-                    None => "Evidence unavailable".into(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let detail = match &selection.scoring {
-        ContextScoring::Disabled => "Screen context scoring is off.".into(),
-        ContextScoring::Ordinary { reason } => {
-            use airk_core::workbench_scoring::ReadRefusal;
-            let reason = match reason {
-                ReadRefusal::ModelAbsent => "the local scoring model is unavailable",
-                ReadRefusal::Integrity => "the local scoring model could not be verified",
-                ReadRefusal::InsufficientHostMemory => {
-                    "the machine has too little memory for local scoring"
-                }
-                ReadRefusal::Budget | ReadRefusal::TimedOut => {
-                    "local scoring reached its time or work limit"
-                }
-                ReadRefusal::Busy => "local scoring was busy",
-                ReadRefusal::ConfigurationChanged => "the scoring settings changed",
-                ReadRefusal::Unsupported | ReadRefusal::Runtime => "local scoring was unavailable",
-            };
-            format!("Using the unscored selection because {reason}.")
-        }
-        ContextScoring::Scored {
-            ranked_item_ids,
-            ordinary_count,
-            eligible_count,
-            truncated,
-            scored_query_tokens,
-            ..
-        } => {
-            let mut text = format!(
-                "Scored {} of {ordinary_count} eligible screen items, in relevance order: {}.",
-                ranked_item_ids.len(),
-                names(ranked_item_ids)
-            );
-            let shortened: Vec<_> = truncated
-                .iter()
-                .map(|row| (names(&[row.item_id]), row.scored_passage_tokens))
-                .collect();
-            for note in airk_core::workbench_scoring::coverage_notes(
-                ScoringUse::ScreenContext,
-                ranked_item_ids.len(),
-                *eligible_count,
-                &shortened,
-                *scored_query_tokens,
-            ) {
-                text.push(' ');
-                text.push_str(&note);
-            }
-            text
-        }
-    };
-    format!(
-        "{detail}\nUnscored selection: {}.",
-        names(&selection.ordinary_selected_item_ids)
-    )
 }
 
 struct Active {
@@ -302,7 +215,6 @@ struct Chat {
     turn_activity: Option<activity::TurnActivity>,
     decision: decisions::DecisionReview,
     search: search::SearchPage,
-    search_scoring_disabled: bool,
     help: help::Help,
     unverified: std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
     screen: Option<ScreenRead>,
@@ -482,7 +394,6 @@ impl Chat {
             turn_activity: None,
             decision: Default::default(),
             search: search::SearchPage::default(),
-            search_scoring_disabled: false,
             help: help::Help::default(),
             unverified: Default::default(),
             screen: None,
@@ -1283,7 +1194,6 @@ impl Chat {
                                 Some("/map") => "Session map",
                                 Some("/tests") => "Covering tests",
                                 Some("/help") => PAGE_TITLES.help,
-                                Some("/scoring") => "Local scoring",
                                 _ => PAGE_TITLES.activity,
                             };
                             search_replaced |= next == PAGE_TITLES.search;
@@ -1729,26 +1639,6 @@ impl Chat {
             }
             "/turn-activity" => self.turn_activity(cx, arg),
             "/trail" => self.trail(cx, arg),
-            "/scoring" if matches!(arg, "on" | "off" | "screen on" | "screen off") => {
-                let status = self.scoring_status(None)?;
-                let purpose = if arg.starts_with("screen ") {
-                    ScoringUse::ScreenContext
-                } else {
-                    ScoringUse::Search
-                };
-                let enabled = arg.ends_with("on");
-                let change = super::super::scoring_setting(&status, purpose, enabled);
-                match self.scope.request(change)? {
-                    ControlResponse::AgentSettings { .. } => {
-                        if purpose == ScoringUse::Search {
-                            self.search_scoring_disabled = !enabled;
-                        }
-                        self.scoring(cx)
-                    }
-                    response => Err(crate::service::refusal(&response)),
-                }
-            }
-            "/scoring" if arg.is_empty() => self.scoring(cx),
             "/worksheet" => self.worksheet(cx, arg),
             "/review" => self.decision(cx, arg),
             "/case" => self.case_action(cx, arg),
@@ -2231,17 +2121,6 @@ impl Chat {
         }
     }
 
-    fn scoring(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
-        let status = self.scoring_status(None)?;
-        self.search_scoring_disabled = !status.search_enabled;
-        show_value(
-            cx,
-            &mut self.retained_result,
-            &status,
-            &views::scoring(&status),
-        )
-    }
-
     fn export_result(&self, cx: &mut Context, path: &str) -> Result<(), ErrorLine> {
         if path.trim().is_empty() {
             return Err(owner_error(
@@ -2274,25 +2153,6 @@ impl Chat {
             "Saved the complete result to {}.",
             safe(&target.display().to_string(), false)
         ))
-    }
-
-    fn scoring_status(
-        &self,
-        deadline: Option<std::time::Instant>,
-    ) -> Result<ScoringStatus, ErrorLine> {
-        use airk_core::service::ControlMethod;
-        let response = self.scope.request_until(
-            ControlMethod::WorkbenchScoring {
-                request: ScoringRequest::Status,
-            },
-            deadline,
-        )?;
-        super::super::scoring_status(response)
-    }
-
-    fn search_scoring_off_notice(&self) -> Option<&'static str> {
-        (self.search_scoring_disabled && self.search.scoring.is_none())
-            .then_some("Showing index order because local scoring is off.")
     }
 
     fn edit(&mut self, cx: &mut Context) -> Result<(), ErrorLine> {
@@ -2377,13 +2237,12 @@ impl Chat {
             binding,
             billing,
             evidence_warnings,
-            screen_context_scoring,
             ..
         } = self.exchange(request)?
         else {
             return Err(invalid_owner_reply());
         };
-        let prepared = serde_json::json!({"status":"turn_prepared","result":result,"binding":binding,"billing":billing,"evidence_warnings":evidence_warnings,"screen_context_scoring":screen_context_scoring});
+        let prepared = serde_json::json!({"status":"turn_prepared","result":result,"binding":binding,"billing":billing,"evidence_warnings":evidence_warnings});
         if cx.output == Output::Json {
             check_output(json_line(cx, &prepared))?;
         }
@@ -2397,15 +2256,6 @@ impl Chat {
             allow_subagents,
             self,
         )?;
-        if cx.output != Output::Json
-            && let Some(selection) = &screen_context_scoring
-        {
-            console_write(writeln!(
-                cx.io.stderr,
-                "{}",
-                context_scoring_text(selection, &self.draft.evidence)
-            ))?;
-        }
         for warning in &evidence_warnings {
             if let Some(item) = self
                 .draft
@@ -2439,7 +2289,6 @@ impl Chat {
                     receipt,
                     read_binding,
                     evidence_warnings,
-                    screen_context_scoring,
                     binding: *binding,
                     allow_subagents,
                     send_anyway: false,
@@ -2959,7 +2808,6 @@ impl Chat {
             && result["isError"] != true
         {
             let page = search::SearchPage::read(&query, &super::super::native_body(result))
-                .and_then(|page| page.with_scoring(result))
                 .ok_or_else(|| {
                     owner_error(
                         "workbench_search_unavailable",
@@ -2989,18 +2837,6 @@ impl Chat {
             self.search.query = query;
         }
         self.show_read(cx, "search", response)?;
-        if self.search.scoring.is_some() {
-            // An annotation means scoring was enabled when this search ran.
-            self.search_scoring_disabled = false;
-        }
-        let deadline = std::time::Instant::now() + SEARCH_SCORING_STATUS_BUDGET;
-        if let Ok(status) = self.scoring_status(Some(deadline)) {
-            self.search_scoring_disabled = !status.search_enabled;
-            super::super::scoring_console_status(cx, &status)?;
-        }
-        if let Some(notice) = self.search_scoring_off_notice() {
-            console_write(writeln!(cx.io.stderr, "{notice}"))?;
-        }
         Ok(())
     }
 
@@ -3118,15 +2954,7 @@ fn catalog_read_command(command: &str) -> bool {
 fn catalog_write_command(command: &str) -> bool {
     matches!(
         command.split_whitespace().next(),
-        Some(
-            "/review"
-                | "/case"
-                | "/transfer"
-                | "/record-action"
-                | "/export"
-                | "/skills"
-                | "/scoring"
-        )
+        Some("/review" | "/case" | "/transfer" | "/record-action" | "/export" | "/skills")
     )
 }
 
@@ -3297,7 +3125,6 @@ fn command_notice(line: &str) -> &'static str {
         (Some("/clients" | "/client"), _) => "Checking agents…",
         (Some("/help"), arg) if arg != Some("commands") => "Loading Help…",
         (Some("/skills"), _) => "Checking agent skills…",
-        (Some("/scoring"), _) => "Checking scoring settings…",
         (Some("/index-setup"), _) => "Opening index setup…",
         (Some("/evidence"), Some(_)) => "Updating draft evidence…",
         (Some("/draft" | "/context" | "/history" | "/skill"), Some("show") | None) => {

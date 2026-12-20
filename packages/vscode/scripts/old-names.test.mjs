@@ -48,7 +48,7 @@ test('no extension page shows a name that "project" replaced',
     const { initialState } = require('../out/workbench/model.js');
     const pages = [
       ...[['indexes', 'Indexes and sources'], ['jobs', 'Jobs and logs'], ['service', 'Service and recovery'], ['workspace', 'This window'],
-        ['agents', 'Agents'], ['records', 'Record settings'], ['scoring', 'Local scoring status']]
+        ['agents', 'Agents'], ['records', 'Record settings']]
         .map(([screen, ready]) => ['Management ' + screen, managementHtml, { ...management, screen }, ready]),
       ['Management indexes, no folders', managementHtml, { ...management, screen: 'indexes', workspaceChoices: [], observations: [] }, 'Indexes and sources'],
       ['Workbench connecting', workbenchHtml, undefined, 'Connecting to the Workbench'],

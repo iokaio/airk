@@ -23,7 +23,7 @@ export const additionalDiagnostics: readonly (readonly [codes: string, message: 
   ['admin_launch_refused admin_listener_unavailable admin_open_failed admin_session_open_refused admin_session_unavailable catalog_authority_unavailable console_brokerage_forbidden fresh_brokerage_required helper_grant_missing',
     'AIRK could not verify or use this local connection.',
     'Reopen the local surface under the intended account and check the current selection.'],
-  ['helper_grant_registration_failed helper_grant_renewal_failed native_administrative_admission_unavailable native_monotonic_unavailable native_owner_recovery_required scoped_connection_unavailable scoring_owner_required settings_owner_required window_capacity',
+  ['helper_grant_registration_failed helper_grant_renewal_failed native_administrative_admission_unavailable native_monotonic_unavailable native_owner_recovery_required scoped_connection_unavailable settings_owner_required window_capacity',
     'AIRK could not verify or use this local connection.',
     'Reopen the local surface under the intended account and check the current selection.'],
   ['window_label_invalid window_lease_invalid window_unknown workbench_children_peer_proof_unavailable workbench_disposition_window_required workbench_helper_peer_proof_unavailable workbench_owner_expired workbench_owner_peer_proof_unavailable workbench_owner_renew_invalid',

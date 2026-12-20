@@ -220,7 +220,6 @@ export type BrowserPreview = {
     evidence_warnings: Array<WorkbenchEvidenceWarning>;
     outcome: BrowserPreviewOutcome;
     owner_generation: Incarnation;
-    screen_context_scoring?: WorkbenchContextSelection | null;
 };
 
 export type BrowserPreviewBinding = {
@@ -788,8 +787,6 @@ export type RankedOrigin = {
     source_root_id: string;
 };
 
-export type ReadRefusal = "unsupported" | "model_absent" | "integrity" | "insufficient_host_memory" | "budget" | "busy" | "timed_out" | "configuration_changed" | "runtime";
-
 export type RecipeMutation = {
     id: WorkbenchId;
     operation: "save_query";
@@ -986,15 +983,6 @@ export type SavedQueryInputs = {
 export type SavedSearchMode = "lexical" | "vector" | "hybrid";
 
 /**
- * Public selection identity; deliberately omits the nonce and service instance.
- */
-export type ScopeSelectionObservation = {
-    catalog_revision: number;
-    owner: SelectionOwnerKind;
-    scope_identity: Sha256Digest;
-};
-
-/**
  * Project-only diagnostics. The owner-wide ring counters are deliberately absent.
  */
 export type ScopedLogPage = {
@@ -1012,25 +1000,6 @@ export type ScopedLogRequest = {
     project: string;
 };
 
-/**
- * The optional ordering of a canonical frozen Search reply. Positions index
- * its untouched ordinary hit list (or the combined ordinary ranking).
- */
-export type ScoredSearchPosition = {
-    ordinary_rank: number;
-    score: number;
-    /**
-     * Present when the pair exceeded the model input: the hit was scored on
-     * the first N tokens of its passage. The hit keeps its full text.
-     */
-    scored_passage_tokens?: number | null;
-};
-
-/**
- * The service management scoring read takes an empty object.
- */
-export type ScoringStatusRequest = Record<string, never>;
-
 export type ScreenContextOrigin = {
     operation: ScreenOperation;
     read_scope_id: Sha256Digest;
@@ -1045,12 +1014,6 @@ export type ScreenOperation = "review_changes" | "covering_tests" | "related_cod
 export type SearchSkipReason = "invalid_folder" | "current_directory" | "non_local_folder" | "folder_limit" | "lookup_timed_out" | "saved_user_path_unavailable" | "shell_unsupported" | "shell_not_trusted" | "shell_terminal_present" | "shell_timed_out" | "shell_failed" | "shell_output_not_usable";
 
 export type SecretRule = "sensitive_path" | "private_key_marker" | "credential_key" | "credential_prefix";
-
-/**
- * The owner plane of an in-memory selection grant (W4 window, A2 admin,
- * or a U105 open agent connection).
- */
-export type SelectionOwnerKind = "window" | "admin" | "agent";
 
 /**
  * One change: a key with its new value, or with none to restore its default.
@@ -1396,48 +1359,6 @@ export type WorkbenchClientInventory = {
     searched?: InventorySearch | null;
 };
 
-export type WorkbenchContextScoring = {
-    state: "disabled";
-} | {
-    reason: ReadRefusal;
-    state: "ordinary";
-} | {
-    /**
-     * The leading candidates offered for scoring, at most ten.
-     */
-    eligible_count: number;
-    ordinary_count: number;
-    profile_sha256: string;
-    /**
-     * The scored items, best first. Fewer than `eligible_count` means
-     * the time limit ended scoring early; the rest stay unscored.
-     */
-    ranked_item_ids: Array<string>;
-    /**
-     * Present when the query was scored on its first N tokens.
-     */
-    scored_query_tokens?: number | null;
-    state: "scored";
-    /**
-     * Items scored on a shortened passage. Each item keeps its full text.
-     */
-    truncated?: Array<WorkbenchContextTruncation>;
-};
-
-export type WorkbenchContextSelection = {
-    ordinary_selected_item_ids: Array<string>;
-    scoring: WorkbenchContextScoring;
-};
-
-/**
- * One Screen context item that was scored on the first N tokens of its
- * passage because the pair exceeded the model input (decision 86).
- */
-export type WorkbenchContextTruncation = {
-    item_id: string;
-    scored_passage_tokens: number;
-};
-
 export type WorkbenchEditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
 export type WorkbenchEventResume = {
@@ -1598,55 +1519,6 @@ export type WorkbenchRecordingAddress = {
 };
 
 export type WorkbenchReplayStart = "retained" | "current";
-
-export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "verified";
-
-export type WorkbenchScoringStatus = {
-    availability: WorkbenchScoringAvailability | null;
-    catalog_sha256: string;
-    configuration_revision: string;
-    model: string;
-    model_revision: string;
-    ordinary_retrieval: boolean;
-    schema: string;
-    screen_context_enabled: boolean;
-    search_enabled: boolean;
-    target: WorkbenchScoringTarget | null;
-    verification: WorkbenchScoringVerification;
-};
-
-export type WorkbenchScoringTarget = "x86_64-pc-windows-msvc" | "x86_64-unknown-linux-gnu" | "aarch64-apple-darwin" | "x86_64-apple-darwin";
-
-export type WorkbenchScoringVerification = "unchecked" | "verified" | "missing" | "integrity_failed";
-
-/**
- * Optional metadata in the tool envelope. The original canonical response
- * and its delivery receipt stay intact, including original text and order.
- */
-export type WorkbenchSearchScoring = {
-    availability: WorkbenchScoringAvailability;
-    /**
-     * The leading hits offered for scoring, at most ten.
-     */
-    eligible_count: number;
-    ordinary_count: number;
-    profile_sha256: Sha256Digest;
-    scope: ScopeSelectionObservation;
-    /**
-     * The scored hits, best first. Fewer than `eligible_count` means the
-     * time limit ended scoring early; the rest keep their ordinary order.
-     */
-    scored: Array<ScoredSearchPosition>;
-    /**
-     * Present when the query was scored on its first N tokens.
-     */
-    scored_query_tokens?: number | null;
-    state: "scored";
-} | {
-    reason: ReadRefusal;
-    scope: ScopeSelectionObservation;
-    state: "ordinary";
-};
 
 export type WorkbenchSnapshotWarning = {
     index_id: IndexId;

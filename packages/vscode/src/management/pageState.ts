@@ -65,7 +65,6 @@ export interface ManagementSetupView<Facts> {
 }
 
 export type ManagementOverviewChecks = {
-    readonly scoring?: 'checking' | 'verified' | 'not_set_up' | 'not_verified';
     readonly agents?: readonly { readonly id: string;
         readonly state: 'ready' | 'not_signed_in' | 'not_installed' | 'unconfirmed' }[];
 };
@@ -82,18 +81,8 @@ export type LifecycleState = { readonly action: ServiceLifecycleAction } & (
         readonly diagnostic?: Pick<ErrorLine, 'code' | 'message' | 'retryable'> }
 );
 
-export type ScoringSetting = 'search' | 'screen-context';
-export type ScoringChange = {
-    readonly type: 'scoring-setting';
-    readonly setting: ScoringSetting;
-    readonly expectedRevision: string;
-    readonly enabled: boolean;
-};
-
-export interface ScoringPanelState {
+export interface ManagementPanelState {
     readonly ready: ManagementReadiness;
     readonly busy: boolean;
     readonly observations: readonly PublicManagementObservation[];
-    readonly scoringApplying?: boolean;
-    readonly scoringChange?: { readonly message: ScoringChange; readonly receipt: PublicManagementObservation };
 }

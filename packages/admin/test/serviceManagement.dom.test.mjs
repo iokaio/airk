@@ -32,7 +32,6 @@ test('browser Service and recovery keeps the original Stop with its full navigat
   const job = '68'.repeat(32);
   const namespace = '57'.repeat(16);
   const date = 1796925600000;
-  const scoring = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/cpu-scoring.json', import.meta.url), 'utf8')).status;
   const indexRow = { kind: 'index', value: { id: indexId, name: 'Coastal Atlas', tombstone: false,
     backing: { root: folder, binding }, definition_revision: 1, source_revision: 1, source_import: 'complete' } };
   const replies = {
@@ -54,7 +53,6 @@ test('browser Service and recovery keeps the original Stop with its full navigat
     ] },
     'storage.inventory': { status: 'storage_inventory', inventory: { locations: [{ path: 'C:/Fixture AIRK storage', bytes: 2048, complete: true }] } },
     'workbench.client_inventory': { clients: [{ adapter_id: 'codex', executable: 'C:/Fixture/Codex.exe' }] },
-    'workbench.scoring_status': { scoring: { ...scoring, search_enabled: true, verification: 'verified', availability: 'verified' } },
   };
   const calls = [];
   let scenario = 'accepted';
@@ -166,7 +164,6 @@ test('browser Service and recovery keeps the original Stop with its full navigat
       ['agents', 'Agent connections', 'browser-agents'],
       ['agents#agents?view=workspaces', 'Saved folder defaults', 'browser-workspace-saved-defaults'],
       ['records', 'Conversation records', 'browser-records'],
-      ['scoring', 'Local scoring is ready', 'browser-scoring'],
       ['storage', 'Storage inventory', 'browser-storage'],
       ['recovery', 'Verification', 'browser-verification'],
     ]) {

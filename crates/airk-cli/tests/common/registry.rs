@@ -27,7 +27,6 @@ enum Settlement {
     LoginStatus,
     DisclosureStatus,
     OwnerRecords,
-    ScoringStatus,
 }
 
 /// Source of the Python fixture's settlement table as well. Keep this match
@@ -149,7 +148,6 @@ fn settlement(method: &Method) -> Settlement {
         Method::LoginStartup { .. } => Settlement::LoginStatus,
         Method::WorkbenchRecordDisclosure { .. } => Settlement::DisclosureStatus,
         Method::WorkbenchRecordsOwner { .. } => Settlement::OwnerRecords,
-        Method::WorkbenchScoring { .. } => Settlement::ScoringStatus,
     }
 }
 
@@ -183,7 +181,6 @@ pub fn observation(method: &Method) -> bool {
             DispositionAction, RecipeMutation,
             transfer::owner::{ProjectTransfer, Request as Records},
         },
-        workbench_scoring::Request as Scoring,
     };
 
     match settlement(method) {
@@ -200,16 +197,6 @@ pub fn observation(method: &Method) -> bool {
                 method,
                 Method::WorkbenchRecordDisclosure { full_text: None }
             )
-        }
-        Settlement::ScoringStatus => {
-            let Method::WorkbenchScoring { request } = method else {
-                unreachable!("Workbench scoring classification");
-            };
-            match request {
-                Scoring::Status => true,
-                // The scoring contract allows one native attempt.
-                Scoring::ScoreScreenContext { .. } => false,
-            }
         }
         Settlement::OwnerRecords => {
             let Method::WorkbenchRecordsOwner { request } = method else {

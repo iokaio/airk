@@ -20,7 +20,6 @@ AIRK 1.9 introduces **AIRK Workbench**: check an agent's work against cited evid
 
 - **Workbench in VS Code, the browser and the console.** Search your indexes, inspect cited passages and choose which evidence goes with an agent turn.
 - **A redesigned interface** for Workbench, Management and Help, with an IDE-style layout and a single Dark/Light switch.
-- **Better ranking, offline.** The bundled gte scorer re-ranks the top results on your CPU. Nothing to download or configure.
 - **Six agent tools over MCP** for Claude Code, Codex, GitHub Copilot and other MCP clients, including `read_document` for whole documents.
 - **Safer setup and upgrades.** Upgrades keep your indexes, an uninstall can keep your data, and setup can reuse it once program cleanup succeeds.
 
@@ -32,7 +31,7 @@ Use the supplied `airk-1.9.15.vsix`. In VS Code, open **Extensions**, then **…
 
 ## What AIRK does
 
-AIRK indexes your code and documents on your own machine. AIRK Workbench lets you search that evidence from VS Code, send exactly the passages you choose to the coding agent you pick, and keep a record the next person can reopen. Indexing, search and scoring run locally, with no cloud service or API key.
+AIRK indexes your code and documents on your own machine. AIRK Workbench lets you search that evidence from VS Code, send exactly the passages you choose to the coding agent you pick, and keep a record the next person can reopen. Indexing and search run locally, with no cloud service or API key.
 
 ![AIRK Workbench in VS Code with outgoing evidence from a fictional fixture](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/host/w08-outgoing-evidence-human-readable-covering-tests-and-exact-attachment-disclosure/dark-wide.png)
 
@@ -60,8 +59,6 @@ Use **Records** to open a saved decision and its citations or to start a review.
 
 The same Workbench opens in the browser with `airk workbench --web` and in the terminal with `airk workbench`.
 
-![AIRK Workbench in the browser with cited search results from a fictional fixture](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/workbench/005-search-scored-matches-and-inspected-passage/dark-wide.png)
-
 ![AIRK Workbench console in a terminal with search results from a fictional fixture](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/host/c07-search-indexed-passages-and-pagination/dark-120-columns.png)
 
 ## Agent CLIs
@@ -86,7 +83,7 @@ The agent tools are `find_code`, `related_code`, `read_document`, `airk_help`, `
 
 ## Manage AIRK from VS Code
 
-The **AIRK Management** editor panel brings together indexes and sources, jobs and logs, service status, agent connections, Records and local scoring. **Open Management in Browser** opens AIRK Management in your browser.
+The **AIRK Management** editor panel brings together indexes and sources, jobs and logs, service status, agent connections and Records. **Open Management in Browser** opens AIRK Management in your browser.
 
 Use **Records** to find saved evidence, recommendations, holds and accepted wording. Read across the indexes in a selected index set, or narrow the read to specific member indexes. Reopen a record to see its saved evidence and citations.
 
@@ -97,10 +94,6 @@ In Management, **Copy or save…** offers JSON and Markdown for either the compl
 ![AIRK Management in VS Code: indexes and sources for fictional projects](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/management/008-indexes-and-sources-index-list/dark-wide.png)
 
 ![AIRK Admin in the browser: service overview with fictional indexes](https://raw.githubusercontent.com/iokaio/airk/main/docs/design/screens/admin/001-overview-service-running-and-named-index-observations/dark-wide.png)
-
-AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status** shows the model and CPU scoring readiness. You can turn off either scoring setting independently.
-
-Indexing and scoring run on the CPU on every platform. The service embeds MiniLM for retrieval and gte for scoring. Nothing else needs to be installed. AIRK re-ranks up to the top 10 results within 6 seconds, or 12 seconds when any result is long. The same limits apply to Screen context. If a query and passage exceed the model's 512-token input, AIRK scores the leading passage tokens that fit and reports the shortened span. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
 
 ## Code and documents in one index
 

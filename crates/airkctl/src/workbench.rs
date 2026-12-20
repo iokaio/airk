@@ -550,24 +550,6 @@ pub(crate) enum SettingsTool {
     Related,
 }
 
-#[derive(Subcommand)]
-pub(crate) enum ScoringCommand {
-    /// Turn built-in scoring on.
-    On {
-        /// Change Screen context selection. Without this flag, change Search reranking.
-        #[arg(long)]
-        screen_context: bool,
-    },
-    /// Turn built-in scoring off.
-    Off {
-        /// Change Screen context selection. Without this flag, change Search reranking.
-        #[arg(long)]
-        screen_context: bool,
-    },
-    /// Show settings, built-in model verification and scorer availability.
-    Status,
-}
-
 impl SettingsTool {
     pub(crate) fn key(self) -> &'static str {
         match self {

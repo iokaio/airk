@@ -12,7 +12,6 @@ import { indexLibrary, projectsPage, projectShellFixture } from './projectShellF
 
 const files = await adminBundle();
 const options = { skip: browserSkip, timeout: 60_000 };
-const scoring = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/cpu-scoring.json', import.meta.url), 'utf8')).status;
 const namespace = '13'.repeat(16), binding = 'c7'.repeat(32);
 const otherVerificationFolder = 'c8'.repeat(32);
 const indexId = 'idx_' + '47'.repeat(16), sourceId = 'src_' + '18'.repeat(16), projectId = 'prj_' + '2a'.repeat(16);
@@ -47,7 +46,6 @@ function answer(operation, body, state) {
         ...(state.withAnotherFolder ? [{ registration: { binding: otherVerificationFolder, root: source + ' Archive', collection: 'archive' }, paused: false }] : []),
       ] } };
     case 'service.resources': return { status: 'resources', observation: { running_jobs: 3 } };
-    case 'workbench.scoring_status': return { scoring: { ...scoring, screen_context_enabled: false, availability: 'verified' } };
     case 'models.catalog': return { status: 'model_catalog', document: { bundled_model: { manifest: { name: 'Fixture embedding model' } } } };
     case 'agents.settings': return { status: 'agent_settings', document: { schema: 'airk.agent.settings/1',
       path: 'agent-settings.json', exists: true, revision: '0123456789abcdef', digest: 'e1'.repeat(32), section: '',
@@ -494,20 +492,6 @@ test('Verification: an unconfirmed start can only be reviewed again on the same 
     return { status: 503, envelope: { ok: false, error: { class: 'unavailable', code: 'service_request_outcome_unknown', retryable: false } } };
   });
 });
-
-test('Local scoring: a slow catalog read leaves the scoring check usable', options, () =>
-  slowly(manage + 'scoring', read('models.catalog'), async ({ see, click, reply, fixture, capture }) => {
-    await see(shows('Turn on scoring to select relevant excerpts'));
-    await see(shows('airk scoring on --screen-context'));
-    await click('Check local models');
-    await see(shows('Checking local models…'));
-    await click('Check again');
-    await see(shows('Local scoring is ready'));
-    reply();
-    await see(shows('Bundled model: Fixture embedding model.'));
-    await capture('local-model-catalog');
-    assert.equal(fixture.requests.filter(call => call.operation === 'models.catalog').length, 1);
-  }));
 
 test('Record settings: a slow read reports progress and leaves the rail usable', options, () =>
   slowly(manage + 'records', read('agents.settings'), async ({ browser, fixture, see, press, reply, capture }) => {

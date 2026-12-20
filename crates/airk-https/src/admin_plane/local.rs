@@ -378,34 +378,6 @@ impl AdminPlane {
         Ok(success_review(operation, result, None, None))
     }
 
-    pub(super) async fn scoring_status(&self, body: &[u8]) -> Result<HttpResponse, AdminCode> {
-        use airk_core::workbench_scoring::Request as ScoringRequest;
-        use airk_endpoint::admin_contract::Authorization;
-
-        local::decode_scoring_status(body)?;
-        self.require_native_admission()?;
-        let operation = local::SCORING_STATUS_OPERATION;
-        let table = operations::table().map_err(|_| AdminCode::AdminInternal)?;
-        let row = table
-            .admin_row(operation)
-            .ok_or(AdminCode::AdminOperationUnknown)?;
-        if row.method != "WorkbenchScoring.Status"
-            || !row.authorization.contains(&Authorization::AdminLocalRead)
-        {
-            return Err(AdminCode::AdminInternal);
-        }
-        self.read(
-            operation,
-            None,
-            ControlMethod::WorkbenchScoring {
-                request: ScoringRequest::Status,
-            },
-            None,
-            SelectedReadCaller::Browser,
-        )
-        .await
-    }
-
     /// The Admin Indexes page's status of one catalog index: the canonical
     /// `airk_status` tool read (the one `airk index status --index` runs)
     /// over a single-index selection of the current catalog, held for this

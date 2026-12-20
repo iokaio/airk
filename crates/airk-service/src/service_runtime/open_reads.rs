@@ -414,7 +414,7 @@ async fn response_inner(
     }
     if matches!(
         airk_core::tool_names::operation(&call.tool),
-        "answer" | "search"
+        "answer" | "search" | "find_code"
     ) && let Err(error) =
         super::source_delivery::retain_selection(state, &context, selection_ref)
     {
@@ -462,25 +462,6 @@ async fn response_inner(
             Err(result) => return ControlResponse::ToolResult { result },
         };
     }
-    // An explicit full find-code read has the same presentation through
-    // either open transport, independently of the client's usage label.
-    let score = airk_core::tool_names::operation(&call.tool) == "find_code"
-        || tools_call::human_search_client(call.client);
-    let scoring = super::workbench_scoring::presentation::Search::capture(
-        selection_ref,
-        index_ids,
-        &call.tool,
-        &arguments,
-        call.mode,
-        score,
-        state,
-    );
-    if scoring.is_some()
-        && !context.has_source_delivery()
-        && let Err(error) = super::source_delivery::retain_selection(state, &context, selection_ref)
-    {
-        return tools_call::failed(&error);
-    }
     let backend = match index_ids.as_slice() {
         [index_id] if !explicit_subset => {
             tools_call::open_single_backend(
@@ -505,8 +486,7 @@ async fn response_inner(
     };
     let read = match backend {
         Ok(backend) => {
-            tools_call::read_through(backend, call.tool, arguments, call.mode, context.clone())
-                .await
+            tools_call::read_through(backend, call.tool, arguments, call.mode, context).await
         }
         Err(refusal) => Err(refusal),
     };
@@ -515,12 +495,6 @@ async fn response_inner(
             // U110: every open read reports how its scope was chosen.
             scope["index_ids"] = json!(index_ids_text);
             with_scope(&mut result, scope);
-            if let Some(scoring) = scoring {
-                match scoring.apply(state, &context, &mut result).await {
-                    Ok(()) => {}
-                    Err(error) => return error.into_response(),
-                }
-            }
             ControlResponse::ToolResult { result }
         }
         Err(error) => error.into_response(),

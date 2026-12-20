@@ -23,7 +23,7 @@ fn document() -> Value {
             ["/admin/spaces/service/manage/projects/extra", "missing"],
             [format!("/admin/spaces/{PROJECT}/manage/projects"), "missing"],
             ["/admin/spaces/service/manage/records", "service_shell"],
-            ["/admin/spaces/service/manage/scoring", "service_shell"],
+            ["/admin/spaces/service/manage/scoring", "missing"],
             [format!("/admin/spaces/{PROJECT}/manage/records"), "missing"],
             [format!("/admin/spaces/{PROJECT}/manage/scoring"), "missing"],
             ["/admin/spaces/service/workbench/search", "missing"],

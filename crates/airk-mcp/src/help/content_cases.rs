@@ -172,7 +172,6 @@ const CLI_REFERENCE_GUIDES: &[&str] = &[
     "hooks-silence",
     "hooks-other-clients",
     "settings-admin",
-    "model-enable",
     "admin-what",
     "cli-overview",
     "cli-read-commands",
@@ -180,7 +179,6 @@ const CLI_REFERENCE_GUIDES: &[&str] = &[
     "privacy-written",
     "ts-agent-no-tools",
     "workbench-child-control",
-    "workbench-local-scoring",
     "workbench-cli",
     "workbench-terminal-chat",
     "workbench-terminal-recovery",
@@ -448,13 +446,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
         ),
         (
             "model-stages",
-            vec![
-                "MiniLM",
-                "gte-reranker-modernbert-base",
-                "Search reranking",
-                "Screen context",
-                "default on",
-            ],
+            vec!["MiniLM", "semantic retrieval", "original citations"],
         ),
         (
             "workbench-run-activity",
@@ -496,39 +488,6 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             vec![
                 "copied locator fails at transport once the turn credential or recording service generation is gone",
                 "returns no data and leaves no trail row",
-            ],
-        ),
-        (
-            "workbench-local-scoring",
-            vec![
-                "works offline with no download",
-                "off --screen-context",
-                "unscored selection",
-                "CPU scoring readiness",
-                "Indexing runs on the CPU on every platform",
-                "The service runs the embedded gte reranker on the CPU with Candle",
-                "Apache-2.0",
-                "ordinary order",
-            ],
-        ),
-        (
-            "model-enrollment",
-            vec![
-                "items were scored",
-                "bounded candidate",
-                "publication",
-                "coverage",
-            ],
-        ),
-        (
-            "model-limits",
-            vec![
-                "CPU scoring readiness",
-                "CPU on every platform",
-                "fingerprint mismatch",
-                "insufficient memory",
-                "expired deadline",
-                "configuration revision",
             ],
         ),
         (

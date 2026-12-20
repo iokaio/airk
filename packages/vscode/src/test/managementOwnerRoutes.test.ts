@@ -67,7 +67,7 @@ test('Agent Management uses handwritten owner and session routes', async () => {
     }
 });
 
-test('Management sends scoring and record policy commands through the native owner', async () => {
+test('Management sends record policy commands through the native owner', async () => {
     const { ManagementNative: Native } = withEditor(
         (): typeof import('../management/native') => require('../management/native'),
     );
@@ -79,15 +79,10 @@ test('Management sends scoring and record policy commands through the native own
         host: { windowScope } as unknown as AirkctlExplorerHost,
     });
     try {
-        assert.ok((await native.scoringStatus()).ok);
-        assert.ok((await native.changeScoring({ type: 'scoring-setting', expectedRevision: 'absent', setting: 'search', enabled: true })).ok);
         assert.ok((await native.read('records')).observations.every(observation => observation.ok));
         assert.ok((await native.applyRecordSettings('conversation', 'absent', 'outline')).ok);
         assert.ok((await native.recordDisclosure(true)).ok);
         assert.deepEqual(calls, [
-            { route: 'owner', argv: ['scoring', 'status'] },
-            { route: 'owner', argv: ['settings', 'apply'],
-                input: '{"expected_revision":"absent","changes":[{"key":"workbench.scoring.search","value":true}]}' },
             { route: 'session', argv: ['settings', 'show'] },
             { route: 'owner', argv: ['records', 'settings', 'disclosure'] },
             { route: 'owner', argv: ['records', 'settings', 'set', 'conversation', '--expected-revision', 'absent', '--capture', 'outline'] },
@@ -164,7 +159,7 @@ test('Agents reports a delayed check before refusal and Overview uses the next r
         await inspect.receive({ type: 'screen', screen: 'overview' });
         assert.deepEqual(states.at(-1)?.overview?.agents,
             [{ id: 'codex', state: 'ready' }, { id: 'claude', state: 'unconfirmed' }]);
-        assert.deepEqual(calls, [['workbench', 'clients'], ['workbench', 'clients'], ['scoring', 'status']]);
+        assert.deepEqual(calls, [['workbench', 'clients'], ['workbench', 'clients']]);
     } finally {
         controller.dispose();
     }
@@ -243,48 +238,6 @@ test('Management Overview keeps a delayed shared setup observation and drops a l
     }
 });
 
-
-test('Overview settles health while local scoring is held and drops scoring after navigation', { timeout: 5000 }, async () => {
-    const { ManagementController: Controller } = withEditor(
-        (): typeof import('../management/panel') => require('../management/panel'),
-    );
-    const entered = deferred<void>(), score = deferred<unknown>();
-    const calls: string[][] = [];
-    type View = ManagementState & { overview?: { scoring?: string } };
-    const states: View[] = [];
-    const airkctl = { state: { kind: 'ready' }, onDidChangeState: subscription, session: {},
-        async oneShotJson(argv: readonly string[]) { calls.push([...argv]); entered.release(); return score.reply; } };
-    const controller = new Controller({ subscriptions: [] } as unknown as import('vscode').ExtensionContext,
-        { windowScope: { onDidChange: subscription } } as unknown as AirkctlExplorerHost,
-        airkctl as unknown as Airkctl, async () => {});
-    const inspect = controller as unknown as {
-        native: { read(screen: string): Promise<unknown> };
-        attach(panel: import('vscode').WebviewPanel): void;
-        receive(message: ManagementMessage): Promise<void>;
-    };
-    inspect.native.read = async screen => {
-        assert.equal(screen, 'overview');
-        return { observations: [{ operation: 'service.health', ok: true }], workspaceChoices: [], workspaceFolders: [] };
-    };
-    inspect.attach({ webview: { onDidReceiveMessage: subscription,
-        postMessage: (message: { type: string; state: View }) => { if (message.type === 'state') states.push(message.state); }
-    }, onDidChangeViewState: subscription, onDidDispose: subscription } as unknown as import('vscode').WebviewPanel);
-    try {
-        await inspect.receive({ type: 'screen', screen: 'overview' });
-        assert.deepEqual(calls, [['scoring', 'status']]);
-        await entered.reply;
-        assert.equal(states.at(-1)?.overview?.scoring, 'checking');
-        assert.equal(states.at(-1)?.busy, false);
-        assert.equal(states.at(-1)?.observations.at(-1)?.ok, true);
-        await inspect.receive({ type: 'screen', screen: 'indexes' });
-        const updates = states.length;
-        score.release({});
-        await new Promise<void>(resolve => setImmediate(resolve));
-        assert.equal(states.length, updates);
-        assert.equal(states.at(-1)?.screen, 'indexes');
-        assert.equal(states.at(-1)?.overview, undefined);
-    } finally { score.release({}); controller.dispose(); }
-});
 
 function connectionFixture(t: TestContext, copilot?: () => Promise<CopilotRegistration>) {
     const states: ManagementState[] = [];

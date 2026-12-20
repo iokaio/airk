@@ -11,8 +11,10 @@ Windows foreground cases require the debug `airk-cli/test-i4-fixture`
 feature and an absolute `AIRK_ISOLATED_FIXTURE_CLIENT` path to the checked
 debug I4 client from this worktree. The fixture holds the service, CLI and
 I2 reads to its private install pointer and control root. Inference cases
-also use the verified two-model cache and enable
-`airk-cli/local-inference`.
+also use the verified MiniLM cache and enable `airk-cli/local-inference`.
+The model-free case `model_free_full_reads_preserve_native_order_and_scope`
+uses only `test-i4-fixture`. It compares the owner pipe, CLI and authenticated
+Admin and checks the Trim loopback refusals.
 
 Source fixtures use an owner-only directory outside every Git checkout.
 On Windows, set `TEMP` and `TMP` to a private directory under the user's

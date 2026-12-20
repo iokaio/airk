@@ -5,7 +5,7 @@ import { createNameResolver } from '../../ui/src/nameResolver';
 import { presentationComponents } from '../../ui/src/presentation';
 import { presentResult } from '../../ui/src/resultPresenter';
 import { fields, string } from '../../ui/src/workbench/search';
-import { observeBrowserIndexStatus, observeBrowserScoring, observedInstance } from './api';
+import { observeBrowserIndexStatus, observedInstance } from './api';
 import { setupReadiness, type SetupFacts } from '../../ui/src/setupReadiness';
 import { CopyButton } from './agents';
 import { indexActivity, statusBody } from './indexStatus';
@@ -77,7 +77,6 @@ export function Overview(props: {
   const [setupExpanded, setSetupExpanded] = useState<boolean>();
   const [setupSample, setSetupSample] = useState<{ index: string; facts: Partial<SetupFacts> }>();
   const [setupRevision, setSetupRevision] = useState(0);
-  const [scoringVerified, setScoringVerified] = useState<boolean>();
   const indexResult = fields(resultOf(indexes));
   const page = fields(indexResult.page);
   const indexObserved = indexResult.status === 'projects' && Array.isArray(page.projects);
@@ -124,16 +123,6 @@ export function Overview(props: {
     setSetupRevision(n => n + 1);
   };
   useEffect(() => { if (visible) refresh(); }, [visible]);
-  useEffect(() => {
-    if (!visible) return;
-    let live = true;
-    void observeBrowserScoring().then(reply => {
-      if (!live) return;
-      const status = reply.kind === 'ok' ? fields(fields(reply.envelope.result).scoring) : {};
-      setScoringVerified(typeof status.verification === 'string' ? status.verification === 'verified' : undefined);
-    });
-    return () => { live = false; };
-  }, [visible, setupRevision]);
   const focusedIndex = names.indexes.find(index => index.binding === currentProgress)?.id ?? '';
   useLayoutEffect(() => {
     if (!visible || !focusedIndex) return;
@@ -171,7 +160,6 @@ export function Overview(props: {
     installed: health.phase === 'done' && observedInstance(health.result) ? true : undefined,
     serviceRunning: health.phase === 'done' && observedInstance(health.result) ? true : undefined,
     indexCount: indexesBusy || indexFailed || !kept ? undefined : rows.length,
-    scoringVerified,
     ...(setupSample?.index === focusedIndex ? setupSample.facts : {}),
   }).filter(row => row.id !== 'R11');
   const required = setupRows.filter(row => !row.optional);

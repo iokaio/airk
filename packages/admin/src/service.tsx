@@ -728,7 +728,6 @@ export function Service(props: LifecycleProps): JSX.Element {
   );
 }
 
-export { BrowserScoringStatus } from './localScoring';
 
 export function ServiceWorkspace(props: LifecycleProps & { tab?: ServiceTab; onTab?(tab: ServiceTab): void }): JSX.Element {
   const [tab, setTab] = useState(props.tab ?? 'runtime');

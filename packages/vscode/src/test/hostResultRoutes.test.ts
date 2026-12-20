@@ -54,7 +54,7 @@ const settled = () => new Promise(resolve => setImmediate(resolve));
 
 test('result panel routes each destination through its owning command and closes after successful navigation', async () => {
     const cases: [ResultPage, string, string][] = [
-        ...(['main', 'indexes', 'jobs', 'agents', 'service', 'impact', 'workspace', 'records', 'scoring', 'help'].map(
+        ...(['main', 'indexes', 'jobs', 'agents', 'service', 'impact', 'workspace', 'records', 'help'].map(
             page => [{ surface: 'management', page: 'impact' }, page, 'airk.management2.' + (page === 'main' ? 'open' : page)],
         ) as [ResultPage, string, string][]),
         ...(['main', 'Search', 'Evidence', 'Context', 'Activity', 'Records'].map(

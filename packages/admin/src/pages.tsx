@@ -3,4 +3,3 @@ export { Recovery, Service, ServiceWorkspace, Storage, resourceSummaryOf } from 
 export { Logs } from './logs';
 
 export { Overview } from './overview';
-export { BrowserScoringStatus } from './localScoring';

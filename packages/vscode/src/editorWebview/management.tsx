@@ -23,12 +23,10 @@ import { createManagementPort } from './managementPort';
 import { RecordSettings, SavedRunActivity, type RecordPolicyChange } from '../../../admin/src/recordSettings';
 import type { AgentCli, AgentSkillInventory, PermissionReview, PermissionUpdate, SettingsDocument, SkillChange } from '../../../contracts-gen/i3';
 import { AGENT_CATALOG } from '../../../contracts-gen/i3.agent-catalog';
-import { LocalScoring } from '../../../admin/src/localScoring';
-import { nativeScoringStatus } from '../scoringPresentation';
 import { agentConnectionsNeedCheck, focusedIndexIsPaused } from '../managementStatus';
 
 import type { AgentConnectionWrite, CatalogExportRequest, CopilotRegistration, IndexStatusRequest, LifecycleState, ManagementOverviewChecks, ManagementSetupRequest, ManagementSetupView,
-  PublicManagementObservation, ScoringChange, ScoringPanelState } from '../management/pageState';
+  PublicManagementObservation, ManagementPanelState } from '../management/pageState';
 
 export { DESTINATIONS } from '../../../ui/src/destinations';
 
@@ -46,25 +44,6 @@ const diagnostic = (observation: PublicManagementObservation) => ({
   retryable: observation.retryable ?? undefined,
   retry_after_ms: observation.retryAfterMs,
 });
-
-export function renderScoring(root: HTMLElement, state: ScoringPanelState, send: (message: ScoringChange | { type: 'refresh' }) => void) {
-  const last = [...state.observations].reverse().find(observation => observation.operation === 'workbench.scoring_status');
-  const status = last?.ok ? nativeScoringStatus(last.output) : undefined;
-  const change = state.scoringChange;
-  const ready = state.ready.trusted && state.ready.nativeEnabled && state.ready.service === 'ready';
-  render(<LocalScoring pending={state.busy} refresh={() => send({ type: 'refresh' })}
-    applying={state.scoringApplying}
-    change={ready ? change => send({ type: 'scoring-setting', ...change }) : undefined}
-    observation={last && (status ? { kind: 'ready', status, publicResult: technical(last) }
-      : { kind: 'failed', diagnostic: diagnostic(last), publicResult: technical(last) })}
-    result={change && {
-      label: change.message.setting === 'search' ? 'Sort passage search results' : 'Select screen context',
-      confirmed: change.receipt.ok,
-      diagnostic: diagnostic(change.receipt),
-      publicResult: technical(change.receipt),
-      dispatch: change.receipt.nativeError ? 'not-sent' : 'unknown',
-    }} />, root);
-}
 
 
 
@@ -102,7 +81,7 @@ export function renderRecords(root: HTMLElement, state: SharedState, send: (mess
     result={changed && { ok: changed.ok, publicResult: technical(changed) }} />, root);
 }
 
-type WorkspaceWire = ScoringPanelState & {
+type WorkspaceWire = ManagementPanelState & {
   workspaceChoices: readonly {
     kind: 'index' | 'set'; id: string; name: string; folder?: string; memberNames?: readonly string[]; selected: boolean;
   }[];
@@ -376,14 +355,6 @@ function Overview({ state, send }: SharedProps) {
       const name = state.setup?.connectedAgent && agentName(state.setup.connectedAgent);
       if (row.state === 'done' && name) return name === 'Installed agent' ? 'An agent is connected.' : name + ' is connected.';
     }
-    if (row.id === 'R12' && ready) {
-      switch (state.overview?.scoring) {
-        case 'checking': return 'Checking local scoring…';
-        case 'verified': return 'Done';
-        case 'not_set_up': return 'Not set up.';
-        case 'not_verified': return 'Not verified yet.';
-      }
-    }
     if (row.state === 'not_known' && row.optional) return 'Not checked yet.';
     return row.state === 'done' ? 'Done' : row.sentence;
   };
@@ -398,8 +369,7 @@ function Overview({ state, send }: SharedProps) {
     {reviewService && gate && <div class="actions"><p role="status">{gate.sentence}</p>{gate.control}</div>}
     <ul class="management-setup-list">
       {rows.map(row => {
-        const done = row.id === 'R9' ? agent.done : row.state === 'done'
-          || row.id === 'R12' && ready && state.overview?.scoring === 'verified';
+        const done = row.id === 'R9' ? agent.done : row.state === 'done';
         const sentence = row.id === 'R9' ? agent.sentence : note(row);
         return <li key={row.id}>
           <span>{row.label}{row.optional && <span class="muted"> (optional)</span>}</span>

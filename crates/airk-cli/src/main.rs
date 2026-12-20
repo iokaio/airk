@@ -167,52 +167,13 @@ fn finish_cli(result: Result<()>, io: &CliIo) -> std::process::ExitCode {
 }
 
 fn run_cli() -> Result<()> {
-    #[cfg(feature = "local-inference")]
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--verify-workbench-scoring-runtime"))
-    {
-        let mut timing = false;
-        for value in std::env::args_os().skip(2) {
-            match value.to_str() {
-                Some("--timing") if !timing => timing = true,
-                _ => {
-                    anyhow::bail!("expected --verify-workbench-scoring-runtime [--timing]")
-                }
-            }
-        }
-        println!(
-            "{}",
-            airk_service::scoring_qualification::verify_runtime(timing)?
-        );
-        return Ok(());
-    }
-    #[cfg(feature = "local-inference")]
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--verify-workbench-scoring-threads"))
-    {
-        // Diagnostic-only thread policy options follow the flag.
-        let options = std::env::args().skip(2).collect::<Vec<_>>();
-        println!(
-            "{}",
-            airk_service::scoring_qualification::verify_threads(&options)?
-        );
-        return Ok(());
-    }
     if std::env::args_os()
         .skip(1)
         .eq([std::ffi::OsStr::new("--verify-model-smoke")])
     {
         #[cfg(all(feature = "local-inference", feature = "bundled-model"))]
         {
-            let mut report = airk_cli::bundled_assets::verify_model_smoke()?;
-            let scorer = airk_service::scoring_qualification::verify_runtime(false)?;
-            report["scorer"] = serde_json::json!({
-                "model": scorer["model"],
-                "revision": scorer["revision"],
-                "catalog_sha256": scorer["catalog_sha256"],
-                "profile_sha256": scorer["profile_sha256"],
-                "logit": scorer["logit"],
-            });
+            let report = airk_cli::bundled_assets::verify_model_smoke()?;
             println!("{report}");
             return Ok(());
         }

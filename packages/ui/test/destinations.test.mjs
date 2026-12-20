@@ -20,14 +20,14 @@ test('the browser menu has these pages, in this order and under these headings',
   ]);
   // These pages are opened from Settings or from another page.
   assert.deepEqual(actual.DESTINATIONS.filter(entry => !entry.group).map(entry => [entry.label, entry.browser]), [
-    ['Folder defaults', 'workspace-switching'], ['Record settings', 'records'], ['Local scoring status', 'scoring'],
+    ['Folder defaults', 'workspace-switching'], ['Record settings', 'records'],
     ['Search and evidence', 'search'], ['Review', 'search'],
   ]);
 });
 
 test('a page that VS Code Management also has keeps its name there', () => {
   const shared = { indexes: 'Indexes and sources', jobs: 'Jobs and logs', service: 'Service and recovery', agents: 'Agents',
-    records: 'Record settings', scoring: 'Local scoring status' };
+    records: 'Record settings' };
   const screens = Object.fromEntries(actual.MANAGEMENT_SCREENS.map(screen => [screen.id, screen.title]));
   assert.deepEqual(Object.fromEntries(actual.DESTINATIONS.flatMap(entry => entry.vscode ? [[entry.vscode, entry.label]] : [])), shared);
   for (const [id, label] of Object.entries(shared)) assert.equal(screens[id], label);
@@ -36,7 +36,7 @@ test('a page that VS Code Management also has keeps its name there', () => {
 test('airk open --page names the pages that the browser has', async () => {
   const source = await readFile(new URL('../../../crates/airkctl/src/admin.rs', import.meta.url), 'utf8');
   const command = [.../pub const PAGES: \[&str; \d+\] = \[([^\]]*)\]/.exec(source)[1].matchAll(/"([a-z-]+)"/g)].map(match => match[1]);
-  const pages = ['overview', 'index-library', 'activity', 'agents', 'storage', 'recovery', 'service', 'logs', 'usage', 'records', 'scoring', 'search', 'help'];
+  const pages = ['overview', 'index-library', 'activity', 'agents', 'storage', 'recovery', 'service', 'logs', 'usage', 'records', 'search', 'help'];
   assert.deepEqual(command.toSorted(), pages.toSorted());
   // The command has no name for Projects, or for Agent settings, which is a view of Agents.
   assert.deepEqual([...actual.MANAGE_VIEWS].toSorted(), [...pages, 'agent-settings', 'projects'].toSorted());

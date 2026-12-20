@@ -35,7 +35,6 @@ export type SetupFacts = {
     agentStatusLabel?: string;
     agentConnected?: boolean;
     helperRunning?: boolean;
-    scoringVerified?: boolean;
 };
 export declare function setupReadiness(facts: SetupFacts): SetupRow[];
 /** The first step that still needs something. Optional steps count only when a caller names them, in the caller's order. */

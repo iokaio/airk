@@ -64,60 +64,6 @@ async fn ordinary_health_delivers_a_response_after_the_old_five_second_budget() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn screen_context_reply_can_arrive_at_the_scoring_limit() -> Result<()> {
-    use airk_core::workbench_scoring::{ContextScoring, ReadRefusal, Request};
-
-    let (mut client, mut peer) = tokio::io::duplex(4096);
-    let score = ControlMethod::WorkbenchScoring {
-        request: Request::ScoreScreenContext {
-            query: "source paths".into(),
-            ordinary_count: 0,
-            candidates: Vec::new(),
-        },
-    };
-    let task = tokio::spawn(async move {
-        let request = ControlRequest {
-            method: score,
-            ..request()
-        };
-        exchange_once(
-            &mut client,
-            &request,
-            request.method.request_frame_budget(),
-            request.method.response_frame_budget(),
-            response_budget(&request.method),
-            None,
-        )
-        .await
-    });
-    let received: Option<ControlRequest> =
-        local_ipc::read_message(&mut peer, Duration::from_secs(1)).await?;
-    assert!(received.is_some());
-    tokio::time::advance(Duration::from_millis(12_250)).await;
-    local_ipc::write_message(
-        &mut peer,
-        &ControlResponse::WorkbenchContextScoring {
-            scoring: ContextScoring::Ordinary {
-                reason: ReadRefusal::TimedOut,
-            },
-        },
-        Duration::from_secs(1),
-    )
-    .await?;
-    assert!(matches!(
-        task.await??,
-        ControlResponse::WorkbenchContextScoring { .. }
-    ));
-    assert_eq!(
-        response_budget(&ControlMethod::WorkbenchScoring {
-            request: Request::Status
-        }),
-        Duration::from_secs(5)
-    );
-    Ok(())
-}
-
-#[tokio::test(start_paused = true)]
 async fn read_framed_response_can_arrive_after_five_seconds_inside_original_deadline() -> Result<()>
 {
     let (mut client, mut peer) = tokio::io::duplex(4096);
@@ -329,6 +275,30 @@ fn removed_model_operations_are_rejected_at_control_decode() -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn retired_workbench_scoring_is_an_unknown_control_method() {
+    for request in [
+        serde_json::json!({"operation":"status"}),
+        serde_json::json!({"operation":"score_screen_context","query":"fixture",
+            "ordinary_count":0,"candidates":[]}),
+    ] {
+        let frame = serde_json::json!({
+            "protocol": PROTOCOL_VERSION,
+            "method":{"workbench_scoring":{"request":request}},
+        });
+        let Err(error) = serde_json::from_value::<ControlRequest>(frame) else {
+            panic!("retired scoring request decoded");
+        };
+        assert_eq!(error.classify(), serde_json::error::Category::Data);
+        assert!(
+            error
+                .to_string()
+                .contains("unknown variant `workbench_scoring`"),
+            "{error}"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

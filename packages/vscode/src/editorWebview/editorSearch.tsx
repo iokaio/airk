@@ -6,10 +6,9 @@ import { h, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { searchPageComponents, type ResultRow } from '../../../ui/src/workbench/searchPage';
 import {
-  cutLine, indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchResultOrder, searchStatusLine, type SearchCoverage, type SearchKind,
+  cutLine, indexedVersion, OPEN_CURRENT_VERSION, partialCoverageLine, searchFailure, searchStatusLine, type SearchCoverage, type SearchKind,
 } from '../../../ui/src/workbench/search';
 import { presentationComponents } from '../../../ui/src/presentation';
-import { searchScoreLabel, searchScoringSummary, unscoredReason, unscoredSentence } from '../scoringPresentation';
 import type { RowProblem, SearchLocation, SearchState, WindowStep } from '../workbench/contracts';
 
 const element = (tag: string, props: Record<string, unknown> | null, ...children: ComponentChildren[]) => h(tag, props, ...children);
@@ -94,11 +93,9 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
   const [kind, setKind] = useState<SearchKind>(asked?.kind ?? 'passages');
   const [scope, setScope] = useState(asked?.scope ?? '');
   const [validation, setValidation] = useState('');
-  const [ordinary, setOrdinary] = useState(false);
   const [focus, setFocus] = useState<{ id: string; to: 'open' | 'add' }>();
   // A search that another window or command starts shows its words here.
   useLayoutEffect(() => { if (document.activeElement !== inputRef.current) setTerm(state.query); }, [state.query]);
-  useLayoutEffect(() => { setOrdinary(false); }, [state.generation]);
   const titles = useRef(new Map<string, HTMLButtonElement>()), adds = useRef(new Map<string, HTMLButtonElement>());
   useLayoutEffect(() => {
     if (!focus) return;
@@ -133,15 +130,10 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
   });
   const searched = state.coverage.filter(row => row.coverage === 'complete' || row.coverage === 'partial').length;
   const total = state.coverage.length || (scope ? 1 : indexes.length) || 1;
-  const scored = state.scoredCount !== undefined ? state.results.slice(0, state.scoredCount) : state.results;
-  const tail = state.scoredCount !== undefined ? state.results.slice(state.scoredCount) : [];
-  const order = searchResultOrder(scored, row => row.id, state.codeScoring, state.scoredCodeIds, ordinary);
-  const ordered = [...order.ordered, ...tail];
   const coverage: SearchCoverage[] = state.coverage.map(row => ({ indexId: row.indexId, name: row.name, kind: 'Scope', state: row.coverage, reasons: row.reasons, summary: row.summary }));
   const elsewhere = new Set(state.elsewhere ?? []), inContext = new Set(state.context), pinned = new Set(state.pinned);
-  const rows: ResultRow<ComponentChildren>[] = ordered.map(row => {
+  const rows: ResultRow<ComponentChildren>[] = state.results.map(row => {
     const held = state.rows?.[row.id] ?? {}, added = inContext.has(row.id);
-    const ranked = order.scores.get(row.id);
     const locator = row.indexName + ' · ' + row.relative + ' · ' + (row.locator ?? (row.startLine === row.endLine ? 'line ' + row.startLine : 'lines ' + row.startLine + '–' + row.endLine))
       + (row.sourceState === 'moved' ? ' · Original moved' : row.sourceState === 'indexed_only' || row.sourceState === 'unchecked' ? ' · Original not verified' : '');
     const closeRow = () => { setFocus({ id: row.id, to: 'open' }); send({ type: 'row.close', id: row.id }); };
@@ -171,7 +163,6 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
     return {
       key: row.id, tag: row.relative.split('.').at(-1)?.toUpperCase() || row.role, title: row.name, locator,
       excerpt: row.text || undefined,
-      score: ranked ? { label: 'Score ' + ranked.score.toFixed(2), title: searchScoreLabel(ranked, 2) } : undefined,
       added, opening: held.opening, adding: held.adding, opened,
       problem: problems.length || kept ? <>{kept}{problems}</> : undefined,
       titleRef: node => { if (node) titles.current.set(row.id, node); else titles.current.delete(row.id); },
@@ -186,24 +177,14 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
   if (partial) notices.push(page.Notice(partial));
   if (state.rest === 'cut') notices.push(page.Notice(cutLine(state.cut ?? [])));
   if (state.moreError) notices.push(<div key="more">{page.Problem('Could not load more results.', state.moreError, [{ label: 'Try again', run: () => send({ type: 'search.more' }) }])}</div>);
-  const unscored = state.results.length ? unscoredReason(within ? 'passages' : asked?.kind ?? kind, state.codeScoring, state.scoring) : undefined;
   const details = state.initialized && !state.failure ? page.SearchDetails({
     coverage, found: state.results.map(row => row.indexId), indexes: total, searched, indexing: 0,
-    notes: [...state.outlineNotes ?? [], ...state.searchLimitNote ? [state.searchLimitNote] : [], ...state.scoringWithheld ? [state.scoringWithheld] : []],
-    unscored, scoring: state.codeScoring ? searchScoringSummary(state.codeScoring) : unscored && unscoredSentence(unscored),
+    notes: [...state.outlineNotes ?? [], ...state.searchLimitNote ? [state.searchLimitNote] : []],
     extra: [<>
-      {state.scoring ? <section aria-label="Local scoring">
-        {(state as SearchState & { scoringLines?: string[] }).scoringLines?.map(line => <p key={line}>{line}</p>)}
-        <button type="button" class="wk-link" onClick={() => send({ type: 'scoring.settings' })}>Open Local scoring settings</button>
-      </section> : null}
       {state.searchRead ? ui.TechnicalDetails({ value: { search: state.searchRead, outlines: state.titleReads ?? [] }, filename: 'airk-search-evidence.json', allowDownload: false }) : null}
       {state.exportReady ? <button type="button" onClick={() => send({ type: 'export' })}>Export…</button> : null}
     </>],
   }) : null;
-  const orderControl = order.canToggle ? <>
-    {!ordinary && order.scores.size ? ' · Locally scored' : ''}{' · '}
-    <button type="button" class="wk-link" data-help-action="show-order" aria-pressed={ordinary} onClick={() => setOrdinary(!ordinary)}>
-      {ordinary ? 'Show scored order' : 'Show ordinary order'}</button></> : null;
   const failed = state.failure && !state.busy;
   return <>
     {form}
@@ -214,7 +195,7 @@ export function EditorSearch({ state, send, inputRef, projectName, node, clearNo
       raw: state.searchRead ? ui.TechnicalDetails({ value: state.searchRead, filename: 'airk-search-evidence.json', allowDownload: false }) : null }) : null}
     {!failed && state.initialized && (state.results.length || !state.busy) ? page.Results({
       status: searchStatusLine({ matches: state.results.length, searched, indexes: total, rest: state.rest }),
-      order: orderControl, notices, details, rows,
+      notices, details, rows,
       empty: page.NoMatches(projectName, asked?.query ?? state.query, within ? 'passages' : asked?.kind ?? kind, state.rest),
       more: state.rest === 'more' ? <button type="button" data-help-action="load-more-results" disabled={state.loadingMore}
         onClick={() => send({ type: 'search.more' })}>{state.loadingMore ? 'Loading more…' : 'Load more results'}</button> : null,

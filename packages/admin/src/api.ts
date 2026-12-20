@@ -222,14 +222,6 @@ export async function observeBrowserIndexStatus(indexId: string): Promise<CallRe
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
-export const BROWSER_SCORING_STATUS = 'workbench.scoring_status';
-export async function observeBrowserScoring(): Promise<CallResult> {
-  const session = currentSession();
-  if (session?.kind !== 'browser') return { kind: 'no_session' };
-  const result = await postBrowserForSession(session, CALL_PREFIX + BROWSER_SCORING_STATUS, {});
-  return currentSession() === session ? result : { kind: 'no_session' };
-}
-
 type ProjectOperation = 'project.describe' | 'search.call' | 'logs.project_recent' | 'workbench.record.details' | 'workbench.record.recipe' | 'workbench.record.disposition' | 'workbench.result.export' | 'workbench.feedback' | 'workbench.skills.list'
   | 'workbench.capabilities' | 'workbench.scope' | 'workbench.permission.review';
 export async function callProject(project: string, operation: ProjectOperation, request: unknown): Promise<CallResult> {

@@ -1312,26 +1312,6 @@ test('editor search discloses unverified and unpublished members and excludes th
     }
 });
 
-test('Workbench projects scores onto exact original code rows and leaves its ordinary cards unchanged', () => {
-    const { projectSearch, projectScoredCode } = require('../workbench/model');
-    const payload = combinedPayload();
-    const ordinary = projectSearch(payload, roots, []);
-    const before = structuredClone(ordinary.results);
-    const [first, , second] = ordinary.results;
-    const ranked = { ...payload, ranking: [first, second].map(row => ({ index_id: row.indexId, result_pointer: row.resultPointer })) };
-    const scoring = { state: 'scored', scope: selectedScope.selection, availability: 'unverified',
-        profile_sha256: '09'.repeat(32), ordinary_count: 2, eligible_count: 2,
-        scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.6 }] };
-    assert.deepEqual(projectScoredCode(ranked, ordinary.results, scoring).scoredCodeIds, [second.id, first.id]);
-    assert.deepEqual(ordinary.results, before);
-    assert.deepEqual(projectScoredCode({ ...ranked, ranking: [{ ...ranked.ranking[0], index_id: second.indexId }, ranked.ranking[1]] },
-        ordinary.results, scoring).scoredCodeIds, [second.id, null], 'a score that names another index has no row');
-    const { workbenchHtml } = require('../workbench/webview');
-    const html = workbenchHtml('scoring-nonce');
-    assert.match(html, /Show ordinary order/);
-    assert.match(html, /Show scored order/);
-});
-
 test('Impact relays only the fixed Impact management command', async () => {
     const f = vscodeFixture(), { api } = loadWithVscode(f.stub);
     const owned = api.registerWorkbenchVscode(f.context, f.host, { session: f.session }, { appendLine() {} });
@@ -1707,26 +1687,6 @@ test('a Code search without a usable index list says what is missing, also besid
         assert.equal(f.invocations.length, 0, 'nothing is searched');
         panel.dispose();
     }
-});
-
-test('the local scoring link asks for trust in an untrusted window, and for a search otherwise', async () => {
-    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
-    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
-    await panel.open();
-    f.send({ type: 'scoring.settings' });
-    await until(() => !!panel.snapshot().problem, 'the refusal did not show');
-    assert.equal(panel.snapshot().problem, 'Search the project before you review local scoring.');
-    await panel.open('settlement date');
-    f.stub.workspace.isTrusted = false;
-    f.send({ type: 'scoring.settings' });
-    await until(() => panel.snapshot().problem === 'Trust this workspace first.', 'the page did not ask for trust');
-    const opened = () => f.posted.filter(message => message.command === 'airk.management2.scoring').length;
-    assert.equal(opened(), 0);
-    f.stub.workspace.isTrusted = true;
-    await panel.open('settlement date');
-    f.send({ type: 'scoring.settings' });
-    await until(() => opened() === 1, 'after a search, the link opens Local scoring');
-    panel.dispose();
 });
 
 test('a cited origin outside the current WindowScope is refused before invoking I2', async () => {
@@ -2270,76 +2230,13 @@ test('Workbench opens its Help panel with an empty editor workspace', async () =
     }
 });
 
-test('Workbench search under a stored workspace default binds scoring only to the request-time selection and otherwise keeps results unscored', async () => {
+test('a Workbench Open reply is marked stale after a catalog revision change or a replaced default', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
     const workspace = path.resolve('/workspace');
     const openScope = { ...selectedScope, project_ids: [], selection: { ...selectedScope.selection, owner: 'agent' } };
     const stored = JSON.stringify({ folder: workspace, index_ids: [...indexIds], index_set_ids: [], applied_unix_ms: 1 });
     const scope = { workspace, workspaceDefault: stored };
-    // Each member body observes its own index, read whole (a direct default).
-    const memberBody = (index: string, native: any) => ({ structuredContent: { ...native.structuredContent, scope_observation: { selection: openScope.selection,
-        members: [{ index_id: index, source_root_ids: ['src_' + '03'.repeat(16)], memberships: [] }] } } });
-    let scoringScope: object = openScope.selection, confirmed = true, resolvedRevision = 1, catalogIndexes: string[] = [...indexIds];
-    const log: unknown[] = [];
-    Object.assign(f.host.windowScope, {
-        readRoute: () => ({ state: 'workspace', ...scope }),
-        retryScope: () => scope,
-        searchScopeSummary: () => ({ active: false }),
-        openIndexRoots: async () => roots,
-        openDefaultSelection: async (value: string) => { log.push(['resolve', value]); return { revision: resolvedRevision, indexes: catalogIndexes, projects: [], via: {} }; },
-        confirmWorkspaceDefault: async (captured: unknown) => { log.push(['confirm', captured]); return confirmed; },
-    });
-    f.session.invoke = async argv => {
-        f.invocations.push([...argv]); log.push(['send']);
-        const payload: any = combinedPayload();
-        payload.selection = openScope;
-        payload.members = payload.members.map((member: any) => ({ ...member, outcome: 'complete', result: memberBody(member.index_id, member.result) }));
-        const meta = { 'airk.workbench.search-scoring/1': { state: 'ordinary', reason: 'timed_out', scope: scoringScope } };
-        return { exitCode: 0, class: 'success', stderr: '', stdout: JSON.stringify({ _meta: meta, content: [{ type: 'text', text: JSON.stringify(payload) }] }) };
-    };
-    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
-    const unscored = (pattern: RegExp, label: string) => {
-        assert.equal(panel.snapshot().error, undefined, label);
-        assert.equal(panel.snapshot().codeScoring, undefined, label);
-        assert.match(String(panel.snapshot().scoringWithheld), pattern, label);
-    };
-    try {
-        await panel.open('settlement date');
-        assert.equal(panel.snapshot().error, undefined, 'scoring of the exact request-time selection is not a scope mismatch');
-        assert.deepEqual(panel.snapshot().codeScoring, { state: 'ordinary', reason: 'timed_out', scope: openScope.selection });
-        assert.equal(panel.snapshot().scoringWithheld, undefined);
-        assert.equal(panel.snapshot().resultStale, undefined, 'an exactly bound read is current');
-        assert.equal(panel.snapshot().results.length, 4);
-        assert.deepEqual(log, [['resolve', stored], ['send'], ['confirm', { state: 'workspace', ...scope }]], 'resolved before sending');
-        // Revision race: resolved at 2, the reply was admitted at 1.
-        resolvedRevision = 2;
-        await panel.open('settlement date');
-        unscored(/index library changed during the read/, 'revision race');
-        assert.equal(panel.snapshot().resultStale, true, 'revision drift marks the ordinary results stale');
-        assert.equal(panel.snapshot().results.length, 4, 'the ordinary results still show');
-        resolvedRevision = 1;
-        scoringScope = { ...openScope.selection, scope_identity: 'ef'.repeat(32) };
-        await panel.open('settlement date');
-        unscored(/could not be matched exactly/, 'scoring from another selection');
-        assert.equal(panel.snapshot().resultStale, undefined, 'a mismatch at the same revision is not stale');
-        scoringScope = openScope.selection;
-        catalogIndexes = [indexIds[0]];
-        await panel.open('settlement date');
-        unscored(/could not be matched exactly/, 'a reply wider than the request-time selection');
-        catalogIndexes = [...indexIds]; confirmed = false;
-        await panel.open('settlement date');
-        unscored(/stored workspace default changed during the read/, 'a default replaced during the read');
-        assert.equal(panel.snapshot().resultStale, true, 'a replaced default marks the ordinary results stale');
-    } finally { panel.dispose(); }
-});
-
-test('an unscored Workbench Open reply is still marked stale after a catalog revision change or a replaced default', async () => {
-    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
-    const workspace = path.resolve('/workspace');
-    const openScope = { ...selectedScope, project_ids: [], selection: { ...selectedScope.selection, owner: 'agent' } };
-    const stored = JSON.stringify({ folder: workspace, index_ids: [...indexIds], index_set_ids: [], applied_unix_ms: 1 });
-    const scope = { workspace, workspaceDefault: stored };
-    // Scoring is off: the native reply carries no scoring metadata. The reply is admitted at revision 1.
+    // The native reply is admitted at revision 1.
     let confirmed = true, resolvedRevision = 1;
     const log: unknown[] = [];
     Object.assign(f.host.windowScope, {

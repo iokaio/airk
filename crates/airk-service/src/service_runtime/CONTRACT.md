@@ -165,8 +165,7 @@ After the control and executable identity checks, a launch holding the instance 
 
 ## Stop and upgrade wait
 
-Shutdown closes the resident scoring runtime before
-draining service connections. The native drain has these stages
+The native drain has these stages
 (`stop_budget.rs`):
 
 1. Stop ingress and give open connections up to 10 s to drain.
@@ -322,13 +321,10 @@ at each write. Revocation, cancellation or expiry can stop delivery, including
 a partially written frame. Grant and worker authorization remain in force
 through the actual handoff.
 
-The Workbench scoring owner verifies the embedded gte files at load and reports the model, revision and verification status. Search reranking and Screen context selection each default on. The private settings owner applies changes against the reviewed settings revision. MiniLM and gte each widen their embedded FP16 weights to FP32 once per admitted model and share the process-wide Candle 0.11.1 CPU pool configured at `airksvc` startup.
-
-Before loading gte, the service reserves 1,280 MiB for one scoring lane or 1,536 MiB for two lanes sharing the same weights. Admission checks the service limit and existing reservations and requires another 256 MiB of observed free host memory for the operating system. If two lanes are eligible, the service tries both, then one. If even one cannot be admitted, including when free host memory is unknown, the public reason is `insufficient_host_memory`. The service logs the required host headroom, requested charge, service limit, existing reservations and last observed available bytes, or `unknown`. It holds the reservation through synchronous scoring and teardown. [Workbench scoring contract](../../../../docs/campaigns/workbench-v2/scoring-contract.md#cpu-pool-and-memory-admission)
-
-During Trim, passage Search keeps the result from the canonical native read.
-The service applies no Workbench scorer to passage results. The scorer
-remains available to protected `find_code` reads pending its retirement. The scorer retains the original HTTP read lifetime, selection and source-delivery guard. The scorer uses the same request budget for Search and Screen context. It offers up to 10 candidates and uses 6 seconds if all compiled pairs are at most 256 tokens or 12 seconds if any exceeds 256. The metadata reports the completed prefix or the ordinary retrieval reason under the admitted scope.
+Passage Search and Find Code deliver the canonical native ordering and
+complete evidence envelope. Both retain their read-attempt cancellation,
+deadline and source custody through delivery. The service uses the shared
+Candle CPU pool for the MiniLM encoder.
 
 ## Setup fences are typed (23 November 2026, change-log entry 67)
 

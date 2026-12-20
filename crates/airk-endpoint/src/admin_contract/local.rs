@@ -21,22 +21,7 @@ pub const PROJECT_PICKER: &str = "/admin/spaces/service/manage/index-library";
 pub const RECORD_DETAILS_OPERATION: &str = "workbench.record.details";
 pub const RESULT_EXPORT_OPERATION: &str = "workbench.result.export";
 pub const CLIENT_INVENTORY_OPERATION: &str = "workbench.client_inventory";
-pub const SCORING_STATUS_OPERATION: &str = "workbench.scoring_status";
 pub const INDEX_STATUS_OPERATION: &str = "indexes.status";
-
-/// The service management scoring read takes an empty object.
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ScoringStatusRequest {}
-
-pub fn decode_scoring_status(body: &[u8]) -> Result<(), AdminCode> {
-    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
-        return Err(AdminCode::AdminMalformedRequest);
-    }
-    serde_json::from_slice::<ScoringStatusRequest>(body)
-        .map(|_| ())
-        .map_err(|_| AdminCode::AdminMalformedRequest)
-}
 
 /// The Admin index status read names one catalog index. The handler builds
 /// the single-index selection from the current catalog; the browser names no
@@ -138,7 +123,7 @@ pub(super) const WORKBENCH_ROUTES: &[WorkbenchRoute] = &[
 
 fn screen(space: Space, path: &str) -> Option<Screen> {
     if let Some(view) = path.strip_prefix("manage/") {
-        if matches!(view, "projects" | "records" | "scoring") {
+        if matches!(view, "projects" | "records") {
             return (space == Space::Service).then_some(Screen::Manage);
         }
         return matches!(
@@ -197,7 +182,7 @@ pub fn route(target: &str) -> Option<LocalRoute<'_>> {
         return (is_operation_id(operation)
             && (matches!(
                 operation,
-                CLIENT_INVENTORY_OPERATION | SCORING_STATUS_OPERATION | RESULT_EXPORT_OPERATION
+                CLIENT_INVENTORY_OPERATION | RESULT_EXPORT_OPERATION
             ) || !operation.starts_with("workbench.")))
         .then_some(LocalRoute::Call {
             space: Space::Service,

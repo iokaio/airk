@@ -14,7 +14,7 @@ import type { AdminUiContext, AdminUiObservation, AdminUiRequest, Operation } fr
 import type { ErrorLine } from '../generated/i2';
 import {
     MANAGEMENT_OPERATIONS, type ManagementReadiness, type ManagementScreen, type NativeObservation,
-    type ReviewedWorkspace, type WorkspaceChoice, resultSignals, retryObservation, SCORING_KEYS, type ScoringChange,
+    type ReviewedWorkspace, type WorkspaceChoice, resultSignals, retryObservation,
 } from './contracts';
 
 export interface ManagementNativeDependencies {
@@ -408,7 +408,6 @@ export class ManagementNative implements vscode.Disposable {
             () => this.command(screen, 'workbench.records.settings', ['settings', 'show']),
             () => this.command(screen, 'workbench.records.settings.disclosure', ['records', 'settings', 'disclosure'], {}),
         );
-        if (screen === 'scoring') calls.push(() => this.scoringStatus());
         if (screen === 'workspace') {
             const [scope, defaults] = await Promise.all([this.workspace(), this.command(screen, 'scope.defaults', ['scope', 'defaults'])]);
             return { observations: [scope.observation, defaults], workspaceChoices: scope.choices, workspaceRevision: scope.reviewed, workspaceFolders: folders };
@@ -466,18 +465,6 @@ export class ManagementNative implements vscode.Disposable {
         } catch (error) {
             return this.observation('indexes', 'indexes.watch_state', input, null, null, false, error instanceof Error ? error.message : String(error));
         }
-    }
-
-    scoringStatus(): Promise<NativeObservation> {
-        return this.command('scoring', 'workbench.scoring_status', ['scoring', 'status'], {});
-    }
-
-    changeScoring(message: ScoringChange): Promise<NativeObservation> {
-        const input = JSON.stringify({
-            expected_revision: message.expectedRevision,
-            changes: [{ key: SCORING_KEYS[message.setting], value: message.enabled }],
-        });
-        return this.command('scoring', 'agents.settings_apply', ['settings', 'apply'], { input });
     }
 
     async applyWorkspace(indexIds: readonly string[], projectIds: readonly string[], reviewed: ReviewedWorkspace): Promise<NativeObservation> {

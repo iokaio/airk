@@ -136,138 +136,30 @@ async fn admin_client_inventory_retains_passive_installations_and_requires_local
 }
 
 #[tokio::test]
-async fn bearer_scoring_status_is_read_only_and_matches_native() {
-    use airk_core::workbench_scoring::Request as ScoringRequest;
-    use airk_endpoint::admin_contract::{Authorization, Effect};
-    use hyper::header::{HOST, ORIGIN, SET_COOKIE};
-
-    const PATH: &str = "/admin/api/v1/call/workbench.scoring_status";
-    const SAME_ORIGIN: &str = "http://localhost:9332";
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../../fixtures/split/i3/cpu-scoring.json"
-    ))
-    .unwrap();
-    let expected = json!({"status":"workbench_scoring","scoring":fixture["status"]});
-    let scoring: airk_core::workbench_scoring::Status =
-        serde_json::from_value(expected["scoring"].clone()).unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = calls.clone();
-    let plane = AdminPlane::new(
-        Arc::new(move |method| {
-            assert!(matches!(
-                method,
-                ControlMethod::WorkbenchScoring {
-                    request: ScoringRequest::Status
-                }
-            ));
-            observed.fetch_add(1, Ordering::SeqCst);
-            let result = ControlResponse::WorkbenchScoring {
-                scoring: scoring.clone(),
-            };
-            Box::pin(async move { Ok(result) })
-        }),
-        Incarnation::from_bytes([9; 16]),
-    );
-    let same_user = || Some(ConnectionPeer::proven(PeerProof::SameUser));
-    let status_request = || post(PATH.into(), SAME_ORIGIN, json!({}));
-    let response = plane
-        .handle(status_request(), same_user(), PORT, false)
-        .await;
-    assert_eq!(response.status(), 200);
-    assert!(!response.headers().contains_key(SET_COOKIE));
-    let response: Value =
-        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(response["operation"], "workbench.scoring_status");
-    assert_eq!(response["result"], expected);
-
-    let table = operations::table().unwrap();
-    let mut operations: Vec<_> = table
-        .operations
-        .iter()
-        .map(|row| row.operation.as_str())
-        .filter(|name| name.starts_with("service.") || name.starts_with("workbench."))
-        .collect();
-    operations.sort_unstable();
-    assert_eq!(
-        json!(operations),
-        fixture["service_and_workbench_operations"]
-    );
-    let row = table.admin_row("workbench.scoring_status").unwrap();
-    assert_eq!(row.effect, Effect::Read);
-    assert!(row.authorization.contains(&Authorization::AdminLocalRead));
-    assert!(row.request_key.is_none());
-
-    let mut wrong_host = status_request();
-    wrong_host
-        .headers_mut()
-        .insert(HOST, "localhost:9333".parse().unwrap());
-    let mut missing_origin = status_request();
-    missing_origin.headers_mut().remove(ORIGIN);
-    let mut get = status_request();
-    *get.method_mut() = hyper::Method::GET;
-    for (request, peer, expected_status) in [
-        (wrong_host, same_user(), 403),
-        (missing_origin, same_user(), 403),
-        (
-            post(PATH.into(), "http://127.0.0.1:9332", json!({})),
-            same_user(),
-            403,
-        ),
-        (
-            status_request(),
-            Some(ConnectionPeer::proven(PeerProof::Unavailable)),
-            403,
-        ),
-        (get, same_user(), 405),
+async fn retired_scoring_pages_and_operations_refuse_without_dispatch() {
+    const ORIGIN: &str = "http://localhost:9332";
+    let plane = plane();
+    let peer = || Some(ConnectionPeer::workbench_fixture());
+    for path in [
+        "/admin/api/v1/call/workbench.scoring_status".to_owned(),
+        format!("/admin/api/v1/spaces/{PROJECT}/call/workbench.scoring_status"),
     ] {
-        let response = plane.handle(request, peer, PORT, false).await;
-        assert_eq!(response.status(), expected_status);
-    }
-
-    let mut writes = vec![
-        json!({"workbench.scoring.search": false}),
-        json!({"workbench.scoring.screenContext": true}),
-        json!({"phase": "prepare"}),
-        json!([]),
-    ];
-    let contextual = json!({
-        "workbench_scoring": {
-            "request": {
-                "operation": "score_screen_context",
-                "query": "fixture",
-                "ordinary_count": 0,
-                "candidates": []
-            }
-        }
-    });
-    assert!(matches!(
-        serde_json::from_value::<ControlMethod>(contextual.clone()).unwrap(),
-        ControlMethod::WorkbenchScoring {
-            request: ScoringRequest::ScoreScreenContext { .. }
-        }
-    ));
-    assert!(table.never_over_http(&contextual));
-    assert!(!operations::names("WorkbenchScoring.Status", &contextual));
-    writes.push(contextual);
-    for operation in ["provision", "import", "cancel", "recover", "remove"] {
-        let body = json!({"workbench_scoring":{"request":{"operation":operation}}});
-        assert!(serde_json::from_value::<ControlMethod>(body.clone()).is_err());
-        assert!(!table.never_over_http(&body));
-        assert!(!operations::names("WorkbenchScoring.Status", &body));
-        writes.push(body);
-    }
-    for body in writes {
-        let response = plane
-            .handle(
-                post(PATH.into(), SAME_ORIGIN, body),
-                same_user(),
-                PORT,
-                false,
-            )
+        let reply = plane
+            .handle(post(path, ORIGIN, json!({})), peer(), PORT, false)
             .await;
-        assert_eq!(response.status(), 400);
+        assert_eq!(reply.status(), 404);
+        let body: Value =
+            serde_json::from_slice(&reply.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["error"]["code"], "admin_operation_unknown");
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let path = "/admin/spaces/service/manage/scoring";
+    let mut request = post(path.into(), ORIGIN, Value::Null);
+    *request.method_mut() = hyper::Method::GET;
+    let reply = plane.handle(request, peer(), PORT, false).await;
+    assert_eq!(reply.status(), 404);
+    let body: Value =
+        serde_json::from_slice(&reply.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["error"]["code"], "admin_not_found");
 }
 
 #[tokio::test]

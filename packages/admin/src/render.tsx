@@ -117,7 +117,6 @@ const readLabels: Readonly<Record<string, string>> = {
   'search.call': 'Searching the selected folders',
   'models.catalog': 'Checking local models',
   'workbench.client_inventory': 'Checking installed agents',
-  'workbench.scoring_status': 'Checking local scoring',
 };
 
 const changeLabels: Readonly<Record<string, string>> = {

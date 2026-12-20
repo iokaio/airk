@@ -337,51 +337,16 @@ fn workbench_read_json_keeps_retry_and_truncation_on_one_line() {
 }
 
 #[test]
-fn workbench_search_scoring_guidance_keeps_stdout_json() {
-    use super::super::{Context, Output};
-    use airk_core::{service::ControlResponse, workbench_scoring::SEARCH_SCORING_META};
-    use serde_json::json;
-
-    let body = json!({"hits": [{"text": "Saved passage"}]});
-    let envelope = json!({
-        "isError": false,
-        "structuredContent": body,
-        "_meta": {(SEARCH_SCORING_META): {
-            "state": "ordinary",
-            "reason": "timed_out",
-            "scope": {"owner": "window", "scope_identity": "ab".repeat(32), "catalog_revision": 1}
-        }}
-    });
-    for (output, expected, guidance) in [
-        (
-            Output::Text,
-            &body,
-            "Showing ordinary order because local scoring missed its deadline (timed_out).
-",
-        ),
-        (Output::Json, &envelope, ""),
-    ] {
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut streams = Io {
-            read_attempt: None,
-            stdin: &mut std::io::empty(),
-            stdout: &mut stdout,
-            stderr: &mut stderr,
-            full_responses: false,
-            window: None,
-        };
-        let mut cx = Context {
-            output,
-            io: &mut streams,
-        };
-        let result = ControlResponse::ToolResult {
-            result: envelope.clone(),
-        };
-        assert_eq!(super::read_response(&mut cx, result), 0);
-        assert_eq!(&serde_json::from_slice::<Value>(&stdout).unwrap(), expected);
-        assert_eq!(stderr, guidance.as_bytes());
-    }
+fn scoring_command_is_an_unrecognized_subcommand() {
+    let (code, stdout, stderr) = invoke(&["--output=json", "scoring", "status"], b"", false);
+    assert_eq!(
+        code,
+        crate::contract::ExitClass::UnsupportedCapability.code()
+    );
+    assert!(stdout.is_empty());
+    let refusal: Value = serde_json::from_slice(&stderr).unwrap();
+    assert_eq!(refusal["code"], "not_yet_served");
+    assert_eq!(refusal["retryable"], false);
 }
 
 // A native titles-only Activity page does not grant access to its saved body.
@@ -642,54 +607,6 @@ fn retired_turn_commands_refuse_with_scoped_read_and_help_guidance() {
     assert_eq!(exit, 0);
     assert!(stderr.is_empty());
     assert!(std::str::from_utf8(&stdout).unwrap().contains("AIRK Help"));
-}
-
-#[test]
-fn scoring_status_text_reports_model_integrity_availability_and_effective_settings() {
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../../fixtures/split/i3/cpu-scoring.json"
-    ))
-    .unwrap();
-    let scoring = serde_json::from_value(fixture["status"].clone()).unwrap();
-    let mut status =
-        super::scoring_status(airk_core::service::ControlResponse::WorkbenchScoring { scoring })
-            .unwrap();
-    assert_eq!(serde_json::to_value(&status).unwrap(), fixture["status"]);
-    let text = super::scoring_status_text(&status);
-    for line in [
-        "Built-in model: Alibaba-NLP/gte-reranker-modernbert-base",
-        "Revision: f7481e6055501a30fb19d090657df9ec1f79ab2c",
-        "Verification: Verified: matches this build's fingerprints",
-        "CPU scorer: Ready",
-        "Search reranking off (default on)",
-        "Screen context selection on (default on)",
-    ] {
-        assert!(text.lines().any(|actual| actual == line), "{line}");
-    }
-    use airk_core::workbench_scoring::ScoringUse;
-    for (setting, key) in [
-        (ScoringUse::Search, "workbench.scoring.search"),
-        (ScoringUse::ScreenContext, "workbench.scoring.screenContext"),
-    ] {
-        for enabled in [true, false] {
-            let airk_core::service::ControlMethod::AgentSettingsApplyOwner { request } =
-                super::scoring_setting(&status, setting, enabled)
-            else {
-                panic!("expected the owner's settings request")
-            };
-            assert_eq!(request.expected_revision, "absent");
-            assert_eq!(request.changes.len(), 1);
-            assert_eq!(request.changes[0].key, key);
-            assert_eq!(request.changes[0].value, Some(Value::Bool(enabled)));
-        }
-    }
-    assert!(!text.contains("CPU fallback"));
-    status.availability = None;
-    status.verification = airk_core::workbench_scoring::Verification::IntegrityFailed;
-    let text = super::scoring_status_text(&status);
-    assert!(text.contains("CPU scorer: Idle"));
-    assert!(text.contains("files differ from this build"));
-    assert!(!text.contains("Verified:"));
 }
 
 #[test]

@@ -786,53 +786,7 @@ test('an index that was not searched is named with its reason, and Type repeats 
   }, answer);
 });
 
-test('a search says once that its results are not locally scored, and why', options, async () => {
-  let enabled = false, reason;
-  const status = { schema: 'airk.workbench.scoring-status/3', screen_context_enabled: true, model: 'Alibaba-NLP/gte-reranker-modernbert-base',
-    model_revision: 'f7481e6055501a30fb19d090657df9ec1f79ab2c', catalog_sha256: '84'.repeat(32), configuration_revision: 'absent',
-    target: 'x86_64-pc-windows-msvc', verification: 'verified', availability: 'verified', ordinary_retrieval: true };
-  const answer = async (operation, body) => {
-    if (operation === 'workbench.scoring_status') return { scoring: { ...status, search_enabled: enabled } };
-    if (operation !== 'search.call' || !reason) return undefined;
-    if (body.method.tools_call.tool !== 'airk_search') return undefined;
-    const value = passages(body, { from: 1, count: 2 });
-    value.result._meta = { 'airk.workbench.search-scoring/1':
-      { state: 'ordinary', scope: value.result.structuredContent.selection.selection, reason } };
-    return value;
-  };
-  await withWorkbench(searchPage, async ({ browser, user }) => {
-    const details = `document.querySelector('main section.wk-task > details')`, label = `${details}?.querySelector('summary').textContent`;
-    const search = async words => { await user.type(SEARCH_BOX, words); await user.key('Enter'); await user.see(`${ROWS}.length > 0 && !document.querySelector('main [role=status]')?.innerText.includes('Searching')`); };
-    const once = async text => assert.equal((await browser.evaluate(`document.querySelector('main').textContent`)).split(text).length, 2, text);
-    await user.see(SEARCH_BOX);
-    await search(question);
-    await user.see(`${label}?.includes('local scoring is off')`);
-    assert.equal(await browser.evaluate(`${details}.open`), false);
-    await once('Showing index order because local scoring is off.');
-    await user.press(`${details}.querySelector('summary')`);
-    await user.see(SAYS('Showing index order because local scoring is off.'));
-    await captureScene(browser, 'browser-scoring-off');
-    await user.press(`${details}.querySelector('summary')`);
-    await user.see(`!${details}.open`);
-
-    // A search by document name never uses the model, so nothing is missing from it.
-    await user.choose(MENU('Type'), 'documents');
-    await user.see(`!${label}?.includes('scoring')`);
-    await user.choose(MENU('Type'), 'passages');
-    await user.see(`${label}?.includes('local scoring is off')`);
-
-    // Once it is on again, the next search has no such line. A model that could not help says so in the same place.
-    enabled = true;
-    await search(question);
-    await user.see(`${label} && !${label}.includes('scoring')`);
-    reason = 'timed_out';
-    await search(question);
-    await user.see(`${label}?.includes('scoring did not finish in time')`);
-    await once('Showing index order because scoring did not finish in time.');
-  }, answer);
-});
-
-test('passages appear while outlines are pending, scored order toggles, busy index does not auto-retry, and a superseded search is dropped', options, async () => {
+test('passages appear in native order while outlines are pending, busy index does not auto-retry, and a superseded search is dropped', options, async () => {
   const index = indexes[0];
   let outlineCalls = 0;
   let outlineRequest;
@@ -883,13 +837,6 @@ test('passages appear while outlines are pending, scored order toggles, busy ind
       origin: { index_id: index.id, project_ids: [project], source_root_id: index.rootId,
         source_relative_path: 'src/csv.rs', publication_ref: { member: 0 } },
     }));
-    value.result._meta = {
-      'airk.workbench.search-scoring/1': {
-        state: 'scored', scope: data.selection.selection, availability: 'verified', profile_sha256: '09'.repeat(32),
-        ordinary_count: 3, eligible_count: 3,
-        scored: [{ ordinary_rank: 2, score: 0.9, scored_passage_tokens: 30 }, { ordinary_rank: 1, score: 0.6 }],
-      },
-    };
     value.result.content = [{ type: 'text', text: JSON.stringify(data) }];
     return value;
   };
@@ -900,19 +847,11 @@ test('passages appear while outlines are pending, scored order toggles, busy ind
       await user.type(SEARCH_BOX, fixtureQuery);
       await user.key('Enter');
 
-      // Passages appear before the held outline finishes, with Search ready again and scored order active.
+      // Passages appear before the held outline finishes and Search is ready again.
       await user.see(SAYS('3 matches · 1 of 1 index searched'));
       assert.equal(await browser.evaluate(`${BUTTON('Search')}.disabled`), false);
       const excerpts = () => browser.evaluate(`${ROWS}.map(row => row.querySelector('.wk-result-excerpt')?.textContent)`);
-      assert.deepEqual(await excerpts(), ['Second', 'First', 'Third'].map(label => fixtureQuery + ' ' + label));
-      assert.match(await browser.evaluate(`document.querySelector('main .wk-score')?.title ?? ''`), /0[.]90.*position before scoring 2.*30 tokens/);
-      assert.equal(await browser.evaluate(`document.querySelector('main .wk-score')?.innerText`), 'Score 0.90');
-      await user.see(SAYS('Locally scored'));
-
-      await user.press(BUTTON('Show ordinary order'));
       assert.deepEqual(await excerpts(), ['First', 'Second', 'Third'].map(label => fixtureQuery + ' ' + label));
-      assert.equal(await browser.evaluate(`document.querySelectorAll('main .wk-score').length`), 0);
-      await user.see(BUTTON('Show scored order'));
 
       // Releasing the outline records one shared outline read for all 3 passages in src/csv.rs and groups the note in Details.
       releaseOutline.resolve();

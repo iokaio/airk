@@ -38,8 +38,6 @@ export const DESTINATIONS = [
     icon: 'M3 5h18v5H3zM3 14h18v5H3zM6 7.5h.01M6 16.5h.01' },
   { id: 'records', label: 'Record settings', browser: 'records', vscode: 'records',
     icon: 'M9 5h12M9 12h12M9 19h12M2 5l1 1 2-2M2 12l1 1 2-2M2 19l1 1 2-2' },
-  { id: 'scoring', label: 'Local scoring status', browser: 'scoring', vscode: 'scoring',
-    icon: 'M4 7h16M4 17h16M8 4v6M16 14v6' },
   { id: 'search', label: 'Search and evidence', browser: 'search',
     icon: 'M10.5 3a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15M16 16l5 5' },
   { id: 'review', label: 'Review', browser: 'search',

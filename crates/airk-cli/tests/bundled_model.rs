@@ -7,7 +7,7 @@ use std::{fs, process::Command};
 
 #[cfg(all(feature = "bundled-model", feature = "local-inference"))]
 #[test]
-fn model_smoke_reports_both_embedded_cpu_models() -> Result<()> {
+fn model_smoke_reports_the_embedded_encoder() -> Result<()> {
     let output = Command::new(env!("CARGO_BIN_EXE_airksvc"))
         .arg("--verify-model-smoke")
         .output()?;
@@ -22,37 +22,14 @@ fn model_smoke_reports_both_embedded_cpu_models() -> Result<()> {
     assert_eq!(report["candle_version"], "0.11.1");
     assert_eq!(report["dimensions"], 384);
     assert_eq!(report["repeat_equal"], true);
-    assert_eq!(
-        report["scorer"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from([
-            "model",
-            "revision",
-            "catalog_sha256",
-            "profile_sha256",
-            "logit"
-        ]),
-    );
-    assert_eq!(
-        report["scorer"]["model"],
-        "Alibaba-NLP/gte-reranker-modernbert-base"
-    );
-    assert!(
-        report["scorer"]["logit"]
-            .as_f64()
-            .is_some_and(f64::is_finite)
-    );
+    assert!(report.get("scorer").is_none());
     Ok(())
 }
 
-#[cfg(all(feature = "bundled-model", feature = "gte-model-tests"))]
+#[cfg(all(feature = "bundled-model", feature = "local-inference"))]
 #[test]
-#[ignore = "measure both embedded CPU models with the frozen qualification inputs"]
-fn measure_resident_models_on_frozen_inputs() -> Result<()> {
+#[ignore = "measure the encoder with the frozen qualification inputs"]
+fn measure_resident_encoder_on_frozen_inputs() -> Result<()> {
     use airk_host::bundled_assets::EmbeddedAssets;
     use std::{sync::Arc, time::Instant};
 
@@ -79,11 +56,6 @@ fn measure_resident_models_on_frozen_inputs() -> Result<()> {
             ensure!(vector.len() == 384 && vector.iter().all(|x| x.is_finite()));
         }
         let elapsed = start.elapsed();
-        let scorer = airk_service::scoring_qualification::verify_runtime(true)?;
-        ensure!(scorer["tolerance_passed"] == true && scorer["timing"]["pairs"] == 10);
-        ensure!(scorer["peak_resident_bytes"].as_u64().unwrap_or_default() > 0);
-        // Keep the encoder resident through the scorer's process peak observation.
-        drop(encoder);
         eprintln!(
             "resident_model_measurement={}",
             serde_json::json!({
@@ -91,7 +63,6 @@ fn measure_resident_models_on_frozen_inputs() -> Result<()> {
                 "embedding_inputs": "fixtures/inference-reference/minilm-inputs.json",
                 "texts": texts.len(), "minilm_cold_load_ms": cold.as_secs_f64() * 1000.0,
                 "texts_per_second": texts.len() as f64 / elapsed.as_secs_f64(),
-                "scorer": scorer,
             })
         );
         Ok(())

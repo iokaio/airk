@@ -1071,9 +1071,9 @@ preserves their fields and original failure and deadline semantics.
 
 ## Workbench search and find-code streams
 
-Text output writes the evidence body as JSON on stdout and reports scored
-order or ordinary-order fallback on stderr. JSON output writes the full
-response envelope, including its scoring metadata, on stdout.
+Text output writes the evidence body as JSON on stdout. JSON output writes the
+full response envelope on stdout. Passage Search and Find Code preserve the
+native result order.
 
 ## Invoke deadline
 
@@ -1240,8 +1240,6 @@ their owning contracts.
 Linux and macOS broker the same Workbench owner frames over an inherited
 private Unix socket. The host verifies that both streams identify its
 live native launcher before reading owner frames.
-
-**CPU scoring in I2.** Scored Search reports `eligible_count` and optional `scored_query_tokens`. A shortened position carries `scored_passage_tokens`. Scored Screen context reports `eligible_count`, optional `truncated` items and optional `scored_query_tokens`. Both `eligible_count` fields can report up to 10. An ordinary-order result carries the native read refusal. The scoring status is available through I3 and the owner channel. [Decision 86](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Installer hook removal
 

@@ -12,30 +12,7 @@ use airk_core::{
 };
 use airk_ipc::endpoint::{Listener, endpoint, prepare_root, read_message, write_message};
 use serde_json::{Value, json};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
-
-struct PublishedSearchOutput {
-    bytes: Vec<u8>,
-    lines: Arc<AtomicUsize>,
-}
-
-impl Write for PublishedSearchOutput {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.bytes.extend_from_slice(bytes);
-        self.lines.fetch_add(
-            bytes.iter().filter(|&&byte| byte == b'\n').count(),
-            Ordering::SeqCst,
-        );
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy)]
 enum Change {
@@ -289,12 +266,8 @@ async fn exercise_observing_review(
     let live = head.clone();
     let ordinary_calls = Arc::new(Mutex::new(0));
     let refusal_calls = ordinary_calls.clone();
-    let result_lines = Arc::new(AtomicUsize::new(0));
-    let published = Arc::clone(&result_lines);
     let (done, mut finished) = tokio::sync::oneshot::channel::<()>();
     let serve = async move {
-        let mut status_calls = 0;
-        let mut held_status = None;
         loop {
             let mut stream = tokio::select! {
                 _ = &mut finished => break,
@@ -470,23 +443,7 @@ async fn exercise_observing_review(
                     assert_eq!(arguments["index_ids"], json!([INDEX]));
                     assert_eq!(arguments["member_availability"], "report");
                     if tool == "airk_search" {
-                        if command == "/scoring-off-search" && arguments["query"] == "refused" {
-                            let result = json!({"isError": true, "structuredContent": {"error": {
-                                "code": "read_failed",
-                                "message": "The fixture refused this search."
-                            }}});
-                            write_message(
-                                &mut stream,
-                                &ControlResponse::ToolResult { result },
-                                wait,
-                            )
-                            .await?;
-                            continue;
-                        }
                         assert_eq!(arguments["query"], "settlement");
-                        if command == "/scoring-off-search" && status_calls == 1 {
-                            assert_eq!(arguments["cursor"], "fixture-continuation");
-                        }
                     } else {
                         assert_eq!(tool, "airk_status");
                     }
@@ -568,59 +525,7 @@ async fn exercise_observing_review(
                     .await?;
                     continue;
                 }
-                ControlMethod::WorkbenchScoring {
-                    request: ScoringRequest::Status,
-                } if command == "/scoring-off-search" => {
-                    status_calls += 1;
-                    assert_eq!(
-                        published.load(Ordering::SeqCst),
-                        status_calls,
-                        "Search must publish its native result before the status request"
-                    );
-                    match status_calls {
-                        1 => {}
-                        2 => {
-                            held_status = Some(stream);
-                            continue;
-                        }
-                        3 => {
-                            assert!(held_status.take().is_some());
-                            write_message(
-                                &mut stream,
-                                &ControlResponse::Failure {
-                                    code: "registry_busy".into(),
-                                },
-                                wait,
-                            )
-                            .await?;
-                            continue;
-                        }
-                        _ => panic!("A refused search must not query scoring status"),
-                    }
-                    let scoring = ScoringStatus {
-                        schema: airk_core::workbench_scoring::STATUS_SCHEMA.into(),
-                        configuration_revision: "fixture-settings".into(),
-                        search_enabled: false,
-                        screen_context_enabled: true,
-                        target: None,
-                        model: "Fixture scorer".into(),
-                        model_revision: "fixture".into(),
-                        catalog_sha256: Sha256Digest::from_bytes([0xcd; 32]),
-                        verification: airk_core::workbench_scoring::Verification::Verified,
-                        availability: None,
-                        ordinary_retrieval: true,
-                    };
-                    write_message(
-                        &mut stream,
-                        &ControlResponse::WorkbenchScoring { scoring },
-                        wait,
-                    )
-                    .await?;
-                    continue;
-                }
-                ControlMethod::WorkbenchScoring { .. } | ControlMethod::WindowClose { .. } => {
-                    Value::Null
-                }
+                ControlMethod::WindowClose { .. } => Value::Null,
                 other => panic!(
                     "unexpected control method: {}",
                     serde_json::to_value(other)?
@@ -651,10 +556,7 @@ async fn exercise_observing_review(
         );
         chat.draft.context_enabled = true;
         chat.draft.attachment_budget_bytes = Some(4096);
-        let mut stdout = PublishedSearchOutput {
-            bytes: Vec::new(),
-            lines: result_lines,
-        };
+        let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut input = io::empty();
         let mut streams = Io {
@@ -689,39 +591,6 @@ async fn exercise_observing_review(
         assert_eq!(chat.search.passages.len(), 1);
         assert!(chat.search.binding.is_some() && chat.search.cursor.is_some());
         assert_eq!(chat.search.query, "settlement");
-        if command == "/scoring-off-search" {
-            let notice = "Showing index order because local scoring is off.";
-            assert_eq!(
-                chat.disclosures("Search", 0, None).matches(notice).count(),
-                1
-            );
-            for line in ["/more", "/search settlement"] {
-                chat.line(&mut cx, line.into(), |_| unreachable!()).unwrap();
-                assert_eq!(
-                    chat.disclosures("Search", 0, None).matches(notice).count(),
-                    1,
-                    "{line}"
-                );
-            }
-            let refusal = chat
-                .line(&mut cx, "/search refused".into(), |_| unreachable!())
-                .unwrap_err();
-            assert_eq!(refusal.code, "read_failed");
-            assert_eq!(refusal.message, "The fixture refused this search.");
-            assert!(chat.search.binding.is_none());
-            let output: Vec<Value> = String::from_utf8_lossy(&stdout.bytes)
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            assert_eq!(output.len(), 4);
-            assert_eq!(
-                output[3]["structuredContent"]["error"]["message"],
-                refusal.message
-            );
-            assert!(!String::from_utf8_lossy(&stdout.bytes).contains(notice));
-            assert_eq!(String::from_utf8_lossy(&stderr).matches(notice).count(), 3);
-            return;
-        }
         if command == "/review confirm" {
             chat.line(&mut cx, "/evidence add 1".into(), |_| unreachable!())
                 .unwrap();
@@ -1008,11 +877,7 @@ async fn exercise_observing_review(
             assert_eq!(receipt.attachment_budget_bytes, 4096);
             assert!(request.attachment_bytes().len() <= 4096);
             assert_eq!(receipt.included_item_ids, vec![item.id]);
-            assert!(
-                String::from_utf8(stdout.bytes)
-                    .unwrap()
-                    .contains("ledger.lookup")
-            );
+            assert!(String::from_utf8(stdout).unwrap().contains("ledger.lookup"));
         } else {
             let error = chat
                 .line(&mut cx, command.into(), |_| unreachable!())
@@ -1089,11 +954,6 @@ fn a_retained_fixture_survives_a_publication_change_only_inside_the_original_sco
 #[tokio::test]
 async fn single_index_search_reopens_and_attaches_the_returned_passage() -> anyhow::Result<()> {
     exercise(Change::None, "").await
-}
-
-#[tokio::test]
-async fn console_search_explains_disabled_local_scoring_once() -> anyhow::Result<()> {
-    exercise(Change::None, "/scoring-off-search").await
 }
 
 #[tokio::test]
@@ -1216,7 +1076,6 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
                         status: SnapshotStatus::Changed,
                     },
                 ],
-                screen_context_scoring: None,
                 billing: WorkbenchBilling::Unknown,
             }
         }
@@ -1782,7 +1641,7 @@ pub(super) async fn screen_evidence_fixture() -> anyhow::Result<(Panels, Panels)
                 "working_directory":".","intended_write_folder":null,"history":{"kind":"fresh"},
                 "turn_kind":"work","effective_edit_mode":"ask_before_editing","permission_revision":null
             })).unwrap(),
-            allow_subagents: false, send_anyway: false, screen_context_scoring: None, evidence_warnings: vec![],
+            allow_subagents: false, send_anyway: false, evidence_warnings: vec![],
         };
         let mut activity = activity::TurnActivity::begin(&chat, &review, &turn).unwrap();
         let trail = serde_json::from_value(json!({
@@ -2189,9 +2048,7 @@ async fn management_return_after_change(released: bool) -> anyhow::Result<()> {
                         json!({"isError":false,"structuredContent":observed})
                     }
                 }
-                ControlMethod::WindowClose { .. } | ControlMethod::WorkbenchScoring { .. } => {
-                    Value::Null
-                }
+                ControlMethod::WindowClose { .. } => Value::Null,
                 other => panic!(
                     "Unexpected replacement grant, window or project read: {}",
                     serde_json::to_value(other)?
@@ -2299,7 +2156,7 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
         binding:serde_json::from_value(json!({"adapter_id":"codex","adapter_version":"fixture","executable":"fixture",
             "destination":"Fixture","working_directory":".","intended_write_folder":null,"history":{"kind":"fresh"},
             "turn_kind":"work","effective_edit_mode":"ask_before_editing","permission_revision":null})).unwrap(),
-        allow_subagents: false, send_anyway: false, screen_context_scoring: None, evidence_warnings: vec![] };
+        allow_subagents: false, send_anyway: false, evidence_warnings: vec![] };
     let receipt = json!({"owner_id":owner,"process_owner_id":owner,"conversation_id":conversation,"click_id":click,
         "packet_id":packet_id,"packet_sha256":review.receipt.packet_sha256,"read_scope_id":chat.draft.read_scope_id,
         "adapter_id":"codex","adapter_version":"fixture","executable":"fixture","destination":"Fixture",
@@ -2422,49 +2279,6 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
     }
 }
 
-#[test]
-fn console_context_scoring_labels_ranked_and_ordinary_items_without_ids() {
-    use airk_core::workbench_packet::ScreenOperation;
-    let scope = "cc".repeat(32).parse().unwrap();
-    let evidence = [
-        EvidenceDraft::screen(
-            "a".repeat(32).parse().unwrap(),
-            ScreenOperation::SessionMap,
-            scope,
-            "Component relationships".into(),
-        )
-        .unwrap(),
-        EvidenceDraft::screen(
-            "b".repeat(32).parse().unwrap(),
-            ScreenOperation::RelatedCode,
-            scope,
-            "Nearby code".into(),
-        )
-        .unwrap(),
-    ];
-    let selection = serde_json::from_value(json!({
-        "ordinary_selected_item_ids": ["a".repeat(32)],
-        "scoring": {"state":"scored", "ranked_item_ids":["b".repeat(32), "a".repeat(32)],
-            "ordinary_count":3, "eligible_count":3, "profile_sha256":"c".repeat(64),
-            "truncated":[{"item_id":"b".repeat(32), "scored_passage_tokens":300}]}
-    }))
-    .unwrap();
-    assert_eq!(
-        context_scoring_text(&selection, &evidence),
-        "Scored 2 of 3 eligible screen items, in relevance order: Related code, Session map. Scored 2 of the first 3 screen items before the time limit; the rest are unscored. Long passages were scored on their first tokens: Related code (300 tokens).\nUnscored selection: Session map."
-    );
-    let selection = ContextSelection {
-        scoring: ContextScoring::Ordinary {
-            reason: airk_core::workbench_scoring::ReadRefusal::TimedOut,
-        },
-        ordinary_selected_item_ids: selection.ordinary_selected_item_ids,
-    };
-    assert_eq!(
-        context_scoring_text(&selection, &evidence),
-        "Using the unscored selection because local scoring reached its time or work limit.\nUnscored selection: Session map."
-    );
-}
-
 #[tokio::test]
 async fn cut_attachment_restores_the_matching_line_from_the_same_publication() -> anyhow::Result<()>
 {
@@ -2524,55 +2338,16 @@ fn console_search_numbers_excerpts_in_display_order() {
     let mut row = source["ranking"][0].clone();
     row["result_pointer"] = json!("/members/0/result/hits/1");
     source["ranking"].as_array_mut().unwrap().push(row);
-    let load = || search::SearchPage::read("settlement", &source).unwrap();
-    let mut result = json!({"_meta":{"airk.workbench.search-scoring/1":{
-        "scope":source["selection"]["selection"],"state":"scored","availability":"verified",
-        "ordinary_count":2,"eligible_count":2,"profile_sha256":"a".repeat(64),
-        "scored":[{"ordinary_rank":2,"score":0.9,"scored_passage_tokens":480},{"ordinary_rank":1,"score":0.1}]
-    }}});
-    let page = load().with_scoring(&result).unwrap();
-    assert_eq!(page.display_positions(), vec![1, 0]);
-    assert_eq!(page.passage("1").unwrap().hit.text, "A second excerpt");
-    assert!(page.summary().lines().any(|line| line.starts_with("1  ")));
+    let page = search::SearchPage::read("settlement", &source).unwrap();
     assert_eq!(
-        page.passage("2").unwrap().hit.text,
+        page.passage("1").unwrap().hit.text,
         page.passages[0].hit.text
     );
-    assert!(
-        page.summary()
-            .contains("Long passages were scored on their first tokens: passage 1 (480 tokens).")
-    );
-    // The time limit ended scoring after the first of two eligible passages.
-    let mut early = result.clone();
-    early["_meta"]["airk.workbench.search-scoring/1"]["scored"] =
-        json!([{"ordinary_rank":1,"score":0.4}]);
-    let stopped = load().with_scoring(&early).unwrap();
-    assert_eq!(stopped.display_positions(), vec![0, 1]);
-    assert!(stopped.summary().contains(
-        "Scored 1 of the first 2 results before the time limit; the rest are in ordinary order."
-    ));
-    // The eligible count must account for both passages.
-    early["_meta"]["airk.workbench.search-scoring/1"]["eligible_count"] = json!(1);
-    assert!(load().with_scoring(&early).is_none());
+    assert_eq!(page.passage("2").unwrap().hit.text, "A second excerpt");
+    assert!(page.summary().lines().any(|line| line.starts_with("1  ")));
     let view = views::Panels::search(&page, &Default::default());
     assert_eq!(view.choices[0].command, "/excerpt 1");
     assert_eq!(view.choices[1].command, "/excerpt 2");
-    assert!(
-        !page
-            .summary()
-            .contains("Passage numbers refer to ordinary order")
-    );
-    result["_meta"]["airk.workbench.search-scoring/1"] = json!({
-        "state":"ordinary","reason":"timed_out","scope":source["selection"]["selection"]
-    });
-    let page = load().with_scoring(&result).unwrap();
-    assert_eq!(page.display_positions(), vec![0, 1]);
-    assert!(
-        page.summary()
-            .contains("Showing ordinary order because local scoring missed its deadline")
-    );
-    result["_meta"]["airk.workbench.search-scoring/1"]["scope"]["catalog_revision"] = json!(999);
-    assert!(load().with_scoring(&result).is_none());
 }
 
 #[test]
@@ -2593,45 +2368,6 @@ fn queued_numbered_passage_commands_require_the_current_search_display() {
     ] {
         assert!(check_numbered_search_command(command, true).is_ok());
     }
-}
-
-#[test]
-fn console_search_accepts_ten_scored_candidates_and_rejects_eleven() {
-    let mut source = observation(Change::None);
-    let hit = source["members"][0]["result"]["hits"][0].clone();
-    let rank = source["ranking"][0].clone();
-    for position in 1..12 {
-        source["members"][0]["result"]["hits"]
-            .as_array_mut()
-            .unwrap()
-            .push(hit.clone());
-        let mut row = rank.clone();
-        row["result_pointer"] = json!(format!("/members/0/result/hits/{position}"));
-        source["ranking"].as_array_mut().unwrap().push(row);
-    }
-    let load = || search::SearchPage::read("settlement", &source).unwrap();
-    let scores = |count: u32| {
-        (1..=count)
-            .rev()
-            .map(|rank| json!({"ordinary_rank":rank,"score":f64::from(rank) / 12.0}))
-            .collect::<Vec<_>>()
-    };
-    let key = "airk.workbench.search-scoring/1";
-    let mut result = json!({"_meta":{(key):{
-        "scope":source["selection"]["selection"],"state":"scored","availability":"verified",
-        "ordinary_count":12,"eligible_count":10,"profile_sha256":"a".repeat(64),
-        "scored":scores(10)
-    }}});
-    let page = load().with_scoring(&result).unwrap();
-    assert_eq!(
-        page.display_positions(),
-        [9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 10, 11]
-    );
-
-    result["_meta"][key]["scored"] = json!(scores(11));
-    assert!(load().with_scoring(&result).is_none());
-    result["_meta"][key]["eligible_count"] = json!(11);
-    assert!(load().with_scoring(&result).is_none());
 }
 
 #[tokio::test]

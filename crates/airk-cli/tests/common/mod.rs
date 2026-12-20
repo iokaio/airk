@@ -185,83 +185,6 @@ pub struct Service {
     pub project: ProjectRegistration,
 }
 
-fn scorer_startup_codes(control: &Path) -> Vec<String> {
-    airk_host::service_logs::recent(control, 24)
-        .map(|page| {
-            page.records
-                .into_iter()
-                .rev()
-                .take_while(|record| {
-                    record.kind != airk_core::service_logs::LogKind::ServiceStarted
-                })
-                .filter_map(|record| record.code)
-                .filter(|code| code.starts_with("gte_startup_") || code.starts_with("gte_host_"))
-                .take(8)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Compare native views only after the embedded scorer's startup attempt settles.
-pub(crate) async fn scorer_settled(control: &Path) -> anyhow::Result<()> {
-    use airk_core::workbench_scoring::{GTE_COLD_MS, Request, Verification};
-
-    if !cfg!(feature = "local-inference") {
-        return Ok(());
-    }
-    let started = Instant::now();
-    // A resource reconfiguration can wait for an earlier warm-up to retire.
-    // Allow two cold attempts and one cold-budget interval for observation.
-    let deadline = started + Duration::from_millis(3 * GTE_COLD_MS);
-    let mut observation = String::from("no status reply");
-    while Instant::now() < deadline {
-        let reply = tokio::time::timeout_at(
-            deadline.into(),
-            airk_cli::service_runtime::request(
-                control,
-                Method::WorkbenchScoring {
-                    request: Request::Status,
-                },
-            ),
-        )
-        .await;
-        let Ok(reply) = reply else { break };
-        if let Ok(Response::WorkbenchScoring { scoring }) = &reply
-            && (scoring.availability.is_some()
-                || !(scoring.search_enabled || scoring.screen_context_enabled)
-                || matches!(
-                    scoring.verification,
-                    Verification::Missing | Verification::IntegrityFailed
-                ))
-        {
-            if std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").is_some() {
-                diagnostic(&format!(
-                    "scorer settled after {} ms; latest startup phases {:?}",
-                    started.elapsed().as_millis(),
-                    scorer_startup_codes(control)
-                ));
-            }
-            return Ok(());
-        }
-        observation = match &reply {
-            Ok(reply) => serde_json::to_string(reply)?,
-            Err(error) => format!("{error:#}"),
-        };
-        tokio::time::sleep_until(
-            deadline
-                .min(Instant::now() + Duration::from_millis(25))
-                .into(),
-        )
-        .await;
-    }
-    anyhow::bail!(
-        "the embedded scorer did not settle after {} ms; latest startup phases {:?}; last status {}",
-        started.elapsed().as_millis(),
-        scorer_startup_codes(control),
-        observation.chars().take(1024).collect::<String>()
-    )
-}
-
 /// Run `future` on its own current-thread runtime on its own thread, so a
 /// caller inside an async runtime does not nest runtimes.
 pub fn block_on<T: Send>(
@@ -837,9 +760,6 @@ impl Service {
             );
             std::thread::sleep(Duration::from_millis(25));
         }
-        runtime
-            .block_on(scorer_settled(&service.control))
-            .unwrap_or_else(|error| panic!("owned service fixture refused: {error:#}"));
         diagnostic("registration request started");
         let registered = service.request(Method::Register {
             project: service.project.clone(),

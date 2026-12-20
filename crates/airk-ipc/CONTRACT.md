@@ -114,9 +114,8 @@ delivery. A typed `registry_busy` response includes the minimum retry delay.
 The optional control retry loop honors that delay and the original deadline.
 A legacy `registry_busy` failure keeps its existing retry schedule.
 
-Screen-context scoring has a 15-second response allowance. This gives the
-service time to finish the 12-second scoring request and deliver its partial
-result. Scoring status keeps the ordinary five-second response allowance.
+The retired Workbench scoring method is an unknown variant at I1 request
+decoding. It is refused before dispatch. [Decision 177](../../docs/campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim)
 
 ## Interface
 

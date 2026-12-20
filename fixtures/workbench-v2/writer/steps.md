@@ -2,7 +2,7 @@
 
 Screens 12–14. Start from the guide sentence and accept wording a second editor can check without the chat.
 
-Index `workspace/manuscript`, `workspace/contracts`, and `workspace/qa-exports`. Local scoring may stay off. Keep `revision-bindings.md` open.
+Index `workspace/manuscript`, `workspace/contracts`, and `workspace/qa-exports`. Keep `revision-bindings.md` open.
 
 ## Procedure
 

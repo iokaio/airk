@@ -21,8 +21,6 @@ pub const MAX_CHANGE_BYTES: usize = 1_024;
 pub const FIND_CONCISE_BYTES: usize = 8 * 1024;
 pub const RELATED_CONCISE_BYTES: usize = 12 * 1024;
 pub const DETAIL_BYTES: usize = 32 * 1024;
-/// Candidates needed before the local model may reorder (decision A12).
-pub const RERANK_MIN_CANDIDATES: usize = 12;
 
 /// The typed error of both tools (decision A11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser Workbench reads use explicit per-request scope for the bookmarked project.
-import type { QualifiedOrigin, WorkbenchSearchScoring } from '../../contracts-gen/i3';
-import { combinedRows, scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
+import type { QualifiedOrigin } from '../../contracts-gen/i3';
+import { combinedRows, validateSearchScope } from '../../vscode/src/explorerSearch';
 import { plainFailure } from '../../vscode/src/explorerErrors';
 import { citationRead, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
 import { watchLabel, type TreeFile, type TreeSearch } from './browserProjectTree';
@@ -286,26 +286,9 @@ export type WorkbenchSearchResult = {
   outlineEntries?: ReturnType<typeof outlineHeadings>;
   native: NativePacket[];
   selection?: Selection;
-  scoring?: WorkbenchSearchScoring;
-  /** The row of each scored result, in the order of the scores. A result without a row of its own has none. */
-  scoredCodeIds?: readonly (string | undefined)[];
-  scoredCount?: number;
   /** How to ask for the next page. It stays with the list on view when the project is read again. */
   continuation?: SearchContinuation;
 };
-
-/** Finds the row of each scored result. The best score of a row counts, and a result that is not on view has no row. */
-function scoredRows(body: Record<string, unknown>, citations: readonly SearchCitation[], scored: readonly { ordinary_rank: number }[]) {
-  const byPointer = new Map(citations.map(citation => [citation.resultPointer, citation]));
-  const taken = new Set<string>();
-  return scored.map(({ ordinary_rank }) => {
-    const item = fields((Array.isArray(body.ranking) ? body.ranking : [])[ordinary_rank - 1]);
-    const row = byPointer.get(string(item.result_pointer));
-    if (!row || row.indexId !== item.index_id || taken.has(row.key)) return undefined;
-    taken.add(row.key);
-    return row.key;
-  });
-}
 
 type SearchContinuation = {
   tool: string;
@@ -361,16 +344,14 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
 
   /** A read that a newer catalog refused goes out again when the folders are the same. Only the last packet is retained. */
   const read = async (selection: Selection, tool: string, args: Record<string, unknown>,
-      check: CheckCurrent, retain: (packet: NativePacket) => void,
-      scoring?: (value: WorkbenchSearchScoring | undefined) => void, materialized = false) => {
+      check: CheckCurrent, retain: (packet: NativePacket) => void, materialized = false) => {
     let last: NativePacket | undefined;
     try {
-      return await onCurrentSelection(selection, current => readAt(current, tool, args, check, packet => { last = packet; }, scoring, materialized));
+      return await onCurrentSelection(selection, current => readAt(current, tool, args, check, packet => { last = packet; }, materialized));
     } finally { if (last) retain(last); }
   };
   const readAt = async (selection: Selection, tool: string, args: Record<string, unknown>,
-      check: CheckCurrent, retain: (packet: NativePacket) => void,
-      scoring?: (value: WorkbenchSearchScoring | undefined) => void, materialized = false) => {
+      check: CheckCurrent, retain: (packet: NativePacket) => void, materialized = false) => {
     check();
     // Explicit subset fields keep singleton reads on the combined owner too.
     const arguments_ = tool === 'airk_query_scope'
@@ -410,12 +391,11 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     const verified = await confirmedMetadata(metadata, searchBody(original), check);
     check();
     if (!returnedSearchScopeMatches(verified, binding, true)) throw Error('AIRK answered for other folders than the ones you searched. Search again.');
-    if (scoring) {
-      const envelope = original.status === 'tool_result' ? fields(original.result) : original;
-      scoring(scoredSearch(fields(envelope._meta)[SEARCH_SCORING_META], verified, {
+    if (tool === 'airk_search' || tool === 'airk_find_code') {
+      validateSearchScope(verified, {
         owner: 'admin', identity: binding.scopeIdentity, revision: binding.catalogRevision,
         indexes: binding.indexIds, projects: binding.projectIds,
-      }));
+      });
     }
     retain({ operation: tool, request, response: reply });
     // Project the original native JSON so that agent pointers and publication
@@ -503,7 +483,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     const input = citationRead({ path: citation.path, revision: citation.revision, start, end });
     const raw = await read(projectSelection(project, [citation.indexId]), input.tool,
       { ...input.arguments, max_bytes: end > start ? 32768 : input.arguments.max_bytes, origin_publication: citation.revision },
-      check, () => {}, undefined, true);
+      check, () => {}, true);
     const rows = combinedRows(raw);
     const hit = rows?.length === 1 ? rows[0] : undefined;
     if (!hit || hit.origin.index_id !== citation.indexId || hit.origin.project_ids.length !== 1 || hit.origin.project_ids[0] !== project.id
@@ -574,7 +554,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         const payload = await read(selection, input.tool, arguments_, current, observed => {
           packet = observed;
           retain(observed);
-        }, undefined, materialized);
+        }, materialized);
         if (!packet) throw Error('AIRK gave an answer that this page cannot use. Try again.');
         return { payload, observation: packet };
       };
@@ -640,11 +620,8 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         : kind === 'code' ? defaultCodeSearch(query)
         : { tool: 'airk_document_facts', arguments: { name: query, limit: 32, max_bytes: 65536, compact: false } };
       let raw: Record<string, unknown>;
-      let annotation: WorkbenchSearchScoring | undefined;
       const ask = () => read(selection, toolInput.tool, toolInput.arguments, check,
-        packet => result.native.push(packet),
-        kind === 'passages' ? scoring => { result.scoring = scoring; }
-          : kind === 'code' ? value => { annotation = value; } : undefined);
+        packet => result.native.push(packet));
       try {
         raw = await ask();
         // A search inside a file is a new question about that file, so it goes to the version that the index holds now.
@@ -681,7 +658,6 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         result.citations = projected.citations.map(hit => ({ ...hit, title: passageTitle(hit, []) }));
         result.coverage.push(...projected.coverage);
         result.partial ||= projected.partial;
-        if (result.scoring) result.scoredCount = result.citations.length;
         if (!projected.coverage.some(row => row.state === 'complete' || row.state === 'partial') && !result.citations.length) {
           const cause = firstMemberError(raw);
           throw searchFailureError(string(cause?.message) || string(cause?.code) || 'Search could not be completed.', cause, result);
@@ -713,11 +689,6 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       const rows = new Map<string, SearchCitation>();
       for (const citation of projected.citations) if (!rows.has(citation.key)) rows.set(citation.key, citation);
       const citations = [...rows.values()];
-      if (annotation) {
-        if (annotation.state === 'scored') result.scoredCodeIds = scoredRows(raw, projected.citations, annotation.scored);
-        result.scoring = annotation;
-        result.scoredCount = citations.length;
-      }
       result.citations = citations;
       result.coverage.push(...projected.coverage);
       result.partial ||= projected.partial;

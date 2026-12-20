@@ -1018,26 +1018,6 @@
    ]
   },
   {
-   "operation": "workbench.scoring_status",
-   "method": "WorkbenchScoring.Status",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local_read"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ]
-  },
-  {
    "operation": "search.select_scope",
    "method": "AdminScopeGrant",
    "plane": "evidence",
@@ -1769,13 +1749,6 @@
   }
  ],
  "never_over_http": [
-  {
-   "item": "workbench_scoring_owner",
-   "methods": [
-    "WorkbenchScoring.ScoreScreenContext"
-   ],
-   "reason": "Screen-context scoring requires the private owner channel."
-  },
   {
    "item": "bearer_credentials",
    "methods": [],

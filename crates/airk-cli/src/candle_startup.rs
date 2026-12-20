@@ -23,17 +23,7 @@ pub(super) unsafe fn configure() -> Result<()> {
             airk_cli::setup_role::installed_locations()?
                 .map(|locations| PathBuf::from(locations.state))
         }
-        None if args.get(1).and_then(|s| s.to_str()).is_some_and(|s| {
-            matches!(
-                s,
-                "--verify-model-smoke"
-                    | "--verify-workbench-scoring-runtime"
-                    | "--verify-workbench-scoring-threads"
-            )
-        }) =>
-        {
-            None
-        }
+        None if args.get(1).and_then(|s| s.to_str()) == Some("--verify-model-smoke") => None,
         _ => return Ok(()),
     };
     let mut settings = Default::default();
@@ -65,7 +55,7 @@ pub(super) unsafe fn configure() -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, windows, feature = "gte-model-tests"))]
+#[cfg(all(test, windows, feature = "local-inference"))]
 mod tests {
     use anyhow::{Context, Result, ensure};
     use std::sync::Arc;
@@ -88,8 +78,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "native Windows measurement with both authenticated checkpoints and fixed pool settings"]
-    fn measure_threads_with_both_embedded_models() -> Result<()> {
+    #[ignore = "native Windows measurement with the authenticated encoder checkpoint and fixed pool settings"]
+    fn measure_threads_with_embedded_encoder() -> Result<()> {
         use airk_host::bundled_assets::EmbeddedAssets;
         let rayon = std::env::var("RAYON_NUM_THREADS")?;
         let barrier = std::env::var("CANDLE_NUM_THREADS")?;
@@ -107,13 +97,9 @@ mod tests {
                 .embed_text("cobalt harbor")?
                 .context("empty vector")?;
             let after_encoder = threads()?;
-            let scorer = airk_service::scoring_qualification::verify_runtime(false)?;
-            let after_scorer = threads()?;
-            ensure!(scorer["tolerance_passed"] == true && scorer["engine"] == "candle-cpu");
             ensure!(encoder.embed_text("cobalt harbor")?.as_ref() == Some(&original));
             eprintln!(
-                "Candle pools rayon={rayon} barrier={barrier} threads_before={before} after_minilm={after_encoder} after_gte={after_scorer} both_models_peak_rss_bytes={}",
-                scorer["peak_resident_bytes"]
+                "Candle pools rayon={rayon} barrier={barrier} threads_before={before} after_minilm={after_encoder}"
             );
             Ok(())
         })??;

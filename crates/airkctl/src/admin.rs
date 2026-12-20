@@ -11,7 +11,7 @@ use airk_core::{
 use std::{ffi::OsString, path::Path};
 
 /// The admin pages a route may open (contracts §4.5, U97).
-pub const PAGES: [&str; 13] = [
+pub const PAGES: [&str; 12] = [
     "overview",
     "index-library",
     "activity",
@@ -22,7 +22,6 @@ pub const PAGES: [&str; 13] = [
     "logs",
     "usage",
     "records",
-    "scoring",
     "search",
     "help",
 ];
@@ -32,7 +31,7 @@ fn failed(code: &str, message: &str) -> ErrorLine {
 }
 
 fn bookmark(project: Option<QueryProjectId>, page: Option<&str>) -> Result<String, ErrorLine> {
-    if project.is_some() && matches!(page, Some("records" | "scoring")) {
+    if project.is_some() && matches!(page, Some("records")) {
         return Err(failed(
             "admin_page_requires_service",
             "open this service bookmark without a project, then choose the project on the page",
@@ -449,16 +448,15 @@ mod tests {
     #[test]
     fn service_destinations_have_no_project_manage_spelling() {
         let project = "prj_01010101010101010101010101010101".parse().unwrap();
-        for page in ["records", "scoring"] {
-            assert_eq!(
-                bookmark(None, Some(page)).unwrap(),
-                format!("/admin/spaces/service/manage/{page}")
-            );
-            assert_eq!(
-                bookmark(Some(project), Some(page)).unwrap_err().code,
-                "admin_page_requires_service"
-            );
-        }
+        assert_eq!(
+            bookmark(None, Some("records")).unwrap(),
+            "/admin/spaces/service/manage/records"
+        );
+        assert_eq!(
+            bookmark(Some(project), Some("records")).unwrap_err().code,
+            "admin_page_requires_service"
+        );
+        assert!(bookmark(None, Some("scoring")).is_err());
     }
 
     #[test]

@@ -33,7 +33,6 @@ export type SetupFacts = {
   agentStatusLabel?: string;
   agentConnected?: boolean;
   helperRunning?: boolean;
-  scoringVerified?: boolean;
 };
 
 type Step = Pick<SetupRow, 'state' | 'sentence'> & { action?: SetupAction };
@@ -76,8 +75,6 @@ export function setupReadiness(facts: SetupFacts): SetupRow[] {
       'Agent chat in the browser needs the Workbench helper. Run this in a terminal and keep it open.',
       facts.projectId ? copy(helperCommand(facts.projectId)) : undefined), true);
   }
-  add('R12', 'Local scoring model is verified', either(facts.scoringVerified, 'the local scoring model', 'The local scoring model is verified.',
-    'Search shows results in their ordinary order until the local scoring model is verified.'), true);
   return rows;
 }
 

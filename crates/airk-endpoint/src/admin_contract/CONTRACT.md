@@ -15,7 +15,7 @@ The existing owner-wide `service.health` result may carry the Core `PreviousServ
 
 ## Service management bookmarks
 
-Decision 67 adds `/admin/spaces/service/manage/records` and `/admin/spaces/service/manage/scoring` to the shell allowlist. Both use the existing shell admission and credential rules. The Records page lists catalog projects and links to the selected project's records screen. The Local scoring page reads the existing installation status and links to the project’s Local scoring details. The corresponding project path uses `/workbench/records` or `/workbench/search`. [Decision 67](../../../../docs/campaigns/workbench-v2/decisions.md)
+The `/admin/spaces/service/manage/records` shell uses the ordinary shell admission and credential rules. It lists catalog projects and links to their `/workbench/records` page.
 
 ## Browser Workbench addresses
 
@@ -65,18 +65,6 @@ The reply is the native `airk_status` tool result for that one index, as
 that the Admin Indexes page shows readiness, file count and semantic status;
 this request type and its row are that contract change. The serving rules are
 in the [admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md).
-
-## Service scoring status
-
-`POST /admin/api/v1/call/workbench.scoring_status` accepts the empty
-`ScoringStatusRequest` object after the loopback Host, exact Origin,
-same-account peer and standard JSON admission checks. This
-installation-wide management read requires the browser cookie or a valid
-Bearer credential under decision 25. A successful I3 envelope retains the native
-`WorkbenchScoring` result with its `WorkbenchScoringStatus` payload.
-The operation row uses `admin_local_read` authorization. The response reports the built-in model, revision, file verification, scorer availability and both effective settings. Changes to either setting use the authenticated private owner channel under decisions 21 and 74. [Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md)
-
-**Decision 86, amended 9 December 2026.** In `airk.workbench.scoring-status/3`, the required nullable `availability` reports `verified` when the scorer has an active CPU session and `null` when idle. The route, backend, vendor, detail and fallback fields are removed. Scored Search reports `eligible_count` and optional `scored_query_tokens`. A shortened position carries `scored_passage_tokens`. Scored Screen context reports `eligible_count`, optional `truncated` items and optional `scored_query_tokens`. The resource configuration accepts only its documented concurrency, preset, thread, memory and I/O fields. [Decision 86](../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Local trust under decision 20
 
