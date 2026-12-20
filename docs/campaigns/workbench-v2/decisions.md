@@ -238,3 +238,15 @@ The rulings:
 - **Unfinished schema-1 work:** any schema-1 genesis or upgrade operation still in progress that would need those rows read again is refused. The refusal error names fresh setup, with every index rebuilt, as the recovery.
 
 Decision 176 retired 1.9.x data compatibility, so no resume path is provided. The owner confirmed on 19 December 2026 that every AIRK index on the development machine may be deleted. The owner may revise this clarification.
+## Decision 179 · Fresh managed storage when replacing 1.9.x
+
+**Recorded by the coordinator on 19 December 2026, within Decision 176 and the approved design.** Source: installation-and-migration.md, "Upgrade a 1.9 installation". The proposal is the Trim Run's T05/prep/lead/state-contract-proposal-r3.md (SHA-256 987DC96A…7501). Antigravity accepted it after three review rounds (review-state-contract-r3.md, 6C0E1468…6BC1). The review found nothing that departs from the design or Decision 176, so this decision does not need the owner. The owner may revise it.
+
+- **State contract.** Managed Trim installations use `airk-state/2`. A 1.9.x install record with `airk-state/1` remains readable as program metadata only, and `airk-state/1` is refused as a Trim managed store. No index format is reinterpreted.
+- **Fresh roots.** Replacement keeps the verified program location. Data, state, cache and logs move to fresh per-installation roots on Windows, Linux and macOS, derived from the stable install ID. Setup refuses any overlap with predecessor roots or source folders. A predecessor's install ID is kept.
+- **No reading the old store.** 1.9.x replacement verifies the installation, record and custody only, and bypasses `in_place::verify_state` at all three call sites. Previous data stays where it is. Deleting it requires a separate explicit choice. Folder approvals and MCP availability are reviewed afresh.
+- **Records.** `airk-install-record/2`, the pointer, active-setup and operation schemas keep their versions and digest algorithms. Their canonical bytes change only through the new field values. The Windows saved-location defaults are recomputed from the record.
+- **Plan and wrappers.** `plan.json` remains a read-only disclosure. Prepare derives the reviewed roots natively. Installer wrappers consume native scalar projections and never parse nested JSON. On Unix, the wrapper-lease re-exec carries the review arguments, bound to the canonical operation digest.
+- **Recovery.** Exact resume after admission reads only the active setup record and never replans silently.
+
+Applies to T05a and T05b. The signed witness is 1.9.15. Other releases and targets remain unverified until tested.
