@@ -1538,3 +1538,10 @@ The coordinator checks this correction and lands T10 without a fifth Sol round, 
 **T06w r2 part 1 frozen** (t06w-r2.patch A25061BE…9126, base 34218fc5b). The adapter corrections are complete, the compile gate passed and no test has run. Part 2 starts when T06a lands. One accepted limit for 1.10: when a watched folder is renamed only in letter case, AIRK stops watching it and reports its freshness as unknown until the folder is added again. Periodic checks continue.
 
 **Decision 186 recorded: slice T06d added to this phase.** Automatic checks will read only the files whose size, times or identity changed, on Windows, macOS and Linux. The index schema already has fields for size, modified time and file identity, but the writer stores nothing in them (crates/airk-store/src/current/plain_writer.rs:829). T06d starts after T06a and T06w land and must land before the phase pair starts. T08 makes watching on by default in `airk folder add`.
+
+**T06a r1 recheck: CORRECT on three points** (P202/T06a/review/r1-review.md A8380D93…22BF). The order of evidence and the one-step refresh hold. Rulings are in P202/T06a/lead/correction-r2-task.md (ctx_3af052b4a127):
+- A read could say `current` for up to five seconds after the watcher had lost track of the folder. The reader will check the present state before it answers.
+- A refresh could succeed although AIRK could not confirm that the source folder was the same one at both ends. It will fail and keep the earlier index.
+- After a restart, a temporary read error could make AIRK repeat a refresh that had already finished. It will try the read again before it decides.
+
+The writer rebases onto the T10 landing at the same time, so T06a can land directly after Sol accepts it.
