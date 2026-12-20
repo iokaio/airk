@@ -225,3 +225,16 @@ The owner accepted the risk: a 1.9.x helper process that installer replacement m
 - Existing schema-1 packet files are not rewritten. They keep their current validation.
 
 No other persisted shape changes. The owner may revise this clarification.
+**Second clarification (coordinator, 19 December 2026, within Decisions 176 and 178).** Fresh registry setup no longer creates service_provider_drains. Two other places still expect that table:
+
+- `empty_legacy` in catalog/genesis.rs queries it;
+- `legacy_data_digest` in catalog/backup.rs fingerprints its rows for persisted genesis and upgrade receipts.
+
+The rulings:
+
+- **Retired table:** both functions skip service_provider_drains. It is retired.
+- **New digest:** the digest gets a new version label. New receipts use it.
+- **Existing receipts:** existing receipt files are kept unchanged.
+- **Unfinished schema-1 work:** any schema-1 genesis or upgrade operation still in progress that would need those rows read again is refused. The refusal error names fresh setup, with every index rebuilt, as the recovery.
+
+Decision 176 retired 1.9.x data compatibility, so no resume path is provided. The owner confirmed on 19 December 2026 that every AIRK index on the development machine may be deleted. The owner may revise this clarification.
