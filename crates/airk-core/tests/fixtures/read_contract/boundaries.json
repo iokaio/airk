@@ -1,0 +1,15 @@
+{
+  "accept": [
+    {"type":"source_boundaries","case":"examined, with no repository","value":{"repositories":[]}},
+    {"type":"source_boundaries","case":"a root repository, a nested worktree and one uncertain branch","value":{"repositories":[{"path":"","evidence":"git_directory"},{"path":"apps/old-checkout","evidence":"git_marker_file"}],"gaps":[{"path":"vendor/tool","reason":"ignore_rules_unavailable"}]}},
+    {"type":"source_boundaries","case":"a bound that says nothing about where it stopped","value":{"repositories":[{"path":"apps/payments-api","evidence":"git_directory"}],"unlocalized":"repositories"}}
+  ],
+  "refuse": [
+    {"type":"source_boundaries","case":"a missing list","value":{}},
+    {"type":"source_boundaries","case":"rows out of order","value":{"repositories":[{"path":"b","evidence":"git_directory"},{"path":"a","evidence":"git_directory"}]}},
+    {"type":"source_boundaries","case":"a repeated gap","value":{"repositories":[],"gaps":[{"path":"a","reason":"marker_invalid"},{"path":"a","reason":"marker_alias"}]}},
+    {"type":"source_boundaries","case":"a marker target","value":{"repositories":[{"path":"a","evidence":"git_marker_file","target":"../private"}]}},
+    {"type":"source_boundaries","case":"traversal","value":{"repositories":[{"path":"../a","evidence":"git_directory"}]}},
+    {"type":"source_boundaries","case":"a null limit","value":{"repositories":[],"unlocalized":null}}
+  ]
+}
