@@ -5,6 +5,7 @@
 // written out below.
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -199,7 +200,7 @@ const setting = name => `(() => { const row = [...document.querySelectorAll('.se
 
 test('index settings show each reported state and read it again after a change', edge, async t => {
   const project = '5c'.repeat(32);
-  const service = { paused: false, watching: true, refuse: false };
+  const service = { paused: false, watching: true, observed: {}, refuse: false };
   const sent = [];
   const refusal = { refusal: { status: 404, error: { class: 'not_found', code: 'admin_operation_unknown', retryable: false } } };
   const answer = (operation, input) => {
@@ -210,7 +211,7 @@ test('index settings show each reported state and read it again after a change',
       case 'indexes.status': return tool(observed);
       case 'indexes.progress': return service.refuse ? refusal : { status: 'progress', project, project_paused: service.paused, pending_job: null, queued_jobs: [],
         observation: { job: jobOf('verify', 'succeeded'), progress: { phase: 'finished', captured_files: 12, total_files: null } } };
-      case 'indexes.watch_state': return service.refuse ? refusal : { status: 'watch', project, observation: { enabled: service.watching } };
+      case 'indexes.watch_state': return service.refuse ? refusal : { status: 'watch', project, observation: { enabled: service.watching, ...service.observed } };
       case 'usage.document': return service.refuse ? refusal : { status: 'usage_document', document: { pending_reindex: false } };
       // The reply claims the opposite of the state, so a page that trusted it would be wrong.
       case 'indexes.watch': sent.push(input); service.watching = input.configure_watch.enabled; return { status: 'watch', project, observation: { enabled: !service.watching } };
@@ -247,6 +248,22 @@ test('index settings show each reported state and read it again after a change',
 
     assert.deepEqual(await browser.evaluate("[...document.querySelectorAll('main .setting strong')].filter(node => node.checkVisibility()).map(node => node.textContent)"),
       ['Indexing', 'Watch for file changes', 'Saved source changes']);
+
+    // The setting stays on while nothing watches. The stop is the state that the service records for it
+    // (`watchStopped.json`, which an `airk-store` test checks against the registry). A start that has
+    // reported nothing yet, and a folder whose directories could not all be registered, are no stop.
+    const shown = text => until(browser, `document.querySelector('[data-field=watching]')?.textContent === ${JSON.stringify(text)}`, text);
+    const stopped = JSON.parse(await readFile(new URL('./watchStopped.json', import.meta.url), 'utf8'));
+    service.observed = stopped;
+    await clickButton(browser, 'Refresh', '.page-head button, header button');
+    await shown('Watching stopped. AIRK checks for changes about every 5 minutes');
+    await state('Watch for file changes', 'On | Stop watching…');
+    service.observed = { ...stopped, backend: 'periodic_fallback', observed_unix_ms: null };
+    await clickButton(browser, 'Refresh', '.page-head button, header button');
+    await shown('Watching for file changes');
+    service.observed = { ...stopped, backend: 'periodic_fallback' };
+    await clickButton(browser, 'Refresh', '.page-head button, header button');
+    await shown('Watching for file changes');
 
     service.refuse = true;
     await clickButton(browser, 'Refresh', '.page-head button, header button');

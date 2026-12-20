@@ -1449,7 +1449,6 @@ impl Supervisor {
         root: PathBuf,
         instance: Incarnation,
         policy: Arc<Mutex<Broker>>,
-        source_pid: Arc<std::sync::atomic::AtomicU32>,
         source_telemetry: Arc<std::sync::atomic::AtomicBool>,
         source_continuity: crate::source_supervisor::ContinuityBoard,
         log: airk_host::service_logs::Log,
@@ -1591,10 +1590,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
                     let observations = std::iter::once(std::process::id())
                         // An in-process owner is part of the service's own resident set.
                         .chain(workers.values().filter_map(|worker| worker.child.id()))
-                        .chain(
-                            std::iter::once(source_pid.load(std::sync::atomic::Ordering::Acquire))
-                                .filter(|pid| *pid != 0),
-                        )
                         .map(airk_kernel::service_resource_observations::rss)
                         .collect::<Vec<_>>();
                     let complete = observations.iter().all(Option::is_some)

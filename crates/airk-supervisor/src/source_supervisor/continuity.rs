@@ -15,7 +15,7 @@ use airk_core::{
 };
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
 
@@ -60,12 +60,23 @@ struct Board {
     emptied: Option<Instant>,
     /// The number of the last change to this board. It is never used again.
     reports: u64,
+    /// How many replies of that watcher the reply thread has taken up.
+    taken: u64,
     folders: BTreeMap<ProjectBinding, Folder>,
 }
 
+#[derive(Default)]
+struct Shared {
+    board: Mutex<Board>,
+    /// Signals each reply taken up and each change of the accepted watcher.
+    taken: Condvar,
+}
+
 /// Written by the watcher's reply thread and read by the project supervisor.
+/// Through `source_worker::Standing`, the watcher itself ends its standing
+/// here and waits for its replies to be taken up; it runs on a service thread.
 #[derive(Clone, Default)]
-pub struct ContinuityBoard(Arc<Mutex<Board>>);
+pub struct ContinuityBoard(Arc<Shared>);
 
 impl ContinuityBoard {
     /// Accept a new watcher. Nothing watched the folders before it.
@@ -76,10 +87,17 @@ impl ContinuityBoard {
     pub(super) fn release(&self, watcher: Incarnation) {
         self.end(None, |current| current == Some(watcher));
     }
+    /// Whether a watcher is running whose reports count.
+    pub(super) fn watched(&self) -> bool {
+        self.0
+            .board
+            .lock()
+            .is_ok_and(|board| board.watcher.is_some())
+    }
     fn end(&self, next: Option<Incarnation>, applies: impl Fn(Option<Incarnation>) -> bool) {
         // Nothing panics while holding this lock; a poisoned board only ever
         // withholds evidence, as `reading` then returns none.
-        let Ok(mut board) = self.0.lock() else {
+        let Ok(mut board) = self.0.board.lock() else {
             return;
         };
         if !applies(board.watcher) {
@@ -87,10 +105,44 @@ impl ContinuityBoard {
         }
         board.watcher = next;
         board.emptied = None;
+        board.taken = 0;
         board.reports += 1;
         let report = board.reports;
         for folder in board.folders.values_mut() {
             folder.withdraw(report);
+        }
+        self.0.taken.notify_all();
+    }
+    /// The reply thread has taken up one more reply of this watcher.
+    pub(super) fn taken(&self, watcher: Incarnation) {
+        if let Ok(mut board) = self.0.board.lock()
+            && board.watcher == Some(watcher)
+        {
+            board.taken += 1;
+            self.0.taken.notify_all();
+        }
+    }
+    /// Wait until the reply thread has taken up the first `sent` replies of this
+    /// watcher, so that the board shows what they say, or until the board no
+    /// longer accepts the watcher, so that nothing it said counts. False if
+    /// neither happens within `limit`.
+    pub(super) fn settle(&self, watcher: Incarnation, sent: u64, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        let Ok(mut board) = self.0.board.lock() else {
+            return false;
+        };
+        loop {
+            if board.watcher != Some(watcher) || board.taken >= sent {
+                return true;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            board = match self.0.taken.wait_timeout(board, remaining) {
+                Ok((board, _)) => board,
+                Err(_) => return false,
+            };
         }
     }
     /// The folder is no longer watched as it was last reported.
@@ -104,7 +156,7 @@ impl ContinuityBoard {
         });
     }
     fn withdraw_if(&self, project: ProjectBinding, applies: impl Fn(&Folder) -> bool) {
-        let Ok(mut board) = self.0.lock() else {
+        let Ok(mut board) = self.0.board.lock() else {
             return;
         };
         let board = &mut *board;
@@ -118,7 +170,7 @@ impl ContinuityBoard {
     /// The watcher ended a turn. `emptied` is when it last found its queue
     /// empty; `None` means that notices still wait in it.
     pub(super) fn turn(&self, watcher: Incarnation, emptied: Option<Instant>) {
-        if let Ok(mut board) = self.0.lock()
+        if let Ok(mut board) = self.0.board.lock()
             && board.watcher == Some(watcher)
         {
             board.emptied = emptied;
@@ -133,7 +185,7 @@ impl ContinuityBoard {
         configuration_epoch: u64,
         continuity: WatchContinuity,
     ) -> bool {
-        let Ok(mut board) = self.0.lock() else {
+        let Ok(mut board) = self.0.board.lock() else {
             return false;
         };
         if board.watcher != Some(watcher) {
@@ -162,7 +214,7 @@ impl ContinuityBoard {
         true
     }
     pub(super) fn forget(&self, project: ProjectBinding) {
-        if let Ok(mut board) = self.0.lock() {
+        if let Ok(mut board) = self.0.board.lock() {
             board.folders.remove(&project);
         }
     }
@@ -172,7 +224,7 @@ impl ContinuityBoard {
         self.reading_at(project, Instant::now())
     }
     fn reading_at(&self, project: ProjectBinding, now: Instant) -> Option<WatchReading> {
-        let board = self.0.lock().ok()?;
+        let board = self.0.board.lock().ok()?;
         let folder = board.folders.get(&project)?;
         let heard = board
             .emptied
@@ -194,7 +246,7 @@ impl ContinuityBoard {
     /// Ask the watcher to report once it has taken up every notice received
     /// before now. Call this only after the registry showed that the job ended.
     pub fn close(&self, project: ProjectBinding, job: Sha256Digest) {
-        if let Ok(mut board) = self.0.lock()
+        if let Ok(mut board) = self.0.board.lock()
             && let Some(folder) = board.folders.get_mut(&project)
             && folder.continuity.gap_epoch.is_some()
             && folder.continuity.closed != Some(job)
@@ -210,7 +262,7 @@ impl ContinuityBoard {
         watcher: Incarnation,
         mut send: impl FnMut(ProjectBinding, Sha256Digest) -> bool,
     ) {
-        let Ok(mut board) = self.0.lock() else {
+        let Ok(mut board) = self.0.board.lock() else {
             return;
         };
         if board.watcher != Some(watcher) {
@@ -258,8 +310,9 @@ mod tests {
     #[test]
     fn a_lost_or_replaced_watcher_vouches_for_nothing_but_its_seen_changes() {
         let board = ContinuityBoard::default();
-        assert!(board.reading(PROJECT).is_none());
+        assert!(board.reading(PROJECT).is_none() && !board.watched());
         board.adopt(FIRST);
+        assert!(board.watched());
         assert!(board.record(FIRST, PROJECT, 7, UNBROKEN));
         let reported = board.reading(PROJECT).unwrap();
         assert_eq!(
@@ -281,6 +334,7 @@ mod tests {
             closed: None,
         };
         board.release(FIRST);
+        assert!(!board.watched());
         let released = board.reading(PROJECT).unwrap();
         assert_eq!(released, lost(released.report));
         assert_ne!(released.report, reported.report);
@@ -376,6 +430,46 @@ mod tests {
         // Another watcher's turns say nothing about this queue.
         board.turn(SECOND, Some(start + Duration::from_secs(1)));
         assert_eq!(closed(Duration::from_millis(1000)), None);
+    }
+
+    /// A watcher waits for its replies to reach the board. They have once the
+    /// reply thread took them up, and they no longer matter once the board let
+    /// the watcher go. Another watcher's replies count for nothing.
+    #[test]
+    fn a_watcher_waits_until_its_replies_are_taken_up_or_it_is_let_go() {
+        let board = ContinuityBoard::default();
+        board.adopt(FIRST);
+        assert!(board.settle(FIRST, 0, Duration::ZERO));
+        assert!(
+            !board.settle(FIRST, 1, Duration::ZERO),
+            "nothing was taken up"
+        );
+        board.taken(SECOND);
+        assert!(
+            !board.settle(FIRST, 1, Duration::ZERO),
+            "another watcher's reply"
+        );
+
+        let (started, start) = std::sync::mpsc::channel();
+        let waiting = board.clone();
+        let waiter = std::thread::spawn(move || {
+            let _ = started.send(());
+            waiting.settle(FIRST, 2, Duration::from_secs(60))
+        });
+        start.recv_timeout(Duration::from_secs(60)).unwrap();
+        board.taken(FIRST);
+        board.taken(FIRST);
+        assert!(waiter.join().unwrap());
+
+        let waiting = board.clone();
+        let waiter = std::thread::spawn(move || waiting.settle(FIRST, 3, Duration::from_secs(60)));
+        board.release(FIRST);
+        assert!(waiter.join().unwrap(), "a released watcher waits no longer");
+        board.adopt(SECOND);
+        assert!(
+            !board.settle(SECOND, 1, Duration::ZERO),
+            "the count starts again"
+        );
     }
 
     /// Every change gives the folder's reading another number, so a sample

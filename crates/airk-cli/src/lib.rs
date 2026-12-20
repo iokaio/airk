@@ -53,8 +53,6 @@ pub(crate) use airk_host::process_roles;
 
 pub use airk_host::source_protocol;
 
-pub use airk_supervisor::source_worker;
-
 pub use airk_frontend::client_requests;
 pub use airk_frontend::console_client;
 pub use airk_frontend::session;

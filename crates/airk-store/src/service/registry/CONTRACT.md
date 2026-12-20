@@ -127,7 +127,14 @@ and catalog revision and requires the named Project to cover every enabled root
 with a whole-root subtree atom. A project with a narrower scope, an inactive
 registration, a missing watch row or an unobserved configuration yields
 `unavailable`. For an observed configuration, `projects.paused` takes precedence
-over watch enablement. The read loads only the state flags.
+over watch enablement. An enabled watch whose backend is `disabled` also yields
+`unavailable`: native watching has stopped until the service restarts. Only
+`record_native_watch_stopped` writes that combination, with the reason
+`backend_unavailable` in place of any earlier one and the time of the stop as
+the observation time; the last completed check is left alone. The undated reset
+at a watcher start, `reset_native_watch_observations`, writes
+`periodic_fallback` instead. An ordinary refusal to register a directory is no
+stop. The read loads only the state flags and that one condition.
 
 Decision recorded 15 November 2026 before dependent replacement behavior.
 `open_saved` remains read-only: no initialization, migration, recovery, receipt

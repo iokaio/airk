@@ -67,7 +67,7 @@ pub mod usage;
 /// Moved to `airk-core` (split plan C1); re-exported so existing paths resolve.
 pub use airk_core::usage_page;
 pub mod verification;
-pub mod watcher;
+mod watcher;
 pub mod workbench;
 use airk_retrieval::truncate_utf8;
 use airk_store::{CollectionUsage, FileStore};

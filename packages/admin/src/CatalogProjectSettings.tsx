@@ -294,33 +294,39 @@ export function SettingCheck({ project, name }: { project: string; name: string 
 
 /** One setting as the service last reported it; `on` is null when a finished read did not report it. */
 export type SettingState = { on: boolean | null; checking: boolean };
+/** `stopped`: the setting is on, but AIRK watches no part of the folder now. */
+export type WatchState = SettingState & { stopped: boolean };
 
 /**
  * Reads a setting while it is in view: once for each `reload` of the page, and again when `report` changes.
  * The last value stays in place for the second kind, so a row does not flicker while AIRK works.
  */
 function useSetting(project: string, reload: number, inView: boolean, report: unknown, operation: Operation, method: unknown,
-  pick: (result: Record<string, unknown>) => unknown): SettingState {
-  const [answer, setAnswer] = useState<{ project: string; reload: number; report: unknown; on: boolean | null } | null>(null);
+  pick: (result: Record<string, unknown>) => { on: unknown; stopped: boolean }): WatchState {
+  const [answer, setAnswer] = useState<{ project: string; reload: number; report: unknown; on: boolean | null; stopped: boolean } | null>(null);
   const [repeating, setRepeating] = useState(false);
   const current = answer?.project === project ? answer : null;
   const wanted = inView && isDigest(project) && !(current?.reload === reload && current.report === report);
   useEffect(() => {
     if (!wanted) return;
     const stop = readSetting(() => call(operation, method), result => {
-      const value = pick((result.kind === 'ok' ? record(result.envelope.result) : undefined) ?? {});
+      const { on, stopped } = pick((result.kind === 'ok' ? record(result.envelope.result) : undefined) ?? {});
       setRepeating(false);
-      setAnswer({ project, reload, report, on: typeof value === 'boolean' ? value : null });
+      setAnswer({ project, reload, report, on: typeof on === 'boolean' ? on : null, stopped });
     }, () => setRepeating(true));
     return () => { stop(); setRepeating(false); };
   }, [wanted, project, reload, report]);
-  return { on: current?.on ?? null, checking: repeating || current?.reload !== reload };
+  return { on: current?.on ?? null, stopped: current?.stopped ?? false, checking: repeating || current?.reload !== reload };
 }
 
-/** Whether AIRK watches this folder for changes. */
-export const useWatchSetting = (project: string, reload: number, inView: boolean): SettingState =>
-  useSetting(project, reload, inView, null, OPS.indexesWatchState, body.indexesWatchState(project),
-    result => result.status === 'watch' && result.project === project ? record(result.observation)?.enabled : undefined);
+/** Whether AIRK is set to watch this folder for changes, and whether that has stopped. */
+export const useWatchSetting = (project: string, reload: number, inView: boolean): WatchState =>
+  useSetting(project, reload, inView, null, OPS.indexesWatchState, body.indexesWatchState(project), result => {
+    const watch = result.status === 'watch' && result.project === project ? record(result.observation) : undefined;
+    // Only a stop until the service restarts leaves an enabled folder's backend `disabled`, dated at the stop.
+    const stopped = watch?.enabled === true && watch.backend === 'disabled' && typeof watch.observed_unix_ms === 'number';
+    return { on: watch?.enabled, stopped };
+  });
 
 type Change = 'pause' | 'resume' | 'watch' | 'stop-watch' | 'reindex';
 const CHANGES: Readonly<Record<Change, { row: string; title: string; effect: string; apply: string }>> = {

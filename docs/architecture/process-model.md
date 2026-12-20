@@ -89,7 +89,7 @@ regular turn.
 - Status uses existing fields: the project's worker shows
   `automatic_start_blocked: true`, `identity: null` and `restarting: false`.
   A quarantined watcher shows `blocked: true`, `predecessor_draining: true`
-  and `available: false`.
+  and `available: false`, without counts.
 - Status does not tell a quarantine apart from an exhausted restart circuit.
 - The service log names the reason, in a `worker_failed` record whose code is
   one of:

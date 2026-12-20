@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bounded directory notifications. The native adapter isolates filesystem stalls
-//! in a supervised watcher process. Directory planning reads ignore configuration
-//! through ingestion's scope adapter, never source documents or derived indexes.
-use crate::watcher::{comparison_path, deliver, relevant};
+//! Bounded directory notifications. The service runs this on a supervised thread of
+//! its own, so a stalled file system holds up that thread and not the service.
+//! Directory planning reads ignore configuration through ingestion's scope adapter,
+//! never source documents or derived indexes.
+use crate::watcher::{self, Attachment, DirectoryWatcher, comparison_path, deliver, relevant};
 use airk_core::{
     identity::Sha256Digest,
     service::{ProjectBinding, ProjectRegistration},
@@ -12,14 +13,14 @@ use airk_core::{
     },
 };
 use airk_ingest::root_identity::{RootIdentity, roots_digest};
-use anyhow::{Result, ensure};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use anyhow::{Context, Result, ensure};
+use notify::{RecursiveMode, Watcher};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock,
+        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
@@ -51,8 +52,8 @@ fn policy_directory_allows(
     let root_text = root
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("non-UTF-8 watcher root"))?;
-    let relative = path
-        .strip_prefix(root)?
+    let relative = below(path, root)
+        .ok_or_else(|| anyhow::anyhow!("watcher path outside its root"))?
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("non-UTF-8 watcher path"))?
         .replace('\\', "/");
@@ -62,6 +63,24 @@ fn policy_directory_allows(
         airk_ingest::permanent_policy::qualify_discovery_directory(policy, root_text, &relative)?;
     }
     Ok(allowed)
+}
+
+/// `path` relative to `root`, which may spell the same directories in another
+/// case or with another prefix: a registered path has the directory's own
+/// spelling, and a configured root its own.
+fn below<'a>(path: &'a Path, root: &Path) -> Option<&'a Path> {
+    path.strip_prefix(root).ok().or_else(|| {
+        let root = comparison_path(root);
+        path.ancestors()
+            .find(|above| comparison_path(above) == root)
+            .and_then(|above| path.strip_prefix(above).ok())
+    })
+}
+
+/// Whether this process can create no further native directory watcher. Native
+/// watching then stays stopped until the service restarts.
+pub fn adapters_exhausted() -> bool {
+    watcher::adapters_exhausted()
 }
 
 const MAX_PROJECTS: usize = 1024;
@@ -82,10 +101,8 @@ const REGISTRATION_VISITS: usize = 4096;
 /// uncovered as well and wait for the next walk, so a drive that supports no
 /// notifications costs every folder one turn, however many directories it has.
 const REFUSALS: usize = 64;
-
-pub fn memory_allowance() -> u64 {
-    airk_core::service_watch::watcher_memory_bytes(crate::limits::machine::memory_bytes())
-}
+/// How long one turn waits for the native adapter to hand over what it received.
+const CATCH_UP: Duration = Duration::from_millis(50);
 
 pub struct Binding {
     pub source_policy: Option<airk_core::source_policy::SourcePolicy>,
@@ -107,8 +124,7 @@ impl Binding {
                 Path::new(root),
                 Path::new(&self.registration.data_root),
             ) && self.source_policy.as_ref().is_none_or(|policy| {
-                path.strip_prefix(root)
-                    .ok()
+                below(path, Path::new(root))
                     .and_then(Path::to_str)
                     .is_some_and(|relative| {
                         airk_ingest::permanent_policy::allows_checked(
@@ -235,6 +251,8 @@ struct Plan {
     extended: BTreeSet<ProjectBinding>,
     /// Each identifiable root, until publication compares them.
     roots: Option<BTreeMap<PathBuf, RootIdentity>>,
+    /// The spelling under which each of those roots is registered.
+    spellings: BTreeMap<PathBuf, PathBuf>,
 }
 #[derive(Default)]
 struct ProjectUsage {
@@ -252,7 +270,11 @@ pub struct SourceWatcher {
     entries: BTreeMap<ProjectBinding, Entry>,
     weight: usize,
     root_index: BTreeMap<PathBuf, BTreeSet<ProjectBinding>>,
-    watcher: Option<RecommendedWatcher>,
+    watcher: Option<DirectoryWatcher>,
+    /// An adapter that this watcher gave up. Ending it can take seconds, so it
+    /// waits here until the folders it served have been reported as no longer
+    /// watched (see `end_retired`).
+    retiring: Option<DirectoryWatcher>,
     receiver: Receiver<Vec<PathBuf>>,
     sender: SyncSender<Vec<PathBuf>>,
     /// Paths created, removed or renamed, which can change the directories to
@@ -267,16 +289,20 @@ pub struct SourceWatcher {
     topology: Arc<AtomicBool>,
     notice_after: Option<ProjectBinding>,
     watched: BTreeSet<PathBuf>,
-    /// Why the native adapter stopped for good. Nothing it covered is covered
-    /// any longer, so this process ends and another watcher starts.
-    stopped: Arc<OnceLock<String>>,
     /// Per root, where the next walk resumes trying refused directories.
     retry_after: BTreeMap<PathBuf, PathBuf>,
     #[cfg(test)]
     refuse: Option<Refusal>,
+    /// A test's own count of abandoned adapters.
+    #[cfg(all(test, windows))]
+    abandoned: Option<&'static std::sync::atomic::AtomicUsize>,
     /// Replacing a whole root need not produce any event, because nothing
     /// watches its parent.
     root_identities: BTreeMap<PathBuf, RootIdentity>,
+    /// For each of those configured roots, the spelling of its registration,
+    /// and the way back. They differ at most in case.
+    root_spellings: BTreeMap<PathBuf, PathBuf>,
+    spelled_roots: BTreeMap<PathBuf, PathBuf>,
     roots_checked: Option<PathBuf>,
     plan: Option<Plan>,
     refresh: Instant,
@@ -316,13 +342,17 @@ impl SourceWatcher {
             overflow: Arc::new(AtomicBool::new(false)),
             emptied: None,
             topology: Arc::new(AtomicBool::new(false)),
+            retiring: None,
             notice_after: None,
             watched: BTreeSet::new(),
-            stopped: Arc::new(OnceLock::new()),
             retry_after: BTreeMap::new(),
             #[cfg(test)]
             refuse: None,
+            #[cfg(all(test, windows))]
+            abandoned: None,
             root_identities: BTreeMap::new(),
+            root_spellings: BTreeMap::new(),
+            spelled_roots: BTreeMap::new(),
             roots_checked: None,
             plan: None,
             refresh: now,
@@ -342,32 +372,35 @@ impl SourceWatcher {
         let overflow = self.overflow.clone();
         let topology = self.topology.clone();
         let moves = self.moves.clone();
-        self.watcher = RecommendedWatcher::new(
-            move |event: notify::Result<notify::Event>| {
-                if let Ok(event) = &event
-                    && matches!(
-                        event.kind,
-                        notify::EventKind::Create(_)
-                            | notify::EventKind::Remove(_)
-                            | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
-                            | notify::EventKind::Any
-                            | notify::EventKind::Other
-                    )
+        let handler = move |event: notify::Result<notify::Event>| {
+            if let Ok(event) = &event
+                && matches!(
+                    event.kind,
+                    notify::EventKind::Create(_)
+                        | notify::EventKind::Remove(_)
+                        | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+                        | notify::EventKind::Any
+                        | notify::EventKind::Other
+                )
+            {
+                topology.store(true, Ordering::Release);
+                if event
+                    .paths
+                    .iter()
+                    .any(|path| moves.try_send(path.clone()).is_err())
                 {
-                    topology.store(true, Ordering::Release);
-                    if event
-                        .paths
-                        .iter()
-                        .any(|path| moves.try_send(path.clone()).is_err())
-                    {
-                        overflow.store(true, Ordering::Release);
-                    }
+                    overflow.store(true, Ordering::Release);
                 }
-                deliver(&sender, &overflow, event)
-            },
-            notify::Config::default().with_follow_symlinks(false),
-        )
-        .ok();
+            }
+            deliver(&sender, &overflow, event)
+        };
+        #[cfg(all(test, windows))]
+        if let Some(abandoned) = self.abandoned {
+            self.watcher = DirectoryWatcher::counted(handler, abandoned).ok();
+            return;
+        }
+        let config = notify::Config::default().with_follow_symlinks(false);
+        self.watcher = DirectoryWatcher::new(handler, config).ok();
     }
     pub fn install(&mut self, binding: Binding) -> Result<bool> {
         binding.registration.validate()?;
@@ -458,8 +491,7 @@ impl SourceWatcher {
         // A shared directory can have several policy owners. Retire the owned
         // backend rather than guessing which handles an unknown policy permits.
         // Remaining qualified bindings replan through the existing bounded loop.
-        drop(self.watcher.take());
-        self.watched.clear();
+        self.retire_adapter();
         self.plan = None;
         for _ in 0..256 {
             if self.receiver.try_recv().is_err() {
@@ -486,6 +518,26 @@ impl SourceWatcher {
                 },
             );
         }
+    }
+    /// Give the adapter up and end every folder's proven watch. The adapter is
+    /// kept until `end_retired`, so that the caller can first report what
+    /// `continuity_updates` now returns.
+    pub fn retire_adapter(&mut self) {
+        self.break_continuity(|_| true);
+        if let Some(watcher) = self.watcher.take() {
+            // An earlier one that is still kept ends here; the caller reported
+            // its withdrawal when it was retired.
+            self.retiring = Some(watcher);
+        }
+        self.watched.clear();
+    }
+    /// Whether an adapter waits for `end_retired`.
+    pub fn retired(&self) -> bool {
+        self.retiring.is_some()
+    }
+    /// End the adapter that `retire_adapter` kept. This can block for seconds.
+    pub fn end_retired(&mut self) {
+        drop(self.retiring.take());
     }
     /// Withdraw source authority before native policy changes or requalification.
     /// Repeated fences for an already absent binding do not disrupt other roots.
@@ -711,17 +763,33 @@ impl SourceWatcher {
         }
         registered
     }
-    fn require_adapter(&self) -> Result<()> {
-        match self.stopped.get() {
-            Some(reason) => anyhow::bail!("the directory watcher has stopped: {reason}"),
-            None => Ok(()),
+    /// End the adapter as a failure of its own would.
+    #[cfg(all(windows, any(test, feature = "test-support")))]
+    pub fn fail_adapter(&self) {
+        if let Some(watcher) = &self.watcher {
+            watcher.fail();
         }
+    }
+    /// The adapter's terminal failure. No event reports it, and nothing that the
+    /// adapter covered is covered any longer.
+    fn require_adapter(&self) -> Result<()> {
+        if let Some(watcher) = &self.watcher {
+            watcher::health(watcher).context("the directory watcher has stopped")?;
+        }
+        Ok(())
     }
     /// An error ends this watcher. Its successor has another identity, so no
     /// evidence from this one supports anything later.
     pub fn poll(&mut self) -> Result<()> {
         self.require_adapter()?;
         let now = (self.clock)();
+        // A notice can still wait inside the adapter, where this queue does not
+        // show it. Nothing is said about the queue until that is ruled out.
+        let caught_up = match self.watcher.as_mut() {
+            Some(watcher) => watcher::caught_up(watcher, CATCH_UP)
+                .context("the directory watcher has stopped")?,
+            None => true,
+        };
         if self.overflow.swap(false, Ordering::AcqRel) {
             // Anything can have been lost, including the replacement of a
             // watched directory, so every registration is made again.
@@ -751,9 +819,8 @@ impl SourceWatcher {
         self.take_moves(now);
         self.emptied = None;
         for _ in 0..16 {
-            let asked = (self.clock)();
             let Ok(paths) = self.receiver.try_recv() else {
-                self.emptied = Some(asked);
+                self.emptied = caught_up.then_some(now);
                 break;
             };
             self.changes += 1;
@@ -789,9 +856,13 @@ impl SourceWatcher {
                     }
                 }
                 // Only this root can have been replaced. A parent that watches
-                // it also reports every change of its timestamp.
-                if let Some(known) = self.root_identities.get(&path) {
-                    touched.push((path, known.clone()));
+                // it also reports every change of its timestamp. The notice
+                // has the registered spelling; the check reads the configured
+                // root.
+                if let Some(root) = self.spelled_roots.get(&path)
+                    && let Some(known) = self.root_identities.get(root)
+                {
+                    touched.push((root.clone(), known.clone()));
                 }
             }
             for (root, known) in touched {
@@ -842,6 +913,7 @@ impl SourceWatcher {
                     breaks: self.breaks,
                     extended: BTreeSet::new(),
                     roots: Some(BTreeMap::new()),
+                    spellings: BTreeMap::new(),
                 });
             } else {
                 self.break_continuity(|_| true);
@@ -882,6 +954,12 @@ impl SourceWatcher {
                 .map(|(root, _)| comparison_path(root))
                 .collect::<BTreeSet<_>>();
             self.root_identities = roots;
+            self.spelled_roots = plan
+                .spellings
+                .iter()
+                .map(|(root, spelling)| (spelling.clone(), root.clone()))
+                .collect();
+            self.root_spellings = std::mem::take(&mut plan.spellings);
             if !replaced.is_empty() {
                 self.forget_directories(&replaced);
             }
@@ -935,8 +1013,9 @@ impl SourceWatcher {
             .map(|(root, (_, last))| (root, last))
             .collect();
         let mut confirm = false;
+        let mut detached = BTreeSet::new();
         for (project, entry) in &mut self.entries {
-            let failures = &plan.failures[project];
+            let failures = plan.failures.get_mut(project).unwrap();
             entry.unwalked = entry.unwalked.filter(|seen| *seen > plan.breaks);
             let covered =
                 entry.binding.configuration_observed && failures.iter().all(Option::is_none);
@@ -954,7 +1033,31 @@ impl SourceWatcher {
             // starts after that counts. Any other asks for its first walk and
             // whenever directories were added.
             let request = if let Some(roots) = identified.filter(|_| !extended) {
-                let begins = entry.epoch.is_none() && plan.breaks >= entry.broken;
+                let mut begins = entry.epoch.is_none() && plan.breaks >= entry.broken;
+                // The walk read each root's identity from its path. The watch
+                // must have the same directory open, not one that was there
+                // before or after. A watch that is missing or has another one
+                // open covers nothing: this turn reports the root as uncovered,
+                // and the next walk registers it again. A watch whose folder
+                // cannot be identified stays, but proves nothing.
+                if begins && let Some(watcher) = &self.watcher {
+                    for (index, root) in entry.binding.roots().enumerate() {
+                        let path = Path::new(root);
+                        let known = &self.root_identities[path];
+                        let spelling = self.root_spellings.get(path).map_or(path, PathBuf::as_path);
+                        match watcher::attached(watcher, spelling, known)
+                            .context("the directory watcher has stopped")?
+                        {
+                            Attachment::Attached => (),
+                            Attachment::Unidentified => begins = false,
+                            Attachment::Detached => {
+                                begins = false;
+                                failures[index] = Some(WatchFailure::BackendUnavailable);
+                                detached.insert(path.to_path_buf());
+                            }
+                        }
+                    }
+                }
                 if begins {
                     self.epochs += 1;
                     entry.epoch = Some((self.epochs, roots));
@@ -1005,8 +1108,12 @@ impl SourceWatcher {
                 },
             );
         }
-        if confirm {
+        if confirm || !detached.is_empty() {
             self.refresh = long_ago(now);
+        }
+        for root in detached {
+            self.root_identities.remove(&root);
+            self.forget_directories(&BTreeSet::from([comparison_path(&root)]));
         }
         Ok(None)
     }
@@ -1155,13 +1262,15 @@ impl SourceWatcher {
     /// Close native notifications and retain one reconciliation cursor for
     /// every bound scope. Debounced/queued hints are covered without claiming
     /// that transient watcher buffers are restorable execution state.
+    /// A caller that reports continuity retires the adapter and reports that
+    /// first; otherwise the adapter ends here.
     pub fn checkpoint_notices(&mut self) -> Result<Vec<Notice>> {
         ensure!(
             self.entries.len() <= 1024,
             "source checkpoint roster exceeds capacity"
         );
-        self.watcher.take();
-        self.watched.clear();
+        self.retire_adapter();
+        self.end_retired();
         self.plan = None;
         let mut notices = Vec::with_capacity(self.entries.len());
         for (project, entry) in &mut self.entries {
@@ -1224,11 +1333,20 @@ impl Plan {
                 // merely because constructing its ignore matcher canonicalizes it.
                 // A root without a readable identity is still watched, but
                 // nothing is claimed for it.
-                let available = watch_directory(&root);
-                if available.is_ok()
+                // The root is registered under its directory's own spelling.
+                // One that differs in case could also come from a link above
+                // the root, which is refused.
+                let available = watch_directory(&root).and_then(|spelling| {
+                    if spelling != root {
+                        plain_ancestors(&root)?;
+                    }
+                    Ok(spelling)
+                });
+                if let Ok(spelling) = &available
                     && let (Ok(identity), Some(roots)) = (RootIdentity::of(&root), &mut self.roots)
                 {
                     roots.insert(root.clone(), identity);
+                    self.spellings.insert(root.clone(), spelling.clone());
                 }
                 if let Err(error) = available {
                     self.failures.get_mut(&task.project).unwrap()[task.index] =
@@ -1370,17 +1488,24 @@ impl Plan {
                     self.fail(failure);
                     continue;
                 }
-                if let Err(error) = watch_directory(&path) {
-                    self.unreadable(path, directory_failure(&error));
-                    continue;
-                }
+                // The walk keeps the configured root's spelling, which its
+                // policy and ignore rules name. The registration has the
+                // directory's own.
+                let spelling = match watch_directory(&path) {
+                    Ok(spelling) => spelling,
+                    Err(error) => {
+                        self.unreadable(path, directory_failure(&error));
+                        continue;
+                    }
+                };
                 match fs::read_dir(&path) {
                     Ok(reader) => {
                         let usage = self.usage.entry(project).or_default();
                         usage.directories += 1;
                         usage.path_bytes += bytes;
-                        if self.wanted.insert(path.clone()) {
-                            self.path_bytes += path.as_os_str().len();
+                        let added = spelling.as_os_str().len();
+                        if self.wanted.insert(spelling) {
+                            self.path_bytes += added;
                         }
                         walk.cursor = Some((path, depth, reader));
                     }
@@ -1394,7 +1519,10 @@ impl Plan {
     }
 }
 
-fn watch_directory(path: &Path) -> Result<()> {
+/// Admit a directory to watch, and return the spelling to register it under:
+/// the directory's own, in the form of `path`. It differs from `path` at most in
+/// case.
+fn watch_directory(path: &Path) -> Result<PathBuf> {
     let metadata = fs::symlink_metadata(path)?;
     ensure!(
         metadata.is_dir() && !metadata.file_type().is_symlink(),
@@ -1408,11 +1536,73 @@ fn watch_directory(path: &Path) -> Result<()> {
             "redirected watch directory"
         );
     }
+    let canonical = path.canonicalize()?;
     ensure!(
-        comparison_path(&path.canonicalize()?) == comparison_path(path),
+        comparison_path(&canonical) == comparison_path(path),
         "aliased watch directory"
     );
+    Ok(spelled_like(canonical, path))
+}
+
+/// Refuse a path with a link or junction above it. A root spelled in another
+/// case than its directory could reach that directory through a link named like
+/// its target in a case-sensitive folder, which the case-blind comparison of
+/// `watch_directory` does not see.
+fn plain_ancestors(path: &Path) -> Result<()> {
+    for ancestor in path
+        .ancestors()
+        .skip(1)
+        .filter(|ancestor| ancestor.file_name().is_some())
+    {
+        let metadata = fs::symlink_metadata(ancestor)?;
+        ensure!(
+            !metadata.file_type().is_symlink(),
+            "redirected watch directory"
+        );
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            ensure!(
+                metadata.file_attributes() & 0x400 == 0,
+                "redirected watch directory"
+            );
+        }
+    }
     Ok(())
+}
+
+/// `canonical`, as `canonicalize` gave it, with the `\\?\` prefix only if `path`
+/// has one.
+#[cfg(windows)]
+fn spelled_like(canonical: PathBuf, path: &Path) -> PathBuf {
+    use std::{
+        ffi::OsString,
+        os::windows::ffi::{OsStrExt, OsStringExt},
+    };
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+    let verbatim = wide(r"\\?\");
+    if path
+        .as_os_str()
+        .encode_wide()
+        .take(4)
+        .eq(verbatim.iter().copied())
+    {
+        return canonical;
+    }
+    let units = canonical.as_os_str().encode_wide().collect::<Vec<_>>();
+    if let Some(share) = units.strip_prefix(wide(r"\\?\UNC\").as_slice()) {
+        let mut spelled = wide(r"\\");
+        spelled.extend_from_slice(share);
+        return OsString::from_wide(&spelled).into();
+    }
+    match units.strip_prefix(verbatim.as_slice()) {
+        Some(rest) => OsString::from_wide(rest).into(),
+        None => canonical,
+    }
+}
+#[cfg(not(windows))]
+fn spelled_like(canonical: PathBuf, _path: &Path) -> PathBuf {
+    canonical
 }
 
 fn directory_failure(error: &anyhow::Error) -> &'static str {

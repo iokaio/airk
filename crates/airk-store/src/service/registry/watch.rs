@@ -207,6 +207,28 @@ impl ServiceRegistry {
             observed_ms=NULL",[])?;
         Ok(())
     }
+    /// Native watching has stopped until the service restarts: the restart
+    /// limit was reached, or no further adapter may be created. Every enabled
+    /// folder, or only `project`, records that with the time of the stop. The
+    /// backend `disabled` of an enabled folder means this and nothing else; the
+    /// reason replaces whatever was stored before. The last completed check
+    /// stays as it is.
+    pub fn record_native_watch_stopped(
+        &mut self,
+        project: Option<ProjectBinding>,
+        stopped_ms: u64,
+    ) -> Result<()> {
+        self.connection.execute(
+            "UPDATE service_watch SET native_roots=0,backend='disabled',
+                failure='backend_unavailable',observed_ms=?1
+             WHERE enabled=1 AND (?2 IS NULL OR project=?2)",
+            params![
+                i64::try_from(stopped_ms)?,
+                project.map(|project| project.to_string())
+            ],
+        )?;
+        Ok(())
+    }
     /// A bounded rotating roster, not one atomic multi-page snapshot.
     pub fn watch_projects(
         &self,

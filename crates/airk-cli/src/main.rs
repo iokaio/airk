@@ -74,8 +74,6 @@ enum Command {
     ProjectWorker,
     #[command(hide = true)]
     DerivedWorker,
-    #[command(hide = true)]
-    SourceWorker,
     /// Standalone installation of a reviewed native payload. Agents connect with
     /// `airk agents connect` (the endpoint URL only; no enrollment).
     Setup {
@@ -243,7 +241,6 @@ async fn dispatch(cli: Cli, io: &CliIo) -> Result<()> {
         }
         Command::ProjectWorker => airk_cli::run_project_worker().await,
         Command::DerivedWorker => airk_cli::derived_worker::run(),
-        Command::SourceWorker => airk_cli::source_worker::run(),
         Command::Host => {
             airk_cli::runtime_commands::run(
                 &airk_cli::runtime_install::RuntimeCommand::Foreground {

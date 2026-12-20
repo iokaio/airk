@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The native identity of one source root: which directory object a path names,
-//! not only which path. [`RootIdentity::of`] is the only function that reads
-//! it and [`RootIdentity::same`] the only comparison.
+//! not only which path. [`RootIdentity::of`] reads it for a path. On Windows
+//! `RootIdentity::of_opened` reads the same values from a directory that the
+//! caller holds open. [`RootIdentity::same`] is the only comparison.
 //!
 //! Limits by system:
 //! - Windows: NTFS and ReFS give a 128-bit file ID that the volume does not
@@ -51,7 +52,20 @@ impl RootIdentity {
     /// error means the identity cannot be checked; it never means "unchanged".
     pub fn of(directory: &Path) -> Result<Self> {
         let canonical = directory.canonicalize()?;
-        let (volume, file, metadata) = native(&canonical)?;
+        let native = native(&canonical)?;
+        Self::new(&canonical, native)
+    }
+
+    /// The identity of a directory that the caller holds open, whatever its
+    /// earlier path names by now. `canonical` is the path that Windows gives for
+    /// this handle, spelled as `canonicalize` does. The handle needs the right to
+    /// read attributes.
+    #[cfg(windows)]
+    pub fn of_opened(directory: &fs::File, canonical: &Path) -> Result<Self> {
+        Self::new(canonical, native_opened(directory)?)
+    }
+
+    fn new(canonical: &Path, (volume, file, metadata): Native) -> Result<Self> {
         ensure!(metadata.is_dir(), "source root is not a directory");
         ensure!(file != 0, "source root has no native file identity");
         let created = match metadata.created() {
@@ -101,29 +115,40 @@ impl RootIdentity {
     }
 }
 
-/// The volume and file numbers, without opening the directory.
+/// The volume and file numbers, and what the system keeps beside them.
+type Native = (u64, u128, fs::Metadata);
+
+/// This does not open the directory.
 #[cfg(unix)]
-fn native(path: &Path) -> Result<(u64, u128, fs::Metadata)> {
+fn native(path: &Path) -> Result<Native> {
     use std::os::unix::fs::MetadataExt;
     let metadata = fs::symlink_metadata(path)?;
     Ok((metadata.dev(), metadata.ino().into(), metadata))
 }
 
 #[cfg(windows)]
-fn native(path: &Path) -> Result<(u64, u128, fs::Metadata)> {
-    use crate::directory::{ObjectIdentity, identity};
-    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+fn native(path: &Path) -> Result<Native> {
+    use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        GetFileInformationByHandle,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     };
     // No access is requested, so this never blocks a rename or deletion.
     let directory = fs::OpenOptions::new()
         .access_mode(0)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
+    native_opened(&directory)
+}
+
+#[cfg(windows)]
+fn native_opened(directory: &fs::File) -> Result<Native> {
+    use crate::directory::{ObjectIdentity, identity};
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
     let metadata = directory.metadata()?;
-    match identity(&directory) {
+    match identity(directory) {
         Ok(ObjectIdentity::Windows {
             volume_serial,
             file_id,
@@ -135,7 +160,7 @@ fn native(path: &Path) -> Result<(u64, u128, fs::Metadata)> {
     }
     // A file system without 128-bit file IDs.
     let mut information = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: the owned handle and the properly sized output outlive the call.
+    // SAFETY: the borrowed handle and the properly sized output outlive the call.
     if unsafe { GetFileInformationByHandle(directory.as_raw_handle(), &mut information) } == 0 {
         return Err(std::io::Error::last_os_error().into());
     }

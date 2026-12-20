@@ -1779,7 +1779,6 @@ async fn run_resident(
         root.canonicalize()?,
         instance,
         policy.clone(),
-        sources.process_id.clone(),
         sources.telemetry_complete.clone(),
         sources.continuity(),
         log.clone(),

@@ -66,7 +66,8 @@ impl ServiceRegistry {
 
     /// The caller supplies only the indexes admitted to this page by its live grant.
     /// Recheck the catalog identity and the named Project's own whole-root atoms
-    /// in one saved read. Do not load watch roots, traversal or failure details.
+    /// in one saved read. Do not load watch roots, traversal or failure details
+    /// beyond whether native watching is unavailable.
     pub fn catalog_index_watch_states(
         &self,
         namespace: Incarnation,
@@ -85,7 +86,8 @@ impl ServiceRegistry {
             ScopeReadRefused
         );
         let mut statement = read.prepare(
-            "SELECT p.paused, w.enabled, w.roots_observed
+            "SELECT p.paused, w.enabled, w.roots_observed,
+                 coalesce(w.enabled=1 AND w.backend='disabled', 0)
              FROM project_index_memberships m
              JOIN index_definitions i ON i.id=m.index_id AND i.tombstone=0
              LEFT JOIN projects p ON p.binding=i.active_registration
@@ -102,14 +104,17 @@ impl ServiceRegistry {
         )?;
         let mut states = Vec::with_capacity(indexes.len());
         for index in indexes {
-            let (paused, enabled, observed): (Option<bool>, Option<bool>, Option<bool>) = statement
+            type Row = (Option<bool>, Option<bool>, Option<bool>, bool);
+            let (paused, enabled, observed, stopped): Row = statement
                 .query_row([project.to_string(), index.to_string()], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
                 })
                 .optional()?
                 .ok_or(ScopeReadRefused)?;
             states.push(match (paused, enabled, observed) {
                 (Some(true), Some(_), Some(true)) => IndexWatchState::Paused,
+                // Enabled, but native watching has stopped until a restart.
+                (Some(false), Some(true), Some(true)) if stopped => IndexWatchState::Unavailable,
                 (Some(false), Some(true), Some(true)) => IndexWatchState::Watching,
                 (Some(false), Some(false), Some(true)) => IndexWatchState::NotWatching,
                 _ => IndexWatchState::Unavailable,

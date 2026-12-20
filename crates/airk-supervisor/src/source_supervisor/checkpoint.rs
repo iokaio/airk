@@ -24,7 +24,7 @@ pub(super) enum Step {
 
 impl WatchChild {
     fn checkpoint_exit(&mut self, operation: Incarnation) -> Result<Option<Barrier>> {
-        let Some(status) = self.process.try_wait()? else {
+        let Some(status) = self.host.try_wait()? else {
             return Ok(None);
         };
         ensure!(
@@ -147,7 +147,7 @@ pub(super) fn step(
             return Ok(Step::Pending);
         };
         let worker = active.worker;
-        let pid = active.host_process_id();
+        let pid = std::process::id();
         targets = barrier.targets;
         let replies = active
             .replies

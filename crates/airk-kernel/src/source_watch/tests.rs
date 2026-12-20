@@ -371,6 +371,58 @@ fn removing_an_ignored_watch_scope_keeps_its_parent_and_requests_source_reconcil
 }
 
 #[test]
+fn every_root_and_an_overflow_ask_for_a_scan_but_the_data_root_does_not() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let base = owner.path().canonicalize()?;
+    let (root, other) = (base.join("source"), base.join("other"));
+    let data = root.join("managed");
+    fs::create_dir_all(&data)?;
+    fs::create_dir(&other)?;
+    let (project, plan) = directory_plan(&root, &data)?;
+    assert_eq!(plan.wanted, BTreeSet::from([root.clone()]));
+
+    let mut watcher = SourceWatcher::new();
+    let mut scope = binding(&root, &data, "ignore-scope")?;
+    scope.additional_roots.push(other.to_str().unwrap().into());
+    watcher.install(scope)?;
+    watcher.watched = BTreeSet::from([root.clone(), other.clone()]);
+    // No plan is due during these turns, so only the notice can ask for a scan.
+    let mut asks = |path: Option<PathBuf>| -> Result<bool> {
+        watcher.plan = None;
+        watcher.refresh = Instant::now();
+        watcher.entries.get_mut(&project).unwrap().dirty = None;
+        match path {
+            Some(path) => watcher.sender.try_send(vec![path])?,
+            None => watcher.overflow.store(true, Ordering::Release),
+        }
+        watcher.poll()?;
+        Ok(watcher.entries[&project].dirty.is_some())
+    };
+    assert!(!asks(Some(data.join("index.sqlite3")))?);
+    assert!(asks(Some(root.join("a.txt")))?);
+    assert!(asks(Some(other.join("a.txt")))?);
+    assert!(asks(None)?);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn a_failed_adapter_ends_the_watcher() -> Result<()> {
+    let mut watcher = SourceWatcher::new();
+    assert!(watcher.watcher.is_some());
+    watcher.poll()?;
+    watcher.fail_adapter();
+    for _ in 0..2 {
+        let error = format!("{:#}", watcher.poll().unwrap_err());
+        assert!(
+            error.starts_with("the directory watcher has stopped: "),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn ignore_configuration_errors_and_foreign_matcher_paths_remain_explicit() -> Result<()> {
     let owner = tempfile::tempdir()?;
     let base = owner.path().canonicalize()?;

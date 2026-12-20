@@ -372,15 +372,7 @@ pub fn installed_runtime_fixture(owner: &Path) -> anyhow::Result<(PathBuf, PathB
 pub fn interim<'a>(args: &[&'a str]) -> Vec<&'a str> {
     let pre_split = matches!(
         args.first().copied(),
-        Some(
-            "runtime"
-                | "setup"
-                | "uninstall"
-                | "host"
-                | "project-worker"
-                | "derived-worker"
-                | "source-worker"
-        )
+        Some("runtime" | "setup" | "uninstall" | "host" | "project-worker" | "derived-worker")
     ) || args.starts_with(&["service", "legacy"]);
     if pre_split {
         ["__airk_role", "setup-interim"]

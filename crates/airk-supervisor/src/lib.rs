@@ -14,7 +14,7 @@ pub mod project_supervisor;
 pub mod project_worker;
 pub mod runtime_metadata;
 pub mod source_supervisor;
-pub mod source_worker;
+pub(crate) mod source_worker;
 pub mod worker_host;
 pub mod worker_scope;
 pub mod worker_transport;

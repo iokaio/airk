@@ -6,7 +6,7 @@ The [1.8.14 manual-test record](../releases/release-1.8.14.md) describes the ear
 
 The [1.8.7 predecessor record](../releases/release-1.8.7.md) consolidates the earlier unpublished 1.8.0-1.8.6 work and retains its dated preparation and publication evidence. At that preparation checkpoint, the stable version was [1.7.6](../releases/release-1.7.6.md). These and the prior 1.4.x build records retain their original scope.
 
-MCP clients connect to the service's loopback HTTP endpoint (`http://127.0.0.1:<port>/mcp`); the matched AIRK pair serves lexical and document reads. Native index/source workers still have their existing process isolation. The Windows service manager starts the approved main image directly. See the [local HTTP API](../product/interfaces/local-http-api.md) for discovery, port fallback and the guards that remain.
+MCP clients connect to the service's loopback HTTP endpoint (`http://127.0.0.1:<port>/mcp`); the matched AIRK pair serves lexical and document reads. Project workers and the source watcher run inside the service process. The Windows service manager starts the approved main image directly. See the [local HTTP API](../product/interfaces/local-http-api.md) for discovery, port fallback and the guards that remain.
 
 Recognized existing agent configurations can migrate only when their original saved authority and configuration preimage are verified. Ambiguous configurations require review; migration must not invent a grant or narrow a multi-project connection to the active folder. Restart external clients after their connection changes. Serialization tests are not installed-client qualification; retain actual editor and platform results separately.
 

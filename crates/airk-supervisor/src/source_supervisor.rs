@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! One bounded in-process watcher, metadata-only delivery, and independent cached observations.
+//! The supervisor of the one source watcher, which runs on a thread of the service:
+//! bounded control, metadata-only delivery and independent cached observations.
 use crate::{
     source_protocol::{self as protocol, Command, Reply},
     worker_host::{OwnerThread, StopStep, WorkerHost},
@@ -21,7 +22,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, Weak,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender},
     },
     time::{Duration, Instant},
@@ -80,20 +81,80 @@ enum ScanTurn {
 }
 
 /// Whether an enabled folder's next periodic scan is due.
-fn scan_turn(last: Option<Instant>, now: Instant, outstanding: bool) -> ScanTurn {
+fn scan_turn(last: Option<Instant>, now: Instant, outstanding: bool, period: Duration) -> ScanTurn {
     match last {
-        Some(last) if now.duration_since(last) < PERIODIC_SCAN => ScanTurn::Wait,
+        Some(last) if now.duration_since(last) < period => ScanTurn::Wait,
         None if outstanding => ScanTurn::Covered,
         _ => ScanTurn::Request,
     }
 }
 
-/// In-process watcher control frames queue like bytes in a child's pipes.
+/// `PERIODIC_SCAN`, unless a test asks for another period at this root.
+/// Whether no further directory watcher can be created in this process, so that
+/// a new watcher would watch nothing.
+fn adapters_exhausted(root: &Path) -> bool {
+    #[cfg(all(test, windows))]
+    if crate::source_worker::adapter_fault::adapters_exhausted(root) {
+        return true;
+    }
+    let _ = root;
+    airk_kernel::source_watch::adapters_exhausted()
+}
+
+fn scan_period(root: &Path) -> Duration {
+    #[cfg(all(test, windows))]
+    if let Some(period) = crate::source_worker::adapter_fault::scan_period(root) {
+        return period;
+    }
+    let _ = root;
+    PERIODIC_SCAN
+}
+
+/// Failures after which no other watcher starts until the service restarts. An
+/// earlier failure counts only until a watcher has run for `WATCH_HEALTHY`.
+const WATCH_FAILURES: u32 = 3;
+/// How long a watcher has to run until the earlier failures no longer count. It
+/// spans two periodic scans. A new watcher asks for one scan of every folder, so
+/// a fault that keeps returning can add at most one scan to every two.
+const WATCH_HEALTHY: Duration = Duration::from_secs(600);
+
+/// When the next watcher may start. Windows adapters that left memory behind are
+/// counted separately, in the kernel's adapter, and that count never goes down.
+struct Restarts {
+    failures: u32,
+    retry: Instant,
+}
+impl Restarts {
+    fn new(now: Instant) -> Self {
+        Self {
+            failures: 0,
+            retry: now,
+        }
+    }
+    fn failed(&mut self, now: Instant) {
+        self.failures = self.failures.saturating_add(1);
+        self.retry = now + Duration::from_secs(1 << self.failures.min(6));
+    }
+    /// The watcher that started at this time still runs without a fault.
+    fn running_since(&mut self, started: Instant, now: Instant) {
+        if now.saturating_duration_since(started) >= WATCH_HEALTHY {
+            self.failures = 0;
+        }
+    }
+    fn exhausted(&self) -> bool {
+        self.failures >= WATCH_FAILURES
+    }
+    fn allows(&self, now: Instant) -> bool {
+        !self.exhausted() && now >= self.retry
+    }
+}
+
+/// How many control frames wait for the watcher, and for its supervisor.
 const WATCH_FRAMES: usize = 64;
 /// The existing period a stopped watcher has to leave its loop on its own.
 const WATCH_GRACE: Duration = Duration::from_secs(5);
 /// After the existing 5-second stop period, the watcher's further time to
-/// leave its loop; it has no native call that blocks longer than a turn. A
+/// leave its loop. A call into a stalled file system can hold it up for longer. A
 /// watcher still running after both is quarantined, never killed.
 const WATCH_DRAIN: Duration = Duration::from_secs(20);
 /// Diagnostic code of a watcher that did not stop within both periods.
@@ -103,14 +164,13 @@ const WATCH_QUARANTINE_CODE: &str = "watcher_quarantined_stop_deadline";
 /// its validated directory, project and pending-event limits and is observed as
 /// part of the service's resident set; it has no process of its own to kill.
 struct WatchChild {
-    process: WorkerHost,
+    host: WorkerHost,
     worker: Incarnation,
     sender: Option<SyncSender<Outgoing>>,
     writer: Option<std::thread::JoinHandle<()>>,
     reader: Option<std::thread::JoinHandle<()>>,
     replies: Arc<Mutex<Replies>>,
     started: Instant,
-    pid: Arc<AtomicU32>,
 }
 /// Dropping a watcher never waits for it. Closing its command carrier is its
 /// stop request; only a watcher whose exit was observed has its carrier
@@ -119,7 +179,7 @@ struct WatchChild {
 impl Drop for WatchChild {
     fn drop(&mut self) {
         self.sender.take();
-        if matches!(self.process.try_wait(), Ok(Some(_))) {
+        if matches!(self.host.try_wait(), Ok(Some(_))) {
             // The watcher returned, so both carriers are closed.
             if let Some(writer) = self.writer.take() {
                 let _ = writer.join();
@@ -128,7 +188,6 @@ impl Drop for WatchChild {
                 let _ = reader.join();
             }
         }
-        self.pid.store(0, Ordering::Release);
     }
 }
 
@@ -161,14 +220,14 @@ impl StoppingWatch {
     }
     /// One step of the pure stop policy at `now`; it never waits.
     fn poll(&mut self, now: Instant) -> WatchStop {
-        if matches!(self.child.process.try_wait(), Ok(Some(_))) {
+        if matches!(self.child.host.try_wait(), Ok(Some(_))) {
             return WatchStop::Exited;
         }
         if self.quarantined {
             return WatchStop::Pending;
         }
         match crate::worker_host::stop_step(
-            self.child.process.in_process(),
+            self.child.host.in_process(),
             self.requested,
             now,
             WATCH_GRACE,
@@ -407,6 +466,7 @@ fn observe_replies(
                 }
             }
         }
+        board.taken(worker);
     }
     board.release(worker);
     if let Ok(mut observed) = observed.lock() {
@@ -414,13 +474,22 @@ fn observe_replies(
     }
 }
 
+/// One watcher's standing on the board, held by the watcher itself.
+struct Standing {
+    board: ContinuityBoard,
+    worker: Incarnation,
+}
+impl crate::source_worker::Standing for Standing {
+    fn release(&self) {
+        self.board.release(self.worker);
+    }
+    fn settle(&self, sent: u64, limit: Duration) -> bool {
+        self.board.settle(self.worker, sent, limit)
+    }
+}
+
 impl WatchChild {
-    fn start(
-        root: &Path,
-        service: Incarnation,
-        pid: Arc<AtomicU32>,
-        board: ContinuityBoard,
-    ) -> Result<Self> {
+    fn start(root: &Path, service: Incarnation, board: ContinuityBoard) -> Result<Self> {
         // Unknown predecessor capacity stays reserved until its OS lease releases.
         drop(SourceWatchLease::acquire(root)?);
         let worker = new_instance_id()?;
@@ -433,7 +502,11 @@ impl WatchChild {
             service,
             worker,
         };
-        let process = WorkerHost::Thread(OwnerThread::new(
+        let standing = Box::new(Standing {
+            board: board.clone(),
+            worker,
+        });
+        let host = WorkerHost::Thread(OwnerThread::new(
             std::thread::Builder::new()
                 .name("airk-source-watch".into())
                 .spawn(move || {
@@ -441,9 +514,7 @@ impl WatchChild {
                         init,
                         Box::new(commands),
                         Box::new(outbound),
-                        crate::worker_scope::Residency::Service(
-                            crate::worker_scope::WorkerScope::new(),
-                        ),
+                        standing,
                     )
                 })
                 .context("start source watcher")?,
@@ -456,19 +527,14 @@ impl WatchChild {
         board.adopt(worker);
         let (ready, handshake) = mpsc::sync_channel(2);
         let mut child = Self {
-            process,
+            host,
             worker,
             sender: None,
             writer: None,
             reader: None,
             replies,
             started: Instant::now(),
-            pid,
         };
-        // Only a separate watcher process has resident memory of its own.
-        child
-            .pid
-            .store(child.process.id().unwrap_or(0), Ordering::Release);
         child.reader = Some(
             std::thread::Builder::new()
                 .name("airk-watch-replies".into())
@@ -510,10 +576,6 @@ impl WatchChild {
         );
         Ok(child)
     }
-    /// The process that runs the watcher: the service itself when in process.
-    fn host_process_id(&self) -> u32 {
-        self.process.id().unwrap_or_else(std::process::id)
-    }
     fn send(&self, commands: Vec<Command>) -> Result<()> {
         ensure!(
             commands.len() <= 20 && serde_json::to_vec(&commands)?.len() <= 128 * 1024,
@@ -528,8 +590,8 @@ impl WatchChild {
     }
 }
 
-/// Only this coordinator owns child handles and may qualify an acknowledgement
-/// or prove native absence with the actual source lease. PID caches are unused.
+/// Only this coordinator owns the watcher, so only it may qualify an
+/// acknowledgement or prove native absence with the actual source lease.
 fn coordinate_policy_fences(
     root: &Path,
     service: Incarnation,
@@ -627,7 +689,6 @@ fn coordinate_policy_fences(
 #[derive(Default)]
 struct Cache {
     available: bool,
-    process_id: Option<u32>,
     directories: Option<u16>,
     projects: Option<u16>,
     pending: Option<u16>,
@@ -828,7 +889,6 @@ pub struct SourceSupervisor {
     checkpoint_observed: Arc<AtomicBool>,
     sender: Option<Arc<SyncSender<()>>>,
     thread: Option<std::thread::JoinHandle<()>>,
-    pub process_id: Arc<AtomicU32>,
     pub telemetry_complete: Arc<AtomicBool>,
     cache: Arc<Mutex<Cache>>,
     continuity: ContinuityBoard,
@@ -869,8 +929,6 @@ impl SourceSupervisor {
         let checkpoint_error = Arc::new(Mutex::new(None));
         let source_error = checkpoint_error.clone();
         let recovery_fenced = airk_host::checkpoint_fence::admission_closed(&root)?;
-        let process_id = Arc::new(AtomicU32::new(0));
-        let pid = process_id.clone();
         let telemetry_complete = Arc::new(AtomicBool::new(false));
         let telemetry = telemetry_complete.clone();
         let cache = Arc::new(Mutex::new(Cache::default()));
@@ -910,8 +968,15 @@ impl SourceSupervisor {
                 let mut seen = BTreeSet::new();
                 let mut scanned = false;
                 let mut next_page = Instant::now();
-                let mut attempts = 0u32;
-                let mut retry = Instant::now();
+                let mut restarts = Restarts::new(Instant::now());
+                // The registry still says what a failed watcher had watched. No
+                // other one starts before that is undone, because undoing it
+                // later would discard the new watcher's report.
+                let mut reset_watch = false;
+                // Native watching stopped until the service restarts, at this
+                // time, and whether the registry says so.
+                let mut stopped_at: Option<u64> = None;
+                let mut stop_recorded = false;
                 let mut source_checkpoint=checkpoint::Progress::default();
                 loop {
                     match receiver.recv_timeout(Duration::from_millis(100)) {
@@ -972,19 +1037,12 @@ impl SourceSupervisor {
                         telemetry.store(true, Ordering::Release);
                     }
                     if child.as_mut().is_some_and(|child| {
-                        matches!(child.process.try_wait(), Ok(Some(_)))
+                        matches!(child.host.try_wait(), Ok(Some(_)))
                             || child.replies.lock().is_ok_and(|replies| {
                                 !replies.alive
                                     || replies.pulse.unwrap_or(child.started).elapsed()
                                         > Duration::from_secs(15)
                             })
-                            || child
-                                .process
-                                .id()
-                                .and_then(airk_kernel::service_resource_observations::rss)
-                                .is_some_and(|bytes| {
-                                    bytes > airk_kernel::source_watch::memory_allowance()
-                                })
                     }) {
                         log.record(
                             airk_core::service_logs::LogKind::SourceWorkerFailed,
@@ -997,11 +1055,22 @@ impl SourceSupervisor {
                             board.release(failed.worker);
                             stopping = Some(StoppingWatch::new(failed, Instant::now()));
                         }
-                        pid.store(0, Ordering::Release);
                         sent.clear();
-                        attempts = attempts.saturating_add(1);
-                        retry = Instant::now() + Duration::from_secs(1 << attempts.min(6));
+                        reset_watch = true;
+                        restarts.failed(Instant::now());
+                    } else if let Some(active) = child.as_ref() {
+                        restarts.running_since(active.started, Instant::now());
                     }
+                    // No adapter can be created again in this process, so a
+                    // watcher would watch nothing. The running one stops as a
+                    // failed one does, and none starts until the service does.
+                    let capped = adapters_exhausted(&root);
+                    if capped && let Some(active) = child.take() {
+                        board.release(active.worker);
+                        stopping = Some(StoppingWatch::new(active, Instant::now()));
+                        sent.clear();
+                    }
+                    let stopped = capped || restarts.exhausted();
                     if coordinate_policy_fences(&root, service, child.as_ref(), &fences).unwrap_or(false) {
                         after = None;
                         seen.clear();
@@ -1034,6 +1103,24 @@ impl SourceSupervisor {
                         .duration_since(std::time::UNIX_EPOCH)
                         .ok()
                         .and_then(|time| u64::try_from(time.as_millis()).ok());
+                    if reset_watch
+                        && let Some(registry) = registry.as_mut()
+                        && registry.reset_native_watch_observations().is_ok()
+                    {
+                        reset_watch = false;
+                    }
+                    // Once, after any reset: every enabled folder records the
+                    // stop, dated, in place of whatever reason it had.
+                    if stopped {
+                        stopped_at = stopped_at.or(now_ms);
+                    }
+                    if !stop_recorded
+                        && !reset_watch
+                        && let (Some(stop), Some(registry)) = (stopped_at, registry.as_mut())
+                        && registry.record_native_watch_stopped(None, stop).is_ok()
+                    {
+                        stop_recorded = true;
+                    }
                     if let (Some(registry), Some(now_ms)) = (registry.as_mut(), now_ms) {
                         if let Some(active) = child.as_ref() {
                             if let Ok(mut replies) = active.replies.lock() {
@@ -1210,11 +1297,11 @@ impl SourceSupervisor {
                                         removals_pending = true;
                                         if child.is_none()
                                             && stopping.is_none()
-                                            && attempts < 3
-                                            && Instant::now() >= retry
-                                            && let Ok(active) = WatchChild::start(&root, service, pid.clone(), board.clone())
+                                            && !reset_watch
+                                            && !capped
+                                            && restarts.allows(Instant::now())
+                                            && let Ok(active) = WatchChild::start(&root, service, board.clone())
                                         {
-                                            pid.store(active.process.id().unwrap_or(0), Ordering::Release);
                                             child = Some(active);
                                             sent.clear();
                                         }
@@ -1255,7 +1342,7 @@ impl SourceSupervisor {
                                     let outstanding = project.observation.requested_revision
                                         > project.observation.completed_revision;
                                     let now = Instant::now();
-                                    if match scan_turn(periodic.get(&id).copied(), now, outstanding) {
+                                    if match scan_turn(periodic.get(&id).copied(), now, outstanding, scan_period(&root)) {
                                         ScanTurn::Wait => false,
                                         ScanTurn::Covered => true,
                                         ScanTurn::Request => registry
@@ -1270,24 +1357,20 @@ impl SourceSupervisor {
                                 }
                                 if child.is_none()
                                     && stopping.is_none()
-                                    && attempts < 3
-                                    && Instant::now() >= retry
+                                    && !reset_watch
+                                    && !capped
+                                    && restarts.allows(Instant::now())
                                 {
                                     let predecessor = SourceWatchLease::acquire(&root).is_err();
                                     if !predecessor
                                         && registry.reset_native_watch_observations().is_ok()
                                     {
-                                        match WatchChild::start(&root, service, pid.clone(), board.clone()) {
+                                        match WatchChild::start(&root, service, board.clone()) {
                                             Ok(active) => {
-                                                pid.store(active.process.id().unwrap_or(0), Ordering::Release);
                                                 child = Some(active);
                                                 sent.clear();
                                             }
-                                            Err(_) => {
-                                                attempts += 1;
-                                                retry = Instant::now()
-                                                    + Duration::from_secs(1 << attempts.min(6));
-                                            }
+                                            Err(_) => restarts.failed(Instant::now()),
                                         }
                                     }
                                     if let Ok(mut cache) = state.lock() {
@@ -1317,6 +1400,11 @@ impl SourceSupervisor {
                                     {
                                         complete = false;
                                         break;
+                                    }
+                                } else if let Some(stop) = stopped_at.filter(|_| stop_recorded) {
+                                    // A folder enabled after the stop says so too.
+                                    if project.observation.enabled {
+                                        let _ = registry.record_native_watch_stopped(Some(id), stop);
                                     }
                                 } else if project.observation.enabled {
                                     let _ = registry.record_watch_observation(
@@ -1352,9 +1440,9 @@ impl SourceSupervisor {
                         let no_background_intent =
                             scanned && enabled.is_empty() && !removals_pending
                                 && fences.entries.lock().is_ok_and(|entries| entries.is_empty());
-                        // An exhausted restart budget and a quarantined
-                        // watcher both block it; the log record names which.
-                        cache.blocked = attempts >= 3
+                        // A stop and a quarantined watcher both block it; the
+                        // log record names a quarantine.
+                        cache.blocked = stopped
                             || stopping.as_ref().is_some_and(|old| old.quarantined);
                         cache.available = false;
                         if let Some(active) = child.as_ref()
@@ -1364,7 +1452,6 @@ impl SourceSupervisor {
                                 && replies
                                     .pulse
                                     .is_some_and(|pulse| pulse.elapsed() < Duration::from_secs(15));
-                            cache.process_id = Some(active.host_process_id());
                             cache.directories = replies.directories;
                             cache.projects = replies.projects;
                             cache.pending = replies.pending;
@@ -1377,7 +1464,6 @@ impl SourceSupervisor {
                                 Ordering::Release,
                             );
                         } else {
-                            cache.process_id = None;
                             idle.store(no_background_intent, Ordering::Release);
                         }
                     }
@@ -1405,7 +1491,6 @@ impl SourceSupervisor {
                     std::thread::sleep(Duration::from_millis(25));
                 }
                 drop(remaining);
-                pid.store(0, Ordering::Release);
             })?;
         Ok(Self {
             checkpoint_admission_observed,
@@ -1417,7 +1502,6 @@ impl SourceSupervisor {
             checkpoint_observed,
             sender: Some(Arc::new(sender)),
             thread: Some(thread),
-            process_id,
             telemetry_complete,
             cache,
             continuity,
@@ -1512,23 +1596,30 @@ impl SourceSupervisor {
             policy_fences: self.policy_fences.clone(),
         }
     }
+    /// The counts are those of the running watcher. One that has ended watches
+    /// nothing, so its last counts are not shown.
     pub fn status(&self) -> ControlResponse {
         match self.cache.lock() {
-            Ok(cache) => ControlResponse::SourceStatus {
-                available: cache.available
+            Ok(cache) => {
+                let available = cache.available
+                    && self.continuity.watched()
                     && cache
                         .observed
-                        .is_some_and(|time| time.elapsed() < Duration::from_secs(15)),
-                process_id: cache.process_id,
-                watched_directories: cache.directories,
-                projects: cache.projects,
-                pending_events: cache.pending,
-                observation_age_ms: cache
-                    .observed
-                    .map(|time| time.elapsed().as_millis().min(u64::MAX as u128) as u64),
-                blocked: cache.blocked,
-                predecessor_draining: cache.predecessor,
-            },
+                        .is_some_and(|time| time.elapsed() < Duration::from_secs(15));
+                ControlResponse::SourceStatus {
+                    available,
+                    // The watcher is a thread of this process.
+                    process_id: self.continuity.watched().then(std::process::id),
+                    watched_directories: cache.directories.filter(|_| available),
+                    projects: cache.projects.filter(|_| available),
+                    pending_events: cache.pending.filter(|_| available),
+                    observation_age_ms: cache
+                        .observed
+                        .map(|time| time.elapsed().as_millis().min(u64::MAX as u128) as u64),
+                    blocked: cache.blocked,
+                    predecessor_draining: cache.predecessor,
+                }
+            }
             Err(_) => ControlResponse::Failure {
                 code: "source_observation_unavailable".into(),
             },
@@ -1605,6 +1696,8 @@ fn retry_unavailable_configuration(
     }
 }
 
+#[cfg(all(test, windows))]
+mod last_failure_tests;
 #[cfg(test)]
 mod retry_tests;
 
@@ -1618,6 +1711,7 @@ mod tests {
     fn periodic_scans_have_one_timer_per_folder() {
         let start = Instant::now();
         let at = |seconds| start + Duration::from_secs(seconds);
+        let scan_turn = |last, now, outstanding| scan_turn(last, now, outstanding, PERIODIC_SCAN);
         assert_eq!(scan_turn(None, at(0), true), ScanTurn::Covered);
         assert_eq!(scan_turn(None, at(0), false), ScanTurn::Request);
         for quiet in [0, 10, 299] {
@@ -1628,6 +1722,33 @@ mod tests {
         assert_eq!(scan_turn(Some(at(120)), at(300), false), ScanTurn::Wait);
         // Work that stays outstanding is asked for again, not forgotten.
         assert_eq!(scan_turn(Some(at(0)), at(300), true), ScanTurn::Request);
+    }
+
+    #[test]
+    fn earlier_failures_count_until_a_watcher_stays_healthy() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut restarts = Restarts::new(start);
+        assert!(restarts.allows(at(0)));
+        restarts.failed(at(0));
+        assert!(!restarts.allows(at(1)) && restarts.allows(at(2)));
+        // This watcher ran for a second less than the period.
+        restarts.running_since(at(2), at(601));
+        restarts.failed(at(601));
+        assert!(!restarts.allows(at(604)) && restarts.allows(at(605)));
+        restarts.running_since(at(605), at(1204));
+        assert_eq!(restarts.failures, 2);
+        // The next one reaches it, and the count begins again.
+        restarts.running_since(at(605), at(1205));
+        assert_eq!(restarts.failures, 0);
+        for failure in 1..=2 {
+            restarts.failed(at(2000 * failure));
+            assert!(!restarts.exhausted());
+        }
+        restarts.failed(at(6000));
+        assert!(restarts.exhausted());
+        // No watcher runs any more, so waiting changes nothing.
+        assert!(!restarts.allows(at(1_000_000)));
     }
 
     #[test]
@@ -1648,14 +1769,13 @@ mod tests {
         });
         held.recv_timeout(Duration::from_secs(10))?;
         let child = WatchChild {
-            process: WorkerHost::Thread(OwnerThread::new(thread)),
+            host: WorkerHost::Thread(OwnerThread::new(thread)),
             worker: new_instance_id()?,
             sender: None,
             writer: None,
             reader: None,
             replies: Arc::new(Mutex::new(Replies::default())),
             started: Instant::now(),
-            pid: Arc::new(AtomicU32::new(0)),
         };
         let start = Instant::now();
         let at = |seconds| start + Duration::from_secs(seconds);
@@ -1850,6 +1970,53 @@ mod tests {
             registry.is_registered(registration.binding)?,
             "an observation cannot retire metadata"
         );
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_watcher_whose_adapter_failed_is_replaced_by_a_new_one() -> Result<()> {
+        use crate::source_worker::adapter_fault;
+        let owner = airk_host::test_support::tempdir()?;
+        let base = owner.path().canonicalize()?;
+        let (source, root) = (base.join("source"), base.join("control"));
+        std::fs::create_dir(&source)?;
+        crate::local_ipc::prepare_root(&root)?;
+        let service = new_instance_id()?;
+        let mut registry = ServiceRegistry::open(&root, service)?;
+        let registration = airk_kernel::service_projects::planned_registration(
+            &source,
+            &base.join("data"),
+            "adapter-failure",
+        )?;
+        registry.register(&registration)?;
+        registry.configure_watch(registration.binding, true)?;
+        drop(registry);
+        adapter_fault::arm(&root);
+        let (log, _log_guard) = airk_host::service_logs::Log::start(root.clone(), service);
+        let sources = SourceSupervisor::start(root.clone(), service, log)?;
+        let wake = sources.wake_handle();
+        adapter_fault::fail(&root);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let workers = loop {
+            // A wake makes the coordinator look at its projects now.
+            wake.changed();
+            let workers = adapter_fault::workers(&root, Duration::from_millis(250));
+            if workers.len() == 2 {
+                break workers;
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "no second watcher after {workers:?}"
+            );
+        };
+        assert_ne!(workers[0], workers[1]);
+        // The first watcher is gone, so this pulse is the second one's.
+        while !sources.cache.lock().unwrap().available {
+            ensure!(Instant::now() < deadline, "the second watcher is silent");
+            std::thread::yield_now();
+        }
+        assert_eq!(adapter_fault::workers(&root, Duration::ZERO), workers);
         Ok(())
     }
 

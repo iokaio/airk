@@ -898,7 +898,8 @@ export function IndexDetail(props: {
       <span data-field="readiness"><IndexState id={props.id} statuses={props.statuses} retired={retired} /></span>
       {status?.freshness !== undefined && <span class="muted" data-field="freshness">{status.freshness}</span>}
       {status?.files != null && <span data-field="files" data-value={String(status.files)}>{files(status.files)} {status.files === 1 ? 'file' : 'files'}</span>}
-      {!retired && watching.on !== null && <span class="muted">{watching.on ? 'Watching for file changes' : 'Not watching for file changes'}</span>}
+      {!retired && watching.on !== null && <span class="muted" data-field="watching">{!watching.on ? 'Not watching for file changes'
+        : watching.stopped ? 'Watching stopped. AIRK checks for changes about every 5 minutes' : 'Watching for file changes'}</span>}
       <FolderPath value={readableFolderPath(str(rec(index.backing)?.root) ?? 'Folder unavailable')} />
     </div>
     {detail.phase === 'done' && detail.result.kind !== 'ok' && <LoadFailure what="index" state={detail} retry={load} />}

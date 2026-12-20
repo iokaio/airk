@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The clock is injected and no test waits. The native backend registers real
+//! The clock is injected and no test sleeps. The native backend registers real
 //! directories but delivers nothing; each test delivers its own notices.
 use super::*;
 use anyhow::Context;
@@ -30,7 +30,7 @@ impl Bench {
         let clock = Rc::new(Cell::new(Instant::now()));
         let read = clock.clone();
         let mut watcher = SourceWatcher::with_clock(Box::new(move || read.get()));
-        watcher.watcher = RecommendedWatcher::new(|_| {}, notify::Config::default()).ok();
+        watcher.watcher = DirectoryWatcher::new(|_| {}, notify::Config::default()).ok();
         ensure!(watcher.watcher.is_some(), "native backend unavailable");
         // Injected, so that the decisions are the same on every platform.
         watcher.proves_continuity = proves_continuity;
@@ -602,18 +602,347 @@ fn one_refused_directory_leaves_its_whole_folder_unproven_until_it_is_registered
     Ok(())
 }
 
+/// The watch is attached to the first directory, and nothing reports that another
+/// one has taken its path. The walk reads the second one's identity.
+#[cfg(windows)]
 #[test]
-fn a_stopped_adapter_ends_the_watcher() -> Result<()> {
+fn a_root_whose_watch_has_another_directory_open_is_registered_again() -> Result<()> {
     let mut bench = Bench::new()?;
-    bench.settle()?;
-    bench.watcher.stopped.set("completion port".into()).unwrap();
-    for _ in 0..2 {
-        let error = bench.watcher.poll().unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "the directory watcher has stopped: completion port"
-        );
+    // Both directories exist at once, so they cannot share a file ID.
+    let root = bench.root.clone();
+    assert!(bench.watcher.register(&root));
+    bench.replace_root()?;
+    fs::create_dir(root.join("nested"))?;
+    let attempts = bench.count_registrations();
+    assert_eq!(bench.state().gap_epoch, None);
+
+    // The turn that finds the other directory reports the root as uncovered,
+    // and drops the registration that watches the wrong one.
+    let mut observed = None;
+    for _ in 0..400 {
+        bench.turn()?;
+        observed = bench.watcher.observations(16).pop();
+        if observed.is_some() {
+            break;
+        }
     }
+    let observed = observed.context("no turn published a plan")?;
+    assert_eq!(observed.native_roots, 0);
+    assert_eq!(observed.backend, WatchBackend::PeriodicFallback);
+    assert_eq!(observed.failure, Some(WatchFailure::BackendUnavailable));
+    assert!(!bench.watcher.watched.contains(&root));
+    assert_eq!(bench.state().gap_epoch, None);
+
+    assert_eq!(bench.settle()?, 1);
+    // The nested directory, then both of them once the difference was seen.
+    assert_eq!(attempts.get(), 3);
+    let now = RootIdentity::of(&root)?;
+    let adapter = bench.watcher.watcher.as_ref().context("no adapter")?;
+    assert_eq!(
+        watcher::attached(adapter, &root, &now)?,
+        Attachment::Attached
+    );
+    assert_eq!(bench.state().roots, Some(roots_digest([&now])));
+    Ok(())
+}
+
+/// Windows cannot say which folder the root's watch has open, but the watch
+/// works. It stays, and counts as native coverage, but no unbroken watch begins.
+#[cfg(windows)]
+#[test]
+fn a_watch_whose_folder_cannot_be_identified_stays_and_proves_nothing() -> Result<()> {
+    let mut bench = Bench::new()?;
+    // An adapter that delivers what Windows reports.
+    bench.watcher.watcher = None;
+    bench.watcher.connect();
+    let adapter = bench.watcher.watcher.as_ref().context("no adapter")?;
+    adapter.hide_identity(&bench.root);
+    let mut observed = None;
+    for _ in 0..400 {
+        bench.turn()?;
+        if let Some(found) = bench.watcher.observations(16).pop() {
+            observed = Some(found);
+        }
+        if observed.is_some() && bench.watcher.plan.is_none() {
+            break;
+        }
+    }
+    let observed = observed.context("no turn published a plan")?;
+    assert_eq!(observed.native_roots, 1);
+    assert_eq!(observed.backend, WatchBackend::Native);
+    assert_eq!(observed.failure, None);
+    assert!(bench.watcher.watched.contains(&bench.root));
+    assert_eq!(bench.state().gap_epoch, None);
+
+    // A real change still arrives through that watch and asks for a scan.
+    let asked = bench.requests.len();
+    fs::write(bench.root.join("changed.txt"), b"changed")?;
+    let give_up = Instant::now() + Duration::from_secs(60);
+    while bench.requests.len() == asked {
+        ensure!(Instant::now() < give_up, "the change did not arrive");
+        bench.turn()?;
+    }
+    assert!(bench.watcher.watched.contains(&bench.root));
+    assert_eq!(bench.state().gap_epoch, None);
+    Ok(())
+}
+
+/// A root configured in another case than its directory's own is admitted, and
+/// registered, identified and given up under the directory's spelling.
+#[cfg(windows)]
+#[test]
+fn a_root_spelled_in_another_case_is_registered_under_its_own() -> Result<()> {
+    let mut bench = Bench::new()?;
+    let actual = bench.base.join("Spelled");
+    fs::create_dir_all(actual.join("nested"))?;
+    let configured = bench.base.join("SPELLED");
+    let registration = ProjectRegistration::new(
+        configured.to_str().unwrap().into(),
+        bench.base.join("data").to_str().unwrap().into(),
+        "spelled".into(),
+    )?;
+    let project = registration.binding;
+    bench.watcher.install(Binding {
+        source_policy: None,
+        registration,
+        epoch: 1,
+        configuration_observed: true,
+        additional_roots: vec![],
+    })?;
+    bench.settle()?;
+    assert!(bench.watcher.watched.contains(&actual));
+    assert!(bench.watcher.watched.contains(&actual.join("nested")));
+    assert!(!bench.watcher.watched.contains(&configured));
+    let known = RootIdentity::of(&configured)?;
+    assert_eq!(
+        bench.watcher.entries[&project].continuity().roots,
+        Some(roots_digest([&known]))
+    );
+    let adapter = bench.watcher.watcher.as_ref().context("no adapter")?;
+    assert_eq!(
+        watcher::attached(adapter, &actual, &known)?,
+        Attachment::Attached
+    );
+
+    bench.watcher.remove(project);
+    for _ in 0..400 {
+        if !bench.watcher.watched.contains(&actual) {
+            break;
+        }
+        bench.turn()?;
+    }
+    assert!(!bench.watcher.watched.contains(&actual));
+    let adapter = bench.watcher.watcher.as_ref().context("no adapter")?;
+    assert_eq!(
+        watcher::attached(adapter, &actual, &known)?,
+        Attachment::Detached
+    );
+    Ok(())
+}
+
+/// In a case-sensitive folder, a junction can be named like its target but for
+/// case. A root reached through one is refused, although a case-blind
+/// comparison of its spelling finds nothing wrong.
+#[cfg(windows)]
+#[test]
+fn a_root_reached_through_a_link_that_differs_only_in_case_is_refused() -> Result<()> {
+    let mut bench = Bench::new()?;
+    let cased = bench.base.join("cased");
+    fs::create_dir(&cased)?;
+    let made = std::process::Command::new("fsutil")
+        .args(["file", "setCaseSensitiveInfo"])
+        .arg(&cased)
+        .arg("enable")
+        .stdout(std::process::Stdio::null())
+        .status()?;
+    if !made.success() {
+        eprintln!("SKIPPED: Windows refused to make the folder case-sensitive");
+        return Ok(());
+    }
+    fs::create_dir_all(cased.join("admitted/leaf/nested"))?;
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(cased.join("Admitted"))
+        .arg(cased.join("admitted"))
+        .stdout(std::process::Stdio::null())
+        .status()?;
+    ensure!(made.success(), "junction creation failed");
+    let configured = cased.join("Admitted").join("leaf");
+    let registration = ProjectRegistration::new(
+        configured.to_str().unwrap().into(),
+        bench.base.join("data").to_str().unwrap().into(),
+        "linked".into(),
+    )?;
+    let project = registration.binding;
+    bench.watcher.install(Binding {
+        source_policy: None,
+        registration,
+        epoch: 1,
+        configuration_observed: true,
+        additional_roots: vec![],
+    })?;
+    let mut observed = None;
+    for _ in 0..400 {
+        bench.turn()?;
+        let found = bench.watcher.observations(16);
+        if let Some(found) = found.into_iter().find(|found| found.project == project) {
+            observed = Some(found);
+            break;
+        }
+    }
+    let observed = observed.context("no turn published a plan")?;
+    assert_eq!(observed.native_roots, 0);
+    assert_eq!(observed.failure, Some(WatchFailure::RootUnavailable));
+    let leaf = comparison_path(&cased.join("admitted/leaf"));
+    assert!(
+        bench
+            .watcher
+            .watched
+            .iter()
+            .all(|watched| !comparison_path(watched).starts_with(&leaf)),
+        "nothing below the link is watched"
+    );
+    assert_eq!(bench.watcher.entries[&project].continuity().gap_epoch, None);
+    Ok(())
+}
+
+/// The queue is empty, but the adapter may still have a notice for it.
+#[cfg(windows)]
+#[test]
+fn an_empty_queue_proves_nothing_while_the_adapter_is_held_up() -> Result<()> {
+    let mut bench = Bench::new()?;
+    let (entered, entry) = mpsc::channel();
+    let (release, gate) = mpsc::channel::<()>();
+    let handler = move |_: notify::Result<notify::Event>| {
+        let _ = entered.send(());
+        let _ = gate.recv();
+    };
+    let mut held = DirectoryWatcher::new(handler, notify::Config::default())?;
+    held.watch(&bench.root, RecursiveMode::NonRecursive)?;
+    fs::write(bench.root.join("new.txt"), b"new")?;
+    entry.recv_timeout(Duration::from_secs(60))?;
+    bench.watcher.watcher = Some(held);
+    // No plan is due, because registering would wait for the held thread.
+    bench.watcher.plan = None;
+    bench.watcher.refresh = bench.clock.get();
+    bench.watcher.close(bench.project, JOB);
+    for _ in 0..2 {
+        assert_eq!(bench.turn()?.closed, None);
+        assert_eq!(bench.watcher.emptied(), None);
+    }
+    drop(release);
+    let give_up = Instant::now() + Duration::from_secs(60);
+    while bench.watcher.emptied().is_none() {
+        ensure!(Instant::now() < give_up, "the adapter did not catch up");
+        bench.watcher.refresh = bench.clock.get();
+        bench.turn()?;
+    }
+    assert_eq!(bench.state().closed, Some(JOB));
+    Ok(())
+}
+
+/// Removing one folder replaces the adapter for all of them, whatever an earlier
+/// adapter left behind. The fourth one after three such ends is refused, and the
+/// remaining folder says so instead of counting on it.
+#[cfg(windows)]
+#[test]
+fn a_policy_fence_gets_no_adapter_beyond_the_abandoned_limit() -> Result<()> {
+    use std::sync::atomic::AtomicUsize;
+    static ABANDONED: AtomicUsize = AtomicUsize::new(0);
+    let mut bench = Bench::new()?;
+    bench.watcher.abandoned = Some(&ABANDONED);
+    for abandoned in 1..=3 {
+        let other = bench.add("other")?;
+        bench.settle()?;
+        assert!(bench.watcher.watcher.is_some());
+        bench.watcher.observations(16);
+        // As if reads of the adapter that this fence drops never ended.
+        ABANDONED.store(abandoned, Ordering::Release);
+        bench.watcher.fence_policy(other);
+        assert!(bench.watcher.watcher.is_none());
+        assert_eq!(bench.state().gap_epoch, None);
+    }
+    for _ in 0..100 {
+        bench.turn()?;
+        assert!(bench.watcher.watcher.is_none());
+        assert_eq!(bench.state().gap_epoch, None);
+    }
+    let observed = bench.watcher.observations(16);
+    let [observed] = observed.as_slice() else {
+        anyhow::bail!("one folder is left");
+    };
+    assert_eq!(observed.native_roots, 0);
+    assert_eq!(observed.backend, WatchBackend::PeriodicFallback);
+    assert_eq!(observed.failure, Some(WatchFailure::BackendUnavailable));
+    assert_eq!(bench.watcher.counts(), (0, 1));
+    Ok(())
+}
+
+/// Fencing one folder ends the adapter that every folder shares, and ending it
+/// can take seconds. The other folder, whose unbroken watch was already
+/// reported, is reported as no longer watched before that, and the fence does
+/// not wait for the adapter at all.
+#[cfg(windows)]
+#[test]
+fn a_slow_adapter_end_comes_after_every_folder_is_reported_unwatched() -> Result<()> {
+    let mut bench = Bench::new()?;
+    let fenced = bench.add("fenced")?;
+    let epoch = bench.settle()?;
+    let reported = bench.watcher.continuity_updates(8);
+    assert!(
+        reported
+            .iter()
+            .any(|update| update.project == bench.project
+                && update.continuity.gap_epoch == Some(epoch)),
+        "the other folder's watch was reported"
+    );
+
+    // An adapter whose thread is held in its callback cannot end until it is
+    // let go, as when Windows is slow to finish the reads it cancels.
+    let (entered, entry) = mpsc::channel();
+    let (release, gate) = mpsc::channel::<()>();
+    let handler = move |_: notify::Result<notify::Event>| {
+        let _ = entered.send(());
+        let _ = gate.recv();
+    };
+    let mut held = DirectoryWatcher::new(handler, notify::Config::default())?;
+    held.watch(&bench.root, RecursiveMode::NonRecursive)?;
+    fs::write(bench.root.join("new.txt"), b"new")?;
+    entry.recv_timeout(Duration::from_secs(60))?;
+    bench.watcher.watcher = Some(held);
+    // If the fence waited for that adapter, this lets it go in the end, and the
+    // time below shows it.
+    let (finished, done) = mpsc::channel::<()>();
+    let releaser = std::thread::spawn(move || {
+        let _ = done.recv_timeout(Duration::from_secs(60));
+        drop(release);
+    });
+
+    let before = Instant::now();
+    bench.watcher.fence_policy(fenced);
+    assert!(
+        before.elapsed() < Duration::from_secs(30),
+        "the fence waited for the adapter"
+    );
+    assert!(bench.watcher.retired(), "the adapter waits to be ended");
+    let withdrawn = bench.watcher.continuity_updates(8);
+    let update = withdrawn
+        .iter()
+        .find(|update| update.project == bench.project)
+        .context("the other folder is reported")?;
+    assert_eq!(update.continuity.gap_epoch, None);
+    assert!(
+        withdrawn
+            .iter()
+            .all(|update| update.continuity.gap_epoch.is_none())
+    );
+
+    drop(finished);
+    bench.watcher.end_retired();
+    releaser
+        .join()
+        .map_err(|_| anyhow::anyhow!("the releaser panicked"))?;
+    assert!(!bench.watcher.retired());
     Ok(())
 }
 

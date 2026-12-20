@@ -836,7 +836,7 @@ async fn open_combined_session_has_no_project_and_echoes_only_its_scope() -> Res
 #[test]
 fn scoped_watch_reads_the_live_registration_and_refuses_a_changed_catalog() -> Result<()> {
     use airk_core::combined_reads::query_scope::IndexWatchState::*;
-    use airk_core::service_watch::WatchFailure;
+    use airk_core::service_watch::{WatchBackend, WatchFailure};
     use airk_store::service::ProjectLease;
 
     let owner = airk_host::test_support::tempdir()?;
@@ -890,6 +890,16 @@ fn scoped_watch_reads_the_live_registration_and_refuses_a_changed_catalog() -> R
     registry.configure_watch(binding, true)?;
     registry.record_watch_roots(&lease, &[])?;
     assert_eq!(observe(&registry)?, [Watching]);
+    // A watcher's start resets the observations without a date: no stop.
+    registry.reset_native_watch_observations()?;
+    assert_eq!(observe(&registry)?, [Watching]);
+    // Native watching stopped until the service restarts.
+    registry.record_native_watch_stopped(None, 1)?;
+    assert_eq!(observe(&registry)?, [Unavailable]);
+    let epoch = registry.watch(binding)?.configuration_epoch;
+    registry.record_watch_observation(binding, epoch, 1, WatchBackend::Native, None, 1)?;
+    assert_eq!(observe(&registry)?, [Watching]);
+    registry.reset_native_watch_observations()?;
     registry.pause(binding, true)?;
     assert_eq!(
         observe(&registry)?,
