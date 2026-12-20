@@ -1565,3 +1565,14 @@ Limits accepted for 1.10:
 - The report of changes in a Workbench turn counts new files beside such a worktree, but does not name them.
 
 **Decision 186 extended.** T06d also remembers the files that indexing refuses, because they have no index entry and would otherwise be read at every check.
+
+**T06f landed as 8c6a30933** (t06f-r3.patch A3D677B8…9C63, 36 files). The coordinator reviewed the changes since r2, matched every file to the manifest, and landed it without another Sol round. The compile gate passed on Windows. No test has run, and the Unix code and the Unix-only tests are uncompiled.
+- `init` and `service requests` now refuse with `pair_mismatch` when the running service does not match the install record. `service requests` sends one more health request than before.
+- The writer also bound `service requests prepare` and `prepare-configuration`, and made `agents repair` and `agents remove --entry` ask for the service once. Its instruction to check every full-check command covers this. The commands that stay outside the rule are listed with their reasons in crates/airkctl/src/contract/CONTRACT.md.
+- `init` runs the full check a second time when it has to start the service.
+
+**T06b part 1 r1 recheck: CORRECT on two points** (P202/T06b/review/r1-review.md FA2E537F…6BA4). The coordinator confirmed both in the source. The last correction runs under P202/T06b/lead/correction-r2-task.md, and the coordinator checks and lands it:
+- The report of changes in a Workbench turn could name a file as removed although it lay in a branch that AIRK had just left out. Such files will no longer be named, and the branch is reported as unread.
+- A PDF that an index profile names as a header configuration could use up the scan's read budget, so that other files were not indexed. AIRK will no longer open it.
+
+**Succession.** Generation 9 took over the Run on 20 December 2026 at 18:56Z.
