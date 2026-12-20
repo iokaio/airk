@@ -5,9 +5,6 @@ use anyhow::{Result, ensure};
 use rusqlite::Connection;
 use std::path::Path;
 
-pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS service_private_paths(
-    path TEXT PRIMARY KEY CHECK(length(path)<=4096)) WITHOUT ROWID;";
-
 #[derive(serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct StateBinding {
@@ -169,7 +166,62 @@ fn saved_private_paths(connection: &Connection) -> Result<Vec<std::path::PathBuf
     Ok(paths)
 }
 
+/// The program, data, state, cache and log folders of the installation that
+/// runs this registry. A development registry has none.
+fn installed_locations(connection: &Connection) -> Result<Vec<std::path::PathBuf>> {
+    let mut statement = connection.prepare(
+        "SELECT substr(CAST(path AS BLOB),1,4097) FROM service_installed_locations ORDER BY role",
+    )?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, Vec<u8>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ensure!(
+        rows.is_empty() || rows.len() == INSTALLED_ROLES.len(),
+        "installed location record is incomplete"
+    );
+    rows.into_iter()
+        .map(|bytes| {
+            let path = std::path::PathBuf::from(String::from_utf8(bytes)?);
+            validate_private_path(&path)?;
+            Ok(path)
+        })
+        .collect()
+}
+
+/// In the order of the install record.
+const INSTALLED_ROLES: [&str; 5] = ["program", "data", "state", "cache", "logs"];
+
 impl super::ServiceRegistry {
+    /// Record the verified installation that the service owner runs for. Every
+    /// later review and commit of a source compares with it. The paths are
+    /// normalized by the caller and follow [`INSTALLED_ROLES`].
+    pub fn record_installed_locations(
+        &mut self,
+        lease: &crate::service::ServiceLease,
+        paths: [&Path; 5],
+    ) -> Result<()> {
+        ensure!(
+            lease.root() == self.root.as_path(),
+            "installed location lease differs"
+        );
+        let mut rows = Vec::with_capacity(paths.len());
+        for (role, path) in INSTALLED_ROLES.into_iter().zip(paths) {
+            validate_private_path(path)?;
+            rows.push((role, path.to_str().expect("validated UTF-8 path")));
+        }
+        let tx = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for (role, path) in rows {
+            tx.execute(
+                "INSERT INTO service_installed_locations VALUES(?1,?2) ON CONFLICT(role) DO UPDATE SET path=excluded.path WHERE path<>excluded.path",
+                [role, path],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Exact saved protection metadata only. This does not open source folders,
     /// infer parent directories or validate an installation recovery request.
     pub fn saved_private_paths(&self) -> Result<Vec<std::path::PathBuf>> {
@@ -231,7 +283,7 @@ pub struct SourceBoundary;
 impl std::fmt::Display for SourceBoundary {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         output.write_str(
-            "source roots must be disjoint from service control and registered project data",
+            "source roots must be disjoint from the installed AIRK folders, service control and registered project data",
         )
     }
 }
@@ -327,8 +379,9 @@ fn disjoint(left: &Path, right: &Path) -> Result<()> {
 }
 
 /// The caller holds one IMMEDIATE transaction for validation and metadata update.
-/// Canonical filesystem identity is the native/kernel adapter's responsibility;
-/// this bounded ledger operation never opens a collection or source directory.
+/// It opens no collection and no file content. Only the comparison with the
+/// installed locations reads directory metadata of the sources and of those
+/// locations, again in the transaction that commits.
 pub(super) fn validate(
     connection: &Connection,
     runtime: &Path,
@@ -373,6 +426,24 @@ fn validate_mode(
     for source in &sources {
         disjoint(source, data)?;
     }
+    // Index storage normally lies in the installed data folder, so only the
+    // sources are compared with the installation: by saved path, and by one
+    // native observation that resolves aliases, places a location that does
+    // not exist yet through its nearest existing directory, and refuses any
+    // relation it cannot prove.
+    let installed = installed_locations(connection)?;
+    let mut observer = (!installed.is_empty()).then(super::catalog::containment::Observer::new);
+    for installed in &installed {
+        for source in &sources {
+            disjoint(source, installed)?;
+            ensure!(
+                observer
+                    .as_mut()
+                    .is_some_and(|observer| observer.separate(source, installed)),
+                SourceBoundary
+            );
+        }
+    }
     let mut statement = connection.prepare("SELECT substr(p.payload,1,20481),substr(coalesce(w.roots,x'5b5d'),1,98305)
         FROM projects p LEFT JOIN service_watch w ON w.project=p.binding ORDER BY p.binding LIMIT 1025")?;
     let mut rows = statement.query([])?;
@@ -404,51 +475,47 @@ fn validate_mode(
     }
     // New catalog reservations protect all their sources even before a native
     // watcher has observed them. Watch reconfiguration cannot erase this fence.
-    // The legacy schema keeps its original path and performs no catalog walk.
-    let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 12 {
-        let mut statement = connection.prepare("SELECT substr(CAST(data_root AS BLOB),1,4097) FROM index_definitions ORDER BY id LIMIT 1025")?;
-        let mut rows = statement.query([])?;
-        let mut count = 0;
-        while let Some(row) = rows.next()? {
-            count += 1;
-            ensure!(
-                count <= super::MAX_PROJECTS,
-                "catalog storage isolation capacity exceeded"
-            );
-            let path: Vec<u8> = row.get(0)?;
-            ensure!(
-                !path.is_empty() && path.len() <= 4096,
-                "catalog storage isolation path exceeds bound"
-            );
-            let path = String::from_utf8(path)?;
-            for source in &sources {
-                disjoint(source, Path::new(&path))?;
-            }
+    let mut statement = connection.prepare("SELECT substr(CAST(data_root AS BLOB),1,4097) FROM index_definitions ORDER BY id LIMIT 1025")?;
+    let mut rows = statement.query([])?;
+    let mut count = 0;
+    while let Some(row) = rows.next()? {
+        count += 1;
+        ensure!(
+            count <= super::MAX_PROJECTS,
+            "catalog storage isolation capacity exceeded"
+        );
+        let path: Vec<u8> = row.get(0)?;
+        ensure!(
+            !path.is_empty() && path.len() <= 4096,
+            "catalog storage isolation path exceeds bound"
+        );
+        let path = String::from_utf8(path)?;
+        for source in &sources {
+            disjoint(source, Path::new(&path))?;
         }
-        let mut statement = connection.prepare(
-            "SELECT substr(CAST(s.canonical_path AS BLOB),1,32769) FROM index_sources s JOIN index_definitions i ON i.id=s.index_id ORDER BY s.index_id,s.id LIMIT 17409",
-        )?;
-        let mut rows = statement.query([])?;
-        let mut count = 0;
-        let mut bytes = 0usize;
-        while let Some(row) = rows.next()? {
-            count += 1;
-            ensure!(
-                count <= super::MAX_PROJECTS * 17,
-                "catalog source isolation capacity exceeded"
-            );
-            let path: Vec<u8> = row.get(0)?;
-            bytes = bytes
-                .checked_add(path.len())
-                .ok_or_else(|| anyhow::anyhow!("catalog source isolation size overflow"))?;
-            ensure!(
-                !path.is_empty() && path.len() <= 32768 && bytes <= 8 * 1024 * 1024,
-                "catalog source isolation byte budget exceeded"
-            );
-            let path = String::from_utf8(path)?;
-            disjoint(data, Path::new(&path))?;
-        }
+    }
+    let mut statement = connection.prepare(
+        "SELECT substr(CAST(s.canonical_path AS BLOB),1,32769) FROM index_sources s JOIN index_definitions i ON i.id=s.index_id ORDER BY s.index_id,s.id LIMIT 17409",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut count = 0;
+    let mut bytes = 0usize;
+    while let Some(row) = rows.next()? {
+        count += 1;
+        ensure!(
+            count <= super::MAX_PROJECTS * 17,
+            "catalog source isolation capacity exceeded"
+        );
+        let path: Vec<u8> = row.get(0)?;
+        bytes = bytes
+            .checked_add(path.len())
+            .ok_or_else(|| anyhow::anyhow!("catalog source isolation size overflow"))?;
+        ensure!(
+            !path.is_empty() && path.len() <= 32768 && bytes <= 8 * 1024 * 1024,
+            "catalog source isolation byte budget exceeded"
+        );
+        let path = String::from_utf8(path)?;
+        disjoint(data, Path::new(&path))?;
     }
     Ok(())
 }

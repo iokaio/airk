@@ -28,15 +28,21 @@ test('recipe window capture rejects missing, ambiguous and malformed scope', () 
 
 test('recipe roots follow the exact catalog membership and disclose whole roots separately', () => {
     const catalog = { status: 'catalog_page', page: { namespace, revision, continuation: null, items: [{
-        kind: 'membership', value: { index_id: index, project_id: project, scope: [
-            { source_root_id: root, kind: 'subtree', path: '' },
-            { source_root_id: otherRoot, kind: 'subtree', path: 'api/' },
-        ] },
+        kind: 'membership', value: { index_id: index, project_id: project, rules: [
+            { at: { index_id: index, source_root_id: root, path: '' }, mode: 'subtree' },
+            { at: { index_id: index, source_root_id: otherRoot, path: 'api' }, mode: 'subtree' },
+        ] as Record<string, unknown>[] },
     }] } };
     assert.deepEqual(recipeMembershipRoots(catalog, admitted), [root, otherRoot]);
     assert.deepEqual(recipeMembershipRoots(catalog, admitted, true), [root]);
     assert.deepEqual(recipeMembershipRoots(catalog, { ...admitted, revision: revision + 1 }), []);
     assert.deepEqual(recipeMembershipRoots({ ...catalog, page: { ...catalog.page, continuation: {} } }, admitted), []);
+    // AIRK refuses to read such a project as a whole, so a recipe gets no root of it either.
+    for (const change of [{ mode: 'repository' }, { mode: 'exclude' }, { review: 'root_replaced' }]) {
+        const changed = structuredClone(catalog);
+        Object.assign(changed.page.items[0].value.rules[1], change);
+        assert.deepEqual(recipeMembershipRoots(changed, admitted), []);
+    }
 });
 
 test('recipe native results keep the exact owner, index, project, revision and allowed source roots', () => {
@@ -118,7 +124,7 @@ test('Management previews the nine native recipes on the reviewed window selecti
     const session = { hello: { serviceInstance: 'test-service' }, closed: false,
         control: async () => ({ status: 'catalog_page', page: { namespace, revision, continuation: null,
             items: [{ kind: 'membership', value: { index_id: index, project_id: project,
-                scope: [{ source_root_id: root, kind: 'subtree', path: '' }] } }] } }),
+                rules: [{ at: { index_id: index, source_root_id: root, path: '' }, mode: 'subtree' }] } }] } }),
         invoke: async (argv: string[]) => { reads.push(argv); return { class: 'success', stdout: JSON.stringify(response) }; } };
     const host = { trusted: () => true, windowScope: {
         retryScope: () => ({ scope_identity: identity, window_scope_selection: selection }),

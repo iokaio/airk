@@ -42,7 +42,7 @@ export function projectId(value: unknown): value is string {
   return typeof value === 'string' && isCatalogId('prj_', value);
 }
 
-/** A fresh `prj_` id; the CLI allocates CreateProject ids on the client too. */
+/** A fresh `prj_` id; the CLI allocates CreateGroup ids on the client too. */
 export function newProjectId(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
@@ -50,7 +50,7 @@ export function newProjectId(): string {
 }
 
 /** CatalogKind (catalog_management.rs). */
-export type CatalogKind = 'projects' | 'indexes' | 'memberships' | 'contexts' | 'sources';
+export type CatalogKind = 'projects' | 'indexes' | 'memberships' | 'contexts' | 'sources' | 'availability';
 
 /** CatalogPageRequest budgets: limit ≤ MAX_SELECTION (32), max_bytes ≤ MAX_PAGE_BYTES. */
 export const CATALOG_PAGE_LIMIT = 32;
@@ -68,9 +68,6 @@ export type CatalogRequestBody = {
   expected_catalog_revision: number;
   operation: Record<string, unknown> & { operation: string };
 };
-
-/** ScopeAtom. */
-export type ScopeAtom = { source_root_id: string; kind: 'exact' | 'subtree'; path: string };
 
 /** IndexSetupSelection without `key` (catalog.index_setup_draft rule `selection.key`). */
 export type IndexSetupSelectionBody = {

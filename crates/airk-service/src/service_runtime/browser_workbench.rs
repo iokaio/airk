@@ -5,8 +5,9 @@ use airk_catalog_control::catalog_admission::NativeCatalogAdmission;
 use airk_core::{
     agent_scope::CatalogListing,
     combined_reads::ResolvedSelection,
+    group_rules::GroupRule,
     identity::Incarnation,
-    index_catalog::{PathScope, QueryProjectId},
+    index_catalog::QueryProjectId,
     scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
     service::{ControlResponse, WindowScopeSelection},
     workbench_owner::{
@@ -355,24 +356,27 @@ fn project_at(
             .iter()
             .filter(|source| source.enabled && source.index_id == member.index_id)
         {
-            for atom in member
-                .scope
-                .iter()
-                .filter(|atom| atom.source_root_id == source.id && atom.kind == PathScope::Subtree)
-            {
-                let Ok(root) = Path::new(&source.canonical_path)
-                    .join(&atom.path)
+            // The depth of the directory of a rule that holds the folder.
+            let holds = |rule: &GroupRule| {
+                let root = Path::new(&source.canonical_path)
+                    .join(&rule.at.path)
                     .canonicalize()
-                else {
-                    continue;
-                };
-                if folder.starts_with(&root) {
-                    let depth = root.components().count();
-                    projects
-                        .entry(member.project_id)
-                        .and_modify(|best: &mut usize| *best = (*best).max(depth))
-                        .or_insert(depth);
-                }
+                    .ok()?;
+                folder.starts_with(&root).then(|| root.components().count())
+            };
+            let (included, excluded): (Vec<_>, Vec<_>) = member
+                .rules
+                .iter()
+                .filter(|rule| rule.at.source_root_id == source.id)
+                .partition(|rule| rule.mode.includes());
+            if excluded.into_iter().any(|rule| holds(rule).is_some()) {
+                continue;
+            }
+            if let Some(depth) = included.into_iter().filter_map(holds).max() {
+                projects
+                    .entry(member.project_id)
+                    .and_modify(|best: &mut usize| *best = (*best).max(depth))
+                    .or_insert(depth);
             }
         }
     }

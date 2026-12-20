@@ -7,7 +7,7 @@
 //! [`derive`] is the only place that turns evidence into a state. It is pure:
 //! the caller supplies the clock and every observation.
 use crate::{
-    identity::{RevisionToken, Sha256Digest},
+    identity::{RevisionToken, Sha256Digest, framed_digest},
     index_catalog::IndexId,
     service_watch::{WatchMark, WatchReading},
 };
@@ -17,6 +17,17 @@ use serde::{Deserialize, Serialize};
 pub const RECONCILIATION_VERSION: u32 = 1;
 pub const MAX_RECONCILIATION_BYTES: usize = 1024;
 const MAX_OBSERVATION_BYTES: usize = 4096;
+
+/// [`Reconciliation::roots`]: one digest over the canonical identity bytes of a
+/// folder's source roots, whatever order they are listed in.
+pub fn scanned_roots_digest(mut roots: Vec<Vec<u8>>) -> Sha256Digest {
+    roots.sort_unstable();
+    roots.dedup();
+    framed_digest(
+        b"airk/scanned-root-identities/1",
+        &roots.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+    )
+}
 
 /// Ordered worst first, so a mixed selection reports its worst folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

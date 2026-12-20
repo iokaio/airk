@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Process-lifetime ownership of a service runtime namespace; never delete the lock inode.
 use crate::store_fs::{
-    OwnershipFile, acquire_existing_file, acquire_existing_file_for, acquire_file,
-    acquire_file_for, acquire_shared_file,
+    OwnershipFile, acquire_existing_file, acquire_file, acquire_file_for, acquire_shared_file,
 };
 use anyhow::{Result, ensure};
 use std::{

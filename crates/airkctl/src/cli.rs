@@ -230,8 +230,6 @@ enum Command {
         #[command(subcommand)]
         action: Option<crate::workbench::IndexCommand>,
     },
-    /// Queue the explicit model setup job for the project.
-    SetupModel,
     /// Queue an inspection of the project's configuration and index.
     Inspect,
     /// Print the project's live indexing progress: the running job's phase and counts, pending and queued jobs, and pause state.
@@ -544,9 +542,9 @@ enum RequestsCommand {
         #[arg(long)]
         file: PathBuf,
     },
-    /// Save a job request for --service-project (--kind index, inspect, reconcile, vectors, model_setup, verify, recover or maintain).
+    /// Save a job request for --service-project (--kind index, inspect, reconcile, verify, recover or maintain).
     Prepare {
-        #[arg(long, default_value = "index", value_parser = ["index", "inspect", "reconcile", "vectors", "model_setup", "verify", "recover", "maintain"])]
+        #[arg(long, default_value = "index", value_parser = ["index", "inspect", "reconcile", "verify", "recover", "maintain"])]
         kind: String,
     },
     /// List saved client requests and their outcomes.
@@ -1778,7 +1776,7 @@ fn jobs_command(cx: &mut Context, selection: Selection, action: JobsCommand) -> 
     control_reply(cx, reply, Some(&check))
 }
 
-/// A job command (`index`, `setup-model`, `inspect`; step 3c.3c), as
+/// A job command (`index`, `inspect`; step 3c.3c), as
 /// `airk` ran it: journal the keyed request, name it on stderr, submit it,
 /// print the job and forget the record.
 fn job(cx: &mut Context, selection: Selection, kind: airk_core::service::JobKind) -> u8 {
@@ -4404,7 +4402,6 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             full: false,
             action: None,
         } => job(cx, selection, airk_core::service::JobKind::Index),
-        Command::SetupModel => job(cx, selection, airk_core::service::JobKind::ModelSetup),
         Command::Inspect => job(cx, selection, airk_core::service::JobKind::Inspect),
         Command::Progress => {
             project_control(cx, selection, |project| ControlMethod::Progress { project })

@@ -136,7 +136,6 @@ For combined reads, `members[].allocation.deadline_ms` is the member’s share o
 - [`airk settings project`](#airk-settings-project)
 - [`airk settings show`](#airk-settings-show)
 - [`airk settings tool`](#airk-settings-tool)
-- [`airk setup-model`](#airk-setup-model)
 - [`airk symbol`](#airk-symbol)
 - [`airk tests`](#airk-tests)
 - [`airk tools`](#airk-tools)
@@ -187,7 +186,6 @@ Commands:
   configure      Apply a guarded project configuration draft from --file or --stdin (JSON with an "operation")
   usage          Local usage reporting for the selected project: report, policy, configure (mode), clear, feedback, import, calibrate
   index          Queue indexing, inspect publication status or control indexing
-  setup-model    Queue the explicit model setup job for the project
   inspect        Queue an inspection of the project's configuration and index
   progress       Print the project's live indexing progress: the running job's phase and counts, pending and queued jobs, and pause state
   jobs           Read, retry or cancel one job by its ID
@@ -2763,7 +2761,7 @@ Commands:
   setup        Draft a new index for --root (and --data-dir) and print the service's review; --apply also creates it
   setup-apply  Apply a draft `setup` printed. Accepts the bare draft or a full setup result
   change       Preview any catalog operation (JSON, as the admin pages send it); --yes applies the preview
-  set-create   Create an index set; with --index, add each index with every enabled source root, whole (an empty set with the same name is reused instead of creating another)
+  set-create   Create an index set from whole indexes, with every enabled source root of each
   set-rename   Rename an index set
   set-delete   Delete an index set (its indexes stay); needs --confirm <set name>
   rename       Rename an index
@@ -3086,9 +3084,9 @@ Options:
 ## airk library set-create
 
 ```text
-Create an index set; with --index, add each index with every enabled source root, whole (an empty set with the same name is reused instead of creating another)
+Create an index set from whole indexes, with every enabled source root of each
 
-Usage: airk library set-create [OPTIONS] --name <NAME>
+Usage: airk library set-create [OPTIONS] --name <NAME> --index <INDEXES>
 
 Options:
       --name <NAME>
@@ -3101,7 +3099,7 @@ Options:
           [possible values: json, text]
 
       --index <INDEXES>
-          An index (`idx_…`) to add to the set (repeatable); the memberships apply with --yes
+          An index (`idx_…`) to put in the set (repeatable)
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
@@ -5820,7 +5818,7 @@ Usage: airk service requests [OPTIONS] <COMMAND>
 
 Commands:
   prepare-configuration  Save a configuration request for --service-project from a draft --file, without submitting it
-  prepare                Save a job request for --service-project (--kind index, inspect, reconcile, vectors, model_setup, verify, recover or maintain)
+  prepare                Save a job request for --service-project (--kind index, inspect, reconcile, verify, recover or maintain)
   list                   List saved client requests and their outcomes
   retry                  Submit, or resubmit after an unknown outcome, a saved request by its nonce
   forget                 Discard a saved request record by its nonce
@@ -5945,14 +5943,14 @@ Options:
 ## airk service requests prepare
 
 ```text
-Save a job request for --service-project (--kind index, inspect, reconcile, vectors, model_setup, verify, recover or maintain)
+Save a job request for --service-project (--kind index, inspect, reconcile, verify, recover or maintain)
 
 Usage: airk service requests prepare [OPTIONS]
 
 Options:
       --kind <KIND>
           [default: index]
-          [possible values: index, inspect, reconcile, vectors, model_setup, verify, recover, maintain]
+          [possible values: index, inspect, reconcile, verify, recover, maintain]
 
       --output <OUTPUT>
           Result and error format: json writes one JSON document or error line
@@ -6734,44 +6732,6 @@ Options:
       --expected-revision <EXPECTED_REVISION>
           Revision returned by settings show
 
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --project <PROJECT>
-          Catalog project ID, including its prj_ prefix
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --collection <COLLECTION>
-          [default: default]
-
-  -h, --help
-          Print help
-```
-
-## airk setup-model
-
-```text
-Queue the explicit model setup job for the project
-
-Usage: airk setup-model [OPTIONS]
-
-Options:
       --output <OUTPUT>
           Result and error format: json writes one JSON document or error line
 

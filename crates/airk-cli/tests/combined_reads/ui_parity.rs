@@ -177,12 +177,7 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
             "UPDATE index_definitions SET name=?2 WHERE id=?1",
             params![index, name],
         )?;
-        tx.execute(
-            "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
-            params![project, index],
-        )?;
-        ensure!(tx.execute("INSERT INTO project_index_scopes SELECT ?1,?2,id,'subtree','' FROM index_sources WHERE index_id=?2",
-            params![project,index])? == 1, "fixture requires one real root per index");
+        common::group_fixture::add_subtree(&tx, project.parse()?, fixture.indexes[slot(n)], "")?;
     }
     tx.commit()?;
     drop(catalog);

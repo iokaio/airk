@@ -379,9 +379,7 @@ fn clean_break_capture_enumerates_two_catalog_indexes_and_all_raw_roots_without_
         Sha256Digest::from_bytes([101; 32]),
         Incarnation::from_bytes([102; 16]),
     )?;
-    genesis.backup()?;
-    let receipt = genesis.migrate()?;
-    genesis.promote_authority_v1()?;
+    let receipt = genesis.initialize()?;
     genesis.record_authority_v1_readiness(Incarnation::from_bytes([103; 16]), &MetadataProducer)?;
     genesis.settle_authority_v1()?;
     drop(genesis);
@@ -535,8 +533,7 @@ fn clean_break_refuses_a_predecessor_with_an_unfinished_catalog_upgrade_without_
         Sha256Digest::from_bytes([121; 32]),
         Incarnation::from_bytes([122; 16]),
     )?;
-    genesis.backup()?;
-    genesis.migrate()?;
+    genesis.initialize()?;
     drop(genesis);
     let before = tree_digest(&base)?;
     for result in [

@@ -376,7 +376,9 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::AdminNativeCancelled {}
         | ControlResponse::AdminNativeClosed {}
         | ControlResponse::WorkbenchHelperRegistered { .. }
-        // Hook capabilities, events and sessions are confined to the owner pipe.
+        // Hook capabilities, events and sessions, and the folder tree, are confined
+        // to the owner pipe.
+        | ControlResponse::LocationTree { .. }
         | ControlResponse::AgentHookCapabilities { .. }
         | ControlResponse::AgentHookPromptContext { .. }
         | ControlResponse::AgentHook { .. }

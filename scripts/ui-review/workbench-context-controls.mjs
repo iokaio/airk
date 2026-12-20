@@ -321,23 +321,25 @@ export async function verifyEvidenceAndContext(modes, ctx) {
       const cli = async (...args) => JSON.parse((await run(client, ['--service-runtime-dir', control, '--output', 'json', ...args],
         { cwd: folder, windowsHide: true, timeout: 30000, maxBuffer: 4194304 })).stdout);
       const { detail: { item: { value: set } } } = await cli('library', 'show', '--set', project);
-      const rows = await cli('library', 'list', '--kind', 'memberships', '--set', project, '--all');
-      const find = node => node && typeof node === 'object' ? node.index_id === index && node.revision !== undefined ? node : Object.values(node).map(find).find(Boolean) : undefined;
-      const member = find(rows);
-      const change = operation => cli('library', 'change', '--operation', JSON.stringify(operation), '--yes', '--confirm', set.name);
-      await change({ operation: 'remove_membership', project_id: project, index_id: index, expected_scope_revision: set.scope_revision, expected_membership_revision: member.revision });
+      const rows = await cli('library', 'list', '--kind', 'memberships', '--all');
+      const find = node => node && typeof node === 'object' ? Array.isArray(node.rules) && node.index_id ? [node] : Object.values(node).flatMap(find) : [];
+      const members = find(rows), drafts = list => list.flatMap(member => member.rules.map(({ at, mode }) => ({ at, mode })));
+      const own = members.filter(member => member.project_id === project), elsewhere = members.find(member => member.index_id !== index);
+      assert.ok(elsewhere, 'The review needs a second indexed folder, because a project cannot be empty');
+      const change = (revision, rules) => cli('library', 'change', '--operation',
+        JSON.stringify({ operation: 'set_group_rules', id: project, expected_scope_revision: revision, rules }), '--yes', '--confirm', set.name);
+      await change(set.scope_revision, drafts([elsewhere]));
       try {
         const after = requests.length;
         await user.press(PANE_BUTTON('Send'));
         const main = await user.see(`${SAYS('Your message was kept;')} && ${MAIN_TEXT}`, { patience: 30_000 });
         publicCase('Send after the project lost the folder', { requests: requests.slice(after).map(row => row.operation), main: main.slice(0, 900) });
         await go('Context');
-        // It was the only folder, so every page asks for one first.
-        await user.see(`${COUNT(0)} && ${SAYS('Add a folder to search')} && !${SAYS('api/probe.rs')}`);
+        await user.see(`${COUNT(0)} && !${SAYS('api/probe.rs')}`);
         publicCase('The items of the folder left Context', { main: (await browser.evaluate(MAIN_TEXT)).slice(0, 700) });
       } finally {
         const now = (await cli('library', 'show', '--set', project)).detail.item.value;
-        await change({ operation: 'set_membership', membership: { ...member, revision: 1 }, expected_scope_revision: now.scope_revision, expected_membership_revision: null });
+        await change(now.scope_revision, drafts(own));
       }
     });
   }

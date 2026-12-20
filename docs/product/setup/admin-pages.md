@@ -75,7 +75,7 @@ A search scope can be chosen among existing indexes (`search.select_scope`);
 the grant lives only in the browser session.
 
 **Index library** (U6, U97, U98). The index library lists indexes, index
-sets, with their sources, memberships and policy state.
+sets, with their sources, rules and policy state.
 
 - **Set up an index:** fill in the name, folder, data location, collection,
   extra folders and watching. **Browse…** beside each path opens a folder

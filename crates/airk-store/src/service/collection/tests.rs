@@ -157,150 +157,6 @@ fn initialize_legacy(store: &FileStore, root: &str, slot: Incarnation) -> Result
     head.token()
 }
 
-#[test]
-fn installed_data_root_rename_preserves_publication_settings_pause_and_receipts() -> Result<()> {
-    use crate::service::{
-        ServiceLease, data_scope,
-        registry::{ServiceRegistry, data_relocation},
-    };
-    use airk_core::service::{JobKind, ProjectRegistration, RequestKey};
-    let temporary = tempfile::tempdir()?;
-    let base = temporary.path().canonicalize()?;
-    let data = base.join("service-1.4");
-    let destination = base.join("index-v1");
-    let source = base.join("source");
-    let control = base.join("control");
-    for path in [&data, &source, &control] {
-        fs::create_dir(path)?;
-    }
-    fs::write(source.join("original.rs"), b"source remains unchanged")?;
-    let namespace = Incarnation::from_bytes([1; 16]);
-    let slot = Incarnation::from_bytes([2; 16]);
-    let source_text = source.to_str().unwrap();
-    let registration = ProjectRegistration::new(
-        source_text.into(),
-        data.to_str().unwrap().into(),
-        "fixture".into(),
-    )?;
-    let mut registry = ServiceRegistry::open(&control, namespace)?;
-    registry.register_with_setup(&registration, Some(true))?;
-    data_scope::bind(&data, &control, namespace)?;
-    let collection = Collection::initialize(&data, source_text, "fixture", slot)?;
-    let store = collection.selected_store()?;
-    let token = initialize(&store, source_text, slot)?;
-    // F10 receipt follows physical relocation without promoting its audit basis.
-    let mut integrity_lease =
-        crate::service::ProjectLease::acquire(&control, registration.binding)?;
-    registry.admit_worker(&mut integrity_lease)?;
-    let integrity_bound = data_scope::bind(&data, &control, namespace)?;
-    let integrity_scope = store
-        .current_owned_scope()?
-        .context("initial scope missing")?;
-    let integrity_read = store.current_read(&integrity_scope)?;
-    collection
-        .integrity_owner(&registry, &integrity_lease, &integrity_bound)?
-        .record_damage(&integrity_read, token.digest, 700)?;
-    let integrity_before = fs::read(collection.directory.join("integrity-observation.json"))?;
-    let recovery_before = super::integrity::verify::test_seed_recovery_receipt(
-        &collection,
-        integrity_read.head(),
-        namespace,
-        registration.binding,
-    )?;
-    drop(integrity_read);
-    drop(integrity_lease);
-    fs::write(
-        store.directory().join("scan-limits.json"),
-        b"saved settings",
-    )?;
-    let (ns, epoch) = registry.saved_request_epoch()?;
-    let caller = Incarnation::from_bytes([3; 16]);
-    let key = RequestKey {
-        namespace: ns,
-        epoch,
-        nonce: Incarnation::from_bytes([4; 16]),
-    };
-    let job = registry.enqueue(registration.binding, caller, &key, JobKind::Index)?;
-    registry.pause(registration.binding, true)?;
-    let manifest = fs::read(collection.directory.join("active.json"))?;
-    drop((store, collection, registry));
-    let lease = ServiceLease::acquire(&control)?;
-    let quota = Quota::open_service(&data)?;
-    let original_policy = quota.policy()?;
-    let status = quota.status()?;
-    let mut constrained = original_policy.clone();
-    constrained.root_bytes = status.used_bytes + status.reserved_bytes;
-    quota.configure(constrained)?;
-    assert!(
-        data_relocation::relocate(&lease, &data, &destination).is_err(),
-        "durable allowances still count against metadata growth"
-    );
-    assert!(data.exists());
-    assert!(!destination.exists());
-    data_relocation::require_settled(&control)?;
-    quota.configure(original_policy)?;
-    data_relocation::relocate(&lease, &data, &destination)?;
-    data_relocation::relocate(&lease, &data, &destination)?;
-    assert!(!data.exists());
-    assert!(data_relocation::selected(&control, &data, &destination)?);
-    let migrated = ProjectRegistration::new(
-        source_text.into(),
-        destination.to_str().unwrap().into(),
-        "fixture".into(),
-    )?;
-    let registry = ServiceRegistry::open(&control, namespace)?;
-    assert!(registry.get(migrated.binding)?.paused);
-    assert_eq!(registry.job(job.id)?.project, migrated.binding);
-    assert_eq!(
-        registry.request_receipt(caller, &key)?.0.unwrap().id,
-        job.id
-    );
-    let collection = Collection::initialize(&destination, source_text, "fixture", slot)?;
-    assert_eq!(
-        fs::read(collection.directory.join("integrity-observation.json"))?,
-        integrity_before
-    );
-    assert_eq!(
-        fs::read(collection.directory.join("integrity-recovery.json"))?,
-        recovery_before,
-        "relocation rewrote or lost inert owned recovery metadata"
-    );
-    let mut resumed_registry = ServiceRegistry::open(&control, namespace)?;
-    let mut resumed_lease = crate::service::ProjectLease::acquire(&control, migrated.binding)?;
-    resumed_registry.admit_worker(&mut resumed_lease)?;
-    let resumed_bound = data_scope::bind(&destination, &control, namespace)?;
-    let resumed_store = collection.selected_store()?;
-    let resumed_scope = resumed_store
-        .current_owned_scope()?
-        .context("relocated scope missing")?;
-    let resumed_read = resumed_store.current_read(&resumed_scope)?;
-    let resumed_state = collection
-        .integrity_owner(&resumed_registry, &resumed_lease, &resumed_bound)?
-        .anchor(&resumed_read)?;
-    assert_eq!(resumed_state.known_damage.len(), 1);
-    assert_eq!(resumed_state.known_damage[0].component, token.digest);
-    drop(resumed_read);
-    drop(resumed_lease);
-    assert_eq!(
-        fs::read(collection.directory.join("active.json"))?,
-        manifest
-    );
-    let selected = collection.select()?;
-    let scope = selected
-        .store
-        .current_scope(source_text, "fixture")?
-        .unwrap();
-    assert_eq!(selected.store.current_read(&scope)?.token()?, token);
-    assert_eq!(
-        fs::read(selected.store.directory().join("scan-limits.json"))?,
-        b"saved settings"
-    );
-    assert_eq!(
-        fs::read(source.join("original.rs"))?,
-        b"source remains unchanged"
-    );
-    Ok(())
-}
 pub(super) struct ChildGuard(pub(super) Child);
 #[test]
 fn full_removal_preserves_sources_refuses_unknown_files_and_aliases_and_resumes_after_restart()
@@ -742,6 +598,56 @@ fn integrity_fixture() -> Result<IntegrityFixture> {
     let mut lease = ProjectLease::acquire(&control, registration.binding)?;
     registry.admit_worker(&mut lease)?;
     Ok((temporary, collection, registry, bound, lease, store, scope))
+}
+
+/// A held publication excludes every writer of the collection and a slot
+/// switch, and no reader. A writer that holds the collection refuses a hold as
+/// contention that the same request can retry.
+#[test]
+fn a_held_publication_excludes_writers_and_replacement_but_not_readers() -> Result<()> {
+    use crate::current::CurrentGateContention;
+    let (_temporary, collection, _registry, _bound, _lease, store, scope) = integrity_fixture()?;
+    let published = store.current_read(&scope)?.token()?;
+    let held = collection.hold_publication()?;
+    assert_eq!(
+        held.token(),
+        Some(airk_core::identity::RevisionToken {
+            incarnation: published.incarnation,
+            generation: published.sequence,
+            revision: published.digest,
+        })
+    );
+    let refused = store
+        .lock()
+        .err()
+        .context("a writer published under a hold")?;
+    assert!(
+        format!("{refused:#}").contains("index writer locked"),
+        "{refused:#}"
+    );
+    assert!(acquire_file(&collection.directory, "manifest.lock").is_err());
+    drop(collection.select()?);
+    let again = collection
+        .hold_publication()
+        .err()
+        .context("two holds of one collection")?;
+    assert!(
+        again.downcast_ref::<CurrentGateContention>().is_some(),
+        "{again:#}"
+    );
+    drop(held);
+    let writer = store.lock()?;
+    let busy = collection
+        .hold_publication()
+        .err()
+        .context("a hold while a writer holds the collection")?;
+    assert!(
+        busy.downcast_ref::<CurrentGateContention>().is_some(),
+        "{busy:#}"
+    );
+    drop(writer);
+    drop(collection.hold_publication()?);
+    Ok(())
 }
 
 #[test]

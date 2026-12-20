@@ -156,7 +156,7 @@ fn catalog_activation_checks_formats_instead_of_trusting_equal_application_versi
         index_catalog::CatalogRevision,
     };
     let mut state = airk_store::service::registry::catalog::CatalogState {
-        schema: 12,
+        schema: 14,
         namespace: Incarnation::from_bytes([1; 16]),
         revision: CatalogRevision::INITIAL,
         activated: true,
@@ -164,8 +164,8 @@ fn catalog_activation_checks_formats_instead_of_trusting_equal_application_versi
         authority_contract: 0,
         policy_contract: 0,
         upgrade_id: Incarnation::from_bytes([2; 16]),
-        legacy_schema_digest: Sha256Digest::from_bytes([3; 32]),
-        backup_digest: Sha256Digest::from_bytes([4; 32]),
+        schema_digest: Sha256Digest::from_bytes([3; 32]),
+        origin_digest: Sha256Digest::from_bytes([4; 32]),
     };
     let old = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"self_test":"passed"});
     let missing = require_catalog_capabilities(&state, &old).unwrap_err();
@@ -213,22 +213,7 @@ fn catalog_activation_checks_formats_instead_of_trusting_equal_application_versi
     let earlier_same_version_policy =
         serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"index_catalog":policy_zero});
     assert!(require_catalog_capabilities(&state, &earlier_same_version_policy).is_err());
-    // Decision 85: index split wrote contracts 2 to 4, refused as split
-    // retired; a higher contract keeps the typed unsupported-contract refusal.
-    for policy in [2, 4] {
-        state.policy_contract = policy;
-        let error = require_catalog_capabilities(&state, &current).unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<airk_store::service::registry::catalog::SplitCatalogRetired>(),
-            Some(
-                &airk_store::service::registry::catalog::SplitCatalogRetired {
-                    policy_contract: Some(i64::from(policy))
-                }
-            ),
-            "{error:#}"
-        );
-    }
-    for policy in [5, u32::MAX] {
+    for policy in [2, u32::MAX] {
         state.policy_contract = policy;
         let error = require_catalog_capabilities(&state, &current).unwrap_err();
         let unsupported = error
@@ -237,9 +222,7 @@ fn catalog_activation_checks_formats_instead_of_trusting_equal_application_versi
         assert_eq!(unsupported.required.policy_contract, policy);
     }
     state.policy_contract = 0;
-    state.schema = 13;
-    require_catalog_capabilities(&state, &current)?;
-    state.schema = 14;
+    state.schema = 15;
     assert!(require_catalog_capabilities(&state, &current).is_err());
     Ok(())
 }
@@ -260,7 +243,7 @@ fn legacy_catalog_admission_does_not_start_an_extra_payload_probe() -> Result<()
 }
 
 #[tokio::test]
-async fn stopped_upgrade_checks_v6_without_migration_and_reports_damage_immediately() -> Result<()>
+async fn a_stopped_installation_reports_another_registry_schema_or_damage_immediately() -> Result<()>
 {
     let (_owner, root, _) = unselected_fixture()?;
     let control = layout::control(&root)?;
@@ -271,13 +254,14 @@ async fn stopped_upgrade_checks_v6_without_migration_and_reports_damage_immediat
     )?);
     let path = control.join("service-1.4.sqlite3");
     let connection = rusqlite::Connection::open(&path)?;
-    connection.execute_batch("DROP TABLE service_watch_traversal; PRAGMA user_version=6;")?;
+    connection.pragma_update(None, "user_version", 13)?;
     drop(connection);
     let before = fs::read(&path)?;
-    wait_quiescent(&root).await?;
+    let started = std::time::Instant::now();
+    let refused = wait_quiescent(&root).await.err().unwrap();
+    assert!(format!("{refused:#}").contains("service_registry_schema_unsupported"));
     assert_eq!(fs::read(&path)?, before);
     fs::write(&path, b"Preserve damaged registry")?;
-    let started = std::time::Instant::now();
     let error = wait_quiescent(&root).await.err().unwrap();
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(format!("{error:#}").contains("database"));

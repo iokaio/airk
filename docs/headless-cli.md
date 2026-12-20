@@ -24,7 +24,6 @@ For command purpose, implementation ownership, effects and catalog differences, 
 | Set up a new index and query Project | Use `service rpc` with native catalog draft, review, apply and receipt methods; see [current headless setup](cli.md#reviewed-index-and-project-setup-in-188). Legacy `init`/`service register` cannot create new indexes in an authority-1 catalog. |
 | List projects | `rk projects` (installed runtime) or `rk projects --runtime-dir <control>` |
 | Index, pause, resume, watch | `rk <scope> index`, `pause`, `resume`, `watch on`/`watch off`, `inspect` |
-| Vector search setup | `rk <scope> setup-model`, then `rk <scope> configure --stdin` with `{"operation":"vectors","enabled":true}` |
 | Project settings | `rk <scope> settings <view>` to read; `configure --file`/`--stdin` to change |
 | Search and navigation | `search`, `files`, `read`, `info`, `outline`, `symbol`, `imports`, `facts`, `refs`, `context`, `code-facts`, `relationships`, or any tool through `tools call` |
 | Workbench evidence plans | `rk <scope> parse "<request>"` (plan only) and `--execute` |

@@ -120,7 +120,7 @@ export function respond(operation, request, indexed = false) {
         source_import: 'complete', backing: { root: index.root, collection: index.collection } })),
       projects: [item('project', { id: project, name: 'Developer fixtures' })],
       memberships: accepted.map(index => item('membership', { project_id: project, index_id: index.id,
-        scope: [{ source_root_id: index.rootId, kind: 'subtree', path: '' }] })),
+        rules: [{ at: { index_id: index.id, source_root_id: index.rootId, path: '' }, mode: 'subtree' }] })),
       sources: accepted.filter(index => index.id === index_id).map(index => item('source', {
         id: index.rootId, index_id, canonical_path: index.root, enabled: true, owner: true, aliases: [],
       })),

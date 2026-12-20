@@ -107,6 +107,7 @@ fn refused_project_cleanup_keeps_the_guard_and_allows_another_retirement_draft()
     let lease = airk_store::service::ServiceLease::acquire(&runtime)?;
     let mut registry = ServiceRegistry::open_for_service(&lease, service)?;
     let mut setup = |name: &str, seed| -> Result<(ProjectRegistration, IndexId)> {
+        std::fs::create_dir(base.join(format!("{name}-source")))?;
         let registration = ProjectRegistration::new(
             base.join(format!("{name}-source")).to_str().unwrap().into(),
             base.join(format!("{name}-data")).to_str().unwrap().into(),

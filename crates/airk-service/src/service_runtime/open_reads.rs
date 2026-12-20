@@ -31,7 +31,7 @@ const REGISTRY_WAIT: Duration = Duration::from_secs(2);
 /// Bounds the page loops of one listing (a defensive stop, not a budget).
 const MAX_LISTING_PAGES: usize = 4096;
 /// The agent budget is full of other connections' live leases.
-const AGENT_SELECTION_CAPACITY: &str = "agent_selection_capacity";
+pub(super) const AGENT_SELECTION_CAPACITY: &str = "agent_selection_capacity";
 
 /// One open read as M3 (or the HTTPS open backend) asked for it.
 pub(super) struct OpenCall {
@@ -676,7 +676,7 @@ fn read_workspace_defaults(
 }
 
 /// The stored workspace defaults of `namespace`.
-async fn load_workspace_defaults(
+pub(super) async fn load_workspace_defaults(
     state: &State,
     namespace: Incarnation,
 ) -> anyhow::Result<WorkspaceDefaults> {

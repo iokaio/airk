@@ -26,19 +26,7 @@ fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, CatalogRequest)> {
     let registry = ServiceRegistry::open(&base.join("control"), Incarnation::from_bytes([1; 16]))?;
     let mut registry = registry;
     registry.register(&registration)?;
-    let old = super::super::schema_digest(&registry.connection)?;
-    super::super::install_schema(&registry.connection)?;
-    registry.connection.execute(
-        "INSERT INTO index_catalog_meta VALUES(1,1,1,0,0,0,?1,?2,?3)",
-        params![
-            Incarnation::from_bytes([2; 16]).to_string(),
-            old.to_string(),
-            Sha256Digest::from_bytes([3; 32]).to_string()
-        ],
-    )?;
-    registry
-        .connection
-        .pragma_update(None, "user_version", 12)?;
+    super::super::fixture::admit(&registry.connection, true, 1)?;
     let id = IndexId::from_identity(Incarnation::from_bytes([4; 16]));
     registry.connection.execute("INSERT INTO index_definitions VALUES(?1,?2,?2,?3,?4,'collections-1.4',?5,'Policy fixture',1,1,0,NULL,0,'complete')",params![id.to_string(),registration.binding.to_string(),registration.root,registration.data_root,registration.collection])?;
     let root = SourceRootId::from_identity(Incarnation::from_bytes([5; 16]));
@@ -46,13 +34,6 @@ fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, CatalogRequest)> {
         "INSERT INTO index_sources VALUES(?1,?2,?3,1,1)",
         params![root.to_string(), id.to_string(), registration.root],
     )?;
-    let tx = registry.connection.transaction()?;
-    super::super::apply_authority_v1_layout(&tx)?;
-    tx.execute(
-        "UPDATE index_catalog_meta SET authority_contract=1 WHERE id=1",
-        [],
-    )?;
-    tx.commit()?;
     let (namespace, epoch) = registry.saved_request_epoch()?;
     let caller = Incarnation::from_bytes([6; 16]);
     let key = RequestKey {
@@ -638,14 +619,13 @@ fn report_identity_and_cleanup_progress_are_validated_before_recording() -> Resu
 }
 
 #[test]
-fn pending_policy_retains_source_and_vector_jobs_without_selecting_or_charging_attempts()
--> Result<()> {
+fn pending_policy_retains_other_jobs_without_selecting_or_charging_attempts() -> Result<()> {
     let (_temp, mut registry, request) = fixture()?;
     apply(&mut registry, &request)?;
     let current = registry.catalog_policy_status(index(&request))?.unwrap();
     let source = Sha256Digest::from_bytes([30; 32]);
-    let vector = Sha256Digest::from_bytes([31; 32]);
-    for (id, kind) in [(source, "index"), (vector, "vectors")] {
+    let verify = Sha256Digest::from_bytes([31; 32]);
+    for (id, kind) in [(source, "index"), (verify, "verify")] {
         registry.connection.execute("INSERT INTO service_jobs(id,project,kind,state,epoch,attempts) VALUES(?1,?2,?3,'pending',0,0)",params![id.to_string(),current.policy.owner_binding.to_string(),kind])?;
     }
     // Model an older accepted FIFO position to prove the policy selector, rather
@@ -680,7 +660,7 @@ fn pending_policy_retains_source_and_vector_jobs_without_selecting_or_charging_a
             .pending_projects(16)?
             .contains(&current.policy.owner_binding)
     );
-    for id in [source, vector] {
+    for id in [source, verify] {
         let job = registry.job(id)?;
         assert_eq!(job.state, JobState::Pending);
         assert_eq!(job.attempts, 0);
@@ -689,16 +669,11 @@ fn pending_policy_retains_source_and_vector_jobs_without_selecting_or_charging_a
 }
 
 #[test]
-fn policy_snapshot_survives_reopen_and_disabled_roots_without_predecessor_shape_fallback()
--> Result<()> {
+fn policy_snapshot_survives_reopen_and_disabled_roots() -> Result<()> {
     let (temp, mut registry, request) = fixture()?;
     apply(&mut registry, &request)?;
     let id = index(&request);
     let expected = registry.catalog_policy_status(id)?.unwrap();
-    assert!(
-        super::super::validate_shape(&registry.connection, 12).is_err(),
-        "policy-1 must not match the compiled predecessor layout"
-    );
     registry.connection.execute(
         "UPDATE index_sources SET enabled=0 WHERE index_id=?1",
         [id.to_string()],

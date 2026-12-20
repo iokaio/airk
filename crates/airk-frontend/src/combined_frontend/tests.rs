@@ -200,11 +200,7 @@ fn public_transport_duplication_does_not_reduce_the_canonical_body_budget() -> R
 
 #[tokio::test]
 async fn superseded_combined_window_reports_native_scope_refusal_before_read() -> Result<()> {
-    use airk_core::{
-        catalog_management::{CatalogOperation, CatalogRequest},
-        scoped_reads::SelectionOwnerKind,
-        service::RequestKey,
-    };
+    use airk_core::scoped_reads::SelectionOwnerKind;
 
     let custody = airk_host::test_support::tempdir()?;
     let mut backend = selection_fixture();
@@ -220,22 +216,7 @@ async fn superseded_combined_window_reports_native_scope_refusal_before_read() -
     backend.selection.window_selection.expected_catalog_revision = original.revision;
     backend.selection.selection_ref.catalog_revision = original.revision;
 
-    let (namespace, epoch) = registry.saved_request_epoch()?;
-    let change = CatalogRequest {
-        caller: Incarnation::from_bytes([0x51; 16]),
-        key: RequestKey {
-            namespace,
-            epoch,
-            nonce: Incarnation::from_bytes([0x52; 16]),
-        },
-        expected_catalog_revision: original.revision,
-        operation: CatalogOperation::CreateProject {
-            id: QueryProjectId::from_identity(Incarnation::from_bytes([0x53; 16])),
-            name: "Later catalog revision".into(),
-        },
-    };
-    let preview = registry.catalog_preview(&change)?.identity()?;
-    registry.catalog_apply(&change, preview)?;
+    airk_host::catalog_test_fixture::empty_folder(&mut registry, custody.path(), 0x51)?;
     let current = registry
         .catalog_state()?
         .context("advanced catalog absent")?;

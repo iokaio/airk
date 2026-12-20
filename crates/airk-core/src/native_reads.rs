@@ -27,6 +27,8 @@ impl ReportFormat {
 pub enum NativeRead {
     /// Internal agent-code member execution under the same frozen read authority.
     AgentCode(crate::combined_reads::agent_evidence::AgentCodeMemberRequest),
+    /// One page of the folder tree under the same frozen read authority.
+    LocationTree(Box<crate::location_tree::LocationTreeMember>),
     /// Pin an explicit bounded administrative input under the native owner's
     /// permanent-source policy and delivery fence. This is not an MCP tool or
     /// an evidence-scope permission to open arbitrary files.

@@ -92,7 +92,7 @@ fn key(path: &str) -> String {
 }
 
 /// Whether `folder` is `path` or one of its ancestors.
-fn contains(folder: &str, path: &str) -> bool {
+pub(crate) fn covers(folder: &str, path: &str) -> bool {
     let (folder, path) = (key(folder), key(path));
     path == folder
         || path
@@ -134,7 +134,7 @@ impl WorkspaceDefaults {
     pub fn matching(&self, path: &str) -> Option<&WorkspaceDefault> {
         self.entries
             .iter()
-            .filter(|entry| contains(&entry.folder, path))
+            .filter(|entry| covers(&entry.folder, path))
             .max_by_key(|entry| key(&entry.folder).len())
     }
 

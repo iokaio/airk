@@ -1127,9 +1127,10 @@ async fn reviews_keep_the_request_identity_in_the_session() {
         Some(epoch(3)),
     ]);
     let (cookie, csrf) = private_slot(&plane);
-    let create = json!({"operation": "create_project", "id": SET, "name": "Docs"});
+    let rename = json!({"operation": "rename_project", "id": SET,
+        "expected_definition_revision": 1, "name": "Docs"});
     let preview = json!({"catalog_preview": {"request": {
-        "expected_catalog_revision": 3, "operation": create}}});
+        "expected_catalog_revision": 3, "operation": rename}}});
     let (status, reply) = envelope(
         &plane,
         api_call(&cookie, &csrf, "catalog.preview", &preview.to_string()),
@@ -1148,7 +1149,7 @@ async fn reviews_keep_the_request_identity_in_the_session() {
     );
     // Apply under the token: the session's identity, nothing from the browser.
     let apply = json!({"method": {"catalog_apply": {"request": {
-        "expected_catalog_revision": 3, "operation": create},
+        "expected_catalog_revision": 3, "operation": rename},
         "preview_digest": "3c".repeat(32)}}, "review": "06".repeat(16)});
     let (status, reply) = envelope(
         &plane,

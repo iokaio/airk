@@ -640,7 +640,6 @@ impl Resources {
                         | JobKind::Repair
                         | JobKind::Configure => 1,
                         JobKind::Reconcile => 2,
-                        JobKind::Vectors | JobKind::ModelSetup => 3,
                         JobKind::Inspect | JobKind::PlanInspect | JobKind::Verify => 4,
                         JobKind::Maintain => 5,
                     }

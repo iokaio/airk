@@ -253,10 +253,11 @@ function fixtureCase(t, { existing, failedReadiness, lostApply, changedSet, lost
                     if (args[3] === 'memberships') {
                         assert(!setDeleted);
                         assert(args.includes(id) || args.includes(projectId));
-                        const scope = [{ source_root_id: sourceId, kind: 'subtree', path: '' }];
-                        const items = [{ kind: 'membership', value: { project_id: projectId, index_id: id, scope } }];
+                        const rules = index_id => [{ id: 'rule_' + '6b'.repeat(16), mode: 'subtree', reviewed_root: '6c'.repeat(32),
+                            at: { index_id, source_root_id: sourceId, path: '' } }];
+                        const items = [{ kind: 'membership', value: { project_id: projectId, index_id: id, revision: 1, rules: rules(id) } }];
                         if (changedSet && args.includes(projectId)) {
-                            items.push({ kind: 'membership', value: { project_id: projectId, index_id: this.input.index.id, scope } });
+                            items.push({ kind: 'membership', value: { project_id: projectId, index_id: this.input.index.id, revision: 1, rules: rules(this.input.index.id) } });
                         }
                         return catalogPage(items);
                     }

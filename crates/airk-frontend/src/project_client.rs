@@ -595,6 +595,7 @@ impl Connection {
         let context = if matches!(
             &request,
             airk_mcp::local::NativeRead::AgentCode(_)
+                | airk_mcp::local::NativeRead::LocationTree(_)
                 | airk_mcp::local::NativeRead::SourceProjection { .. }
                 | airk_mcp::local::NativeRead::VerifyProjection { .. }
         ) {
@@ -1203,6 +1204,18 @@ impl Backend {
             None,
             ChildOperation::Native(request),
             Some(context),
+        )
+    }
+    /// One page of the folder tree of this session's one folder. The worker
+    /// answers with a `LocationTreeMemberReply`, or a setup refusal envelope.
+    pub fn location_tree(
+        &self,
+        member: airk_core::location_tree::LocationTreeMember,
+        context: airk_mcp::read_attempt::ReadAttemptContext,
+    ) -> airk_mcp::remote::RemoteFuture<'_> {
+        self.call_native_with_context(
+            airk_core::native_reads::NativeRead::LocationTree(Box::new(member)),
+            context,
         )
     }
     pub(crate) fn call_member(

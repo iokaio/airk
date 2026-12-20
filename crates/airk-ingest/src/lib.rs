@@ -228,9 +228,6 @@ pub struct IndexReport {
     pub path_scoped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovery_readiness: Option<airk_core::readiness::DiscoveryReadiness>,
-    /// Release the scheduler worker to another pending source request.
-    #[serde(default, skip_serializing_if = "flag_is_false")]
-    pub yield_to_source: bool,
     /// Retained inputs recreated after a missing-object reuse miss in this scan.
     #[serde(default, skip_serializing_if = "count_is_zero")]
     pub repaired_retained_artifacts: usize,
@@ -245,10 +242,6 @@ pub struct IndexReport {
 
 fn count_is_zero(value: &usize) -> bool {
     *value == 0
-}
-
-fn flag_is_false(value: &bool) -> bool {
-    !*value
 }
 
 #[derive(Debug, Serialize, Deserialize)]

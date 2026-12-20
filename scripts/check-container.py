@@ -101,12 +101,15 @@ def reviewed_fixture(rpc, collection, *, open_read=False):
                        for item in proof["confirmations"])
         revision = response["receipt"]["catalog_revision"]
         return response
-    apply({"operation": "create_project", "id": project, "name": "Container " + collection + " set"})
-    membership = {"project_id": project, "index_id": index, "revision": 1,
-                  "scope": [{"source_root_id": source_id, "kind": "subtree", "path": ""}]}
-    joined = apply({"operation": "set_membership", "membership": membership,
-                   "expected_scope_revision": 1, "expected_membership_revision": None})
-    assert joined["receipt"]["authority_fence_required"] is True, joined
+    draft = {"at": {"index_id": index, "source_root_id": source_id, "path": ""}, "mode": "subtree"}
+    apply({"operation": "create_group", "id": project, "name": "Container " + collection + " set", "rules": [draft]})
+    listed = rpc({"catalog_page": {"request": {"kind": "memberships", "project_id": project, "index_id": index,
+        "after": None, "expected_catalog_revision": revision, "limit": 16, "max_bytes": 48000}}})["page"]
+    assert listed["revision"] == revision and listed["continuation"] is None and len(listed["items"]) == 1, listed
+    membership = listed["items"][0]["value"]
+    assert membership["project_id"] == project and membership["index_id"] == index and membership["revision"] == 1, membership
+    [rule] = membership["rules"]
+    assert {"at": rule["at"], "mode": rule["mode"]} == draft and "review" not in rule, rule
     scope = {"collection": collection, "registration": registration, "source_id": source_id, "membership": membership}
     if open_read:
         # Schema 4 uses the current named-index read contract. Reviewed grants
@@ -236,7 +239,7 @@ def query_scope(value, scope, view):
         assert item["index_id"] == scope["selection"]["index_ids"][0] and item["membership"]["membership"] == scope["membership"]
     else:
         assert item["index_id"] == scope["selection"]["index_ids"][0] and item["source_root_id"] == scope["source_id"]
-        assert item["original_root"] == scope["registration"]["root"] and item["scope"] == scope["membership"]["scope"]
+        assert item["original_root"] == scope["registration"]["root"] and item["scope"] == scope["membership"]["rules"]
     return value
 
 

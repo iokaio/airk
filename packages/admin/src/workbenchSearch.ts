@@ -10,7 +10,7 @@ import { composerIndexes, projectSelection } from './projectSpace';
 import { catalogMoved, onCurrentProject, onCurrentSelection, ProjectRefusal, refusalCode } from './projectScope';
 import type { KnownSpace } from './recordBrowser';
 import { browse, parentOf } from './folderPicker';
-import { itemOf } from './catalogRequests';
+import { groupRules, itemOf, unreadableRules } from './catalogRequests';
 import { jobsOf, READ_ONLY_JOBS, withWork } from './indexStatus';
 import { body, isCatalogId, isDigest, OPS } from './operations';
 import { returnedSearchScopeMatches, sameIds, searchBody, type ReturnedScopeBinding } from './searchScope';
@@ -102,6 +102,8 @@ async function catalogAt(revision: number | null, port: BrowserPort, project: Kn
   const registered = project.members.flatMap(member => member.roots.map(root => root.path)), indexes: SearchIndex[] = [];
   const excluded: SearchCoverage[] = [];
   if (memberships.some(row => row.project_id !== project.id)) throw Error('AIRK answered about another project. Refresh the project.');
+  const unreadable = unreadableRules(memberships);
+  if (unreadable) throw Error(unreadable);
 
   if (selectedIndex && !project.members.some(member => member.id === selectedIndex)) {
     throw Error('The folder that you selected is no longer in this project. Choose another folder.');
@@ -126,7 +128,7 @@ async function catalogAt(revision: number | null, port: BrowserPort, project: Kn
       exclude('Index root could not be verified');
       continue;
     }
-    const memberRows = memberships.filter(row => row.index_id === indexId && array(row.scope).length > 0);
+    const memberRows = memberships.filter(row => row.index_id === indexId);
     const roots = new Map<string, SourceFolder>(), aliases = new Set<string>();
     for (const source of await list('sources', indexId)) {
       if (source.enabled !== true) continue;
@@ -152,15 +154,15 @@ async function catalogAt(revision: number | null, port: BrowserPort, project: Kn
     for (const member of memberRows) {
       const project = string(member.project_id);
       if (scope.has(project)) throw Error('AIRK gave a list of folders that this page cannot use. Refresh the project.');
-      const atoms = array(member.scope).map(raw => {
-        const atom = fields(raw), root = string(atom.source_root_id), kind = atom.kind;
-        const path = kind === 'subtree' && atom.path === '' ? '' : relativePath(atom.path);
-        if (!roots.has(root) || (kind !== 'exact' && kind !== 'subtree') || path === undefined) {
+      const folders = (groupRules(member) ?? []).map(({ at }) => {
+        const path = at.path === '' ? '' : relativePath(at.path);
+        if (!roots.has(at.source_root_id) || path === undefined) {
           throw Error('AIRK gave a list of folders that this page cannot use. Refresh the project.');
         }
-        return { root, kind, path } as const;
+        return { root: at.source_root_id, kind: 'subtree', path } as const;
       });
-      scope.set(project, atoms);
+      if (!folders.length) throw Error('AIRK gave a list of folders that this page cannot use. Refresh the project.');
+      scope.set(project, folders);
     }
     if (scope.size > 0) indexes.push({ id: indexId, name, collection, roots, projects: scope });
     else exclude('Index is outside every readable project');

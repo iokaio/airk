@@ -21,7 +21,7 @@ export interface LaunchSpec { command: string; root: string; dataDir: string; co
 export interface Usage { collection: string; disk_bytes: number; indexed_files: number | null; generation: number | null; status: string }
 export interface IndexReport { generation: number; indexed: number; reused: number; removed: number; source_bytes?: number; skipped_truncated?: number;
     repaired_retained_artifacts?: number; retained_repair_retries?: number; skipped: { path: string; reason: string }[];
-    path_scoped?: boolean; yield_to_source?: boolean; scan_extract_us?: number; publish_us?: number; first_ready_us?: number | null; fully_ready_us?: number | null;
+    path_scoped?: boolean; scan_extract_us?: number; publish_us?: number; first_ready_us?: number | null; fully_ready_us?: number | null;
     embedding_model_load_us?: number; embedding_inference_us?: number; vector_graph_insert_us?: number;
     discovery_readiness?: { state?: string };
     maintenance_error?: string | null }

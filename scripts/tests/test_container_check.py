@@ -77,12 +77,12 @@ class NativeCatalog:
             operation = request["operation"]
             scope = list(self.scopes.values())[-1]
             kind = operation["operation"]
-            if kind == "create_project":
+            if kind == "create_group":
                 scope["project"] = operation["id"]
-            elif kind == "set_membership":
-                assert operation["expected_scope_revision"] == 1 and operation["expected_membership_revision"] is None
-                assert operation["membership"]["scope"] == [{"source_root_id": scope["source"], "kind": "subtree", "path": ""}]
-                scope["membership"] = deepcopy(operation["membership"])
+                draft = {"at": {"index_id": scope["index"], "source_root_id": scope["source"], "path": ""}, "mode": "subtree"}
+                assert operation["rules"] == [draft]
+                scope["membership"] = {"project_id": operation["id"], "index_id": scope["index"], "revision": 1, "rules": [
+                    {"id": "rule_" + "59" * 16, **deepcopy(draft), "reviewed_root": "5a" * 32}]}
             elif kind == "create_grant":
                 scope["grant"] = deepcopy(operation["grant"])
             else:
@@ -90,8 +90,8 @@ class NativeCatalog:
             self.revision += 1
             response = {"status": "catalog_applied", "receipt": {"caller": request["caller"], "key": request["key"],
                     "request_digest": self.preview["request_digest"], "catalog_revision": self.revision,
-                    "authority_fence_required": kind == "set_membership"}}
-            if kind == "set_membership":
+                    "authority_fence_required": kind == "create_group"}}
+            if kind == "create_group":
                 response["fenced_receipt"] = {"request": deepcopy(request), "metadata": deepcopy(response["receipt"]),
                     "preview_digest": "55" * 32, "prepared_digest": "56" * 32,
                     "proof": {"plan_digest": "57" * 32, "service": "58" * 16, "gate_generation": 1, "confirmations": []}}
@@ -149,7 +149,7 @@ def native_body(scope, tool, arguments):
         item = {"projects": {"project_id": selected["project_ids"][0], "index_ids": selected["index_ids"]},
                 "indexes": {"index_id": selected["index_ids"][0], "membership": {"membership": scope["membership"], "source_revision": 1, "policy_epoch": 0, "policy_digest": None}},
                 "sources": {"project_id": selected["project_ids"][0], "index_id": selected["index_ids"][0], "source_root_id": scope["source_id"],
-                            "original_root": scope["registration"]["root"], "scope": scope["membership"]["scope"]}}[view]
+                            "original_root": scope["registration"]["root"], "scope": scope["membership"]["rules"]}}[view]
         return delivered({"schema": "airk.query-scope/1", "mode": "reviewed_grant", "view": view, "selection": selection,
             "scope_identity": "99" * 32, "grant": {"id": selected["grant_id"], "revision": 1}, "items": [item],
             "count": 1, "truncated": False, "cursor": None}, scope)

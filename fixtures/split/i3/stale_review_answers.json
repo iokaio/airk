@@ -32,7 +32,7 @@
       }
     },
     {
-      "review": "create_project",
+      "review": "create_group",
       "operation": "catalog.preview",
       "status": 409,
       "error": {

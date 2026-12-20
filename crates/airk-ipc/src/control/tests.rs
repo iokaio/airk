@@ -425,3 +425,28 @@ async fn health_response_limits_and_the_original_caller_deadline_are_both_enforc
     );
     Ok(())
 }
+
+/// The folder tree keeps the caller's own deadline inside the read allowance.
+#[test]
+fn a_location_tree_is_bounded_by_the_read_attempt_it_carries() -> Result<()> {
+    let now = airk_process::monotonic::now_ns()?;
+    let remaining = 30_000_000_000;
+    let mut attempt = attempt();
+    attempt.clock = host_read_clock();
+    attempt.expires_monotonic_ns = now + remaining;
+    attempt.remaining_ns = remaining;
+    let mut request = serde_json::json!({"location_tree": {"request": {
+        "base": {"kind": "named", "name": "folder:Docs"}, "read_attempt": attempt}}});
+    let method: ControlMethod = serde_json::from_value(request.clone())?;
+    let sampled = tokio::time::Instant::now();
+    let deadline = request_deadline(&method)?;
+    assert!(deadline <= sampled + Duration::from_nanos(remaining));
+    assert!(response_budget(&method) > Duration::from_nanos(remaining));
+
+    // An attempt that has ended sends nothing.
+    attempt.expires_monotonic_ns = now;
+    request["location_tree"]["request"]["read_attempt"] = serde_json::to_value(attempt)?;
+    let method: ControlMethod = serde_json::from_value(request)?;
+    assert!(request_deadline(&method).is_err());
+    Ok(())
+}

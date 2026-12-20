@@ -31,6 +31,7 @@ mod http;
 mod i4_fixture;
 mod journal;
 mod lifecycle;
+mod location_tree;
 mod login;
 mod native_admin;
 mod open_reads;
@@ -76,6 +77,8 @@ fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a 
         pending.code()
     } else if error.is::<airk_catalog_control::catalog_admission::CatalogAdmissionPending>() {
         airk_catalog_control::catalog_admission::CatalogAdmissionPending::CODE
+    } else if let Some(code) = airk_core::group_rules::refusal_code(error) {
+        code
     } else if error.is::<airk_core::scoped_reads::ScopeReadRefused>() {
         "scoped_read_unavailable"
     } else {
@@ -584,24 +587,27 @@ async fn connection(
         .await;
     }
     let mut delivery_context = if request.protocol == PROTOCOL_VERSION && instance_matches {
-        match &request.method {
+        let minted = match &request.method {
             ControlMethod::ToolsCall {
                 tool, read_attempt, ..
-            } => match tools_call::read_context(tool, *read_attempt) {
-                Ok(context) => {
-                    Some(context.with_delivery_guard_factory(read_delivery::factory(&state)))
-                }
-                Err(error) => {
-                    return local_ipc::write_message_limited(
-                        &mut stream,
-                        &tools_call::failed(&error),
-                        Duration::from_secs(5),
-                        request.method.response_frame_budget(),
-                    )
-                    .await;
-                }
-            },
+            } => Some(tools_call::read_context(tool, *read_attempt)),
+            ControlMethod::LocationTree { request } => Some(location_tree::read_context(request)),
             _ => None,
+        };
+        match minted {
+            None => None,
+            Some(Ok(context)) => {
+                Some(context.with_delivery_guard_factory(read_delivery::factory(&state)))
+            }
+            Some(Err(error)) => {
+                return local_ipc::write_message_limited(
+                    &mut stream,
+                    &tools_call::failed(&error),
+                    Duration::from_secs(5),
+                    request.method.response_frame_budget(),
+                )
+                .await;
+            }
         }
     } else {
         None
@@ -1315,6 +1321,14 @@ fn canonical_control(
             ControlMethod::WorkbenchRecordDisclosure { full_text } => {
                 workbench_reads::policy(&state, full_text).await
             }
+            // Only the native pipe captures this context and delivers the page
+            // under its guards. Any other caller of this function is refused.
+            ControlMethod::LocationTree { request } => match captured_context {
+                Some(context) => location_tree::response(&state, *request, context).await,
+                None => ControlResponse::Failure {
+                    code: scope_grant::SCOPE_UNAVAILABLE.into(),
+                },
+            },
             // M3 under a window's W4 grant (selection authority §3.2).
             ControlMethod::ToolsCall {
                 tool,
@@ -1746,6 +1760,10 @@ async fn run_resident(
                             "catalog_authority_not_ready"
                         );
                             registry.record_service_instance(ownership, instance)?;
+                            if let Some(installed) = airk_host::service_locations::adopted(root)? {
+                                registry
+                                    .record_installed_locations(ownership, installed.paths())?;
+                            }
                             airk_host::install_layout::record_registry_root(
                                 ownership,
                                 catalog.namespace,
@@ -1763,7 +1781,11 @@ async fn run_resident(
         Err(error) if error.is::<airk_store::service::registry::catalog::AdmissionPending>() => {
             return Err(error);
         }
-        Err(error) if error.is::<airk_store::service::registry::RegistryWalRefusal>() => {
+        Err(error)
+            if error.is::<airk_store::service::registry::RegistryWalRefusal>()
+                || error
+                    .is::<airk_store::service::registry::catalog::RegistrySchemaUnsupported>() =>
+        {
             return Err(error);
         }
         Err(_) => None,

@@ -33,6 +33,14 @@ Run `python -B scripts/check-product-labels.py` to check product text and genera
 UI assets for the retired version suffix. The check reads Git-eligible product
 files and reports the file and line of each occurrence.
 
+[The availability name table generator](dev/availability_names.py) writes
+`crates/airk-core/src/agent_availability/ascii_names.rs` from the Unicode data
+of Python's `unicodedata`: the characters outside ASCII that can become ASCII
+text in a name, and the assigned code points. Agent availability uses it to
+treat names that a file system may show as one directory as one name. Run it
+with `--check` to compare the table with this Python's Unicode data; the check
+fails when the Unicode version differs.
+
 Repository checks run [the Linux peer custody lint](dev/check-native-peer-custody.py).
 It checks the Workbench attestation sources for Linux start ticks or direct
 numeric process lookups outside the native peer owner.

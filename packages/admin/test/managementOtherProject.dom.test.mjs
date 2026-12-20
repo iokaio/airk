@@ -30,15 +30,16 @@ const failed = (status, code) => ({ status, envelope: { ok: false, error: { clas
 
 /** A catalog that changes under an open page, and refuses a review of an older revision as the service does. */
 async function withLibrary(page, exercise) {
-  const project = (id, name) => ({ id, name, definition_revision: 1, scope_revision: 2, defaults_revision: 1, default_indexes: [] });
+  const project = (id, name) => ({ id, name, definition_revision: 1, scope_revision: 2, defaults_revision: 1, default_indexes: [],
+    group: { rules: 1, repositories: 0, exclusions: 0 } });
   const state = { revision: 13, projects: [project(research, 'Research'), project(payments, 'Payments')], deaf: false, delay: 0,
     index: { id: indexId, name: 'Field Notes', tombstone: false, definition_revision: 1, source_revision: 2, policy: null,
       backing: { root: source, data_root: 'C:\\AIRK\\Indexes', collection: 'field-notes', binding: 'c7'.repeat(32) } } };
   const items = kind => ({
     projects: state.projects.map(value => ({ kind: 'project', value })),
     indexes: [{ kind: 'index', value: state.index }],
-    memberships: state.projects.map(({ id }) => ({ kind: 'membership', value: { project_id: id, index_id: indexId, revision: 1,
-      scope: [{ source_root_id: sourceId, kind: 'subtree', path: '' }] } })),
+    memberships: state.projects.map(({ id }) => ({ kind: 'membership', value: { project_id: id, index_id: indexId, revision: 2,
+      rules: [{ at: { index_id: indexId, source_root_id: sourceId, path: '' }, mode: 'subtree' }] } })),
     sources: [{ kind: 'source', value: { id: sourceId, index_id: indexId, canonical_path: source, enabled: true, owner: true, aliases: [] } },
       ...state.more ?? []],
   })[kind] ?? [];

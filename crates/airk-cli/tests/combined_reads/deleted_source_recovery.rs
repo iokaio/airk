@@ -1111,22 +1111,15 @@ async fn union_apply(
 }
 
 async fn deletion_default_union(f: &mut Fixture) -> Result<()> {
-    use airk_core::catalog_management::{CatalogEntity, CatalogItem};
-    // Project2 already owns A. Add B with its real existing api-only scope;
-    // Project0/index0 never becomes part of this default reviewed union.
-    let mut registry = ServiceRegistry::open_saved(&f.control)?;
-    let Some(CatalogItem::Membership(mut membership)) = registry
-        .catalog_detail(
-            &CatalogEntity::Membership {
-                project_id: f.projects[0],
-                index_id: f.indexes[1],
-            },
-            Some(policy_revision(f)?),
-        )?
-        .item
-    else {
-        anyhow::bail!("existing B membership absent");
+    use airk_core::{
+        catalog_management::{CatalogEntity, CatalogItem},
+        group_rules::{GroupRuleDraft, RuleMode},
+        index_catalog::SourceRootId,
+        location_selection::Location,
     };
+    // Project2 already owns A whole. Add the api-only scope that Project0 has
+    // in B; Project0/index0 never becomes part of this default reviewed union.
+    let mut registry = ServiceRegistry::open_saved(&f.control)?;
     let Some(CatalogItem::Project(project)) = registry
         .catalog_detail(
             &CatalogEntity::Project { id: f.projects[2] },
@@ -1137,15 +1130,21 @@ async fn deletion_default_union(f: &mut Fixture) -> Result<()> {
         anyhow::bail!("affected Project absent");
     };
     drop(registry);
-    membership.project_id = f.projects[2];
-    membership.revision = airk_core::index_catalog::CatalogRevision::INITIAL;
+    let rule = |index: usize, source: u8, path: &str| GroupRuleDraft {
+        at: Location {
+            index_id: f.indexes[index],
+            source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([source; 16])),
+            path: path.into(),
+        },
+        mode: RuleMode::Subtree,
+    };
     union_apply(
         f,
         220,
-        CatalogOperation::SetMembership {
-            membership,
+        CatalogOperation::SetGroupRules {
+            id: project.id,
             expected_scope_revision: project.scope_revision,
-            expected_membership_revision: None,
+            rules: vec![rule(2, 52, ""), rule(1, 51, "api")],
         },
     )
     .await?;
@@ -1713,7 +1712,7 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
     use airk_core::service::RequestKey;
 
     let f = Fixture::with_agent_code(true, false)?;
-    let project = QueryProjectId::from_identity(Incarnation::from_bytes([201; 16]));
+    let project = f.projects[0];
     let caller = Incarnation::from_bytes([202; 16]);
     let namespace = ServiceRegistry::open_saved(&f.control)?.incarnation()?;
     let mut registry = ServiceRegistry::open(&f.control, namespace)?;
@@ -1732,26 +1731,17 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
                 nonce: Incarnation::from_bytes((n + 1000).to_be_bytes()),
             },
             expected_catalog_revision: revision,
-            operation: if n == 0 {
-                CatalogOperation::CreateProject {
-                    id: project,
-                    name: "Registry fixture".into(),
-                }
-            } else {
-                CatalogOperation::RenameProject {
-                    id: project,
-                    expected_definition_revision: definition_revision,
-                    name: format!("Registry fixture {n}"),
-                }
+            operation: CatalogOperation::RenameProject {
+                id: project,
+                expected_definition_revision: definition_revision,
+                name: format!("Registry fixture {n}"),
             },
         };
         let review = registry.catalog_preview(&request)?;
         revision = registry
             .catalog_apply(&request, review.identity()?)?
             .catalog_revision;
-        if n > 0 {
-            definition_revision = definition_revision.next()?;
-        }
+        definition_revision = definition_revision.next()?;
     }
     drop(registry);
 

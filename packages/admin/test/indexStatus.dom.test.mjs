@@ -319,7 +319,7 @@ test('a folder added a moment ago reads as indexing until its first index is rea
       case 'indexes.status': return tool(step === 'done' ? observed : unpublished);
       case 'indexes.progress': return { status: 'progress', project, project_paused: false, queued_jobs: [],
         pending_job: step === 'waiting' ? jobOf('index', 'pending') : null,
-        observation: { job: step === 'waiting' ? jobOf('model_setup', 'succeeded') : jobOf('index', step === 'running' ? 'running' : 'succeeded'),
+        observation: { job: step === 'waiting' ? jobOf('inspect', 'succeeded') : jobOf('index', step === 'running' ? 'running' : 'succeeded'),
           progress: step === 'running' ? { phase: 'extracting', captured_files: 5, total_files: 12 } : { phase: 'finished', captured_files: 0, total_files: null } } };
       default: return {};
     }

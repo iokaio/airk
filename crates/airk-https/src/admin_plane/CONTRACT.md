@@ -443,7 +443,7 @@ runtime contract.
     `catalog_revision_changed`, because the typed name may be right.
   - Targets:
     - `catalog.apply`:
-      - `delete_project`, `remove_membership`: the index set's name;
+      - `delete_project`: the index set's name;
       - `retire_index`, `change_index_policy`, `begin_index_source_change`:
         the index name;
       - `delete_context`: the id;

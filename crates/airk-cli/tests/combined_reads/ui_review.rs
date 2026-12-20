@@ -246,14 +246,7 @@ fn seed_terminal_gate(fixture: &Fixture) -> Result<()> {
         [index.to_string()],
         |row| row.get(0),
     )?;
-    tx.execute(
-        "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
-        params![project.to_string(), index.to_string()],
-    )?;
-    tx.execute(
-        "INSERT INTO project_index_scopes VALUES(?1,?2,?3,'subtree','')",
-        params![project.to_string(), index.to_string(), source],
-    )?;
+    common::group_fixture::add_subtree(&tx, project, index, "")?;
     tx.commit()?;
     let recipe = serde_json::from_value(json!({
         "title":"Second member gate search","capture":"full_text",

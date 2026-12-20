@@ -182,6 +182,23 @@ impl Drop for Editor {
     }
 }
 
+/// One rule for the whole first source root of the first index. `page` sends a
+/// `catalog.page` request and returns its envelope.
+fn whole_index_rules(mut page: impl FnMut(&Value) -> Result<Value>) -> Result<Value> {
+    let mut first = |kind: &str, index: &Value| -> Result<Value> {
+        let reply = page(
+            &json!({"catalog_page":{"request":{"kind":kind,"index_id":index,"project_id":null,
+                "after":null,"expected_catalog_revision":null,"limit":32,"max_bytes":49152}}}),
+        )?;
+        let id = reply["result"]["page"]["items"][0]["value"]["id"].clone();
+        ensure!(id.is_string(), "fixture {kind}: {reply}");
+        Ok(id)
+    };
+    let index = first("indexes", &Value::Null)?;
+    let source = first("sources", &index)?;
+    Ok(json!([{"at":{"index_id":index,"source_root_id":source,"path":""},"mode":"subtree"}]))
+}
+
 fn cli(
     control: &Path,
     discovery: common::ctl::FixtureDiscovery,
@@ -343,8 +360,10 @@ impl Catalog<'_> {
         let (_, start) = self.both("catalog.page", &json!({"catalog_page":{"request":{"kind":"projects",
             "index_id":null,"project_id":null,"after":null,"expected_catalog_revision":null,"limit":32,"max_bytes":49152}}}))?;
         let id = "prj_12341234123412341234123412341234";
-        let request = json!({"expected_catalog_revision":start["result"]["page"]["revision"],
-            "operation":{"operation":"create_project","id":id,"name":"Catalog parity set"}});
+        let revision = start["result"]["page"]["revision"].clone();
+        let rules = whole_index_rules(|input| Ok(self.both("catalog.page", input)?.1))?;
+        let request = json!({"expected_catalog_revision":revision,
+            "operation":{"operation":"create_group","id":id,"name":"Catalog parity set","rules":rules}});
         let (status, preview) = self.browser(
             "catalog.preview",
             &json!({"catalog_preview":{"request":request}}),
@@ -844,12 +863,30 @@ fn catalog_exports_after_reload_and_source_movement() -> Result<()> {
     std::fs::write(extra.path().join("extra.md"), "Source movement.\n")?;
     let service = common::Service::reviewed(source.path(), data.path(), "catalog-export");
     let result = (|| -> Result<()> {
+        let (code, indexes) = self::cli(
+            &service.control,
+            service.fixture_discovery(),
+            &["library", "list"],
+            &Value::Null,
+        )?;
+        ensure!(code == 0, "fixture index list: {indexes:?}");
+        let index = indexes[0]["page"]["items"][0]["value"]["id"]
+            .as_str()
+            .context("fixture index")?;
         for n in 0..33 {
             let name = format!("Export {} {n:02}", if n % 5 == 0 { "keep" } else { "set" });
             let (code, rows) = self::cli(
                 &service.control,
                 service.fixture_discovery(),
-                &["library", "set-create", "--name", &name, "--yes"],
+                &[
+                    "library",
+                    "set-create",
+                    "--name",
+                    &name,
+                    "--index",
+                    index,
+                    "--yes",
+                ],
                 &Value::Null,
             )?;
             ensure!(
@@ -932,8 +969,9 @@ mod receipt_tests {
             caller,
             key: key.clone(),
             expected_catalog_revision: CatalogRevision::INITIAL,
-            operation: CatalogOperation::CreateProject {
+            operation: CatalogOperation::RenameProject {
                 id: QueryProjectId::from_identity(Incarnation::from_bytes([4; 16])),
+                expected_definition_revision: CatalogRevision::INITIAL,
                 name: "Fixture".into(),
             },
         };

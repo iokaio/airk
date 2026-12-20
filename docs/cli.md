@@ -151,7 +151,7 @@ References add `--order index|path|code_first`, `--include-files`, `--include-co
 
 One **service** owns a control directory: its registry, job queue and worker
 processes. In the current catalog, an **index** has an independent native backing
-registration; a query **Project** groups reviewed source/path memberships from
+registration; a query **Project** is a saved group of reviewed folder rules from
 one or more indexes. A legacy lowercase **project** is the source/data/collection
 registration with a 64-character hexadecimal **binding**. These identities are
 not interchangeable.
@@ -165,7 +165,7 @@ There are two ways to reach a service:
 
 The working build activates authority-1 catalogs through the qualified native
 installer. New indexes require the catalog setup flow; `init` and `service register`
-cannot bypass it. Query Project membership and evidence grants are separate from
+cannot bypass it. Query Project rules are separate from
 creating an index. [Reviewed setup](product/setup/service-project-setup.md) describes those
 boundaries; [combined reads](product/interfaces/combined-reads.md) describes evidence selection.
 
@@ -195,10 +195,10 @@ complete library from one page. Current setup follows these separate steps:
    `{"catalog_index_setup_apply":{"draft":<exact returned draft>}}`.
    Keep the original draft and its request caller/key for
    `catalog_index_setup_receipt`; uncertain outcomes do not permit a new key.
-3. Create a query Project and its memberships using `catalog_preview` and
-   explicit `catalog_apply` of the same request/preview digest. Use
-   `catalog_host_context` and `catalog_grant_draft` for a reviewed grant, then
-   explicitly apply that grant. The complete method and request shapes are in
+3. Create a query Project with its folder rules in one `create_group` operation,
+   using `catalog_preview` and explicit `catalog_apply` of the same
+   request/preview digest. Change the rules later with `set_group_rules`, which
+   replaces the whole set at `expected_scope_revision`. The complete method and request shapes are in
    [native metadata methods](../crates/airk-core/src/service.rs),
    [index setup](../crates/airk-core/src/catalog_setup.rs) and
    [catalog operations](../crates/airk-core/src/catalog_management.rs).
@@ -265,7 +265,7 @@ source/index state; blocked cleanup leaves a resumable incomplete transaction.
 | Family | Commands | Purpose |
 |---|---|---|
 | Service | `service start`, `stop`, `restart`, `status`, `health`, `shutdown`, `logs`, `abandon-lifecycle`, `register`, `prepare-registration`, `prepare-configuration`, `prepare-storage`, `record-error`, `rpc`, `requests …` | Run and manage the service and its registry |
-| Projects | `projects`, `init`, `index`, `inspect`, `pause`, `resume`, `watch`, `setup-model`, `settings`, `configure`, `status` | Register, index and configure projects |
+| Projects | `projects`, `init`, `index`, `inspect`, `pause`, `resume`, `watch`, `settings`, `configure`, `status` | Register, index and configure projects |
 | Evidence | `search`, `files`, `read`, `info`, `outline`, `symbol`, `imports`, `facts`, `refs`, `context`, `changes`, `code-facts`, `relationships`, `parse` | Read-only, cited queries; `parse` plans or runs multi-step requests |
 | MCP tools | `tools list`, `tools help`, `tools call`, `tools shell` | Canonical tool discovery and reads from the terminal; current agent transport is native HTTPS |
 | Agents | `agents endpoint`, `info`, `list`, `connect`, `repair`, `remove`, `verify`, `credential`, `launch`, `revoke` | Agent connections and their configuration entries for Codex, Claude Code and VS Code |

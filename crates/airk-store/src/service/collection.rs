@@ -166,81 +166,6 @@ fn owner_digest(owner: &Owner) -> Result<Sha256Digest> {
     digest(&identity)
 }
 
-pub(crate) fn relocated_owner(
-    data: &Path,
-    destination: &Path,
-    root: &str,
-    collection: &str,
-) -> Result<(Vec<u8>, Vec<u8>)> {
-    let existing = Collection::existing(data, root, collection)?;
-    existing.manifest()?;
-    let before = serde_json::to_vec(&existing.owner)?;
-    let mut owner = existing.owner;
-    if owner.identity_data_root.is_none() {
-        owner.identity_data_root = Some(owner.data_root.clone());
-    }
-    owner.data_root = destination
-        .to_str()
-        .context("non-UTF-8 relocated data root")?
-        .into();
-    ensure!(
-        owner_digest(&owner)? == existing.binding,
-        "relocation changed collection identity"
-    );
-    Ok((before, serde_json::to_vec(&owner)?))
-}
-
-type RelocatedOwner = (PathBuf, Vec<u8>, Vec<u8>);
-pub(crate) fn relocation_owners(data: &Path, destination: &Path) -> Result<Vec<RelocatedOwner>> {
-    let namespace = data.join("collections-1.4");
-    if !namespace.try_exists()? {
-        return Ok(Vec::new());
-    }
-    ensure!(
-        plain(&namespace)?.is_dir(),
-        "invalid collection namespace during relocation"
-    );
-    let entries = fs::read_dir(&namespace)?
-        .take(1028)
-        .collect::<std::io::Result<Vec<_>>>()?;
-    ensure!(
-        entries.len() <= 1027,
-        "index migration collection allowance exceeded"
-    );
-    let mut owners = Vec::new();
-    for entry in entries {
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("non-UTF-8 collection name"))?;
-        if matches!(
-            name.as_str(),
-            ".writer-locks" | ".reader-locks" | ".current-gates"
-        ) {
-            ensure!(
-                plain(&entry.path())?.is_dir(),
-                "invalid shared lock namespace"
-            );
-            continue;
-        }
-        crate::validate_collection(&name)?;
-        let path = entry.path().join("service-owner.json");
-        let owner: Owner = json(&path)?;
-        let (before, after) = relocated_owner(data, destination, &owner.root, &name)?;
-        owners.push((
-            PathBuf::from("collections-1.4")
-                .join(name)
-                .join("service-owner.json"),
-            before,
-            after,
-        ));
-    }
-    ensure!(
-        owners.len() <= 1024,
-        "index migration collection allowance exceeded"
-    );
-    Ok(owners)
-}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Retired {
@@ -841,10 +766,6 @@ impl Collection {
             .check_index_format(&project.root, &project.collection)
     }
 
-    pub(crate) fn validate_metadata(&self) -> Result<()> {
-        self.manifest().map(|_| ())
-    }
-
     fn slot(&self, slot: Incarnation) -> PathBuf {
         self.directory.join("incarnations").join(slot.to_string())
     }
@@ -880,6 +801,47 @@ impl Collection {
         let store = self.context_store(self.slot(manifest.active))?;
         let gate = Gate::shared(&store)?;
         Ok(Selection { store, _gate: gate })
+    }
+    /// Hold the publication that this collection serves now. Until the result
+    /// is dropped no writer of the collection can publish, and no replacement
+    /// can switch its slot; readers are not excluded. The locks are taken in
+    /// the order of [`Self::with_selected_writer`]: the manifest, shared, then
+    /// the collection writer. Neither is waited for beyond the manifest's
+    /// short handoff: a writer that holds the collection refuses this with
+    /// [`crate::current::CurrentGateContention::Applying`], and a replacement
+    /// with [`SelectionContention`].
+    pub fn hold_publication(&self) -> Result<HeldPublication> {
+        let manifest =
+            retry_manifest_lock(|| super::acquire_shared_file(&self.directory, "manifest.lock"))?;
+        let store = self.context_store(self.slot(self.manifest()?.active))?;
+        let writer = store.existing_writer_exclusion().map_err(|error| {
+            if error.chain().any(|cause| {
+                matches!(
+                    cause.downcast_ref(),
+                    Some(std::fs::TryLockError::WouldBlock)
+                )
+            }) {
+                error.context(crate::current::CurrentGateContention::Applying)
+            } else {
+                error
+            }
+        })?;
+        let token = match store.current_scope(&self.owner.root, &self.owner.collection)? {
+            Some(scope) => {
+                let token = store.current_read(&scope)?.token()?;
+                Some(airk_core::identity::RevisionToken {
+                    incarnation: token.incarnation,
+                    generation: token.sequence,
+                    revision: token.digest,
+                })
+            }
+            None => None,
+        };
+        Ok(HeldPublication {
+            _writer: writer,
+            _manifest: manifest,
+            token,
+        })
     }
     pub(crate) fn select_existing_locked(&self) -> Result<ExistingSelection> {
         self.select_existing(false)?
@@ -1330,6 +1292,21 @@ pub fn copy_settings(
         destination.sync_all()?;
     }
     Ok(settings_id(&settings))
+}
+
+/// A publication held by [`Collection::hold_publication`]. Dropping it
+/// releases the writer, then the manifest.
+pub struct HeldPublication {
+    _writer: crate::ExistingWriterExclusion,
+    _manifest: super::OwnershipFile,
+    token: Option<airk_core::identity::RevisionToken>,
+}
+impl HeldPublication {
+    /// The held publication, or `None` before the first one. It cannot change
+    /// while this is held.
+    pub fn token(&self) -> Option<airk_core::identity::RevisionToken> {
+        self.token
+    }
 }
 
 /// Retains selection replacement exclusion through a short owning control commit.

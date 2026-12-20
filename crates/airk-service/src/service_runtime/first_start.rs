@@ -49,7 +49,7 @@ pub(super) const FAILED: &str = "catalog_genesis_failed";
 pub(super) fn ensure_catalog(lease: ServiceLease) -> Result<ServiceLease> {
     let root = lease.root().to_path_buf();
     let root = root.as_path();
-    let saved = genesis::pending(root)?;
+    let saved = genesis::pending(root).map_err(classify)?;
     if saved
         .as_ref()
         .is_some_and(|receipt| receipt.stage == GenesisStage::Settled)
@@ -87,6 +87,7 @@ fn classify(error: anyhow::Error) -> anyhow::Error {
     if text.contains("requires the real catalog upgrade")
         || text.contains("refuses an existing catalog or earlier registry format")
         || text.contains("genesis belongs to another operation or installer")
+        || text.contains("foreign catalog genesis intent")
     {
         error.context(format!(
             "{REFUSED}: this AIRK Service state has no index catalog and cannot be given one;              it was used or left half-prepared by another build. Uninstall AIRK Service, choose              to delete its data, and install it again"
@@ -109,14 +110,7 @@ fn run_genesis(lease: ServiceLease, resumed: Option<Incarnation>) -> Result<Serv
     let mut owner = CatalogGenesis::begin(lease, installer, operation)?;
     let mut receipt = owner.receipt()?;
     if receipt.authority_v1.is_none() {
-        if matches!(
-            receipt.stage,
-            GenesisStage::Admitted | GenesisStage::BackedUp | GenesisStage::Migrating
-        ) {
-            owner.backup()?;
-            owner.migrate()?;
-        }
-        owner.promote_authority_v1()?;
+        owner.initialize()?;
         receipt = owner.record_authority_v1_readiness(
             airk_kernel::service_broker::new_instance_id()?,
             &RunningService {

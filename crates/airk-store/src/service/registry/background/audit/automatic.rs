@@ -364,8 +364,7 @@ impl ServiceRegistry {
                  a.next_ms,
                  a.job IS NOT NULL OR a.manual<>0
                     OR EXISTS(SELECT 1 FROM service_jobs j WHERE j.project=a.project AND j.state IN('pending','running'))
-                    OR EXISTS(SELECT 1 FROM service_background b WHERE b.project=a.project AND (b.source_pending=1 OR b.semantic_pending=1))
-                    OR EXISTS(SELECT 1 FROM service_setup_pending s WHERE s.project=a.project),
+                    OR EXISTS(SELECT 1 FROM service_background b WHERE b.project=a.project AND b.source_pending=1),
                  a.blocked IS NULL AND p.registered=1,
                  p.paused
              FROM service_background_audit a JOIN projects p ON p.binding=a.project
@@ -420,7 +419,7 @@ impl ServiceRegistry {
         limit: usize,
     ) -> Result<Vec<(ProjectBinding, u64)>> {
         ensure!((1..=32).contains(&limit), "invalid automatic audit page");
-        let mut s=self.connection.prepare("SELECT a.project,a.revision FROM service_background_audit a JOIN projects p ON p.binding=a.project WHERE a.intent IS NOT NULL AND a.blocked IS NULL AND a.job IS NULL AND a.next_ms<=?1 AND p.registered=1 AND p.paused=0 AND NOT EXISTS(SELECT 1 FROM service_jobs j WHERE j.project=a.project AND j.state IN('pending','running')) AND NOT EXISTS(SELECT 1 FROM service_background b WHERE b.project=a.project AND (b.source_pending=1 OR b.semantic_pending=1)) AND NOT EXISTS(SELECT 1 FROM service_setup_pending s WHERE s.project=a.project) ORDER BY a.next_ms,a.project LIMIT ?2")?;
+        let mut s=self.connection.prepare("SELECT a.project,a.revision FROM service_background_audit a JOIN projects p ON p.binding=a.project WHERE a.intent IS NOT NULL AND a.blocked IS NULL AND a.job IS NULL AND a.next_ms<=?1 AND p.registered=1 AND p.paused=0 AND NOT EXISTS(SELECT 1 FROM service_jobs j WHERE j.project=a.project AND j.state IN('pending','running')) AND NOT EXISTS(SELECT 1 FROM service_background b WHERE b.project=a.project AND b.source_pending=1) ORDER BY a.next_ms,a.project LIMIT ?2")?;
         s.query_map(params![i64::try_from(now_ms)?, limit as i64], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
         })?
@@ -1075,7 +1074,7 @@ mod tests {
         let helper = registry.enqueue_internal(
             other.binding,
             Incarnation::from_bytes([99; 16]),
-            JobKind::ModelSetup,
+            JobKind::Index,
             Incarnation::from_bytes([100; 16]),
         )?;
         registry

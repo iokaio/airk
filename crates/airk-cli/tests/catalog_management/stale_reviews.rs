@@ -4,7 +4,7 @@
 //! page are asked: HTTP for the browser, the editor session for VS Code. The
 //! page test `managementOtherProject.dom.test.mjs` refuses with the same file,
 //! so its stand-in cannot answer something the service never says.
-use super::{Catalog, Editor, admin_bearer, admin_url, bookmark_port, common};
+use super::{Catalog, Editor, admin_bearer, admin_url, bookmark_port, common, whole_index_rules};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
@@ -84,8 +84,10 @@ fn a_review_of_an_older_catalog_says_that_the_catalog_changed() -> Result<()> {
             bearer: admin_bearer(&service)?,
             editor: Editor::open(&service.control, service.fixture_discovery())?,
         };
+        let rules = whole_index_rules(|input| catalog.ok("catalog.page", input))?;
         for (id, name) in [(RESEARCH, "Research"), (PAYMENTS, "Payments")] {
-            catalog.change(&json!({"operation":"create_project","id":id,"name":name}))?;
+            catalog
+                .change(&json!({"operation":"create_group","id":id,"name":name,"rules":rules}))?;
         }
         let indexes = catalog.ok(
             "catalog.page",
@@ -123,7 +125,8 @@ fn a_review_of_an_older_catalog_says_that_the_catalog_changed() -> Result<()> {
             ),
             json!({"operation":"set_project_defaults","project_id":RESEARCH,
                 "expected_defaults_revision":research["defaults_revision"],"index_ids":[]}),
-            json!({"operation":"create_project","id":"prj_2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c","name":"Month-end close"}),
+            json!({"operation":"create_group","id":"prj_2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c","name":"Month-end close",
+                "rules":rules}),
             json!({"operation":"rename_index","id":index_id,
                 "expected_definition_revision":index["definition_revision"],"name":"Notes"}),
         ];

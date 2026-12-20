@@ -54,7 +54,7 @@ function checkoutCatalog(method) {
   if (request?.kind === 'memberships' && request.project_id === checkoutProject) {
     return { status: 'catalog_page', page: { namespace, revision, continuation: null, items: [{
       kind: 'membership', value: { project_id: checkoutProject, index_id: importer.id, revision: 1,
-        scope: [{ source_root_id: importer.rootId, kind: 'subtree', path: '' }] },
+        rules: [{ at: { index_id: importer.id, source_root_id: importer.rootId, path: '' }, mode: 'subtree' }] },
     }] } };
   }
 }
@@ -487,7 +487,8 @@ const membershipsOf = scopes => method => {
   const items = asked.kind === 'projects'
     ? [[project, 'Developer fixtures'], [otherProject, 'Public guides']].map(([id, name]) => ({ kind: 'project', value: { id, name } }))
     : scopes().filter(([id, index]) => (!asked.project_id || asked.project_id === id) && (!asked.index_id || asked.index_id === index.id))
-      .map(([id, index, path]) => ({ kind: 'membership', value: { project_id: id, index_id: index.id, scope: [{ source_root_id: index.rootId, kind: 'subtree', path }] } }));
+      .map(([id, index, path]) => ({ kind: 'membership', value: { project_id: id, index_id: index.id,
+        rules: [{ at: { index_id: index.id, source_root_id: index.rootId, path }, mode: 'subtree' }] } }));
   for (const { value } of items) Object.assign(value, { revision: 1, definition_revision: 1, source_revision: 1, scope_revision: 1, defaults_revision: 1, default_indexes: [] });
   return { status: 'catalog_page', page: { namespace, revision, items, continuation: null } };
 };

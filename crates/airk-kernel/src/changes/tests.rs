@@ -612,7 +612,7 @@ fn a_refresh_that_stops_before_its_commit_changes_nothing() -> Result<()> {
         let (identity, id) = (folder.identity, grant.id);
         let halt = move || -> Result<()> {
             if cancel {
-                service_execution::control(identity, id, false, true, false)
+                service_execution::control(identity, id, false, true)
             } else {
                 anyhow::bail!("injected failure")
             }

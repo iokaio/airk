@@ -16,7 +16,8 @@ const indexItem = row => ({ kind: 'index', value: { id: row.id, name: row.name, 
   backing: { root: row.path, data_root: STORAGE + row.name, collection: row.name, binding: row.id.slice(4).repeat(2) } } });
 const projectItem = row => ({ kind: 'project', value: { id: row.id, name: row.name, definition_revision: 1, scope_revision: 1, defaults_revision: 1 } });
 const members = groups.flatMap(group => group.members.map(row => ({ kind: 'membership', value: { project_id: group.id, index_id: row.id, revision: 1,
-  scope: [{ source_root_id: row.source, kind: 'subtree', path: '' }] } })));
+  rules: [{ id: 'rule_' + row.source.slice(4), mode: 'subtree', reviewed_root: '6c'.repeat(32),
+    at: { index_id: row.id, source_root_id: row.source, path: '' } }] } })));
 
 function items({ kind, index_id, project_id }) {
   switch (kind) {

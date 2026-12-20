@@ -32,7 +32,7 @@ fn cancellation_precedes_pause_at_a_checkpoint() -> Result<()> {
     activate(&canceled)?;
     run(canceled.clone(), || {
         checkpoint()?;
-        control(identity, canceled.id, true, true, false)?;
+        control(identity, canceled.id, true, true)?;
         let stop = checkpoint().expect_err("worker ignored cancellation");
         assert!(stop.is::<Canceled>(), "{stop:#}");
         Ok(())

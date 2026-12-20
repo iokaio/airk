@@ -24,7 +24,8 @@ const index = { id: indexId, name: 'Field Notes', tombstone: false, source_impor
 const catalog = {
   projects: [{ kind: 'project', value: { id: projectId, name: 'Field work' } }],
   indexes: [{ kind: 'index', value: index }],
-  memberships: [{ kind: 'membership', value: { project_id: projectId, index_id: indexId, scope: [{ source_root_id: sourceId, kind: 'subtree', path: '' }] } }],
+  memberships: [{ kind: 'membership', value: { project_id: projectId, index_id: indexId,
+    rules: [{ at: { index_id: indexId, source_root_id: sourceId, path: '' }, mode: 'subtree' }] } }],
   sources: [{ kind: 'source', value: { id: sourceId, index_id: indexId, canonical_path: source, enabled: true, owner: true, aliases: [] } }],
 };
 const status = { version: '1.9.1', health: 'unknown', index_state: 'available', publication: { token: 'p-4' }, files: 12, chunks: 40, indexed_vectors: 40,

@@ -102,7 +102,7 @@ export const built = {
     ...indexing(ledger, { published: false }, { phase: 'extracting', captured_files: 12, total_files: 38 }, 'c7'.repeat(32)),
     'catalog.page': body => {
       const { kind, index_id } = body.catalog_page.request;
-      if (kind === 'memberships' && index_id === ledger.id) return page([{ kind: 'membership', value: { project_id: closing.id, index_id, revision: 1 } }]);
+      if (kind === 'memberships' && index_id === ledger.id) return page([{ kind: 'membership', value: { project_id: closing.id, index_id, revision: 1, rules: [] } }]);
       return kind === 'projects' ? page([{ kind: 'project', value: { ...closing, name: ledger.name } }]) : undefined;
     } } },
   'folder-refused': { path: LIBRARY, press: reviewed, ready: 'could not be read', service: { 'catalog.index_setup_draft': () => refused('folder_not_readable') } },

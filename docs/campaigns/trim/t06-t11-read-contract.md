@@ -576,8 +576,8 @@ Every row follows from the approved design, Decisions 176 to 183 or the rulings 
 | # | Change | Kind | Owner | State |
 |---|---|---|---|---|
 | 1 | Shared vocabulary in the five S0 modules. Nothing sends it yet | Wire types | S0 | Exact: S0 and its fixtures |
-| 2 | `EvidenceBase`, `ResolvedBase`, `EffectiveArm`, `EffectiveScope` and the digest `airk/read-scope/1` | Digest | T06c, then T07 | Exact: sections 2 and 5 |
-| 3 | Token `p_` version 1, with `airk/read-request/1` and `airk/read-state/1` | Wire, digest | T06c, then T07 | Exact: section 5 |
+| 2 | `EvidenceBase`, `ResolvedBase`, `EffectiveArm`, `EffectiveScope` and the digest `airk/read-scope/1` | Digest | T06c, then T07 | Exact: sections 2 and 5; landed with T06c, definition in "T06c definitions", row 2 |
+| 3 | Token `p_` version 1, with `airk/read-request/1` and `airk/read-state/1` | Wire, digest | T06c, then T07 | Exact: section 5; landed with T06c, definition in "T06c definitions", row 3 |
 | 4 | `EvidenceRead`, its replies, errors, budgets and `ReadContext`, and protocol version 3 | Wire | T07 | Exact: section 5. Each operation's input and output is pending below |
 | 5 | Saved recipes: stored bytes unchanged. `exclude_path_prefix` is refused when a recipe runs | Persisted, none. Wire, refusal | T07 | Exact: section 5 |
 | 6 | `airk.index.status/3`. `freshness` (`FolderFreshness`) describes one folder and is also sent with evidence replies, for the publication whose evidence they return: `index_id`, `describes` (`folder` or `selection`), `state` (`unknown`, `changes_detected`, `refreshing`, `current`), `reason`, `checked_unix_ms`, `last_reconciled_unix_ms`, `changes`, `job`, `failure`. Absent members are omitted. A `selection` is `current` with its date or `unknown` with `evidence_unavailable`, nothing else. Every `current` is derived after the request, or an identical one that it joined, arrived; a finished reply that is served again never repeats it. If the reply's own source check finds a changed or missing file, that folder is not `current` in it. Rules: `docs/architecture/service/service-freshness.md` | Wire | T06a | Exact: landed with T06a r3 |
@@ -585,11 +585,11 @@ Every row follows from the approved design, Decisions 176 to 183 or the rulings 
 | 8 | Refresh receipt `RefreshReceipt {"proof": <row 7>}`, read by exact job, attempt and publication with `Kernel::refresh_receipt`. `Kernel::freshness_after_refresh` answers the caller that waited for that refresh, once, when it ends; for an unwatched or polled folder this may be `current` with that reason. No later status read may use it. Native type; T08 sends it | Native, then wire with T08 | T06a, T08 | Exact: landed with T06a r3 |
 | 9 | `airk-state/3`. Storage below `trim/<install-id>/state-3/<role>/<leaf>` for data, state, cache and logs; the program folder and install ID are kept. A newer package replaces any verified managed record whose state identity differs; an equal identity keeps its recorded folders. The drain uses the recorded `i1_protocol`, 1 up to the build's own, and sends only `Health` and `Shutdown`. The sign-in entry is named `airk-service-<install-id>`. The startup choice is recorded during Prepare in `<new state>/login/login-carry.json`, schema `airk-login-carry/1`. Its outcome is saved in the setup receipt, phase `login_registered`, as `carried_over` or `not_registered`; the record is then cleared. A file in its place that is not this installation's valid record is never cleared; it is reported with its path. Fields and rules: `crates/airk-service/src/setup_role/CONTRACT.md` | Persisted, setup | T06s | Exact: landed with T06s r3 |
 | 10 | Repository roster per source root, published with a full scan. One index resource per root, `repository-boundaries/<source root ID>`, holding canonical JSON of S0's `SourceBoundaries`. A missing resource means the root was never examined, and `{"repositories":[]}` that nothing was found. Both lists ascend by path, and no path repeats or is in both. Bounds per root: 4,096 repositories, 256 gaps and 1,048,576 bytes of paths over both lists. A body that breaks a rule or is not canonical is an error when stored and when read. Only a publication that records a complete reconciliation in the same transaction writes or deletes it. A root the scan did not examine, or whose ID neither the catalog nor the policy gives at its exact path, loses it in that publication. While the publication's roots or source policy differ from those of its reconciliation record, or the record cannot be read, every root reads as never examined | Persisted, index | T06b | Exact: landed with T06b part 1; writer landed with T06b part 2 |
-| 11 | `RootWitness`, `airk/source-root-witness/1`, derived from T06a's native root identity function and publication-bound scan record. | Digest, persisted | T06c | Pending: field order and the form of a missing creation time. Freezes with T06c's receipt |
-| 12 | Registry schema 14, accepted alone. Group rules with a reviewed root and a review reason replace positive scope atoms | Persisted, catalog | T06c | Pending: tables, keys and the writing transaction. Freezes with T06c's receipt |
-| 13 | Agent availability: switch, reviewed roots, exclusions, per-folder revision and the service-wide fence. No row means off | Persisted, catalog | T06c | Pending, as row 12 |
-| 14 | Operations `create_group`, `set_group_rules` and `set_agent_availability`. Removed: `create_project`, `set_membership` and `remove_membership` | Wire | T06c | Pending: payloads and refusals. Freezes with T06c's receipt |
-| 15 | `LocationTreeRequest`, `LocationTreeReply`, their method and the refusal `selection_unavailable` | Wire | T06c | Pending. Freezes with T06c's receipt. Request base and token are exact |
+| 11 | `RootWitness`, `airk/source-root-witness/1`, derived from T06a's native root identity function and publication-bound scan record. | Digest, persisted | T06c | Exact: landed with T06c, definition in "T06c definitions", row 11 |
+| 12 | Registry schema 14, accepted alone. Group rules with a reviewed root and a review reason replace positive scope atoms | Persisted, catalog | T06c | Exact: landed with T06c, definition in "T06c definitions", row 12 |
+| 13 | Agent availability: switch, reviewed roots, exclusions, per-folder revision and the service-wide fence. No row means off | Persisted, catalog | T06c | Exact: landed with T06c, definition in "T06c definitions", row 13 |
+| 14 | Operations `create_group`, `set_group_rules` and `set_agent_availability`. Removed: `create_project`, `set_membership` and `remove_membership` | Wire | T06c | Exact: landed with T06c, definition in "T06c definitions", row 14 |
+| 15 | `LocationTreeRequest`, `LocationTreeReply`, their method and the refusal `selection_unavailable` | Wire | T06c | Exact: landed with T06c, definition in "T06c definitions", row 15 |
 | 16 | `search` and `read` inputs and outputs, `airk.agent.find/2`, `ResultFilters` in place of `SearchFilters`, and removal of `DocumentLocation::Page` | Wire | T07 | Pending: the two inputs and outputs. Freezes with T07's receipt |
 | 17 | `ReadStatus` gains `index_freshness` and `folders` | Wire | T07 | Pending on row 6. Freezes with T07's receipt |
 | 18 | `airk/scoped-read-authority/selection/2`, `…/open/2` and `airk/combined-selection/2`. `airk/scoped-cursor/admin-selection/1` removed | Digest, in memory | T07 | Pending: field list. Only T07 encodes them. Freezes with T07's receipt |
@@ -601,10 +601,201 @@ Every row follows from the approved design, Decisions 176 to 183 or the rulings 
 | 24 | `map` and `airk.agent.related/2` with roles and basis | Wire | T11 | Pending. Freezes with T11's receipt |
 | 25 | `verify` and `ref_…` citation references, including how a reference is encoded or stored | Wire, perhaps persisted | T11 | Pending. Freezes with T11's receipt |
 | 26 | Report of files that indexing omits by format. One index resource per root, `omitted-files/<source root ID>`, holding canonical JSON of `airk_core::omitted_files::OmittedFiles`: `{"formats":[{"extension":"pdf","files":3,"paths":["policies/travel.pdf"]}]}`. `extension` is lowercase with no dot, and `""` names the unnamed row. `files` is complete; `paths` is a sample relative to the root, left out when empty. Both lists ascend with no repeats. Each sampled path is in its extension's named row if that row exists. The unnamed row holds paths without a usable extension and, when all 64 named rows are occupied, paths whose extensions have no named row. No path occurs in two rows. Bounds per root: 64 extensions and the unnamed row, 64 paths in each, and 262,144 bytes of paths. Missing, empty and invalid bodies are treated as in row 10, and it is written with the roster | Persisted, index | T06b | Exact: landed with T06b part 1 |
-| 27 | Job kinds `ModelSetup` and `Vectors` removed | Persisted, catalog. Wire | T06c | Pending: the final list of forced files. Freezes with T06c's receipt |
+| 27 | Job kinds `ModelSetup` and `Vectors` removed | Persisted, catalog. Wire | T06c | Exact: landed with T06c, definition in "T06c definitions", row 27 |
 | 28 | Omitted files in index status and the setup draft. `airk.index.status/3` keeps its version and gains the optional `omissions` (`airk_core::index_omissions::IndexOmissions`), also in the diagnostics `Status`: `files` and `formats` are always present, including `0` and `[]`; `withheld_folders` is omitted when empty, `unexamined_roots` when zero and `truncated` when false; a format's `paths` is a sample of at most 3, omitted when empty, and its `files` exceeds the sample length whenever paths were cut. At most 8 formats, most files first, then by extension, and at most 8 withheld folders, spelled as the index spells paths, all within 2,048 bytes. Absent until a complete scan has examined a root, and absent unless the saved roots equal the published roots and a readable reconciliation record names exactly those roots under the current source policy. Only a caller who may read the whole folder receives it. `ControlResponse::CatalogIndexSetupDraft` gains the optional `likely_omitted` (`LikelyOmissions`): `state` `complete`, `partial` or `unavailable`, with `files`, at most 8 `formats` by extension and `truncated`; counts only, never a path; outside `review_digest` and `request_digest`; a folder whose draft path no longer resolves to itself, or whose identity changes during the walk, counts nothing | Wire | T06b | Exact: landed with T06b part 2 |
 
 Rows 7 and 10 need an index rebuild, which Decision 176 already requires. Row 23 removes a tool that T15 replaces with `project_overview`.
+
+## T06c definitions (rows 2, 3, 11 to 15 and 27)
+
+Copied verbatim from T06c's r3 receipt, which froze these rows when T06c landed. Rows 2 and 3 pass to T07 afterwards.
+
+### Row 2: `EvidenceBase`, `ResolvedBase`, `EffectiveArm`, `EffectiveScope` and `airk/read-scope/1`
+
+Code: `airk-core/src/read_scope.rs`. T06c lands it; T07 owns it afterwards.
+
+- **`EvidenceBase`** (what a caller sends), tagged by `kind`, unknown fields refused: `{"kind":"named","name"}`, where `name` is a folder or group ID, a name, `folder:<name>` or `group:<name>` and the bare name passes the label rules; or `{"kind":"workspace","path"}`, an absolute path (a drive path, `/…` or `\\…`) of at most 32,768 bytes without NUL. A workspace resolves to its stored default, else to the only folder that covers it.
+- **`ResolvedBase`** (what the service derives; never accepted from a caller), tagged by `kind`: `{"kind":"folder","index_id"}`, `{"kind":"group","group_id","revision"}` or `{"kind":"selection","folders":[IDs],"groups":[{"group_id","revision"}]}`.
+- **`EffectiveArm`** `{"at": Location, "repository": Location|null}`: the files below `at` and, when `repository` is present, only those whose nearest detected repository is exactly that directory. A subtree arm at P is `{at: P, repository: null}`; a repository arm at R is `{at: R, repository: R}`. The intersection of two arms is the deeper `at` with the repository either names; it is empty when the arms differ in folder or root, neither `at` contains the other, or they name two different repositories. Stops follow from `repository` and the publication read, not from the arm.
+- **`EffectiveMember`** `{"index_id","source_revision","policy_epoch","policy_digest"|null,"include":[EffectiveArm],"exclude":[Location]}`. `exclude` holds the requested exclusions only; the group revision and the availability fence bind saved and shared exclusions.
+- **`EffectiveScope`** `{"audience":"owner"|"agent","base":ResolvedBase,"availability_revision":u64|null,"members":[EffectiveMember]}`.
+- **Digest:** `airk/read-scope/1`, framed (`AIRK-DIGEST-1\0`, a u64 big-endian length before the domain and before the field), one field: the compact `serde_json` of the canonical `EffectiveScope`, keys in the declared order above, `null` for an absent value and `[]` for an empty list. `digest` refuses a scope that is not already canonical.
+- **Canonical form and base invariants (S3).** `canonical` sorts and checks, and refuses otherwise:
+  - `availability_revision` is present exactly when `audience` is `agent`.
+  - In a `selection` base, `folders` and `groups` are sorted without repeats, and no group ID appears twice even with two revisions.
+  - `members` are sorted by `index_id`, at least one, each folder once.
+  - A `folder` base has exactly one member, and it is that folder.
+  - In each member, `include` and `exclude` are sorted without repeats; `include` is not empty; every `at`, `repository` and exclusion names the member's own folder; a `repository` contains its arm's `at`.
+- **What it excludes:** the grant nonce, service instance, window, session and catalog revision. A new connection, an unrelated catalog edit or a restart leaves it unchanged. A rename changes nothing in it; the request names the base, so repeating a page under an old name fails as an unknown name.
+- **Vectors:** the worked example in `t06-t11-read-contract.md` section 5 (scope digest `c531304a…9590f`) and the multi-member vector are checked in `airk-core/tests/read_scope_vectors.rs` (`the_worked_example_and_its_second_page_match_the_contract`, `several_members_are_digested_in_one_fixed_order`, `a_scope_with_the_wrong_audience_member_or_repeat_has_no_digest`, `arms_intersect_only_inside_one_folder_and_root`, `a_resolved_base_is_not_a_caller_selector`). Their literals are unchanged since r0.
+
+### Row 3: token `p_` version 1, `airk/read-request/1` and `airk/read-state/1`
+
+Code: `airk-core/src/read_continuation.rs`. T06c lands it; T07 owns it afterwards.
+
+- **Token:** `p_` and 74 lower-case hexadecimal characters, 37 bytes: byte 0 the version `01`; bytes 1 to 16 the first 16 bytes of the request digest; bytes 17 to 32 the first 16 bytes of the state digest; bytes 33 to 36 the position (how many results the earlier pages held) as a big-endian `u32`, at least 1.
+- **Request digest** `airk/read-request/1`, four fields in order: JSON of `base` as supplied; JSON of `locations` as supplied; JSON of the operation, tag and complete input, never containing a continuation; JSON of `limits` `{"time_ms","max_bytes"}` after the service filled in both. The tree's operation is `{"op":"locations","input":{"parent","depth","repositories_only","limit"}}`.
+- **State digest** `airk/read-state/1`, three fields in order: the 32 raw bytes of the scope digest; JSON of the publications `[{"index_id","revision"|null}]`, sorted by `index_id` without repeats; JSON of the sorted, distinct version names used. The tree uses `["airk.location-tree/1"]`.
+- `read_attempt`, `refresh`, `context`, `usage_client` and the token itself are not inputs.
+- **Refusals** (`ContinuationRefused`): `continuation_invalid` (damaged, unknown version, position out of range), `continuation_mismatch` (the request changed), `stale_continuation` (a publication, group or policy changed, "Start again without the page token").
+- **Order for a resumed request.** Access first: lost access is the ordinary scope refusal and nothing else. Then version, request digest, state digest, position. In the tree:
+  1. The request digest is computed before anything about the base is resolved.
+  2. If the base, its alias, a requested location or the parent cannot be resolved, or the folder has no current publication, a request that carries a token answers with the token's own refusal (`read_continuation::unresolved`): `continuation_invalid` for a damaged token or unknown version, then `continuation_mismatch` for another request, otherwise `stale_continuation`. Without a token these cases keep their own refusals (`scope_name_unknown`, `location_not_found`, `selection_empty`, …).
+  3. With the publication known, `TreeBuilder::finish` checks version, request and state before any path or row refusal, then the position, which must be below the number of rows of a settled read.
+  4. A read that stopped early shows no rows after a token and issues none.
+- **Issuing.** A token is issued only when the read is settled (complete and not cut by the directory bound), at least one row was delivered on this page, and more rows follow. A page that could not fit a row issues none, so a page never repeats its own position. End of results: no token and an `exact` total.
+- **Vectors:** the worked example and the second-page vector of `t06-t11-read-contract.md` section 5 (request digest `19230b6e…6edfe`, state digest `5d4ebf69…7ffd63`, tokens ending `…00000020` and `…00000040`, and the wrong digest `40fc3da2…889e4`), checked in `read_scope_vectors.rs` (`the_worked_example_and_its_second_page_match_the_contract`, `a_token_is_checked_by_version_then_request_then_state_then_position`, `a_token_is_judged_before_the_rows_of_the_current_publication`, `a_lost_publication_answers_a_resumed_request_with_its_token`) and `location_tree_base.rs` (`a_removed_alias_makes_a_resumed_request_stale_first`). Literals unchanged since r0.
+
+### Row 11: `RootWitness`
+
+`RootWitness` is the SHA-256 digest `airk/source-root-witness/1` with one field: T06a's `RootIdentity::canonical_bytes`. The frame is `AIRK-DIGEST-1\0`, then an unsigned 64-bit big-endian length before the domain and before the field. The field holds, in this order:
+
+| Part | Form |
+| --- | --- |
+| canonical path | u64 big-endian byte length, then UTF-8 |
+| volume | u64 big-endian |
+| file | u128 big-endian |
+| creation time | byte `1` and an i64 big-endian in Unix nanoseconds, or byte `0` alone when the system does not support it |
+
+It is stored and sent as 64 lower-case hexadecimal characters. Hand-computed vectors are in `airk-core/tests/group_and_availability_rules.rs`. A root whose identity cannot be read has no witness. Saving then refuses, and a stored rule or record is `root_replaced`.
+
+| Platform | Supplied | Known limit |
+| --- | --- | --- |
+| Windows, NTFS and ReFS | 128-bit file ID, creation time | A directory recreated under its name within seconds can get the earlier creation time. Its file ID still differs |
+| Windows, other file systems | 64-bit file index, creation time | The FAT index can change without a replacement. The owner is asked again |
+| macOS, APFS | inode, which is not reused, and creation time | none known. Other macOS file systems are not characterized |
+| Linux with a creation time | device, inode, creation time | Device numbers of btrfs, overlay, NFS and device-mapper mounts can change after a restart. The owner is asked again |
+| Linux without a creation time | device, inode, time unsupported | **A replacement that gets the same inode cannot be told apart** |
+
+The path in the witness is the canonical path that the operating system returns, compared exactly. A **case-only change** means a change in that path: on a case-insensitive volume, renaming a directory so that only its case differs changes the path and asks the owner again, while another spelling of the same unchanged directory gives the same witness (`root_witness::tests::a_case_only_rename_gives_another_witness`).
+
+### Row 12: registry schema 14, group rules and fresh setup
+
+`service_catalog_schema.sql` is the only registry definition. `user_version` is 14. The check reads the header before any table: in service startup, saved reads, `retained_namespace`, the stopped-service lifecycle, setup (`begin` and its `registry()` opens) and setup's owned recovery.
+
+**Refusal:** `service_registry_schema_unsupported`, `RegistrySchemaUnsupported { found }`, with the text "this library uses registry schema N, and this AIRK reads only schema 14. It was left unchanged. Uninstall AIRK and choose Remove everything, then install it again and add your folders". Setup asks for missing folders back, so deleting them by hand is not a recovery.
+
+**Older bytes:** left unchanged in every mode of opening, including a journal, a WAL, a log and a shared index beside the database. No migration, upgrade journal or backup exists.
+
+| Table | Columns | Key |
+| --- | --- | --- |
+| `query_projects` | `id`, `name`, `definition_revision`, `scope_revision`, `defaults_revision` | `id` |
+| `group_rules` | `project_id`, `id`, `index_id`, `source_id`, `mode` (`subtree`, `repository`, `exclude`), `path` (at most 4,096 bytes), `witness`, `review` | `(project_id, id)`. Cascades with the group. No foreign key to folder or root |
+| `service_background` | `project`, `revision`, `source_pending` | `project` |
+| `service_installed_locations` | `role` (`program`, `data`, `state`, `cache`, `logs`), `path` | `role` |
+| `index_catalog_meta` | as before, with `origin_digest` in place of `backup_digest` | `id` = 1 |
+
+- Trigger `group_rules_folder_capacity` refuses a 33rd folder in a group.
+- **Rule ID:** `rule_` and 32 hexadecimal characters, the first 16 bytes of `airk/group-rule/1` over five fields as text: group ID, folder ID, source root ID, path, mode.
+- **Review reason** (`review`, null when settled): `location_missing`, `root_replaced`, `boundary_lost`, `boundary_uncertain`, `folder_removed`.
+
+| Now | Subtree or repository | Exclusion |
+| --- | --- | --- |
+| Directory missing | `location_missing` | kept, no reason |
+| Root is another directory or cannot be identified | `root_replaced` | `root_replaced` |
+| Boundary gone | `boundary_lost` | not applicable |
+| Boundary uncertain, or root never examined | `boundary_uncertain` | not applicable |
+| Folder or root removed | `folder_removed` | `folder_removed` |
+
+**Who writes it:**
+
+- The immediate transaction of `catalog_apply` writes the complete rule set and observes every rule again. Only this clears a reason.
+- `ServiceRegistry::record_location_reviews` writes reasons after a full scan was published. Its first pass takes no write lock. It skips a folder while a reviewed catalog change is pending.
+- The transactions that change a folder's sources or remove it write reasons for that folder.
+- **When the roster counts as examined:** the folder's `reconciliation` record (row 7) names the publication being read, and its `roots` equals the digest over exactly the roots registered now. A missing publication, record or `roots`, or any difference, is unproven: an edit refuses the repository and a read refuses the group, both as `boundary_uncertain`, and no reason is stored. A record or roster that does not decode is an error.
+- Every stored reason advances `scope_revision` and the catalog revision. A read computes the same reasons and refuses. It writes nothing.
+
+**Fresh setup.** `index_catalog_meta.origin_digest` (Rust `CatalogState.origin_digest`, SQLite column `origin_digest`) holds the fingerprint of the registry rows that setup admitted, the receipt's `data_digest`. `initialize` writes `index_catalog_meta` as `(1, revision 2, activated 0, accepted_new_writes 0, authority_contract 1, policy_contract 0, upgrade_id = operation, schema_digest, origin_digest)` in one IMMEDIATE transaction under the exact owner fence. `index-catalog-genesis.json` is schema **4**: no `backups` field; stages `admitted`, `initialized`, `qualified`, `activating`, `settled`. A receipt of another schema, including schema 3 with `backups`, is refused before it is decoded ("foreign catalog genesis intent"), and first start reports `catalog_genesis_refused` with the reinstall guidance. **Owned recovery** accepts a rollback journal only at stage `admitted` or `activating`, under the exact fence, after the version check; SQLite rolls back, then integrity, namespace and the admitted row fingerprint must match. Any other journal refuses and is left as found.
+
+**Carried over unchanged:** T06a's key form `scan:<project>` in `service_recovery_budget`. The table has no constraint on `scope`.
+
+**Bounds:** 1 to 128 rules, at least one inclusion, at most 24 KiB of drafts, at most 32 folders.
+
+### Row 13: agent availability
+
+| Table | Columns | Key |
+| --- | --- | --- |
+| `agent_availability` | `index_id`, `enabled`, `revision`, `review` (only while enabled) | `index_id`, restricts deletion of the folder |
+| `agent_availability_roots` | `index_id`, `source_id`, `witness` | `(index_id, source_id)`. Present only while enabled. At most 17 per folder |
+| `agent_availability_exclusions` | `index_id`, `id`, `source_id`, `path`, `witness` (64 lower-case hex, or null) | `(index_id, id)`. Kept while off. At most 128 per folder |
+| `agent_availability_retired` | `index_id`, `source_id`, `path` (1 to 4,096 bytes), `holder` (a folder ID), `baseline` (a publication, or null) | `(index_id, source_id, path, holder)`. Cascades with the record. At most 1,024 rows per folder |
+| `agent_availability_fence` | `id` = 1, `revision` | one row |
+
+- No row means off. Retiring a folder deletes its row, so a folder added again starts off.
+- `review`: `root_replaced`, `roots_changed` or `exclusion_missing`.
+- Exclusion ID: as a rule ID, with the domain `airk/agent-exclusion/1` and the folder ID as first field. The mode field is `exclude`.
+- **Exclusions.** `path` is the spelling the system returns for the directory when it was saved; `witness` is its `RootWitness`. An enabled record has a witness for every exclusion. Turning a folder off never fails for a missing exclusion, which is then stored without a witness; turning it on refuses it. Two spellings of one directory refuse. Both refuse as `agent_availability_refused`. A stored exclusion whose current spelling or witness differs withholds the folder as `exclusion_missing`.
+- **Earlier spellings.** When the owner saves an exclusion again in the system's new spelling (the old spelling now resolves to it), in a save that turns the folder on, keeps it on, turns it off or keeps it off, the old spelling is kept in `agent_availability_retired`, once for each `holder`: the folder and every folder whose roots overlap its root or cannot be proved apart from it. The projection treats it as an exclusion of the folder for every registration. After a publication of a holder, `record_location_reviews` observes that publication: the first one observed becomes `baseline`; a later, different one with no file below the spelling where that holder would carry it (its primary root spelling and every alias, `@alias/…`) releases the holder. A publication that cannot be read, or a holder that cannot be placed against the folder, keeps it. The row goes when its last holder releases it. Dropping the exclusion in a save that turns the folder on drops its earlier spellings; a save that leaves the folder off keeps every one, because it may keep an exclusion whose directory is missing and cannot tell it from a dropped one.
+- **Fence.** It advances in the same transaction, by trigger, on every write to `agent_availability`, `…_roots` and `…_exclusions`, on insert or delete in `…_retired` (a recorded `baseline` changes nothing that is read), on insert, delete or an `enabled` update of `index_sources`, and when `active_registration`, `tombstone` or `source_import_state` of a folder changes. It also moves for a folder that no result names.
+- **`AvailabilitySnapshot`** carries the fence and the effective limit from one read snapshot: for each folder its roots and a sorted list of denials `{at, cause, folder}` without repeats, `cause` `excluded`, `folder_withheld` or `containment_unproven`.
+- **Matching.** A denial withholds every path of its folder and root whose leading components may name its directories (`AvailabilitySnapshot::permits`); an outer folder's exclusion is projected into an inner root by the same comparison. Two components are possibly one name when they match ignoring ASCII case; when both contain a character outside ASCII; or when one is ASCII and the other becomes it, ignoring ASCII case, through the ASCII texts of its characters in `airk-core/src/agent_availability/ascii_names.rs` (generated by `scripts/dev/availability_names.py` from Unicode 15.1.0: canonical decomposition, full case folding, full and simple case mapping, and the code points HFS+ ignores as empty text). A character outside the table's assigned ranges makes any two names possibly one. So a folder that is off or unreviewed, an exclusion and an earlier spelling are denied in whatever spelling a publication carries, also after a case-only rename above an off child or a replaced child root spelled in another case. **Accepted limit:** on a file system that matches names exactly, excluding `build` also withholds `Build` and `BUILD` from agents, and a name with a character outside ASCII withholds every name with such a character at its position. Owner reads and group rules compare names exactly.
+- **Containment.** Every proved overlap, every uncertain pair, and every root that may show one directory at more than one position (a mount below it, or no known place). An uncertain pair withholds the enabled root (`containment_unproven`) when the other folder withholds something, even when an overlap of that pair was proved. Such a root withholds itself as soon as it withholds any branch (an exclusion, an earlier spelling, or a folder inside it that is off or unreviewed), also as the only registration. A pair is uncertain when a root has no known identity; when a missing root cannot be placed through an existing directory above it; when two names differ only in case, or outside ASCII, on a file system not known to match names exactly; and on Linux and macOS when a mount lies below either root or a volume changes between a root and one it holds.
+  - Windows and macOS: ancestors by native identity.
+  - Linux: the objects (device, inode) from a root up to `/` decide which root holds the other. Two roots are apart only when both mounts show the top of their file system, or when the file system matches names exactly and their positions in it differ. The mount chosen is the top of the stack at the root's place by mount and parent IDs; its device must be the directory's, no other mount in the stack may share it, and no later mount above may hide it, else the root has no known place. Only ext2, ext3, btrfs and tmpfs without `casefold` match names exactly. A mount below a root is found by name, folding case elsewhere.
+  - macOS: a mount lies below a root when the root is one of the objects above the mount point; a mount point whose objects cannot be read counts as below.
+- Bounds: 128 exclusions, 24 KiB.
+- **Older bytes:** none. The tables are new in schema 14.
+
+### Row 14: operations
+
+All three run through the existing reviewed `catalog_preview` and `catalog_apply`. None needs a typed confirmation.
+
+```json
+{"operation":"create_group","id":"prj_…","name":"Work","rules":[{"at":{"index_id":"idx_…","source_root_id":"src_…","path":""},"mode":"subtree"}]}
+{"operation":"set_group_rules","id":"prj_…","expected_scope_revision":1,"rules":[…]}
+{"operation":"set_agent_availability","id":"idx_…","expected_revision":null,"enabled":true,"exclusions":[{"index_id":"idx_…","source_root_id":"src_…","path":"private"}]}
+```
+
+- Both updates replace the complete set. `expected_revision` is required; `null` states that the folder has no record.
+- A caller never sends an ID, a witness or a reason.
+- A preview shows the witnesses, so the owner reviews the same root that Apply checks again. It may have up to 160 KiB.
+- A preview of availability carries `availability_impact`: `visible_before`, `visible_after`, `denied` (the folder's denials after the change), `folders` (other folders whose limit changes), `defaults` (saved window choices that start in the folder or one of those), `truncated` (omitted when false), and `effect`. The three lists are cut to 64 rows each and `denied` to 16 KiB; `truncated` says so.
+- Each denied subtree in a preview is matched as row 13 says. **Accepted limit:** it also withholds from agents every other spelling that may name its directory: on a file system that matches names exactly, excluding `build` also withholds `Build`, and a name with a character outside ASCII also withholds every other such name at its position. A preview lists the denial once, in its saved spelling.
+- **`effect`** is the framed SHA-256 digest `airk/availability-effect/1` over one field, the compact JSON `{"folders":[{"index_id":…,"before":E,"after":E},…],"defaults":[…]}`. `folders` is the folder itself and every folder whose denials differ, in identifier order. `E` is `null` for a folder that the snapshot does not hold, else `{"roots":[source root IDs, sorted],"denials":[{"at":{"index_id","source_root_id","path"},"cause","folder"}, sorted, no repeats]}`: every denial, withheld and unproven roots included. `defaults` is the context IDs, sorted. It is computed before the lists are cut and sent as 64 lower-case hexadecimal characters.
+- **Apply**, fenced or not, runs the operation once in its immediate transaction and compares the resulting preview identity (record, witnesses observed, impact with `effect`) with the preview the owner confirmed. A difference refuses with `FencePrepareRejected::StaleReview` ("catalog review stale") and rolls back: rules, fence revision and receipt stay unchanged. Replay and atomic rollback are unchanged. Tests: `a_root_replaced_after_the_preview_makes_the_apply_stale`, `a_change_inside_the_apply_that_the_summary_hides_makes_it_stale`, `groups::tests::a_root_replaced_after_the_preview_makes_the_group_edit_stale`.
+- Refusals: `group_rules_refused`, `agent_availability_refused`, and the existing `catalog_revision_changed` and stale review codes. The failing rule is named in lists and previews, not in the code.
+- Reads refuse a group with `group_review_required`, or with `selection_unavailable` when it has a repository or exclusion rule and the reader takes only plain subtrees (`plain_atoms`).
+- `catalog_page` gets the kind `availability`. Item `membership` is `{project_id, index_id, revision, rules}`, where a rule is `{id, at, mode, reviewed_root, review?}` and `revision` is the group's `scope_revision`. A group item gains `group: {rules, repositories, exclusions, review?}`.
+- Removed: `create_project`, `set_membership`, `remove_membership`, and with them empty groups and exact-file atoms.
+- `airk library set-create` requires `--index` and sends one `create_group`. The help text and CLI reference say so.
+
+### Row 15: `LocationTree`
+
+`ControlMethod::LocationTree`, protected pipe only. No I3 row, no session relay and no agent tool reaches it.
+
+- **Request:** `base` (row 2's `EvidenceBase`), `locations` (default: everything), `input {parent?, depth, repositories_only, limit}`, `limits {time_ms?, max_bytes?}`, `continuation?`, `read_attempt`. Unknown fields are refused.
+- **Defaults and ceilings:** 100 of 500 rows, 1 of 16 levels, 120,000 of 120,000 ms, 256 KiB of 1 MiB (at least 16 KiB). At most 262,144 directories are counted. A value out of range refuses with `invalid_arguments`.
+- **Base:** one folder. A name that only a group has, or a workspace whose stored default names more than one folder or a group, refuses with `selection_unavailable` (T07 replaces that refusal).
+- **Reply:** `status` (S0's `ReadStatus`), `rows [{at, path, kind, level, children, coverage}]`, `total`, `continuation?`. `kind` is `root`, `directory` or `repository`. `coverage` is `complete` or `repository_uncertain`. `path` can be pasted back: `.`, `src/a`, `@alias` or `@alias/src/a`.
+- **Rows** come from the published files of one publication, held as below. No source directory is opened. Repository facts come from the stored roster (row 10); a root without one was never examined, its rows carry `repository_uncertain` and a repository location in it refuses with `repository_unresolved`. Names are compared exactly; row 13's matching applies to agents only.
+- **Digests:** row 3, with operation `{"op":"locations","input":…}` and version `airk.location-tree/1`. The scope is the owner's (`availability_revision` null).
+- **Coverage:** from the same parent-narrowed view as the rows. A gap is clipped to the view, dropped inside an exclusion, dropped below a nested repository at which a repository arm stops, and a root without a trusted roster is reported at the view itself. A gap whose directory the folder's permanent read policy does not accept is not named; one anonymous `restricted` gap stands for all of them. At most 253 named gaps, then `size_budget`.
+- **Bytes:** the whole serialized reply stays within `max_bytes`. Rows are admitted only while they fit with the envelope, a token and the gaps. When named gaps leave no room for a row they give way to `size_budget` and the rows are tried again. When still no row fits, the reply has a `size_budget` gap, no rows and no token. When the envelope alone does not fit, the read refuses with `invalid_arguments`.
+- **Totals and tokens:** a read that stops early (time or the directory bound) reports `at_least`, adds `time_budget` or `size_budget`, shows no rows after a token and issues no token. A token is issued only when a row advanced the position and more rows follow (row 3).
+- **Time:** `time_ms` narrows the deadline once at the start. Listing, opening and releasing the folder session, preparing the page, taking custody of its publication and every write run under it; a step that outlives it ends the read, and a reply whose writes outlive it ends there. No write reads storage. The worker stops counting at 90 % of the time, at most two seconds before the deadline.
+- **Custody of access:** an owner read. Its custody is an Admin selection with the owner's policy authority, held by the delivery guard until the last byte, including for a resumed page. The worker reads under an agent lease that the catalog gate records as backed by that custody (`register_owner_read`). The owner's kept issue is checked with `check_owner_issue`, which compares an owner basis that every catalog change except an agent-availability edit advances. So once the worker's session is open, an availability edit alone interrupts neither the worker read nor delivery, while a change of the folder's sources, of its permanent policy, or any other catalog change, or a lost owner selection, revokes both. Opening the worker's session checks the exact catalog revision, so an availability edit before or during the worker's connection can still refuse the read; that transition is a phase-pair case, not a claim.
+- **Custody of the publication:** after the worker's page and before the first byte, the service takes custody of the publication of the folder's index (`Collection::hold_publication`): the collection's manifest lock, shared, then its writer lock. Until the delivery guard is dropped after the last byte, no writer of the index can publish and no replacement can switch its slot; readers are not excluded. Both locks are tried, not waited for (the manifest allows its usual 100 ms handoff), on a blocking thread under the read deadline, and outside the catalog gate; the gate is taken only while the custody is held. A page whose held publication is not the one it was read from is refused before any byte of it is transmitted. Each write checks the read deadline and, under the gate, the owner's issue and selection; a loss after writing began ends the reply after the bytes already accepted.
+- **Refusals:** `invalid_arguments`, `scope_required`, `scope_name_unknown`, `scope_name_ambiguous`, `selection_unavailable`, `selection_empty`, `location_not_found`, `repository_not_found`, `repository_unresolved`, `continuation_invalid`, `continuation_mismatch`, `stale_continuation`, and `scoped_read_unavailable` when access, the kept issue or the page's publication is lost after the scope was resolved, or custody of the publication fails for another reason than contention: before the first byte the reply is that refusal; after writing began the reply ends. A writer or a replacement that holds the index when custody is taken answers `retry` with code `publication_busy` and `retry_after_ms` 250, to repeat the same request. `scope_required` and `scope_name_ambiguous` cover a workspace path that no folder, or several, cover. The resumed refusal order is row 3's.
+- **Tests:** `collection::tests::a_held_publication_excludes_writers_and_replacement_but_not_readers`, `source_delivery::tests::custody_covers_every_write_and_a_loss_ends_the_reply_at_its_boundary`, `the_configured_deadline_ends_the_reply_through_the_real_writer`, `a_folder_tree_page_is_refused_when_its_publication_or_access_changes_before_the_write`, `catalog_admission::tests::an_owner_read_survives_an_availability_edit_and_nothing_else`. The full journey is phase case 6.
+
+### Row 27: `ModelSetup` and `Vectors` removed
+
+Removed: both job kinds; their two columns in `service_background` (`setup_pending`, `semantic_pending`); the source-yield frame of the project protocol and the source-yield field and refusal; the vector branches of the scheduler and of the source-priority rules; the CLI request kinds `vectors` and `model_setup`. Approving a folder queues its source pass only. Older bytes sit in an older registry schema, which is refused (row 12).
+
+Forced files: `airk-core/src/{service,service_maintenance,service_records}.rs`, `airk-host/src/{project_protocol,request_journal}.rs`, `airk-supervisor` job dispatch, `airkctl` request and status text, `airk-ingest/src/lib.rs`, `packages/vscode/src/model.ts`, `packages/ui/src/additionalErrorMessages.ts`, the Admin activity page and bundle, VS Code setup fixtures, Help text and the service documents.
+
+| Removed test | What carries its surviving behavior |
+| --- | --- |
+| `registry/background.rs` `exact_project_intent_observation_keeps_paused_and_delayed_phases_visible` | `exact_project_intent_observation_keeps_paused_and_delayed_work_visible` |
+| `…` `reviewed_registration_persists_setup_and_source_fallback_without_duplicate_work` | `an_approved_folder_queues_one_source_pass_and_no_other_job` |
+| `…` `stale_pages_pause_and_other_accepted_work_preserve_newer_intents` | `stale_pages_pause_and_other_accepted_work_preserve_the_saved_intent` |
+| `…` `late_cancellation_keeps_committed_source_success_but_stops_its_continuation` | `late_cancellation_keeps_committed_source_success_and_later_source_work` |
+| `…` `source_yield_is_running_vector_scoped_and_preserves_manual_queue_order` | `two_accepted_jobs_keep_their_queue_order` (the queue order; the yield is gone) |
+| `…` `due_source_wins_stale_vector_preview_without_losing_saved_intent`, `ineligible_source_does_not_suppress_vectors_and_deadlines_are_exact`, `source_priority_preserves_setup_source_continuations_and_accepted_replay`, `due_source_priority_is_independent_of_source_page_and_survives_restart`, `accepted_source_preempts_pending_vector_without_reordering_other_jobs`, `due_watch_admits_source_ahead_of_saved_pending_vector_across_restart`, `saved_source_continuation_preempts_pending_vector_with_watching_disabled`, `canceled_source_does_not_block_exact_vector_claim` | They ordered source work against vector work, which no longer exists. When a watched folder is due: `a_watched_folder_is_due_only_while_its_state_and_budget_allow_it` |
+| `registry/recovery.rs` `waiting_model_setup_allows_watched_text_updates_without_bypassing_pause` | `waiting_preparation_allows_watched_text_updates_without_bypassing_pause` |
+| `registry/recovery.rs` `semantic_setup_cancellation_is_epoch_and_project_scoped` | None: it protected `ModelSetup` only |
+| `registry/catalog/policy/tests.rs` `pending_policy_retains_source_and_vector_jobs_without_selecting_or_charging_attempts` | `pending_policy_retains_other_jobs_without_selecting_or_charging_attempts` |
+| `airk-host/src/project_protocol.rs` `source_yield_control_requires_an_explicit_compatible_private_frame` | None: the frame is gone |
 
 ## S0 as written
 

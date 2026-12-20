@@ -426,6 +426,7 @@ mod opening {
             scope_revision: CatalogRevision::INITIAL,
             defaults_revision: CatalogRevision::INITIAL,
             default_indexes: defaults.to_vec(),
+            group: Default::default(),
             description: None,
         }
     }

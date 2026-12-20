@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Catalog values in readable form, and the reviewed change every catalog edit uses:
 // a preview or draft, then catalog.apply, then catalog.receipt.
-import { itemOf, type Item } from './catalogRequests';
+import { groupRules, itemOf, type Item } from './catalogRequests';
 import { h, type ComponentChildren, type JSX } from 'preact';
 import { createNameResolver } from '../../ui/src/nameResolver';
 import { TERMS } from '../../ui/src/terms';
@@ -124,13 +124,11 @@ export function describe(item: Item): Described {
     case 'project':
       return { id: text(v.id), name: str(v.name) ?? TERMS.unnamedProject, retired: false, facts: [] };
     case 'membership': {
-      const scope = arr(v.scope);
+      const rules = groupRules(v);
       return {
         id: `${text(v.project_id)}/${text(v.index_id)}`, name: 'Member', retired: false,
-        facts: scope.length ? scope.flatMap(atom => {
-          const path = str(rec(atom)?.path);
-          return path === null ? [] : [path || 'Entire source folder'];
-        }) : ['No readable paths'],
+        facts: rules?.map(({ at, mode, review }) => (mode === 'exclude' ? `Without ${at.path}` : at.path || 'Entire source folder')
+          + (mode === 'repository' ? ' · Repository' : '') + (review === null ? '' : ' · Needs review')) ?? ['No readable paths'],
       };
     }
     case 'source':
@@ -194,18 +192,22 @@ function catalogReview(staged: Staged, label: string, target?: string): CatalogR
     case 'rename_project':
       return { title: label + ' for ' + subject, before: beforeName ?? 'Current name not reported',
         after: afterName ?? 'Proposed name not reported', impact: 'The name changes. The original files stay in place.' };
-    case 'create_project':
-      return { title: 'Create ' + subject, before: 'No project', after: 'A project with no indexes',
-        impact: 'You choose its indexes next.' };
+    case 'create_group':
+      return { title: 'Create ' + subject, before: 'No project', after: 'A project with the folders listed above',
+        impact: 'Searches in this project can include the folders listed above.' };
     case 'delete_project':
       return { title: 'Delete ' + subject, before: 'Project available', after: 'Project deleted',
         impact: 'The Workbench and your agents can no longer search through this project. Its indexes and their data stay.' };
-    case 'set_membership':
-      return { title: 'Add ' + subject, before: 'Outside this project', after: 'Included in this project',
-        impact: 'Searches in this project can include the folders listed above.' };
-    case 'remove_membership':
-      return { title: 'Remove ' + subject, before: 'Included in this project', after: 'Outside this project',
+    case 'set_group_rules': {
+      // The request replaces every rule, so what it does follows from the indexes before and after.
+      const indexes = (items: unknown) => new Set(arr(items).map(itemOf).flatMap(item => item?.kind === 'membership' ? [item.value.index_id] : []));
+      const held = indexes(staged.preview?.before), next = indexes(staged.preview?.after);
+      if ([...held].some(id => !next.has(id))) return { title: 'Remove ' + subject, before: 'Included in this project', after: 'Outside this project',
         impact: 'Searches in this project stop reading this index. The index and its data stay.' };
+      if ([...next].some(id => !held.has(id))) return { title: 'Add ' + subject, before: 'Outside this project', after: 'Included in this project',
+        impact: 'Searches in this project can include the folders listed above.' };
+      return { title: label + ' for ' + subject, impact: 'The folders that this project includes change.' };
+    }
     case 'retire_index':
       return { title: 'Retire ' + subject, before: 'Index available', after: 'Index retired, and removed from every project',
         impact: 'AIRK keeps the history of this index. Your original files stay in place.' };

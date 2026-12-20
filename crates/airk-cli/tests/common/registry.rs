@@ -39,6 +39,7 @@ fn settlement(method: &Method) -> Settlement {
         | Method::UpgradeRecoveryProbe { .. }
         | Method::HttpEndpoint
         | Method::NativeRead { .. }
+        | Method::LocationTree { .. }
         | Method::CatalogPage { .. }
         | Method::CatalogDetail { .. }
         | Method::CatalogContext { .. }

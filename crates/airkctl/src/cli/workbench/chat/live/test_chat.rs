@@ -33,6 +33,7 @@ pub(super) fn console_with_active_turn(
             scope_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
             defaults_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
             default_indexes: Vec::new(),
+            group: Default::default(),
             description: None,
         },
         indexes: Vec::new(),

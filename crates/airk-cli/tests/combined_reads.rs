@@ -1192,9 +1192,7 @@ fn settle_genesis(control: &Path, installer: Sha256Digest) -> Result<()> {
         installer,
         Incarnation::from_bytes([111; 16]),
     )?;
-    genesis.backup()?;
-    genesis.migrate()?;
-    genesis.promote_authority_v1()?;
+    genesis.initialize()?;
     genesis
         .record_authority_v1_readiness(Incarnation::from_bytes([112; 16]), &FreshInstallation)?;
     genesis.settle_authority_v1()?;
@@ -1518,19 +1516,7 @@ impl Fixture {
                 (_, true, 1, 0) => "api",
                 _ => prefix,
             };
-            tx.execute(
-                "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
-                params![projects[project].to_string(), indexes[index].to_string()],
-            )?;
-            tx.execute(
-                "INSERT INTO project_index_scopes VALUES(?1,?2,?3,'subtree',?4)",
-                params![
-                    projects[project].to_string(),
-                    indexes[index].to_string(),
-                    sources[index].to_string(),
-                    prefix
-                ],
-            )?;
+            common::group_fixture::add_subtree(&tx, projects[project], indexes[index], prefix)?;
         }
         tx.commit()?;
         drop(sql);
@@ -5996,25 +5982,12 @@ async fn check_two_member_open_set(additional_sets: bool) -> Result<()> {
     {
         let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
         if additional_sets {
-            db.execute(
-                "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
-                params![fixture.projects[2].to_string(), index.to_string()],
-            )?;
-            db.execute(
-                "INSERT INTO project_index_scopes VALUES(?1,?2,?3,'subtree','private')",
-                params![
-                    fixture.projects[2].to_string(),
-                    index.to_string(),
-                    SourceRootId::from_identity(Incarnation::from_bytes([50; 16])).to_string()
-                ],
-            )?;
+            common::group_fixture::add_subtree(&db, fixture.projects[2], index, "private")?;
         } else {
-            for table in ["project_index_scopes", "project_index_memberships"] {
-                db.execute(
-                    &format!("DELETE FROM {table} WHERE project_id=?1 AND index_id=?2"),
-                    params![fixture.projects[1].to_string(), index.to_string()],
-                )?;
-            }
+            db.execute(
+                "DELETE FROM group_rules WHERE project_id=?1 AND index_id=?2",
+                params![fixture.projects[1].to_string(), index.to_string()],
+            )?;
         }
     }
     let _service = fixture.start().await?;
@@ -6135,12 +6108,12 @@ async fn check_two_member_open_set(additional_sets: bool) -> Result<()> {
 }
 
 #[tokio::test]
-async fn failed_set_create_removes_new_set_and_applied_membership() -> Result<()> {
+async fn a_refused_set_create_leaves_no_set_and_no_rule() -> Result<()> {
     let fixture = Fixture::new(true)?;
     let first = fixture.indexes[0].to_string();
     let second = fixture.indexes[1].to_string();
-    // The later index retains its enabled source, but catalog membership
-    // review refuses its pending source metadata.
+    // The later index retains its enabled source, but the review of the rules
+    // refuses its pending source metadata.
     {
         let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
         assert_eq!(
@@ -6173,23 +6146,8 @@ async fn failed_set_create_removes_new_set_and_applied_membership() -> Result<()
     let receipt: Value = serde_json::from_str(&stdout)?;
     assert_eq!(receipt["status"], "catalog_change", "{receipt}");
     let steps = receipt["steps"].as_array().context("apply steps missing")?;
-    assert_eq!(steps.len(), 7, "{receipt}");
-    let create = &steps[0]["preview"]["operation"];
-    let id = create["id"].as_str().context("created set id missing")?;
-    assert_eq!(create["operation"], "create_project", "{receipt}");
-    assert_eq!(steps[1]["status"], "catalog_applied", "{receipt}");
-    assert_eq!(
-        steps[2]["preview"]["operation"]["membership"]["index_id"],
-        first
-    );
-    assert_eq!(steps[3]["status"], "catalog_applied", "{receipt}");
-    assert_eq!(steps[4]["status"], "failure", "{receipt}");
-    assert_eq!(
-        steps[5]["preview"]["operation"]["operation"],
-        "delete_project"
-    );
-    assert_eq!(steps[5]["preview"]["operation"]["id"], id);
-    assert_eq!(steps[6]["status"], "catalog_applied", "{receipt}");
+    assert_eq!(steps.len(), 1, "{receipt}");
+    assert_eq!(steps[0]["status"], "failure", "{receipt}");
 
     let (code, stdout, stderr) = airkctl_full(
         &fixture,
@@ -6212,19 +6170,19 @@ async fn failed_set_create_removes_new_set_and_applied_membership() -> Result<()
     assert!(
         projects
             .iter()
-            .all(|project| project["value"]["id"] != id && project["value"]["name"] != name),
+            .all(|project| project["value"]["name"] != name),
         "{catalog}"
     );
     let registry = Connection::open_with_flags(
         fixture.control.join("service-1.4.sqlite3"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )?;
-    let members: i64 = registry.query_row(
-        "SELECT COUNT(*) FROM project_index_memberships WHERE project_id=?1",
-        [id],
+    let foreign: i64 = registry.query_row(
+        "SELECT COUNT(*) FROM group_rules WHERE project_id NOT IN (?1,?2,?3)",
+        rusqlite::params_from_iter(fixture.projects.iter().map(ToString::to_string)),
         |row| row.get(0),
     )?;
-    assert_eq!(members, 0, "{receipt}");
+    assert_eq!(foreign, 0, "{receipt}");
     Ok(())
 }
 
@@ -8948,19 +8906,7 @@ async fn management_scope_switches_through_browser_i2_and_cli() -> Result<()> {
         // Project 0 starts with one published and one unpublished member.
         // Add the other published root without changing either publication.
         let db = Connection::open(f.control.join("service-1.4.sqlite3"))?;
-        let index = f.indexes[2].to_string();
-        let project = f.projects[0].to_string();
-        db.execute(
-            "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
-            params![project, index],
-        )?;
-        assert_eq!(
-            db.execute(
-                "INSERT INTO project_index_scopes SELECT ?1,index_id,id,'subtree','api' FROM index_sources WHERE index_id=?2",
-                params![project, index],
-            )?,
-            1,
-        );
+        common::group_fixture::add_subtree(&db, f.projects[0], f.indexes[2], "api")?;
     }
     let _service = f.start().await?;
     let clock = pipe::clock(&f.control).await?;
@@ -9730,23 +9676,11 @@ mod surface_closure {
     fn set_scope_fixture(agent_code: bool) -> Result<Fixture> {
         let fixture = Fixture::with_agent_code(true, agent_code)?;
         let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
-        assert_eq!(
-            db.execute(
-                "UPDATE project_index_scopes SET path='' WHERE project_id=?1",
-                [fixture.projects[0].to_string()],
-            )?,
-            2
-        );
-        assert_eq!(
-            db.execute(
-                "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
-                [
-                    fixture.projects[0].to_string(),
-                    fixture.indexes[2].to_string()
-                ],
-            )?,
-            1
-        );
+        crate::common::group_fixture::take_whole_roots(
+            &db,
+            fixture.projects[0],
+            &fixture.indexes[..2],
+        )?;
         Ok(fixture)
     }
 
@@ -10004,8 +9938,9 @@ mod surface_closure {
                 nonce: Incarnation::from_bytes([102; 16]),
             },
             expected_catalog_revision: clock.revision,
-            operation: CatalogOperation::CreateProject {
-                id: QueryProjectId::from_identity(Incarnation::from_bytes([103; 16])),
+            operation: CatalogOperation::RenameProject {
+                id: fixture.projects[1],
+                expected_definition_revision: CatalogRevision::INITIAL,
                 name: "Q4 fixture revision".into(),
             },
         };
@@ -10075,7 +10010,7 @@ mod surface_closure {
         let ControlResponse::CatalogPage { page, .. } = fresh else {
             anyhow::bail!("current index-set membership page was refused");
         };
-        assert_eq!(page.items.len(), 3);
+        assert_eq!(page.items.len(), 2);
         let transport = McpSession::start_scope(&fixture, http::Scope::none())?;
         let catalog = browser_call(
             &fixture,
@@ -10086,11 +10021,6 @@ mod surface_closure {
         )
         .await?;
         assert_eq!(catalog["page"], serde_json::to_value(&page)?);
-        assert_eq!(
-            catalog["page"]["items"][2]["value"]["index_id"],
-            json!(fixture.indexes[2])
-        );
-        assert_eq!(catalog["page"]["items"][2]["value"]["scope"], json!([]));
         let ids = &fixture.indexes[..2];
         let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
             "index_ids":ids,"project_ids":[project]});
@@ -10135,12 +10065,7 @@ mod surface_closure {
         let index_text = index.to_string();
         {
             let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
-            for table in ["project_index_scopes", "project_index_memberships"] {
-                db.execute(
-                    &format!("DELETE FROM {table} WHERE index_id=?1"),
-                    [&index_text],
-                )?;
-            }
+            db.execute("DELETE FROM group_rules WHERE index_id=?1", [&index_text])?;
         }
         let _service = fixture.start().await?;
         let mcp = McpSession::start_scope(&fixture, http::Scope::none())?;
@@ -10451,13 +10376,7 @@ mod surface_closure {
         let project = fixture.projects[0];
         {
             let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
-            assert_eq!(
-                db.execute(
-                    "UPDATE project_index_scopes SET path='' WHERE project_id=?1",
-                    [project.to_string()],
-                )?,
-                2
-            );
+            crate::common::group_fixture::take_whole_roots(&db, project, &[*first, *second])?;
         }
         let _service = fixture.start().await?;
         let repo = bind(&fixture.control)?;
@@ -11050,8 +10969,9 @@ mod surface_closure {
                 nonce: Incarnation::from_bytes([85; 16]),
             },
             expected_catalog_revision: clock.revision,
-            operation: CatalogOperation::CreateProject {
-                id: QueryProjectId::from_identity(Incarnation::from_bytes([86; 16])),
+            operation: CatalogOperation::RenameProject {
+                id: fixture.projects[1],
+                expected_definition_revision: CatalogRevision::INITIAL,
                 name: "Independent fixture revision".into(),
             },
         };

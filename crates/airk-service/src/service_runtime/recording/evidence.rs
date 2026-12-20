@@ -537,7 +537,7 @@ fn admits_source(
             root.enabled && root.index_id == source.index_id && root.id == source.source_root_id
         })
         && (selection.project_ids.is_empty()
-            || catalog.memberships.iter().any(|membership| {
+            || catalog.plain_memberships().iter().any(|membership| {
                 membership.index_id == source.index_id
                     && selection.project_ids.contains(&membership.project_id)
                     && membership.scope.iter().any(|atom| {
@@ -916,11 +916,9 @@ mod tests {
     }
 
     #[test]
-    fn source_citations_respect_exact_files_subtrees_and_selected_project() {
-        use airk_core::{
-            catalog_management::CatalogSource,
-            index_catalog::{Membership, PathScope, ScopeAtom},
-        };
+    fn source_citations_respect_whole_path_components_and_the_selected_group() {
+        use airk_core::{catalog_management::CatalogSource, index_catalog::QueryProject};
+        use airk_host::catalog_test_fixture::subtree_member;
         let index = "idx_11111111111111111111111111111111".parse().unwrap();
         let selected = "prj_22222222222222222222222222222222".parse().unwrap();
         let other = "prj_33333333333333333333333333333333".parse().unwrap();
@@ -931,25 +929,32 @@ mod tests {
             index_ids: vec![index],
             project_ids: vec![selected],
         };
-        let membership = |project_id, kind, path: &str| Membership {
-            project_id,
-            index_id: index,
-            revision: selection.expected_catalog_revision,
-            scope: vec![ScopeAtom {
-                source_root_id: root,
-                kind,
-                path: path.into(),
-            }],
+        let group = |id| QueryProject {
+            id,
+            name: "Fixture".into(),
+            definition_revision: selection.expected_catalog_revision,
+            scope_revision: selection.expected_catalog_revision,
+            defaults_revision: selection.expected_catalog_revision,
+            default_indexes: Vec::new(),
+            description: None,
+            group: Default::default(),
+        };
+        let member = |project, subtrees: &[_]| {
+            subtree_member(
+                project,
+                index,
+                selection.expected_catalog_revision,
+                subtrees,
+            )
         };
         let mut catalog = CatalogListing {
             namespace: selection.namespace,
             revision: Some(selection.expected_catalog_revision),
             indexes: Vec::new(),
-            projects: Vec::new(),
+            projects: vec![group(selected), group(other)],
             memberships: vec![
-                membership(selected, PathScope::Subtree, "docs/public"),
-                membership(selected, PathScope::Exact, "NOTICE"),
-                membership(other, PathScope::Subtree, ""),
+                member(selected, &[(root, "docs/public"), (root, "legal")]),
+                member(other, &[(root, "")]),
             ],
             sources: vec![CatalogSource {
                 id: root,
@@ -978,18 +983,18 @@ mod tests {
                 },
             )
         };
-        for path in ["docs/public/example.md", "NOTICE"] {
+        for path in ["docs/public/example.md", "legal/NOTICE"] {
             assert!(accepts(&catalog, path), "{path}");
         }
         for path in [
             "docs/private/example.md",
             "docs/publicity/advert.md",
-            "NOTICE/other",
+            "NOTICE",
         ] {
             assert!(!accepts(&catalog, path), "{path}");
         }
         catalog.sources[0].enabled = false;
-        assert!(!accepts(&catalog, "NOTICE"));
+        assert!(!accepts(&catalog, "legal/NOTICE"));
     }
 
     #[test]

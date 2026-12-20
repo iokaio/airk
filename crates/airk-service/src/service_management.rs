@@ -270,11 +270,11 @@ fn finalize_catalog_response(
     response
 }
 
-/// A registry that refused to open keeps its typed old-format refusal
-/// (decision 85); every other open failure keeps the generic code.
+/// A registry of another AIRK format keeps its typed refusal; every other open
+/// failure keeps the generic code.
 fn registry_failure_code(error: &anyhow::Error, fallback: &'static str) -> &'static str {
-    if error.is::<airk_store::service::registry::catalog::SplitCatalogRetired>() {
-        airk_store::service::registry::catalog::SplitCatalogRetired::CODE
+    if error.is::<airk_store::service::registry::catalog::RegistrySchemaUnsupported>() {
+        airk_store::service::registry::catalog::RegistrySchemaUnsupported::CODE
     } else {
         fallback
     }
@@ -503,6 +503,22 @@ fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
         return ControlResponse::Failure {
             code: SourceFoldersFixed::CODE.into(),
         };
+    }
+    // A folder that overlaps the installation, the private state or index
+    // storage is refused alike when the change is reviewed and when it commits.
+    if error.is::<airk_store::service::registry::SourceBoundary>() {
+        return ControlResponse::Failure {
+            code: "index_setup_paths_overlap".into(),
+        };
+    }
+    // A saved rule or an agent choice that does not hold now is refused as a
+    // whole, in the review and in the commit.
+    if let Some(code) = airk_core::group_rules::refusal_code(error).or_else(|| {
+        error
+            .is::<airk_core::agent_availability::AvailabilityRefused>()
+            .then_some(airk_core::agent_availability::AvailabilityRefused::CODE)
+    }) {
+        return ControlResponse::Failure { code: code.into() };
     }
     if let Some(busy) = error.downcast_ref::<airk_core::catalog_source_change::SourceChangeBusy>() {
         return ControlResponse::SourceChangeBusy {
@@ -1239,6 +1255,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::ConfigureResources { .. }
         | ControlMethod::ToolsCatalog { .. }
         | ControlMethod::ToolsCall { .. }
+        | ControlMethod::LocationTree { .. }
         | ControlMethod::AgentHookCapabilities {}
         | ControlMethod::AgentHookPromptContext { .. }
         | ControlMethod::AgentHook { .. }
@@ -1735,19 +1752,17 @@ impl Management {
 mod tests {
     use super::*;
 
-    /// Decision 85: the typed old-format refusal keeps its own code through
+    /// The typed refusal of another registry format keeps its own code through
     /// every management reply; other open failures keep the generic code.
     #[test]
-    fn split_catalog_refusal_keeps_its_typed_code() {
+    fn a_registry_of_another_format_keeps_its_typed_code() {
         let retired = anyhow::Error::new(
-            airk_store::service::registry::catalog::SplitCatalogRetired {
-                policy_contract: Some(2),
-            },
+            airk_store::service::registry::catalog::RegistrySchemaUnsupported { found: 13 },
         )
         .context("open service registry");
         assert_eq!(
             registry_failure_code(&retired, "registry_unavailable"),
-            "index_catalog_split_retired"
+            "service_registry_schema_unsupported"
         );
         assert_eq!(
             registry_failure_code(&anyhow::anyhow!("damaged"), "registry_unavailable"),
@@ -1874,6 +1889,32 @@ mod tests {
         assert!(
             matches!(failure_response(&fixed, false), ControlResponse::Failure { code } if code == "source_folders_fixed_by_exclusion")
         );
+        for (error, expected) in [
+            (
+                anyhow::Error::new(airk_core::group_rules::GroupRulesRefused::NoInclusion),
+                "group_rules_refused",
+            ),
+            (
+                anyhow::Error::new(airk_core::agent_availability::AvailabilityRefused::Exclusions),
+                "agent_availability_refused",
+            ),
+        ] {
+            assert!(
+                matches!(failure_response(&error.context("catalog change"), false), ControlResponse::Failure { code } if code == expected)
+            );
+        }
+        // Adding a folder inside the installation names the overlap, in the
+        // review and in a commit whose preparation was rejected.
+        for error in [
+            anyhow::Error::new(airk_store::service::registry::SourceBoundary)
+                .context("canonical native source draft preview"),
+            anyhow::Error::new(airk_store::service::registry::SourceBoundary)
+                .context(airk_catalog_control::catalog_coordinator::CatalogApplyRejectedNoEffects),
+        ] {
+            assert!(
+                matches!(failure_response(&error, false), ControlResponse::Failure { code } if code == "index_setup_paths_overlap")
+            );
+        }
         let owner = airk_host::test_support::tempdir()?;
         let root = owner.path().join("runtime");
         crate::local_ipc::prepare_root(&root)?;

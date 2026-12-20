@@ -23,34 +23,35 @@ pub(super) async fn write_response<S: AsyncWrite + Unpin>(
     super::tools_call::require_live(context)?;
     tokio::time::timeout_at(tokio::time::Instant::from_std(context.deadline()), async {
         let write_timeout = Duration::from_secs(5);
-        if let Some(window) = window {
-            let source_revoked = || {
-                matches!(
-                    context.poll_source_delivery(&mut || Poll::Ready(Ok(0))),
-                    Poll::Ready(Err(_))
-                )
-            };
-            let code = match window.confirm_delivery() {
-                Err(code) if code == super::window_plane::WINDOW_UNKNOWN => {
-                    Some(super::window_plane::WINDOW_UNKNOWN)
-                }
-                Err(_) => Some(super::scope_grant::SCOPE_UNAVAILABLE),
-                Ok(()) if source_revoked() => Some(super::scope_grant::SCOPE_UNAVAILABLE),
-                _ => None,
-            };
-            if let Some(code) = code {
-                // Only the locally chosen, fixed refusal goes onto this stream.
-                let refusal = ControlResponse::Failure {
-                    code: code.to_owned(),
-                };
-                return crate::local_ipc::write_message_limited(
-                    stream,
-                    &refusal,
-                    write_timeout,
-                    limit,
-                )
-                .await;
+        let source_revoked = || {
+            matches!(
+                context.poll_source_delivery(&mut || Poll::Ready(Ok(0))),
+                Poll::Ready(Err(_))
+            )
+        };
+        let code = match window.map(|window| window.confirm_delivery()) {
+            Some(Err(code)) if code == super::window_plane::WINDOW_UNKNOWN => {
+                Some(super::window_plane::WINDOW_UNKNOWN)
             }
+            Some(Err(_)) => Some(super::scope_grant::SCOPE_UNAVAILABLE),
+            Some(Ok(())) if source_revoked() => Some(super::scope_grant::SCOPE_UNAVAILABLE),
+            // The folder tree, and any refusal that names no evidence.
+            None if matches!(
+                response,
+                ControlResponse::LocationTree { .. } | ControlResponse::Failure { .. }
+            ) && source_revoked() =>
+            {
+                Some(super::scope_grant::SCOPE_UNAVAILABLE)
+            }
+            _ => None,
+        };
+        if let Some(code) = code {
+            // Only the locally chosen, fixed refusal goes onto this stream.
+            let refusal = ControlResponse::Failure {
+                code: code.to_owned(),
+            };
+            return crate::local_ipc::write_message_limited(stream, &refusal, write_timeout, limit)
+                .await;
         }
         let mut writer = PolicyWriter {
             inner: stream,

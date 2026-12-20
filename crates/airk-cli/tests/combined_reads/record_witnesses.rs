@@ -406,15 +406,11 @@ async fn record_witnesses_cannot_change_list_or_exact_detail_across_transports()
     let indexes = [fixture.indexes[0], fixture.indexes[1]];
     // Both members have whole-root admission. An ordinary trail event is
     // directly readable here while case and MCP witnesses stay private.
-    for index in indexes {
-        assert_eq!(
-            Connection::open(fixture.control.join("service-1.4.sqlite3"))?.execute(
-                "UPDATE project_index_scopes SET path='' WHERE project_id=?1 AND index_id=?2",
-                params![project.to_string(), index.to_string()],
-            )?,
-            1
-        );
-    }
+    crate::common::group_fixture::take_whole_roots(
+        &Connection::open(fixture.control.join("service-1.4.sqlite3"))?,
+        project,
+        &indexes,
+    )?;
     let sources = [locator(indexes[0], 0)?, locator(indexes[1], 1)?];
     seed_records(&fixture, &sources[0]).context("seed ordinary witness and saved records")?;
     let _service = fixture.start().await?;

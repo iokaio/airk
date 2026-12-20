@@ -130,11 +130,6 @@ impl ServiceRegistry {
     ) -> Result<SourceRelationships> {
         request.validate()?;
         let tx = self.connection.unchecked_transaction()?;
-        let version: u32 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        ensure!(
-            matches!(version, 11..=13),
-            "source observations require registry schema 11, 12 or 13; use the native installer to upgrade"
-        );
         let namespace: String = tx.query_row(
             "SELECT incarnation FROM service_meta WHERE id=1",
             [],
@@ -151,7 +146,10 @@ impl ServiceRegistry {
         });
         let mut hash = Sha256::new();
         hash_part(&mut hash, b"airk/source-relationships/1");
-        hash_part(&mut hash, &version.to_be_bytes());
+        hash_part(
+            &mut hash,
+            &airk_core::index_catalog::REGISTRY_SCHEMA.to_be_bytes(),
+        );
         hash_part(&mut hash, namespace.to_string().as_bytes());
         hash_part(&mut hash, request.root.as_bytes());
         hash_part(&mut hash, &serde_json::to_vec(&selected)?);
@@ -166,17 +164,11 @@ impl ServiceRegistry {
                         .as_millis(),
                 )?,
                 root: request.root.clone(),
-                basis: if matches!(version, 12 | 13) {
-                    RootObservationBasis::CatalogSources
-                } else {
-                    RootObservationBasis::LegacyOwnerAndWatchCache
-                },
                 selected_bindings: selected.clone(),
                 relationships: vec![],
                 matching_roots: 0,
                 inspected_roots: 0,
                 root_metadata_bytes: 0,
-                cached_alias_metadata_bytes: 0,
                 unknown_assignment_indexes: 0,
                 snapshot: Sha256Digest::from_bytes([0; 32]),
                 truncated: false,
@@ -191,16 +183,11 @@ impl ServiceRegistry {
         // final cursor and bounded counter widths. A fixed path-size reserve
         // would undercount legal POSIX names containing JSON escapes.
         observation.reply_reserve = encoded_size(&observation.page, MAX_RELATIONSHIP_BYTES)? + 512;
-        let selection_column = if matches!(version, 12 | 13) {
-            "i.legacy_binding"
-        } else {
-            "p.binding"
-        };
         let filter = selected
             .as_ref()
             .map(|bindings| {
                 format!(
-                    " WHERE {selection_column} IN ({})",
+                    " WHERE i.legacy_binding IN ({})",
                     vec!["?"; bindings.len()].join(",")
                 )
             })
@@ -210,115 +197,67 @@ impl ServiceRegistry {
             .map(|bindings| bindings.iter().map(ToString::to_string).collect::<Vec<_>>())
             .unwrap_or_default();
         let mut seen = BTreeSet::new();
-        if matches!(version, 12 | 13) {
-            let selected_predicate = selected
-                .as_ref()
-                .map(|bindings| {
-                    format!(
-                        "p.binding IN ({}) AND ",
-                        vec!["?"; bindings.len()].join(",")
-                    )
-                })
-                .unwrap_or_default();
-            let unmapped = format!(
-                "SELECT EXISTS(SELECT 1 FROM projects p WHERE {selected_predicate} NOT EXISTS(SELECT 1 FROM index_definitions i WHERE i.legacy_binding=p.binding))"
-            );
-            let missing: bool =
-                tx.query_row(&unmapped, rusqlite::params_from_iter(&parameters), |row| {
-                    row.get(0)
-                })?;
+        let selected_predicate = selected
+            .as_ref()
+            .map(|bindings| {
+                format!(
+                    "p.binding IN ({}) AND ",
+                    vec!["?"; bindings.len()].join(",")
+                )
+            })
+            .unwrap_or_default();
+        let unmapped = format!(
+            "SELECT EXISTS(SELECT 1 FROM projects p WHERE {selected_predicate} NOT EXISTS(SELECT 1 FROM index_definitions i WHERE i.legacy_binding=p.binding))"
+        );
+        let missing: bool =
+            tx.query_row(&unmapped, rusqlite::params_from_iter(&parameters), |row| {
+                row.get(0)
+            })?;
+        ensure!(
+            !missing,
+            "catalog legacy index mappings are incomplete; inspect the owned upgrade or repair"
+        );
+        let sql = format!(
+            "SELECT substr(CAST(i.legacy_binding AS BLOB),1,65),substr(CAST(i.id AS BLOB),1,37),substr(CAST(i.collection AS BLOB),1,129),coalesce(p.registered,0)=1 AND i.tombstone=0,substr(CAST(i.source_import_state AS BLOB),1,33),substr(CAST(s.id AS BLOB),1,37),substr(CAST(s.canonical_path AS BLOB),1,32769),s.enabled FROM index_definitions i LEFT JOIN projects p ON p.binding=i.active_registration LEFT JOIN index_sources s ON s.index_id=i.id{filter} ORDER BY i.legacy_binding,s.id LIMIT 17409"
+        );
+        let mut statement = tx.prepare(&sql)?;
+        let mut rows = statement.query(rusqlite::params_from_iter(&parameters))?;
+        let mut previous = None;
+        while let Some(row) = rows.next()? {
+            let binding = text(row, 0, 64)?;
+            let binding: ProjectBinding = binding.parse()?;
+            seen.insert(binding);
+            let state = text(row, 4, 32)?;
             ensure!(
-                !missing,
-                "catalog legacy index mappings are incomplete; inspect the owned upgrade or repair"
+                matches!(state.as_str(), "complete" | "pending_metadata"),
+                "unknown source assignment state"
             );
-            let sql = format!(
-                "SELECT substr(CAST(i.legacy_binding AS BLOB),1,65),substr(CAST(i.id AS BLOB),1,37),substr(CAST(i.collection AS BLOB),1,129),coalesce(p.registered,0)=1 AND i.tombstone=0,substr(CAST(i.source_import_state AS BLOB),1,33),substr(CAST(s.id AS BLOB),1,37),substr(CAST(s.canonical_path AS BLOB),1,32769),s.enabled FROM index_definitions i LEFT JOIN projects p ON p.binding=i.active_registration LEFT JOIN index_sources s ON s.index_id=i.id{filter} ORDER BY i.legacy_binding,s.id LIMIT 17409"
-            );
-            let mut statement = tx.prepare(&sql)?;
-            let mut rows = statement.query(rusqlite::params_from_iter(&parameters))?;
-            let mut previous = None;
-            while let Some(row) = rows.next()? {
-                let binding = text(row, 0, 64)?;
-                let binding: ProjectBinding = binding.parse()?;
-                seen.insert(binding);
-                let state = text(row, 4, 32)?;
+            if previous != Some(binding) {
                 ensure!(
-                    matches!(state.as_str(), "complete" | "pending_metadata"),
-                    "unknown source assignment state"
-                );
-                if previous != Some(binding) {
-                    ensure!(
-                        seen.len() <= MAX_PROJECTS,
-                        "source relationship index count exceeds bound"
-                    );
-                    if state != "complete" {
-                        observation.page.unknown_assignment_indexes += 1;
-                    }
-                    hash_part(&mut observation.hash, state.as_bytes());
-                    previous = Some(binding);
-                }
-                let source = text(row, 5, 36)?;
-                let root = text(row, 6, 32768)?;
-                let index = text(row, 1, 36)?;
-                let collection = text(row, 2, 128)?;
-                let registered = boolean(row, 3)?;
-                let enabled = boolean(row, 7)?;
-                observation.root(SavedRoot {
-                    binding,
-                    index_id: Some(index.parse()?),
-                    source_root_id: Some(source.parse()?),
-                    collection,
-                    root,
-                    registered,
-                    enabled: Some(enabled),
-                })?;
-            }
-        } else {
-            let sql = format!(
-                "SELECT substr(p.payload,1,20481),p.registered,substr(coalesce(w.roots,x'5b5d'),1,98305),substr(CAST(p.binding AS BLOB),1,65) FROM projects p LEFT JOIN service_watch w ON w.project=p.binding{filter} ORDER BY p.binding LIMIT 1025"
-            );
-            let mut statement = tx.prepare(&sql)?;
-            let mut rows = statement.query(rusqlite::params_from_iter(&parameters))?;
-            while let Some(row) = rows.next()? {
-                let payload: Vec<u8> = row.get(0)?;
-                let existing = super::decode(&payload, 0, false)?.registration;
-                ensure!(
-                    text(row, 3, 64)? == existing.binding.to_string(),
-                    "crossed source observation binding"
-                );
-                ensure!(
-                    seen.len() < MAX_PROJECTS,
+                    seen.len() <= MAX_PROJECTS,
                     "source relationship index count exceeds bound"
                 );
-                seen.insert(existing.binding);
-                let roots: Vec<u8> = row.get(2)?;
-                observation.page.cached_alias_metadata_bytes = observation
-                    .page
-                    .cached_alias_metadata_bytes
-                    .checked_add(roots.len())
-                    .context("source alias metadata overflow")?;
-                ensure!(
-                    observation.page.cached_alias_metadata_bytes <= MAX_ROOT_METADATA_BYTES,
-                    "source relationship cached root metadata exceeds byte bound"
-                );
-                let roots = super::watch::roots(&roots)?;
-                let roots = std::iter::once(existing.root)
-                    .chain(roots)
-                    .collect::<BTreeSet<_>>();
-                observation.page.unknown_assignment_indexes += 1;
-                let registered = boolean(row, 1)?;
-                for root in roots {
-                    observation.root(SavedRoot {
-                        binding: existing.binding,
-                        index_id: None,
-                        source_root_id: None,
-                        collection: existing.collection.clone(),
-                        root,
-                        registered,
-                        enabled: None,
-                    })?;
+                if state != "complete" {
+                    observation.page.unknown_assignment_indexes += 1;
                 }
+                hash_part(&mut observation.hash, state.as_bytes());
+                previous = Some(binding);
             }
+            let source = text(row, 5, 36)?;
+            let root = text(row, 6, 32768)?;
+            let index = text(row, 1, 36)?;
+            let collection = text(row, 2, 128)?;
+            let registered = boolean(row, 3)?;
+            let enabled = boolean(row, 7)?;
+            observation.root(SavedRoot {
+                binding,
+                index_id: Some(index.parse()?),
+                source_root_id: Some(source.parse()?),
+                collection,
+                root,
+                registered,
+                enabled: Some(enabled),
+            })?;
         }
         if let Some(selected) = selected {
             ensure!(

@@ -8,48 +8,6 @@ use airk_core::{
 use anyhow::{Context, Result, ensure};
 use rusqlite::params;
 
-pub(super) const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS service_events(
-    seq INTEGER PRIMARY KEY AUTOINCREMENT, observed_ms INTEGER NOT NULL CHECK(observed_ms>=0),
-    project TEXT NOT NULL CHECK(length(project)=64), kind TEXT NOT NULL CHECK(length(kind)<=32),
-    job TEXT CHECK(job IS NULL OR length(job)=64), job_kind TEXT CHECK(job_kind IS NULL OR length(job_kind)<=16),
-    epoch INTEGER CHECK(epoch IS NULL OR epoch>=0), attempts INTEGER CHECK(attempts IS NULL OR attempts BETWEEN 0 AND 3),
-    code TEXT CHECK(code IS NULL OR length(code)<=128));
-CREATE INDEX IF NOT EXISTS service_events_project ON service_events(project,seq);
-CREATE TRIGGER IF NOT EXISTS service_events_bound AFTER INSERT ON service_events BEGIN
-    DELETE FROM service_events WHERE seq <= NEW.seq-1024;
-END;
-CREATE TRIGGER IF NOT EXISTS service_event_registration AFTER INSERT ON projects BEGIN
-    INSERT INTO service_events(observed_ms,project,kind) VALUES(CAST(unixepoch('subsec')*1000 AS INTEGER),NEW.binding,'registered');
-END;
-CREATE TRIGGER IF NOT EXISTS service_event_pause AFTER UPDATE OF paused ON projects WHEN NEW.paused<>OLD.paused BEGIN
-    INSERT INTO service_events(observed_ms,project,kind) VALUES(CAST(unixepoch('subsec')*1000 AS INTEGER),NEW.binding,CASE WHEN NEW.paused=1 THEN 'paused' ELSE 'resumed' END);
-END;
-CREATE TRIGGER IF NOT EXISTS service_event_accept AFTER INSERT ON service_jobs BEGIN
-    INSERT INTO service_events(observed_ms,project,kind,job,job_kind,epoch,attempts)
-    VALUES(CAST(unixepoch('subsec')*1000 AS INTEGER),NEW.project,'job_pending',NEW.id,NEW.kind,NEW.epoch,NEW.attempts);
-END;
-CREATE TRIGGER IF NOT EXISTS service_event_transition AFTER UPDATE ON service_jobs
-WHEN NEW.state<>OLD.state OR NEW.epoch<>OLD.epoch OR NEW.attempts<>OLD.attempts BEGIN
-    INSERT INTO service_events(observed_ms,project,kind,job,job_kind,epoch,attempts,code)
-    VALUES(CAST(unixepoch('subsec')*1000 AS INTEGER),NEW.project,'job_'||NEW.state,NEW.id,NEW.kind,NEW.epoch,NEW.attempts,
-    CASE WHEN NEW.state='failed' THEN json_extract(CAST(NEW.outcome AS TEXT),'$.code') ELSE NULL END);
-END;
-CREATE TRIGGER IF NOT EXISTS service_event_cancel AFTER INSERT ON service_job_cancellation BEGIN
-    INSERT INTO service_events(observed_ms,project,kind,job,job_kind,epoch,attempts)
-    SELECT CAST(unixepoch('subsec')*1000 AS INTEGER),project,'cancellation_requested',id,kind,epoch,attempts
-    FROM service_jobs WHERE id=NEW.job;
-END;
-CREATE TRIGGER IF NOT EXISTS service_event_retry AFTER INSERT ON service_retry_requests BEGIN
-    INSERT INTO service_events(observed_ms,project,kind,job,job_kind,epoch,attempts)
-    SELECT CAST(unixepoch('subsec')*1000 AS INTEGER),j.project,'job_retry_requested',j.id,j.kind,j.epoch,j.attempts
-    FROM service_jobs j JOIN service_requests r ON r.job=j.id WHERE r.namespace=NEW.namespace AND r.epoch=NEW.epoch AND r.nonce=NEW.nonce AND r.caller=NEW.caller;
-END;
-CREATE TRIGGER IF NOT EXISTS service_event_watch AFTER UPDATE OF enabled ON service_watch WHEN NEW.enabled<>OLD.enabled BEGIN
-    INSERT INTO service_events(observed_ms,project,kind) VALUES(CAST(unixepoch('subsec')*1000 AS INTEGER),NEW.project,
-    CASE WHEN NEW.enabled=1 THEN 'watch_enabled' ELSE 'watch_disabled' END);
-END;";
-
 impl ServiceRegistry {
     /// Snapshot pages survive new observations/restarts, but expire when rotation
     /// overtakes an unread position. Filters cannot change during continuation.

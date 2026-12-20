@@ -760,9 +760,7 @@ fn seed_catalog(fixture: &I4Fixture) -> Result<()> {
         airk_cli::runtime_pair::engine_identity_at(&fixture.airk)?,
         Incarnation::from_bytes([111; 16]),
     )?;
-    genesis.backup()?;
-    genesis.migrate()?;
-    genesis.promote_authority_v1()?;
+    genesis.initialize()?;
     genesis
         .record_authority_v1_readiness(Incarnation::from_bytes([112; 16]), &FreshInstallation)?;
     genesis.settle_authority_v1()?;

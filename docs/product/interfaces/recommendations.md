@@ -16,13 +16,13 @@ Dismiss** is always available.
 Workbench Search form, preserving existing query, filters, limits and availability
 choices. Review it before running. It does not change the active grant or agent definition.
 To organize a reusable selection, open **Indexing → Index sets → Open index set**
-and review its memberships and defaults. Apply the desired search selection from
+and review its folders and defaults. Apply the desired search selection from
 **Search scope**. Set defaults do not silently replace a window's explicit
-selection. Reuse opens the existing set's membership review. Advice for groups with
+selection. Reuse opens the review of the existing set's folders. Advice for groups with
 different lifecycles recommends query filters or a separate index set up for the
 other group; advice does not set one up. [Permanent exclusions](../indexing/source-policy.md)
 likewise require their own reviewed operation; advice cannot apply them. Query
-omission differs from membership removal, index deletion and permanent denial.
+omission differs from removing a folder from a set, index deletion and permanent denial.
 
 The current catalog has no dated, prefix-qualified coverage, overlap or cost
 receipt. These observations remain **unknown**, including source lag and semantic

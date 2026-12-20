@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Administrative metadata only. These IDs and preferences confer no evidence access. */
 export type CatalogObject = Record<string, unknown>;
-export type CatalogKind = 'projects' | 'indexes' | 'memberships' | 'contexts' | 'sources';
+export type CatalogKind = 'projects' | 'indexes' | 'memberships' | 'contexts' | 'sources' | 'availability';
 export interface CatalogKey { namespace: string; epoch: number; nonce: string }
 export interface CatalogRequest { caller: string; key: CatalogKey; expected_catalog_revision: number; operation: CatalogObject }
 /** request_digest is local journal metadata; only catalog_apply is sent on the native transport. */
@@ -16,9 +16,24 @@ export interface SourceResolveIntent { catalog_source_change_resolve:{begin_oper
 /** project is local receipt-routing metadata; only catalog_policy_resume crosses the wire. */
 export interface PolicyResumeIntent { catalog_policy_resume:{index_id:string;operation_id:string;caller:string;key:CatalogKey}; project:string }
 export interface CatalogScopeAtom { source_root_id: string; kind: 'exact' | 'subtree'; path: string }
-/** The native Membership read rule applied to catalog pages. */
-export function hasMembershipReadScope(scope: unknown): boolean {
-    return Array.isArray(scope) && scope.length !== 0;
+/** One position in an index. `path` is relative to the source folder, and `""` is that folder itself. */
+export interface CatalogLocation { index_id: string; source_root_id: string; path: string }
+/** One rule of a saved project. `review` says why its owner must look at it again. */
+export interface CatalogGroupRule { at: CatalogLocation; mode: 'subtree' | 'repository' | 'exclude'; review?: string }
+/** Whether a member includes a folder of its index. Exclusions alone add nothing to a project. */
+export function includesFolder(member: CatalogObject): boolean {
+    return memberRules(member).some(rule => rule.mode !== 'exclude');
+}
+/**
+ * The folders of a member, each with everything in it. A read refuses a project with another kind of rule, or with one
+ * that needs a review, as a whole. The refusal then has the same code here.
+ */
+export function memberFolders(member: CatalogObject): CatalogScopeAtom[] {
+    return memberRules(member).map(({ at, mode, review }) => {
+        if (review !== undefined) { throw new Error('group_review_required'); }
+        if (mode !== 'subtree') { throw new Error('selection_unavailable'); }
+        return { source_root_id: at.source_root_id, kind: 'subtree', path: at.path };
+    });
 }
 export type WindowContextKind = 'folder' | 'workspace' | 'empty' | 'untitled';
 /** Supplied by the trusted host adapter, never inferred from a webview selection. */
@@ -48,7 +63,7 @@ export interface CatalogView {
 }
 export const CATALOG_PAGE_BYTES = 48 * 1024;
 export const CATALOG_RECEIPT_BYTES = 16 * 1024;
-export const CATALOG_UI_OPERATIONS = ['create_project', 'rename_project', 'delete_project', 'rename_index', 'set_membership', 'remove_membership', 'set_project_defaults', 'set_context', 'delete_context', 'begin_index_source_change', 'retire_index', 'change_index_policy'] as const;
+export const CATALOG_UI_OPERATIONS = ['create_group', 'set_group_rules', 'set_agent_availability', 'rename_project', 'delete_project', 'rename_index', 'set_project_defaults', 'set_context', 'delete_context', 'begin_index_source_change', 'retire_index', 'change_index_policy'] as const;
 export function catalogObject(value: unknown): CatalogObject {
     if (!value || typeof value !== 'object' || Array.isArray(value)) { throw new Error('invalid_catalog_object'); }
     return value as CatalogObject;
@@ -82,7 +97,7 @@ function label(value: unknown): void {
     const blank=/^[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/u;
     if (typeof value !== 'string' || blank.test(value) || new TextEncoder().encode(value).length > 256 || /[\u0000-\u001f\u007f-\u009f]/.test(value)) { throw new Error('invalid_catalog_name'); }
 }
-/** Match Core ScopeAtom/atoms exactly: UTF-8 bytes, canonical segments and no duplicate atoms. */
+/** Source policy selectors. Match Core ScopeAtom/atoms exactly: UTF-8 bytes, canonical segments and no duplicate atoms. */
 export function validateCatalogScope(input: unknown): CatalogScopeAtom[] {
     if (!Array.isArray(input) || input.length > 128) { throw new Error('invalid_membership_scope'); }
     const seen = new Set<string>();
@@ -96,10 +111,37 @@ export function validateCatalogScope(input: unknown): CatalogScopeAtom[] {
     }
     return input as CatalogScopeAtom[];
 }
-export function catalogMembershipDraft(input: unknown): { index: string; revision: string; scope: CatalogScopeAtom[] } {
-    const member=catalogObject(input);catalogId(member.index_id,'idx_');catalogRevision(member.revision);
-    const scope=validateCatalogScope(member.scope);
-    return {index:String(member.index_id),revision:String(member.revision),scope:scope.map(atom=>({...atom}))};
+/** Match Core Location exactly: UTF-8 bytes and canonical segments. */
+function catalogLocation(input: unknown): CatalogLocation {
+    const at = catalogObject(input); exact(at, 'index_id,source_root_id,path'); catalogId(at.index_id, 'idx_'); catalogId(at.source_root_id, 'src_');
+    if (typeof at.path !== 'string' || new TextEncoder().encode(at.path).length > 4096 || /[\\:\u0000]/.test(at.path)
+        || (at.path !== '' && at.path.split('/').some(part => part === '' || part === '.' || part === '..'))) { throw new Error('invalid_catalog_location'); }
+    return { index_id: String(at.index_id), source_root_id: String(at.source_root_id), path: at.path };
+}
+/** Match Core GroupRuleDraft: 1 to 128 rules, no repeated rule and at least one folder that is included. */
+export function validateGroupRules(input: unknown): CatalogGroupRule[] {
+    const rules = ruleList(input, 'at,mode');
+    if (!rules.some(rule => rule.mode !== 'exclude')) { throw new Error('invalid_group_rules'); }
+    return rules;
+}
+function ruleList(input: unknown, fields?: string): CatalogGroupRule[] {
+    if (!Array.isArray(input) || input.length < 1 || input.length > 128) { throw new Error('invalid_group_rules'); }
+    const seen = new Set<string>();
+    return input.map(value => {
+        const rule = catalogObject(value); if (fields) { exact(rule, fields); }
+        const at = catalogLocation(rule.at), mode = rule.mode;
+        if (mode !== 'subtree' && mode !== 'repository' && mode !== 'exclude'
+            || rule.review !== undefined && typeof rule.review !== 'string') { throw new Error('invalid_group_rules'); }
+        const identity = JSON.stringify([at.index_id, at.source_root_id, at.path, mode]);
+        if (seen.has(identity)) { throw new Error('duplicate_group_rule'); }
+        seen.add(identity);
+        return { at, mode, ...(rule.review === undefined ? {} : { review: rule.review }) };
+    });
+}
+function memberRules(member: CatalogObject): CatalogGroupRule[] {
+    const rules = ruleList(member.rules);
+    if (rules.some(rule => rule.at.index_id !== member.index_id)) { throw new Error('crossed_group_rule'); }
+    return rules;
 }
 function indexes(value: unknown): void {
     if (!Array.isArray(value) || value.length > 32 || new Set(value).size !== value.length) { throw new Error('invalid_catalog_selection'); }
@@ -158,25 +200,20 @@ export function catalogFenceObservation(response: CatalogObject): CatalogObject 
 export function validateCatalogOperation(input: unknown): CatalogObject {
     const op = catalogObject(input);
     switch (op.operation) {
-        case 'create_project': exact(op, 'operation,id,name'); catalogId(op.id, 'prj_'); label(op.name); break;
+        case 'create_group': exact(op, 'operation,id,name,rules'); catalogId(op.id, 'prj_'); label(op.name); validateGroupRules(op.rules); break;
+        case 'set_group_rules': exact(op, 'operation,id,expected_scope_revision,rules'); catalogId(op.id, 'prj_'); catalogRevision(op.expected_scope_revision); validateGroupRules(op.rules); break;
+        case 'set_agent_availability':
+            exact(op, 'operation,id,expected_revision,enabled,exclusions'); catalogId(op.id, 'idx_');
+            if (op.expected_revision !== null) { catalogRevision(op.expected_revision); }
+            if (typeof op.enabled !== 'boolean' || !Array.isArray(op.exclusions) || op.exclusions.length > 128
+                || op.exclusions.some(at => { const { index_id } = catalogLocation(at); return index_id !== op.id; })) { throw new Error('invalid_agent_availability'); }
+            break;
         case 'rename_project': case 'rename_index':
             exact(op, 'operation,id,expected_definition_revision,name'); catalogId(op.id, op.operation === 'rename_index' ? 'idx_' : 'prj_');
             catalogRevision(op.expected_definition_revision); label(op.name); break;
         case 'delete_project':
             exact(op, 'operation,id,expected_definition_revision,expected_scope_revision,expected_defaults_revision'); catalogId(op.id, 'prj_');
             catalogRevision(op.expected_definition_revision); catalogRevision(op.expected_scope_revision); catalogRevision(op.expected_defaults_revision); break;
-        case 'set_membership': {
-            exact(op, 'operation,membership,expected_scope_revision,expected_membership_revision'); catalogRevision(op.expected_scope_revision);
-            const member = catalogObject(op.membership); exact(member, 'project_id,index_id,revision,scope');
-            catalogId(member.project_id, 'prj_'); catalogId(member.index_id, 'idx_');
-            const prior = op.expected_membership_revision === null ? 0 : catalogRevision(op.expected_membership_revision);
-            if (catalogRevision(member.revision) !== prior + 1) { throw new Error('invalid_membership_revision_or_scope'); }
-            validateCatalogScope(member.scope);
-            break;
-        }
-        case 'remove_membership':
-            exact(op, 'operation,project_id,index_id,expected_scope_revision,expected_membership_revision'); catalogId(op.project_id, 'prj_'); catalogId(op.index_id, 'idx_');
-            catalogRevision(op.expected_scope_revision); catalogRevision(op.expected_membership_revision); break;
         case 'set_project_defaults':
             exact(op, 'operation,project_id,expected_defaults_revision,index_ids'); catalogId(op.project_id, 'prj_'); catalogRevision(op.expected_defaults_revision); indexes(op.index_ids); break;
         case 'set_context': {
@@ -241,7 +278,10 @@ export function catalogItems(response?: CatalogObject, field = 'page'): { kind: 
             else { catalogRevision(value.source_revision); catalogObject(value.backing); }
         } else if (kind === 'membership') {
             catalogId(value.project_id, 'prj_'); catalogId(value.index_id, 'idx_'); catalogRevision(value.revision);
-            validateCatalogScope(value.scope);
+            memberRules(value);
+        } else if (kind === 'availability') {
+            catalogId(value.index_id, 'idx_'); catalogRevision(value.revision);
+            if (typeof value.enabled !== 'boolean' || !Array.isArray(value.roots) || !Array.isArray(value.exclusions)) { throw new Error('invalid_agent_availability'); }
         } else if (kind === 'source') {
             catalogId(value.id, 'src_'); catalogId(value.index_id, 'idx_');
             if (typeof value.canonical_path !== 'string' || typeof value.owner !== 'boolean' || typeof value.enabled !== 'boolean' || !Array.isArray(value.aliases)) { throw new Error('invalid_catalog_source'); }

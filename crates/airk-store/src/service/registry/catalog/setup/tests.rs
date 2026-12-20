@@ -15,8 +15,7 @@ pub(super) fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetu
         Sha256Digest::from_bytes([71; 32]),
         Incarnation::from_bytes([72; 16]),
     )?;
-    genesis.backup()?;
-    let receipt = genesis.migrate()?;
+    let receipt = genesis.initialize()?;
     // This fixture enables only isolated Store metadata tests. It does not
     // qualify or invoke production activation/readiness or native preparation.
     let db = Connection::open(control.join("service-1.4.sqlite3"))?;
@@ -27,6 +26,7 @@ pub(super) fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetu
     owner.complete(&control)?;
     drop(genesis);
     let registry = ServiceRegistry::open(&control, receipt.namespace)?;
+    let revision = registry.catalog_state()?.context("catalog")?.revision;
     let request = IndexSetupRequest {
         caller: Incarnation::from_bytes([73; 16]),
         key: RequestKey {
@@ -34,7 +34,7 @@ pub(super) fn fixture() -> Result<(tempfile::TempDir, ServiceRegistry, IndexSetu
             epoch: 0,
             nonce: Incarnation::from_bytes([74; 16]),
         },
-        expected_catalog_revision: CatalogRevision::INITIAL,
+        expected_catalog_revision: revision,
         name: "Reviewed index".into(),
         registration: ProjectRegistration::new(
             base.join("source").to_str().unwrap().into(),
@@ -150,8 +150,8 @@ fn native(
     )
 }
 fn no_work(registry: &ServiceRegistry) -> Result<()> {
-    let counts:(i64,i64,i64,i64,i64) = registry.connection.query_row("SELECT (SELECT count(*) FROM service_watch),(SELECT count(*) FROM service_background),(SELECT count(*) FROM service_setup_pending),(SELECT count(*) FROM service_jobs),(SELECT count(*) FROM query_projects)",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?;
-    assert_eq!(counts, (0, 0, 0, 0, 0));
+    let counts:(i64,i64,i64,i64) = registry.connection.query_row("SELECT (SELECT count(*) FROM service_watch),(SELECT count(*) FROM service_background),(SELECT count(*) FROM service_jobs),(SELECT count(*) FROM query_projects)",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?;
+    assert_eq!(counts, (0, 0, 0, 0));
     Ok(())
 }
 fn completion(receipt: &IndexSetupReceipt, revision: CatalogRevision) -> SetupCompletion {
@@ -167,20 +167,6 @@ fn completion(receipt: &IndexSetupReceipt, revision: CatalogRevision) -> SetupCo
 fn clean_break_source_census_keeps_distinct_indexes_shared_roots_and_excludes_retired_backing()
 -> Result<()> {
     let (owner, mut registry, mut request) = fixture()?;
-    assert!(
-        registry
-            .catalog_clean_break_sources(request.expected_catalog_revision)
-            .is_err(),
-        "the shared authority-0 metadata fixture must not satisfy the authority-1 census guard"
-    );
-    // This test substitutes only authority-layout activation metadata, as the
-    // shared fixture substitutes native storage preparation below. Install the
-    // canonical complete authority-1 physical layout; do not relabel authority 0
-    // or claim native readiness qualification from this Store-only fixture.
-    let promotion = registry.connection.unchecked_transaction()?;
-    super::super::apply_authority_v1_layout(&promotion)?;
-    promotion.execute("UPDATE index_catalog_meta SET authority_contract=1,revision=revision+1 WHERE id=1 AND authority_contract=0", [])?;
-    promotion.commit()?;
     request.expected_catalog_revision = registry.catalog_state()?.unwrap().revision;
     fn complete(registry: &mut ServiceRegistry, request: &IndexSetupRequest) -> Result<()> {
         let reserved = registry.reserve_index_setup(request)?;
@@ -328,8 +314,8 @@ fn reservation_and_native_preparation_remain_pending_until_exact_once_ready() ->
     );
     assert_eq!(ready.source_revision, CatalogRevision::INITIAL.next()?);
     assert!(!registry.index_setup_pending(request.registration.binding)?);
-    let state:(bool,i64,i64,bool,i64)=registry.connection.query_row("SELECT w.enabled,w.configuration_epoch,w.requested,b.source_pending,(SELECT count(*) FROM service_setup_pending) FROM service_watch w JOIN service_background b ON b.project=w.project",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?;
-    assert_eq!(state, (true, 1, 1, true, 1));
+    let state:(bool,i64,i64,bool)=registry.connection.query_row("SELECT w.enabled,w.configuration_epoch,w.requested,b.source_pending FROM service_watch w JOIN service_background b ON b.project=w.project",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?;
+    assert_eq!(state, (true, 1, 1, true));
     assert_eq!(
         registry.complete_index_setup(
             request.caller,
@@ -356,19 +342,10 @@ fn reservation_and_native_preparation_remain_pending_until_exact_once_ready() ->
     )?;
     assert_eq!(after, (1, 1), "replay must not schedule another setup");
     assert_eq!(
-        registry.connection.query_row(
-            "SELECT count(*) FROM project_index_memberships",
-            [],
-            |row| row.get::<_, i64>(0)
-        )?,
-        0
-    );
-    assert_eq!(
-        registry.connection.query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE name='index_access_grants'",
-            [],
-            |row| row.get::<_, i64>(0)
-        )?,
+        registry
+            .connection
+            .query_row("SELECT count(*) FROM group_rules", [], |row| row
+                .get::<_, i64>(0))?,
         0
     );
     Ok(())
@@ -1012,19 +989,10 @@ fn setup_with_index_set_creates_one_whole_source_set_exactly_once() -> Result<()
     };
     assert_eq!(
         projects(&registry)?,
-        vec![(expected_set.clone(), "Reviewed index".to_owned(), 1, 2, 1)]
-    );
-    let membership: (String, String, i64) = registry.connection.query_row(
-        "SELECT project_id,index_id,revision FROM project_index_memberships",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
-    assert_eq!(
-        membership,
-        (expected_set.clone(), ready.index_id.to_string(), 1)
+        vec![(expected_set.clone(), "Reviewed index".to_owned(), 1, 1, 1)]
     );
     let mut statement = registry.connection.prepare(
-        "SELECT project_id,index_id,source_id,kind,path FROM project_index_scopes ORDER BY source_id",
+        "SELECT project_id,index_id,source_id,mode,path FROM group_rules WHERE review IS NULL ORDER BY source_id",
     )?;
     let scopes = statement
         .query_map([], |row| {
@@ -1064,15 +1032,6 @@ fn setup_with_index_set_creates_one_whole_source_set_exactly_once() -> Result<()
         ready
     );
     assert_eq!(projects(&registry)?.len(), 1);
-    assert_eq!(
-        registry.connection.query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE name='index_access_grants'",
-            [],
-            |row| row.get::<_, i64>(0)
-        )?,
-        0,
-        "the set grants nothing by itself"
-    );
     Ok(())
 }
 
@@ -1116,9 +1075,8 @@ fn publication_index(
     use crate::service::{collection::Collection, data_scope};
 
     let (temp, mut registry, mut request) = fixture()?;
-    // Use the shared activated-catalog fixture with the authority-v1 layout.
+    // Use the shared activated-catalog fixture with authority 1.
     let promotion = registry.connection.unchecked_transaction()?;
-    super::super::apply_authority_v1_layout(&promotion)?;
     promotion.execute(
         "UPDATE index_catalog_meta SET authority_contract=1,revision=revision+1 WHERE id=1 AND authority_contract=0",
         [],
@@ -1369,7 +1327,6 @@ fn retained_publication_starting_states() -> Result<()> {
                 crate::service::registry::background::set(
                     &registry.connection,
                     backing.binding,
-                    airk_core::service::JobKind::ModelSetup,
                     false,
                 )?;
                 assert!(!registry.project_setup_pending(backing.binding)?);

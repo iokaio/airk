@@ -684,9 +684,9 @@ export const workbenchCases = {
     const existing = await members();
     assert.deepEqual(existing.map(row=>row.index_id).sort(), [removed.id,surviving.id].sort());
     const member = existing.find(row=>row.index_id === removed.id);
-    assert.ok(member.revision, 'The native membership did not report its reviewed revision');
-    const operation = {operation:'remove_membership',project_id:fixture.project,index_id:removed.id,
-      expected_scope_revision:project.scope_revision,expected_membership_revision:member.revision};
+    assert.equal(member.revision, project.scope_revision, 'The native member did not report the revision of its group');
+    const operation = {operation:'set_group_rules',id:fixture.project,expected_scope_revision:project.scope_revision,
+      rules:existing.filter(row=>row.index_id !== removed.id).flatMap(row=>row.rules.map(({at,mode})=>({at,mode})))};
     await c.cli(['library','change','--operation',JSON.stringify(operation),'--yes','--confirm',fixture.name]);
     assert.deepEqual((await members()).map(row=>row.index_id), [surviving.id]);
 

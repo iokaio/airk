@@ -362,6 +362,11 @@ pub enum ControlMethod {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         read_attempt: Option<crate::read_attempt::ReadAttemptBudget>,
     },
+    /// One page of the folder tree, for the protected owner only. Its response
+    /// budget is [`MAX_LOCATION_TREE_RESPONSE_BYTES`].
+    LocationTree {
+        request: Box<crate::location_tree::LocationTreeRequest>,
+    },
     /// M19 (U85): stop or restart this service through its lifecycle ledger.
     /// The service records the request, answers `LifecycleAccepted`, then
     /// drains and exits; the caller observes `process_id` exit and, for a
@@ -599,6 +604,7 @@ impl ControlMethod {
             // never carries its larger response frame.
             Self::ToolsCatalog { .. }
             | Self::ToolsCall { .. }
+            | Self::LocationTree { .. }
             | Self::Lifecycle { .. }
             | Self::LifecycleStatus
             | Self::RecordClientError { .. }
@@ -869,6 +875,11 @@ pub const MAX_TOOL_ARGUMENT_BYTES: usize = 64 * 1024;
 /// The largest M3 response frame (contracts §2.8): the largest canonical tool
 /// response the service's HTTPS route can be configured to return.
 pub const MAX_TOOLS_CALL_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// One tree page at its byte ceiling, with its scope and up to 256 gaps.
+pub const MAX_LOCATION_TREE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+/// One catalog preview at its byte bound.
+pub const MAX_CATALOG_PREVIEW_RESPONSE_BYTES: usize =
+    crate::catalog_management::MAX_PREVIEW_BYTES + 16 * 1024;
 /// The largest client error input (M14), as `airk service record-error` bounded stdin.
 pub const MAX_CLIENT_ERROR_INPUT_BYTES: usize = 16 * 1024;
 /// The largest request frame the control endpoint reads before dispatch; each
@@ -933,6 +944,8 @@ impl ControlMethod {
             Self::ToolsCall { .. } | Self::WorkbenchRecordsOwner { .. } => {
                 MAX_TOOLS_CALL_RESPONSE_BYTES
             }
+            Self::LocationTree { .. } => MAX_LOCATION_TREE_RESPONSE_BYTES,
+            Self::CatalogPreview { .. } => MAX_CATALOG_PREVIEW_RESPONSE_BYTES,
             Self::UsageDocument { .. } => MAX_USAGE_DOCUMENT_RESPONSE_BYTES,
             Self::AgentHookPromptContext { .. } => 4 * 1024,
             _ => MAX_FRAME_BYTES,
@@ -1150,6 +1163,10 @@ pub enum ControlResponse {
     },
     CatalogIndexSetupReceipt {
         receipt: Option<crate::catalog_setup::IndexSetupReceipt>,
+    },
+    /// One authorized page of the folder tree.
+    LocationTree {
+        reply: Box<crate::location_tree::LocationTreeReply>,
     },
     CatalogPreview {
         preview: crate::catalog_management::CatalogPreview,

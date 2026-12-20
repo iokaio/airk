@@ -64,24 +64,11 @@ pub(crate) enum LibraryDocument<'a> {
         outcome: Option<&'a ControlResponse>,
     },
     #[serde(rename = "catalog_change")]
-    Change { steps: &'a [CatalogChangeStep] },
+    Change { steps: &'a [ControlResponse] },
     #[serde(rename = "catalog_list")]
     List { pages: &'a [ControlResponse] },
 }
 
-#[derive(Serialize)]
-#[serde(untagged)]
-pub(crate) enum CatalogChangeStep {
-    Control(Box<ControlResponse>),
-    Reused(IndexSetReused),
-}
-
-#[derive(Serialize)]
-#[serde(tag = "status", rename = "index_set_reused")]
-pub(crate) struct IndexSetReused {
-    pub id: airk_core::index_catalog::QueryProjectId,
-    pub name: String,
-}
 /// Editor session protocol. Version 1 stays with `airk service session` until
 /// that command retires.
 pub const SESSION_PROTOCOL: u32 = 2;

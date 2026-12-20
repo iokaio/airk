@@ -377,27 +377,16 @@ for (const row of recoveryCases.applicability.filter(row => row.receipt !== null
   });
 }
 
-for (const stage of ['create', 'member']) {
-  test(`actual Make this folder searchable stops at typed unknown ${stage} apply and keeps its original receipt`, async () => {
+test('actual Make this folder searchable stops at a typed unknown apply and keeps its original receipt', async () => {
     for (const code of recoveryCases.unknown_codes) {
       const f = host();
       try {
         const props = { index: { id: indexId, name: 'Docs' }, memberCount: 0,
           onChanged() { assert.fail('unknown Make this folder searchable progressed'); } };
         const page = items => ({ status: 'catalog_page', page: { revision: 3, items, continuation: null } });
-        const projectId = `prj_${'09'.repeat(16)}`;
         f.queue('catalog.page', succeeded('catalog.page', page([{ kind: 'source', value: {
           id: `src_${'08'.repeat(16)}`, index_id: indexId, enabled: true,
         } }])));
-        f.queue('catalog.page', succeeded('catalog.page', page(stage === 'create' ? [] : [{ kind: 'project', value: {
-          id: projectId, name: 'Docs', scope_revision: 1,
-        } }])));
-        if (stage === 'member') {
-          f.queue('catalog.page', succeeded('catalog.page', page([])));
-          f.queue('catalog.detail', succeeded('catalog.detail', { status: 'catalog_detail', detail: {
-            revision: 3, item: { kind: 'project', value: { id: projectId, name: 'Docs', scope_revision: 1 } },
-          } }));
-        }
         f.queue('catalog.preview', succeeded('catalog.preview', nativeCases.review.response, token));
         f.queue('catalog.apply', failed(code));
         click(f.render(actual.MakeSearchable, props), 'Make this folder searchable');
@@ -412,8 +401,7 @@ for (const stage of ['create', 'member']) {
         assert.equal(f.calls.at(-1).body.review, token);
       } finally { f.close(); }
     }
-  });
-}
+});
 
 test('actual accepted/completed controls preserve success progression and ordinary review tokens', async () => {
   for (const name of ['job_accepted', 'catalog_completed']) {
@@ -541,25 +529,15 @@ test('custody policy recovery keeps submitted intent after form edits and cannot
 test('custody Make this folder searchable cannot generate fresh preview identities while original unknown remains unresolved', async () => {
   // The service answers a late registry reply as a refusal.
   const late = failed('registry_response_unknown_retry_with_key', { status: 409 });
-  for (const [stage, unconfirmed] of ['create', 'member'].flatMap(stage => [failed('catalog_apply_outcome_unknown'), late].map(reply => [stage, reply]))) {
+  for (const unconfirmed of [failed('catalog_apply_outcome_unknown'), late]) {
     const f = host();
     try {
       let refreshed = 0;
       const props = { index: { id: indexId, name: 'Docs' }, memberCount: 0, onChanged() { refreshed++; } };
       const page = items => ({ status: 'catalog_page', page: { revision: 3, items, continuation: null } });
-      const projectId = `prj_${'09'.repeat(16)}`;
       f.queue('catalog.page', succeeded('catalog.page', page([{ kind: 'source', value: {
         id: `src_${'08'.repeat(16)}`, index_id: indexId, enabled: true, canonical_path: 'C:/Projects/Field Notes',
       } }])));
-      f.queue('catalog.page', succeeded('catalog.page', page(stage === 'create' ? [] : [{ kind: 'project', value: {
-        id: projectId, name: 'Docs', scope_revision: 1,
-      } }])));
-      if (stage === 'member') {
-        f.queue('catalog.page', succeeded('catalog.page', page([])));
-        f.queue('catalog.detail', succeeded('catalog.detail', { status: 'catalog_detail', detail: {
-          revision: 3, item: { kind: 'project', value: { id: projectId, name: 'Docs', scope_revision: 1 } },
-        } }));
-      }
       f.queue('catalog.preview', succeeded('catalog.preview', nativeCases.review.response, token));
       f.queue('catalog.apply', unconfirmed);
       click(f.render(actual.MakeSearchable, props), 'Make this folder searchable');
@@ -573,7 +551,9 @@ test('custody Make this folder searchable cannot generate fresh preview identiti
       assert.doesNotMatch(text(progress), /catalog revision|prj_|src_/);
       const technical = nodes(tree).find(node => node?.type?.name === 'MoreDetails');
       assert.equal(technical.props.open, undefined);
-      if (stage === 'member') assert.match(text(progress), /Using the empty project "Docs" from an earlier attempt/);
+      const [{ body: { method: { catalog_preview: { request } } } }] = f.calls.filter(call => call.operation === 'catalog.preview');
+      assert.deepEqual({ ...request.operation, id: null }, { operation: 'create_group', id: null, name: 'Docs', rules: [
+        { at: { index_id: indexId, source_root_id: `src_${'08'.repeat(16)}`, path: '' }, mode: 'subtree' }] });
       assert.equal(refreshed, 0);
       const label = 'Check original request';
       const known = nativeCases.cases.find(row => row.name === 'catalog_completed').expect.native.receipt;
@@ -594,19 +574,10 @@ test('custody Make this folder searchable cannot generate fresh preview identiti
       tree = f.render(actual.MakeSearchable, props);
       assert.equal(f.calls.filter(call => call.operation === 'catalog.preview').length, 1, 'receipt never auto-reviews');
       assert.equal(f.calls.filter(call => call.operation === 'catalog.apply').length, 1, 'receipt never auto-applies');
-      if (stage === 'create') {
-        assert.notEqual(button(tree, 'Make this folder searchable').props.disabled, true, 'known CREATE acknowledgment allows an explicit reread/review');
-        assert.equal(refreshed, 0);
-        f.queue('catalog.page', succeeded('catalog.page', page([])));
-        click(tree, 'Make this folder searchable');
-        await f.idle();
-        assert.equal(f.calls.at(-1).operation, 'catalog.page', 'only explicit Go starts the next observation');
-      } else {
-        assert.equal(refreshed, 1, 'known MEMBERSHIP acknowledgment refreshes the actual library');
-        assert.match(text(tree), /The Workbench and your agents can search this folder in the project/);
-        const go = nodes(tree).find(node => node?.type === 'button' && text(node.props.children).trim() === 'Make this folder searchable');
-        assert.ok(!go || go.props.disabled === true, 'finished membership cannot start another set before refresh');
-      }
+      assert.equal(refreshed, 1, 'the known acknowledgment refreshes the actual library');
+      assert.match(text(tree), /The Workbench and your agents can search this folder in the project/);
+      const go = nodes(tree).find(node => node?.type === 'button' && text(node.props.children).trim() === 'Make this folder searchable');
+      assert.ok(!go || go.props.disabled === true, 'a finished change cannot start another project before the refresh');
     } finally { f.close(); }
   }
 });
@@ -844,28 +815,17 @@ for (const kind of ['policy']) {
   }
 }
 
-function queueReadableApply(f, stage, applyReply) {
+function queueReadableApply(f, applyReply) {
   const page = items => ({ status: 'catalog_page', page: { revision: 3, items, continuation: null } });
-  const projectId = `prj_${'09'.repeat(16)}`;
   f.queue('catalog.page', succeeded('catalog.page', page([{ kind: 'source', value: {
     id: `src_${'08'.repeat(16)}`, index_id: indexId, enabled: true,
   } }])));
-  f.queue('catalog.page', succeeded('catalog.page', page(stage === 'create' ? [] : [{ kind: 'project', value: {
-    id: projectId, name: 'Docs', scope_revision: 1,
-  } }])));
-  if (stage === 'member') {
-    f.queue('catalog.page', succeeded('catalog.page', page([])));
-    f.queue('catalog.detail', succeeded('catalog.detail', { status: 'catalog_detail', detail: {
-      revision: 3, item: { kind: 'project', value: { id: projectId, name: 'Docs', scope_revision: 1 } },
-    } }));
-  }
   f.queue('catalog.preview', succeeded('catalog.preview', nativeCases.review.response, token));
   f.queue('catalog.apply', applyReply);
 }
 
-for (const stage of ['create', 'member']) {
-  for (const phase of ['unknown', 'pending']) {
-    test(`remount Make this folder searchable ${stage} ${phase} retains reviewed identity and blocks a new preview`, async () => {
+for (const phase of ['unknown', 'pending']) {
+    test(`remount Make this folder searchable ${phase} retains reviewed identity and blocks a new preview`, async () => {
       const session = browserView('shared-readable-remount');
       let f = host(session);
       let release;
@@ -873,9 +833,9 @@ for (const stage of ['create', 'member']) {
         const props = { index: { id: indexId, name: 'Docs' }, memberCount: 0,
           onChanged() { assert.fail('unresolved remount must not report readable'); } };
         const wait = phase === 'pending' ? new Promise(resolve => { release = resolve; }) : undefined;
-        queueReadableApply(f, stage, { ...failed('catalog_apply_outcome_unknown'), wait });
+        queueReadableApply(f, { ...failed('catalog_apply_outcome_unknown'), wait });
         click(f.render(actual.MakeSearchable, props), 'Make this folder searchable');
-        await waitForCalls(f, stage === 'create' ? 4 : 6);
+        await waitForCalls(f, 3);
         assert.equal(f.calls.at(-1).operation, 'catalog.apply');
         assert.equal(f.calls.at(-1).body.review, token);
         if (phase === 'unknown') await f.idle();
@@ -909,7 +869,6 @@ for (const stage of ['create', 'member']) {
         assert.equal(f.calls.length, 0);
       } finally { release?.(); f.close(); }
     });
-  }
 }
 
 for (const kind of ['policy', 'readable']) {
@@ -924,9 +883,9 @@ for (const kind of ['policy', 'readable']) {
       const wait = new Promise(resolve => { release = resolve; });
       let tree = f.render(component, props);
       if (kind === 'readable') {
-        queueReadableApply(f, 'create', { ...failed('catalog_apply_outcome_unknown'), wait });
+        queueReadableApply(f, { ...failed('catalog_apply_outcome_unknown'), wait });
         click(tree, 'Make this folder searchable');
-        await waitForCalls(f, 4);
+        await waitForCalls(f, 3);
       } else {
         tree = await observePolicy(f, props, operationId);
         f.queue('catalog.policy_resume',
@@ -995,11 +954,11 @@ for (const kind of ['policy']) {
 for (const kind of ['policy', 'readable']) {
   test(`receipt ordering ${kind} late missing result cannot replace the newer known acknowledgment`, async () => {
     const f = host();
-    let release;
+    let release, changed = 0;
     try {
       const component = kind === 'policy' ? actual.PolicyPanel : actual.MakeSearchable;
       const props = kind === 'policy' ? policyProps : { index: { id: indexId, name: 'Docs' }, memberCount: 0,
-        onChanged() { assert.fail('create receipt alone never completes Make this folder searchable'); } };
+        onChanged() { changed++; } };
       let tree = f.render(component, props);
       const known = kind === 'policy' ? receiptCase('policy_known_accepted').expect.native
         : { status: 'catalog_receipt', receipt: nativeCases.cases.find(row => row.name === 'catalog_completed').expect.native.receipt };
@@ -1008,7 +967,7 @@ for (const kind of ['policy', 'readable']) {
         f.queue('catalog.policy_resume', failed('catalog_apply_outcome_unknown', { handle: true }));
         invokeGenerating(tree, 'policy');
       } else {
-        queueReadableApply(f, 'create', failed('catalog_apply_outcome_unknown'));
+        queueReadableApply(f, failed('catalog_apply_outcome_unknown'));
         click(tree, 'Make this folder searchable');
       }
       await f.idle();
@@ -1033,12 +992,12 @@ for (const kind of ['policy', 'readable']) {
         assert.deepEqual(visible[0].props.state.result.envelope.result, known,
           'the older missing result is returned only to its original caller');
       } else {
-        const progress = nodes(tree).filter(node => node?.type === 'ul' && node.props.role === 'status').map(text).join(' ');
-        assert.match(progress, /The project was created\. Choose Make this folder searchable to finish\./);
+        assert.equal(changed, 1, 'the known receipt completes the change once');
+        assert.match(text(tree), /The Workbench and your agents can search this folder in the project/);
         assert.doesNotMatch(text(tree), /could not be confirmed|Check original request/);
       }
-      const control = kind === 'policy' ? generatingControl(tree, 'policy') : button(tree, 'Make this folder searchable');
-      assert.notEqual(control.props.disabled, true, 'late missing receipt cannot undo the newer immutable acknowledgment');
+      if (kind === 'policy') assert.notEqual(generatingControl(tree, 'policy').props.disabled, true,
+        'late missing receipt cannot undo the newer immutable acknowledgment');
       assert.equal(f.calls.filter(call => call.operation === operation).length, 2);
       assert.equal(f.calls.filter(call => call.operation === (kind === 'policy' ? 'catalog.policy_resume' : 'catalog.preview')).length, 1,
         'out-of-order receipt completion never generates another mutation');

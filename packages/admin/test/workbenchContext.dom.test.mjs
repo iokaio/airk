@@ -62,7 +62,8 @@ function narrowed(path, op, body, revision = 8) {
   const current = respond(op, body);
   current.page.revision = revision;
   if (body.catalog_page.request.kind === 'memberships') {
-    current.page.items.find(row => row.value.index_id === exporter.id).value.scope = [{ source_root_id: exporter.rootId, kind: 'subtree', path }];
+    current.page.items.find(row => row.value.index_id === exporter.id).value.rules = [{
+      at: { index_id: exporter.id, source_root_id: exporter.rootId, path }, mode: 'subtree' }];
   }
   return current;
 }

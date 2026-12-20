@@ -74,7 +74,7 @@ test('CLI status and control distinguish published, building, failed and paused 
             expected: { textReady: 'building', textFilesDone: 96, textFilesTotal: 312 } },
         { name: 'finished since last read even if progress is older', published: true, state: 'running',
             expected: { textReady: 'ready' } },
-        { name: 'first text build queued behind model preparation', published: false, state: 'queued',
+        { name: 'first text build queued behind an inspection', published: false, state: 'queued',
             expected: { textReady: 'building' } },
         { name: 'failed on the first build', published: false, state: 'failed', expected: { textReady: 'failed' } },
         { name: 'paused on the first build', published: false, state: 'paused', expected: {} },

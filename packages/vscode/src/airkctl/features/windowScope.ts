@@ -23,7 +23,7 @@ import { realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 import { caseFold, displayPath } from '../../explorerSource';
 import type { SelectedScopeObservation, SessionOutcome, WindowSelection } from '../../generated/i2';
-import { catalogHex, catalogId, catalogItems, catalogObject, catalogRevision, hasMembershipReadScope, validateCatalogScope, type CatalogObject } from '../../indexingCatalog';
+import { catalogHex, catalogId, catalogItems, catalogObject, catalogRevision, includesFolder, memberFolders, type CatalogObject } from '../../indexingCatalog';
 import type { LaunchSpec } from '../../model';
 import type { OpenDefaultSelection, ReadRouteView, SearchScopeSummary } from '../../explorerContracts';
 import type { AgentDefaultScope } from '../agents/index';
@@ -58,7 +58,7 @@ export interface ScopeSession {
     scopeSelect(selection: WindowSelection): Promise<SessionOutcome>;
     scopeRelease(): Promise<SessionOutcome>;
 }
-/** (U104) Creates a visible index set with full-source memberships (`airk library set-create --index … --yes`).
+/** (U104) Creates a visible index set that holds whole indexes (`airk library set-create --index … --yes`).
  * (U105) Sets or clears an index's or index set's description (`airk library describe … --yes`). */
 export interface ScopeLibrary {
     createSet(name: string, index_ids: readonly string[]): Promise<Record<string, unknown>>;
@@ -650,7 +650,7 @@ export class WindowScope {
                 for (const row of catalogItems(response)) {
                     if (row.kind !== 'membership') { throw new WindowScopeError('crossed_index_set_membership', 'AIRK gave a list that this window cannot use. Try again.'); }
                     const index = catalogId(row.value.index_id, 'idx_'), set = catalogId(row.value.project_id, 'prj_');
-                    if (!hasMembershipReadScope(row.value.scope)) { continue; }
+                    if (!includesFolder(row.value)) { continue; }
                     const held = sets[index] ??= [];
                     if (!held.includes(set)) { held.push(set); }
                 }
@@ -883,7 +883,7 @@ export class WindowScope {
             this.log(`AIRK: the window's index could not be resolved (${code}): ${message}`);
         }
     }
-    /** For each index, the index sets whose membership grants read authority (a non-empty scope). */
+    /** For each index, the index sets that include a folder of it. */
     private async setsOf(index_ids: readonly string[], revision: number, namespace: string, check?: () => void): Promise<Map<string, string[]>> {
         const found = new Map<string, string[]>();
         for (const index of index_ids) {
@@ -900,7 +900,7 @@ export class WindowScope {
                 for (const row of catalogItems(response)) {
                     if (row.kind !== 'membership' || row.value.index_id !== index) { throw new WindowScopeError('crossed_index_set_membership', 'The service answered memberships of another index.'); }
                     const set = catalogId(row.value.project_id, 'prj_');
-                    if (hasMembershipReadScope(row.value.scope) && !sets.includes(set)) { sets.push(set); }
+                    if (includesFolder(row.value) && !sets.includes(set)) { sets.push(set); }
                 }
                 if (body.continuation === null || body.continuation === undefined) { break; }
                 after = catalogObject(body.continuation);
@@ -945,13 +945,13 @@ export class WindowScope {
         for (const project of project_ids) {
             for await (const member of this.setMemberships(project, revision, namespace)) {
                 const index = catalogId(member.index_id, 'idx_');
-                if (!hasMembershipReadScope(member.scope) || !index_ids.includes(index) && !held.whole.includes(project)) continue;
+                if (!includesFolder(member) || !index_ids.includes(index) && !held.whole.includes(project)) continue;
                 const parts = found.get(index) ?? [];
-                for (const atom of validateCatalogScope(member.scope)) {
+                for (const atom of memberFolders(member)) {
                     const id = atom.source_root_id;
                     if (!sources.has(id)) sources.set(id, this.openCatalogDetail({ kind: 'source', id }, revision, namespace));
                     const source = await sources.get(id)!;
-                    parts.push(JSON.stringify([project, id, atom.kind, atom.path, source.canonical_path, source.enabled]));
+                    parts.push(JSON.stringify([project, id, atom.path, source.canonical_path, source.enabled]));
                 }
                 found.set(index, parts);
             }
@@ -1098,13 +1098,13 @@ export class WindowScope {
             : { kind: options.kind });
         return { ...outcome };
     }
-    /** Member indexes of selected sets at the pinned revision. Empty memberships grant no access. */
+    /** The indexes with a folder in the selected sets at the pinned revision. */
     private async members(projectIds: readonly string[], revision: number, namespace: string, check?: () => void): Promise<string[]> {
         const found = new Set<string>();
         for (const project of projectIds) {
             for await (const member of this.setMemberships(project, revision, namespace, check)) {
                 const id = catalogId(member.index_id, 'idx_');
-                if (hasMembershipReadScope(member.scope)) found.add(id);
+                if (includesFolder(member)) found.add(id);
             }
         }
         return [...found];
@@ -1164,9 +1164,9 @@ export class WindowScope {
             for await (const member of this.setMemberships(project, revision, namespace, check)) {
                 const index = catalogId(member.index_id, 'idx_');
                 if (!index_ids.includes(index)) continue;
-                for (const atom of validateCatalogScope(member.scope)) {
+                for (const atom of memberFolders(member)) {
                     const covered = sources.flatMap((source, at) => source.index_id === index && source.source_root_id === atom.source_root_id
-                        && (source.source_relative_path === atom.path || atom.kind === 'subtree' && (!atom.path || source.source_relative_path.startsWith(atom.path + '/'))) ? [at] : []);
+                        && (source.source_relative_path === atom.path || !atom.path || source.source_relative_path.startsWith(atom.path + '/')) ? [at] : []);
                     if (!covered.length) continue;
                     if (await enabled(atom.source_root_id, index)) for (const at of covered) found[at].add(project);
                 }
@@ -1195,7 +1195,7 @@ export class WindowScope {
                 for await (const member of this.setMemberships(project, revision, namespace, check)) {
                     const index = catalogId(member.index_id, 'idx_');
                     if (!selection.index_ids.includes(index)) continue;
-                    for (const atom of validateCatalogScope(member.scope)) {
+                    for (const atom of memberFolders(member)) {
                         check();
                         let root = roots.get(atom.source_root_id);
                         if (root === undefined) {
@@ -1219,7 +1219,7 @@ export class WindowScope {
                         if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) continue;
                         const local = relative.split(path.sep).join('/');
                         const prefix = caseFold(atom.path);
-                        if (local === prefix || atom.kind === 'subtree' && (!prefix || local.startsWith(prefix + '/'))) return true;
+                        if (local === prefix || !prefix || local.startsWith(prefix + '/')) return true;
                     }
                 }
             }

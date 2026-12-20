@@ -2096,9 +2096,7 @@ fn purge_accepts_a_retired_catalog_index_with_a_retained_exclusion() -> Result<(
         Sha256Digest::from_bytes([0x71; 32]),
         Incarnation::from_bytes([0x72; 16]),
     )?;
-    genesis.backup()?;
-    genesis.migrate()?;
-    genesis.promote_authority_v1()?;
+    genesis.initialize()?;
     genesis
         .record_authority_v1_readiness(Incarnation::from_bytes([0x73; 16]), &MetadataReadiness)?;
     let namespace = genesis.settle_authority_v1()?.namespace;
@@ -2323,9 +2321,7 @@ pub(in crate::setup_role) fn seed_mixed_index_history_with_catalog(
         Sha256Digest::from_bytes([0x73; 32]),
         Incarnation::from_bytes([0x75; 16]),
     )?;
-    genesis.backup()?;
-    genesis.migrate()?;
-    genesis.promote_authority_v1()?;
+    genesis.initialize()?;
     genesis
         .record_authority_v1_readiness(Incarnation::from_bytes([0x74; 16]), &MetadataReadiness)?;
     genesis.settle_authority_v1()?;
@@ -2571,9 +2567,7 @@ pub(in crate::setup_role) fn seed_retained(fixture: &Fixture) -> Result<Retained
         Sha256Digest::from_bytes([0x63; 32]),
         Incarnation::from_bytes([0x64; 16]),
     )?;
-    genesis.backup()?;
-    genesis.migrate()?;
-    genesis.promote_authority_v1()?;
+    genesis.initialize()?;
     genesis
         .record_authority_v1_readiness(Incarnation::from_bytes([0x65; 16]), &MetadataReadiness)?;
     genesis.settle_authority_v1()?;

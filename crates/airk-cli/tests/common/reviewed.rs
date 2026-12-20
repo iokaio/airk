@@ -803,10 +803,10 @@ fn selection(
         bail!("reviewed selection requires this fixture's exact setup receipt");
     };
     let project = format!("prj_{}", nonce()?);
-    for operation in [
-        json!({"operation":"create_project","id":project,"name":"Owned native fixture Project"}),
-        json!({"operation":"set_membership","membership":{"project_id":project,"index_id":index,"revision":1,"scope":[{"source_root_id":sources.first().context("setup has no source")?,"kind":"subtree","path":""}]},"expected_scope_revision":1,"expected_membership_revision":null}),
-    ] {
+    {
+        let source = sources.first().context("setup has no source")?;
+        let operation = json!({"operation":"create_group","id":project,"name":"Owned native fixture Project",
+            "rules":[{"at":{"index_id":index,"source_root_id":source,"path":""},"mode":"subtree"}]});
         let request = json!({"caller":nonce()?,"key":rpc.key()?,"expected_catalog_revision":revision,"operation":operation});
         let preview = rpc.call(json!({"catalog_preview":{"request":request}}))?;
         revision = apply(rpc, request, preview["preview_digest"].clone())?;

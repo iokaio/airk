@@ -40,10 +40,11 @@ export function recipeMembershipRoots(value: unknown, scope: RecipeSelection, wh
     if (response.status !== 'catalog_page' || page.namespace !== scope.namespace || page.revision !== scope.revision
         || page.continuation !== null || !Array.isArray(page.items) || page.items.length !== 1) return [];
     const item = fields(page.items[0]), row = fields(item.value);
-    if (item.kind !== 'membership' || row.index_id !== scope.index || row.project_id !== scope.project || !Array.isArray(row.scope)) return [];
-    const atoms = row.scope.map(fields);
-    const roots = atoms.filter(atom => !wholeOnly || atom.kind === 'subtree' && atom.path === '')
-        .map(atom => atom.source_root_id);
+    if (item.kind !== 'membership' || row.index_id !== scope.index || row.project_id !== scope.project || !Array.isArray(row.rules)) return [];
+    const rules = row.rules.map(fields);
+    // A read refuses a project with another kind of rule, or with one that needs a review, as a whole.
+    if (rules.some(rule => rule.mode !== 'subtree' || rule.review !== undefined)) return [];
+    const roots = rules.map(rule => fields(rule.at)).filter(at => !wholeOnly || at.path === '').map(at => at.source_root_id);
     return roots.every(root => ident(root, 'src_')) ? [...new Set(roots)] as string[] : [];
 }
 

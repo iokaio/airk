@@ -179,7 +179,7 @@ mod tests {
     use super::*;
     use airk_core::{
         index_catalog::{
-            IndexDefinition, IndexId, Membership, QueryProject, QueryProjectId, SourceImportState,
+            IndexDefinition, IndexId, QueryProject, QueryProjectId, SourceImportState,
         },
         service::ProjectRegistration,
     };
@@ -240,6 +240,7 @@ mod tests {
             defaults_revision: revision(2),
             default_indexes: Vec::new(),
             description: None,
+            group: Default::default(),
         };
         let mut items = BTreeMap::new();
         for (entity, item) in [
@@ -264,11 +265,11 @@ mod tests {
                     project_id: project_id(2),
                     index_id: index_id(1),
                 },
-                CatalogItem::Membership(Membership {
+                CatalogItem::Membership(airk_core::group_rules::GroupMember {
                     project_id: project_id(2),
                     index_id: index_id(1),
                     revision: revision(2),
-                    scope: Vec::new(),
+                    rules: Vec::new(),
                 }),
             ),
         ] {

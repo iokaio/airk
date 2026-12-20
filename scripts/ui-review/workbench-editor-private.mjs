@@ -56,15 +56,18 @@ export async function run({ project, client, control, folder }) {
   let child, closed;
   try {
     if (modes.has('limit')) note('Long passages in the index', await seedSweepFiles({ client, control, folder, project, long: LONG_ITEMS }));
-    const memberships = find(await cli('library', 'list', '--kind', 'memberships', '--all'), row => row.index_id && row.project_id && row.scope);
+    const memberships = find(await cli('library', 'list', '--kind', 'memberships', '--all'), row => row.index_id && row.project_id && Array.isArray(row.rules));
     const own = memberships.find(row => row.project_id === project).index_id;
     const elsewhere = memberships.find(row => row.index_id !== own), other = elsewhere.index_id;
     const value = async () => (await cli('library', 'show', '--set', project)).detail.item.value;
     const change = async operation => cli('library', 'change', '--operation', JSON.stringify(operation), '--yes', '--confirm', (await value()).name);
-    const include = async member => change({ operation: 'set_membership', membership: { ...member, project_id: project, revision: 1 },
-      expected_scope_revision: (await value()).scope_revision, expected_membership_revision: null });
-    const leave = async index_id => change({ operation: 'remove_membership', project_id: project, index_id, expected_scope_revision: (await value()).scope_revision,
-      expected_membership_revision: find(await cli('library', 'list', '--kind', 'memberships', '--set', project, '--all'), row => row.index_id === index_id && row.scope)[0].revision });
+    // A change sends the complete rule set, and a project keeps at least one folder.
+    const drafts = members => members.flatMap(member => member.rules.map(({ at, mode }) => ({ at, mode })));
+    const present = async () => find(await cli('library', 'list', '--kind', 'memberships', '--set', project, '--all'), row => Array.isArray(row.rules));
+    const save = async members => change({ operation: 'set_group_rules', id: project,
+      expected_scope_revision: (await value()).scope_revision, rules: drafts(members) });
+    const include = async member => save([...await present(), member]);
+    const leave = async index_id => save((await present()).filter(member => member.index_id !== index_id));
     note('Catalog', { project, own, other });
     execFileSync('git', ['init', '--quiet'], { cwd: folder, windowsHide: true, env: environment });
 
@@ -146,7 +149,7 @@ export async function run({ project, client, control, folder }) {
       await user.type(MESSAGE_BOX, 'Check this passage.');
       await user.press(PANE_BUTTON('Preview outgoing turn'));
       await user.see(`!!${REVIEW} && ${PANE_BUTTON('Send')}?.disabled === false`, { patience: 60_000 });
-      await leave(own);
+      await save([elsewhere]);
       try {
         const seen = [];
         const look = async step => seen.push({ step, main: (await browser.evaluate(MAIN)).slice(0, 700), pane: (await browser.evaluate(`document.querySelector('[aria-label="Agent conversation"]').innerText`)).slice(-700) });
@@ -161,7 +164,7 @@ export async function run({ project, client, control, folder }) {
         }
         note('After the project lost the folder', { seen });
       } finally {
-        await include(memberships.find(row => row.index_id === own));
+        await save(memberships.filter(row => row.project_id === project));
       }
     }));
 

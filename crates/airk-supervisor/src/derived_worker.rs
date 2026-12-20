@@ -357,7 +357,6 @@ pub(crate) fn serve(
                         control.grant,
                         control.paused,
                         control.canceled,
-                        control.yield_to_source,
                     )?;
                 }
                 let mut observation = status

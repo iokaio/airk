@@ -25,10 +25,11 @@ namespace and catalog revision. Set-only pickers gather the readable
 members from revision-bound catalog pages before submitting the grant.
 A page or detail for a stale revision returns `catalog_revision_changed`
 so the caller can refresh the library and reselect. The client keeps the
-reviewed revision through grant admission. A membership with no scope
-atoms remains visible in catalog pages and contributes no index to a
-set-only read. A paginated scope walk retains its namespace and
-revision and advances its continuation. Public MCP and Open CLI reads
+reviewed revision through grant admission. A group member lists its rules, each
+with its review reason. A set with a rule that needs review refuses with
+`group_review_required`. Until the shared read executor supports them, a set with
+a repository or exclusion rule refuses with `selection_unavailable`. A paginated
+scope walk retains its namespace and revision and advances its continuation. Public MCP and Open CLI reads
 resolve named sets at native read admission under Decision 89.
 
 ## Reviews of an older catalog
@@ -488,7 +489,7 @@ folder identity, exceptions, policy revision and delivery rechecks.
 
 ## Open reads through index sets
 
-An Open selector for an index set uses its catalog membership scopes at the
+An Open selector for an index set uses its reviewed group rules at the
 admitted revision. CLI and MCP share this resolution through the same native
 membership reader used by I3 and W4. An explicitly named index reads its
 enabled sources whole and takes precedence for that index in a mixed
@@ -499,6 +500,85 @@ membership revision and source root. An Open lease with scoped members binds
 the contributing project IDs and directly named index IDs along with the
 resolved index IDs and catalog revision. Set-bound and direct reads of the
 same index therefore have separate lease identities and continuations.
+
+## Folder tree (`LocationTree`)
+
+`ControlMethod::LocationTree` is an owner read on the protected pipe. It has no
+I3 row, so the browser, the editor session and agents cannot call it. The request
+holds a base, the locations inside it, the tree input, limits, an optional page
+token and the deadline of the call. Defaults are 100 rows, one level, 120 s and
+256 KiB; the ceilings are 500 rows, 16 levels, 120 s and 1 MiB. A value above its
+ceiling refuses with `invalid_arguments`.
+
+- The base is one folder. A name that only a group has, or a workspace whose
+  stored default names more than one folder or a group, refuses with
+  `selection_unavailable`. T07 replaces that refusal.
+- The rows come from the published files of one pinned publication. No source
+  directory is opened. Deleted, excluded and never indexed directories do not
+  appear.
+- Repository facts come from the stored source boundaries. A source root without
+  an entry was never examined: it has no repository rows, each of its rows has
+  `repository_uncertain`, and a repository location in it refuses with
+  `repository_unresolved`.
+- A count that stops early, at the time limit or at 262,144 directories, reports
+  `at_least` and issues no page token.
+- Coverage comes from the same parent-narrowed authorized view as the rows. A
+  gap is clipped to that view, dropped inside an exclusion, and a root without a
+  trusted roster is reported at the view itself, so no path outside the view is
+  disclosed. A gap below a nested repository that an arm stops at is outside
+  that arm and is dropped. A gap whose directory the folder's permanent read
+  policy does not accept is not named; the reply carries one anonymous
+  `restricted` gap instead, so the coverage still says that something is
+  incomplete.
+- The whole serialized reply stays within `max_bytes`. Rows are admitted only
+  while they fit with the envelope, its token and its coverage. When named gaps
+  leave no room for a row, they give way to a `size_budget` gap and the rows are
+  tried again. When still no row fits, the reply carries a `size_budget` gap and
+  no page token, so a page never repeats its own position; when even the
+  envelope cannot fit, the read refuses with the limits refusal. A token is
+  issued only when at least one row advanced the position.
+- A resumed request is checked against its token before anything about the
+  base is resolved. A removed alias, an unknown location, or a folder without a
+  current publication answers a resumed request with the token's own refusal:
+  `continuation_invalid`, then `continuation_mismatch`, otherwise
+  `stale_continuation`. Without a token those cases keep their own refusals.
+- The time limit narrows the deadline once, at the start of the read. The same
+  narrowed deadline bounds listing, opening and releasing the folder session,
+  preparing the page, taking custody of its publication, and every write; a
+  step that outlives it ends the read. No step of a write reads storage.
+- The read is the owner's: its custody is an Admin selection with the owner's
+  policy authority, held by the delivery guard until the last byte is written,
+  including for a resumed page. The worker reads under an agent lease that the
+  catalog gate records as backed by that custody (`register_owner_read`). An
+  edit of agent availability alone neither revokes that lease nor ends the
+  owner's kept issue (`check_owner_issue` compares an owner basis that only
+  other catalog changes advance), so once the worker's session is open it
+  interrupts neither the worker read nor delivery. Opening that session still
+  checks the exact catalog revision, so an availability edit before or during
+  the worker's connection can refuse the read; that transition is a phase-pair
+  case. Any other catalog change, a change of the folder's sources or of its
+  permanent policy, or a lost owner selection, revokes both: before the first
+  byte it refuses with `scoped_read_unavailable`, and after writing has begun
+  it ends the reply.
+- Publication custody. After the worker's page and before the first byte the
+  read takes custody of the publication of the folder's index
+  (`airk_store::service::collection::Collection::hold_publication`): the
+  collection's manifest lock, shared, then its writer lock, so no writer can
+  publish and no replacement can switch the slot until the delivery guard is
+  dropped after the last byte. Readers are not excluded. Both locks are tried,
+  not waited for, outside the catalog gate; the gate is taken only while the
+  custody is held. A writer or a replacement that holds the index answers
+  `retry` with `publication_busy` (250 ms), to repeat the same request; any
+  other failure refuses with `scoped_read_unavailable`. A held publication
+  other than the page's refuses before any byte of the page is transmitted.
+  Each write checks the read deadline and, under the gate, the owner's issue
+  and selection. Tests:
+  `catalog_admission::tests::an_owner_read_survives_an_availability_edit_and_nothing_else`,
+  `collection::tests::a_held_publication_excludes_writers_and_replacement_but_not_readers`,
+  `source_delivery::tests::custody_covers_every_write_and_a_loss_ends_the_reply_at_its_boundary`
+  and `source_delivery::tests::the_configured_deadline_ends_the_reply_through_the_real_writer`.
+  The full journey through a running service, a real worker and the protected
+  pipe is a phase-pair case, listed in the T06c r3 receipt.
 
 ## Plain-HTTP loopback (23 November 2026, local trust plan C, change-log entry 71)
 

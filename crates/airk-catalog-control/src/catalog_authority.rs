@@ -4,6 +4,7 @@
 //! agent read; reviewed catalog grants were removed (change-log entry 68 part 3).
 use airk_core::{
     catalog_management::{CatalogEntity, CatalogItem, CatalogSource},
+    group_rules::GroupMember,
     identity::Incarnation,
     index_catalog::{
         IndexDefinition, IndexId, MAX_SELECTION, MAX_SOURCE_ROOTS, Membership, PathScope,
@@ -66,7 +67,7 @@ pub struct CatalogReadPlan<'a> {
     registry: &'a mut ServiceRegistry,
     namespace: Incarnation,
     selection: SelectionScopeRef,
-    projects: BTreeMap<QueryProjectId, QueryProject>,
+    projects: BTreeMap<QueryProjectId, (QueryProject, Vec<GroupMember>)>,
     policy_indexes: BTreeMap<IndexId, IndexDefinition>,
     window: BTreeMap<IndexId, ObservedReadMember<SelectionReadAuthority>>,
 }
@@ -173,7 +174,7 @@ impl<'a> CatalogReadPlan<'a> {
             .map(|id| {
                 self.projects
                     .get(id)
-                    .cloned()
+                    .map(|(project, _)| project.clone())
                     .ok_or_else(|| ScopeReadRefused.into())
             })
             .collect()
@@ -196,20 +197,21 @@ impl<'a> CatalogReadPlan<'a> {
         for id in selected {
             if !self.projects.contains_key(id) {
                 ensure!(self.projects.len() < MAX_SELECTION, ScopeReadRefused);
-                let Some(CatalogItem::Project(project)) =
-                    self.detail(CatalogEntity::Project { id: *id })?
-                else {
-                    return Err(ScopeReadRefused.into());
-                };
-                ensure!(project.id == *id, ScopeReadRefused);
-                self.projects.insert(*id, project);
+                let group = self
+                    .registry
+                    .catalog_group(*id, Some(self.selection.catalog_revision))?;
+                ensure!(group.0.id == *id, ScopeReadRefused);
+                self.projects.insert(*id, group);
             }
-            if let Some(CatalogItem::Membership(member)) =
-                self.detail(CatalogEntity::Membership {
-                    project_id: *id,
-                    index_id: request.index_id,
-                })?
+            let (project, members) = &self.projects[id];
+            // One rule that this reader cannot apply, or that needs review,
+            // refuses the whole group and not only the folder that holds it.
+            project.require_plain()?;
+            if let Some(member) = members
+                .iter()
+                .find(|member| member.index_id == request.index_id)
             {
+                let member = project.plain_atoms(member)?;
                 source_ids.extend(member.scope.iter().map(|atom| atom.source_root_id));
                 ensure!(source_ids.len() <= MAX_SOURCE_ROOTS, ScopeReadRefused);
                 memberships.push(member);
@@ -670,6 +672,7 @@ mod tests {
                     defaults_revision: revision,
                     default_indexes: Vec::new(),
                     description: None,
+                    group: Default::default(),
                 }],
                 members: vec![member],
                 sources: vec![CatalogSource {

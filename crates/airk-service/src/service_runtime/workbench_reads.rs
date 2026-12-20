@@ -86,7 +86,9 @@ fn restrict_roots(
     let whole = admission
         .related
         .membership_projects(index)
-        .map(|projects| whole_membership_roots(index, projects, &admission.listing.memberships));
+        .map(|projects| {
+            whole_membership_roots(index, projects, &admission.listing.plain_memberships())
+        });
     let exact_mcp_session =
         is_trail && (roots.is_empty() || whole.as_ref().is_some_and(|set| !roots.is_subset(set)));
     // Trail receipts without locators require whole roots. Only a private
@@ -105,6 +107,7 @@ fn restrict_roots(
 
 fn trail_members(admission: &Admission<'_>) -> BTreeMap<IndexId, TrailMember> {
     let private = matches!(&admission.related, RelatedScope::Private { .. });
+    let memberships = admission.listing.plain_memberships();
     admission
         .listing
         .indexes
@@ -116,10 +119,9 @@ fn trail_members(admission: &Admission<'_>) -> BTreeMap<IndexId, TrailMember> {
                 .collect();
             let (whole_roots, paths) = match admission.related.membership_projects(entry.id) {
                 Some(projects) => {
-                    let mut paths: Vec<_> =
-                        membership_atoms(entry.id, projects, &admission.listing.memberships)
-                            .cloned()
-                            .collect();
+                    let mut paths: Vec<_> = membership_atoms(entry.id, projects, &memberships)
+                        .cloned()
+                        .collect();
                     let whole = whole_roots(&paths);
                     if !private {
                         paths.retain(|atom| whole.contains(&atom.source_root_id));
@@ -391,10 +393,11 @@ fn admit_project(
     {
         return None;
     }
-    let membership = admission.listing.memberships.iter().find(|membership| {
+    let memberships = admission.listing.plain_memberships();
+    let membership = memberships.into_iter().find(|membership| {
         membership.project_id == request.project_id && membership.index_id == index
     })?;
-    let mut atoms = membership.scope.clone();
+    let mut atoms = membership.scope;
     atoms.retain(|atom| enabled_roots.contains(&atom.source_root_id));
     if atoms.is_empty() {
         return None;

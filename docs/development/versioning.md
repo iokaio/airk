@@ -108,11 +108,10 @@ and successful release workflows.
 Use one numeric `major.minor.patch` version for the Rust workspace, every local AIRK crate in `Cargo.lock`, `packages/vscode/package.json`, and both root package entries in `packages/vscode/package-lock.json`. The compiled main, runtime metadata, native ZIP and VSIX must agree with that source version. The next candidate build uses `1.8.23`; a release dispatch/tag must use the separately reviewed, fully validated source version. The intended public 1.9.0 release requires separate qualification and promotion. The working-version adjustment authorizes no CI dispatch or publication.
 
 The numeric working-version adjustment alone introduces no registry or collection-policy
-migration. The 1.8.14 implementation separately requires registry contract 13
-before writing in-process provider history or metadata-only embedded model
-references. Unchanged predecessor state can remain at contract 12; the installer
+migration. The registry has its own schema, currently 14, and opens no other.
+A registry is rebuilt, never migrated. The installer
 must verify target capabilities before Stop or rollback. New state must not be
-relabelled to permit an older reader. Project/index, deny and split formats require independent reviewed
+relabelled to permit an older reader. Project/index and deny formats require independent reviewed
 format admission and recovery gates; a supported application version alone cannot
 make an unsupported persistent format readable. Follow the [implementation
 ledger](../research/implementation-v190.md) before activating later candidate features.

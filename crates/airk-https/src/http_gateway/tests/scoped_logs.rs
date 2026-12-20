@@ -4,7 +4,8 @@ use super::*;
 use crate::admin_plane::{AdminPlane, ConnectionPeer, SelectionAuthority};
 use airk_core::{
     agent_scope::CatalogListing,
-    index_catalog::{IndexDefinition, IndexId, Membership, SourceImportState},
+    group_rules::GroupMember,
+    index_catalog::{IndexDefinition, IndexId, SourceImportState},
     scoped_reads::SelectionScopeRef,
     service::{ControlResponse, ProjectRegistration},
     service_logs::{LogKind, LogRecord, ScopedLogPage},
@@ -79,11 +80,11 @@ async fn scoped_log_writers_refuse_an_original_page_after_selection_revocation()
             source_import: SourceImportState::Complete,
             description: None,
         }],
-        memberships: vec![Membership {
+        memberships: vec![GroupMember {
             project_id: project,
             index_id: index,
             revision,
-            scope: vec![],
+            rules: vec![],
         }],
         sources: vec![],
         projects: vec![],

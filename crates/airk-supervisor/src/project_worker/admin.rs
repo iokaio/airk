@@ -41,13 +41,16 @@ pub(super) fn check_scope(
 pub(super) fn validate_request(purpose: SessionPurpose, request: &protocol::Query) -> Result<()> {
     if matches!(
         &request.native,
-        Some(airk_core::native_reads::NativeRead::AgentCode(_))
+        Some(
+            airk_core::native_reads::NativeRead::AgentCode(_)
+                | airk_core::native_reads::NativeRead::LocationTree(_)
+        )
     ) {
         ensure!(
             purpose == SessionPurpose::Evidence
                 && request.tool.is_empty()
                 && request.arguments.is_empty(),
-            "agent code member execution requires one scoped evidence request"
+            "member execution requires one scoped evidence request"
         );
     }
     if purpose == SessionPurpose::NativeAdministrativeRead {
@@ -69,6 +72,14 @@ pub(super) fn validate_native_allocations(
         ensure!(
             agent.allocation.index_id == authority.index_id && request.read_attempt.is_some(),
             "agent code allocation does not match the installed index"
+        );
+    }
+    if let Some(airk_core::native_reads::NativeRead::LocationTree(member)) = &request.native {
+        let authority = authority.context("a location tree requires installed index authority")?;
+        authority.validate()?;
+        ensure!(
+            member.index_id == authority.index_id && request.read_attempt.is_some(),
+            "the location tree does not match the installed index"
         );
     }
     Ok(())

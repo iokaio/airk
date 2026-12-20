@@ -240,26 +240,13 @@ pub(in crate::service::registry) fn require_registration_admission(
         no_pending_fence(db)?;
         return Ok(());
     }
-    let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 12 {
-        let authority: u32 = db.query_row(
-            "SELECT authority_contract FROM index_catalog_meta WHERE id=1",
-            [],
-            |row| row.get(0),
-        )?;
-        if authority >= 1 {
-            no_pending_fence(db)?;
-            let exact:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM index_definitions i JOIN projects p ON p.binding=i.active_registration WHERE i.legacy_binding=?1 AND i.active_registration=?1 AND i.backing_root=?2 AND i.data_root=?3 AND i.collection=?4 AND i.tombstone=0 AND i.source_import_state='complete' AND p.registered=1 AND p.cleanup_guard IS NULL)",params![registration.binding.to_string(),registration.root,registration.data_root,registration.collection],|row|row.get(0))?;
-            ensure!(
-                exact,
-                "live catalog registration requires its ready canonical index mapping"
-            );
-        } else {
-            // P5's authority-zero compatibility fixtures retain their original
-            // behavior. A newly accepted normal setup still cannot be bypassed.
-            let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM index_operation_receipts WHERE kind=?1 AND stage<>'ready' AND json_extract(payload,'$.request.registration.binding')=?2)",params![KIND,registration.binding.to_string()],|row|row.get(0))?;
-            ensure!(!pending, "index setup awaits validated native preparation");
-        }
+    if super::admitted(db)? {
+        no_pending_fence(db)?;
+        let exact:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM index_definitions i JOIN projects p ON p.binding=i.active_registration WHERE i.legacy_binding=?1 AND i.active_registration=?1 AND i.backing_root=?2 AND i.data_root=?3 AND i.collection=?4 AND i.tombstone=0 AND i.source_import_state='complete' AND p.registered=1 AND p.cleanup_guard IS NULL)",params![registration.binding.to_string(),registration.root,registration.data_root,registration.collection],|row|row.get(0))?;
+        ensure!(
+            exact,
+            "live catalog registration requires its ready canonical index mapping"
+        );
         let collision: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM index_definitions WHERE data_root=?1 AND collection=?2 AND legacy_binding<>?3)", params![registration.data_root, registration.collection, registration.binding.to_string()], |row| row.get(0))?;
         ensure!(
             !collision,
@@ -505,11 +492,6 @@ impl ServiceRegistry {
             .validate()?;
         }
         receipt.validate()?;
-        if legacy_adoption.is_some() {
-            // New durable receipt semantics fence older managed readers before
-            // any destination metadata or Current evidence can be written.
-            super::super::runtime_contract::arm_in_transaction(tx)?;
-        }
         tx.execute(
             "INSERT INTO index_operation_receipts VALUES(?1,?2,'reserved',?3,?4)",
             params![

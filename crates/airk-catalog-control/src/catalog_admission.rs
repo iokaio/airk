@@ -64,6 +64,10 @@ impl AuthorityKey {
             scope.selection.catalog_revision,
         ))
     }
+    fn nonce(self) -> Incarnation {
+        let Self::Selection(nonce) = self;
+        nonce
+    }
 }
 /// The capacity class of a selection: an open agent read or a W4/A2 owner.
 fn is_agent(scope: &ScopedReadRef) -> bool {
@@ -152,6 +156,9 @@ pub struct IssueTicket {
     namespace: Incarnation,
     revision: CatalogRevision,
     generation: u64,
+    /// The generation of the last change that an owner read depends on. An
+    /// edit of agent availability alone leaves it.
+    owner_basis: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FenceKey {
@@ -217,14 +224,10 @@ impl InstallTicket {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ScopeTarget {
     Index(IndexId),
-    Membership {
-        project_id: QueryProjectId,
-        index_id: IndexId,
-    },
     Project(QueryProjectId),
-    /// Requires confirmed reap of every registered worker. No in-process reopen;
-    /// authority promotion starts a fresh service after durable maintenance.
-    LegacyPromotion,
+    /// Every agent read. One record of availability can withhold a directory
+    /// that another folder also registers.
+    AgentReads,
 }
 impl ScopeTarget {
     pub fn for_operation(operation: &CatalogOperation) -> Result<Self> {
@@ -232,19 +235,9 @@ impl ScopeTarget {
             CatalogOperation::BeginIndexSourceChange { id, .. }
             | CatalogOperation::RetireIndex { id, .. }
             | CatalogOperation::ChangeIndexPolicy { id, .. } => Self::Index(*id),
-            CatalogOperation::DeleteProject { id, .. } => Self::Project(*id),
-            CatalogOperation::SetMembership { membership, .. } => Self::Membership {
-                project_id: membership.project_id,
-                index_id: membership.index_id,
-            },
-            CatalogOperation::RemoveMembership {
-                project_id,
-                index_id,
-                ..
-            } => Self::Membership {
-                project_id: *project_id,
-                index_id: *index_id,
-            },
+            CatalogOperation::DeleteProject { id, .. }
+            | CatalogOperation::SetGroupRules { id, .. } => Self::Project(*id),
+            CatalogOperation::SetAgentAvailability { .. } => Self::AgentReads,
             _ => return Err(ScopeReadRefused.into()),
         })
     }
@@ -280,12 +273,8 @@ impl Installed {
     fn matches(&self, target: ScopeTarget) -> bool {
         match target {
             ScopeTarget::Index(id) => self.scope.index_id == id,
-            ScopeTarget::Membership {
-                project_id,
-                index_id,
-            } => self.scope.index_id == index_id && self.projects.contains(&project_id),
             ScopeTarget::Project(id) => self.projects.contains(&id),
-            ScopeTarget::LegacyPromotion => true,
+            ScopeTarget::AgentReads => is_agent(&self.scope),
         }
     }
 }
@@ -350,6 +339,12 @@ struct State {
     /// Live in-memory selection grants by nonce (§3.4). Registered and
     /// removed only by the owning plane or a local fence revocation.
     live_selections: BTreeMap<Incarnation, SelectionOwnerKind>,
+    /// Agent nonces that read for a live owner selection, with that owner's
+    /// nonce. An edit of agent availability does not revoke them, because
+    /// what they read is delivered only under the owner's custody.
+    owner_reads: BTreeMap<Incarnation, Incarnation>,
+    /// See [`IssueTicket::owner_basis`].
+    owner_basis: u64,
     pending: Option<PendingFence>,
     // Non-evicting same-service readonly observations, never durable receipts
     // or authority. Count<=32, aggregate shared request/plan image<=16KiB.
@@ -386,7 +381,34 @@ impl State {
             namespace: self.namespace,
             revision: self.revision,
             generation: self.generation,
+            owner_basis: self.owner_basis,
         }
+    }
+    /// A new generation. Unless the change only edits agent availability,
+    /// owner reads issued before it end too.
+    fn advance(&mut self, generation: u64, availability_only: bool) {
+        self.generation = generation;
+        if !availability_only {
+            self.owner_basis = generation;
+        }
+    }
+    /// [`Self::check_issue`] for a read under the owner's custody: it survives
+    /// an edit of agent availability, pending or committed, and nothing else.
+    /// A change of sources, of the permanent read policy, or any other catalog
+    /// change still ends it.
+    fn check_owner_issue(&self, ticket: IssueTicket) -> Result<()> {
+        ensure!(
+            self.authority_contract == 1
+                && ticket.service == self.service
+                && ticket.namespace == self.namespace
+                && ticket.owner_basis == self.owner_basis
+                && self
+                    .pending
+                    .as_ref()
+                    .is_none_or(|pending| pending.target == ScopeTarget::AgentReads),
+            ScopeReadRefused
+        );
+        Ok(())
     }
     fn check_issue(&self, ticket: IssueTicket) -> Result<()> {
         ensure!(
@@ -525,6 +547,8 @@ impl NativeCatalogAdmission {
             highwater: BTreeMap::new(),
             lease_highwater: BTreeMap::new(),
             live_selections: BTreeMap::new(),
+            owner_reads: BTreeMap::new(),
+            owner_basis: 1,
             pending: None,
             unprepared: BTreeMap::new(),
         }))))
@@ -539,21 +563,17 @@ impl NativeCatalogAdmission {
             ensure!(*existing == identity, ScopeReadRefused);
             return Ok(());
         }
-        if let Some(pending) = &state.pending {
+        if let Some(pending) = &state.pending
+            && pending.requires_worker_census
+        {
             ensure!(
-                pending.target != ScopeTarget::LegacyPromotion,
+                pending
+                    .durable
+                    .worker_obligation
+                    .as_ref()
+                    .is_some_and(|o| o.backing != identity.project),
                 ScopeReadRefused
             );
-            if pending.requires_worker_census {
-                ensure!(
-                    pending
-                        .durable
-                        .worker_obligation
-                        .as_ref()
-                        .is_some_and(|o| o.backing != identity.project),
-                    ScopeReadRefused
-                );
-            }
         }
         ensure!(
             !state.retired_workers.contains_key(&identity.worker)
@@ -1035,9 +1055,7 @@ impl NativeCatalogAdmission {
             Some(request),
         )
     }
-    pub fn close_promotion_admission(&self, key: FenceKey) -> Result<FencePlan> {
-        self.close_admission(key, ScopeTarget::LegacyPromotion)
-    }
+    #[cfg(test)]
     fn close_admission(&self, key: FenceKey, target: ScopeTarget) -> Result<FencePlan> {
         self.close_admission_with_census(key, target, false, None, None)
     }
@@ -1083,7 +1101,12 @@ impl NativeCatalogAdmission {
         let (selection_keys, targets): (Vec<_>, Vec<_>) = state
             .installed
             .iter()
-            .filter(|(_, entry)| entry.matches(target) && entry.phase != Phase::Revoked)
+            .filter(|(key, entry)| {
+                entry.matches(target)
+                    && entry.phase != Phase::Revoked
+                    && !(target == ScopeTarget::AgentReads
+                        && state.owner_reads.contains_key(&key.1.nonce()))
+            })
             .flat_map(|(key, entry)| {
                 std::iter::once(entry.scope)
                     .chain(entry.pending_previous)
@@ -1121,13 +1144,7 @@ impl NativeCatalogAdmission {
             durable = durable.with_worker_obligation(obligation)?;
         }
         let targets = durable.targets.clone();
-        let drain_workers: Vec<_> = if target == ScopeTarget::LegacyPromotion {
-            state.workers.values().copied().collect()
-        } else {
-            Vec::new()
-        };
-        encoded_size(&(&targets, &drain_workers), MAX_PLAN_BYTES)
-            .map_err(|_| NativeCatalogRetentionFull)?;
+        encoded_size(&targets, MAX_PLAN_BYTES).map_err(|_| NativeCatalogRetentionFull)?;
         if let Some(request) = request {
             ensure!(FenceKey::new(request)? == key, ScopeReadRefused);
         }
@@ -1143,6 +1160,7 @@ impl NativeCatalogAdmission {
         for (entry_key, worker, scope) in selection_keys {
             let AuthorityKey::Selection(nonce) = entry_key.1;
             state.live_selections.remove(&nonce);
+            state.owner_reads.remove(&nonce);
             if let Some(entry) = state.installed.get_mut(&entry_key) {
                 entry.phase = Phase::Revoked;
             }
@@ -1152,13 +1170,13 @@ impl NativeCatalogAdmission {
                 settled: false,
             });
         }
-        state.generation = generation;
+        state.advance(generation, target == ScopeTarget::AgentReads);
         state.pending = Some(PendingFence {
             ticket: ticket.clone(),
             request: request.cloned(),
             targets: targets.clone(),
             acknowledgements: Vec::new(),
-            drain_workers: drain_workers.clone(),
+            drain_workers: Vec::new(),
             worker_confirmations: Vec::new(),
             requires_worker_census,
             census_complete: !requires_worker_census,
@@ -1171,7 +1189,7 @@ impl NativeCatalogAdmission {
         Ok(FencePlan {
             ticket,
             targets,
-            drain_workers,
+            drain_workers: Vec::new(),
             durable,
         })
     }
@@ -1214,21 +1232,17 @@ impl NativeCatalogAdmission {
     /// in flight is the retryable `CatalogAdmissionPending`.
     pub fn require_worker_start(&self, backing: ProjectBinding) -> Result<()> {
         let state = self.0.lock().map_err(|_| ScopeReadRefused)?;
-        if let Some(pending) = &state.pending {
+        if let Some(pending) = &state.pending
+            && pending.requires_worker_census
+        {
             ensure!(
-                pending.target != ScopeTarget::LegacyPromotion,
+                pending
+                    .durable
+                    .worker_obligation
+                    .as_ref()
+                    .is_some_and(|obligation| obligation.backing != backing),
                 CatalogAdmissionPending
             );
-            if pending.requires_worker_census {
-                ensure!(
-                    pending
-                        .durable
-                        .worker_obligation
-                        .as_ref()
-                        .is_some_and(|obligation| obligation.backing != backing),
-                    CatalogAdmissionPending
-                );
-            }
         }
         Ok(())
     }
@@ -1255,21 +1269,17 @@ impl NativeCatalogAdmission {
             ScopeReadRefused
         );
         state.worker(worker)?;
-        if let Some(pending) = &state.pending {
+        if let Some(pending) = &state.pending
+            && pending.requires_worker_census
+        {
             ensure!(
-                pending.target != ScopeTarget::LegacyPromotion,
+                pending
+                    .durable
+                    .worker_obligation
+                    .as_ref()
+                    .is_some_and(|o| o.backing != worker.project),
                 ScopeReadRefused
             );
-            if pending.requires_worker_census {
-                ensure!(
-                    pending
-                        .durable
-                        .worker_obligation
-                        .as_ref()
-                        .is_some_and(|o| o.backing != worker.project),
-                    ScopeReadRefused
-                );
-            }
         }
         Ok(write())
     }
@@ -1563,6 +1573,67 @@ impl NativeCatalogAdmission {
             .insert(selection.grant_nonce, selection.owner);
         Ok(())
     }
+    /// Register an agent nonce that reads one folder for a live owner
+    /// selection, such as the worker of an owner's folder tree. It is bounded
+    /// and revoked like any agent nonce, except that an edit of agent
+    /// availability leaves it, and revoking the owner revokes it too.
+    pub fn register_owner_read(
+        &self,
+        reader: &SelectionScopeRef,
+        owner: &SelectionScopeRef,
+    ) -> Result<()> {
+        let mut state = self.0.lock().map_err(|_| ScopeReadRefused)?;
+        let agents = state
+            .live_selections
+            .values()
+            .filter(|kind| **kind == SelectionOwnerKind::Agent)
+            .count();
+        ensure!(
+            reader.owner == SelectionOwnerKind::Agent
+                && owner.owner == SelectionOwnerKind::Admin
+                && reader.service_instance == state.service
+                && owner.service_instance == state.service
+                && state.live_selections.get(&owner.grant_nonce)
+                    == Some(&SelectionOwnerKind::Admin)
+                && !state.live_selections.contains_key(&reader.grant_nonce)
+                && agents < MAX_AGENT_SELECTIONS,
+            ScopeReadRefused
+        );
+        state
+            .live_selections
+            .insert(reader.grant_nonce, SelectionOwnerKind::Agent);
+        state
+            .owner_reads
+            .insert(reader.grant_nonce, owner.grant_nonce);
+        Ok(())
+    }
+    /// The issue check of a read delivered under the owner's custody. See
+    /// `State::check_owner_issue`.
+    pub fn check_owner_issue(&self, ticket: IssueTicket) -> Result<()> {
+        self.0
+            .lock()
+            .map_err(|_| ScopeReadRefused)?
+            .check_owner_issue(ticket)
+    }
+    /// [`Self::with_live_selection`] for an owner selection: the owner issue
+    /// check and the live owner nonce, under one gate lock.
+    pub fn with_owner_selection<T>(
+        &self,
+        ticket: IssueTicket,
+        selection: &SelectionScopeRef,
+        effect: impl FnOnce() -> T,
+    ) -> Result<T> {
+        let state = self.0.lock().map_err(|_| ScopeReadRefused)?;
+        state.check_owner_issue(ticket)?;
+        ensure!(
+            selection.owner == SelectionOwnerKind::Admin
+                && selection.service_instance == state.service
+                && state.live_selections.get(&selection.grant_nonce)
+                    == Some(&SelectionOwnerKind::Admin),
+            ScopeReadRefused
+        );
+        Ok(effect())
+    }
     /// Owner revocation (§3.3): under the gate lock, remove each nonce from
     /// the live set and mark its installations `Revoked`. No generation bump
     /// and nothing persisted. Returns every installation of those nonces still
@@ -1575,8 +1646,20 @@ impl NativeCatalogAdmission {
     ) -> Result<Vec<(WorkerIdentity, ScopedReadRef)>> {
         let mut state = self.0.lock().map_err(|_| ScopeReadRefused)?;
         let mut pairs = Vec::new();
+        // A reader for a revoked owner is revoked with it.
+        let mut nonces = nonces.to_vec();
+        nonces.extend(
+            state
+                .owner_reads
+                .iter()
+                .filter(|(_, owner)| nonces.contains(owner))
+                .map(|(reader, _)| *reader)
+                .collect::<Vec<_>>(),
+        );
+        let nonces = nonces.as_slice();
         for nonce in nonces {
             state.live_selections.remove(nonce);
+            state.owner_reads.remove(nonce);
         }
         for ((_, key, _, _), entry) in &mut state.installed {
             if let AuthorityKey::Selection(nonce) = key
@@ -1803,7 +1886,7 @@ impl NativeCatalogAdmission {
         );
         let generation = state.generation.checked_add(1).ok_or(ScopeReadRefused)?;
         state.revision = next;
-        state.generation = generation;
+        state.advance(generation, false);
         Ok(())
     }
     /// Only the serialized native metadata owner supplies this live snapshot.
@@ -1844,7 +1927,7 @@ impl NativeCatalogAdmission {
             anyhow::Error::new(ScopeReadRefused).context("live catalog generation is exhausted")
         })?;
         state.revision = revision;
-        state.generation = generation;
+        state.advance(generation, false);
         Ok(())
     }
     pub fn is_admitting(&self) -> bool {
@@ -1863,8 +1946,7 @@ impl NativeCatalogAdmission {
         let mut state = self.0.lock().map_err(|_| ScopeReadRefused)?;
         let pending = state.fence(ticket)?;
         ensure!(
-            pending.target != ScopeTarget::LegacyPromotion
-                && pending.target == ScopeTarget::for_operation(&request.operation)?
+            pending.target == ScopeTarget::for_operation(&request.operation)?
                 && FenceKey::new(request)? == ticket.key
                 && pending.census_complete
                 && pending.drain_workers.is_empty()
@@ -1907,8 +1989,9 @@ impl NativeCatalogAdmission {
             ScopeReadRefused
         );
         let generation = state.generation.checked_add(1).ok_or(ScopeReadRefused)?;
+        let availability_only = pending.target == ScopeTarget::AgentReads;
         state.revision = receipt.metadata.catalog_revision;
-        state.generation = generation;
+        state.advance(generation, availability_only);
         state.pending = None;
         Ok(())
     }
@@ -1967,7 +2050,7 @@ impl NativeCatalogAdmission {
         state.installed = installed;
         state.highwater = highwater;
         state.lease_highwater = lease_highwater;
-        state.generation = generation;
+        state.advance(generation, false);
         state.pending = Some(PendingFence {
             ticket: ticket.clone(),
             request: Some(intent.request.clone()),
@@ -2080,7 +2163,7 @@ impl NativeCatalogAdmission {
         let original = pending.request.clone().ok_or(ScopeReadRefused)?;
         state.retention_budget(Some(&original), None)?;
         state.unprepared.insert(ticket.key.operation_id, original);
-        state.generation = generation;
+        state.advance(generation, false);
         state.pending = None;
         Ok(())
     }
@@ -2143,7 +2226,7 @@ impl NativeCatalogAdmission {
         let original = pending.request.clone().ok_or(ScopeReadRefused)?;
         state.retention_budget(Some(&original), None)?;
         state.unprepared.insert(ticket.key.operation_id, original);
-        state.generation = generation;
+        state.advance(generation, false);
         state.revision = clock.revision;
         // Independent worker reap facts persist; only this ephemeral
         // operation's admission/census claim is released.
@@ -2168,7 +2251,7 @@ impl NativeCatalogAdmission {
         );
         if clock.revision > state.revision {
             let generation = state.generation.checked_add(1).ok_or(ScopeReadRefused)?;
-            state.generation = generation;
+            state.advance(generation, false);
             state.revision = clock.revision;
         }
         // Identical re-emission changes nothing. A newer native snapshot can

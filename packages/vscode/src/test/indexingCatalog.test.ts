@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { CatalogObject, CatalogRequest, CATALOG_UI_OPERATIONS, catalogExport, catalogMembershipDraft, validateCatalogScope, validateCatalogApply, validateCatalogOperation, validateNativeHostContext } from '../indexingCatalog';
+import { CatalogObject, CatalogRequest, CATALOG_UI_OPERATIONS, catalogExport, includesFolder, memberFolders, validateCatalogScope, validateGroupRules, validateCatalogApply, validateCatalogOperation, validateNativeHostContext } from '../indexingCatalog';
 import { validateIndexSetupSelection, validateIndexSetupApply, validateNativeIndexSetupDraft, validateIndexSetupReceipt } from '../indexingCatalog';
 import { validateNativeSourceDraft, validateSourceMutationSelection } from '../indexingCatalog';
 import { catalogObject } from '../indexingCatalog';
@@ -118,10 +118,23 @@ test('concrete native source configuration keeps collection incarnation and sett
         assert.throws(()=>validateNativeSourceDraft(changed,selection),/crossed_native_source_draft/,'a valid-shaped concrete identity still must match the full native preview');
     }
 });
-test('scope editor preserves all native atoms, rejects duplicates and matches Rust UTF-8/control boundaries',()=>{
+test('a project keeps every rule, and a read takes only whole folders that need no review',()=>{
+    const at=(path:string)=>({index_id:index,source_root_id:source,path}),rule=(path:string,mode='subtree')=>({at:at(path),mode});
+    const member=(...rules:Record<string,unknown>[])=>({project_id:project,index_id:index,revision:7,rules});
+    assert.deepEqual(memberFolders(member(rule(''),rule('docs'))),[{source_root_id:source,kind:'subtree',path:''},{source_root_id:source,kind:'subtree',path:'docs'}]);
+    assert.throws(()=>memberFolders(member(rule(''),rule('docs','exclude'))),/selection_unavailable/);
+    assert.throws(()=>memberFolders(member(rule('tools','repository'))),/selection_unavailable/);
+    assert.throws(()=>memberFolders(member({...rule(''),review:'root_replaced'})),/group_review_required/);
+    assert.equal(includesFolder(member(rule('docs','exclude'))),false);
+    assert.equal(includesFolder(member(rule('docs','exclude'),rule(''))),true);
+    assert.throws(()=>memberFolders({...member(rule('')),index_id:'idx_'+'91'.repeat(16)}),/crossed_group_rule/);
+    assert.deepEqual(validateGroupRules([rule('docs'),rule('docs/private','exclude')]),[rule('docs'),rule('docs/private','exclude')]);
+    for(const rules of [[],[rule('docs','exclude')],[rule('docs','exact')],Array.from({length:129},(_,i)=>rule(String(i)))])assert.throws(()=>validateGroupRules(rules),/invalid_group_rules/);
+    assert.throws(()=>validateGroupRules([rule('docs'),rule('docs')]),/duplicate_group_rule/);
+    for(const path of ['a\\b','a:b','a\0b','a//b','/a','a/','a/../b','./a','é'.repeat(2049)])assert.throws(()=>validateGroupRules([rule(path)]),/invalid_catalog_location/);
+});
+test('source policy selectors keep all native atoms, reject duplicates and match Rust UTF-8/control boundaries',()=>{
     const atoms=[{source_root_id:source,kind:'subtree' as const,path:''},{source_root_id:'src_'+'91'.repeat(16),kind:'exact' as const,path:'a\n\u0085b'}];
-    const draft=catalogMembershipDraft({index_id:index,revision:7,scope:atoms});
-    assert.deepEqual(draft,{index,revision:'7',scope:atoms});assert.notEqual(draft.scope,atoms);assert.notEqual(draft.scope[0],atoms[0]);
     assert.deepEqual(validateCatalogScope(atoms),atoms);
     assert.throws(()=>validateCatalogScope([...atoms,{...atoms[0]}]),/duplicate_membership_scope/);
     assert.doesNotThrow(()=>validateCatalogScope([{source_root_id:source,kind:'exact',path:'é'.repeat(2048)}]));
@@ -139,11 +152,11 @@ test('UI operation subset and serialized field catalogs agree with native Core c
     const variants=[...core.slice(core.indexOf('pub enum CatalogOperation'),core.indexOf('pub struct CatalogRequest')).matchAll(/^    ([A-Z][A-Za-z]+) \{/gm)].map(match=>snake(match[1]));
     assert.ok(CATALOG_UI_OPERATIONS.every(value=>variants.includes(value)));
     const supported=[
-        {operation:'create_project',id:project,name:'New'},operation,
+        {operation:'create_group',id:project,name:'New',rules:[{at:{index_id:index,source_root_id:source,path:''},mode:'subtree'}]},operation,
+        {operation:'set_group_rules',id:project,expected_scope_revision:1,rules:[{at:{index_id:index,source_root_id:source,path:'docs'},mode:'subtree'},{at:{index_id:index,source_root_id:source,path:'docs/private'},mode:'exclude'}]},
+        {operation:'set_agent_availability',id:index,expected_revision:null,enabled:true,exclusions:[{index_id:index,source_root_id:source,path:'drafts'}]},
         {operation:'delete_project',id:project,expected_definition_revision:1,expected_scope_revision:1,expected_defaults_revision:1},
         {operation:'rename_index',id:index,expected_definition_revision:1,name:'New'},
-        {operation:'set_membership',expected_scope_revision:1,expected_membership_revision:null,membership:{project_id:project,index_id:index,revision:1,scope:[{source_root_id:source,kind:'subtree',path:''}]}},
-        {operation:'remove_membership',project_id:project,index_id:index,expected_scope_revision:1,expected_membership_revision:1},
         {operation:'set_project_defaults',project_id:project,expected_defaults_revision:1,index_ids:[index]},
         {operation:'set_context',expected_revision:null,context:{id:'ctx_'+'11'.repeat(16),host:'22'.repeat(32),key:'33'.repeat(32),kind:'empty',name:'Empty window',revision:1,project_ids:[],index_ids:[]}},
         {operation:'delete_context',id:'ctx_'+'11'.repeat(16),expected_revision:1},

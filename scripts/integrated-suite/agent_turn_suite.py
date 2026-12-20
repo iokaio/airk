@@ -175,6 +175,12 @@ def missing_mode_results(client, cases, results):
     return missing
 
 
+def whole_folder(rules, index, source):
+    """One rule that includes the complete registered folder."""
+    return ([{"at": rule["at"], "mode": rule["mode"]} for rule in rules]
+            == [{"at": {"index_id": index, "source_root_id": source, "path": ""}, "mode": "subtree"}])
+
+
 def rows_of(document, kind):
     pages = document.get("pages", [document])
     return [item["value"] for page in pages for item in page["page"]["items"] if item["kind"] == kind]
@@ -575,7 +581,7 @@ class Suite:
         self.fixture_namespace = request["key"]["namespace"]
         membership = self.native("fixture-members", "library", "list", "--kind", "memberships", "--index", index, "--all")
         [link] = rows_of(membership, "membership")
-        if link["index_id"] != index or len(link["scope"]) != 1 or link["scope"][0]["source_root_id"] != receipt["source_ids"][0]:
+        if link["index_id"] != index or not whole_folder(link["rules"], index, receipt["source_ids"][0]):
             raise ProductFailure("The fixture project did not bind its registered source")
         self.fixture_project = link["project_id"]
         deadline = time.monotonic() + 75
@@ -643,10 +649,9 @@ class Suite:
                 raise Blocked("Retirement refused because the fixture set identity changed")
             revision = projects[0]["page"]["revision"]
             links = self.fixture_catalog("fixture-set-members", "memberships", "--set", project, "--revision", revision)
-            expected_scope = [{"source_root_id": self.fixture_source, "kind": "subtree", "path": ""}]
             memberships = rows_of({"pages": links}, "membership")
             if (len(memberships) != 1 or memberships[0]["project_id"] != project
-                    or memberships[0]["index_id"] != index or memberships[0]["scope"] != expected_scope):
+                    or memberships[0]["index_id"] != index or not whole_folder(memberships[0]["rules"], index, self.fixture_source)):
                 raise Blocked("Retirement refused because the fixture index set has different members")
             operation = {"operation": "delete_project", "id": project,
                          **{f"expected_{kind}_revision": detail[f"{kind}_revision"]

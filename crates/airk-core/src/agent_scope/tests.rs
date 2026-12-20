@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::{
-    index_catalog::{PolicyReference, ScopeAtom},
+    group_rules::{
+        GroupRule, GroupSummary, RootWitness, RuleId, RuleMode, RuleReview, RuleReviewReason,
+    },
+    identity::Sha256Digest,
+    index_catalog::{PolicyReference, SourceRootId},
+    location_selection::Location,
     service::ProjectRegistration,
 };
 
@@ -43,20 +48,26 @@ fn set(byte: u8, name: &str) -> QueryProject {
         scope_revision: revision(1),
         defaults_revision: revision(1),
         default_indexes: Vec::new(),
+        group: GroupSummary::default(),
         description: None,
     }
 }
-fn member(set: u8, index: u8) -> Membership {
-    Membership {
+fn member(set: u8, index: u8) -> GroupMember {
+    let at = Location {
+        index_id: index_id(index),
+        source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([index; 16])),
+        path: String::new(),
+    };
+    GroupMember {
         project_id: set_id(set),
         index_id: index_id(index),
         revision: revision(1),
-        scope: vec![ScopeAtom {
-            source_root_id: crate::index_catalog::SourceRootId::from_identity(
-                Incarnation::from_bytes([index; 16]),
-            ),
-            kind: crate::index_catalog::PathScope::Subtree,
-            path: String::new(),
+        rules: vec![GroupRule {
+            id: RuleId::group(set_id(set), &at, RuleMode::Subtree),
+            at,
+            mode: RuleMode::Subtree,
+            reviewed_root: RootWitness(Sha256Digest::from_bytes([index; 32])),
+            review: None,
         }],
     }
 }
@@ -351,4 +362,35 @@ fn names_fall_back_to_a_unique_case_insensitive_match() {
         index_by_name(&catalog, &index_id(5).to_string()),
         Ok(index_id(5))
     );
+}
+
+/// A group is refused whole, also when only another member holds the rule that
+/// cannot be applied. A directly named folder is unaffected.
+#[test]
+fn a_group_in_review_or_with_a_rule_this_reader_cannot_apply_is_refused_whole() {
+    let mut listing = listing();
+    let web = [set_id(10).to_string()];
+    let docs = ["docs".to_string()];
+    let by_set = Requested::Named {
+        indexes: &[],
+        sets: &web,
+    };
+    assert_eq!(
+        resolve(&listing, by_set),
+        Ok(vec![index_id(1), index_id(2)])
+    );
+    listing.projects[0].group.rules = 3;
+    listing.projects[0].group.exclusions = 1;
+    assert_eq!(resolve(&listing, by_set), Err("selection_unavailable"));
+    listing.projects[0].group.exclusions = 0;
+    listing.projects[0].group.review = vec![RuleReview {
+        id: listing.memberships[2].rules[0].id,
+        review: RuleReviewReason::FolderRemoved,
+    }];
+    assert_eq!(resolve(&listing, by_set), Err("group_review_required"));
+    let direct = Requested::Named {
+        indexes: &docs,
+        sets: &[],
+    };
+    assert_eq!(resolve(&listing, direct), Ok(vec![index_id(1)]));
 }

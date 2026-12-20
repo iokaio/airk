@@ -364,6 +364,8 @@ fn fixture() -> Result<(
     };
     let instance = Incarnation::from_bytes([1; 16]);
     let mut registry = airk_host::catalog_test_fixture::authority_one(root.path(), instance)?;
+    let folder =
+        airk_host::catalog_test_fixture::empty_folder(&mut registry, root._owner.path(), 30)?;
     let (namespace, epoch) = registry.request_epoch()?;
     let project = QueryProjectId::from_identity(Incarnation::from_bytes([3; 16]));
     let create = CatalogRequest {
@@ -377,9 +379,10 @@ fn fixture() -> Result<(
             .catalog_state()?
             .context("fixture catalog absent")?
             .revision,
-        operation: CatalogOperation::CreateProject {
+        operation: CatalogOperation::CreateGroup {
             id: project,
             name: "Native coordinator fixture".into(),
+            rules: folder.rules(),
         },
     };
     let preview = registry.catalog_preview(&create)?;

@@ -6,6 +6,7 @@
 
 pub mod catalog_receipts;
 pub mod ctl;
+pub mod group_fixture;
 pub mod http;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub mod i4_fixture;

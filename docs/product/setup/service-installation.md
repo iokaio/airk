@@ -684,11 +684,11 @@ outcome; they do not submit an uncertain mutation again. The implementation is i
 [service checkpointing](../../../crates/airk-service/src/service_runtime/checkpoint.rs).
 Actual predecessor/version/OS campaign coverage remains a release gate.
 
-## Registry 13 and downgrade compatibility
+## Registry 14 and downgrade compatibility
 
-The current registry contract is **13**: it retains schema-12 physical catalog
-DDL while requiring in-process provider and embedded-default-source semantics.
-A version string, a copied SQLite file or unchanged DDL does not establish
+The current registry contract is **14**, and no other registry schema opens. An
+older or newer registry is refused with `service_registry_schema_unsupported` and
+left unchanged. A version string or a copied SQLite file does not establish
 compatibility. Required registry/authority/policy capabilities are read from
 retained state and compared with the candidate's native self-test before an
 unsupported target can take over. `runtime_state_contract_unsupported` preserves

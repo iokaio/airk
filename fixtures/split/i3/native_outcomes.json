@@ -326,9 +326,10 @@
           "request": {
             "expected_catalog_revision": 3,
             "operation": {
+              "expected_definition_revision": 1,
               "id": "prj_02020202020202020202020202020202",
               "name": "Docs",
-              "operation": "create_project"
+              "operation": "rename_project"
             }
           }
         }
@@ -340,9 +341,10 @@
         "request": {
           "expected_catalog_revision": 3,
           "operation": {
+            "expected_definition_revision": 1,
             "id": "prj_02020202020202020202020202020202",
             "name": "Docs",
-            "operation": "create_project"
+            "operation": "rename_project"
           }
         }
       }
@@ -357,9 +359,10 @@
         "file_data_changes": false,
         "next_revision": 4,
         "operation": {
+          "expected_definition_revision": 1,
           "id": "prj_02020202020202020202020202020202",
           "name": "Docs",
-          "operation": "create_project"
+          "operation": "rename_project"
         },
         "request_digest": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
       },

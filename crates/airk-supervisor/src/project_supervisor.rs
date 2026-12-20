@@ -1969,20 +1969,19 @@ WorkerAdmission {
                                 );
                             }
                         }
-                        // Source admission gets the existing writer opportunity first.
-                        // Store also fences Vector admission transactionally, including
-                        // admissible source projects beyond this bounded source page.
-                        if !checkpointing && let Ok(due) = registry.due_background_jobs(background_after, now_ms, 8) {
+                        // A watched source change was admitted above; now the saved
+                        // source passes that no job has accepted yet.
+                        if !checkpointing && let Ok(due) = registry.due_background_jobs(background_after, 8) {
                             background_after = if due.len() == 8 {
                                 due.last().map(|item| item.0)
                             } else {
                                 None
                             };
-                            for (project, revision, kind) in due {
+                            for (project, revision) in due {
                                 if !background_engine_admitted(registry, project) { continue; }
                                 if let Ok(nonce) = new_instance_id() {
                                     let _ = registry.enqueue_background_job(
-                                        project, revision, kind, instance, nonce, now_ms,
+                                        project, revision, instance, nonce,
                                     );
                                 }
                             }
@@ -2157,16 +2156,6 @@ WorkerAdmission {
                             registry.as_ref().and_then(|registry| {
                                 let (plan_paused, plan_canceled) =
                                     registry.maintenance_job_control(grant.job).ok()?;
-                                let yield_to_source = registry
-                                    .source_yield_requested(*project, grant.job, now_ms)
-                                    .unwrap_or_else(|_| {
-                                        log.record_code(
-                                            airk_core::service_logs::LogKind::MetadataUnavailable,
-                                            Some(*project), None,
-                                            Some("source_yield_observation_failed"),
-                                        );
-                                        false
-                                    });
                                 Some(protocol::WorkControl {
                                     grant: grant.id,
                                     paused: plan_paused
@@ -2174,7 +2163,6 @@ WorkerAdmission {
                                             && !registry.job_runs_while_paused(grant.job).ok()?),
                                     canceled: plan_canceled
                                         || registry.cancellation_requested(grant.job).ok()?,
-                                    yield_to_source,
                                 })
                             })
                         });

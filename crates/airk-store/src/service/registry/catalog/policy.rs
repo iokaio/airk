@@ -16,22 +16,9 @@ use airk_core::{
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-/// Native scheduler selector, chosen before preparing SQL so legacy policy-0
-/// registries never reference a policy-1 table. Pending source/vector jobs remain
-/// queued without consuming attempts while the exact retained-removal job runs.
-pub(in crate::service::registry) fn job_eligibility(db: &Connection) -> Result<&'static str> {
-    let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    ensure!(
-        matches!(version, 11..=13),
-        "unsupported source policy scheduler format"
-    );
-    if version == 11 || super::state(db)?.policy_contract == 0 {
-        return Ok("1");
-    }
-    Ok(
-        "NOT EXISTS(SELECT 1 FROM index_definitions policy_index JOIN index_source_policies policy_state ON policy_state.index_id=policy_index.id WHERE policy_index.active_registration=j.project AND json_extract(policy_state.payload,'$.application') IS NULL AND json_extract(policy_state.payload,'$.job')<>j.id)",
-    )
-}
+/// Native scheduler selector. Pending source jobs remain queued without
+/// consuming attempts while the exact retained-removal job runs.
+pub(in crate::service::registry) const JOB_ELIGIBILITY: &str = "NOT EXISTS(SELECT 1 FROM index_definitions policy_index JOIN index_source_policies policy_state ON policy_state.index_id=policy_index.id WHERE policy_index.active_registration=j.project AND json_extract(policy_state.payload,'$.application') IS NULL AND json_extract(policy_state.payload,'$.job')<>j.id)";
 
 pub(super) fn impact(db: &Connection, request: &CatalogRequest) -> Result<Option<PolicyImpact>> {
     let CatalogOperation::ChangeIndexPolicy { id, change, .. } = &request.operation else {
@@ -54,7 +41,7 @@ pub(super) fn impact(db: &Connection, request: &CatalogRequest) -> Result<Option
         .find(|root| root.id == selector.source_root_id)
         .context("policy selector root unavailable")?;
     let target = std::path::Path::new(&root.canonical_path).join(&selector.path);
-    let mut projects=db.prepare("SELECT project_id FROM project_index_memberships WHERE index_id=?1 ORDER BY project_id LIMIT 33")?;
+    let mut projects=db.prepare("SELECT DISTINCT project_id FROM group_rules WHERE index_id=?1 ORDER BY project_id LIMIT 33")?;
     let projects = projects
         .query_map([id.to_string()], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -286,7 +273,7 @@ pub(super) fn mutate(db: &Connection, request: &CatalogRequest) -> Result<()> {
         policy.as_ref() == &after && *work_operation == operation_id,
         "source policy job differs from reviewed canonical transition"
     );
-    super::apply_policy_v1_layout(db)?;
+    super::record_policy_contract(db)?;
     super::super::jobs::require_request_capacity(db)?;
     let work = ConfigurationWork {
         engine: *engine_identity,
@@ -405,19 +392,15 @@ pub(in crate::service::registry) fn validate_result(
     Ok(())
 }
 
-/// Selected retired backing only; no library scan and no legacy policy table.
+/// Selected retired backing only; no library scan.
 pub(in crate::service::registry) fn retired_for_binding(
     db: &Connection,
     binding: airk_core::service::ProjectBinding,
 ) -> Result<Option<PolicySnapshot>> {
-    let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version == 11 {
+    if !super::admitted(db)? {
         return Ok(None);
     }
     super::validate_existing(db)?;
-    if super::state(db)?.policy_contract == 0 {
-        return Ok(None);
-    }
     let id: Option<String> = db.query_row(
         "SELECT id FROM index_definitions WHERE legacy_binding=?1 AND active_registration=?1 AND tombstone=1",
         [binding.to_string()], |row| row.get(0),
@@ -503,16 +486,10 @@ impl ServiceRegistry {
             (1..=64).contains(&limit),
             "invalid policy completion reconciliation limit"
         );
-        let version: u32 = self
-            .connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version == 11 {
+        if !super::admitted(&self.connection)? {
             return Ok(Vec::new());
         }
         super::validate_existing(&self.connection)?;
-        if super::state(&self.connection)?.policy_contract == 0 {
-            return Ok(Vec::new());
-        }
         let mut statement=self.connection.prepare("SELECT p.index_id,json_extract(p.payload,'$.operation_id') FROM index_source_policies p JOIN service_jobs j ON j.id=json_extract(p.payload,'$.job') WHERE j.state='succeeded' AND EXISTS(SELECT 1 FROM service_configuration c WHERE c.job=j.id AND json_extract(c.payload,'$.request.configuration.operation')='apply_source_policy') AND (json_extract(p.payload,'$.application_job') IS NULL OR json_extract(p.payload,'$.application_job')<>json_extract(p.payload,'$.job')) ORDER BY p.index_id LIMIT ?1")?;
         let selected = statement
             .query_map([i64::try_from(limit)?], |row| {

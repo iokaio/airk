@@ -3,7 +3,7 @@ use super::*;
 use airk_core::identity::Sha256Digest;
 use airk_core::{
     catalog_management::CatalogSource,
-    index_catalog::{Membership, PathScope, QueryProjectId, ScopeAtom},
+    index_catalog::{QueryProject, QueryProjectId},
 };
 
 fn index(byte: u8) -> IndexId {
@@ -47,27 +47,40 @@ fn page(selection: &WindowScopeSelection, items: Vec<CatalogItem>) -> CatalogPag
     }
 }
 
-fn member(
+/// The entry of a group with these subtrees, or its member in the folder.
+fn detail(
     selection: &WindowScopeSelection,
-    project_id: QueryProjectId,
-    atoms: &[(u8, PathScope, &str)],
+    entity: &CatalogEntity,
+    subtrees: &[(u8, &str)],
 ) -> CatalogDetail {
+    let scope = CatalogRevision::try_from(3).unwrap();
+    let item = match *entity {
+        CatalogEntity::Project { id } => CatalogItem::Project(QueryProject {
+            id,
+            name: "Fixture".into(),
+            definition_revision: CatalogRevision::INITIAL,
+            scope_revision: scope,
+            defaults_revision: CatalogRevision::INITIAL,
+            default_indexes: Vec::new(),
+            description: None,
+            group: Default::default(),
+        }),
+        CatalogEntity::Membership {
+            project_id,
+            index_id,
+        } => {
+            assert_eq!(index_id, index(1));
+            let subtrees: Vec<_> = subtrees.iter().map(|&(r, path)| (root(r), path)).collect();
+            CatalogItem::Membership(airk_host::catalog_test_fixture::subtree_member(
+                project_id, index_id, scope, &subtrees,
+            ))
+        }
+        _ => panic!("expected a group lookup"),
+    };
     CatalogDetail {
         namespace: selection.namespace,
         revision: selection.expected_catalog_revision,
-        item: Some(CatalogItem::Membership(Membership {
-            project_id,
-            index_id: index(1),
-            revision: CatalogRevision::try_from(3).unwrap(),
-            scope: atoms
-                .iter()
-                .map(|&(r, kind, path)| ScopeAtom {
-                    source_root_id: root(r),
-                    kind,
-                    path: path.into(),
-                })
-                .collect(),
-        })),
+        item: Some(item),
     }
 }
 
@@ -92,31 +105,22 @@ fn recording_uses_only_whole_enabled_roots_of_granted_projects() -> Result<()> {
         selection.expected_catalog_revision,
         page,
         |entity| {
-            let CatalogEntity::Membership {
-                project_id,
-                index_id,
-            } = *entity
-            else {
-                panic!("expected membership lookup")
+            let project_id = match *entity {
+                CatalogEntity::Membership { project_id, .. } => {
+                    looked_up.push(project_id);
+                    project_id
+                }
+                CatalogEntity::Project { id } => id,
+                _ => panic!("expected a group lookup"),
             };
-            assert_eq!(index_id, index(1));
-            looked_up.push(project_id);
-            let atoms: &[(u8, PathScope, &str)] = if project_id == project(2) {
-                &[
-                    (1, PathScope::Subtree, ""),
-                    (3, PathScope::Subtree, "prefix"),
-                    (4, PathScope::Subtree, ""),
-                ]
+            let subtrees: &[(u8, &str)] = if project_id == project(2) {
+                &[(1, ""), (3, "prefix"), (4, "")]
             } else if project_id == project(3) {
-                &[
-                    (2, PathScope::Subtree, ""),
-                    (3, PathScope::Exact, "file.txt"),
-                    (5, PathScope::Subtree, ""),
-                ]
+                &[(2, ""), (3, "other"), (5, "")]
             } else {
                 panic!("recording consulted an ungranted project");
             };
-            Ok(member(&selection, project_id, atoms))
+            Ok(detail(&selection, entity, subtrees))
         },
     )?;
     assert_eq!(looked_up, [project(2), project(3)]);
@@ -129,23 +133,18 @@ fn recording_uses_only_whole_enabled_roots_of_granted_projects() -> Result<()> {
 
 #[test]
 fn recording_keeps_partial_grants_without_inventing_whole_roots() {
-    for (kind, path) in [
-        (PathScope::Subtree, "prefix"),
-        (PathScope::Exact, "file.txt"),
-    ] {
-        let selection = selection(&[2]);
-        let result = recording_roots(
-            index(1),
-            &selection,
-            selection.expected_catalog_revision,
-            page(&selection, vec![source(1, 1, true)]),
-            |_| Ok(member(&selection, project(2), &[(1, kind, path)])),
-        );
-        assert!(
-            result.unwrap().is_empty(),
-            "partial grants have no whole roots"
-        );
-    }
+    let partial = selection(&[2]);
+    let result = recording_roots(
+        index(1),
+        &partial,
+        partial.expected_catalog_revision,
+        page(&partial, vec![source(1, 1, true)]),
+        |entity| Ok(detail(&partial, entity, &[(1, "prefix")])),
+    );
+    assert!(
+        result.unwrap().is_empty(),
+        "partial grants have no whole roots"
+    );
     let selection = selection(&[]);
     let result = recording_roots(
         index(1),
@@ -165,8 +164,8 @@ fn recording_refuses_membership_from_another_catalog_revision() {
         &selection,
         selection.expected_catalog_revision,
         page(&selection, vec![source(1, 1, true)]),
-        |_| {
-            let mut detail = member(&selection, project(2), &[(1, PathScope::Subtree, "")]);
+        |entity| {
+            let mut detail = detail(&selection, entity, &[(1, "")]);
             detail.revision = CatalogRevision::try_from(14).unwrap();
             Ok(detail)
         },

@@ -155,30 +155,6 @@ pub(super) fn associate_job(
     )?;
     Ok(())
 }
-pub(super) const SCHEMA:&str="
-CREATE TABLE IF NOT EXISTS service_plans(
-    seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL CHECK(length(id)=64),
-    request BLOB NOT NULL CHECK(length(request)<=20000),engine TEXT NOT NULL CHECK(length(engine)=64),phase TEXT NOT NULL,
-    paused INTEGER NOT NULL CHECK(paused IN(0,1)),paused_at INTEGER NOT NULL CHECK(paused_at>=0),canceled INTEGER NOT NULL CHECK(canceled IN(0,1)),
-    preview TEXT,fallback_approved INTEGER NOT NULL CHECK(fallback_approved IN(0,1)),outcome TEXT,
-    inspection_until INTEGER NOT NULL CHECK(inspection_until>=0),created_ms INTEGER NOT NULL CHECK(created_ms>=0),updated_ms INTEGER NOT NULL CHECK(updated_ms>=0));
-CREATE TABLE IF NOT EXISTS service_plan_requests(
-    namespace TEXT NOT NULL,epoch INTEGER NOT NULL,nonce TEXT NOT NULL,caller TEXT NOT NULL,
-    plan TEXT NOT NULL REFERENCES service_plans(id) ON DELETE CASCADE,
-    PRIMARY KEY(namespace,epoch,nonce,caller)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS service_plan_items(
-    plan TEXT NOT NULL REFERENCES service_plans(id) ON DELETE CASCADE,
-    project TEXT NOT NULL REFERENCES projects(binding),phase TEXT NOT NULL,payload BLOB NOT NULL CHECK(length(payload)<=16384),
-    attempts INTEGER NOT NULL CHECK(attempts BETWEEN 0 AND 3),next_ms INTEGER NOT NULL CHECK(next_ms>=0),
-    PRIMARY KEY(plan,project)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS service_plan_items_stage ON service_plan_items(plan,phase,project);
-CREATE TABLE IF NOT EXISTS service_plan_jobs(
-    plan TEXT NOT NULL,project TEXT NOT NULL,step TEXT NOT NULL CHECK(step IN('inspect','action')),
-    job TEXT NOT NULL REFERENCES service_jobs(id) ON DELETE CASCADE,
-    FOREIGN KEY(plan,project) REFERENCES service_plan_items(plan,project) ON DELETE CASCADE,
-    PRIMARY KEY(plan,project,step)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS service_plan_jobs_job ON service_plan_jobs(job);";
-
 fn linked_items(
     connection: &Connection,
     job: Sha256Digest,

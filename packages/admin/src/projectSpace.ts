@@ -2,6 +2,7 @@
 import type { WindowScopeSelection } from '../../contracts-gen/i3';
 import type { NativeDiagnostic } from '../../ui/src/errorCatalog';
 import { call, callProject, type CallResult } from './api';
+import { groupRules, unreadableRules } from './catalogRequests';
 import { body, isCatalogId, isDigest, isIncarnation, OPS } from './operations';
 import { TERMS } from '../../ui/src/terms';
 import { array, absoluteRoot, fields, string } from '../../ui/src/workbench/search';
@@ -132,14 +133,13 @@ export async function describeProjectScope(id: string, check: () => void): Promi
     if (project.state === 'not_found' || project.revision === null || !project.members.length) return project;
     try {
       const rows = await projectCatalogRows('memberships', check, { namespace: project.namespace, revision: project.revision }, { projectId: id });
+      // AIRK refuses to read such a project as a whole, so no path of it is known here.
+      const unreadable = unreadableRules(rows);
+      if (unreadable) throw Error(unreadable);
       const scope = rows.flatMap(row => {
-        if (row.project_id !== id || typeof row.index_id !== 'string' || !Array.isArray(row.scope)) throw Error('AIRK answered about another project. Reload the page.');
-        const index = row.index_id;
-        return row.scope.map((value): ScopePath => {
-          const { source_root_id: folder, kind, path } = fields(value);
-          if (typeof folder !== 'string' || (kind !== 'exact' && kind !== 'subtree') || typeof path !== 'string') throw Error('The service returned an invalid project folder.');
-          return { index, folder, kind, path };
-        });
+        const rules = row.project_id === id ? groupRules(row) : null;
+        if (rules === null) throw Error('AIRK answered about another project. Reload the page.');
+        return rules.map(({ at }): ScopePath => ({ index: at.index_id, folder: at.source_root_id, kind: 'subtree', path: at.path }));
       });
       return { ...project, scope };
     } catch {

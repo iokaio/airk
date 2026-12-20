@@ -51,8 +51,6 @@ const JOB_KIND: Record<string, string> = {
   repair: 'Repair',
   index: 'Indexing',
   reconcile: 'Reconciliation',
-  vectors: 'Vector build',
-  model_setup: 'Model setup',
   configure: 'Configuration',
   verify: 'Verification',
   rebuild: 'Rebuild',

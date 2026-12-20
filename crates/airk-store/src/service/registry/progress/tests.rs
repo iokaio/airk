@@ -141,7 +141,7 @@ fn retained_progress_rejects_persisted_vector_count_fields() -> Result<()> {
         ProjectRegistration::new("/source".into(), "/derived".into(), "fixture".into())?;
     let project = registration.binding;
     registry.register(&registration)?;
-    let job = registry.enqueue_internal(project, service, JobKind::Vectors, nonce(2))?;
+    let job = registry.enqueue_internal(project, service, JobKind::Index, nonce(2))?;
     let mut lease = ProjectLease::acquire(root.path(), project)?;
     let identity = WorkerIdentity {
         service,

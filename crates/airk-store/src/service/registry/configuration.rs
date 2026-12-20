@@ -9,11 +9,6 @@ use airk_core::{
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 
-pub(super) const SCHEMA: &str = "CREATE TABLE service_configuration(
-    job TEXT PRIMARY KEY REFERENCES service_jobs(id) ON DELETE CASCADE,
-    payload BLOB NOT NULL CHECK(length(payload)<=16640),
-    result BLOB NOT NULL CHECK(length(result)=16392));";
-
 /// Successfully read bytes are damaged, not an absent result. SQL/ownership
 /// failures must never acquire this classification or become retry permission.
 #[derive(Debug)]
@@ -45,37 +40,6 @@ pub(super) fn write_result(connection: &Connection, job: Sha256Digest, bytes: &[
     blob.write_all(&u32::try_from(bytes.len())?.to_be_bytes())?;
     blob.write_all(bytes)?;
     blob.close()?;
-    Ok(())
-}
-
-pub(super) fn migrate_v3(connection: &Connection) -> Result<()> {
-    connection
-        .execute_batch("ALTER TABLE service_configuration RENAME TO service_configuration_v3;")?;
-    connection.execute_batch(SCHEMA)?;
-    let mut statement=connection.prepare("SELECT job,substr(payload,1,16641),substr(result,1,16385) FROM service_configuration_v3 LIMIT 1025")?;
-    let mut rows = statement.query([])?;
-    let mut count = 0;
-    while let Some(row) = rows.next()? {
-        count += 1;
-        ensure!(count <= 1024, "configuration migration exceeds job budget");
-        let job: String = row.get(0)?;
-        let payload: Vec<u8> = row.get(1)?;
-        let result: Option<Vec<u8>> = row.get(2)?;
-        ensure!(payload.len() <= 16640, "configuration work exceeds budget");
-        let work: ConfigurationWork = serde_json::from_slice(&payload)?;
-        work.request.validate()?;
-        connection.execute(
-            "INSERT INTO service_configuration VALUES(?1,?2,zeroblob(16392))",
-            params![job, payload],
-        )?;
-        if let Some(result) = result {
-            let _: serde_json::Value = serde_json::from_slice(&result)?;
-            write_result(connection, job.parse()?, &result)?;
-        }
-    }
-    drop(rows);
-    drop(statement);
-    connection.execute_batch("DROP TABLE service_configuration_v3;")?;
     Ok(())
 }
 
@@ -132,7 +96,7 @@ pub(super) fn insert(
         params![job.to_string(), bytes],
     )?;
     connection.execute(
-        "INSERT OR IGNORE INTO service_background VALUES(?1,0,0,0)",
+        "INSERT OR IGNORE INTO service_background VALUES(?1,0,0)",
         [super::jobs::record(connection, job)?.project.to_string()],
     )?;
     Ok(())
@@ -291,12 +255,7 @@ impl ServiceRegistry {
             configuration => configuration.requests_source_pass(),
         };
         if source_pass {
-            super::background::set(
-                &transaction,
-                lease.binding,
-                airk_core::service::JobKind::Index,
-                true,
-            )?;
+            super::background::set(&transaction, lease.binding, true)?;
         }
         transaction.commit()?;
         Ok(())
@@ -409,7 +368,7 @@ mod tests {
         );
         let mut lease = ProjectLease::acquire(&registry.root, selected.binding)?;
         registry.admit_worker(&mut lease)?;
-        registry.set_background_pending(&lease, JobKind::Vectors, true)?;
+        registry.set_background_pending(&lease, true)?;
         assert!(
             registry.claim_job_id(&lease, pending.id)?.is_none(),
             "unregister must not resume queued source work"
@@ -745,21 +704,6 @@ mod tests {
             engine,
         )?;
         let namespace = registry.saved_request_epoch()?;
-        registry.connection.execute_batch(
-            "ALTER TABLE service_configuration RENAME TO configuration_v4;
-             CREATE TABLE service_configuration(
-                 job TEXT PRIMARY KEY REFERENCES service_jobs(id) ON DELETE CASCADE,
-                 payload BLOB NOT NULL CHECK(length(payload)<=16640),
-                 result BLOB CHECK(result IS NULL OR length(result)<=16384)) WITHOUT ROWID;
-             INSERT INTO service_configuration SELECT job,payload,NULL FROM configuration_v4;
-             DROP TABLE configuration_v4;
-             DROP TABLE service_watch_traversal; ALTER TABLE projects DROP COLUMN cleanup_guard; ALTER TABLE projects DROP COLUMN registered;
-             PRAGMA user_version=3;",
-        )?;
-        registry.connection.execute(
-            "UPDATE service_configuration SET result=?1 WHERE job=?2",
-            params![serde_json::to_vec(&result)?, accepted.id.to_string()],
-        )?;
         drop(lease);
         drop(registry);
         let mut registry = open(temporary.path(), Incarnation::from_bytes([9; 16]))?;
@@ -1042,38 +986,6 @@ mod tests {
                 .unwrap_err()
                 .is::<JobError>()
         );
-        Ok(())
-    }
-    #[test]
-    fn version_two_upgrade_preserves_authority_and_missing_completed_table_is_never_recreated()
-    -> Result<()> {
-        let temporary = tempfile::tempdir()?;
-        let caller = Incarnation::from_bytes([1; 16]);
-        let mut registry = open(temporary.path(), caller)?;
-        let project = project(temporary.path())?;
-        registry.register(&project)?;
-        let key = key(&mut registry, 1)?;
-        let job = registry.enqueue(project.binding, caller, &key, JobKind::Index)?;
-        registry
-            .connection
-            .execute_batch("DROP TABLE service_configuration; DROP TABLE service_watch_traversal; ALTER TABLE projects DROP COLUMN cleanup_guard; ALTER TABLE projects DROP COLUMN registered; PRAGMA user_version=2;")?;
-        drop(registry);
-        let mut registry = open(temporary.path(), Incarnation::from_bytes([9; 16]))?;
-        assert_eq!(registry.incarnation()?, caller);
-        assert_eq!(
-            registry
-                .enqueue(project.binding, caller, &key, JobKind::Index)?
-                .id,
-            job.id
-        );
-        registry
-            .connection
-            .execute_batch("DROP TABLE service_configuration;")?;
-        drop(registry);
-        let database = temporary.path().join("control/service-1.4.sqlite3");
-        let before = std::fs::read(&database)?;
-        assert!(open(temporary.path(), caller).is_err());
-        assert_eq!(std::fs::read(database)?, before);
         Ok(())
     }
     #[test]

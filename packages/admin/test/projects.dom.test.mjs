@@ -169,15 +169,22 @@ test('a Workbench tab that misses sign-out clears its Search at the next refused
 
 const shows = text => `document.querySelector('main')?.innerText.includes(${JSON.stringify(text)})`;
 
+/** One whole folder of an index, as a saved project names it. */
+const folder = (index_id, source_root_id) => ({ at: { index_id, source_root_id, path: '' }, mode: 'subtree' });
+/** A member as the service returns it: the rules of one index, with the witness of each reviewed folder. */
+const memberOf = (project_id, index_id, rules) => ({ kind: 'membership', value: { project_id, index_id, revision: 4,
+  rules: rules.map((rule, at) => ({ id: 'rule_' + String(at).padStart(32, '0'), ...rule, reviewed_root: 'e7'.repeat(32) })) } });
+const projectOf = (id, name, rules) => ({ kind: 'project', value: { id, name, definition_revision: 1, scope_revision: 4, defaults_revision: 1,
+  default_indexes: [], group: { rules, repositories: 0, exclusions: 0 } } });
+
 /** A catalog that holds one index, and the projects that contain it. */
 function catalogOf(projects, revision) {
   const index = { id: indexId, name: 'Field Notes', tombstone: false, source_import: 'complete',
     backing: { root: source, data_root: 'C:\\AIRK\\Indexes', collection: 'field-notes', binding: 'c7'.repeat(32) } };
   const items = {
-    projects: projects.map(([id, name]) => ({ kind: 'project', value: { id, name } })),
+    projects: projects.map(([id, name]) => projectOf(id, name, 1)),
     indexes: [{ kind: 'index', value: index }],
-    memberships: projects.map(([id]) => ({ kind: 'membership', value: { project_id: id, index_id: indexId,
-      scope: [{ source_root_id: sourceId, kind: 'subtree', path: '' }] } })),
+    memberships: projects.map(([id]) => memberOf(id, indexId, [folder(indexId, sourceId)])),
     sources: [{ kind: 'source', value: { id: sourceId, index_id: indexId, canonical_path: source, enabled: true, owner: true, aliases: [] } }],
   };
   return {
@@ -408,8 +415,11 @@ test('a link names one project or one index, opens it and leaves the address', o
     assert.equal(await browser.evaluate("[...document.querySelectorAll('main h1')].find(node => node.checkVisibility()).textContent"), 'Add a folder');
   }));
 
+/** The index that a form offers. */
+const offeredIndex = `document.querySelector('main select option[value="${indexId}"]').closest('select')`;
+
 test('creating, renaming and deleting a project are each reviewed before they are sent', options, () =>
-  withCatalog(twoProjects, async ({ browser, fixture, state, see, click, fill, type }) => {
+  withCatalog(twoProjects, async ({ browser, fixture, state, see, click, fill, type, choose }) => {
     const review = '02'.repeat(16), digest = 'd4'.repeat(32);
     state.respond = (operation, body) => operation === 'catalog.preview' ? { envelope: { review, result: { status: 'catalog_preview', preview_digest: digest,
         preview: { before: [], after: [] } } } }
@@ -420,11 +430,17 @@ test('creating, renaming and deleting a project are each reviewed before they ar
     assert.equal(await browser.evaluate(`(${button('Review new project')}).disabled`), true);
     await see(shows('Enter a name first.'));
     await fill('Project name', 'Month-end close');
+    // A project searches at least one index, so there is nothing to review until one is chosen.
+    await see(shows('Choose an index first.'));
+    assert.equal(await browser.evaluate(`(${button('Review new project')}).disabled`), true);
+    await choose(offeredIndex, indexId);
+    await see(shows('Month-end close will be able to search this folder and its contents:'));
     await click('Review new project');
     await see(shows('Create Month-end close'));
     const { operation: { id, ...operation }, ...request } = sent('catalog.preview').at(-1).catalog_preview.request;
     assert.match(id, /^prj_[0-9a-f]{32}$/);
-    assert.deepEqual({ ...request, operation }, { expected_catalog_revision: 13, operation: { operation: 'create_project', name: 'Month-end close' } });
+    assert.deepEqual({ ...request, operation }, { expected_catalog_revision: 13, operation: { operation: 'create_group', name: 'Month-end close',
+      rules: [folder(indexId, sourceId)] } });
     assert.equal(sent('catalog.apply').length, 0);
     await click('Cancel');
     await see(chosen(notes));
@@ -444,7 +460,7 @@ test('creating, renaming and deleting a project are each reviewed before they ar
   }, projectsPage));
 
 test('a change AIRK could not confirm can be checked, and leads on once it is confirmed', options, () =>
-  withCatalog(twoProjects, async ({ browser, fixture, state, see, click, fill }) => {
+  withCatalog(twoProjects, async ({ browser, fixture, state, see, click, fill, choose }) => {
     const review = '02'.repeat(16), digest = 'd4'.repeat(32);
     let receipt = null, fence = null;
     state.respond = (operation, body) => {
@@ -459,6 +475,7 @@ test('a change AIRK could not confirm can be checked, and leads on once it is co
     const sent = operation => fixture.requests.filter(call => call.operation === operation).map(call => call.body);
     await click('Create project');
     await fill('Project name', 'Month-end close');
+    await choose(offeredIndex, indexId);
     await click('Review new project');
     await see(shows('Create Month-end close'));
     await click('Create project');
@@ -489,8 +506,36 @@ test('a change AIRK could not confirm can be checked, and leads on once it is co
     assert.equal(sent('catalog.apply').length, 1);
   }, projectsPage));
 
+/** Field Notes together with a second index, so that one of them can be removed. */
+function withLedger() {
+  const ledger = { index: 'idx_' + '51'.repeat(16), source: 'src_' + '52'.repeat(16) };
+  const items = {
+    projects: [projectOf(notes, 'Field Notes', 2)],
+    memberships: [memberOf(notes, indexId, [folder(indexId, sourceId)]), memberOf(notes, ledger.index, [folder(ledger.index, ledger.source)])],
+  };
+  return { ledger, catalog: { ...twoProjects, page: kind => items[kind]
+    ? { status: 'catalog_page', page: { namespace, revision: 13, items: items[kind], continuation: null } } : twoProjects.page(kind) } };
+}
+
+test('removing an index sends every other rule back, and the last index cannot be removed', options, async () => {
+  const { ledger, catalog } = withLedger(), review = '07'.repeat(16);
+  await withCatalog(catalog, async ({ fixture, state, see, click }) => {
+    state.respond = operation => operation === 'catalog.preview' ? { envelope: { review, result: { status: 'catalog_preview',
+      preview_digest: 'd4'.repeat(32), preview: { before: [], after: [] } } } } : undefined;
+    await click('Remove Field Notes…');
+    await see(`[...document.querySelectorAll('form.confirm input')].some(node => node.checkVisibility())`);
+    const { operation } = fixture.requests.find(call => call.operation === 'catalog.preview').body.catalog_preview.request;
+    assert.deepEqual(operation, { operation: 'set_group_rules', id: notes, expected_scope_revision: 4, rules: [folder(ledger.index, ledger.source)] });
+  }, projectsPage);
+  await withCatalog(twoProjects, async ({ fixture, see, click }) => {
+    await click('Remove Field Notes…');
+    await see(shows('A project needs at least one index. To stop using Field Notes, delete it in Project settings.'));
+    assert.equal(fixture.requests.some(call => call.operation === 'catalog.preview'), false);
+  }, projectsPage);
+});
+
 test('a confirmed change is sent once, while it is slow and after its reply was lost', options, () =>
-  withCatalog(twoProjects, async ({ browser, fixture, state, see, click, press, type }) => {
+  withCatalog(withLedger().catalog, async ({ browser, fixture, state, see, click, press, type }) => {
     const review = '05'.repeat(16);
     let lose;
     const lost = new Promise(resolve => { lose = resolve; });
@@ -619,18 +664,18 @@ function twoPagesOfFolders(catalog) {
     return { ...first, page: { ...first.page, items: [{ kind: 'source', value: { id: second, index_id: indexId, canonical_path: 'C:\\Projects\\Invoices', enabled: true, owner: false, aliases: ['invoices'] } }] } };
   } };
 }
-const bothFolders = [{ source_root_id: sourceId, kind: 'subtree', path: '' }, { source_root_id: 'src_' + '19'.repeat(16), kind: 'subtree', path: '' }];
+const bothFolders = [folder(indexId, sourceId), folder(indexId, 'src_' + '19'.repeat(16))];
 
 test('an index whose folders take two pages is added to a project with all of them', options, () => {
-  const empty = { ...catalogOf([[payments, 'Payments']], 13) };
-  const page = empty.page;
-  empty.page = (kind, request) => kind === 'memberships' ? { status: 'catalog_page', page: { namespace, revision: 13, items: [], continuation: null } }
-    : kind === 'projects' ? { status: 'catalog_page', page: { namespace, revision: 13, continuation: null,
-      items: [{ kind: 'project', value: { id: payments, name: 'Payments', scope_revision: 4 } }] } } : page(kind, request);
-  return withCatalog(twoPagesOfFolders(empty), async ({ browser, fixture, see, click, choose }) => {
+  const held = folder('idx_' + '51'.repeat(16), 'src_' + '52'.repeat(16));
+  const other = { ...catalogOf([[payments, 'Payments']], 13) };
+  const page = other.page;
+  other.page = (kind, request) => kind === 'memberships' ? { status: 'catalog_page', page: { namespace, revision: 13, continuation: null,
+    items: [memberOf(payments, held.at.index_id, [held])] } } : page(kind, request);
+  return withCatalog(twoPagesOfFolders(other), async ({ browser, fixture, see, click, choose }) => {
     await see(chosen(payments));
     await click('Add index');
-    await choose(`document.querySelector('main select option[value="${indexId}"]').closest('select')`, indexId);
+    await choose(offeredIndex, indexId);
     await see(shows('Payments will be able to search these folders and their contents:'));
     assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll('[aria-label="Folders this project can search"] li')].map(row => row.innerText.trim())`),
       ['C:\\Projects\\Field Notes', 'C:\\Projects\\Invoices']);
@@ -638,7 +683,8 @@ test('an index whose folders take two pages is added to a project with all of th
     await click('Review adding this index');
     const until = Date.now() + 5000;
     while (!fixture.requests.some(call => call.operation === 'catalog.preview')) { assert.ok(Date.now() < until, 'the change was not reviewed'); await browser.evaluate('true'); }
-    assert.deepEqual(fixture.requests.find(call => call.operation === 'catalog.preview').body.catalog_preview.request.operation.membership.scope, bothFolders);
+    assert.deepEqual(fixture.requests.find(call => call.operation === 'catalog.preview').body.catalog_preview.request.operation,
+      { operation: 'set_group_rules', id: payments, expected_scope_revision: 4, rules: [held, ...bothFolders] });
   }, projectsPage);
 });
 
@@ -653,15 +699,13 @@ test('Make this folder searchable reads every page of folders', options, () =>
       }
       if (operation === 'catalog.apply') return { envelope: { request: { nonce: review, state: 'completed' }, result: { status: 'catalog_applied',
         receipt: { operation_id: review, entity: { kind: 'project', id: project } } } } };
-      if (operation === 'catalog.detail' && body.catalog_detail.entity.kind === 'project') return { envelope: { result: { status: 'catalog_detail',
-        detail: { namespace, revision: 13, item: { kind: 'project', value: { id: project, name: 'Field Notes', scope_revision: 1 } } } } } };
       return undefined;
     };
     await openIndex(ui);
     await ui.click('Make this folder searchable');
     await ui.see(shows('can search this folder in the project “Field Notes”'));
-    const [, added] = ui.fixture.requests.filter(call => call.operation === 'catalog.preview').map(call => call.body.catalog_preview.request.operation);
-    assert.deepEqual(added.membership.scope, bothFolders);
+    const changes = ui.fixture.requests.filter(call => call.operation === 'catalog.preview').map(call => call.body.catalog_preview.request.operation);
+    assert.deepEqual(changes, [{ operation: 'create_group', id: project, name: 'Field Notes', rules: bothFolders }]);
     const reads = ui.fixture.requests.filter(call => call.operation === 'catalog.page' && call.body.catalog_page.request.kind === 'sources').map(call => call.body.catalog_page.request.after);
     assert.ok(reads.some(after => after?.after === 'second'));
   }));

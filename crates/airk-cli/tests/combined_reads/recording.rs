@@ -304,8 +304,7 @@ fn seed_recording_catalog(
          INSERT INTO index_definitions SELECT * FROM seed.index_definitions;
          INSERT INTO index_sources SELECT * FROM seed.index_sources;
          INSERT INTO query_projects SELECT * FROM seed.query_projects;
-         INSERT INTO project_index_memberships SELECT * FROM seed.project_index_memberships;
-         INSERT INTO project_index_scopes SELECT * FROM seed.project_index_scopes;",
+         INSERT INTO group_rules SELECT * FROM seed.group_rules;",
     )?;
     tx.commit()?;
     connection.execute_batch("DETACH DATABASE seed;")?;

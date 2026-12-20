@@ -72,18 +72,9 @@ fn changed(count: usize) -> Result<()> {
     Ok(())
 }
 fn live(db: &Connection) -> Result<bool> {
-    let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version == 11 {
-        let application: i64 = db.pragma_query_value(None, "application_id", |row| row.get(0))?;
-        ensure!(
-            application == super::super::APPLICATION,
-            "unsupported source registry format"
-        );
-        super::validate_shape(db, 11)?;
+    if !super::admitted(db)? {
         return Ok(false);
     }
-    // Never infer legacy permission from an absent/damaged catalog table or an
-    // unknown authority. Registry opens and accepted work share this format check.
     super::validate_existing(db)?;
     let state = super::state(db)?;
     ensure!(state.activated, super::AdmissionPending);
@@ -745,17 +736,14 @@ pub(in crate::service::registry) fn pinned_jobs(db: &Connection) -> Result<BTree
     if !live(db)? {
         return Ok(jobs);
     }
-    if super::state(db)?.policy_contract >= 1 {
-        let mut statement = db.prepare(
-            "SELECT json_extract(payload,'$.job') FROM index_source_policies LIMIT 1025",
-        )?;
-        let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        ensure!(rows.len() <= 1024, "current policy job capacity exceeded");
-        for row in rows {
-            jobs.insert(row.parse()?);
-        }
+    let mut statement =
+        db.prepare("SELECT json_extract(payload,'$.job') FROM index_source_policies LIMIT 1025")?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ensure!(rows.len() <= 1024, "current policy job capacity exceeded");
+    for row in rows {
+        jobs.insert(row.parse()?);
     }
     Ok(jobs)
 }
@@ -807,32 +795,30 @@ pub(in crate::service::registry) fn require_ready_registration(
         ready,
         "registration requires ready canonical source authority"
     );
-    if super::state(db)?.policy_contract >= 1 {
-        let id: Option<String> = db
-            .query_row(
-                "SELECT id FROM index_definitions WHERE active_registration=?1",
-                [project.to_string()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(id) = id
-            && let Some(policy) = super::policy::snapshot(db, id.parse()?)?
-        {
-            ensure!(
-                policy.application.is_some(),
-                "source policy removal remains pending"
-            );
-        }
+    let id: Option<String> = db
+        .query_row(
+            "SELECT id FROM index_definitions WHERE active_registration=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(id) = id
+        && let Some(policy) = super::policy::snapshot(db, id.parse()?)?
+    {
+        ensure!(
+            policy.application.is_some(),
+            "source policy removal remains pending"
+        );
     }
     Ok(())
 }
-/// A retired index has no current Project/default/context selection references.
-/// Migration mappings and receipts remain immutable.
+/// A retired index is no default anywhere and every group rule that named it
+/// waits for its owner's review. Receipts remain immutable.
 pub(in crate::service::registry::catalog) fn require_no_retired_references(
     db: &Connection,
     index: IndexId,
 ) -> Result<()> {
-    let present: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM project_index_memberships WHERE index_id=?1) OR EXISTS(SELECT 1 FROM project_index_scopes WHERE index_id=?1) OR EXISTS(SELECT 1 FROM project_default_indexes WHERE index_id=?1) OR EXISTS(SELECT 1 FROM context_default_indexes WHERE index_id=?1)",[index.to_string()],|row|row.get(0))?;
+    let present: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM group_rules WHERE index_id=?1 AND review IS NOT 'folder_removed') OR EXISTS(SELECT 1 FROM agent_availability WHERE index_id=?1) OR EXISTS(SELECT 1 FROM project_default_indexes WHERE index_id=?1) OR EXISTS(SELECT 1 FROM context_default_indexes WHERE index_id=?1)",[index.to_string()],|row|row.get(0))?;
     ensure!(
         !present,
         "retired index retains current Project/default references"
@@ -1153,7 +1139,7 @@ impl ServiceRegistry {
         object.insert(RESOLUTION_FIELD.into(), tag_json);
         encoded_size(&result, MAX_RECEIPT_BYTES)?;
         super::super::configuration::write_result(&tx, plan.job, &serde_json::to_vec(&result)?)?;
-        super::super::background::set(&tx, plan.registration.binding, JobKind::Index, true)?;
+        super::super::background::set(&tx, plan.registration.binding, true)?;
         let receipt = complete_native(&tx, &self.root, &begin, proof.native)?;
         tx.commit()?;
         Ok(receipt)
@@ -1288,6 +1274,8 @@ pub(in crate::service::registry) fn mutate(
                 changed(db.execute("UPDATE index_sources SET enabled=1 WHERE id=?1 AND index_id=?2 AND canonical_path=?3 AND owner=?4",params![source.id.to_string(),id.to_string(),source.canonical_path,source.owner])?)?;
             }
             changed(db.execute("UPDATE index_definitions SET source_import_state='complete' WHERE id=?1 AND source_revision=?2 AND source_import_state='pending_metadata' AND tombstone=0",params![id.to_string(),number(revision)])?)?;
+            super::groups::record_reviews(db, *id)?;
+            super::availability::record_review(db, *id)?;
         }
         CatalogOperation::RetireIndex {
             id,
@@ -1321,9 +1309,10 @@ pub(in crate::service::registry) fn mutate(
                 [id.to_string()],
             )?;
             super::super::unregistration::retire(db, saved.binding, None)?;
-            // Current selection references must not keep a retired index in a
-            // fresh default Project review.
-            super::operations::detach_retired_index_references(db, *id)?;
+            // The rules of a group stay, as evidence that it needs its owner.
+            super::groups::folder_removed(db, *id)?;
+            super::availability::folder_removed(db, *id)?;
+            require_no_retired_references(db, *id)?;
         }
         _ => anyhow::bail!("source mutation operation required"),
     }

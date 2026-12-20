@@ -43,57 +43,24 @@ Format identifiers advance only for an incompatible storage contract. Internal S
 
 ## Existing installations
 
-From 1.6.4, native installation renames a registered historical default index root from `data/service-1.4` to `data/index-v1` (with the corresponding Linux and preview paths). It drains native owners, journals the exact metadata changes, renames the directory without merging an existing destination, updates project bindings and their service references transactionally, and resumes interrupted migration before service startup. Collection ownership retains its original identity input so published revisions, cleanup guards, settings and index bytes remain valid. Custom data roots stay in place. The extension also updates a saved storage preference that exactly names the missing historical default, so later project registration follows the renamed directory; other custom locations and existing roots are preserved. Historical runtime-install and service-state locations retain their saved absolute locations and ownership records. That pathname is a compatibility alias, not a claim that AIRK 1.4 is running. The historical `collections-1.4`, registry and quota filenames are also compatibility filenames, not public format identifiers. A filename alone never establishes whether data is obsolete.
+Fresh installations use the version-independent defaults. AIRK no longer renames or migrates an older index root. A registry that names one has an older schema and is refused, as described below. The historical `collections-1.4`, registry and quota filenames remain in use. They are filenames, not public format identifiers, and a filename alone never establishes whether data is obsolete.
 
-Fresh installations use the version-independent defaults. Existing default index roots migrate during activation; a completed namespace-bound receipt selects the renamed root on later discovery. Migration refuses occupied destinations, redirects and live workers, and never opens source contents. A durable barrier prevents partial migration from being treated as a ready index. Runtime-install and service-state relocation remain separate from this index-root migration. Internal compatibility filenames such as `collections-1.4` remain unchanged.
+<a id="development-catalog-boundary"></a>
 
-## Development catalog boundary
+## Service registry schema
 
-The 1.8.8 working build implements the planned 1.9.0 changes. P5 prepares registry
-schema 12 in isolated upgrade fixtures. The P6f working candidate activates
-qualified authority-1 catalogs through the native installer and exact fresh
-managed reservations. Raw legacy registry initialization still uses schema 11;
-it does not implicitly activate the catalog. Schema 12 adds independent index/Project/source
-identities, memberships, context preferences, grants and upgrade metadata without
-changing index-v1, collection filenames or source bytes. A prepared table does
-not enable grant or trim enforcement; authority and source-policy contract
-versions are checked separately from the executable version.
+The service registry uses schema **14** and opens no other schema. It keeps your
+folders, their source roots, saved groups with their reviewed rules, what agents
+may read, window defaults and job history. Registries are rebuilt, never
+migrated: when the stored schema differs, AIRK stops with
+`service_registry_schema_unsupported`, leaves the file unchanged and tells you to
+uninstall with **Remove everything**, install again and add your folders.
 
-P9 adds source-policy contract **1** through reviewed permanent-exclusion
-admission. The schema-12 extension records the exact admitted policy and job;
-`source-policy.json` and the stable `service-owner.json` policy reference survive
-incarnation replacement and index retirement. The mutable reference is outside
-the original ownership digest. Missing required enforcement metadata refuses;
-ordinary retired-backing registration cannot clear it. Older owners/readers and
-same-version runtimes without the required capability refuse. This does not
-change index-v1 or lexical formats. See
+The authority and source-policy contract versions are separate from the registry
+schema and the executable version. Source-policy contract **1** is the highest
+supported. It records permanent source exclusions, and a catalog that requires it
+refuses a runtime without that capability. See
 [permanent source exclusions](source-policy.md) for enforcement and cleanup limits.
-
-Policy contract 1 is the highest supported. Index split (decision 85, 6 December
-2026) was removed: policy contracts 2 to 4 and their `index_split_*` tables were
-written only by an accepted split and are no longer produced. A catalog that
-records policy contract 2 or higher, or a split table, is refused with the typed
-code `index_catalog_split_retired` (`SplitCatalogRetired`). The marker is read
-as a bare integer first, before any schema, shape, migration or record
-processing, so no catalog with contract 2 or higher reaches schema processing.
-Catalog opens have no separate typed newer-format refusal, so contracts above 4
-get the same code. The installer's runtime-contract check classifies the
-marker first too: 2 to 4 get `index_catalog_split_retired`, and above 4 keep
-that check's existing typed `runtime_state_contract_unsupported`. Nothing is
-written, and the service returns the code on every management reply and on
-catalog bootstrap, so the CLI, MCP, Admin and VS Code show it unchanged.
-
-An admitted upgrade records an owner fence, exact candidate identity and durable
-intent before using SQLite's bounded backup/migration path. Ordinary readers and
-service startup refuse that pending state. Only the matching installer resume can
-recover its interrupted journal. The internal candidate migration command leaves
-the fence in place for imports and readiness; it cannot activate the catalog.
-Restoration validates its owned snapshot and is allowed only before accepted new
-writes; later recovery requires forward repair. Finish historical default-index
-directory relocation before catalog admission: the old generic registry rewriter
-refuses schema 12 before moving directories, while completed relocation receipts
-remain valid. See the [upgrade plan](../../research/plan-v190.md#upgrade-execution-and-version-line-policy)
-and [dated implementation evidence](../../research/implementation-v190.md).
 
 ## Cleanup and downgrade policy
 
@@ -112,7 +79,7 @@ Local October 28 investigation: the shipped 1.5.9 runtime indexed the local BigD
 
 ## 1.6.4 project removal
 
-Registry schema 10 adds minimal completed-removal history and schedules full cleanup for existing inactive registrations. A removal barrier persists until the collection and its saved settings are deleted. Detailed project metadata is then deleted. Index-v1 and service-v1 locations remain unchanged; earlier native executables reject the newer registry schema. Ordinary obsolete-object cleanup continues to preserve active project settings; explicit project removal deletes them.
+The registry keeps a minimal history of completed removals and schedules full cleanup for inactive registrations. A removal barrier persists until the collection and its saved settings are deleted. Detailed project metadata is then deleted. Index-v1 and service-v1 locations remain unchanged. Ordinary obsolete-object cleanup continues to preserve active project settings; explicit project removal deletes them.
 
 ## Candidate query projection capability
 
@@ -132,7 +99,7 @@ Capability 4 adds optional retained-text range references under file metadata fo
 
 Projection receipt version 3 adds read-range coverage and a bounded text certificate/page cursor beneath the existing single pending file path. Compatible v1/v2 campaigns recheck required file coverage behind older cursors while retaining original component dates. The unchanged imported component proof/continuation survives a v2 upgrade. Ordinary baseline/recovery receipts and the 16-KiB per-receipt bound remain unchanged; no private fast-read authority is conferred.
 
-Registry schema 11 reserves bounded integrity-maintenance cohort state and stores dated retained-data audit observations in the existing control database. Native and saved readers explicitly recognize 11; earlier binaries capped at 10 refuse it. Existing unknown/missing initialized audit schema is refused before writable migration. Saved reads of older registries report no observation without creating tables. Removal migration preserves a recognized newer schema, unregister disables future audit intent, and complete project removal deletes its row. Index schemas 126/140 and index-v1/service-v1 compatibility identities are unchanged. Automatic audit scheduling uses this existing registry owner; query authority remains a separate nonserializable native capability.
+The service registry holds bounded integrity-maintenance cohort state and dated retained-data audit observations. Unregistering a folder disables future audit intent, and complete removal deletes its row. Automatic audit scheduling uses this registry owner. Query authority remains a separate nonserializable native capability.
 
 ## Candidate audit receipt and native owner policy
 

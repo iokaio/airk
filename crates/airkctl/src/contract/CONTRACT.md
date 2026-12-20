@@ -92,13 +92,10 @@ or failure details. Text mode continues to emit replies as they arrive.
 - `library change`, `set-create`, `set-rename`, `set-delete`, `rename`,
   `retire` and `describe` with `--yes` emit
   `{"status":"catalog_change","steps":[…]}`. The array keeps the replies in
-  order, including previews, apply replies and any `index_set_reused` record.
-  With repeated `--index` on `set-create`, it includes each attempted
-  membership change. A failure stops the adds and preserves replies already
-  observed. If this invocation created the set, cleanup uses a reviewed
-  delete at the last confirmed catalog and set revisions. The cleanup
-  preview and reply, when available, follow the failing step. Preview-only
-  output keeps its standalone shape.
+  order, including previews and apply replies. `set-create` takes at least one
+  `--index` and sends one `create_group` with a whole-folder rule for every
+  enabled source root of each index, so a refusal leaves no set behind.
+  Preview-only output keeps its standalone shape.
 - `library list --all` emits `{"status":"catalog_list","pages":[…]}`.
   The array keeps each full response in order, including any final native
   refusal. Listing one page without `--all` keeps its standalone shape.
@@ -262,7 +259,7 @@ take no `--index`, `--set` or `--workspace`.
 | `tools call` of `read_work` or `trail_query` with `--project` | Recorded | Refused |
 | `tools call` of `read_work` or `trail_query` without `--project` or with `--service-project`, when no index, set or workspace is named | None | Not sent |
 | `tools call` of any other tool | Recorded | Started. The running service can still refuse the folder or project |
-| `index`, `inspect`, `setup-model`, `progress`, `jobs …`, `configure`, `usage …`, `scope resolve` | Recorded | Started |
+| `index`, `inspect`, `progress`, `jobs …`, `configure`, `usage …`, `scope resolve` | Recorded | Started |
 | `index refresh` | Recorded | Refused |
 | `index pause`, `index resume`, `index watch` | Recorded | Refused. Started with `--service-project` |
 | `projects`, `folders`, `service inventory`, `service purge-plan`, `service purge` | Recorded, and this `airk` must be the recorded client | Started |
@@ -1159,14 +1156,11 @@ attempting an unrecognized command.
 `library set-create --index` parses every supplied index identity and refuses
 duplicates before automatic service admission. Invalid local selectors never
 probe or start a service; valid selectors keep the original admission and
-reviewed catalog mutation path. The individual catalog operations are separate
-transactions. A refused membership with unchanged catalog and set revisions
-discards the set created by the invocation, including its earlier memberships.
-An existing set is preserved. If the catalog advances or cleanup cannot be
-confirmed, the CLI reports `index_set_cleanup_incomplete` with the created
-set ID and returns the original failure exit code. CLI parser/output fixtures use thread-local
-missing-installation discovery; separate installation/admission regressions
-retain exact pair/signature and refused-start checks.
+reviewed catalog mutation path. The command reads the enabled source roots of
+each index, then previews and applies one `create_group`. The set and its rules
+are written in one transaction, or nothing is written. CLI parser/output fixtures
+use thread-local missing-installation discovery; separate installation/admission
+regressions retain exact pair/signature and refused-start checks.
 
 U110 `agents connect --selection-file` without a connection identity is also a
 retired-source refusal. It is checked before installation discovery, target

@@ -82,7 +82,8 @@ class FixtureCleanupTests(unittest.TestCase):
         project_row = {"id": project, "name": suite.fixture_name,
                        "definition_revision": 1, "scope_revision": 2, "defaults_revision": 1}
         link = {"index_id": index, "project_id": project,
-                "scope": [{"source_root_id": source, "kind": "subtree", "path": ""}]}
+                "rules": [{"id": "rule_" + "e" * 32, "mode": "subtree", "reviewed_root": "f" * 64,
+                           "at": {"index_id": index, "source_root_id": source, "path": ""}}]}
         history = []
         deleted = retired = False
 

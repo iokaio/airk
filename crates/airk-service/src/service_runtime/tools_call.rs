@@ -70,7 +70,7 @@ pub(super) fn failed(error: &anyhow::Error) -> ControlResponse {
 
 /// A one-shot CLI process released its connections by exiting; the service
 /// releases them explicitly. A cleanup failure never replaces a result.
-async fn released<T>(backend: &dyn RemoteTools, result: Result<T>) -> Result<T> {
+pub(super) async fn released<T>(backend: &dyn RemoteTools, result: Result<T>) -> Result<T> {
     backend.close();
     let cleanup = backend.shutdown().await;
     match (result, cleanup) {
@@ -659,6 +659,30 @@ pub(super) async fn open_single_backend(
     index_id: airk_core::index_catalog::IndexId,
     client: airk_core::usage::ClientFamily,
 ) -> std::result::Result<Arc<dyn RemoteTools>, SelectionRead> {
+    let (session, registration) =
+        open_folder_session(state, selection_ref, namespace, index_id, client).await?;
+    project_backend(
+        session,
+        registration.binding.to_string(),
+        &registration.collection,
+    )
+    .map_err(SelectionRead::Failed)
+}
+
+/// The session itself, for a typed native read that is no MCP tool.
+pub(super) async fn open_folder_session(
+    state: &Arc<super::State>,
+    selection_ref: airk_core::scoped_reads::SelectionScopeRef,
+    namespace: airk_core::identity::Incarnation,
+    index_id: airk_core::index_catalog::IndexId,
+    client: airk_core::usage::ClientFamily,
+) -> std::result::Result<
+    (
+        Arc<airk_frontend::project_client::Backend>,
+        airk_core::service::ProjectRegistration,
+    ),
+    SelectionRead,
+> {
     let registration = selection_backing(
         &state.control_root,
         namespace,
@@ -704,12 +728,7 @@ pub(super) async fn open_single_backend(
     )
     .map_err(SelectionRead::Failed)?;
     inner.client(client);
-    project_backend(
-        inner,
-        registration.binding.to_string(),
-        &registration.collection,
-    )
-    .map_err(SelectionRead::Failed)
+    Ok((inner, registration))
 }
 
 /// Several indexes: the combined facade over the selection (§3.6), the same

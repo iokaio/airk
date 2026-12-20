@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inert Project/index metadata contracts. IDs and context choices grant no access.
 use crate::{
+    group_review::GroupSummary,
     identity::{Incarnation, Sha256Digest},
     service_records::ProjectRegistration,
 };
@@ -8,9 +9,9 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt, str::FromStr};
 
-/// Latest runtime contract. Schema 13 retains schema-12 physical catalog DDL
-/// and requires the in-process provider / embedded default source semantics.
-pub const REGISTRY_SCHEMA: u32 = 13;
+/// The only registry schema this build creates or opens. Any other schema is
+/// refused and left unchanged.
+pub const REGISTRY_SCHEMA: u32 = 14;
 pub const MAX_DEFINITIONS: usize = 1024;
 pub const MAX_SELECTION: usize = 32;
 pub const MAX_ATOMS: usize = 128;
@@ -296,6 +297,7 @@ pub struct QueryProject {
     pub scope_revision: CatalogRevision,
     pub defaults_revision: CatalogRevision,
     pub default_indexes: Vec<IndexId>,
+    pub group: GroupSummary,
     /// U105: optional user-editable description; absent bytes are unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -304,10 +306,13 @@ impl QueryProject {
     pub fn validate(&self) -> Result<()> {
         label(&self.name)?;
         description(self.description.as_deref())?;
+        self.group.validate()?;
         unique_bounded(&self.default_indexes, MAX_SELECTION)
     }
 }
 
+/// The compiled positive atoms of one saved or temporary selection member. A
+/// saved group reaches this form only through [`QueryProject::plain_atoms`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Membership {

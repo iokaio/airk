@@ -253,3 +253,54 @@ fn private_admin_grant_request_retains_exact_worker_and_nonce() -> Result<()> {
     );
     Ok(())
 }
+
+/// The tree uses the installed authority of one folder and one live attempt.
+#[test]
+fn a_location_tree_needs_the_installed_folder_and_an_evidence_session() -> Result<()> {
+    let member = |index: &str| -> Result<NativeRead> {
+        Ok(serde_json::from_value(
+            serde_json::json!({"location_tree": {
+                "index_id": index,
+                "roots": [{"source_root_id": "src_33333333333333333333333333333333", "aliases": []}],
+                "include": [], "exclude": [], "parent": null, "depth": 1,
+                "repositories_only": false, "limit": 32, "max_bytes": 262_144,
+                "scope": "11".repeat(32), "request": "22".repeat(32), "continuation": null,
+            }}),
+        )?)
+    };
+    let index = "idx_11111111111111111111111111111111";
+    let service = Incarnation::from_bytes([1; 16]);
+    let authority = airk_core::service::ScopedReadRef {
+        schema: 1,
+        lease_generation: 1,
+        index_id: index.parse()?,
+        selection: airk_core::scoped_reads::SelectionScopeRef {
+            owner: airk_core::scoped_reads::SelectionOwnerKind::Agent,
+            grant_nonce: Incarnation::from_bytes([6; 16]),
+            service_instance: service,
+            scope_identity: Sha256Digest::from_bytes([7; 32]),
+            catalog_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
+        },
+        fingerprint: Sha256Digest::from_bytes([8; 32]),
+    };
+    let attempt = serde_json::from_value(serde_json::json!({
+        "schema": 1, "request_id": "11111111111111111111111111111111",
+        "clock": "unix_monotonic", "expires_monotonic_ns": 9, "remaining_ns": 9,
+    }))?;
+    let mut request = query(Some(member(index)?), "");
+    request.read_attempt = Some(attempt);
+    validate_request(SessionPurpose::Evidence, &request)?;
+    validate_native_allocations(&request, Some(authority))?;
+
+    assert!(validate_request(SessionPurpose::NativeAdministrativeRead, &request).is_err());
+    let mut named = query(Some(member(index)?), "airk_status");
+    named.read_attempt = request.read_attempt;
+    assert!(validate_request(SessionPurpose::Evidence, &named).is_err());
+    assert!(validate_native_allocations(&request, None).is_err());
+    let mut foreign = query(Some(member("idx_22222222222222222222222222222222")?), "");
+    foreign.read_attempt = request.read_attempt;
+    assert!(validate_native_allocations(&foreign, Some(authority)).is_err());
+    request.read_attempt = None;
+    assert!(validate_native_allocations(&request, Some(authority)).is_err());
+    Ok(())
+}

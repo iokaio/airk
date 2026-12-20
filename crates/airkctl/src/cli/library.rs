@@ -23,7 +23,7 @@ use super::{
     report_control_error, usage,
 };
 use crate::{
-    contract::{CatalogChangeStep, ErrorLine, ExitClass, IndexSetReused, LibraryDocument},
+    contract::{ErrorLine, ExitClass, LibraryDocument},
     service::ServiceControl,
 };
 use airk_core::{
@@ -34,10 +34,11 @@ use airk_core::{
     catalog_setup::{IndexSetupDraft, IndexSetupSelection, SetupAdditionalRoot},
     catalog_source_change::IndexRetirementReason,
     catalog_source_draft::{SourceMutationDraftSelection, SourceMutationSelection},
+    group_rules::{GroupRuleDraft, RuleMode},
     index_catalog::{
-        CatalogRevision, IndexDefinition, IndexId, MAX_SELECTION, Membership, PathScope,
-        QueryProject, QueryProjectId, ScopeAtom,
+        CatalogRevision, IndexDefinition, IndexId, MAX_SELECTION, QueryProject, QueryProjectId,
     },
+    location_selection::Location,
     service::{ControlMethod, ControlResponse, RequestKey},
 };
 use clap::Subcommand;
@@ -198,13 +199,12 @@ pub(super) enum LibraryCommand {
         #[command(flatten)]
         apply: ApplyArgs,
     },
-    /// Create an index set; with --index, add each index with every enabled source root, whole
-    /// (an empty set with the same name is reused instead of creating another).
+    /// Create an index set from whole indexes, with every enabled source root of each.
     SetCreate {
         #[arg(long)]
         name: String,
-        /// An index (`idx_…`) to add to the set (repeatable); the memberships apply with --yes.
-        #[arg(long = "index")]
+        /// An index (`idx_…`) to put in the set (repeatable).
+        #[arg(long = "index", required = true)]
         indexes: Vec<String>,
         #[command(flatten)]
         apply: ApplyArgs,
@@ -359,7 +359,7 @@ fn revision(cx: &mut Context, value: Option<u64>) -> Result<Option<CatalogRevisi
 enum CatalogOutput {
     Direct,
     Pages(Vec<ControlResponse>),
-    Changes(Vec<CatalogChangeStep>),
+    Changes(Vec<ControlResponse>),
 }
 
 impl CatalogOutput {
@@ -369,21 +369,10 @@ impl CatalogOutput {
         }
         let code = report_control_error(cx, &response).unwrap_or(0);
         match self {
-            Self::Pages(pages) => pages.push(response),
-            Self::Changes(steps) => steps.push(CatalogChangeStep::Control(Box::new(response))),
+            Self::Pages(replies) | Self::Changes(replies) => replies.push(response),
             Self::Direct => unreachable!("direct output returned above"),
         }
         code
-    }
-
-    fn reused(&mut self, cx: &mut Context, reused: IndexSetReused) -> u8 {
-        let step = CatalogChangeStep::Reused(reused);
-        if let Self::Changes(steps) = self {
-            steps.push(step);
-            0
-        } else {
-            json_line(cx, &step)
-        }
     }
 
     fn finish(self, cx: &mut Context, result: Result<u8, u8>) -> u8 {
@@ -466,15 +455,7 @@ pub(super) fn run(cx: &mut Context, selection: Selection, command: LibraryComman
             name,
             indexes,
             apply,
-        } if !indexes.is_empty() => {
-            set_create_with(cx, &selection, name, indexes, apply, &mut output)
-        }
-        LibraryCommand::SetCreate { name, apply, .. } => {
-            change(cx, &selection, apply, &mut output, |cx, _, _| {
-                let id = new_set_id(cx)?;
-                Ok(CatalogOperation::CreateProject { id, name })
-            })
-        }
+        } => set_create(cx, &selection, name, indexes, apply, &mut output),
         LibraryCommand::SetRename { set, name, apply } => {
             change(cx, &selection, apply, &mut output, |cx, control, output| {
                 let project = project(cx, control, &set, output)?;
@@ -1261,25 +1242,26 @@ fn pages(
     }
 }
 
-/// The membership scope that reads all of `index`: one whole-subtree atom per
-/// enabled source root of that index, as index setup and the admin's Make
-/// readable build it.
-fn whole_scope(index: IndexId, sources: &[CatalogSource]) -> Vec<ScopeAtom> {
+/// The rules that read all of `index`: one whole subtree for each enabled
+/// source root.
+fn whole_rules(index: IndexId, sources: &[CatalogSource]) -> Vec<GroupRuleDraft> {
     sources
         .iter()
         .filter(|source| source.index_id == index && source.enabled)
-        .map(|source| ScopeAtom {
-            source_root_id: source.id,
-            kind: PathScope::Subtree,
-            path: String::new(),
+        .map(|source| GroupRuleDraft {
+            at: Location {
+                index_id: index,
+                source_root_id: source.id,
+                path: String::new(),
+            },
+            mode: RuleMode::Subtree,
         })
         .collect()
 }
 
-/// `set-create --index` (U104): read each whole scope at one revision and
-/// add the memberships using reviewed changes. A failed add discards a set
-/// created by this run while its last confirmed catalog revision still holds.
-fn set_create_with(
+/// `set-create` (U104): read the source roots of each index at one revision,
+/// then create the group and its rules in one reviewed change.
+fn set_create(
     cx: &mut Context,
     selection: &Selection,
     name: String,
@@ -1299,7 +1281,7 @@ fn set_create_with(
     }
     let control = control(cx, selection, apply.runtime_dir)?;
     let revision = current_revision(cx, &control, output)?;
-    let mut scopes = Vec::new();
+    let mut rules = Vec::new();
     for index in &ids {
         let sources = pages(
             cx,
@@ -1316,141 +1298,29 @@ fn set_create_with(
             _ => None,
         })
         .collect::<Vec<_>>();
-        let scope = whole_scope(*index, &sources);
-        if scope.is_empty() {
+        let whole = whole_rules(*index, &sources);
+        if whole.is_empty() {
             return Err(fail(
                 cx,
                 &refused(
                     "index_set_scope_empty",
-                    &format!(
-                        "index {index} has no enabled source root, so a membership would grant nothing"
-                    ),
+                    &format!("index {index} has no enabled source root to put in the set"),
                 ),
             ));
         }
-        scopes.push((*index, scope));
+        rules.extend(whole);
     }
-    // Only an EMPTY set with this name is reused (one an interrupted run
-    // left); a set that already holds indexes is never merged into.
-    let mut reused = None;
-    for item in pages(
-        cx,
-        &control,
-        CatalogKind::Projects,
-        None,
-        None,
-        revision,
-        output,
-    )? {
-        let CatalogItem::Project(project) = item else {
-            continue;
-        };
-        if project.name != name {
-            continue;
-        }
-        let members = pages(
-            cx,
-            &control,
-            CatalogKind::Memberships,
-            None,
-            Some(project.id),
-            revision,
-            output,
-        )?;
-        if members.is_empty() {
-            reused = Some(project);
-            break;
-        }
-    }
-    let created = reused.is_none();
-    let mut revision = revision;
-    let (id, mut scope_revision) = match reused {
-        Some(project) => {
-            let code = output.reused(
-                cx,
-                IndexSetReused {
-                    id: project.id,
-                    name: name.clone(),
-                },
-            );
-            if code != 0 {
-                return Ok(code);
-            }
-            (project.id, project.scope_revision)
-        }
-        None => {
-            let id = new_set_id(cx)?;
-            let operation = CatalogOperation::CreateProject {
-                id,
-                name: name.clone(),
-            };
-            let next = revision.next().map_err(|_| usage(cx, "catalog revision"))?;
-            let (code, applied) =
-                reviewed_at(cx, &control, revision, operation, apply.yes, None, output)?;
-            if code != 0 || !applied {
-                return Ok(if apply.yes { code.max(1) } else { code });
-            }
-            revision = next;
-            (id, CatalogRevision::INITIAL)
-        }
+    let operation = CatalogOperation::CreateGroup {
+        id: new_set_id(cx)?,
+        name,
+        rules,
     };
-    if !apply.yes {
-        return Ok(0);
-    }
-    for (index, scope) in scopes {
-        let operation = CatalogOperation::SetMembership {
-            membership: Membership {
-                project_id: id,
-                index_id: index,
-                revision: CatalogRevision::INITIAL,
-                scope,
-            },
-            expected_scope_revision: scope_revision,
-            expected_membership_revision: None,
-        };
-        let outcome = (|| {
-            let next_revision = revision.next().map_err(|_| usage(cx, "catalog revision"))?;
-            let next_scope = scope_revision
-                .next()
-                .map_err(|_| usage(cx, "scope revision"))?;
-            match reviewed_at(cx, &control, revision, operation, true, None, output)? {
-                (0, true) => Ok((next_revision, next_scope)),
-                (code, _) => Err(code.max(1)),
-            }
-        })();
-        match outcome {
-            Ok((next_revision, next_scope)) => {
-                revision = next_revision;
-                scope_revision = next_scope;
-            }
-            Err(code) => {
-                if created {
-                    let rollback = CatalogOperation::DeleteProject {
-                        id,
-                        expected_definition_revision: CatalogRevision::INITIAL,
-                        expected_scope_revision: scope_revision,
-                        expected_defaults_revision: CatalogRevision::INITIAL,
-                    };
-                    if !matches!(
-                        reviewed_at(cx, &control, revision, rollback, true, Some(&name), output),
-                        Ok((0, true))
-                    ) {
-                        fail(
-                            cx,
-                            &refused(
-                                "index_set_cleanup_incomplete",
-                                &format!(
-                                    "cleanup of the newly created set {id} could not be confirmed"
-                                ),
-                            ),
-                        );
-                    }
-                }
-                return Err(code);
-            }
-        }
-    }
-    Ok(0)
+    let (code, applied) = reviewed_at(cx, &control, revision, operation, apply.yes, None, output)?;
+    Ok(if apply.yes && !applied {
+        code.max(1)
+    } else {
+        code
+    })
 }
 
 #[cfg(test)]
@@ -1583,15 +1453,15 @@ mod tests {
         assert_eq!(error, Some("fixture_service_unavailable"));
     }
 
-    use super::{collection_from, whole_scope};
+    use super::{collection_from, whole_rules};
     use airk_core::{
         catalog_management::CatalogSource,
         identity::Incarnation,
-        index_catalog::{IndexId, PathScope, ScopeAtom, SourceRootId},
+        index_catalog::{IndexId, SourceRootId},
     };
 
     #[test]
-    fn a_new_membership_reads_every_enabled_root_of_its_index_whole() {
+    fn a_new_set_takes_every_enabled_root_of_its_index_whole() {
         let index: IndexId = "idx_01010101010101010101010101010101".parse().unwrap();
         let other: IndexId = "idx_02020202020202020202020202020202".parse().unwrap();
         let root = |byte: u8| SourceRootId::from_identity(Incarnation::from_bytes([byte; 16]));
@@ -1609,13 +1479,18 @@ mod tests {
             source(5, other, true),
             source(6, index, true),
         ];
-        let whole = |id: u8| ScopeAtom {
-            source_root_id: root(id),
-            kind: PathScope::Subtree,
-            path: String::new(),
-        };
-        assert_eq!(whole_scope(index, &sources), vec![whole(3), whole(6)]);
-        assert_eq!(whole_scope(index, &sources[1..3]), Vec::<ScopeAtom>::new());
+        assert_eq!(
+            serde_json::to_value(whole_rules(index, &sources)).unwrap(),
+            serde_json::json!([
+                {"at": {"index_id": "idx_01010101010101010101010101010101",
+                    "source_root_id": "src_03030303030303030303030303030303", "path": ""},
+                    "mode": "subtree"},
+                {"at": {"index_id": "idx_01010101010101010101010101010101",
+                    "source_root_id": "src_06060606060606060606060606060606", "path": ""},
+                    "mode": "subtree"},
+            ])
+        );
+        assert!(whole_rules(index, &sources[1..3]).is_empty());
     }
 
     fn folder_draft() -> anyhow::Result<super::IndexSetupDraft> {

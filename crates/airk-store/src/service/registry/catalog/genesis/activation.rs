@@ -10,15 +10,9 @@ use std::collections::BTreeSet;
 pub enum AuthorityV1Basis {
     FreshGenesis {
         operation: Incarnation,
-        legacy_data_digest: Sha256Digest,
+        data_digest: Sha256Digest,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         coordinator_origin_digest: Option<Sha256Digest>,
-    },
-    LegacyUpgrade {
-        upgrade_id: Incarnation,
-        plan_digest: Sha256Digest,
-        seal_digest: Sha256Digest,
-        native_host: Sha256Digest,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,7 +73,7 @@ impl AuthorityV1ReadinessEvidence {
         }
         ensure!(
             candidate.schema == 1
-                && candidate.catalog.schema == 12
+                && candidate.catalog.schema == airk_core::index_catalog::REGISTRY_SCHEMA
                 && candidate.catalog.authority_contract == 1
                 && candidate.catalog.policy_contract == 0
                 && !candidate.catalog.activated
@@ -111,7 +105,6 @@ impl AuthorityV1ReadinessEvidence {
 pub(crate) fn collect(
     producer: &impl AuthorityV1ReadinessProducer,
     expected: AuthorityV1CandidateObservation,
-    legacy_required: Option<&[Sha256Digest]>,
 ) -> Result<AuthorityV1ReadinessEvidence> {
     let mut required = producer.required_predecessor_identities()?;
     ensure!(
@@ -119,13 +112,6 @@ pub(crate) fn collect(
         "authority-1 predecessor capacity exceeded"
     );
     required.sort();
-    if let Some(previous) = legacy_required {
-        let old = previous.iter().copied().collect::<BTreeSet<_>>();
-        ensure!(
-            !old.is_empty() && old == required.iter().copied().collect(),
-            "authority-1 producer must cover exactly the saved P5 predecessors"
-        );
-    }
     let produced = producer.qualify(&expected)?;
     ensure!(
         produced.candidate == expected,
@@ -148,19 +134,14 @@ pub(crate) fn activated_identity(
     let original = &record.readiness.candidate.catalog;
     ensure!(
         current.activated
-            && (current.schema == original.schema
-                || (fence_cleared
-                    && current.accepted_new_writes
-                    && original.schema == 12
-                    && current.schema
-                        == crate::service::registry::runtime_contract::IN_PROCESS_SCHEMA))
+            && current.schema == original.schema
             && current.namespace == original.namespace
             && current.upgrade_id == original.upgrade_id
             && current.authority_contract == 1
             && current.policy_contract <= super::super::SUPPORTED_POLICY_CONTRACT
             && (fence_cleared || current.policy_contract == 0)
-            && current.legacy_schema_digest == original.legacy_schema_digest
-            && current.backup_digest == original.backup_digest
+            && current.schema_digest == original.schema_digest
+            && current.origin_digest == original.origin_digest
             && current.revision >= original.revision,
         "authority-1 committed activation identity changed"
     );
@@ -186,7 +167,7 @@ pub(super) fn validate_genesis_record(
             && candidate.basis
                 == (AuthorityV1Basis::FreshGenesis {
                     operation: receipt.operation,
-                    legacy_data_digest: receipt.legacy_data_digest,
+                    data_digest: receipt.data_digest,
                     coordinator_origin_digest: receipt
                         .coordinator_origin
                         .as_ref()
@@ -194,7 +175,7 @@ pub(super) fn validate_genesis_record(
                         .transpose()?,
                 })
             && candidate.catalog.revision == CatalogRevision::INITIAL.next()?
-            && candidate.catalog.legacy_schema_digest == receipt.legacy_schema_digest,
+            && candidate.catalog.schema_digest == receipt.schema_digest,
         "authority-1 evidence crossed genesis identity"
     );
     ensure!(
@@ -208,75 +189,29 @@ pub(super) fn validate_genesis_record(
     );
     Ok(())
 }
-fn qualified_backup(receipt: &GenesisReceipt) -> Result<()> {
-    let attempt = receipt
-        .backups
-        .iter()
-        .find(|b| b.complete)
-        .context("qualified genesis backup missing")?;
-    backup::validate(&receipt.root, receipt.operation, attempt)?;
-    Ok(())
-}
-fn empty_catalog(read: &Connection) -> Result<()> {
-    for object in super::super::expected(12)?
-        .iter()
-        .filter(|object| object.kind == "table")
-    {
-        if object.name == "index_catalog_meta"
-            || super::super::expected(11)?
-                .iter()
-                .any(|old| old.kind == "table" && old.name == object.name)
-        {
-            continue;
-        }
-        let empty: bool = read.query_row(
-            &format!(
-                "SELECT NOT EXISTS(SELECT 1 FROM \"{}\" LIMIT 1)",
-                object.name
-            ),
-            [],
-            |r| r.get(0),
-        )?;
-        ensure!(
-            empty,
-            "fresh authority-1 catalog contains user metadata or grants"
-        );
-    }
-    Ok(())
-}
-fn verify_fresh_inactive(
+/// The committed inactive catalog of this setup, with authority contract 1, and
+/// the registry rows that setup admitted.
+pub(super) fn verify_fresh_inactive(
     read: &Connection,
     receipt: &GenesisReceipt,
-    authority: u32,
 ) -> Result<super::super::CatalogState> {
     super::super::validate_existing(read)?;
     let current = super::super::state(read)?;
-    let backup = receipt
-        .backups
-        .iter()
-        .find(|b| b.complete)
-        .context("qualified genesis backup missing")?;
-    let revision = if authority == 0 {
-        CatalogRevision::INITIAL
-    } else {
-        CatalogRevision::INITIAL.next()?
-    };
     ensure!(
         current.namespace == receipt.namespace
             && current.upgrade_id == receipt.operation
-            && current.authority_contract == authority
+            && current.authority_contract == 1
             && current.policy_contract == 0
-            && current.revision == revision
+            && current.revision == CatalogRevision::INITIAL.next()?
             && !current.activated
             && !current.accepted_new_writes
-            && current.legacy_schema_digest == receipt.legacy_schema_digest
-            && Some(current.backup_digest) == backup.sha256,
+            && current.schema_digest == receipt.schema_digest
+            && current.origin_digest == receipt.data_digest,
         "fresh authority format/identity changed"
     );
-    empty_legacy(read, receipt.namespace)?;
-    empty_catalog(read)?;
+    require_empty(read, receipt.namespace)?;
     ensure!(
-        backup::legacy_data_digest(read)? == receipt.legacy_data_digest,
+        registry_rows::data_digest(read)? == receipt.data_digest,
         "genesis original data changed"
     );
     Ok(current)
@@ -336,17 +271,10 @@ pub(super) fn validate_owned_genesis(root: &Path, receipt: &GenesisReceipt) -> R
         return Ok(()); // Qualified identity already checked; no old empty-row proof.
     }
     require_fence(root, receipt)?;
-    qualified_backup(receipt)?;
     let read = registry(root, false)?;
     super::super::validate_existing(&read)?;
     let current = super::super::state(&read)?;
-    if current.authority_contract == 0 {
-        ensure!(
-            receipt.stage == GenesisStage::Promoting,
-            "genesis authority regressed after promotion"
-        );
-        verify_fresh_inactive(&read, receipt, 0)?;
-    } else if current.activated {
+    if current.activated {
         let record = receipt
             .authority_v1
             .as_ref()
@@ -356,16 +284,14 @@ pub(super) fn validate_owned_genesis(root: &Path, receipt: &GenesisReceipt) -> R
             "genesis activated outside its durable intent"
         );
         activated_identity(&current, record, false)?;
-        empty_legacy(&read, receipt.namespace)?;
-        empty_catalog(&read)?;
+        require_empty(&read, receipt.namespace)?;
     } else {
-        verify_fresh_inactive(&read, receipt, 1)?;
+        verify_fresh_inactive(&read, receipt)?;
     }
     Ok(())
 }
 
-/// Candidate process probe. It acquires no competing lease, writes nothing and
-/// never creates an empty predecessor record or a P5 migration plan.
+/// Candidate process probe. It acquires no competing lease and writes nothing.
 pub fn observe_authority_v1(
     root: &Path,
     operation: Incarnation,
@@ -377,14 +303,13 @@ pub fn observe_authority_v1(
         receipt.operation == operation
             && matches!(
                 receipt.stage,
-                GenesisStage::Promoted | GenesisStage::Qualified | GenesisStage::Activating
+                GenesisStage::Initialized | GenesisStage::Qualified | GenesisStage::Activating
             ),
-        "genesis candidate probe is outside its owned promoted intent"
+        "genesis candidate probe is outside its owned initialized intent"
     );
     require_fence(&root, &receipt)?;
-    qualified_backup(&receipt)?;
     let read = registry(&root, false)?;
-    let catalog = verify_fresh_inactive(&read, &receipt, 1)?;
+    let catalog = verify_fresh_inactive(&read, &receipt)?;
     Ok(AuthorityV1CandidateObservation {
         schema: 1,
         nonce,
@@ -393,7 +318,7 @@ pub fn observe_authority_v1(
         layout_digest: super::super::schema_digest(&read)?,
         basis: AuthorityV1Basis::FreshGenesis {
             operation,
-            legacy_data_digest: receipt.legacy_data_digest,
+            data_digest: receipt.data_digest,
             coordinator_origin_digest: receipt
                 .coordinator_origin
                 .as_ref()
@@ -403,16 +328,11 @@ pub fn observe_authority_v1(
     })
 }
 
-/// Only owned offline v1 transitions call this after all leases have been
-/// acquired. A qualified original snapshot and exact owner fence precede RW
-/// SQLite journal recovery. SQLite alone rolls back; no sidecar is deleted.
-pub(crate) fn recover_owned_v1(
-    root: &Path,
-    operation: Incarnation,
-    namespace: Incarnation,
-    original_rows: Sha256Digest,
-    backups: &[backup::BackupAttempt],
-) -> Result<()> {
+/// Only the owned setup calls this, after every lease and its exact fence. A
+/// rollback journal of its own transaction is recovered by SQLite once the
+/// header shows this registry version; the rows that setup admitted must
+/// remain. No sidecar is deleted.
+pub(super) fn recover_genesis(root: &Path, receipt: &GenesisReceipt) -> Result<()> {
     let journal = root.join(format!("{DATABASE}-journal"));
     let metadata = match fs::symlink_metadata(&journal) {
         Ok(meta) if meta.len() > 0 => meta,
@@ -421,135 +341,43 @@ pub(crate) fn recover_owned_v1(
         Err(e) => return Err(e.into()),
     };
     crate::managed_collection::reject_file_aliases(&journal, &metadata)?;
-    let owner = super::super::super::owner_record(root, true, namespace)?;
+    // Only the two transactions of setup leave a journal of their own.
     ensure!(
-        owner.ready
-            && owner.format == 2
-            && owner.incarnation == namespace
-            && owner.catalog_upgrade == Some(operation),
-        "authority-1 rollback recovery requires exact native ownership"
+        matches!(
+            receipt.stage,
+            GenesisStage::Admitted | GenesisStage::Activating
+        ),
+        "unexplained genesis journal"
     );
-    let attempt = backups
-        .iter()
-        .find(|b| b.complete)
-        .context("authority-1 recovery backup missing")?;
-    let saved = backup::validate(root, operation, attempt)?;
-    let snapshot = Connection::open_with_flags(saved, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let saved_namespace: String =
-        snapshot.query_row("SELECT incarnation FROM service_meta WHERE id=1", [], |r| {
-            r.get(0)
-        })?;
-    ensure!(
-        saved_namespace == namespace.to_string()
-            && backup::legacy_data_digest(&snapshot)? == original_rows,
-        "authority-1 recovery backup identity changed"
-    );
+    require_fence(root, receipt)?;
     let path = upgrade::validate_registry_files(root)?;
     ensure!(
         !root.join(format!("{DATABASE}-wal")).try_exists()?
             && !root.join(format!("{DATABASE}-shm")).try_exists()?,
-        "authority-1 journal recovery refuses WAL overlays"
+        "genesis journal recovery refuses WAL overlays"
     );
-    let mut header = [0; 100];
-    let mut file = fs::File::open(&path)?;
-    crate::managed_collection::reject_file_aliases(&path, &file.metadata()?)?;
-    file.read_exact(&mut header)?;
-    ensure!(
-        &header[..16] == b"SQLite format 3\0"
-            && u32::from_be_bytes(header[68..72].try_into()?)
-                == super::super::super::APPLICATION as u32
-            && matches!(u32::from_be_bytes(header[60..64].try_into()?), 12 | 13),
-        "foreign authority-1 recovery registry"
-    );
+    // Refuses a foreign or other-format header before SQLite recovers anything.
+    super::super::super::live_wal::mode(&path)?;
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     connection.busy_timeout(Duration::from_millis(100))?;
     connection.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA max_page_count=8192;",
     )?;
-    let application: i64 = connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
-    let version: u32 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    let page_size: i64 = connection.pragma_query_value(None, "page_size", |r| r.get(0))?;
-    let pages: i64 = connection.pragma_query_value(None, "page_count", |r| r.get(0))?;
-    ensure!(
-        application == super::super::super::APPLICATION
-            && matches!(version, 12 | 13)
-            && page_size == 4096
-            && pages > 0
-            && pages <= i64::try_from(super::super::super::MAX_DATABASE_BYTES / 4096)?,
-        "authority-1 recovery format/physical budget changed"
-    );
-    super::super::validate_catalog_layout(&connection)?;
-    backup::integrity(&connection)?;
-    let actual_namespace: String =
+    super::super::validate_format(&connection)?;
+    registry_rows::integrity(&connection)?;
+    let namespace: String =
         connection.query_row("SELECT incarnation FROM service_meta WHERE id=1", [], |r| {
             r.get(0)
         })?;
     ensure!(
-        actual_namespace == namespace.to_string()
-            && backup::legacy_data_digest(&connection)? == original_rows,
-        "authority-1 journal recovery changed original registry data"
+        namespace == receipt.namespace.to_string()
+            && registry_rows::data_digest(&connection)? == receipt.data_digest,
+        "genesis journal recovery changed original registry data"
     );
     Ok(())
 }
-pub(super) fn recover_genesis_v1(root: &Path, receipt: &GenesisReceipt) -> Result<()> {
-    recover_owned_v1(
-        root,
-        receipt.operation,
-        receipt.namespace,
-        receipt.legacy_data_digest,
-        &receipt.backups,
-    )
-}
 
 impl CatalogGenesis {
-    pub fn promote_authority_v1(&mut self) -> Result<GenesisReceipt> {
-        ensure!(
-            super::super::capabilities().supports(12, 1, 0),
-            "native authority contract 1 is not qualified"
-        );
-        self.promote_authority_v1_at(|_, _| Ok(()))
-    }
-    fn promote_authority_v1_at(
-        &mut self,
-        checkpoint: impl Fn(&Connection, &str) -> Result<()>,
-    ) -> Result<GenesisReceipt> {
-        let mut receipt = self.receipt()?;
-        ensure!(
-            matches!(
-                receipt.stage,
-                GenesisStage::Migrated | GenesisStage::Promoting | GenesisStage::Promoted
-            ),
-            "genesis promotion requires actual empty migration"
-        );
-        qualified_backup(&receipt)?;
-        let read = registry(&self.root, false)?;
-        super::super::validate_catalog_layout(&read)?;
-        if super::super::markers(&read)?.0 == 1 {
-            verify_fresh_inactive(&read, &receipt, 1)?;
-            receipt.stage = GenesisStage::Promoted;
-            persist(&receipt, false)?;
-            return Ok(receipt);
-        }
-        verify_fresh_inactive(&read, &receipt, 0)?;
-        drop(read);
-        crate::capacity::require_growth(&self.root, super::super::super::MAX_DATABASE_BYTES)?;
-        receipt.stage = GenesisStage::Promoting;
-        persist(&receipt, false)?;
-        let mut write = registry(&self.root, true)?;
-        let tx = write.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        require_fence(&self.root, &receipt)?;
-        verify_fresh_inactive(&tx, &receipt, 0)?;
-        super::super::apply_authority_v1_layout(&tx)?;
-        ensure!(tx.execute("UPDATE index_catalog_meta SET authority_contract=1,revision=2 WHERE id=1 AND authority_contract=0 AND activated=0 AND accepted_new_writes=0",[])?==1,
-            "fresh authority promotion marker changed");
-        verify_fresh_inactive(&tx, &receipt, 1)?;
-        checkpoint(&tx, "before_authority_commit")?;
-        tx.commit()?;
-        checkpoint(&write, "after_authority_commit")?;
-        receipt.stage = GenesisStage::Promoted;
-        persist(&receipt, false)?;
-        Ok(receipt)
-    }
     pub fn record_authority_v1_readiness(
         &self,
         nonce: Incarnation,
@@ -559,7 +387,7 @@ impl CatalogGenesis {
         ensure!(
             matches!(
                 receipt.stage,
-                GenesisStage::Promoted | GenesisStage::Qualified
+                GenesisStage::Initialized | GenesisStage::Qualified
             ),
             "genesis is not ready for native qualification"
         );
@@ -571,7 +399,7 @@ impl CatalogGenesis {
             );
             return Ok(receipt);
         }
-        let readiness = collect(producer, expected, None)?;
+        let readiness = collect(producer, expected)?;
         ensure!(
             observe_authority_v1(&self.root, receipt.operation, nonce)? == readiness.candidate,
             "genesis changed during native qualification"
@@ -607,7 +435,6 @@ impl CatalogGenesis {
             return Ok(receipt);
         }
         require_fence(&self.root, &receipt)?;
-        qualified_backup(&receipt)?;
         let read = registry(&self.root, false)?;
         let state = super::super::state(&read)?;
         if !state.activated {
@@ -679,7 +506,11 @@ pub(super) mod tests {
     }
     fn begin_genesis(root: &Path) -> Result<CatalogGenesis> {
         ensure!(
-            super::super::super::capabilities().supports(12, 1, 0),
+            super::super::super::capabilities().supports(
+                airk_core::index_catalog::REGISTRY_SCHEMA,
+                1,
+                0
+            ),
             "owned v1 qualification requires actual native contract-1 support"
         );
         CatalogGenesis::begin(
@@ -695,9 +526,7 @@ pub(super) mod tests {
     pub(in crate::service::registry::catalog::genesis) fn qualify_genesis(
         mut owner: CatalogGenesis,
     ) -> Result<CatalogGenesis> {
-        owner.backup()?;
-        owner.migrate()?;
-        owner.promote_authority_v1()?;
+        owner.initialize()?;
         let receipt = owner.receipt()?;
         owner.record_authority_v1_readiness(
             Incarnation::from_bytes([119; 16]),
@@ -820,74 +649,23 @@ pub(super) mod tests {
         Ok(())
     }
     #[test]
-    fn owned_genesis_post_commit_promotion_gap_resumes_without_reapplying_ddl() -> Result<()> {
+    fn owned_genesis_post_commit_gap_resumes_without_writing_again() -> Result<()> {
         let root = tempfile::tempdir()?;
         let mut owner = begin_genesis(root.path())?;
-        owner.backup()?;
-        owner.migrate()?;
         assert!(
             owner
-                .promote_authority_v1_at(|_, stage| {
-                    ensure!(stage != "after_authority_commit", "injected receipt gap");
+                .initialize_at(|_, stage| {
+                    ensure!(stage != "after_commit", "injected receipt gap");
                     Ok(())
                 })
                 .is_err()
         );
-        assert_eq!(owner.receipt()?.stage, GenesisStage::Promoting);
+        assert_eq!(owner.receipt()?.stage, GenesisStage::Admitted);
         drop(owner);
         let mut resumed = begin_genesis(root.path())?;
         let before = fs::read(root.path().join(DATABASE))?;
-        assert_eq!(
-            resumed.promote_authority_v1()?.stage,
-            GenesisStage::Promoted
-        );
+        assert_eq!(resumed.initialize()?.stage, GenesisStage::Initialized);
         assert_eq!(fs::read(root.path().join(DATABASE))?, before);
-        Ok(())
-    }
-    #[test]
-    fn genesis_v1_crash_fixture_child() -> Result<()> {
-        let Some(root) = std::env::var_os("AIRK_GENESIS_V1_CRASH_FIXTURE") else {
-            return Ok(());
-        };
-        let mut owner = begin_genesis(Path::new(&root))?;
-        owner.backup()?;
-        owner.migrate()?;
-        owner.promote_authority_v1_at(|connection, stage| {
-            if stage == "before_authority_commit" {
-                connection.cache_flush()?;
-                std::process::exit(74);
-            }
-            Ok(())
-        })?;
-        anyhow::bail!("genesis v1 crash checkpoint was not reached")
-    }
-    #[test]
-    fn owned_genesis_hot_journal_v1_promotion_rolls_back_then_retries_exactly() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let child = concat!(module_path!(), "::genesis_v1_crash_fixture_child");
-        let child = child
-            .split_once("::")
-            .context("test module name missing")?
-            .1;
-        let output = std::process::Command::new(std::env::current_exe()?)
-            .args(["--exact", child, "--nocapture"])
-            .env("AIRK_GENESIS_V1_CRASH_FIXTURE", root.path())
-            .output()?;
-        ensure!(
-            output.status.code() == Some(74),
-            "v1 fixture child failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            root.path()
-                .join(format!("{DATABASE}-journal"))
-                .try_exists()?
-        );
-        let mut resumed = begin_genesis(root.path())?;
-        resumed.promote_authority_v1()?;
-        let receipt = resumed.receipt()?;
-        let read = registry(root.path(), false)?;
-        verify_fresh_inactive(&read, &receipt, 1)?;
         Ok(())
     }
     fn candidate() -> AuthorityV1CandidateObservation {
@@ -898,7 +676,7 @@ pub(super) mod tests {
             nonce: id,
             installer_identity: digest,
             catalog: super::super::super::CatalogState {
-                schema: 12,
+                schema: airk_core::index_catalog::REGISTRY_SCHEMA,
                 namespace: id,
                 revision: CatalogRevision::INITIAL.next().expect("fixture revision"),
                 activated: false,
@@ -906,13 +684,13 @@ pub(super) mod tests {
                 authority_contract: 1,
                 policy_contract: 0,
                 upgrade_id: id,
-                legacy_schema_digest: digest,
-                backup_digest: digest,
+                schema_digest: digest,
+                origin_digest: digest,
             },
             layout_digest: digest,
             basis: AuthorityV1Basis::FreshGenesis {
                 operation: id,
-                legacy_data_digest: digest,
+                data_digest: digest,
                 coordinator_origin_digest: None,
             },
         }
@@ -951,7 +729,7 @@ pub(super) mod tests {
             required: vec![old],
             refusals: vec![refusal],
         };
-        collect(&producer, candidate.clone(), Some(&[old]))?;
+        collect(&producer, candidate.clone())?;
         producer.refusals[0] = upgrade::RuntimeRefusal::from_native(
             old,
             upgrade::NativeRefusalProvenance {
@@ -969,16 +747,16 @@ pub(super) mod tests {
                 },
             },
         )?;
-        collect(&producer, candidate.clone(), Some(&[old]))?;
+        collect(&producer, candidate.clone())?;
         let valid = producer.refusals[0].clone();
         producer.refusals[0].write_refusal_digest = old;
-        assert!(collect(&producer, candidate.clone(), Some(&[old])).is_err());
+        assert!(collect(&producer, candidate.clone()).is_err());
         producer.refusals[0] = valid;
         producer.candidate.nonce = Incarnation::from_bytes([4; 16]);
-        assert!(collect(&producer, candidate.clone(), Some(&[old])).is_err());
+        assert!(collect(&producer, candidate.clone()).is_err());
         producer.candidate = candidate.clone();
         producer.refusals.clear();
-        assert!(collect(&producer, candidate, Some(&[old])).is_err());
+        assert!(collect(&producer, candidate).is_err());
         Ok(())
     }
     #[test]
@@ -999,19 +777,12 @@ pub(super) mod tests {
         current.accepted_new_writes = true;
         activated_identity(&current, &record, true)?;
         assert!(activated_identity(&current, &record, false).is_err());
-        // Schema 13 is an owned post-settlement write capability, not a new
-        // namespace or a replacement for the original readiness receipt.
-        current.schema = crate::service::registry::runtime_contract::IN_PROCESS_SCHEMA;
-        activated_identity(&current, &record, true)?;
-        assert!(activated_identity(&current, &record, false).is_err());
-        current.accepted_new_writes = false;
-        assert!(activated_identity(&current, &record, true).is_err());
-        current.accepted_new_writes = true;
+        for schema in [11, 13, 15] {
+            current.schema = schema;
+            assert!(activated_identity(&current, &record, true).is_err());
+        }
         current.schema = 14;
-        assert!(activated_identity(&current, &record, true).is_err());
-        current.schema = 11;
-        assert!(activated_identity(&current, &record, true).is_err());
-        current.schema = 13;
+        activated_identity(&current, &record, true)?;
         current.namespace = Incarnation::from_bytes([99; 16]);
         assert!(activated_identity(&current, &record, true).is_err());
         Ok(())

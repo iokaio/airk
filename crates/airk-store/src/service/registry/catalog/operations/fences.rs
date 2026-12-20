@@ -8,7 +8,9 @@ pub use airk_core::catalog_fences::{
     WorkerDrainObligation, WorkerFenceConfirmation, WorkerFenceConfirmationMethod,
     WorkerProviderHistory, WorkerProviderObligation,
 };
-use airk_core::catalog_fences::{validate_confirmations, validate_worker_confirmations};
+use airk_core::catalog_fences::{
+    fence_bound, validate_confirmations, validate_worker_confirmations,
+};
 
 const KIND: &str = "catalog_management_fenced";
 
@@ -85,12 +87,12 @@ pub(super) fn observation(
     caller: Incarnation,
     key: &RequestKey,
 ) -> Result<Option<FenceObservation>> {
-    let row: Option<(String, i64, Vec<u8>)> = db.query_row("SELECT stage,revision,substr(payload,1,16385) FROM index_operation_receipts WHERE id=?1 AND kind=?2", params![operation_id(caller,key)?.to_string(),KIND], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
+    let row: Option<(String, i64, Vec<u8>)> = db.query_row("SELECT stage,revision,substr(payload,1,57345) FROM index_operation_receipts WHERE id=?1 AND kind=?2", params![operation_id(caller,key)?.to_string(),KIND], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
     let Some((stage, revision, bytes)) = row else {
         return Ok(None);
     };
     ensure!(
-        bytes.len() <= MAX_RECEIPT_BYTES,
+        bytes.len() <= MAX_FENCE_BYTES,
         "catalog fence receipt exceeds bound"
     );
     let result = if stage == "metadata_applied" {
@@ -117,10 +119,12 @@ pub(super) fn observation(
     };
     Ok(Some(result))
 }
+pub(super) fn pending(db: &Connection) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM index_operation_receipts WHERE kind=?1 AND stage<>'metadata_applied')", [KIND], |row| row.get(0))?)
+}
 pub(super) fn require_no_pending(db: &Connection) -> Result<()> {
-    let pending: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM index_operation_receipts WHERE kind=?1 AND stage<>'metadata_applied')", [KIND], |row| row.get(0))?;
     ensure!(
-        !pending,
+        !pending(db)?,
         "catalog mutation blocked by pending native authority fence"
     );
     Ok(())
@@ -321,6 +325,7 @@ impl ServiceRegistry {
             reviewed.identity()? == preview_digest,
             FencePrepareRejected::StaleReview
         );
+        let bound = fence_bound(&request.operation);
         let mut intent = FenceIntent {
             schema: 1,
             operation_id: operation_id(request.caller, &request.key)?,
@@ -334,7 +339,7 @@ impl ServiceRegistry {
         };
         intent.prepared_digest = intent.identity()?;
         ensure!(
-            serde_json::to_vec(&intent)?.len() <= MAX_RECEIPT_BYTES,
+            serde_json::to_vec(&intent)?.len() <= bound,
             FencePrepareRejected::Capacity
         );
         intent.validate()?;
@@ -368,7 +373,7 @@ impl ServiceRegistry {
             })
             .unwrap_or_default();
         ensure!(
-            serde_json::to_vec(&completed)?.len() <= MAX_RECEIPT_BYTES,
+            serde_json::to_vec(&completed)?.len() <= bound,
             FencePrepareRejected::Capacity
         );
         completed.validate()?;
@@ -388,21 +393,11 @@ impl ServiceRegistry {
             proof: CatalogFenceProof::from_intent(&completed)?,
         };
         ensure!(
-            serde_json::to_vec(&terminal)?.len() <= MAX_RECEIPT_BYTES,
+            serde_json::to_vec(&terminal)?.len() <= bound,
             FencePrepareRejected::Capacity
         );
         terminal.validate()?;
         super::super::source_change::reserve_completion_slot(&tx, request)?;
-        if plan.worker_obligation.as_ref().is_some_and(|obligation| {
-            obligation.providers.iter().any(|provider| {
-                matches!(&provider.history, WorkerProviderHistory::InProcess { .. })
-            })
-        }) {
-            // The existing version marker is checked by predecessors before
-            // they can admit actual source/index work. Never commit new history
-            // without that rejection marker in this same transaction.
-            super::super::super::runtime_contract::arm_in_transaction(&tx)?;
-        }
         tx.execute(
             "INSERT INTO index_operation_receipts VALUES(?1,?2,'prepared',?3,?4)",
             params![
@@ -433,7 +428,7 @@ impl ServiceRegistry {
     /// before exposing Health/Connect; none of these APIs starts normal admission.
     pub fn catalog_pending_fence(&self) -> Result<Option<FenceIntent>> {
         ready(&self.connection)?;
-        let mut stmt = self.connection.prepare("SELECT substr(payload,1,16385) FROM index_operation_receipts WHERE kind=?1 AND stage<>'metadata_applied' ORDER BY id LIMIT 2")?;
+        let mut stmt = self.connection.prepare("SELECT substr(payload,1,57345) FROM index_operation_receipts WHERE kind=?1 AND stage<>'metadata_applied' ORDER BY id LIMIT 2")?;
         let rows = stmt
             .query_map([KIND], |row| row.get::<_, Vec<u8>>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -442,7 +437,7 @@ impl ServiceRegistry {
             return Ok(None);
         };
         ensure!(
-            bytes.len() <= MAX_RECEIPT_BYTES,
+            bytes.len() <= MAX_FENCE_BYTES,
             "catalog fence intent exceeds bound"
         );
         let intent: FenceIntent = serde_json::from_slice(&bytes)?;
@@ -587,11 +582,13 @@ impl ServiceRegistry {
         );
         let proof = CatalogFenceProof::from_intent(&intent)?;
         require_exact_pending(&tx, intent.operation_id)?;
-        let reviewed = preview_reserved(&tx, request, Some(intent.operation_id), &self.root)?;
-        ensure!(
-            reviewed.identity()? == preview_digest,
-            "catalog fenced review changed"
-        );
+        let reviewed = apply_reviewed(
+            &tx,
+            request,
+            Some(intent.operation_id),
+            &self.root,
+            preview_digest,
+        )?;
         let receipt = FencedReceipt {
             request: request.clone(),
             metadata: CatalogReceipt {
@@ -609,7 +606,6 @@ impl ServiceRegistry {
         };
         receipt.validate_for(request, preview_digest, prepared_digest, &intent.plan)?;
         changed(tx.execute("UPDATE index_operation_receipts SET stage='metadata_applied',revision=?1,payload=?2 WHERE id=?3 AND kind=?4 AND stage='fenced' AND payload=?5", params![number(receipt.metadata.catalog_revision),serde_json::to_vec(&receipt)?,intent.operation_id.to_string(),KIND,serde_json::to_vec(&intent)?])?)?;
-        mutate(&tx, request, &self.root)?;
         changed(tx.execute(
             "UPDATE index_catalog_meta SET revision=?1 WHERE id=1 AND revision=?2",
             params![

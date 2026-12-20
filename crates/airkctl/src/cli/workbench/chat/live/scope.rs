@@ -401,6 +401,22 @@ impl Scope {
         if scope.project_id != project || scope.members_truncated {
             return Err(scope_unavailable());
         }
+        let response = self.request(ControlMethod::CatalogDetail {
+            entity: CatalogEntity::Project { id: project },
+            expected_catalog_revision: Some(scope.catalog_revision),
+        })?;
+        let ControlResponse::CatalogDetail { detail, .. } = response else {
+            return Err(crate::service::refusal(&response));
+        };
+        let Some(CatalogItem::Project(group)) = detail.item else {
+            return Err(scope_unavailable());
+        };
+        if detail.namespace != scope.namespace
+            || detail.revision != scope.catalog_revision
+            || group.id != project
+        {
+            return Err(scope_unavailable());
+        }
         for member in &mut scope.members {
             let response = self.request(ControlMethod::CatalogDetail {
                 entity: CatalogEntity::Membership {
@@ -419,11 +435,20 @@ impl Scope {
                 || detail.revision != scope.catalog_revision
                 || membership.project_id != project
                 || membership.index_id != member.index_id
-                || membership.validate().is_err()
             {
                 return Err(scope_unavailable());
             }
-            member.included = membership.scope.into_iter().collect();
+            member.included = group
+                .plain_atoms(&membership)
+                .map_err(|error| {
+                    airk_core::group_rules::refusal_code(&error)
+                        .map_or_else(scope_unavailable, |code| {
+                            owner_error(code, &error.to_string())
+                        })
+                })?
+                .scope
+                .into_iter()
+                .collect();
             // CatalogDetail fences the policy status against the same project revision.
             // Compare only paths, never the background rebuild or publication.
             if member.roots.is_empty() {
@@ -1193,6 +1218,7 @@ async fn catalog_refresh_keeps_an_explicit_index_and_never_installs_an_older_rev
                                 scope_revision: expected,
                                 defaults_revision: expected,
                                 default_indexes: vec![added],
+                                group: Default::default(),
                                 description: None,
                             })),
                         },

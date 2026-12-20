@@ -2,22 +2,18 @@
 //! One digest over the native identities of a folder's source roots. The
 //! identity itself, and its limits on each system, are in
 //! `airk_process::root_identity`.
-use airk_core::identity::{Sha256Digest, framed_digest};
+use airk_core::{identity::Sha256Digest, index_freshness::scanned_roots_digest};
 pub use airk_process::root_identity::RootIdentity;
 use anyhow::Result;
 use std::path::Path;
 
 /// One digest over a folder's roots, whatever order they are listed in.
 pub fn roots_digest<'a>(roots: impl IntoIterator<Item = &'a RootIdentity>) -> Sha256Digest {
-    let mut fields = roots
-        .into_iter()
-        .map(RootIdentity::canonical_bytes)
-        .collect::<Vec<_>>();
-    fields.sort_unstable();
-    fields.dedup();
-    framed_digest(
-        b"airk/scanned-root-identities/1",
-        &fields.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+    scanned_roots_digest(
+        roots
+            .into_iter()
+            .map(RootIdentity::canonical_bytes)
+            .collect(),
     )
 }
 

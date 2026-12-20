@@ -56,8 +56,8 @@ fn r18_source_change_history_and_public_extension_data_survive_projection() {
     let response: ControlResponse = serde_json::from_value(json!({
     "status":"catalog_source_change_observation", "observation": {
       "begin": {"request":{"caller":begin.caller,"key":begin.key,
-        "expected_catalog_revision":1,"operation":{"operation":"create_project",
-        "id":"prj_01010101010101010101010101010101","name":"Docs"}},
+        "expected_catalog_revision":1,"operation":{"operation":"rename_project",
+        "id":"prj_01010101010101010101010101010101","expected_definition_revision":1,"name":"Docs"}},
         "metadata":begin,"preview_digest":"31".repeat(32),"prepared_digest":"32".repeat(32),
         "proof":{"plan_digest":"33".repeat(32),"service":"34".repeat(16),
           "gate_generation":1,"confirmations":[]}},

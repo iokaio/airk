@@ -77,9 +77,7 @@ fn fixture(lifecycle: managed::ManagedLifecycle, historical: bool) -> Result<Fix
         approval.manifest_sha256.parse()?,
         Incarnation::from_bytes([152; 16]),
     )?;
-    genesis.backup()?;
-    genesis.migrate()?;
-    genesis.promote_authority_v1()?;
+    genesis.initialize()?;
     genesis
         .record_authority_v1_readiness(Incarnation::from_bytes([153; 16]), &ComponentReadiness)?;
     initialize(&root, &genesis)?;

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // One index: its state, projects, sources, settings and retirement.
-import { indexDetailValue, itemOf, type Item } from './catalogRequests';
+import { indexDetailValue, itemOf, type GroupRuleDraft, type Item } from './catalogRequests';
 import { type JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { TERMS } from '../../ui/src/terms';
 import { isUnconfirmedChange, reviewedCall, reviewOf } from './api';
 import { currentSession } from './session';
-import { body, isCatalogId, isDigest, isIncarnation, newProjectId, OPS, type ScopeAtom, type SourceMutationSelection } from './operations';
+import { body, isCatalogId, isDigest, isIncarnation, newProjectId, OPS, type SourceMutationSelection } from './operations';
 import { FolderPicker, joinPath, readableFolderPath } from './folderPicker';
 import { ProgressPanel } from './progress';
 import { JOB_STATE } from './activity';
@@ -22,44 +22,34 @@ import { IndexState, indexTarget, useKeptPages, type IndexStatuses, type IndexTa
 
 // ---------------------------------------------------------------------------
 // Make this folder searchable: an index in no project gets a project named
-// after it and a whole-source membership, through the same catalog.preview →
-// catalog.apply review that the Projects page uses. One click runs both reviewed
-// changes; neither needs a typed confirmation there either.
+// after it with every enabled folder of the index, whole, through the same
+// catalog.preview → catalog.apply review that the Projects page uses. One click
+// runs it; it needs no typed confirmation there either.
 
-/** Project pages read while looking for one with the index's name. */
-const MAX_SET_PAGES = 16;
+/** Folder pages read for one index. */
+const MAX_FOLDER_PAGES = 16;
 
 function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () => void }): JSX.Element | null {
   const session = currentSession();
   const indexId = text(props.index.id);
   const name = indexName(props.index);
   const [sources, runSources] = useCall();
-  const [sets, runSets] = useCall();
   const [createPreview, runCreatePreview] = useCall();
   const [createApply, runCreateApply] = useCall();
-  const [setRead, runSetRead] = useCall();
-  const [memberPreview, runMemberPreview] = useCall();
-  const [memberApply, runMemberApply] = useCall();
   const [receipt, runReceipt] = useCall();
   const [steps, setSteps] = useState<{ message: string; folders?: string[] }[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [finished, setFinished] = useState(false);
-  type HeldStep = { step: 'create' | 'member'; token: string; requestDigest: string; indexId: string };
-  type Tokens = { create: string | null; member: string | null };
-  type ReadableCustody = { waiting: HeldStep | null; active: boolean; completed: boolean; tokens: Tokens;
-    applyStep: 'create' | 'member' | null; apply: CallState; receipt: CallState; receiptTicket: number };
+  type HeldRequest = { token: string; requestDigest: string; indexId: string };
+  type ReadableCustody = { waiting: HeldRequest | null; active: boolean; completed: boolean;
+    apply: CallState; receipt: CallState; receiptTicket: number };
   const cell = useNavigationCustody<ReadableCustody>(`make-readable:${indexId}`, () => ({
-    waiting: null, active: false, completed: false, tokens: { create: null, member: null },
-    applyStep: null, apply: { phase: 'idle' }, receipt: { phase: 'idle' }, receiptTicket: 0,
+    waiting: null, active: false, completed: false, apply: { phase: 'idle' }, receipt: { phase: 'idle' }, receiptTicket: 0,
   }), value => value.active || value.waiting !== null);
   const custody = cell.value;
   const unresolved = custody.waiting;
-  const setTokens = (next: Tokens | ((previous: Tokens) => Tokens)): void => {
-    custody.tokens = typeof next === 'function' ? next(custody.tokens) : next;
-    publishCustody(cell);
-  };
-  const hold = (value: HeldStep | null): void => { custody.waiting = value; publishCustody(cell); };
+  const hold = (value: HeldRequest | null): void => { custody.waiting = value; publishCustody(cell); };
   // Unmount stops the remaining chain; a sent apply still updates session custody.
   const ticket = useRef(0);
   useLayoutEffect(
@@ -72,7 +62,6 @@ function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () 
   const go = async (): Promise<void> => {
     if (session === null || session !== currentSession() || custody.active || custody.waiting !== null || custody.completed) return;
     custody.active = true;
-    custody.applyStep = null;
     custody.apply = { phase: 'idle' };
     custody.receipt = { phase: 'idle' };
     custody.receiptTicket++;
@@ -83,7 +72,6 @@ function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () 
     setSteps([]);
     setProblem(null);
     setFinished(false);
-    setTokens({ create: null, member: null });
     const note = (message: string, folders?: string[]): void => setSteps(current => [...current, { message, folders }]);
     const stop = (why: string): void => {
       if (live()) setProblem(why);
@@ -98,7 +86,7 @@ function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () 
         if (!live()) return;
         const sourcePage = sourceResult.kind === 'ok' ? rec(rec(sourceResult.envelope.result)?.page) : null;
         revision = num(sourcePage?.revision);
-        if (sourcePage === null || revision === null || read >= MAX_SET_PAGES) return stop("AIRK could not read this index's folders.");
+        if (sourcePage === null || revision === null || read >= MAX_FOLDER_PAGES) return stop("AIRK could not read this index's folders.");
         sourceItems.push(...arr(sourcePage.items));
         nextSource = sourcePage.continuation ?? null;
       }
@@ -106,122 +94,38 @@ function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () 
         .map(itemOf)
         .filter((item): item is Item => item !== null && item.kind === 'source')
         .filter((item) => item.value.enabled === true && str(item.value.index_id) === indexId);
-      const scope: ScopeAtom[] = enabledSources.map(item => ({ source_root_id: text(item.value.id), kind: 'subtree', path: '' }));
-      if (scope.length === 0) return stop('This index has no folder that can be searched.');
-      note(`${scope.length} folder${scope.length === 1 ? '' : 's'} found.`, enabledSources.map(item => describe(item).name));
+      const rules = enabledSources.map((item): GroupRuleDraft => ({ at: { index_id: indexId, source_root_id: text(item.value.id), path: '' }, mode: 'subtree' }));
+      if (rules.length === 0) return stop('This index has no folder that can be searched.');
+      note(`${rules.length} folder${rules.length === 1 ? '' : 's'} found.`, enabledSources.map(item => describe(item).name));
 
-      // 2. Only an empty project named after the index is reused: one that an
-      //    interrupted attempt left behind. A project that already holds indexes
-      //    (another index's own project may share the name) is never merged.
-      let after: unknown = null;
-      let pages = 0;
-      const named: Rec[] = [];
-      do {
-        const setResult = await runSets(OPS.catalogPage, body.catalogPage('projects', {}, after, revision));
-        if (!live()) return;
-        const page = setResult.kind === 'ok' ? rec(rec(setResult.envelope.result)?.page) : null;
-        if (page === null) return stop('AIRK could not read your projects.');
-        for (const item of arr(page.items).map(itemOf)) {
-          if (item !== null && item.kind === 'project' && str(item.value.name) === name) named.push(item.value);
-        }
-        after = page.continuation ?? null;
-        pages++;
-      } while (after !== null && pages < MAX_SET_PAGES);
-      let found: Rec | null = null;
-      for (const candidate of named) {
-        const members = await runSets(
-          OPS.catalogPage,
-          body.catalogPage('memberships', { projectId: text(candidate.id) }, null, revision),
-        );
-        if (!live()) return;
-        const page = members.kind === 'ok' ? rec(rec(members.envelope.result)?.page) : null;
-        if (page === null) return stop('AIRK could not read your projects.');
-        if (arr(page.items).length === 0 && (page.continuation === null || page.continuation === undefined)) {
-          found = candidate;
-          break;
-        }
-      }
-
-      // 3. Otherwise a new project with the index's name.
-      let projectId: string;
-      if (found !== null) {
-        projectId = text(found.id);
-        note(`Using the empty project "${name}" from an earlier attempt.`);
-      } else {
-        projectId = newProjectId();
-        const method = previewOf(revision, { operation: 'create_project', id: projectId, name });
-        const preview = await runCreatePreview(OPS.catalogPreview, method);
-        if (!live()) return;
-        const token = reviewOf(preview);
-        const staged = preview.kind === 'ok' ? fromPreview(rec(preview.envelope.result) ?? {}, method) : null;
-        const requestDigest = preview.kind === 'ok' ? str(rec(rec(preview.envelope.result)?.preview)?.request_digest) : null;
-        if (token === null || staged === null || requestDigest === null || !isDigest(requestDigest)) {
-          return stop(`AIRK could not review a new project "${name}".`);
-        }
-        setTokens((current) => ({ ...current, create: token }));
-        custody.applyStep = 'create';
-        custody.apply = { phase: 'pending', operation: OPS.catalogApply };
-        publishCustody(cell);
-        const applied = await runCreateApply(
-          OPS.catalogApply,
-          reviewedCall(body.catalogApply(staged.request, staged.previewDigest), token, null),
-        );
-        if (session === currentSession()) {
-          custody.apply = { phase: 'done', operation: OPS.catalogApply, result: applied, at: Date.now() };
-          if (isUnconfirmedChange(applied)) hold({ step: 'create', token, requestDigest, indexId });
-          publishCustody(cell);
-        }
-        if (!live()) return;
-        if (applied.kind !== 'ok') {
-          return stop(`The project "${name}" was not created.`);
-        }
-        note(`Created the project "${name}".`);
-      }
-
-      // 4. The project's current scope revision.
-      const detailResult = await runSetRead(
-        OPS.catalogDetail,
-        body.catalogDetail({ kind: 'project', id: projectId }, null),
-      );
-      if (!live()) return;
-      const detail = detailResult.kind === 'ok' ? rec(rec(detailResult.envelope.result)?.detail) : null;
-      const project = itemOf(detail?.item);
-      const scopeRevision = project !== null && project.kind === 'project' ? num(project.value.scope_revision) : null;
-      revision = num(detail?.revision);
-      if (scopeRevision === null || revision === null) return stop('AIRK could not read the project again.');
-
-      // 5. The whole-source membership (a first membership has revision 1).
-      const method = previewOf(revision, {
-        operation: 'set_membership',
-        membership: { project_id: projectId, index_id: indexId, revision: 1, scope },
-        expected_scope_revision: scopeRevision,
-        expected_membership_revision: null,
-      });
-      const preview = await runMemberPreview(OPS.catalogPreview, method);
+      // 2. A new project named after the index, with those folders. A project
+      //    that already has this name belongs to something else and stays as it is.
+      const method = previewOf(revision, { operation: 'create_group', id: newProjectId(), name, rules });
+      const preview = await runCreatePreview(OPS.catalogPreview, method);
       if (!live()) return;
       const token = reviewOf(preview);
       const staged = preview.kind === 'ok' ? fromPreview(rec(preview.envelope.result) ?? {}, method) : null;
       const requestDigest = preview.kind === 'ok' ? str(rec(rec(preview.envelope.result)?.preview)?.request_digest) : null;
-      if (token === null || staged === null || requestDigest === null || !isDigest(requestDigest)) return stop('AIRK could not review adding this index to the project.');
-      setTokens((current) => ({ ...current, member: token }));
-      custody.applyStep = 'member';
+      if (token === null || staged === null || requestDigest === null || !isDigest(requestDigest)) {
+        return stop(`AIRK could not review a new project "${name}".`);
+      }
       custody.apply = { phase: 'pending', operation: OPS.catalogApply };
       publishCustody(cell);
-      const applied = await runMemberApply(
+      const applied = await runCreateApply(
         OPS.catalogApply,
         reviewedCall(body.catalogApply(staged.request, staged.previewDigest), token, null),
       );
       if (session === currentSession()) {
         custody.apply = { phase: 'done', operation: OPS.catalogApply, result: applied, at: Date.now() };
-        if (isUnconfirmedChange(applied)) hold({ step: 'member', token, requestDigest, indexId });
+        if (isUnconfirmedChange(applied)) hold({ token, requestDigest, indexId });
         if (applied.kind === 'ok') custody.completed = true;
         publishCustody(cell);
       }
       if (!live()) return;
       if (applied.kind !== 'ok') {
-        return stop('This index was not added to the project.');
+        return stop(`The project "${name}" was not created.`);
       }
-      note(`Added this index to "${name}".`);
+      note(`Created the project "${name}".`);
       setFinished(true);
       props.onChanged();
     } finally {
@@ -231,7 +135,7 @@ function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () 
     }
   };
 
-  const readReceipt = async (step: 'create' | 'member', token: string): Promise<void> => {
+  const readReceipt = async (token: string): Promise<void> => {
     if (session === null || session !== currentSession()) return;
     const original = custody.waiting;
     const mine = ticket.current;
@@ -242,37 +146,28 @@ function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () 
     if (session !== currentSession() || receiptTicket !== custody.receiptTicket) return;
     custody.receipt = { phase: 'done', operation: OPS.catalogReceipt, result, at: Date.now() };
     publishCustody(cell);
-    if (!original || custody.waiting !== original || original.step !== step || original.token !== token || result.kind !== 'ok') return;
+    if (!original || custody.waiting !== original || original.token !== token || result.kind !== 'ok') return;
     const native = rec(result.envelope.result);
     const acknowledgment = rec(native?.receipt);
     if (native?.status !== 'catalog_receipt' || acknowledgment?.schema !== 1
         || acknowledgment.request_digest !== original.requestDigest) return;
     hold(null);
-    if (step === 'member') custody.completed = true;
+    custody.completed = true;
     publishCustody(cell);
     if (mine !== ticket.current) return;
     if (original.indexId === indexId) {
       setProblem(null);
-      setSteps(current => [...current, { message: step === 'create'
-        ? `The project was created. Choose ${TERMS.makeSearchable} to finish.`
-        : 'AIRK confirmed that this index was added to the project.' }]);
-    }
-    if (step === 'member' && original.indexId === indexId) {
+      setSteps(current => [...current, { message: 'AIRK confirmed that the project was created.' }]);
       setFinished(true);
       props.onChanged();
     }
   };
-  const shownCreate = custody.applyStep === 'create' ? custody.apply : createApply;
-  const shownMember = custody.applyStep === 'member' ? custody.apply : memberApply;
+  const shownCreate = custody.apply.phase === 'idle' ? createApply : custody.apply;
   const shownReceipt = custody.receipt.phase === 'idle' ? receipt : custody.receipt;
   const calls: [string, CallState][] = [
     ['Folders', sources],
-    ['Projects', sets],
     ['New project: review', createPreview],
     ['New project: create', shownCreate],
-    ['Project read again', setRead],
-    ['Add to project: review', memberPreview],
-    ['Add to project: apply', shownMember],
     ['Original request', shownReceipt],
   ];
   const done = finished || custody.completed;
@@ -300,13 +195,12 @@ function MakeSearchable(props: { index: Rec; memberCount: number; onChanged: () 
         <p class="error" role="alert">
           <Text value={problem} />{' '}
           {unresolved !== null ? 'The change may already have taken effect. Check the original request before you try again.'
-            : 'You can try again. AIRK reuses a project it already created.'}
+            : 'You can try again.'}
         </p>
       ) : null}
       <ReviewHint state={shownCreate} confirm={null} onReviewAgain={() => void go()} />
-      <ReviewHint state={shownMember} confirm={null} onReviewAgain={() => void go()} />
       {unresolved !== null && <div class="actions">
-        <button type="button" class="secondary" onClick={() => void readReceipt(unresolved.step, unresolved.token)}>Check original request</button>
+        <button type="button" class="secondary" onClick={() => void readReceipt(unresolved.token)}>Check original request</button>
       </div>}
       <ReceiptHint state={shownReceipt} />
       {(problem !== null || unresolved !== null) && <MoreDetails>

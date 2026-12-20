@@ -198,9 +198,7 @@ fn finish_successor_fixture(
         Sha256Digest::from_bytes([16; 32]),
         journal.operation,
     )?;
-    genesis.backup()?;
-    genesis.migrate()?;
-    genesis.promote_authority_v1()?;
+    genesis.initialize()?;
     genesis.record_authority_v1_readiness(Incarnation::from_bytes([17; 16]), &ComponentProducer)?;
     state_contract::initialize(&root, &genesis)?;
     genesis.settle_authority_v1()?;

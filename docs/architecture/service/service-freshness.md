@@ -97,35 +97,7 @@ An explicit refresh of a folder that already has a completed check or a complete
 - A repair of the search tables without a scan ends a folder's `current` state until the next full scan.
 - A change inside a `.git` directory, such as a new `HEAD`, produces no notice. The folder can stay `current` while a stored repository label is out of date, until the next periodic full scan. A created, removed or renamed `.git` entry, or a changed `.git` file, is a change like any other.
 
-## Source work during semantic backlogs
-
-The P6d working implementation visits bounded source-admission pages before
-semantic continuations. A shared Store eligibility predicate also guards the
-Vector preview and transactional debit, so a stale preview cannot consume the
-next writer opportunity ahead of admissible source work. Disabled watching,
-pause, retry/backoff and blocked revisions remain meaningful; source lag alone
-does not authorize work. Explicitly accepted source jobs can take priority when
-watching is disabled. Pending-job selection and transactional claims also prefer eligible source work
-over pending semantic-only Vectors, including an explicitly requested Vector. Their saved job IDs, request receipts and remaining
-work stay intact. Other accepted work retains its ordering. Automatic reconciliation and saved
-source continuations can be admitted while those Vectors remain pending; the
-transactional claim recheck refuses a stale Vector grant without canceling its
-job or substituting another job.
-
-The existing work-status pulse carries a reversible source-yield hint, fenced to
-the current worker and work grant. A Vector turn checks it at safe boundaries,
-preserves its published work and saved continuation, then relinquishes its
-writer. Pause and cancellation retain precedence. The hint introduces no source
-walk, model opening or registry work into retrieval calls. Pending/finished job
-observation races return a quiet false hint; a wrong project or missing job
-still fails validation.
-
-The 32-artifact batch and 8-batch/120-second turn limits are soft budgets. Inference and an
-atomic publication are not interrupted to promise a hard deadline.
-Native fairness fixtures measure the existing turn and bounded admission/source
-publication overhead separately, and require subsequent Vector progress. Current
-qualification and remaining platform limits are in the
-[implementation ledger](../../research/implementation-v190.md#p6d--source-admission-fairness-3-november-2026-accepted).
+## Notification scope
 
 From 1.5.5, native directory planning uses indexing's ignore policy, so an unreadable fully ignored output directory does not by itself make the watched source scope unavailable. Included-directory failures, ignore-rule errors and exhausted traversal budgets remain explicit. This changes notification scope, not semantic coverage or the meaning of a published revision; see [source watching](service-source-watching.md).
 

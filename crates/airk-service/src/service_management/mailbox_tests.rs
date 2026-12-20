@@ -79,6 +79,7 @@ fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::R
     let mut registry = authority_one(&root, previous)?;
     let old_lease = airk_store::service::ServiceLease::acquire(&root)?;
     registry.record_service_instance(&old_lease, previous)?;
+    std::fs::create_dir(base.join("source"))?;
     let project = ProjectRegistration::new(
         base.join("source").to_str().unwrap().into(),
         base.join("storage").to_str().unwrap().into(),
@@ -468,7 +469,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         data.to_str().unwrap().into(),
         "job-wal".into(),
     )?;
-    airk_host::catalog_test_fixture::reviewed_index(
+    let folder = airk_host::catalog_test_fixture::reviewed_index(
         &mut registry,
         &registration,
         vec![SetupSource {
@@ -543,9 +544,10 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
         caller: instance,
         key: key(74),
         expected_catalog_revision: catalog.revision,
-        operation: CatalogOperation::CreateProject {
+        operation: CatalogOperation::CreateGroup {
             id: QueryProjectId::from_identity(Incarnation::from_bytes([75; 16])),
             name: "Concurrent WAL catalog commit".into(),
+            rules: folder.rules(),
         },
     };
     let digest = writer.catalog_preview(&request)?.identity()?;
@@ -601,7 +603,11 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
     };
     let expected = ServiceRegistry::open_saved(&root)?.catalog_page(&request)?;
     assert_eq!(expected.revision, saved.catalog_revision);
-    assert_eq!(expected.items.len(), 1);
+    assert_eq!(
+        expected.items.len(),
+        2,
+        "the fixture group and the group of the concurrent commit"
+    );
     let current_revision = saved.catalog_revision;
     let observed = management
         .request(ControlMethod::CatalogPage {

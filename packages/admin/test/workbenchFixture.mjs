@@ -21,7 +21,7 @@ export function catalogPage(body, described) {
   const { kind } = body.catalog_page.request;
   return { ...reply, page: { ...reply.page, revision: described.catalog_revision, items: kind !== 'memberships' ? reply.page.items
     : described.members.filter(member => member.roots.length).map(member => ({ kind: 'membership', value: { project_id: project, index_id: member.index_id,
-      scope: member.roots.map(root => ({ source_root_id: root.id, kind: 'subtree', path: '' })) } })) } };
+      rules: member.roots.map(root => ({ at: { index_id: member.index_id, source_root_id: root.id, path: '' }, mode: 'subtree' })) } })) } };
 }
 
 /** `exchange` sees every request first. It can refuse one or answer it with a live view. */

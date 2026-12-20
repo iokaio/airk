@@ -14,6 +14,7 @@ import { IMPACT_COMMAND } from '../management/impact/impact';
 import { WorkbenchImpactController } from '../workbenchImpact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { CONTEXT_FULL, contextScopeNotice, currentVersion, currentVersionNote, draftItems, EMPTY_PAGES, pageLimits, PASSAGE_OUT_OF_DATE, PASSAGE_UNCONFIRMED, projectEditorDocuments, projectEditorPassages, searchMemberPacket, VERSION_SUPERSEDED, workerStartRefusal, type PassageIndex, workbenchName } from './searchProjection';
+import { memberFolders } from '../indexingCatalog';
 import type { OpenDefaultSelection } from '../explorerContracts';
 import { combinedRows, openRevisionChanged, originArgs, validateSearchScope, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
@@ -879,7 +880,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                     if (!projects.length) return { ...index, sources, open: true as const };
                     const memberships = await Promise.all(projects.map(project => owner.openMembership(index.id, project, stamp.catalog_revision)));
                     return { ...index, sources: memberships.flatMap(member => sources.flatMap(source => {
-                        const scope = Array.isArray(member.scope) ? member.scope.filter(atom => record(atom).source_root_id === source.id) : [];
+                        const scope = memberFolders(member).filter(folder => folder.source_root_id === source.id);
                         return scope.length ? [{ index_id: index.id, project_id: member.project_id, source_root_id: source.id,
                             original_root: source.canonical_path, aliases: source.aliases, scope }] : [];
                     })) };

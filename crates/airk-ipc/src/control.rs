@@ -185,9 +185,9 @@ pub fn response_budget(method: &ControlMethod) -> Duration {
         Duration::from_secs(10)
     } else if matches!(method, ControlMethod::Connect { .. }) {
         Duration::from_secs(20)
-    } else if let ControlMethod::ToolsCall { tool, .. } = method {
-        // The tool keeps its native read allowance plus 10 seconds for this reply.
-        airk_core::read_attempt::read_budget_for_tool(tool) + Duration::from_secs(10)
+    } else if let Some((operation, _)) = native_read(method) {
+        // The read keeps its native allowance plus 10 seconds for this reply.
+        airk_core::read_attempt::read_budget_for_tool(operation) + Duration::from_secs(10)
     } else if method.is_registry_observation() {
         airk_core::service::REGISTRY_OBSERVATION_REPLY_BUDGET + Duration::from_secs(2)
     } else {
@@ -195,29 +195,39 @@ pub fn response_budget(method: &ControlMethod) -> Duration {
     }
 }
 
+/// The operation of a native evidence read, with the deadline it carries.
+fn native_read(
+    method: &ControlMethod,
+) -> Option<(&str, Option<airk_core::read_attempt::ReadAttemptBudget>)> {
+    match method {
+        ControlMethod::ToolsCall {
+            tool, read_attempt, ..
+        } => Some((tool, *read_attempt)),
+        ControlMethod::LocationTree { request } => Some((
+            airk_core::location_tree::TREE_OPERATION,
+            Some(request.read_attempt),
+        )),
+        _ => None,
+    }
+}
+
 /// The absolute deadline a request carries from its original read attempt, if any.
 fn native_deadline(method: &ControlMethod) -> Result<Option<tokio::time::Instant>> {
-    Ok(match method {
-        ControlMethod::ToolsCall {
-            tool,
-            read_attempt: Some(attempt),
-            ..
-        } => {
-            let sampled_at = tokio::time::Instant::now();
-            let remaining = read_remaining(
-                tool,
-                *attempt,
-                host_read_clock(),
-                airk_process::monotonic::now_ns()?,
-            )?;
-            Some(
-                sampled_at
-                    .checked_add(remaining)
-                    .context("Original native read deadline overflow")?,
-            )
-        }
-        _ => None,
-    })
+    let Some((operation, Some(attempt))) = native_read(method) else {
+        return Ok(None);
+    };
+    let sampled_at = tokio::time::Instant::now();
+    let remaining = read_remaining(
+        operation,
+        attempt,
+        host_read_clock(),
+        airk_process::monotonic::now_ns()?,
+    )?;
+    Ok(Some(
+        sampled_at
+            .checked_add(remaining)
+            .context("Original native read deadline overflow")?,
+    ))
 }
 
 /// One absolute deadline for a whole control request: its response budget, shortened by any

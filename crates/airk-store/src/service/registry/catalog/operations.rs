@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Normal catalog transactions, separate from the upgrade-stage import adapter.
-use super::{ServiceRegistry, state, validate_existing};
+use super::{ServiceRegistry, availability, groups, state, validate_existing};
 use airk_core::{
+    catalog_fences::MAX_FENCE_BYTES,
     catalog_management::*,
+    group_rules::GroupRuleDraft,
     identity::{Incarnation, Sha256Digest},
     index_catalog::*,
     service::{ProjectRegistration, RequestKey},
@@ -46,7 +48,7 @@ fn require_public_catalog_item(item: &CatalogItem) -> Result<()> {
     ensure!(allowed, airk_core::scoped_reads::ScopeReadRefused);
     Ok(())
 }
-fn ready(db: &Connection) -> Result<super::CatalogState> {
+pub(super) fn ready(db: &Connection) -> Result<super::CatalogState> {
     validate_existing(db)?;
     let current = state(db)?;
     ensure!(
@@ -104,59 +106,40 @@ fn strings(db: &Connection, sql: &str, id: &str) -> Result<Vec<String>> {
         .query_map([id], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
-fn scopes(db: &Connection, project: &str, index: &str) -> Result<Vec<ScopeAtom>> {
-    let bound: i64 = db.query_row("SELECT coalesce(sum(length(CAST(path AS BLOB))*6+160),0) FROM project_index_scopes WHERE project_id=?1 AND index_id=?2",params![project,index],|r|r.get(0))?;
-    ensure!(
-        bound <= i64::try_from(MAX_PAGE_BYTES)?,
-        "catalog scope exceeds conservative encoded record budget"
-    );
-    let mut stmt = db.prepare(
-        "SELECT source_id,kind,path FROM project_index_scopes WHERE project_id=?1 AND index_id=?2 ORDER BY source_id,kind,path",
+pub(super) fn project_record(db: &Connection, id: &str) -> Result<QueryProject> {
+    let (name, definition, scope, defaults): (String, i64, i64, i64) = db.query_row(
+        "SELECT name,definition_revision,scope_revision,defaults_revision FROM query_projects WHERE id=?1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
-    let rows = stmt.query_map(params![project, index], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (root, kind, path) = row?;
-        Ok(ScopeAtom {
-            source_root_id: root.parse()?,
-            kind: match kind.as_str() {
-                "exact" => PathScope::Exact,
-                "subtree" => PathScope::Subtree,
-                _ => anyhow::bail!("invalid scope kind"),
-            },
-            path,
-        })
-    })
-    .collect()
-}
-pub(super) fn membership(db: &Connection, p: &str, i: &str) -> Result<Membership> {
-    let rev = db.query_row(
-        "SELECT revision FROM project_index_memberships WHERE project_id=?1 AND index_id=?2",
-        params![p, i],
-        |r| r.get(0),
-    )?;
-    let value = Membership {
-        project_id: p.parse()?,
-        index_id: i.parse()?,
-        revision: revision(rev)?,
-        scope: scopes(db, p, i)?,
+    let project = QueryProject {
+        id: id.parse()?,
+        name,
+        definition_revision: revision(definition)?,
+        scope_revision: revision(scope)?,
+        defaults_revision: revision(defaults)?,
+        default_indexes: strings(
+            db,
+            "SELECT index_id FROM project_default_indexes WHERE project_id=?1 ORDER BY index_id",
+            id,
+        )?
+        .into_iter()
+        .map(|id| id.parse())
+        .collect::<Result<_>>()?,
+        group: groups::summary(db, id)?,
+        description: super::descriptions::load(
+            db,
+            super::descriptions::DescriptionKind::Project,
+            id,
+        )?,
     };
-    value.validate()?;
-    Ok(value)
+    project.validate()?;
+    Ok(project)
 }
 fn item(db: &Connection, kind: CatalogKind, id: &str) -> Result<CatalogItem> {
     Ok(match kind {
-        CatalogKind::Projects => {
-            let (name,a,b,c):(String,i64,i64,i64)=db.query_row("SELECT name,definition_revision,scope_revision,defaults_revision FROM query_projects WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-            let value=QueryProject{id:id.parse()?,name,definition_revision:revision(a)?,scope_revision:revision(b)?,defaults_revision:revision(c)?,default_indexes:strings(db,"SELECT index_id FROM project_default_indexes WHERE project_id=?1 ORDER BY index_id",id)?.into_iter().map(|s|s.parse()).collect::<Result<_>>()?,description:super::descriptions::load(db,super::descriptions::DescriptionKind::Project,id)?};
-            value.validate()?;
-            CatalogItem::Project(value)
-        }
+        CatalogKind::Projects => CatalogItem::Project(project_record(db, id)?),
+        CatalogKind::Availability => CatalogItem::Availability(availability::load(db, id)?),
         CatalogKind::Indexes => {
             let (name,root,data,collection,a,b,epoch,digest,tombstone,import):(String,String,String,String,i64,i64,i64,Option<String>,bool,String)=db.query_row("SELECT name,backing_root,data_root,collection,definition_revision,source_revision,policy_epoch,policy_digest,tombstone,source_import_state FROM index_definitions WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?)))?;
             let value = IndexDefinition {
@@ -190,7 +173,7 @@ fn item(db: &Connection, kind: CatalogKind, id: &str) -> Result<CatalogItem> {
         }
         CatalogKind::Memberships => {
             let (p, i) = id.split_once('/').context("invalid membership cursor")?;
-            CatalogItem::Membership(membership(db, p, i)?)
+            CatalogItem::Membership(groups::member(db, p, i)?)
         }
         CatalogKind::Contexts => {
             let (host, key, kind, name, rev): (String, String, String, String, i64) = db
@@ -234,7 +217,8 @@ fn item(db: &Connection, kind: CatalogKind, id: &str) -> Result<CatalogItem> {
 }
 fn target(op: &CatalogOperation) -> (CatalogKind, String) {
     match op {
-        CatalogOperation::CreateProject { id, .. }
+        CatalogOperation::CreateGroup { id, .. }
+        | CatalogOperation::SetGroupRules { id, .. }
         | CatalogOperation::RenameProject { id, .. }
         | CatalogOperation::SetProjectDescription { id, .. }
         | CatalogOperation::DeleteProject { id, .. } => (CatalogKind::Projects, id.to_string()),
@@ -244,15 +228,9 @@ fn target(op: &CatalogOperation) -> (CatalogKind, String) {
         | CatalogOperation::BeginIndexSourceChange { id, .. }
         | CatalogOperation::CompleteIndexSourceChange { id, .. }
         | CatalogOperation::RetireIndex { id, .. } => (CatalogKind::Indexes, id.to_string()),
-        CatalogOperation::SetMembership { membership, .. } => (
-            CatalogKind::Memberships,
-            format!("{}/{}", membership.project_id, membership.index_id),
-        ),
-        CatalogOperation::RemoveMembership {
-            project_id,
-            index_id,
-            ..
-        } => (CatalogKind::Memberships, format!("{project_id}/{index_id}")),
+        CatalogOperation::SetAgentAvailability { id, .. } => {
+            (CatalogKind::Availability, id.to_string())
+        }
         CatalogOperation::SetProjectDefaults { project_id, .. } => {
             (CatalogKind::Projects, project_id.to_string())
         }
@@ -292,99 +270,16 @@ fn index_ready(db: &Connection, index: IndexId) -> Result<IndexDefinition> {
     );
     Ok(value)
 }
-fn roots_ready(db: &Connection, m: &Membership) -> Result<()> {
-    index_ready(db, m.index_id)?;
-    for atom in &m.scope {
-        let enabled: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM index_sources WHERE id=?1 AND index_id=?2 AND enabled=1)",
-            params![atom.source_root_id.to_string(), m.index_id.to_string()],
-            |r| r.get(0),
-        )?;
-        ensure!(
-            enabled,
-            "scope source unavailable or belongs to another index"
-        );
-    }
-    Ok(())
-}
-fn put_scopes(db: &Connection, m: &Membership) -> Result<()> {
-    for atom in &m.scope {
-        let kind = match atom.kind {
-            PathScope::Exact => "exact",
-            PathScope::Subtree => "subtree",
-        };
-        db.execute(
-            "INSERT INTO project_index_scopes VALUES(?1,?2,?3,?4,?5)",
-            params![
-                m.project_id.to_string(),
-                m.index_id.to_string(),
-                atom.source_root_id.to_string(),
-                kind,
-                atom.path
-            ],
-        )?;
-    }
-    Ok(())
-}
-/// Canonical current-reference removal.
-pub(super) fn remove_membership_references(
-    db: &Connection,
-    p: &QueryProjectId,
-    i: &IndexId,
-    expected_scope_revision: &CatalogRevision,
-    expected_membership_revision: &CatalogRevision,
-) -> Result<()> {
-    changed(db.execute("UPDATE query_projects SET scope_revision=?1,defaults_revision=defaults_revision+EXISTS(SELECT 1 FROM project_default_indexes WHERE project_id=?2 AND index_id=?3) WHERE id=?2 AND scope_revision=?4 AND (defaults_revision<9223372036854775807 OR NOT EXISTS(SELECT 1 FROM project_default_indexes WHERE project_id=?2 AND index_id=?3))",params![number(expected_scope_revision.next()?),p.to_string(),i.to_string(),number(*expected_scope_revision)])?)?;
-    changed(db.execute(
-        "DELETE FROM project_index_memberships WHERE project_id=?1 AND index_id=?2 AND revision=?3",
-        params![
-            p.to_string(),
-            i.to_string(),
-            number(*expected_membership_revision)
-        ],
-    )?)?;
-    // Remove only defaults no longer backed by any selected Project.
-    let exhausted:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM index_contexts WHERE revision=9223372036854775807 AND id IN(SELECT context_id FROM context_default_indexes WHERE index_id=?1 AND NOT EXISTS(SELECT 1 FROM context_projects cp JOIN project_index_memberships m ON m.project_id=cp.project_id WHERE cp.context_id=context_default_indexes.context_id AND m.index_id=context_default_indexes.index_id)))",[i.to_string()],|row|row.get(0))?;
-    ensure!(!exhausted, "context revision exhausted");
-    db.execute("UPDATE index_contexts SET revision=revision+1 WHERE id IN(SELECT context_id FROM context_default_indexes WHERE index_id=?1 AND NOT EXISTS(SELECT 1 FROM context_projects cp JOIN project_index_memberships m ON m.project_id=cp.project_id WHERE cp.context_id=context_default_indexes.context_id AND m.index_id=context_default_indexes.index_id))",[i.to_string()])?;
-    db.execute("DELETE FROM context_default_indexes WHERE index_id=?1 AND NOT EXISTS(SELECT 1 FROM context_projects cp JOIN project_index_memberships m ON m.project_id=cp.project_id WHERE cp.context_id=context_default_indexes.context_id AND m.index_id=context_default_indexes.index_id)",[i.to_string()])?;
-    Ok(())
-}
-
-fn retirement_memberships(
-    db: &Connection,
-    index: IndexId,
-) -> Result<Vec<(QueryProjectId, CatalogRevision, CatalogRevision)>> {
-    let mut statement = db.prepare("SELECT m.project_id,m.revision,p.scope_revision FROM project_index_memberships m JOIN query_projects p ON p.id=m.project_id WHERE m.index_id=?1 ORDER BY m.project_id LIMIT 1025")?;
-    let rows = statement
-        .query_map([index.to_string()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    ensure!(
-        rows.len() <= 1024,
-        "retirement Project census exceeds bound"
-    );
-    rows.into_iter()
-        .map(|(project, member, scope)| Ok((project.parse()?, revision(member)?, revision(scope)?)))
-        .collect()
-}
-
-/// Complete current Project/default/context effect disclosure, subject to the
-/// existing whole-preview byte budget. Refuse oversize; never select a subset.
-pub(super) fn retirement_reference_targets(
+/// The groups and window defaults that name a folder, subject to the byte budget
+/// of the preview. Refuse oversize; never select a subset.
+pub(super) fn folder_reference_targets(
     db: &Connection,
     index: IndexId,
 ) -> Result<Vec<(CatalogKind, String)>> {
-    let mut targets = Vec::new();
-    for (project, _, _) in retirement_memberships(db, index)? {
-        targets.push((CatalogKind::Projects, project.to_string()));
-        targets.push((CatalogKind::Memberships, format!("{project}/{index}")));
-    }
+    let mut targets: Vec<_> = groups::groups_of(db, index)?
+        .into_iter()
+        .map(|group| (CatalogKind::Projects, group.to_string()))
+        .collect();
     let contexts = strings(
         db,
         "SELECT context_id FROM context_default_indexes WHERE index_id=?1 ORDER BY context_id LIMIT 1025",
@@ -392,19 +287,19 @@ pub(super) fn retirement_reference_targets(
     )?;
     ensure!(
         contexts.len() <= 1024,
-        "retirement context census exceeds bound"
+        "folder context census exceeds bound"
     );
-    for context in contexts {
-        targets.push((CatalogKind::Contexts, context));
-    }
+    targets.extend(
+        contexts
+            .into_iter()
+            .map(|context| (CatalogKind::Contexts, context)),
+    );
     Ok(targets)
 }
 
-pub(super) fn detach_retired_index_references(db: &Connection, index: IndexId) -> Result<()> {
-    for (project, member, scope) in retirement_memberships(db, index)? {
-        remove_membership_references(db, &project, &index, &scope, &member)?;
-    }
-    super::source_change::require_no_retired_references(db, index)
+/// A fenced change holds the reviewed catalog revision until it is applied.
+pub(super) fn pending_change(db: &Connection) -> Result<bool> {
+    fences::pending(db)
 }
 
 /// Preview runs the same path inside the owning savepoint and rolls back.
@@ -429,7 +324,15 @@ pub(super) fn mutate(
         CatalogOperation::BeginIndexSourceChange {..}
         | CatalogOperation::CompleteIndexSourceChange {..}
         | CatalogOperation::RetireIndex {..} => super::source_change::mutate(db,request,runtime)?,
-        CatalogOperation::CreateProject{id,name}=>create_project(db,*id,name)?,
+        CatalogOperation::CreateGroup { id, name, rules } => create_group(db, *id, name, rules)?,
+        CatalogOperation::SetGroupRules { id, expected_scope_revision, rules } => {
+            changed(db.execute("UPDATE query_projects SET scope_revision=?1 WHERE id=?2 AND scope_revision=?3",params![number(expected_scope_revision.next()?),id.to_string(),number(*expected_scope_revision)])?)?;
+            groups::replace(db, *id, rules)?;
+        }
+        CatalogOperation::SetAgentAvailability { id, expected_revision, enabled, exclusions } => {
+            index_ready(db, *id)?;
+            availability::set(db, *id, *expected_revision, *enabled, exclusions)?;
+        }
         CatalogOperation::RenameProject{id,expected_definition_revision,name}=>changed(db.execute("UPDATE query_projects SET name=?1,definition_revision=?2 WHERE id=?3 AND definition_revision=?4",params![name,number(expected_definition_revision.next()?),id.to_string(),number(*expected_definition_revision)])?)?,
         CatalogOperation::RenameIndex { id, expected_definition_revision, name } => {
             super::require_index_name_available(db, name, Some(*id), None)?;
@@ -441,20 +344,14 @@ pub(super) fn mutate(
             let contexts=strings(db,"SELECT context_id FROM context_projects WHERE project_id=?1 ORDER BY context_id",&id.to_string())?;
             changed(db.execute("DELETE FROM query_projects WHERE id=?1 AND definition_revision=?2 AND scope_revision=?3 AND defaults_revision=?4",params![id.to_string(),number(*expected_definition_revision),number(*expected_scope_revision),number(*expected_defaults_revision)])?)?;
             for c in contexts {
-                db.execute("DELETE FROM context_default_indexes WHERE context_id=?1 AND NOT EXISTS(SELECT 1 FROM context_projects cp JOIN project_index_memberships m ON m.project_id=cp.project_id WHERE cp.context_id=context_default_indexes.context_id AND m.index_id=context_default_indexes.index_id)",[&c])?;
+                db.execute("DELETE FROM context_default_indexes WHERE context_id=?1 AND NOT EXISTS(SELECT 1 FROM context_projects cp JOIN group_rules r ON r.project_id=cp.project_id WHERE cp.context_id=context_default_indexes.context_id AND r.index_id=context_default_indexes.index_id AND r.mode<>'exclude')",[&c])?;
                 changed(db.execute("UPDATE index_contexts SET revision=revision+1 WHERE id=?1 AND revision<9223372036854775807",[c])?)?;
             }
-        }
-        CatalogOperation::SetMembership{membership:m,expected_scope_revision,expected_membership_revision}=>{
-            set_membership(db,m,*expected_scope_revision,*expected_membership_revision)?;
-        }
-        CatalogOperation::RemoveMembership{project_id:p,index_id:i,expected_scope_revision,expected_membership_revision}=>{
-            remove_membership_references(db,p,i,expected_scope_revision,expected_membership_revision)?;
         }
         CatalogOperation::SetProjectDefaults{project_id,expected_defaults_revision,index_ids}=>{
             changed(db.execute("UPDATE query_projects SET defaults_revision=?1 WHERE id=?2 AND defaults_revision=?3",params![number(expected_defaults_revision.next()?),project_id.to_string(),number(*expected_defaults_revision)])?)?;
             db.execute("DELETE FROM project_default_indexes WHERE project_id=?1",[project_id.to_string()])?;
-            for id in index_ids {index_ready(db,*id)?;db.execute("INSERT INTO project_default_indexes VALUES(?1,?2)",params![project_id.to_string(),id.to_string()])?;}
+            for id in index_ids {index_ready(db,*id)?;ensure!(groups::includes(db,*project_id,*id)?,"group default outside the group");db.execute("INSERT INTO project_default_indexes VALUES(?1,?2)",params![project_id.to_string(),id.to_string()])?;}
         }
         CatalogOperation::SetContext{context:c,expected_revision}=>{
             let kind=serde_json::to_value(c.kind)?.as_str().context("invalid context kind")?.to_owned();
@@ -465,7 +362,7 @@ pub(super) fn mutate(
             for p in &c.project_ids {db.execute("INSERT INTO context_projects VALUES(?1,?2)",params![c.id.to_string(),p.to_string()])?;}
             for i in &c.index_ids {
                 index_ready(db,*i)?;
-                let allowed:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM context_projects cp JOIN project_index_memberships m ON m.project_id=cp.project_id WHERE cp.context_id=?1 AND m.index_id=?2)",params![c.id.to_string(),i.to_string()],|r|r.get(0))?;
+                let allowed:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM context_projects cp JOIN group_rules r ON r.project_id=cp.project_id WHERE cp.context_id=?1 AND r.index_id=?2 AND r.mode<>'exclude')",params![c.id.to_string(),i.to_string()],|r|r.get(0))?;
                 ensure!(allowed,"context default outside selected Projects");db.execute("INSERT INTO context_default_indexes VALUES(?1,?2)",params![c.id.to_string(),i.to_string()])?;
             }
         }
@@ -473,53 +370,23 @@ pub(super) fn mutate(
     }
     Ok(())
 }
-fn create_project(db: &Connection, id: QueryProjectId, name: &str) -> Result<()> {
+fn create_group(
+    db: &Connection,
+    id: QueryProjectId,
+    name: &str,
+    rules: &[GroupRuleDraft],
+) -> Result<()> {
     db.execute(
         "INSERT INTO query_projects VALUES(?1,?2,1,1,1)",
         params![id.to_string(), name],
     )?;
-    Ok(())
+    groups::replace(db, id, rules)
 }
 
-fn set_membership(
-    db: &Connection,
-    m: &Membership,
-    expected_scope_revision: CatalogRevision,
-    expected_membership_revision: Option<CatalogRevision>,
-) -> Result<()> {
-    roots_ready(db, m)?;
-    changed(db.execute(
-        "UPDATE query_projects SET scope_revision=?1 WHERE id=?2 AND scope_revision=?3",
-        params![
-            number(expected_scope_revision.next()?),
-            m.project_id.to_string(),
-            number(expected_scope_revision)
-        ],
-    )?)?;
-    if let Some(old) = expected_membership_revision {
-        changed(db.execute("UPDATE project_index_memberships SET revision=?1 WHERE project_id=?2 AND index_id=?3 AND revision=?4",params![number(m.revision),m.project_id.to_string(),m.index_id.to_string(),number(old)])?)?;
-        db.execute(
-            "DELETE FROM project_index_scopes WHERE project_id=?1 AND index_id=?2",
-            params![m.project_id.to_string(), m.index_id.to_string()],
-        )?;
-    } else {
-        db.execute(
-            "INSERT INTO project_index_memberships VALUES(?1,?2,?3)",
-            params![
-                m.project_id.to_string(),
-                m.index_id.to_string(),
-                number(m.revision)
-            ],
-        )?;
-    }
-    put_scopes(db, m)
-}
-
-/// U103: the index set ordinary setup creates with its index, in the
-/// setup's own transaction: named after the index, one whole-source subtree
-/// scope per source root, through the same rows `create_project` and
-/// `set_membership` write. Its ID derives from the setup operation, so an
-/// exact retry names the same set.
+/// U103: the group ordinary setup creates with its folder, in the setup's own
+/// transaction: named after the folder, with one subtree rule for each whole
+/// source root. Its ID derives from the setup operation, so an exact retry
+/// names the same group.
 pub(super) fn create_setup_index_set(
     db: &Connection,
     operation: Incarnation,
@@ -528,41 +395,84 @@ pub(super) fn create_setup_index_set(
     sources: &[SourceRootId],
 ) -> Result<QueryProjectId> {
     let id = QueryProjectId::from_identity(operation);
-    let membership = Membership {
-        project_id: id,
-        index_id: index,
-        revision: CatalogRevision::INITIAL,
-        scope: sources
-            .iter()
-            .map(|source| ScopeAtom {
+    let rules: Vec<_> = sources
+        .iter()
+        .map(|source| GroupRuleDraft {
+            at: airk_core::location_selection::Location {
+                index_id: index,
                 source_root_id: *source,
-                kind: PathScope::Subtree,
                 path: String::new(),
-            })
-            .collect(),
-    };
-    membership.validate()?;
-    create_project(db, id, name)?;
-    set_membership(db, &membership, CatalogRevision::INITIAL, None)?;
+            },
+            mode: airk_core::group_rules::RuleMode::Subtree,
+        })
+        .collect();
+    airk_core::group_rules::validate_drafts(&rules)?;
+    create_group(db, id, name, &rules)?;
     Ok(id)
 }
 
 fn fence(op: &CatalogOperation) -> bool {
     op.requires_authority_fence()
 }
+/// One side of a preview. Both sides and the operation fit its byte bound.
+const MAX_REVIEW_BYTES: usize = 64 * 1024;
+
 fn preview(
     db: &Connection,
     r: &CatalogRequest,
     runtime: &std::path::Path,
 ) -> Result<CatalogPreview> {
-    preview_reserved(db, r, None, runtime)
+    preview_reserved(db, r, None, runtime, Effect::Discard)
 }
+
+/// Whether the mutation that a preview describes stays in the transaction.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Effect {
+    /// A preview only: nothing is written.
+    Discard,
+    /// An apply: the rows that the preview describes are the rows that commit.
+    /// The roots, witnesses and impact are observed once, so the write cannot
+    /// differ from what the owner reviewed.
+    Keep,
+}
+
+/// Apply the mutation of `r` and keep it when its preview is the one the owner
+/// confirmed. Any difference is a stale review, and the caller's transaction
+/// then rolls back with nothing written.
+pub(super) fn apply_reviewed(
+    db: &Connection,
+    r: &CatalogRequest,
+    reserved: Option<Incarnation>,
+    runtime: &std::path::Path,
+    confirmed: Sha256Digest,
+) -> Result<CatalogPreview> {
+    let reviewed = preview_reserved(db, r, reserved, runtime, Effect::Keep)?;
+    ensure!(
+        reviewed.identity()? == confirmed,
+        FencePrepareRejected::StaleReview
+    );
+    Ok(reviewed)
+}
+
+// A test runs this once inside the next apply, after its transaction began
+// and before it observes anything, to change what the apply observes.
+#[cfg(test)]
+thread_local! {
+    pub(super) static IN_APPLY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn preview_reserved(
     db: &Connection,
     r: &CatalogRequest,
     reserved: Option<Incarnation>,
     runtime: &std::path::Path,
+    effect: Effect,
 ) -> Result<CatalogPreview> {
+    #[cfg(test)]
+    if matches!(effect, Effect::Keep) {
+        IN_APPLY.with(|hook| hook.borrow_mut().take().map(|hook| hook()));
+    }
     r.validate()?;
     let current = ready(db)?;
     // An already reserved exact native intent retains admission across request
@@ -610,47 +520,62 @@ fn preview_reserved(
     )?;
     let (kind, id) = target(&r.operation);
     let mut targets = vec![(kind, id)];
-    if let CatalogOperation::RetireIndex { id, .. } = &r.operation {
-        targets.extend(retirement_reference_targets(db, *id)?);
+    if let CatalogOperation::RetireIndex { id, .. }
+    | CatalogOperation::CompleteIndexSourceChange { id, .. } = &r.operation
+    {
+        targets.extend(folder_reference_targets(db, *id)?);
     }
     let project = match &r.operation {
-        CatalogOperation::DeleteProject { id, .. } => Some(*id),
-        CatalogOperation::SetMembership { membership, .. } => Some(membership.project_id),
-        CatalogOperation::RemoveMembership { project_id, .. } => Some(*project_id),
+        CatalogOperation::DeleteProject { id, .. }
+        | CatalogOperation::SetGroupRules { id, .. }
+        | CatalogOperation::CreateGroup { id, .. } => Some(id.to_string()),
         _ => None,
     };
-    if let Some(p) = project {
-        if kind != CatalogKind::Projects {
-            targets.push((CatalogKind::Projects, p.to_string()));
-        }
+    if let Some(project) = &project {
         let contexts = strings(
             db,
             "SELECT context_id FROM context_projects WHERE project_id=?1 ORDER BY context_id LIMIT 33",
-            &p.to_string(),
+            project,
         )?;
         ensure!(
             contexts.len() <= 32,
             "affected contexts exceed bounded review capacity"
         );
-        for c in contexts {
-            targets.push((CatalogKind::Contexts, c));
-        }
-        if matches!(r.operation, CatalogOperation::DeleteProject { .. }) {
-            for id in strings(
+        targets.extend(
+            contexts
+                .into_iter()
+                .map(|context| (CatalogKind::Contexts, context)),
+        );
+    }
+    // Both sides of a rule edit are complete: the folders before and after.
+    let rule_sets = |after: &mut Vec<CatalogItem>| -> Result<()> {
+        if let Some(project) = &project {
+            for index in strings(
                 db,
-                "SELECT project_id||'/'||index_id FROM project_index_memberships WHERE project_id=?1 ORDER BY index_id LIMIT 33",
-                &p.to_string(),
+                "SELECT DISTINCT index_id FROM group_rules WHERE project_id=?1 ORDER BY index_id",
+                project,
             )? {
-                targets.push((CatalogKind::Memberships, id));
+                after.push(CatalogItem::Membership(groups::member(
+                    db, project, &index,
+                )?));
             }
         }
-    }
+        encoded_size(after, MAX_REVIEW_BYTES)?;
+        Ok(())
+    };
     let mut before = Vec::new();
     for (k, id) in &targets {
         before.extend(optional_item(db, *k, id)?);
-        encoded_size(&before, MAX_PAGE_BYTES)?;
+        encoded_size(&before, MAX_REVIEW_BYTES)?;
     }
+    rule_sets(&mut before)?;
     let source_policy_impact = super::policy::impact(db, r)?;
+    let limited = match &r.operation {
+        CatalogOperation::SetAgentAvailability { id, .. } => {
+            Some((*id, availability::snapshot(db)?))
+        }
+        _ => None,
+    };
     // Savepoint rollback makes validation use the exact mutation path.
     db.execute_batch("SAVEPOINT catalog_preview")?;
     let result = (|| {
@@ -658,8 +583,12 @@ fn preview_reserved(
         let mut after = Vec::new();
         for (k, id) in &targets {
             after.extend(optional_item(db, *k, id)?);
-            encoded_size(&after, MAX_PAGE_BYTES)?;
+            encoded_size(&after, MAX_REVIEW_BYTES)?;
         }
+        rule_sets(&mut after)?;
+        let availability_impact = limited
+            .map(|(id, before)| availability::impact(db, id, &before, &availability::snapshot(db)?))
+            .transpose()?;
         let result = CatalogPreview {
             request_digest: r.identity()?,
             catalog_revision: current.revision,
@@ -670,11 +599,15 @@ fn preview_reserved(
             authority_fence_required: fence(&r.operation),
             file_data_changes: r.operation.changes_derived_files(),
             source_policy_impact,
+            availability_impact,
         };
         result.identity()?;
         Ok(result)
     })();
-    db.execute_batch("ROLLBACK TO catalog_preview; RELEASE catalog_preview")?;
+    match (effect, &result) {
+        (Effect::Keep, Ok(_)) => db.execute_batch("RELEASE catalog_preview")?,
+        _ => db.execute_batch("ROLLBACK TO catalog_preview; RELEASE catalog_preview")?,
+    }
     result
 }
 impl ServiceRegistry {
@@ -726,11 +659,7 @@ impl ServiceRegistry {
             "source changes require their native fence/effect adapter"
         );
         fences::require_no_pending(&tx)?;
-        let reviewed = preview(&tx, request, &self.root)?;
-        ensure!(
-            reviewed.identity()? == expected_preview_digest,
-            "catalog preview changed"
-        );
+        let reviewed = apply_reviewed(&tx, request, None, &self.root, expected_preview_digest)?;
         let receipt = CatalogReceipt {
             schema: 1,
             operation_id: operation_id(request.caller, &request.key)?,
@@ -742,10 +671,10 @@ impl ServiceRegistry {
         };
         encoded_size(&receipt, MAX_RECEIPT_BYTES)?;
         let payload = serde_json::to_vec(&receipt)?;
-        // Receipt capacity is reserved before applying metadata. No receipt is
-        // evicted: old uncertain requests remain reconcilable or explicitly expire.
+        // The preview checked receipt capacity before it changed anything. No
+        // receipt is evicted: old uncertain requests remain reconcilable or
+        // explicitly expire.
         tx.execute("INSERT INTO index_operation_receipts VALUES(?1,'catalog_management','metadata_applied',?2,?3)",params![receipt.operation_id.to_string(),number(receipt.catalog_revision),payload])?;
-        mutate(&tx, request, &self.root)?;
         changed(tx.execute(
             "UPDATE index_catalog_meta SET revision=?1 WHERE id=1 AND revision=?2",
             params![
@@ -778,6 +707,9 @@ impl ServiceRegistry {
             } => Some((CatalogKind::Memberships, format!("{project_id}/{index_id}"))),
             CatalogEntity::Context { id } => Some((CatalogKind::Contexts, id.to_string())),
             CatalogEntity::Source { id } => Some((CatalogKind::Sources, id.to_string())),
+            CatalogEntity::Availability { index_id } => {
+                Some((CatalogKind::Availability, index_id.to_string()))
+            }
             CatalogEntity::ContextKey { host, key } => {
                 let id: Option<String> = tx
                     .query_row(
@@ -828,21 +760,24 @@ impl ServiceRegistry {
             CatalogKind::Indexes => {
                 "SELECT id FROM index_definitions WHERE id>?1 ORDER BY id LIMIT ?2"
             }
+            CatalogKind::Availability => {
+                "SELECT index_id FROM agent_availability WHERE index_id>?1 ORDER BY index_id LIMIT ?2"
+            }
             CatalogKind::Contexts => {
                 "SELECT id FROM index_contexts WHERE id>?1 ORDER BY id LIMIT ?2"
             }
             CatalogKind::Memberships => match (request.index_id, request.project_id) {
                 (Some(_), Some(_)) => {
-                    "SELECT project_id||'/'||index_id AS id FROM project_index_memberships WHERE index_id=?3 AND project_id=?4 AND id>?1 ORDER BY id LIMIT ?2"
+                    "SELECT DISTINCT project_id||'/'||index_id AS id FROM group_rules WHERE index_id=?3 AND project_id=?4 AND project_id||'/'||index_id>?1 ORDER BY id LIMIT ?2"
                 }
                 (Some(_), None) => {
-                    "SELECT project_id||'/'||index_id AS id FROM project_index_memberships WHERE index_id=?3 AND id>?1 ORDER BY id LIMIT ?2"
+                    "SELECT DISTINCT project_id||'/'||index_id AS id FROM group_rules WHERE index_id=?3 AND project_id||'/'||index_id>?1 ORDER BY id LIMIT ?2"
                 }
                 (None, Some(_)) => {
-                    "SELECT project_id||'/'||index_id AS id FROM project_index_memberships WHERE project_id=?3 AND id>?1 ORDER BY id LIMIT ?2"
+                    "SELECT DISTINCT project_id||'/'||index_id AS id FROM group_rules WHERE project_id=?3 AND project_id||'/'||index_id>?1 ORDER BY id LIMIT ?2"
                 }
                 (None, None) => {
-                    "SELECT project_id||'/'||index_id AS id FROM project_index_memberships WHERE id>?1 ORDER BY id LIMIT ?2"
+                    "SELECT DISTINCT project_id||'/'||index_id AS id FROM group_rules WHERE project_id||'/'||index_id>?1 ORDER BY id LIMIT ?2"
                 }
             },
             CatalogKind::Sources => {
@@ -1043,12 +978,9 @@ mod tests {
             )?;
         }
         let (i1, source) = seed_index(&registry, 20)?;
-        let (i2, _) = seed_index(&registry, 22)?;
-        for (p, i) in [(p1, i1), (p1, i2), (p2, i1)] {
-            registry.connection.execute(
-                "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
-                params![p.to_string(), i.to_string()],
-            )?;
+        let (i2, second) = seed_index(&registry, 22)?;
+        for (group, folder) in [(p1, (i1, source)), (p1, (i2, second)), (p2, (i1, source))] {
+            whole_root(&registry, group, folder)?;
         }
         let request = CatalogPageRequest {
             kind: CatalogKind::Memberships,
@@ -1161,14 +1093,8 @@ mod tests {
         for n in 0u128..1024 {
             registry.connection.execute("INSERT INTO index_operation_receipts VALUES(?1,'fixture','metadata_applied',1,X'7b7d')",[Incarnation::from_bytes(n.to_be_bytes()).to_string()])?;
         }
-        let r = request(
-            &registry,
-            70,
-            CatalogOperation::CreateProject {
-                id: project(),
-                name: "Capacity".into(),
-            },
-        )?;
+        seed_group(&registry, project())?;
+        let r = request(&registry, 70, rename(project(), 1, "Capacity")?)?;
         let before = state(&registry.connection)?;
         assert!(registry.catalog_preview(&r).is_err());
         assert!(
@@ -1177,13 +1103,9 @@ mod tests {
                 .is_err()
         );
         assert_eq!(state(&registry.connection)?, before);
-        assert!(
-            optional_item(
-                &registry.connection,
-                CatalogKind::Projects,
-                &project().to_string()
-            )?
-            .is_empty()
+        assert_eq!(
+            project_record(&registry.connection, &project().to_string())?.name,
+            "Reviewed"
         );
         Ok(())
     }
@@ -1224,14 +1146,9 @@ mod tests {
             };
             Ok((key, apply(registry, &request)?))
         };
-        let (first_key, _) = mutate(
-            &mut registry,
-            0,
-            CatalogOperation::CreateProject {
-                id: project(),
-                name: "Renamed 0".into(),
-            },
-        )?;
+        seed_group(&registry, project())?;
+        let first = rename(project(), 1, "Renamed 0")?;
+        let (first_key, _) = mutate(&mut registry, 0, first.clone())?;
         let mut last = None;
         for n in 1..=1100u128 {
             let revision: i64 = registry.connection.query_row(
@@ -1279,10 +1196,7 @@ mod tests {
             caller,
             key: first_key,
             expected_catalog_revision: state(&registry.connection)?.revision,
-            operation: CatalogOperation::CreateProject {
-                id: project(),
-                name: "Renamed 0".into(),
-            },
+            operation: first,
         };
         let before = state(&registry.connection)?;
         assert!(registry.catalog_preview(&replay).is_err());
@@ -1461,15 +1375,20 @@ mod tests {
                 [p.to_string()],
             )?;
         }
-        let (shared, _) = seed_index(&registry, 20)?;
-        let (gone, _) = seed_index(&registry, 22)?;
-        let (independent, _) = seed_index(&registry, 24)?;
-        for (p, i) in [(p1, shared), (p1, gone), (p2, shared), (p2, independent)] {
-            registry.connection.execute(
-                "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
-                params![p.to_string(), i.to_string()],
-            )?;
+        let folders = [
+            seed_index(&registry, 20)?,
+            seed_index(&registry, 22)?,
+            seed_index(&registry, 24)?,
+        ];
+        for (group, folder) in [
+            (p1, folders[0]),
+            (p1, folders[1]),
+            (p2, folders[0]),
+            (p2, folders[2]),
+        ] {
+            whole_root(&registry, group, folder)?;
         }
+        let [(shared, _), (gone, _), (independent, _)] = folders;
         let context = ContextChoices {
             id: ContextId::from_identity(Incarnation::from_bytes([30; 16])),
             host: Sha256Digest::from_bytes([31; 32]),
@@ -1530,20 +1449,39 @@ mod tests {
     fn setup() -> Result<(tempfile::TempDir, ServiceRegistry)> {
         let root = tempfile::tempdir()?;
         let registry = ServiceRegistry::open(root.path(), Incarnation::from_bytes([1; 16]))?;
-        let old = super::super::schema_digest(&registry.connection)?;
-        super::super::install_schema(&registry.connection)?;
-        registry.connection.execute(
-            "INSERT INTO index_catalog_meta VALUES(1,1,1,0,0,0,?1,?2,?3)",
-            params![
-                Incarnation::from_bytes([2; 16]).to_string(),
-                old.to_string(),
-                Sha256Digest::from_bytes([3; 32]).to_string()
-            ],
-        )?;
-        registry
-            .connection
-            .pragma_update(None, "user_version", 12)?;
+        super::super::fixture::admit(&registry.connection, true, 0)?;
         Ok((root, registry))
+    }
+    /// A group row without rules; only a native change reviews a directory.
+    fn seed_group(registry: &ServiceRegistry, id: QueryProjectId) -> Result<()> {
+        registry.connection.execute(
+            "INSERT INTO query_projects VALUES(?1,'Reviewed',1,1,1)",
+            [id.to_string()],
+        )?;
+        Ok(())
+    }
+    fn whole_root(
+        registry: &ServiceRegistry,
+        group: QueryProjectId,
+        (index_id, source_root_id): (IndexId, SourceRootId),
+    ) -> Result<()> {
+        super::super::fixture::rule(
+            &registry.connection,
+            group,
+            &airk_core::location_selection::Location {
+                index_id,
+                source_root_id,
+                path: String::new(),
+            },
+            airk_core::group_rules::RuleMode::Subtree,
+        )
+    }
+    fn rename(id: QueryProjectId, revision: u64, name: &str) -> Result<CatalogOperation> {
+        Ok(CatalogOperation::RenameProject {
+            id,
+            expected_definition_revision: CatalogRevision::try_from(revision)?,
+            name: name.into(),
+        })
     }
     fn request(
         registry: &ServiceRegistry,
@@ -1579,34 +1517,33 @@ mod tests {
     fn preview_rolls_back_write_barrier_and_apply_replays_after_delete_and_epoch_change()
     -> Result<()> {
         let (_root, mut registry) = setup()?;
-        let create = request(
-            &registry,
-            7,
-            CatalogOperation::CreateProject {
-                id: project(),
-                name: "Reviewed".into(),
-            },
-        )?;
+        seed_group(&registry, project())?;
+        let change = request(&registry, 7, rename(project(), 1, "Renamed")?)?;
         let original = state(&registry.connection)?;
-        let preview = registry.catalog_preview(&create)?;
-        assert!(preview.before.is_empty());
-        assert_eq!(preview.after.len(), 1);
+        let preview = registry.catalog_preview(&change)?;
+        let names = |items: &[CatalogItem]| -> Vec<String> {
+            items
+                .iter()
+                .map(|item| match item {
+                    CatalogItem::Project(group) => group.name.clone(),
+                    _ => panic!("expected a group"),
+                })
+                .collect()
+        };
+        assert_eq!(names(&preview.before), ["Reviewed"]);
+        assert_eq!(names(&preview.after), ["Renamed"]);
         assert_eq!(state(&registry.connection)?, original);
-        assert!(
-            optional_item(
-                &registry.connection,
-                CatalogKind::Projects,
-                &project().to_string()
-            )?
-            .is_empty()
+        assert_eq!(
+            project_record(&registry.connection, &project().to_string())?.name,
+            "Reviewed"
         );
-        let receipt = registry.catalog_apply(&create, preview.identity()?)?;
+        let receipt = registry.catalog_apply(&change, preview.identity()?)?;
         let delete = request(
             &registry,
             8,
             CatalogOperation::DeleteProject {
                 id: project(),
-                expected_definition_revision: CatalogRevision::INITIAL,
+                expected_definition_revision: CatalogRevision::INITIAL.next()?,
                 expected_scope_revision: CatalogRevision::INITIAL,
                 expected_defaults_revision: CatalogRevision::INITIAL,
             },
@@ -1617,11 +1554,11 @@ mod tests {
             [],
         )?;
         assert_eq!(
-            registry.catalog_receipt(create.caller, &create.key)?,
+            registry.catalog_receipt(change.caller, &change.key)?,
             Some(receipt.clone())
         );
         assert_eq!(
-            registry.catalog_apply(&create, preview.identity()?)?,
+            registry.catalog_apply(&change, preview.identity()?)?,
             receipt
         );
         assert!(
@@ -1632,11 +1569,8 @@ mod tests {
             )?
             .is_empty()
         );
-        let mut different = create.clone();
-        different.operation = CatalogOperation::CreateProject {
-            id: project(),
-            name: "Changed".into(),
-        };
+        let mut different = change.clone();
+        different.operation = rename(project(), 1, "Changed")?;
         assert!(
             registry
                 .catalog_apply(&different, preview.identity()?)
@@ -1647,24 +1581,8 @@ mod tests {
     #[test]
     fn stale_preview_and_definition_fences_leave_metadata_and_receipts_unchanged() -> Result<()> {
         let (_root, mut registry) = setup()?;
-        let create = request(
-            &registry,
-            7,
-            CatalogOperation::CreateProject {
-                id: project(),
-                name: "Original".into(),
-            },
-        )?;
-        apply(&mut registry, &create)?;
-        let rename = request(
-            &registry,
-            8,
-            CatalogOperation::RenameProject {
-                id: project(),
-                expected_definition_revision: CatalogRevision::INITIAL,
-                name: "Renamed".into(),
-            },
-        )?;
+        seed_group(&registry, project())?;
+        let rename = request(&registry, 8, rename(project(), 1, "Renamed")?)?;
         let preview = registry.catalog_preview(&rename)?;
         assert!(
             registry
@@ -1677,7 +1595,7 @@ mod tests {
                 .is_none()
         );
         apply(&mut registry, &rename)?;
-        assert!(registry.catalog_apply(&create, preview.identity()?).is_ok());
+        assert!(registry.catalog_apply(&rename, preview.identity()?).is_ok());
         let stale = request(
             &registry,
             9,
@@ -1707,15 +1625,10 @@ mod tests {
     fn catalog_pages_are_bounded_and_continuations_bind_revision_and_kind() -> Result<()> {
         let (_root, mut registry) = setup()?;
         for n in 10..13 {
-            let r = request(
+            seed_group(
                 &registry,
-                n,
-                CatalogOperation::CreateProject {
-                    id: QueryProjectId::from_identity(Incarnation::from_bytes([n; 16])),
-                    name: format!("Project {n}"),
-                },
+                QueryProjectId::from_identity(Incarnation::from_bytes([n; 16])),
             )?;
-            apply(&mut registry, &r)?;
         }
         let first = CatalogPageRequest {
             kind: CatalogKind::Projects,
@@ -1742,10 +1655,11 @@ mod tests {
         let r = request(
             &registry,
             14,
-            CatalogOperation::CreateProject {
-                id: project(),
-                name: "Later".into(),
-            },
+            rename(
+                QueryProjectId::from_identity(Incarnation::from_bytes([10; 16])),
+                1,
+                "Later",
+            )?,
         )?;
         apply(&mut registry, &r)?;
         assert!(

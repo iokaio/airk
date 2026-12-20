@@ -59,7 +59,7 @@ export const additionalDiagnostics: readonly (readonly [codes: string, message: 
   ['verification_deadline_exhausted workbench_admission_capacity workbench_helper_busy workbench_owner_busy',
     'AIRK reached a limit while handling this operation.',
     'Review the affected folder. Wait for the stated time or narrow the selection.'],
-  ['index_read_unavailable index_worker_unavailable inspection_refused progress_unavailable_or_wrong_project project_operation_failed rebuild_unavailable serving_worker_unavailable source_policy_unavailable source_yield_observation_failed',
+  ['index_read_unavailable index_worker_unavailable inspection_refused progress_unavailable_or_wrong_project project_operation_failed rebuild_unavailable serving_worker_unavailable source_policy_unavailable',
     'AIRK could not finish this index or source check.',
     'Open the named folder in Indexes and sources, check Jobs and logs and use the reported recovery.'],
   ['watch_observation_unavailable_or_wrong_project workbench_index_management_handoff_required workbench_project_unavailable worker_read_settlement_unavailable worker_sample_unavailable_or_wrong_project worker_status_reply_failed worker_unavailable',

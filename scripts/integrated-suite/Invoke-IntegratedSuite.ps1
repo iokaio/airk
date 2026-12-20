@@ -891,7 +891,7 @@ function Search-Cases([string]$Id) {
 
 function Assert-SmokeSetApply($Document, [string]$Name, [string[]]$Indexes) {
     $steps = @($Document.steps)
-    Require ($Document.status -eq 'catalog_change' -and $steps.Count -eq 6) 'Expected three preview and Apply pairs.'
+    Require ($Document.status -eq 'catalog_change' -and $steps.Count -eq 2) 'Expected one preview and its Apply.'
     for ($i = 0; $i -lt $steps.Count; $i += 2) {
         $review = $steps[$i]
         $applied = $steps[$i + 1]
@@ -900,12 +900,12 @@ function Assert-SmokeSetApply($Document, [string]$Name, [string[]]$Indexes) {
             $applied.receipt.catalog_revision -eq $review.preview.next_revision) 'An Apply receipt did not bind its preview.'
     }
     $created = $steps[0].preview.operation
-    $members = @($steps[2].preview.operation, $steps[4].preview.operation)
-    Require ($created.operation -eq 'create_project' -and $created.name -ceq $Name -and
-        $created.id -match '^prj_[a-f0-9]{32}$' -and
-        @($members | Where-Object { $_.operation -eq 'set_membership' -and $_.membership.project_id -eq $created.id }).Count -eq 2 -and
-        @($members | ForEach-Object { $_.membership.index_id } | Where-Object { $_ -in $Indexes } |
-            Sort-Object -Unique).Count -eq 2) 'Expected the named set and its two applied memberships.'
+    $rules = @($created.rules)
+    Require ($created.operation -eq 'create_group' -and $created.name -ceq $Name -and
+        $created.id -match '^prj_[a-f0-9]{32}$' -and $rules.Count -eq 2 -and
+        @($rules | Where-Object { $_.mode -ceq 'subtree' -and $_.at.path -ceq '' }).Count -eq 2 -and
+        @($rules | ForEach-Object { $_.at.index_id } | Where-Object { $_ -in $Indexes } |
+            Sort-Object -Unique).Count -eq 2) 'Expected the named set with one rule for each index.'
 }
 
 function Remove-SmokeSet([string]$Name, [string[]]$Indexes, [string]$Prefix = '4.7-set-cleanup') {

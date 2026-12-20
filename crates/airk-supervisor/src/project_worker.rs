@@ -838,7 +838,6 @@ fn execute(
     use airk_core::service_progress::WorkPhase;
     airk_kernel::service_execution::progress_phase(match kind {
         JobKind::Index | JobKind::Reconcile | JobKind::Rebuild => WorkPhase::Discovering,
-        JobKind::Vectors | JobKind::ModelSetup => WorkPhase::Retiring,
         JobKind::Configure => WorkPhase::Starting,
         JobKind::Inspect | JobKind::PlanInspect | JobKind::Repair | JobKind::Verify => {
             WorkPhase::Verifying
@@ -870,9 +869,6 @@ fn execute(
                 revision: Some(receipt.proof.publication),
             })
         }
-        JobKind::Vectors | JobKind::ModelSetup => Ok(JobOutcome::Failed {
-            code: "retired_vector_job".into(),
-        }),
         JobKind::Verify => unreachable!("service Verify owns its durable continuation"),
         JobKind::Recover
         | JobKind::Configure
@@ -1319,10 +1315,6 @@ pub(crate) async fn serve(
                                     .require_service_sources()
                                     .map_err(|_| PlanError::SourceUnavailable)?;
                             }
-                            ensure!(
-                                approved.operation != RepairOperation::Vectors,
-                                "retired_vector_job"
-                            );
                             approved
                                 .operation
                                 .job_kind()
@@ -1526,8 +1518,6 @@ pub(crate) async fn serve(
                                 kind,
                                 JobKind::Index
                                     | JobKind::Reconcile
-                                    | JobKind::Vectors
-                                    | JobKind::ModelSetup
                                     | JobKind::Rebuild
                                     | JobKind::Repair
                                     | JobKind::Recover
@@ -1553,8 +1543,6 @@ pub(crate) async fn serve(
                                     | JobKind::Rebuild
                                     | JobKind::Repair
                                     | JobKind::Recover
-                                    | JobKind::Vectors
-                                    | JobKind::ModelSetup
                             ) {
                                 return Ok(false);
                             }
@@ -1745,12 +1733,7 @@ pub(crate) async fn serve(
                 if matches!(outcome, JobOutcome::Failed { .. })
                     && matches!(
                         job.kind,
-                        JobKind::Index
-                            | JobKind::Reconcile
-                            | JobKind::Rebuild
-                            | JobKind::Repair
-                            | JobKind::Vectors
-                            | JobKind::ModelSetup
+                        JobKind::Index | JobKind::Reconcile | JobKind::Rebuild | JobKind::Repair
                     )
                 {
                     // Failed captures can leave unreferenced objects even if
@@ -1998,7 +1981,7 @@ pub(crate) async fn serve(
                     Some(Command::WorkStatus{identity:expected,control,keep_for_maintenance,freshness})=>{
                         if expected==identity {freshness_kernel.observe_service_freshness(identity, freshness.map(|sample| *sample))?;}
                         if expected==identity {maintenance_waiting.store(keep_for_maintenance,Ordering::Release);}
-                        if expected==identity && let Some(control)=control {airk_kernel::service_execution::control(identity,control.grant,control.paused,control.canceled,control.yield_to_source)?;}
+                        if expected==identity && let Some(control)=control {airk_kernel::service_execution::control(identity,control.grant,control.paused,control.canceled)?;}
                         let mut status=work_status.lock().map_err(|_|anyhow::anyhow!("work status unavailable"))?;
                         let reply = if expected == identity {
                             let progress = airk_kernel::service_execution::progress().map(Box::new);

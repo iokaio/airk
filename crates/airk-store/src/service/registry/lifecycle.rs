@@ -35,7 +35,7 @@ impl ExistingLifecycleLedger {
 
 impl ServiceRegistry {
     /// The caller holds the installation lock. Opens an authenticated existing
-    /// schema 11..13 only. Opening never creates, migrates or prunes state.
+    /// registry only. Opening never creates, migrates or prunes state.
     /// A live service owner remains held while its exact Stop intent is accepted.
     pub fn with_existing_lifecycle<T>(
         root: &std::path::Path,
@@ -53,17 +53,6 @@ impl ServiceRegistry {
 
 #[cfg(test)]
 mod existing_tests;
-
-pub(super) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS service_lifecycle_state(
-        id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL CHECK(stopped IN(0,1)),
-        instance TEXT CHECK(instance IS NULL OR length(instance)=32));
-    INSERT OR IGNORE INTO service_lifecycle_state VALUES(1,0,NULL);
-    CREATE TABLE IF NOT EXISTS service_lifecycle(
-        seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-        request BLOB NOT NULL CHECK(length(request)<=2048),
-        phase TEXT NOT NULL CHECK(phase IN('draining','starting','complete','abandoned')));
-    CREATE UNIQUE INDEX IF NOT EXISTS service_lifecycle_active ON service_lifecycle((1)) WHERE phase NOT IN('complete','abandoned');";
 
 fn id(request: &LifecycleRequest) -> Sha256Digest {
     framed_digest(
@@ -114,11 +103,12 @@ impl ServiceRegistry {
     /// Accepted lifecycle watermark survives receipt pruning. A newly accepted
     /// Stop remains distinguishable even if the saved stopped flag was true.
     pub fn lifecycle_sequence(&self) -> Result<u64> {
-        let sequence: Option<i64> = self.connection.query_row(
-            "SELECT CASE WHEN EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='service_lifecycle') THEN coalesce((SELECT seq FROM sqlite_sequence WHERE name='service_lifecycle'),0) END",
-            [], |row| row.get(0))?;
-        u64::try_from(sequence.context("lifecycle receipt table is unavailable")?)
-            .context("invalid accepted lifecycle watermark")
+        let sequence: i64 = self.connection.query_row(
+            "SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='service_lifecycle'),0)",
+            [],
+            |row| row.get(0),
+        )?;
+        u64::try_from(sequence).context("invalid accepted lifecycle watermark")
     }
 
     pub fn lifecycle_by_id(&self, identity: Sha256Digest) -> Result<Option<LifecycleRecord>> {
@@ -531,38 +521,6 @@ mod tests {
                 .is_err()
         );
         registry.clear_service_stop()?;
-        assert!(!registry.service_explicitly_stopped()?);
-        Ok(())
-    }
-    #[test]
-    fn version_one_upgrade_preserves_accepted_keys_projects_and_fences() -> Result<()> {
-        use airk_core::service::{JobKind, ProjectRegistration};
-        let directory = tempfile::tempdir()?;
-        let first = Incarnation::from_bytes([1; 16]);
-        let mut registry = ServiceRegistry::open(directory.path(), first)?;
-        let project = ProjectRegistration::new(
-            "/original/migration".into(),
-            "/derived/migration".into(),
-            "migration".into(),
-        )?;
-        registry.register(&project)?;
-        let mut lease = crate::service::ProjectLease::acquire(directory.path(), project.binding)?;
-        let fence = registry.admit_worker(&mut lease)?;
-        drop(lease);
-        let input = request(&mut registry, 1, LifecycleAction::Stop)?;
-        let job = registry.enqueue(project.binding, input.caller, &input.key, JobKind::Index)?;
-        registry.connection.execute_batch("DROP TABLE service_lifecycle; DROP TABLE service_lifecycle_state; DROP TABLE service_configuration; DROP TABLE service_watch_traversal; ALTER TABLE projects DROP COLUMN cleanup_guard; ALTER TABLE projects DROP COLUMN registered; PRAGMA user_version=1;")?;
-        drop(registry);
-        let mut registry =
-            ServiceRegistry::open(directory.path(), Incarnation::from_bytes([9; 16]))?;
-        assert_eq!(registry.incarnation()?, first);
-        assert_eq!(registry.get(project.binding)?.fencing_generation, fence);
-        assert_eq!(
-            registry
-                .enqueue(project.binding, input.caller, &input.key, JobKind::Index)?
-                .id,
-            job.id
-        );
         assert!(!registry.service_explicitly_stopped()?);
         Ok(())
     }

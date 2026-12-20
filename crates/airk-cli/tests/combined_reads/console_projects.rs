@@ -51,7 +51,7 @@ fn set_up_folder(fixture: &Fixture) -> Result<(QueryProjectId, IndexId)> {
     );
     let connection = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
     let (project, index): (String, String) = connection.query_row(
-        "SELECT m.project_id,m.index_id FROM project_index_memberships m \
+        "SELECT m.project_id,m.index_id FROM group_rules m \
          JOIN index_definitions i ON i.id=m.index_id WHERE i.name='Survey'",
         [],
         |row| Ok((row.get(0)?, row.get(1)?)),

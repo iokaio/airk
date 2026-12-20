@@ -45,7 +45,6 @@ impl ServiceRegistry {
         self.connection.busy_handler(Some(busy))?;
         #[cfg(test)]
         record_work(|work| work.observations += 1);
-        let registration_state = self.registration_state;
         let transaction = self.connection.transaction()?;
         let (namespace, revision): (String, i64) = transaction.query_row(
             "SELECT incarnation,revision FROM service_meta WHERE id=1",
@@ -57,17 +56,10 @@ impl ServiceRegistry {
         let mut seen = 0usize;
         for inactive in [false, true] {
             scope_remaining(deadline)?;
-            let sql = if inactive && registration_state {
-                "SELECT substr(payload,1,20481),epoch,paused,binding FROM projects WHERE registered=0 ORDER BY binding"
-            } else if inactive {
-                "SELECT substr(payload,1,20481),epoch,paused,binding FROM projects WHERE 0 ORDER BY binding"
-            } else if registration_state {
-                "SELECT substr(payload,1,20481),epoch,paused,binding FROM projects WHERE registered=1 ORDER BY binding"
-            } else {
-                "SELECT substr(payload,1,20481),epoch,paused,binding FROM projects ORDER BY binding"
-            };
-            let mut statement = transaction.prepare(sql)?;
-            let mut rows = statement.query([])?;
+            let mut statement = transaction.prepare(
+                "SELECT substr(payload,1,20481),epoch,paused,binding FROM projects WHERE registered=?1 ORDER BY binding",
+            )?;
+            let mut rows = statement.query([!inactive])?;
             let mut first = None;
             let mut matching = 0usize;
             while let Some(row) = rows.next()? {
@@ -113,19 +105,14 @@ impl ServiceRegistry {
                 });
             }
         }
-        // Legacy saved formats may have no removal-history table. Preserve the
-        // existing root-only historical tombstone even with a collection filter.
+        // The removal history keeps no collection, so a removed root answers
+        // also when the caller names one.
         let root_text = root.to_str().context("non-UTF-8 configured source")?;
-        let present: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='service_removed_projects' AND type='table')",
-            [], |row| row.get(0),
+        let removed: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM service_removed_projects WHERE root_identity=?1)",
+            [super::project_removal::removed_root_identity(root_text).to_string()],
+            |row| row.get(0),
         )?;
-        let removed = present
-            && transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM service_removed_projects WHERE root_identity=?1)",
-                [super::project_removal::removed_root_identity(root_text).to_string()],
-                |row| row.get::<_, bool>(0),
-            )?;
         scope_remaining(deadline)?;
         Ok(SavedScopeObservation {
             namespace,
@@ -340,37 +327,14 @@ mod tests {
     }
 
     #[test]
-    fn exact_scope_saved_formats_are_read_only_and_preserve_namespace_and_pause() -> Result<()> {
-        for version in [2i64, 4, 5, 6, 10] {
+    fn a_saved_scope_observation_is_read_only_and_preserves_namespace_and_pause() -> Result<()> {
+        {
             let directory = tempfile::tempdir()?;
             let namespace = Incarnation::from_bytes([36; 16]);
-            let wanted = project("/fictional/legacy", "/derived/legacy", "legacy")?;
+            let wanted = project("/fictional/saved", "/derived/saved", "saved")?;
             let mut registry = ServiceRegistry::open(directory.path(), namespace)?;
             registry.register(&wanted)?;
             registry.pause(wanted.binding, true)?;
-            if version < 7 {
-                registry
-                    .connection
-                    .execute_batch("DROP TABLE service_watch_traversal;")?;
-            }
-            if version < 6 {
-                registry
-                    .connection
-                    .execute_batch("ALTER TABLE projects DROP COLUMN cleanup_guard;")?;
-            }
-            if version < 5 {
-                registry
-                    .connection
-                    .execute_batch("ALTER TABLE projects DROP COLUMN registered;")?;
-            }
-            if version < 10 {
-                registry
-                    .connection
-                    .execute_batch("DROP TABLE service_removed_projects;")?;
-            }
-            registry
-                .connection
-                .pragma_update(None, "user_version", version)?;
             drop(registry);
             let path = directory.path().join("service-1.4.sqlite3");
             let before = fs::read(&path)?;
@@ -378,7 +342,7 @@ mod tests {
             let observed = saved.observe_source_scope(Path::new(&wanted.root), None)?;
             assert_eq!(observed.namespace, namespace);
             let SavedScopeResolution::Registered(found) = observed.resolution else {
-                anyhow::bail!("legacy active registration missing")
+                anyhow::bail!("saved active registration missing")
             };
             assert_eq!(found.registration, wanted);
             assert!(found.paused);
@@ -388,11 +352,6 @@ mod tests {
                     .resolution,
                 SavedScopeResolution::Missing
             ));
-            let saved_version: i64 =
-                saved
-                    .connection
-                    .pragma_query_value(None, "user_version", |row| row.get(0))?;
-            assert_eq!(saved_version, version);
             drop(saved);
             assert_eq!(
                 fs::read(path)?,

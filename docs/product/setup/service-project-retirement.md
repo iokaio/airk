@@ -4,8 +4,8 @@
 
 In **Indexing → Index library**, choose **Delete index**, inspect **Delete this
 index?**, then confirm **Delete index and stop maintenance**. The existing native
-retirement owner stops that index's maintenance, removes its current set
-memberships/default references and schedules cleanup of its owned derived data.
+retirement owner stops that index's maintenance, removes its default references,
+marks its rules in index sets as removed and schedules cleanup of its owned derived data.
 The UI reports logical removal and physical cleanup separately. Pending cleanup
 is retained and must not be described as reclaimed disk space until confirmed.
 Original source files, independent indexes and shared models are preserved.
@@ -48,8 +48,9 @@ path unregisters an index, recreates a missing folder or silently narrows a gran
 The earlier 1.8.8 UI exposed this as **Prepare native index-retirement review**
 inside the selected index. In 1.8.11 use **Delete index** and its confirmation.
 The same native reviewed request remains authoritative. Retirement cancels the selected index's work,
-disables its source authority and removes its current Project memberships and
-default references, including context defaults no longer backed by a Project membership. Other memberships,
+disables its source authority and removes its
+default references, including context defaults that no Project includes any more. A Project that
+included the index keeps the rule, marked as removed, and refuses searches until you review it. Other rules,
 associations and independent indexes remain intact. Frozen grants and historical
 receipts remain unchanged: an old grant that names the retired index becomes
 stale; apply a fresh **Search scope** selection for the desired remaining indexes

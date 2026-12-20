@@ -216,7 +216,7 @@ test('Management applies the confirmed narrowing, clear and external WindowScope
                 definition_revision: 1, source_revision: 1, backing: { root: `/fixture/${id}` } } })) : kind === 'projects' ? [{ kind: 'project', value: { id: set, name: 'Set',
                     definition_revision: 1, scope_revision: 1, defaults_revision: 1, default_indexes: [] } }] :
                 [indexA, indexB].map(index_id => ({ kind: 'membership', value: { index_id, project_id: set,
-                    revision: 1, scope: [{ source_root_id: 'src_' + 'ba'.repeat(16), kind: 'subtree', path: 'api' }] } }));
+                    revision: 1, rules: [{ at: { index_id, source_root_id: 'src_' + 'ba'.repeat(16), path: 'api' }, mode: 'subtree' }] } }));
             return { status: 'catalog_page', page: { namespace, revision: 5, items, continuation: null } };
         },
         async scopeSelect(selection) {

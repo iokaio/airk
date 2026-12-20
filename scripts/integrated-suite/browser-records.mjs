@@ -198,8 +198,10 @@ export const browserRecordCases = {
     const members = await c.cli(['library','list','--kind','memberships','--set',fixture.project,'--all']);
     const link = catalogRows(members,'membership').find(row => row.index_id === deleted);
     assert.equal(link?.project_id,fixture.project,'unknown_fixture_membership');
-    const change = {operation:'remove_membership',project_id:fixture.project,index_id:deleted,
-      expected_scope_revision:detail.detail.item.value.scope_revision,expected_membership_revision:link.revision};
+    const change = {operation:'set_group_rules',id:fixture.project,
+      expected_scope_revision:detail.detail.item.value.scope_revision,
+      rules:catalogRows(members,'membership').filter(row => row.index_id !== deleted)
+        .flatMap(row => row.rules.map(({at,mode}) => ({at,mode})))};
     await c.cli(['library','change','--operation',JSON.stringify(change),'--yes','--confirm',fixture.name]);
     const endRefusal = c.expectRefusal('workbench.scope',409,'catalog_revision_changed',fixture.project);
     let stale;

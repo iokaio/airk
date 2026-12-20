@@ -67,7 +67,7 @@ function dialogFixture(task: string, approve = false, scope: typeof selected = s
                 page: { namespace, revision: 3, continuation: null, items: request.kind === 'sources'
                     ? [{ kind: 'source', value: { index_id: index, id: root, enabled: true } }]
                     : [{ kind: 'membership', value: { index_id: index, project_id: project,
-                        scope: [{ kind: 'subtree', path: '', source_root_id: root }] } }] },
+                        rules: [{ at: { index_id: index, source_root_id: root, path: '' }, mode: 'subtree' }] } }] },
             }),
             invoke: async (argv: string[]) => {
                 assert.equal(argv[2], 'read_work');

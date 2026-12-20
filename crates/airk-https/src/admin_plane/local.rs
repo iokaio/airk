@@ -6,7 +6,7 @@ mod tests;
 use super::*;
 use airk_core::{
     agent_scope::CatalogListing,
-    index_catalog::{IndexId, MAX_SELECTION, QueryProjectId, SourceImportState},
+    index_catalog::{MAX_SELECTION, QueryProjectId, SourceImportState},
     workbench_owner::inventory::{self, WorkbenchClientInventory},
     workbench_records::reads::{ReadWorkOutcome, ReadWorkResult, WorkView},
 };
@@ -811,7 +811,7 @@ fn describe(listing: &CatalogListing, project: QueryProjectId) -> Value {
     let members: Vec<_> = membership
         .by_ref()
         .take(MAX_SELECTION)
-        .map(|row| member_description(listing, row.index_id, &row.scope))
+        .map(|row| member_description(listing, row))
         .collect();
     let members_truncated = membership.next().is_some();
     let state = if !members_truncated && members.iter().all(|member| member["state"] == "unindexed")
@@ -829,9 +829,9 @@ fn describe(listing: &CatalogListing, project: QueryProjectId) -> Value {
 
 fn member_description(
     listing: &CatalogListing,
-    id: IndexId,
-    admitted: &[airk_core::index_catalog::ScopeAtom],
+    member: &airk_core::group_rules::GroupMember,
 ) -> Value {
+    let id = member.index_id;
     let Some(index) = listing
         .indexes
         .iter()
@@ -841,7 +841,8 @@ fn member_description(
     };
     let roots: Vec<_> = listing.sources.iter()
         .filter(|source| source.enabled && source.index_id == id
-            && admitted.iter().any(|atom| atom.source_root_id == source.id))
+            && member.rules.iter().any(|rule| rule.mode.includes()
+                && rule.at.source_root_id == source.id))
         .map(|source| {
             let exists = std::fs::metadata(&source.canonical_path).is_ok_and(|info| info.is_dir());
             json!({"id":source.id,"path":source.canonical_path,"state":if exists {"present"} else {"missing"}})

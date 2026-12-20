@@ -856,8 +856,8 @@ test('editor recipe paging reads the exact native request and keeps full-text re
         hello: { serviceInstance: 'owned-fixture' },
         async control() {
             return { status: 'catalog_page', page: { namespace, revision: 2, continuation: null,
-                items: [{ kind: 'membership', value: { index_id: index, project_id: project, scope: [
-                    { kind: 'subtree', source_root_id: root, path: '' },
+                items: [{ kind: 'membership', value: { index_id: index, project_id: project, rules: [
+                    { at: { index_id: index, source_root_id: root, path: '' }, mode: 'subtree' },
                 ] } }] } };
         },
         async invoke(argv: string[]) {

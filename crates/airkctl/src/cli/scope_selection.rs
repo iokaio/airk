@@ -19,6 +19,7 @@ use airk_core::{
         CatalogRevision, IndexDefinition, IndexId, MAX_SELECTION, QueryProjectId, SourceRootId,
         unique_bounded,
     },
+    location_selection::Location,
     service::{ControlMethod, ControlResponse, ToolSelection, WindowScopeSelection},
 };
 use serde_json::{Map, Value};
@@ -293,7 +294,7 @@ fn readable_project_members(
     for item in items {
         match item {
             CatalogItem::Membership(member) if member.project_id == project => {
-                if member.has_read_scope() {
+                if member.includes() {
                     indexes.push(member.index_id);
                 }
             }
@@ -441,10 +442,11 @@ impl Catalog<'_> {
                 return Err(catalog_scope_error());
             }
             if covering.roots.iter().any(|(root, relative)| {
-                member
-                    .scope
-                    .iter()
-                    .any(|atom| atom.matches_canonical(*root, relative))
+                member.covers(&Location {
+                    index_id: covering.index.id,
+                    source_root_id: *root,
+                    path: relative.clone(),
+                })
             }) {
                 projects.insert(member.project_id);
             }
@@ -833,7 +835,7 @@ fn catalog_at(
                 index_id: index.id,
             };
             if !matches!(catalog.detail(entity)?, CatalogItem::Membership(member)
-                if member.project_id == project_id && member.index_id == index.id && member.has_read_scope())
+                if member.project_id == project_id && member.index_id == index.id && member.includes())
             {
                 return Err(catalog_scope_error());
             }
@@ -1072,7 +1074,7 @@ mod tests {
     use super::*;
     use airk_core::{
         catalog_management::{CatalogCursor, CatalogPage, CatalogSource},
-        index_catalog::Membership,
+        group_rules::GroupMember,
     };
 
     #[test]
@@ -1134,18 +1136,18 @@ mod tests {
         let project = QueryProjectId::from_identity(Incarnation::from_bytes([21; 16]));
         let index = IndexId::from_identity(Incarnation::from_bytes([22; 16]));
         let source = SourceRootId::from_identity(Incarnation::from_bytes([23; 16]));
-        let member = Membership {
+        let member = GroupMember {
             project_id: project,
             index_id: index,
             revision: CatalogRevision::try_from(1).unwrap(),
-            scope: Vec::new(),
+            rules: Vec::new(),
         };
         assert!(
             readable_project_members(project, vec![CatalogItem::Membership(member.clone())])
                 .unwrap()
                 .is_empty()
         );
-        let foreign = Membership {
+        let foreign = GroupMember {
             project_id: QueryProjectId::from_identity(Incarnation::from_bytes([24; 16])),
             ..member
         };

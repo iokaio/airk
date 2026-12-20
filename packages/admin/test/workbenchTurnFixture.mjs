@@ -136,7 +136,7 @@ export function livingCatalog(service = turnService(), { refuseRead = 'scoped_re
     if (operation === 'catalog.page' && body.catalog_page.request.kind === 'sources') return { status: 'catalog_page', page: at(respond(operation, body, true).page) };
     if (operation === 'catalog.page' && body.catalog_page.request.kind === 'memberships' && state.scope) {
       return { status: 'catalog_page', page: { namespace, revision: state.revision, continuation: null, items: state.folders.map(index => ({ kind: 'membership',
-        value: { project_id: project, index_id: index.id, scope: [{ source_root_id: index.rootId, kind: 'subtree', path: state.scope[index.id] ?? '' }] } })) } };
+        value: { project_id: project, index_id: index.id, rules: [{ at: { index_id: index.id, source_root_id: index.rootId, path: state.scope[index.id] ?? '' }, mode: 'subtree' }] } })) } };
     }
     return undefined;
   };

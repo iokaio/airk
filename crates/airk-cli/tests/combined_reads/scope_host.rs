@@ -290,7 +290,7 @@ fn editor_live_turn(session: &mut AgentParitySession, address: &Value) -> Result
 #[tokio::test]
 #[ignore = "requires the matched AIRK_TEST_WB_SCOPE_HOST_IMAGE airk library test image"]
 async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindings() -> Result<()> {
-    use rusqlite::{Connection, params};
+    use rusqlite::Connection;
 
     let f = Fixture::new(false)?;
     let project = f.projects[0];
@@ -299,16 +299,7 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     let second_folder = Path::new(&f.registrations[2].root).join("api");
     {
         let db = Connection::open(f.control.join("service-1.4.sqlite3"))?;
-        let index = indexes[1].to_string();
-        let project = project.to_string();
-        db.execute(
-            "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
-            params![project, index],
-        )?;
-        assert_eq!(db.execute(
-            "INSERT INTO project_index_scopes SELECT ?1,index_id,id,'subtree','api' FROM index_sources WHERE index_id=?2",
-            params![project, index],
-        )?, 1);
+        crate::common::group_fixture::add_subtree(&db, project, indexes[1], "api")?;
     }
 
     let _service = f.start().await?;

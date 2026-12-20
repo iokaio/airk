@@ -48,8 +48,9 @@ exports.activate = context => {
             return { status: 'catalog_page', page: { namespace: selection.window_scope_selection.namespace,
                 revision: selection.window_scope_selection.expected_catalog_revision, continuation: null,
                 items: request.kind === 'memberships'
-                    ? [{ kind: 'membership', value: { index_id: index, project_id: project,
-                        scope: [{ kind: 'subtree', path: '', source_root_id: source }] } }]
+                    ? [{ kind: 'membership', value: { index_id: index, project_id: project, revision: 1,
+                        rules: [{ id: 'rule_' + '6b'.repeat(16), mode: 'subtree', reviewed_root: '6c'.repeat(32),
+                            at: { index_id: index, source_root_id: source, path: '' } }] } }]
                     : [{ kind: 'source', value: { index_id: index, enabled: true, id: source } }] } };
         },
         async invoke(argv) {

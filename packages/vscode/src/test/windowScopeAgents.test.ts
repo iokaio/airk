@@ -13,7 +13,7 @@ const namespace = 'ab'.repeat(16);
 const idx = (n: number) => 'idx_' + n.toString(16).padStart(2, '0').repeat(16);
 const prj = (n: number) => 'prj_' + n.toString(16).padStart(2, '0').repeat(16);
 const workspace = '/src/w';
-const atom = { source_root_id: 'src_' + '0f'.repeat(16), kind: 'subtree', path: '' };
+const whole = (index_id: string) => [{ at: { index_id, source_root_id: 'src_' + '0f'.repeat(16), path: '' }, mode: 'subtree' }];
 const page = (revision: number, items: unknown[]) => ({ status: 'catalog_page', page: { namespace, revision, items, continuation: null } });
 const index = (n: number, extra: Record<string, unknown> = {}) => ({ kind: 'index', value: { id: idx(n), name: `Index ${n}`, tombstone: false, definition_revision: 1, source_revision: 1, backing: { root: `/src/${n}` }, ...extra } });
 function memento(initial: Record<string, unknown> = {}) {
@@ -41,7 +41,7 @@ function session() {
             if (request.kind === 'memberships') {
                 return page(r, Object.entries(holds).flatMap(([set, list]) => list.map(n => ({ set, n })))
                     .filter(row => (request.project_id === null || row.set === request.project_id) && (request.index_id === null || idx(row.n) === request.index_id))
-                    .map(row => ({ kind: 'membership', value: { project_id: row.set, index_id: idx(row.n), revision: 1, scope: [atom] } })));
+                    .map(row => ({ kind: 'membership', value: { project_id: row.set, index_id: idx(row.n), revision: 1, rules: whole(idx(row.n)) } })));
             }
             throw new Error('unexpected control');
         },

@@ -1794,63 +1794,45 @@ mod library_json {
 
     #[tokio::test]
     async fn library_json_catalog_apply_commands_keep_every_step() -> anyhow::Result<()> {
-        let cases: &[(&[&str], &[&str], bool)] = &[
+        let cases: &[(&[&str], &[&str])] = &[
             (
                 &[
                     "change",
                     "--operation",
-                    r#"{"operation":"create_project","id":"prj_02020202020202020202020202020202","name":"Fixture"}"#,
+                    r#"{"operation":"rename_project","id":"prj_02020202020202020202020202020202","expected_definition_revision":1,"name":"Fixture"}"#,
                 ],
-                &["create_project"],
-                false,
-            ),
-            (
-                &["set-create", "--name", "Fixture"],
-                &["create_project"],
-                false,
+                &["rename_project"],
             ),
             (
                 &["set-create", "--name", "Fixture", "--index", INDEX],
-                &["create_project", "set_membership"],
-                false,
-            ),
-            (
-                &["set-create", "--name", "Fixture", "--index", INDEX],
-                &["set_membership"],
-                true,
+                &["create_group"],
             ),
             (
                 &["set-rename", "--set", SET, "--name", "Updated"],
                 &["rename_project"],
-                false,
             ),
             (
                 &["set-delete", "--set", SET, "--confirm", "Fixture"],
                 &["delete_project"],
-                false,
             ),
             (
                 &["rename", "--index", INDEX, "--name", "Updated"],
                 &["rename_index"],
-                false,
             ),
             (
                 &["retire", "--index", INDEX, "--confirm", "Fixture"],
                 &["retire_index"],
-                false,
             ),
             (
                 &["describe", "--index", INDEX, "--text", "Updated"],
                 &["set_index_description"],
-                false,
             ),
             (
                 &["describe", "--set", SET, "--clear"],
                 &["set_project_description"],
-                false,
             ),
         ];
-        for &(args, expected_ops, reuse) in cases {
+        for &(args, expected_ops) in cases {
             let argv = ["library"]
                 .into_iter()
                 .chain(args.iter().copied())
@@ -1897,7 +1879,6 @@ mod library_json {
                     let items = match request["request"]["kind"].as_str().unwrap() {
                         "sources" => vec![json!({"kind": "source", "value": {"id": SOURCE, "index_id": INDEX,
                                                 "canonical_path": "/source", "owner": true, "enabled": true, "aliases": []}})],
-                        "projects" if reuse => vec![project(SET)],
                         _ => vec![],
                     };
                     return page(items, Value::Null);
@@ -1934,7 +1915,7 @@ mod library_json {
             }).await?;
             assert_eq!((code, stderr.as_str()), (0, ""), "{argv:?}");
             let doc: Value = serde_json::from_str(&stdout)?;
-            let mut steps = replies
+            let steps = replies
                 .into_iter()
                 .filter_map(|reply| match reply["status"].as_str() {
                     Some("catalog_preview" | "catalog_applied") => Some(reply),
@@ -1948,12 +1929,6 @@ mod library_json {
                 assert_eq!(
                     step["preview"]["operation"]["operation"], *operation,
                     "{argv:?}"
-                );
-            }
-            if reuse {
-                steps.insert(
-                    0,
-                    json!({"status": "index_set_reused", "id": SET, "name": "Fixture"}),
                 );
             }
             assert_eq!(

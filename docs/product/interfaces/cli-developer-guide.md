@@ -142,7 +142,6 @@ For a relationship investigation, a returned type/impl ID may provide bounded as
 - [airk service stop](#airk-service-stop)
 - [airk session](#airk-session)
 - [airk settings](#airk-settings)
-- [airk setup-model](#airk-setup-model)
 - [airk index status](#airk-index-status)
 - [airk symbol](#airk-symbol)
 - [airk tools](#airk-tools)
@@ -687,7 +686,7 @@ Usage: airk service requests list [OPTIONS]
 
 ## airk service requests prepare
 
-**Purpose:** Save a job request (--kind index, inspect, reconcile, vectors, model_setup, verify, recover or maintain)
+**Purpose:** Save a job request (--kind index, inspect, reconcile, verify, recover or maintain)
 
 **Behavior and developer use:** Saves a job intent without submitting it. Keep the returned nonce to reconcile acceptance with the same durable identity.
 
@@ -818,18 +817,6 @@ Usage: airk settings [OPTIONS] <VIEW>
 ```
 
 **Implementation:** [cli.rs](../../../crates/airkctl/src/cli.rs). Full options: [parser reference](../../cli-reference.md#airk-settings).
-
-## airk setup-model
-
-**Purpose:** Prepare the bundled offline embedding model for vector search; keeps an existing or custom selection
-
-**Behavior and developer use:** Prepares the bundled offline embedding model through native job ownership and preserves an existing/custom selection. It is not a cloud model download or an evidence query.
-
-```text
-Usage: airk setup-model [OPTIONS]
-```
-
-**Implementation:** [journal.rs](../../../crates/airkctl/src/journal.rs). Full options: [parser reference](../../cli-reference.md#airk-setup-model).
 
 ## airk index status
 

@@ -983,3 +983,167 @@ fn agent_installations_do_not_consume_window_selection_capacity() -> Result<()> 
     );
     Ok(())
 }
+
+/// Availability of one folder can withhold a directory of another, so its edit
+/// ends every agent read. An edit of a group ends only the reads of that group.
+#[test]
+fn availability_ends_every_agent_read_and_group_rules_end_their_own() -> Result<()> {
+    use airk_core::{
+        group_rules::{GroupRuleDraft, RuleMode},
+        location_selection::Location,
+    };
+    let other = 0x66;
+    let availability = CatalogOperation::SetAgentAvailability {
+        id: IndexId::from_identity(Incarnation::from_bytes([other; 16])),
+        expected_revision: None,
+        enabled: false,
+        exclusions: vec![],
+    };
+    let rules = |group| CatalogOperation::SetGroupRules {
+        id: group,
+        expected_scope_revision: CatalogRevision::INITIAL,
+        rules: vec![GroupRuleDraft {
+            at: Location {
+                index_id: IndexId::from_identity(Incarnation::from_bytes([other; 16])),
+                source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([other; 16])),
+                path: String::new(),
+            },
+            mode: RuleMode::Subtree,
+        }],
+    };
+    let root = airk_host::test_support::tempdir()?;
+    let group = fixture("unused").2.project_id;
+    for (operation, window_ends, agent_ends) in [
+        (availability, false, true),
+        (rules(group), true, false),
+        (
+            rules(QueryProjectId::from_identity(Incarnation::from_bytes(
+                [other; 16],
+            ))),
+            false,
+            false,
+        ),
+    ] {
+        let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
+        let window = selection_ref(worker.service, 0x5c);
+        let agent = agent_ref(worker.service, 0x71);
+        // The owner's custody of a folder tree.
+        let owner = SelectionScopeRef {
+            owner: SelectionOwnerKind::Admin,
+            ..selection_ref(worker.service, 0x72)
+        };
+        gate.register_selection(&window)?;
+        gate.register_selection(&agent)?;
+        gate.register_selection(&owner)?;
+        let (issue, window) = install_selection(
+            &gate,
+            worker,
+            &selection_authority(&catalog, window),
+            namespace,
+        )?;
+        let agent =
+            gate.reserve_open_scope(issue, worker, &open_authority(&catalog, agent), expiry())?;
+        gate.acknowledge_install(agent, worker, agent.scope)?;
+        let mut request = request(namespace, &catalog);
+        request.operation = operation;
+        let plan = gate.close_request_admission(&request)?;
+        let ended: Vec<_> = [(window_ends, window.scope), (agent_ends, agent.scope)]
+            .into_iter()
+            .filter_map(|(ends, scope)| ends.then_some((worker, scope)))
+            .collect();
+        assert_eq!(gate.unsettled_selection_revocations(&plan.ticket)?, ended);
+        assert_eq!(selection_live(&gate, 0x5c), !window_ends);
+        assert_eq!(selection_live(&gate, 0x71), !agent_ends);
+        assert!(
+            selection_live(&gate, 0x72),
+            "no edit ends the owner's custody"
+        );
+        for (worker, scope) in ended {
+            assert!(gate.require_commit_ready(&plan.ticket).is_err());
+            gate.record_selection_revoked(worker, scope)?;
+        }
+        gate.require_commit_ready(&plan.ticket)?;
+    }
+    Ok(())
+}
+
+/// The worker of an owner's folder tree reads under an agent nonce that the
+/// owner's custody backs. An edit of agent availability ends neither that
+/// nonce nor the owner's issue. Any other catalog change ends the owner's
+/// issue, and revoking the owner revokes its reader.
+#[test]
+fn an_owner_read_survives_an_availability_edit_and_nothing_else() -> Result<()> {
+    let other = 0x67;
+    let availability = CatalogOperation::SetAgentAvailability {
+        id: IndexId::from_identity(Incarnation::from_bytes([other; 16])),
+        expected_revision: None,
+        enabled: true,
+        exclusions: vec![],
+    };
+    let rules = CatalogOperation::SetGroupRules {
+        id: QueryProjectId::from_identity(Incarnation::from_bytes([other; 16])),
+        expected_scope_revision: CatalogRevision::INITIAL,
+        rules: vec![airk_core::group_rules::GroupRuleDraft {
+            at: airk_core::location_selection::Location {
+                index_id: IndexId::from_identity(Incarnation::from_bytes([other; 16])),
+                source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([other; 16])),
+                path: String::new(),
+            },
+            mode: airk_core::group_rules::RuleMode::Subtree,
+        }],
+    };
+    let root = airk_host::test_support::tempdir()?;
+    for (operation, survives) in [(availability, true), (rules, false)] {
+        let (gate, worker, catalog, namespace) = fixture(root.path().to_str().unwrap());
+        gate.register_worker(worker)?;
+        let owner = SelectionScopeRef {
+            owner: SelectionOwnerKind::Admin,
+            ..selection_ref(worker.service, 0x74)
+        };
+        gate.register_selection(&owner)?;
+        let reader = agent_ref(worker.service, 0x75);
+        // Only a live owner backs a reader, and only an agent nonce reads.
+        assert!(gate.register_owner_read(&owner, &owner).is_err());
+        gate.register_owner_read(&reader, &owner)?;
+        let plain = agent_ref(worker.service, 0x76);
+        gate.register_selection(&plain)?;
+        let clock = gate
+            .catalog_clock()
+            .ok_or_else(|| anyhow::anyhow!("catalog clock"))?;
+        let issue = gate.begin_issue(namespace, clock.revision)?;
+        let mut installed = Vec::new();
+        for agent in [reader, plain] {
+            let ticket =
+                gate.reserve_open_scope(issue, worker, &open_authority(&catalog, agent), expiry())?;
+            gate.acknowledge_install(ticket, worker, ticket.scope)?;
+            installed.push(ticket.scope);
+        }
+        gate.check_owner_issue(issue)?;
+        let mut request = request(namespace, &catalog);
+        request.operation = operation;
+        let plan = gate.close_request_admission(&request)?;
+        // An ordinary issue ends with any fence.
+        assert!(gate.check_issue(issue).is_err());
+        assert_eq!(gate.check_owner_issue(issue).is_ok(), survives);
+        assert_eq!(
+            gate.with_owner_selection(issue, &owner, || ()).is_ok(),
+            survives
+        );
+        assert!(selection_live(&gate, 0x75), "the owner's reader stays");
+        let ended = gate.unsettled_selection_revocations(&plan.ticket)?;
+        if survives {
+            // The availability edit ends the plain agent read only.
+            assert!(!selection_live(&gate, 0x76));
+            assert_eq!(ended, [(worker, installed[1])]);
+        } else {
+            assert!(selection_live(&gate, 0x76));
+            assert!(ended.is_empty());
+        }
+        // Revoking the owner revokes its reader too.
+        let pairs = gate.revoke_selection(&[owner.grant_nonce])?;
+        assert!(pairs.contains(&(worker, installed[0])));
+        assert!(!selection_live(&gate, 0x75));
+        assert!(gate.with_owner_selection(issue, &owner, || ()).is_err());
+    }
+    Ok(())
+}

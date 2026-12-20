@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use airk_core::index_catalog::QueryProject;
+use airk_core::index_catalog::{IndexId, QueryProject};
 use http_body_util::Full;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -23,6 +23,7 @@ fn fixture() -> CatalogListing {
             defaults_revision: CatalogRevision::INITIAL,
             default_indexes: vec![],
             description: None,
+            group: Default::default(),
         }],
         memberships: vec![],
         sources: vec![],
@@ -191,8 +192,7 @@ async fn project_scope_describes_the_selected_bookmark_with_bearer() {
 #[test]
 fn project_bookmark_keeps_its_identity_when_the_registered_root_moves() {
     use airk_core::{
-        catalog_management::CatalogSource,
-        index_catalog::{IndexDefinition, Membership, PathScope, ScopeAtom},
+        catalog_management::CatalogSource, index_catalog::IndexDefinition,
         service::ProjectRegistration,
     };
     let project: QueryProjectId = PROJECT.parse().unwrap();
@@ -214,16 +214,14 @@ fn project_bookmark_keeps_its_identity_when_the_registered_root_moves() {
         source_import: SourceImportState::Complete,
         description: None,
     });
-    listing.memberships.push(Membership {
-        project_id: project,
-        index_id: index,
-        revision: CatalogRevision::INITIAL,
-        scope: vec![ScopeAtom {
-            source_root_id: root,
-            kind: PathScope::Subtree,
-            path: String::new(),
-        }],
-    });
+    listing
+        .memberships
+        .push(airk_host::catalog_test_fixture::subtree_member(
+            project,
+            index,
+            CatalogRevision::INITIAL,
+            &[(root, "")],
+        ));
     listing.sources.push(CatalogSource {
         id: root,
         index_id: index,

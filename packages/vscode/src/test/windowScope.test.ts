@@ -13,8 +13,12 @@ const idx = (n: number) => 'idx_' + n.toString(16).padStart(2, '0').repeat(16);
 const prj = (n: number) => 'prj_' + n.toString(16).padStart(2, '0').repeat(16);
 const index = (n: number) => ({ kind: 'index', value: { id: idx(n), name: `Index ${n}`, tombstone: false, definition_revision: 1, source_revision: 1, backing: { root: `/src/${n}` } } });
 const project = (n: number) => ({ kind: 'project', value: { id: prj(n), name: `Set ${n}`, definition_revision: 1, scope_revision: 1, defaults_revision: 1, default_indexes: [] } });
-const atom = { source_root_id: 'src_' + '0f'.repeat(16), kind: 'subtree', path: '' };
-const membership = (p: number, i: number, scope: unknown[] = [atom]) => ({ kind: 'membership', value: { project_id: prj(p), index_id: idx(i), revision: 1, scope } });
+const atom = { source_root_id: 'src_' + '0f'.repeat(16), path: '' };
+/** A member whose rules only leave a folder out, so the project includes nothing of that index. */
+const excluded = [{ ...atom, path: 'drafts', mode: 'exclude' }];
+const membership = (p: number, i: number, rules: { source_root_id: string; path: string; mode?: string }[] = [atom]) => ({ kind: 'membership', value: {
+    project_id: prj(p), index_id: idx(i), revision: 1,
+    rules: rules.map(({ mode = 'subtree', ...at }) => ({ at: { index_id: idx(i), ...at }, mode })) } });
 const cursor = (kind: string, revision: number, after: string, extra: Record<string, unknown> = {}) => ({ kind, namespace, revision, after, index_id: null, project_id: null, ...extra });
 const page = (revision: number, items: unknown[], continuation: unknown = null) => ({ status: 'catalog_page', page: { namespace, revision, items, continuation } });
 
@@ -29,13 +33,13 @@ function session(revision: () => number, outcomes: { select?: (selection: any) =
             if (request.kind === 'indexes') { return request.after ? page(r, [index(2)]) : page(r, [index(1)], cursor('indexes', r, idx(1))); }
             if (request.kind === 'projects') { return page(r, [project(1), project(2)]); }
             if (request.kind === 'memberships') {
-                // An empty-scope membership grants no read authority and is left out of the derived indexes.
-                if (request.project_id === prj(1)) { return request.after ? page(r, [membership(1, 2), membership(1, 3, [])]) : page(r, [membership(1, 1)], cursor('memberships', r, idx(1), { project_id: prj(1) })); }
-                // By index (U103): idx 1 and 2 are read through set 1; idx 3's only membership has an empty scope.
+                // A member that only leaves a folder out is not one of the derived indexes.
+                if (request.project_id === prj(1)) { return request.after ? page(r, [membership(1, 2), membership(1, 3, excluded)]) : page(r, [membership(1, 1)], cursor('memberships', r, idx(1), { project_id: prj(1) })); }
+                // By index (U103): idx 1 and 2 are read through set 1; idx 3's only member leaves a folder out.
                 if (request.index_id === idx(1)) { return page(r, [membership(1, 1)]); }
                 if (request.index_id === idx(2)) { return page(r, [membership(1, 2)]); }
-                if (request.index_id === idx(3)) { return page(r, [membership(1, 3, [])]); }
-                if (request.index_id === null && request.project_id === null) { return page(r, [membership(1, 1), membership(1, 2), membership(1, 3, [])]); }
+                if (request.index_id === idx(3)) { return page(r, [membership(1, 3, excluded)]); }
+                if (request.index_id === null && request.project_id === null) { return page(r, [membership(1, 1), membership(1, 2), membership(1, 3, excluded)]); }
                 return page(r, []);
             }
             throw new Error('unexpected control');
@@ -63,7 +67,7 @@ test('a stored default admits a source by its index or by a project that covers 
                 return { status: 'catalog_detail', detail: { namespace, revision: 7, item: { kind: 'source', value: { id: detail.entity.id, index_id: index, enabled: enabled.get(index) } } } };
             }
             if (request.kind === 'indexes') return page(7, [index(1)]);
-            return page(7, [membership(1, 1, [{ source_root_id: root(idx(1)), kind: 'subtree', path: 'src' }])]);
+            return page(7, [membership(1, 1, [{ source_root_id: root(idx(1)), path: 'src' }])]);
         },
         scopeSelect: async () => { throw new Error('unexpected select'); },
         scopeRelease: async () => ({ status: 'scope_released' }),
@@ -210,7 +214,7 @@ test('active file coverage uses the exact source membership of the held Window s
             } } };
         }
         if (input.catalog_page.request.kind === 'memberships') {
-            return page(7, [membership(1, 1, [{ ...atom, kind: 'exact', path: scopeSpelling }])]);
+            return page(7, [membership(1, 1, [{ ...atom, path: scopeSpelling }])]);
         }
         return control(input);
     };
@@ -625,7 +629,7 @@ test('a stored workspace default resolves at the current catalog revision, and a
             requests.push(structuredClone(request));
             if (request.expected_catalog_revision !== null && request.expected_catalog_revision !== revision) { return { status: 'failure', code: 'catalog_revision_changed' }; }
             if (request.kind === 'indexes') { return page(revision, [index(1)]); }
-            if (request.kind === 'memberships' && request.project_id === prj(1)) { return page(revision, [...granted[revision].map(n => membership(1, n)), membership(1, 3, [])]); }
+            if (request.kind === 'memberships' && request.project_id === prj(1)) { return page(revision, [...granted[revision].map(n => membership(1, n)), membership(1, 3, excluded)]); }
             throw new Error('unexpected control');
         },
         scopeSelect: async () => { throw new Error('unexpected select'); },
@@ -681,7 +685,7 @@ function living() {
             }
             if (request.kind === 'indexes') return page(state.revision, [1, 2, 3].map(n => { const row = index(n); row.value.name = state.names.get(idx(n)) ?? row.value.name; return row; }));
             if (request.kind === 'projects') return page(state.revision, [project(1), project(2)]);
-            const all = state.members.map(n => membership(1, n, [{ source_root_id: source(n), kind: 'subtree', path: state.paths.get(idx(n)) ?? '' }]));
+            const all = state.members.map(n => membership(1, n, [{ source_root_id: source(n), path: state.paths.get(idx(n)) ?? '' }]));
             return page(state.revision, all);
         },
         scopeSelect: async selection => {

@@ -809,3 +809,28 @@ fn an_observation_with_a_code_for_a_success_or_impossible_progress_is_refused() 
     });
     assert!(source.validate().is_err());
 }
+
+/// The bytes are written by hand: path length and path, volume, file number,
+/// then the creation time with its marker, or the marker alone. A script that
+/// shares no code with AIRK framed and hashed them.
+#[test]
+fn the_scanned_roots_are_digested_once_in_any_order() {
+    let first = b"\0\0\0\0\0\0\0\x07/work/a\
+        \0\0\0\0\0\0\0\x01\
+        \0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\
+        \x01\0\0\0\0\0\0\0\x03"
+        .to_vec();
+    let second = b"\0\0\0\0\0\0\0\x07/work/b\
+        \0\0\0\0\0\0\0\x01\
+        \0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\
+        \0"
+    .to_vec();
+    assert_eq!(
+        scanned_roots_digest(vec![second.clone(), first.clone(), second]).to_string(),
+        "af7fdb370d8221a19043dfe2029ef13a4f5056327c915bc5189e20771edf64aa"
+    );
+    assert_eq!(
+        scanned_roots_digest(vec![first]).to_string(),
+        "408cbf443313a1b3f7271250a28b1dfc531439f5bdf9f78ed770f5fcc42df506"
+    );
+}

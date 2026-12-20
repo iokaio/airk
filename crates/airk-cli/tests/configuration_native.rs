@@ -241,7 +241,7 @@ fn setup_without_editor() -> Result<()> {
         project
     };
     // The modern path executes the real reviewed IndexSetup storage journey.
-    // No separate prepare-storage, model_setup or index command follows it.
+    // No separate prepare-storage or index command follows it.
     // The component legacy path retains its original reservation contract.
     let until = Instant::now() + Duration::from_secs(90);
     loop {

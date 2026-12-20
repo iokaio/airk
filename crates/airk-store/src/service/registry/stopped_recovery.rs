@@ -180,7 +180,7 @@ impl ServiceRegistry {
         registry
             .connection
             .progress_handler(1024, Some(move || std::time::Instant::now() >= deadline))?;
-        catalog::backup::integrity(&registry.connection)?;
+        catalog::registry_rows::integrity(&registry.connection)?;
         database.unchanged()?;
         log.unchanged()?;
         ensure!(

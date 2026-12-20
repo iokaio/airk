@@ -30,6 +30,7 @@ fn fixture() -> CatalogListing {
         defaults_revision: revision,
         default_indexes: Vec::new(),
         description: None,
+        group: Default::default(),
     };
     let index = |id, name: &str| IndexDefinition {
         id,
@@ -43,11 +44,8 @@ fn fixture() -> CatalogListing {
         source_import: SourceImportState::Complete,
         description: None,
     };
-    let membership = |project_id, index_id, scope| Membership {
-        project_id,
-        index_id,
-        revision,
-        scope,
+    let membership = |project, index, subtrees: &[_]| {
+        airk_host::catalog_test_fixture::subtree_member(project, index, revision, subtrees)
     };
     let source = |id, index_id, path: &str, enabled| CatalogSource {
         id,
@@ -63,40 +61,9 @@ fn fixture() -> CatalogListing {
         indexes: vec![index(PARTIAL, "limited"), index(WHOLE, "whole")],
         projects: vec![project(CHOSEN, "chosen"), project(OTHER, "other")],
         memberships: vec![
-            membership(
-                CHOSEN,
-                PARTIAL,
-                vec![ScopeAtom {
-                    source_root_id: LIMITED_ROOT,
-                    kind: PathScope::Exact,
-                    path: "allowed.txt".into(),
-                }],
-            ),
-            membership(
-                OTHER,
-                PARTIAL,
-                vec![ScopeAtom {
-                    source_root_id: LIMITED_ROOT,
-                    kind: PathScope::Subtree,
-                    path: String::new(),
-                }],
-            ),
-            membership(
-                CHOSEN,
-                WHOLE,
-                vec![
-                    ScopeAtom {
-                        source_root_id: FULL_ROOT,
-                        kind: PathScope::Subtree,
-                        path: String::new(),
-                    },
-                    ScopeAtom {
-                        source_root_id: DISABLED_ROOT,
-                        kind: PathScope::Subtree,
-                        path: String::new(),
-                    },
-                ],
-            ),
+            membership(CHOSEN, PARTIAL, &[(LIMITED_ROOT, "allowed")]),
+            membership(OTHER, PARTIAL, &[(LIMITED_ROOT, "")]),
+            membership(CHOSEN, WHOLE, &[(FULL_ROOT, ""), (DISABLED_ROOT, "")]),
         ],
         sources: vec![
             source(LIMITED_ROOT, PARTIAL, "limited", true),
@@ -189,7 +156,7 @@ fn open_and_private_work_lists_use_the_selected_memberships() {
         request.project_id = CHOSEN;
         let project = admit_project(&admission, PARTIAL, &roots, &request).unwrap();
         assert_eq!(project.atoms.len(), 1);
-        assert_eq!(project.atoms[0].path, "allowed.txt");
+        assert_eq!(project.atoms[0].path, "allowed");
         assert!(!project.whole_index);
         request.project_id = OTHER;
         assert!(admit_project(&admission, PARTIAL, &roots, &request).is_none());
@@ -259,8 +226,8 @@ fn trail_members_use_each_indexes_own_selected_paths() {
         Some(
             [ScopeAtom {
                 source_root_id: LIMITED_ROOT,
-                kind: PathScope::Exact,
-                path: "allowed.txt".into(),
+                kind: PathScope::Subtree,
+                path: "allowed".into(),
             }]
             .as_slice()
         )

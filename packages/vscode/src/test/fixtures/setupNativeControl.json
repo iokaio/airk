@@ -92,7 +92,7 @@
     "pending_job": {
       "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
       "project": "0505050505050505050505050505050505050505050505050505050505050505",
-      "kind": "model_setup",
+      "kind": "inspect",
       "state": "pending",
       "fencing_generation": 1,
       "attempts": 1,
@@ -102,7 +102,7 @@
       {
         "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
         "project": "0505050505050505050505050505050505050505050505050505050505050505",
-        "kind": "model_setup",
+        "kind": "inspect",
         "state": "pending",
         "fencing_generation": 1,
         "attempts": 1,
@@ -132,7 +132,7 @@
     "pending_job": {
       "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
       "project": "0505050505050505050505050505050505050505050505050505050505050505",
-      "kind": "model_setup",
+      "kind": "inspect",
       "state": "pending",
       "fencing_generation": 1,
       "attempts": 1,
@@ -142,7 +142,7 @@
       {
         "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
         "project": "0505050505050505050505050505050505050505050505050505050505050505",
-        "kind": "model_setup",
+        "kind": "inspect",
         "state": "pending",
         "fencing_generation": 1,
         "attempts": 1,
@@ -220,7 +220,7 @@
     "pending_job": {
       "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
       "project": "0505050505050505050505050505050505050505050505050505050505050505",
-      "kind": "model_setup",
+      "kind": "inspect",
       "state": "pending",
       "fencing_generation": 1,
       "attempts": 1,
@@ -230,7 +230,7 @@
       {
         "id": "f79ff1b91fb33708c9dff0b10be7f5b22bb21cad309b1dc6cbd4d3de5964fc87",
         "project": "0505050505050505050505050505050505050505050505050505050505050505",
-        "kind": "model_setup",
+        "kind": "inspect",
         "state": "pending",
         "fencing_generation": 1,
         "attempts": 1,

@@ -75,7 +75,8 @@ async function withRecordProject(c, dirs, exercise, { verifyTransferRetirement =
         for (const index of indexes) {
             const member = memberships.find(row => row.index_id === index.id);
             assert.equal(member?.project_id, project.id);
-            assert.deepEqual(member.scope, [{ source_root_id: index.sourceId, kind: 'subtree', path: '' }]);
+            assert.deepEqual(member.rules.map(({ at, mode }) => ({ at, mode })),
+                [{ at: { index_id: index.id, source_root_id: index.sourceId, path: '' }, mode: 'subtree' }]);
         }
         const selection = { namespace: c.input.health.observation.catalog_clock.namespace,
             expected_catalog_revision: projects.revision, project_ids: [project.id], index_ids: ids };

@@ -56,7 +56,8 @@ creates an index or starts indexing.
 
 Choose **Delete index** in the library, inspect **Delete this index?**, then confirm
 **Delete index and stop maintenance**. Native retirement stops maintenance and
-removes current memberships/default references; derived-data cleanup can finish
+removes default references. Each index set that included the index keeps its rule,
+marked as removed, until you review the set. Derived-data cleanup can finish
 later. The result distinguishes logical removal from cleanup completion, which
 is not observed in that view. Original
 source files, shared models and independent indexes remain intact. See
@@ -72,7 +73,7 @@ Restricted Mode blocks native work. Stale or revoked native scope requires a
 fresh explicit selection; imports of legacy snapshots retain their original
 connection boundary. Complete read results and exports preserve scope, revision,
 coverage and failures. See the [CLI catalog](../../cli-reference.md),
-[storage boundary](../indexing/storage-formats.md#development-catalog-boundary) and the
+[storage boundary](../indexing/storage-formats.md#service-registry-schema) and the
 [historical P6f ledger](../../research/implementation-v190.md#p6f--catalog-management-and-scoped-native-activation).
 
 ## Connect MCP over the shared service

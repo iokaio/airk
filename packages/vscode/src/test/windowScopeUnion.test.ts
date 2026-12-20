@@ -13,8 +13,8 @@ const namespace = 'ab'.repeat(16);
 const idx = (n: number) => 'idx_' + n.toString(16).padStart(2, '0').repeat(16);
 const prj = (n: number) => 'prj_' + n.toString(16).padStart(2, '0').repeat(16);
 const index = (n: number, extra: Record<string, unknown> = {}) => ({ kind: 'index', value: { id: idx(n), name: `Index ${n}`, tombstone: false, definition_revision: 1, source_revision: 1, backing: { root: `/src/${n}` }, ...extra } });
-const atom = { source_root_id: 'src_' + '0f'.repeat(16), kind: 'subtree', path: '' };
-const membership = (p: number, i: number) => ({ kind: 'membership', value: { project_id: prj(p), index_id: idx(i), revision: 1, scope: [atom] } });
+const whole = (index_id: string) => [{ at: { index_id, source_root_id: 'src_' + '0f'.repeat(16), path: '' }, mode: 'subtree' }];
+const membership = (p: number, i: number) => ({ kind: 'membership', value: { project_id: prj(p), index_id: idx(i), revision: 1, rules: whole(idx(i)) } });
 const page = (revision: number, items: unknown[]) => ({ status: 'catalog_page', page: { namespace, revision, items, continuation: null } });
 function memento(initial: Record<string, unknown> = {}) {
     const values = new Map(Object.entries(initial));

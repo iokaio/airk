@@ -540,7 +540,7 @@ pub enum RuntimeCommand {
         #[arg(long)]
         nonce: airk_core::identity::Incarnation,
     },
-    /// Installer-only, nonce-bound observation of the promoted inactive catalog.
+    /// Installer-only, nonce-bound observation of the initialized inactive catalog.
     #[command(hide = true)]
     CatalogAuthorityProbe {
         #[arg(long)]

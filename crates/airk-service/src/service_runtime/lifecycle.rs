@@ -120,7 +120,9 @@ pub(super) fn require_saved_start(root: &Path) -> Result<()> {
             Ok(false) => {}
             Err(error)
                 if error.is::<airk_store::service::registry::catalog::AdmissionPending>()
-                    || error.is::<airk_store::service::registry::catalog::genesis::RetiredCatalogAdmission>() =>
+                    || error
+                        .is::<airk_store::service::registry::catalog::RegistrySchemaUnsupported>(
+                        ) =>
             {
                 return Err(error);
             }

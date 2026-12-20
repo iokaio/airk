@@ -34,6 +34,7 @@ pub use historical::{HistoryAvailability, HistoryAvailabilityRequest};
 pub mod history_controls;
 pub mod legacy_adoption;
 pub mod limits;
+mod location_tree;
 pub mod maintenance;
 /// Read-only native capability/catalog inspection; does not open collection state.
 mod publication;

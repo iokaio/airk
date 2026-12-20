@@ -310,8 +310,7 @@ queued/running/callback/delivery/reference counters and failure. Null inference
 PID is expected for this owner. Historical Helpers receipts remain distinct;
 force-stop cannot be described as killing an in-process FFI thread.
 
-Registry contract 13 retains schema-12 physical DDL but requires the newer
-provider/default-source semantics. Native capability checks fence unsupported
+Registry contract 14 is accepted alone. Native capability checks fence unsupported
 rollback/downgrade before data work. Checkpoint journals retain original request
 and accepted-work identities; legacy old-process recovery discloses its weaker
 committed-store boundary rather than claiming a graceful protocol it lacked.

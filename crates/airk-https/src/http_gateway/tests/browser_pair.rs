@@ -5,9 +5,7 @@ use crate::admin_plane::{AdminPlane, SelectedReadCaller, SelectionAuthority};
 use airk_core::{
     agent_scope::CatalogListing,
     catalog_management::CatalogSource,
-    index_catalog::{
-        IndexDefinition, IndexId, Membership, PathScope, QueryProject, ScopeAtom, SourceImportState,
-    },
+    index_catalog::{IndexDefinition, IndexId, QueryProject, SourceImportState},
     service::{ControlMethod, ControlResponse, ProjectRegistration},
     workbench_records::{
         Authority, RetentionMode,
@@ -53,17 +51,14 @@ fn listing(root: String, data: String) -> anyhow::Result<CatalogListing> {
             defaults_revision: CatalogRevision::INITIAL,
             default_indexes: vec![index],
             description: None,
+            group: Default::default(),
         }],
-        memberships: vec![Membership {
-            project_id: project,
-            index_id: index,
-            revision: CatalogRevision::INITIAL,
-            scope: vec![ScopeAtom {
-                source_root_id: source,
-                kind: PathScope::Subtree,
-                path: String::new(),
-            }],
-        }],
+        memberships: vec![airk_host::catalog_test_fixture::subtree_member(
+            project,
+            index,
+            CatalogRevision::INITIAL,
+            &[(source, "")],
+        )],
         sources: vec![CatalogSource {
             id: source,
             index_id: index,

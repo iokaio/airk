@@ -7,11 +7,11 @@ import { TERMS } from '../../ui/src/terms';
 import { observeBrowserIndexStatus, type CallResult } from './api';
 import { describe, fromPreview, indexName, num, previewOf, ReviewedChange, type Reviewed, str, text, ui, type Rec } from './catalogChange';
 import { indexedFiles, IndexFreshness, IndexState, sourceFolder, indexTarget, useIndexStatuses, useKeptPages, type IndexStatuses } from './catalogList';
-import { type Item } from './catalogRequests';
+import { allRules, unreadableRules, type GroupRuleDraft, type Item } from './catalogRequests';
 import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
 import { readableFolderPath } from './folderPicker';
 import { indexActivity, indexStatusView } from './indexStatus';
-import { newProjectId, OPS, type ScopeAtom } from './operations';
+import { newProjectId, OPS } from './operations';
 import { BackLink, FolderPath, LoadFailure, MoreDetails, PageHead } from './pageParts';
 import { PageVisible } from './pageVisibility';
 import { Field, Panel } from './render';
@@ -61,73 +61,103 @@ export function readinessLine(members: readonly { id: string; name: string }[], 
   return [`${ready} of ${plural(members.length)} ${members.length === 1 ? 'is' : 'are'} ready to search.`, ...waiting].join(' ');
 }
 
-function CreateProject({ revision, onChanged, onCreated, onCancel }: {
-  revision: number | null; onChanged(): void; onCreated(id: string, name: string): void; onCancel(): void;
+/** Choose one index that the project does not have yet. Its enabled folders are read whole, with everything in them. */
+function useIndexChoice(indexes: readonly Item[], members: readonly unknown[]) {
+  const [indexId, choose] = useState('');
+  const [reload, setReload] = useState(0);
+  const choices = indexes.filter(item => item.kind === 'index' && item.value.tombstone !== true && !members.includes(item.value.id));
+  const index = choices.find(item => item.value.id === indexId);
+  const sources = useKeptPages({ kind: 'sources', indexId: indexId || null, reload, onRevision: () => undefined, skip: !index });
+  const read = index !== undefined && sources.settled;
+  const enabled = read ? sources.items.filter(item =>
+    item.kind === 'source' && item.value.enabled === true && item.value.index_id === indexId) : [];
+  return { indexId, choose, choices, index, sources, read, name: index ? indexName(index.value) : '',
+    revision: read ? sources.header?.revision ?? null : null, again: () => setReload(value => value + 1),
+    rules: enabled.map((item): GroupRuleDraft => ({ at: { index_id: indexId, source_root_id: text(item.value.id), path: '' }, mode: 'subtree' })),
+    folders: enabled.map(item => readableFolderPath(str(item.value.canonical_path) ?? 'Folder unavailable')) };
+}
+type IndexChoice = ReturnType<typeof useIndexChoice>;
+
+function IndexField({ choice, label }: { choice: IndexChoice; label: string }): JSX.Element {
+  return <label class="field half">{label}
+    <select value={choice.indexId} onChange={event => choice.choose(event.currentTarget.value)}>
+      <option value="">Choose an index…</option>
+      {choice.choices.map(item => <option key={text(item.value.id)} value={text(item.value.id)}>{indexName(item.value)}</option>)}
+    </select>
+  </label>;
+}
+
+function ChosenFolders({ choice, project }: { choice: IndexChoice; project: string }): JSX.Element {
+  const { folders, index, name, read, sources } = choice;
+  return <>
+    {index && (sources.failed || sources.problem !== null)
+      ? <LoadFailure what="folders" state={sources.state} problem={sources.problem} retry={choice.again} />
+      : index && !read && <p role="status">Reading the folders in {name}…</p>}
+    {folders.length === 1 && <p>{project} will be able to search this folder and its contents: <FolderPath value={folders[0]} /></p>}
+    {folders.length > 1 && <><p>{project} will be able to search these folders and their contents:</p>
+      <ul aria-label="Folders this project can search">{folders.map(folder => <li key={folder}><FolderPath value={folder} /></li>)}</ul></>}
+    {read && folders.length === 0 && <p class="error">{name} has no folder that can be searched.</p>}
+  </>;
+}
+
+function CreateProject({ indexes, onChanged, onCreated, onAddFolder, onCancel }: {
+  indexes: readonly Item[]; onChanged(): void; onCreated(id: string, name: string): void; onAddFolder(): void; onCancel(): void;
 }): JSX.Element {
   const [name, setName] = useState('');
   const project = useRef({ id: newProjectId(), name: '' }).current;
+  const choice = useIndexChoice(indexes, []);
+  if (choice.choices.length === 0) return <Panel title="Create a project">
+    <p>A project searches at least one index, and there is no index yet.</p>
+    <div class="actions"><button type="button" onClick={onAddFolder}>{TERMS.addFolder}</button>
+      <button type="button" class="secondary" onClick={onCancel}>Cancel</button></div>
+  </Panel>;
   return <Panel title="Create a project">
     <div class="form">
-      <div class="row"><Field label="Project name" value={name} onInput={setName} /></div>
-      <p class="muted">You choose its indexes next.</p>
-      <ReviewedChange reviewLabel="Review new project" disabled={revision === null || name.trim() === ''} why="Enter a name first."
+      <div class="row"><Field label="Project name" value={name} onInput={setName} /><IndexField choice={choice} label="First index" /></div>
+      <ChosenFolders choice={choice} project={name.trim() || 'This project'} />
+      <ReviewedChange key={choice.indexId} reviewLabel="Review new project" disabled={choice.revision === null || choice.rules.length === 0 || name.trim() === ''}
+        why={name.trim() === '' ? 'Enter a name first.' : choice.indexId ? undefined : 'Choose an index first.'}
         draftOperation={OPS.catalogPreview} extract={fromPreview} confirm={null} applyLabel="Create project"
-        about={[]} revision={revision} onChanged={onChanged}
-        makeDraft={(at = revision) => {
+        about={choice.index ? [{ kind: 'index', value: choice.index.value }] : []} revision={choice.revision}
+        onChanged={() => { choice.again(); onChanged(); }}
+        makeDraft={(at = choice.revision) => {
           project.name = name.trim();
-          return previewOf(at, { operation: 'create_project', id: project.id, name: project.name });
+          return previewOf(at, { operation: 'create_group', id: project.id, name: project.name, rules: choice.rules });
         }}
         onApplied={() => onCreated(project.id, project.name)} onCancel={onCancel} />
     </div>
   </Panel>;
 }
 
+/** The rules of a project that its lists did not give completely. Saving them would lose the rest. */
+const RULES_UNREAD = 'The folders of this project changed while this page read them. Choose Refresh, then try again.';
+
 function AddIndex({ project, indexes, onChanged, onAdded, onAddFolder, onCancel }: {
   project: ProjectRow; indexes: readonly Item[]; onChanged(): void; onAdded(name: string): void; onAddFolder(): void; onCancel(): void;
 }): JSX.Element {
-  const [indexId, setIndexId] = useState('');
-  const [reload, setReload] = useState(0);
   const concurrency = useQueryConcurrency();
   const members = project.indexes.map(row => row.index_id);
-  const choices = indexes.filter(item => item.kind === 'index' && item.value.tombstone !== true && !members.includes(item.value.id));
-  const index = choices.find(item => item.value.id === indexId);
-  const name = index ? indexName(index.value) : '';
-  const sources = useKeptPages({ kind: 'sources', indexId: indexId || null, reload, onRevision: () => undefined, skip: !index });
-  const read = index !== undefined && sources.settled;
-  const enabled = read ? sources.items.filter(item =>
-    item.kind === 'source' && item.value.enabled === true && item.value.index_id === indexId) : [];
-  const scope: ScopeAtom[] = enabled.map(item => ({ source_root_id: text(item.value.id), kind: 'subtree', path: '' }));
-  const folders = enabled.map(item => readableFolderPath(str(item.value.canonical_path) ?? 'Folder unavailable'));
-  const scopeRevision = num(project.value.scope_revision), revision = read ? sources.header?.revision ?? null : null;
-  if (choices.length === 0) return <Panel title={`Add an index to ${project.name}`}>
+  const choice = useIndexChoice(indexes, members);
+  const { indexId, index, name, rules, revision } = choice;
+  const held = allRules(project.value, project.indexes);
+  if (choice.choices.length === 0) return <Panel title={`Add an index to ${project.name}`}>
     <p>{indexes.length ? 'Every index is already in this project.' : 'There is no index to add yet.'}</p>
     <div class="actions"><button type="button" onClick={onAddFolder}>{TERMS.addFolder}</button>
       <button type="button" class="secondary" onClick={onCancel}>Cancel</button></div>
   </Panel>;
   return <Panel title={`Add an index to ${project.name}`}>
     <div class="form">
-      <div class="row"><label class="field half">Index to add
-        <select value={indexId} onChange={event => setIndexId(event.currentTarget.value)}>
-          <option value="">Choose an index…</option>
-          {choices.map(item => <option key={text(item.value.id)} value={text(item.value.id)}>{indexName(item.value)}</option>)}
-        </select>
-      </label></div>
-      {index && (sources.failed || sources.problem !== null)
-        ? <LoadFailure what="folders" state={sources.state} problem={sources.problem} retry={() => setReload(value => value + 1)} />
-        : index && !read && <p role="status">Reading the folders in {name}…</p>}
-      {folders.length === 1 && <p>{project.name} will be able to search this folder and its contents: <FolderPath value={folders[0]} /></p>}
-      {folders.length > 1 && <><p>{project.name} will be able to search these folders and their contents:</p>
-        <ul aria-label="Folders this project can search">{folders.map(folder => <li key={folder}><FolderPath value={folder} /></li>)}</ul></>}
-      {read && folders.length === 0 && <p class="error">{name} has no folder that can be searched.</p>}
+      <div class="row"><IndexField choice={choice} label="Index to add" /></div>
+      <ChosenFolders choice={choice} project={project.name} />
+      {held === null && <p class="error">{RULES_UNREAD}</p>}
       {index && concurrency !== null && <ConcurrencyNote text={concurrencyNote({ indexes: members.length + 1, atLeast: false, concurrency, subject: 'set' })} />}
       <ReviewedChange key={indexId} reviewLabel="Review adding this index" why={indexId ? undefined : 'Choose an index first.'}
-        disabled={scope.length === 0 || scopeRevision === null || revision === null}
+        disabled={rules.length === 0 || held === null || revision === null}
         draftOperation={OPS.catalogPreview} extract={fromPreview} confirm={null} applyLabel="Add to project" target={`${name} to ${project.name}`}
         about={[asProject(project), ...index ? [{ kind: 'index' as const, value: index.value }] : []]} revision={revision}
-        onChanged={() => { setReload(value => value + 1); onChanged(); }}
-        makeDraft={(at = revision) => scopeRevision === null ? null : previewOf(at, {
-          operation: 'set_membership', membership: { project_id: project.id, index_id: indexId, revision: 1, scope },
-          expected_scope_revision: scopeRevision, expected_membership_revision: null,
+        onChanged={() => { choice.again(); onChanged(); }}
+        makeDraft={(at = revision) => held === null ? null : previewOf(at, {
+          operation: 'set_group_rules', id: project.id, expected_scope_revision: num(project.value.scope_revision), rules: [...held, ...rules],
         })}
         onApplied={() => onAdded(name)} onCancel={onCancel} />
     </div>
@@ -208,7 +238,7 @@ export function ProjectsPage(props: {
   const indexOf = (id: unknown) => indexes.rows?.find(item => item.value.id === id);
   const members = (project?.indexes ?? []).map(value => {
     const item = indexOf(value.index_id);
-    return { id: text(value.index_id), name: item ? indexName(item.value) : 'Name unavailable', item, membership: value };
+    return { id: text(value.index_id), name: item ? indexName(item.value) : 'Name unavailable', item };
   });
   const visible = useContext(PageVisible);
   const statuses = useIndexStatuses(visible && indexes.rows ? members.flatMap(row => row.item ? [indexTarget(row.item.value)] : []) : [],
@@ -252,8 +282,8 @@ export function ProjectsPage(props: {
     <p role="status">Loading projects…</p>
   </Panel></>;
   if (open.view === 'create') return <>{head}<div ref={panel} class="page-panel" tabIndex={-1}>
-    <CreateProject revision={revision} onChanged={refresh} onCancel={() => start({ view: 'project' })}
-      onCreated={(id, name) => { setChosen(id); done(`${name} was created. Add an index so that it has something to search.`); }} /></div></>;
+    <CreateProject indexes={indexes.rows ?? []} onChanged={refresh} onAddFolder={props.onAddFolder} onCancel={() => start({ view: 'project' })}
+      onCreated={(id, name) => { setChosen(id); done(`${name} was created.`); }} /></div></>;
   if (!project) return <>{head}
     {notice && <p role="status">{notice}</p>}
     <section class="airk-empty-state"><h3>No projects yet</h3>
@@ -265,6 +295,9 @@ export function ProjectsPage(props: {
     onBack={() => start({ view: 'project' })} onRenamed={name => done(`The project is now named ${name}.`)}
     onDeleted={() => { setChosen(null); done(`${project.name} was deleted. Its indexes and their data stay.`); }} />;
   const removing = open.view === 'remove' ? members.find(row => row.id === open.index) : undefined;
+  const held = allRules(project.value, project.indexes);
+  const unreadable = unreadableRules(project.indexes);
+  const left = held?.filter(rule => rule.at.index_id !== removing?.id);
   return <>{head}
     <Panel title="Project">
       <div class="actions project-pick">
@@ -275,19 +308,23 @@ export function ProjectsPage(props: {
         {props.workbench && (members.length ? <OpenWorkbench entry={props.workbench} project={project.id} />
           : <><button type="button" disabled>Open Workbench</button><span class="why">Add an index first.</span></>)}
       </div>
-      <p role="status">{notice && <>{notice} </>}{readinessLine(members, statuses)}</p>
+      <p role="status">{notice && <>{notice} </>}{unreadable ?? readinessLine(members, statuses)}</p>
     </Panel>
     <div ref={panel} class="page-panel" tabIndex={-1}>
       {open.view === 'add' && <AddIndex project={project} indexes={indexes.rows ?? []} onChanged={refresh} onAddFolder={props.onAddFolder}
         onAdded={name => done(`${name} was added to ${project.name}.`)} onCancel={() => start({ view: 'project' })} />}
       {removing && <Panel title={`Remove ${removing.name} from ${project.name}`}>
         <p>Searches in {project.name} stop reading this index. The index and its data stay, and other projects can still use it.</p>
-        <ReviewedChange key={removing.id} auto reviewLabel="Review removal" draftOperation={OPS.catalogPreview} extract={fromPreview}
+        {!left ? <p class="error" role="alert">{RULES_UNREAD}</p>
+          : !left.some(rule => rule.mode !== 'exclude') ? <><p>A project needs at least one index. To stop using {project.name}, delete it in Project settings.</p>
+            <div class="actions"><button type="button" onClick={() => start({ view: 'settings' })}>Project settings</button>
+              <button type="button" class="secondary" onClick={() => start({ view: 'project' })}>Cancel</button></div></>
+          : <ReviewedChange key={removing.id} auto reviewLabel="Review removal" draftOperation={OPS.catalogPreview} extract={fromPreview}
           confirm={project.name} applyLabel="Remove index" target={`${removing.name} from ${project.name}`}
           about={[asProject(project)]} revision={revision} onChanged={refresh}
-          makeDraft={(at = revision) => previewOf(at, { operation: 'remove_membership', project_id: project.id, index_id: removing.id,
-            expected_scope_revision: num(project.value.scope_revision), expected_membership_revision: num(removing.membership.revision) })}
-          onApplied={() => done(`${removing.name} was removed from ${project.name}. The index and its data stay.`)} onCancel={() => start({ view: 'project' })} />
+          makeDraft={(at = revision) => previewOf(at, { operation: 'set_group_rules', id: project.id,
+            expected_scope_revision: num(project.value.scope_revision), rules: left })}
+          onApplied={() => done(`${removing.name} was removed from ${project.name}. The index and its data stay.`)} onCancel={() => start({ view: 'project' })} />}
       </Panel>}
     </div>
     <Panel title="Member indexes">

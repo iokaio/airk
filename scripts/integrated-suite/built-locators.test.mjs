@@ -32,8 +32,9 @@ test('the built browser and editor expose the installed suite search and agent l
     if (left && operation === 'catalog.page') {
       const {page} = respond(operation,body);
       const items = body.catalog_page.request.kind === 'memberships'
-        ? [{kind:'membership',value:{project_id:fixtureProject,index_id:indexes[1].id,
-          scope:[{source_root_id:indexes[1].rootId,kind:'subtree',path:''}]}}]
+        ? [{kind:'membership',value:{project_id:fixtureProject,index_id:indexes[1].id,revision:2,
+          rules:[{id:'rule_'+'6b'.repeat(16),mode:'subtree',reviewed_root:'6c'.repeat(32),
+            at:{index_id:indexes[1].id,source_root_id:indexes[1].rootId,path:''}}]}}]
         : page.items;
       return {page:{...page,revision:8,items}};
     }

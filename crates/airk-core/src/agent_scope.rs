@@ -12,6 +12,7 @@
 //! [`MAX_SELECTION`] indexes.
 use crate::{
     catalog_management::CatalogSource,
+    group_rules::{self, GroupMember},
     identity::Incarnation,
     index_catalog::{
         CatalogRevision, IndexDefinition, IndexId, MAX_DESCRIPTION_BYTES, MAX_SELECTION,
@@ -36,8 +37,26 @@ pub struct CatalogListing {
     pub revision: Option<CatalogRevision>,
     pub indexes: Vec<IndexDefinition>,
     pub projects: Vec<QueryProject>,
-    pub memberships: Vec<Membership>,
+    pub memberships: Vec<GroupMember>,
     pub sources: Vec<CatalogSource>,
+}
+
+impl CatalogListing {
+    /// The members of every group that the readers of plain subtrees can apply.
+    /// A group in review, or with a repository or exclusion rule, gives none.
+    /// T07 removes this with those readers.
+    pub fn plain_memberships(&self) -> Vec<Membership> {
+        self.memberships
+            .iter()
+            .filter_map(|member| {
+                self.projects
+                    .iter()
+                    .find(|project| project.id == member.project_id)?
+                    .plain_atoms(member)
+                    .ok()
+            })
+            .collect()
+    }
 }
 
 /// What one call asks to read before names are resolved.
@@ -151,7 +170,7 @@ fn members(listing: &CatalogListing, set: &QueryProjectId) -> BTreeSet<IndexId> 
     listing
         .memberships
         .iter()
-        .filter(|membership| membership.project_id == *set && membership.has_read_scope())
+        .filter(|membership| membership.project_id == *set && membership.includes())
         .filter(|membership| live_index(listing, &membership.index_id).is_some())
         .map(|membership| membership.index_id)
         .collect()
@@ -212,6 +231,16 @@ pub fn resolve_scope(
     let direct_index_ids = indexes.iter().copied().collect::<Vec<_>>();
     let mut projects = BTreeSet::new();
     for set in sets {
+        // A group is refused as a whole. It never falls back to the members
+        // that a reader could still apply.
+        if let Some(error) = listing
+            .projects
+            .iter()
+            .find(|project| project.id == set)
+            .and_then(|project| project.require_plain().err())
+        {
+            return Err(group_rules::refusal_code(&error).unwrap_or(SCOPE_UNAVAILABLE));
+        }
         let members = members(listing, &set);
         if members.iter().any(|id| !direct_index_ids.contains(id)) {
             projects.insert(set);

@@ -3,6 +3,8 @@
 //! in-place catalog upgrade commands remain parseable but are refused.
 mod common;
 use airk_core::{
+    catalog_setup::SetupSource,
+    group_rules::GroupRuleDraft,
     identity::{Incarnation, Sha256Digest},
     index_catalog::IndexId,
     service::{ControlMethod, ControlResponse, ProjectRegistration},
@@ -145,10 +147,30 @@ fn activated_format_serves_actual_control_and_post_start_writes_refuse_restore()
         &control,
         Incarnation::from_bytes([1; 16]),
     )?);
-    activated_authority_zero(
+    activated_without_qualification(
         &control,
         airk_cli::runtime_pair::engine_identity_at(&candidate())?,
     )?;
+    // A group names a folder of the library. The folder is paused, so the
+    // service plans no work for it and creates no index storage.
+    let registration = ProjectRegistration::new(
+        source.to_str().context("fixture source path")?.into(),
+        data.to_str().context("fixture data path")?.into(),
+        "fixture".into(),
+    )?;
+    let mut registry = ServiceRegistry::open(&control, Incarnation::from_bytes([1; 16]))?;
+    let folder = airk_host::catalog_test_fixture::reviewed_folder(
+        &mut registry,
+        &registration,
+        vec![SetupSource {
+            canonical_path: registration.root.clone(),
+            aliases: Vec::new(),
+            owner: true,
+        }],
+        30,
+    )?;
+    registry.pause(registration.binding, true)?;
+    drop(registry);
     let log = workspace.join("service.log");
     let mut command = Command::new(candidate());
     common::configure_runtime_child(&mut command, &control)?;
@@ -190,7 +212,7 @@ fn activated_format_serves_actual_control_and_post_start_writes_refuse_restore()
         // cannot replay user work. This is the canonical setup-epoch boundary.
         std::thread::sleep(Duration::from_millis(25));
     }
-    exercise_native_catalog_transports(&control, &runtime)?;
+    exercise_native_catalog_transports(&control, &runtime, folder.rules())?;
     let deadline = Instant::now() + Duration::from_secs(20);
     let response = runtime.block_on(airk_cli::service_runtime::request(
         &control,
@@ -223,19 +245,18 @@ fn activated_format_serves_actual_control_and_post_start_writes_refuse_restore()
     );
     Ok(())
 }
-/// Format/transport fixture only: the real owned Genesis migration, then a
-/// manual authority-0 activation with its admission fence cleared, exactly as
-/// the former migration fixture did. This does not qualify managed activation
-/// or bypass the production gate in the distributed command path.
-fn activated_authority_zero(control: &Path, installer: Sha256Digest) -> Result<()> {
+/// Format/transport fixture only: the real owned Genesis step that writes the
+/// inactive catalog, then a manual activation with its admission fence
+/// cleared. This does not qualify managed activation or bypass the production
+/// gate in the distributed command path.
+fn activated_without_qualification(control: &Path, installer: Sha256Digest) -> Result<()> {
     use airk_store::service::{ServiceLease, registry::catalog::genesis::CatalogGenesis};
     let mut genesis = CatalogGenesis::begin(
         ServiceLease::acquire(control)?,
         installer,
         Incarnation::from_bytes([2; 16]),
     )?;
-    genesis.backup()?;
-    genesis.migrate()?;
+    genesis.initialize()?;
     drop(genesis);
     let connection = Connection::open(control.join("service-1.4.sqlite3"))?;
     connection.execute("UPDATE index_catalog_meta SET activated=1", [])?;
@@ -436,6 +457,7 @@ fn files(root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
 fn exercise_native_catalog_transports(
     control: &Path,
     runtime: &tokio::runtime::Runtime,
+    rules: Vec<GroupRuleDraft>,
 ) -> Result<()> {
     use airk_core::{catalog_management::*, index_catalog::*, service::RequestKey};
     let direct = |method| runtime.block_on(common::registry::request(control, method));
@@ -505,9 +527,10 @@ fn exercise_native_catalog_transports(
             nonce: Incarnation::from_bytes([93; 16]),
         },
         expected_catalog_revision: page.revision,
-        operation: CatalogOperation::CreateProject {
+        operation: CatalogOperation::CreateGroup {
             id,
             name: "Native catalog fixture".into(),
+            rules,
         },
     };
     let preview_method = ControlMethod::CatalogPreview {

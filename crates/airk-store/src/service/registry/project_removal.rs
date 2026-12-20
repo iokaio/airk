@@ -4,57 +4,12 @@ use super::{ServiceRegistry, bump};
 use crate::service::ProjectLease;
 use airk_core::service::{ProjectBinding, ProjectRegistration};
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::params;
 use std::path::Path;
 
 pub(super) const GUARD: &str = "e0e5e65940513f67a827c7b9d9549e8d277459ae0eb2bd99c271d9d16430ad47";
-const SCHEMA: &str = "CREATE TABLE service_removed_projects(binding TEXT PRIMARY KEY CHECK(length(binding)=64),root_identity TEXT NOT NULL CHECK(length(root_identity)=64),removed_ms INTEGER NOT NULL CHECK(removed_ms>=0)) WITHOUT ROWID;";
-
-pub(super) fn migrate(connection: &mut Connection, version: i64) -> Result<()> {
-    if version >= 10 {
-        return validate_removal_history(connection);
-    }
-    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute_batch(&SCHEMA.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))?;
-    // Previously removed registrations also finish full removal under 1.6.2.
-    tx.execute(
-        "UPDATE projects SET cleanup_guard=?1 WHERE registered=0",
-        [GUARD],
-    )?;
-    validate_removal_history(&tx)?;
-    tx.pragma_update(None, "user_version", 10)?;
-    tx.commit()?;
-    Ok(())
-}
-
-fn validate_removal_history(connection: &Connection) -> Result<()> {
-    use rusqlite::OptionalExtension;
-    let sql: Option<String> = connection
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE name='service_removed_projects' AND type='table'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let sql = sql.context("initialized removal history is missing")?;
-    ensure!(
-        sql == SCHEMA.trim_end_matches(';'),
-        "unexpected removal history schema"
-    );
-    Ok(())
-}
-
 impl ServiceRegistry {
-    /// Saved pre-removal registries have no history table; observation never migrates them.
     pub fn source_was_removed(&self, root: &str) -> Result<bool> {
-        let present: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='service_removed_projects' AND type='table')",
-            [],
-            |row| row.get(0),
-        )?;
-        if !present {
-            return Ok(false);
-        }
         Ok(self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM service_removed_projects WHERE root_identity=?1)",
             [removed_root_identity(root).to_string()],
@@ -295,8 +250,6 @@ impl ServiceRegistry {
             "service_maintenance",
             "service_background_audit",
             "service_background",
-            "service_setup_pending",
-            "service_semantic_review",
         ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE project=?1"),
@@ -315,19 +268,11 @@ impl ServiceRegistry {
                 i64::try_from(super::maintenance::clock_ms()?)?
             ],
         )?;
-        let schema = tx.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
-        let retained_catalog_index = if matches!(
-            schema,
-            12 | super::runtime_contract::IN_PROCESS_SCHEMA
-        ) {
-            tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 AND active_registration=?1 AND tombstone=1)",
-                [project.to_string()],
-                |row| row.get::<_, bool>(0),
-            )?
-        } else {
-            false
-        };
+        let retained_catalog_index: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 AND active_registration=?1 AND tombstone=1)",
+            [project.to_string()],
+            |row| row.get(0),
+        )?;
         if policy.is_some() || retained_catalog_index {
             // Keep the exact inactive catalog backing identity after cleanup.
             // Removal suppression history can legitimately be cleared by a new

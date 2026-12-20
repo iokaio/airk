@@ -37,7 +37,7 @@ PROJECTS
   airk projects [--runtime-dir <control>]           registered projects and their bindings
 
 MANAGEMENT WITHOUT VS CODE
-  pause / resume / watch on|off / inspect / setup-model   project work
+  pause / resume / watch on|off / inspect                 project work
   settings <view> / configure --stdin                      read or change project settings
                                                            ({"operation":"unregister"} removes a project's index)
   usage report|policy|configure                            local usage reporting

@@ -36,7 +36,8 @@ function makeFixture({ projectA, projectB, index, namespace, source, serviceInst
     if (operation === 'catalog.page') {
       const request = body.catalog_page.request;
       const items = request.kind === 'memberships' ? [{ kind: 'membership', value: {
-        project_id: projectB, index_id: index, revision: 1, scope: [],
+        project_id: projectB, index_id: index, revision: 1,
+        rules: [{ at: { index_id: index, source_root_id: 'src_' + '0f'.repeat(16), path: '' }, mode: 'subtree' }],
       } }] : request.kind === 'projects' ? [{ kind: 'project', value: {
         id: projectB, name: 'New project B', definition_revision: 1, scope_revision: 1, defaults_revision: 1, default_indexes: [index],
       } }] : [];

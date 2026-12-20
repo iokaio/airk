@@ -111,10 +111,15 @@ fn full_native_retirement_evidence_preserves_pending_source_state_and_current_cl
         nonce: Incarnation::from_bytes([107; 16]),
     };
     unrelated.expected_catalog_revision = retired.metadata.catalog_revision;
-    unrelated.operation = CatalogOperation::CreateProject {
-        id: airk_core::index_catalog::QueryProjectId::from_identity(Incarnation::from_bytes(
-            [108; 16],
-        )),
+    let group =
+        airk_core::index_catalog::QueryProjectId::from_identity(Incarnation::from_bytes([108; 16]));
+    registry.connection.execute(
+        "INSERT INTO query_projects VALUES(?1,'Reviewed',1,1,1)",
+        [group.to_string()],
+    )?;
+    unrelated.operation = CatalogOperation::RenameProject {
+        id: group,
+        expected_definition_revision: CatalogRevision::INITIAL,
         name: "Current native clock".into(),
     };
     let preview = registry.catalog_preview(&unrelated)?.identity()?;
@@ -262,27 +267,7 @@ fn native_retirement_evidence_rejects_ambiguous_full_saved_lineage() -> Result<(
 
 #[test]
 fn completed_native_purge_preserves_retirement_evidence_across_new_same_root_setup() -> Result<()> {
-    completed_purge_preserves_retirement_evidence(false)
-}
-
-#[test]
-fn schema13_native_purge_preserves_retirement_evidence_across_new_same_root_setup() -> Result<()> {
-    completed_purge_preserves_retirement_evidence(true)
-}
-
-fn completed_purge_preserves_retirement_evidence(promote: bool) -> Result<()> {
     let (temp, mut registry, original) = fixture()?;
-    if promote {
-        let tx = registry.connection.unchecked_transaction()?;
-        crate::service::registry::runtime_contract::arm_in_transaction(&tx)?;
-        tx.commit()?;
-        assert_eq!(
-            registry
-                .connection
-                .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-            crate::service::registry::runtime_contract::IN_PROCESS_SCHEMA
-        );
-    }
     let request = retire_request(&mut registry, &original)?;
     let index = id(&request);
     let retired = apply(&mut registry, &request)?;

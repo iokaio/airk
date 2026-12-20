@@ -535,7 +535,7 @@ fn retire_missing_source_cancels_work_preserves_other_projects_and_fences_stale_
     registry
         .claim_job_id(&lease, running.id)?
         .context("source job not claimed")?;
-    let queued = registry.enqueue_internal(project, nonce(1), JobKind::Vectors, nonce(3))?;
+    let queued = registry.enqueue_internal(project, nonce(1), JobKind::Verify, nonce(3))?;
     let sibling = registry.enqueue_internal(other.binding, nonce(1), JobKind::Index, nonce(4))?;
     let observed = registry.watch(project)?;
     std::fs::remove_dir(base.join("source"))?;

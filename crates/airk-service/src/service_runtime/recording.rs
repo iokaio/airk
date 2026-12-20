@@ -1250,7 +1250,15 @@ fn recording_roots(
             Some(CatalogItem::Membership(member))
                 if member.project_id == *project_id && member.index_id == index =>
             {
-                memberships.push(member)
+                let group = detail(&CatalogEntity::Project { id: *project_id })?;
+                ensure!(
+                    group.namespace == selection.namespace && group.revision == revision,
+                    "recording group revision changed"
+                );
+                let Some(CatalogItem::Project(group)) = group.item else {
+                    anyhow::bail!("recording group does not match its grant");
+                };
+                memberships.push(group.plain_atoms(&member)?)
             }
             None => {}
             _ => anyhow::bail!("recording membership does not match its grant"),
