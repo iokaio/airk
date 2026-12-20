@@ -73,7 +73,7 @@ use std::{
 use terminal::{Input, Screen, Terminal};
 use views::Panels;
 
-use super::super::super::{CLI_NAME, Output, VERSION, json_line, window_control_path};
+use super::super::super::{CLI_NAME, Output, VERSION, json_line, verified_control_path};
 
 #[derive(serde::Deserialize)]
 struct WorkbenchPageTitles {
@@ -228,7 +228,7 @@ struct Chat {
 
 pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOptions) -> u8 {
     let outcome = (|| {
-        let control = window_control_path(&selection)?;
+        let control = verified_control_path(&selection)?;
         let mut terminal = Terminal::open()?;
         let mut editor = terminal::Editor::default();
         let Some(project) = project::select(&control, &mut terminal, options.project)? else {

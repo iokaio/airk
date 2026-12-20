@@ -1518,10 +1518,40 @@ setup receipt, not in I4, so one action's success cannot hide another's failure.
 1. Pointer and its folder: owner, not writable by others, no link/reparse,
    size bound, schema. 2. Record: same checks, `record_sha256` matches the
    pointer, `install_id` matches. 3. Executables: path inside `program`, no
-   link, digest matches; Windows Authenticode and macOS `codesign --verify
-   --strict` against C10 (Linux: digest only, documented weaker). 4. Any
+   link at `program`, inside it or at the file, digest matches; Windows
+   Authenticode and macOS `codesign --verify --strict` against C10 (Linux:
+   digest only, documented weaker). A folder above `program` may be a link, as
+   a home or profile folder sometimes is. 4. Any
    mismatch → `installation_unverified` (exit 7) or, while an operation
    receipt is open, `installation_incomplete` (exit 4).
+
+**One-shot requests to a running service.** An `airk` command that only sends
+requests to the installed service makes checks 1 and 2 in full. For check 3 it
+confirms that both executables are regular files of the recorded size inside
+`program`. It reads neither file's content or signature. It then sends `Health`
+and nothing else. The answer must give the recorded version and the recorded
+`airksvc` digest, or the command refuses with `pair_mismatch` (exit 4). Every
+later request of the command, fallbacks included, names that service instance
+in `expected_instance`. A failed check is a refusal. No lighter check follows
+it.
+
+The service reports its own digest. The comparison finds a service that does
+not belong to the record, for example one left running by another version. It is
+a consistency check beside the endpoint's user check. It does not prove
+identity against another program running as the same user.
+
+What this gives up: an ordinary read no longer notices that a file on disk was
+changed to other content of the same size while the service runs. The next
+start, doctor, status or setup still refuses it.
+
+All of check 3 still applies before the service is started, stopped, restarted
+or removed, and in `doctor`, `service status` and `version`. It also applies
+when a command finds the service stopped and would start it. Raw `service rpc`
+requests, commands that control recording or disclosure, and drafts that take
+the installation's default data folder make it as well. The extension's own
+reader always makes every check. The [command
+table](../../crates/airkctl/src/contract/CONTRACT.md#installation-checks-by-command)
+lists each command and its check.
 
 ### 5.5 Setup operation file [P]
 

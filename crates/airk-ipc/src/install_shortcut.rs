@@ -127,14 +127,23 @@ pub struct Note {
     pub note_sha256: Sha256Digest,
 }
 
+/// The target as the note spells it. The install record names its executables
+/// with `/`, so a Windows reader can hold `program\bin/airk.exe` where setup
+/// held `program\bin\airk.exe`. The note's hash covers this text, so both
+/// callers must produce the same bytes for the same path.
+fn note_path(target: &Path) -> PathBuf {
+    target.components().collect()
+}
+
 pub fn note_body(
     home: &Path,
     target: &Path,
     id: Incarnation,
     alias: Option<&str>,
 ) -> Result<Vec<u8>> {
+    let target = note_path(target);
     let shortcut = match alias {
-        Some(alias) => expected(home, target, id, alias)?
+        Some(alias) => expected(home, &target, id, alias)?
             .launcher_path
             .display()
             .to_string(),
@@ -177,6 +186,11 @@ fn observe_at(
     let note = read_owner(root, NOTE_OWNER)?
         .map(|bytes| decode_note(&bytes, home, target, id))
         .transpose()?;
+    if let Some((_, expected)) = &note
+        && let Some(actual) = read_owner(root, NOTE)?
+    {
+        ensure!(&actual == expected, "the alias note changed");
+    }
     let Some(bytes) = receipt else {
         return match note {
             None => Ok(Observation::NoReceipt),
@@ -359,6 +373,84 @@ mod tests {
         std::fs::write(&path, b"foreign bytes")?;
         assert!(observe_at(&root, home, &target, id).is_err());
         assert_eq!(std::fs::read(&path)?, b"foreign bytes");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn note_text_is_the_same_for_either_separator() -> Result<()> {
+        let id = Incarnation::from_bytes([42; 16]);
+        let home = Path::new(r"C:\Users\owner");
+        let expected = concat!(
+            "AIRK command-line client\n",
+            "Canonical executable: C:\\AIRK\\program\\bin\\airk.exe\n",
+            "Selected alias: rk\n",
+            "Shortcut: C:\\AIRK\\program\\bin\\rk.cmd\n",
+            "The running native client remains airk.\n",
+            "For bare commands, add the executable/shortcut directory to your PATH if needed.\n",
+            "No shell profile was edited. Existing shell aliases/functions can shadow executable lookup.\n",
+        );
+        for target in [
+            r"C:\AIRK\program\bin\airk.exe",
+            r"C:\AIRK\program\bin/airk.exe",
+            "C:/AIRK/program/bin/airk.exe",
+        ] {
+            let body = note_body(home, Path::new(target), id, Some("rk"))?;
+            assert_eq!(String::from_utf8(body)?, expected, "{target}");
+        }
+        Ok(())
+    }
+
+    /// Setup writes the note through `Path::join`; doctor reads the target from
+    /// the install record, whose executable paths use `/`.
+    #[test]
+    fn doctor_accepts_the_setup_note_and_refuses_a_changed_one() -> Result<()> {
+        let temporary = crate::test_support::PrivateTempDir::new()?;
+        let home = temporary.path();
+        let program = home.join("program");
+        endpoint::prepare_root(&program)?;
+        endpoint::prepare_root(&program.join("bin"))?;
+        let root = OpenedDirectory::open(&program)?;
+        let id = Incarnation::from_bytes([43; 16]);
+        let (name, recorded) = if cfg!(windows) {
+            ("airk.exe", "bin/airk.exe")
+        } else {
+            ("airk", "bin/airk")
+        };
+        let written = program.join("bin").join(name);
+        let read = program.join(recorded);
+        let text = format!(
+            "AIRK command-line client\nCanonical executable: {}\nSelected alias: none\nShortcut: none\nThe running native client remains airk.\nFor bare commands, add the executable/shortcut directory to your PATH if needed.\nNo shell profile was edited. Existing shell aliases/functions can shadow executable lookup.\n",
+            written.display()
+        );
+        let owner = |hash: Sha256Digest| {
+            serde_json::to_vec(&serde_json::json!({
+                "schema": "airk-cli-alias-note/1", "install_id": id, "target": written,
+                "alias": null, "note_sha256": hash,
+            }))
+        };
+        let write = |name: &str, bytes: &[u8]| {
+            crate::private_record::write_owner_at(&root, name, bytes, LIMIT, false)
+        };
+        write(NOTE_OWNER, &owner(digest(text.as_bytes()))?)?;
+        write(NOTE, text.as_bytes())?;
+        assert!(matches!(
+            observe_at(&root, home, &read, id)?,
+            Observation::None
+        ));
+
+        let refusal = || match observe_at(&root, home, &read, id) {
+            Ok(_) => panic!("a changed note was accepted"),
+            Err(error) => error.to_string(),
+        };
+        root.unlink_file(OsStr::new(NOTE))?;
+        write(NOTE, text.replace("none", "other").as_bytes())?;
+        assert_eq!(refusal(), "the alias note changed");
+
+        root.unlink_file(OsStr::new(NOTE))?;
+        root.unlink_file(OsStr::new(NOTE_OWNER))?;
+        write(NOTE_OWNER, &owner(digest(b"another note"))?)?;
+        assert_eq!(refusal(), "alias note hash changed");
         Ok(())
     }
 }

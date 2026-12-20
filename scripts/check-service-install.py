@@ -247,9 +247,25 @@ def parity_envelope(envelope, transport):
     return transport.parity_value(value)
 
 
+# The Trim agent evidence refusal (airk-service CONTRACT, "Trim agent evidence admission").
+AGENT_READ_REFUSAL = {"error":{"code":"scoped_read_unavailable","message":"Open read refused: scoped_read_unavailable."}}
+
+
+def require_agent_read_refusal(route, envelope):
+    """Accept exactly the Trim refusal: its text, its structured body, the error flag and nothing else."""
+    try:
+        text = envelope["content"][0]["text"]
+        exact = (json.loads(text) == AGENT_READ_REFUSAL and envelope["isError"] is True and envelope == {
+            "content":[{"type":"text","text":text}],"structuredContent":AGENT_READ_REFUSAL,"isError":True})
+    except (KeyError, IndexError, TypeError, ValueError):
+        exact = False
+    if not exact:
+        raise RuntimeError(f"Surviving HTTP client's {route} source read was not refused: " + json.dumps(envelope)[:4096])
+
+
 def modern_client_lifecycle(invoke, binary, installed_main, install, control, source, data, health, evidence_file,
                             *, stopped_probe=None, cli=None):
-    """Explicit-index reads and two independent tokenless service-owned TLS sessions.
+    """Explicit-index reads and two independent tokenless service-owned HTTP sessions.
 
     With a split pair's `cli` (airk), user commands run there and the
     pre-split runtime operations run on `binary` (airk) behind the U93 selector.
@@ -337,16 +353,30 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
                     raise RuntimeError("Owned HTTPS typed read retry deadline exhausted")
                 time.sleep(delay)
         envelope = read("mcp")
-        if envelope.get("isError") is True:
-            raise RuntimeError("Surviving HTTPS client failed its source read")
-        body = json.loads(envelope["content"][0]["text"])
+        if cli is not None:
+            # Trim refuses agent evidence reads on both HTTP routes and discloses
+            # no source. The protected local CLI read supplies the evidence.
+            require_agent_read_refusal("MCP", envelope)
+            refused = AGENT_READ_REFUSAL
+            source_read = user("--service-runtime-dir", control, "read-document", "sentinel.md",
+                               "--index", selected["index_id"], "--output", "json")
+            proof["responses"].append({"transport":"cli","result":source_read}); retain()
+        else:
+            refused, source_read = None, envelope
+        if source_read.get("isError") is True:
+            raise RuntimeError("The sentinel source read failed")
+        body = json.loads(source_read["content"][0]["text"])
         original = (source / "sentinel.md").read_bytes()
         if (body.get("schema") != "airk.agent.document/2" or body.get("path") != "sentinel.md"
                 or not any(original.decode().strip() in (row.get("text") or "") for row in body.get("locations") or [])):
-            raise RuntimeError("Surviving HTTPS client lost exact original source evidence")
+            raise RuntimeError("The sentinel source read lost exact original source evidence")
         api = read("json_api")
-        if (api.get("isError") or parity_envelope(envelope, transport) != parity_envelope(api, transport)
-                or transport.parity_value(body) != transport.parity_value(json.loads(api["content"][0]["text"]))):
+        if refused is not None:
+            # Parity drops documented timing fields, so it cannot replace the exact check.
+            require_agent_read_refusal("JSON API", api)
+        if (bool(api.get("isError")) is not (refused is not None)
+                or parity_envelope(envelope, transport) != parity_envelope(api, transport)
+                or transport.parity_value(refused or body) != transport.parity_value(json.loads(api["content"][0]["text"]))):
             raise RuntimeError("Installed HTTPS MCP/JSON API full read parity changed")
     finally:
         if first is not None: first.close()

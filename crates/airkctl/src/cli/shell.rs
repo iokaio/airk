@@ -5,6 +5,7 @@
 //! `list` and `help` read M2 and `call` runs M3 with that one selection. The
 //! banner, help, prompt, result layout and `Error:` lines are `airk`'s.
 use super::{Context, ErrorLine, ExitClass, Selection, VERSION, fail};
+use crate::service::ServiceControl;
 use airk_core::service::{
     ControlMethod, ControlResponse, MAX_TOOL_ARGUMENT_BYTES, ProjectRegistration, ToolResponseMode,
     ToolSelection, ToolsCatalogDetail,
@@ -16,7 +17,7 @@ const HELP: &str = "Commands:\n  list                         List MCP tools\n  
 
 /// The one connection the console reads through.
 struct Console {
-    control: PathBuf,
+    control: ServiceControl,
     selection: ToolSelection,
     /// `--args-file` paths are relative to the project folder (`.` for a
     /// window selection).
@@ -105,6 +106,13 @@ fn open(
     cx: &mut Context,
     selection: &Selection,
 ) -> Result<(Console, Option<ProjectRegistration>), u8> {
+    // The console outlives a service restart, so it takes the full check and
+    // is not bound to the instance that answered first.
+    let mut selection = selection.clone();
+    if selection.control.is_none() {
+        selection.control = Some(super::verified_control(cx, &selection)?);
+    }
+    let selection = &selection;
     // A session-routed window reads its W4 selection, as `tools call` does
     // (`resolve_call`); an explicit project selection takes precedence.
     if matches!(selection.tool_selection(), ToolSelection::Unselected)

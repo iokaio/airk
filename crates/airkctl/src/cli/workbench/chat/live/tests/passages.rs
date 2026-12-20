@@ -2089,6 +2089,7 @@ async fn management_return_after_change(released: bool) -> anyhow::Result<()> {
             data_dir: None,
             collection: "fixture".into(),
             collection_explicit: true,
+            service: Default::default(),
         };
         let error = chat.reacquire_after_management(&options).unwrap_err();
         assert_eq!(error.code, "workbench_scope_changed");

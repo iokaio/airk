@@ -200,7 +200,7 @@ impl Chat {
     }
 
     fn reopen(&self, selection: &Selection) -> Result<Self, ErrorLine> {
-        let control = super::window_control_path(selection)?;
+        let control = super::verified_control_path(selection)?;
         let project = super::project::selected(&control, self.project.id, None)?;
         let original = self.scope.live_reconnect_scope(&control)?;
         let options = self.kept_options(project.id, self.indexes.clone());

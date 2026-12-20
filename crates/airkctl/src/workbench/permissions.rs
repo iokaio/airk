@@ -2,6 +2,7 @@
 //! Operator-selected permission levels over the authenticated owner settings channel.
 
 use super::{acp, claims::Refusal};
+use crate::service::Target;
 use airk_core::{
     agent_assist::settings::SettingsDocument,
     agent_assist::settings::workbench_permissions::{
@@ -11,13 +12,12 @@ use airk_core::{
     service::{ControlMethod, ControlResponse},
     workbench_admission::EditMode,
 };
-use std::path::Path;
 
 pub(crate) const UNAVAILABLE: Refusal = "workbench_permission_policy_unavailable";
 pub(crate) const ACK_REQUIRED: Refusal = "workbench_full_access_acknowledgement_required";
 
-pub(crate) fn review(
-    root: &Path,
+pub(crate) fn review<'a>(
+    root: impl Into<Target<'a>>,
     instance: Option<Incarnation>,
     query: PermissionQuery,
 ) -> Result<PermissionReview, Refusal> {
@@ -32,11 +32,12 @@ pub(crate) fn review(
     )
 }
 
-pub(crate) fn update(
-    root: &Path,
+pub(crate) fn update<'a>(
+    root: impl Into<Target<'a>>,
     instance: Option<Incarnation>,
     update: PermissionUpdate,
 ) -> Result<PermissionReview, Refusal> {
+    let root = root.into();
     let query = PermissionQuery {
         agent: update.agent,
         draft: None,
@@ -53,8 +54,8 @@ pub(crate) fn update(
     )
 }
 
-fn settings(
-    root: &Path,
+fn settings<'a>(
+    root: impl Into<Target<'a>>,
     instance: Option<Incarnation>,
     agent: AgentCli,
     draft: Option<PermissionLevel>,
@@ -63,8 +64,8 @@ fn settings(
     resolve(&document(root, instance, method)?, agent, draft)
 }
 
-pub(super) fn document(
-    root: &Path,
+pub(super) fn document<'a>(
+    root: impl Into<Target<'a>>,
     instance: Option<Incarnation>,
     method: ControlMethod,
 ) -> Result<SettingsDocument, Refusal> {
@@ -107,6 +108,7 @@ mod tests {
         workbench_permissions::{PermissionChange, PermissionSource},
     };
     use serde_json::{Value, json};
+    use std::path::Path;
 
     #[test]
     fn vendors_never_elevate_lower_modes_and_full_requires_acknowledgement() {

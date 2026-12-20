@@ -50,13 +50,17 @@ fn ui_pilot_cli_semantic_cases() {
                     data_dir: None,
                     collection: "fixture".into(),
                     collection_explicit: true,
+                    service: Default::default(),
                 };
                 let (control, selection) = online_admission::with_probe(
                     |_| Ok(()),
                     || resolve_call(&mut cx, &selection, "airk_help"),
                 )
                 .unwrap();
-                assert_eq!(control, PathBuf::from("fixture-control"));
+                assert_eq!(
+                    control,
+                    ServiceControl::explicit(PathBuf::from("fixture-control"))
+                );
                 assert!(matches!(selection, ToolSelection::Unselected));
                 for forbidden in [
                     "--root",

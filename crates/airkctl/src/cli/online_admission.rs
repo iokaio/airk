@@ -3,12 +3,12 @@
 use crate::contract::{ErrorLine, ExitClass};
 use airk_core::install_record::StartMode;
 
-pub(super) fn admit(
-    probe: impl FnOnce() -> Result<(), ErrorLine>,
-    start: impl FnOnce(StartMode, ErrorLine) -> Result<(), ErrorLine>,
-) -> Result<(), ErrorLine> {
+pub(super) fn admit<T>(
+    probe: impl FnOnce() -> Result<T, ErrorLine>,
+    start: impl FnOnce(StartMode, ErrorLine) -> Result<T, ErrorLine>,
+) -> Result<T, ErrorLine> {
     match probe() {
-        Ok(()) => Ok(()),
+        Ok(admitted) => Ok(admitted),
         Err(line) if line.class == ExitClass::ServiceMissing => start(StartMode::Automatic, line),
         Err(line) => Err(line),
     }

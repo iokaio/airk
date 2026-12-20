@@ -3,7 +3,10 @@
 //! requests through M5–M8. A key is minted once per intent; an uncertain
 //! outcome never mints another (the saved key is kept for `service requests
 //! retry`), and only a definitive M5 refusal is reported as nothing done.
-use crate::contract::{ErrorLine, ExitClass};
+use crate::{
+    contract::{ErrorLine, ExitClass},
+    service::Target,
+};
 use airk_core::{
     identity::Incarnation,
     service::{
@@ -11,7 +14,7 @@ use airk_core::{
     },
     service_configuration::{ConfigurationDraft, ConfigurationRequest},
 };
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 
 /// How long an unknown epoch outcome is retried, as the CLI did.
 const EPOCH_BUDGET: Duration = Duration::from_secs(15);
@@ -43,7 +46,11 @@ pub fn mint() -> Result<Incarnation, ErrorLine> {
 
 /// The current `(namespace, epoch)`; only `registry_response_unknown_retry_with_key`
 /// is retried, within 15 s.
-pub fn epoch(control: &Path, version: &str) -> Result<(Incarnation, u64), ErrorLine> {
+pub fn epoch<'a>(
+    control: impl Into<Target<'a>>,
+    version: &str,
+) -> Result<(Incarnation, u64), ErrorLine> {
+    let control = control.into();
     epoch_with(|| crate::service::request(control, ControlMethod::RequestEpoch, version))
 }
 
@@ -68,11 +75,12 @@ fn epoch_with(
 /// U103: retry a failed job with a fresh request key. Retries are not saved
 /// client requests (the journal holds `Enqueue` and `ConfigureProject`); a
 /// lost reply is an unknown outcome, and `jobs get` reads the job.
-pub fn retry(
-    control: &Path,
+pub fn retry<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     id: airk_core::identity::Sha256Digest,
 ) -> Result<ControlResponse, ErrorLine> {
+    let control = control.into();
     let (namespace, epoch) = epoch(control, version)?;
     let key = RequestKey {
         namespace,
@@ -91,12 +99,13 @@ pub fn retry(
 }
 
 /// M5: journal a keyed `Enqueue` and return its nonce.
-pub fn prepare(
-    control: &Path,
+pub fn prepare<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     project: ProjectBinding,
     kind: JobKind,
 ) -> Result<Incarnation, ErrorLine> {
+    let control = control.into();
     prepare_at(control, version, project, kind, None)
 }
 
@@ -106,13 +115,14 @@ pub(crate) struct CatalogJobFence {
     pub(crate) namespace: Incarnation,
 }
 
-pub(crate) fn prepare_at(
-    control: &Path,
+pub(crate) fn prepare_at<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     project: ProjectBinding,
     kind: JobKind,
     fence: Option<CatalogJobFence>,
 ) -> Result<Incarnation, ErrorLine> {
+    let control = control.into();
     journal_with(
         fence,
         |method, instance| crate::service::request_fenced(control, method, version, instance),
@@ -126,12 +136,13 @@ pub(crate) fn prepare_at(
 }
 
 /// M9: the guarded configuration request for a draft.
-pub fn configuration(
-    control: &Path,
+pub fn configuration<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     project: ProjectBinding,
     draft: ConfigurationDraft,
 ) -> Result<ConfigurationRequest, ErrorLine> {
+    let control = control.into();
     match crate::service::request(
         control,
         ControlMethod::PrepareConfiguration { project, draft },
@@ -152,12 +163,13 @@ pub fn configuration(
 
 /// M9 then M5, in `airk`'s order: prepare the draft, then journal the keyed
 /// `ConfigureProject`; returns the nonce.
-pub fn prepare_configuration(
-    control: &Path,
+pub fn prepare_configuration<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     project: ProjectBinding,
     draft: ConfigurationDraft,
 ) -> Result<Incarnation, ErrorLine> {
+    let control = control.into();
     let request = Box::new(configuration(control, version, project, draft)?);
     journal_with(
         None,
@@ -209,20 +221,22 @@ fn journal_with(
 
 /// M7: submit the saved request by nonce. A job is the answer; a refusal or
 /// an unknown outcome keeps the saved key for `service requests retry`.
-pub fn submit(
-    control: &Path,
+pub fn submit<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     nonce: Incarnation,
 ) -> Result<ControlResponse, ErrorLine> {
+    let control = control.into();
     submit_at(control, version, nonce, None)
 }
 
-pub(crate) fn submit_at(
-    control: &Path,
+pub(crate) fn submit_at<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     nonce: Incarnation,
     instance: Option<Incarnation>,
 ) -> Result<ControlResponse, ErrorLine> {
+    let control = control.into();
     match crate::service::request_fenced(
         control,
         ControlMethod::ClientRequestSubmit { nonce },
@@ -266,15 +280,20 @@ pub(crate) fn submit_at(
 }
 
 /// M6: the journaled requests.
-pub fn list(control: &Path, version: &str) -> Result<Vec<PendingClientRequest>, ErrorLine> {
+pub fn list<'a>(
+    control: impl Into<Target<'a>>,
+    version: &str,
+) -> Result<Vec<PendingClientRequest>, ErrorLine> {
+    let control = control.into();
     list_with_capacity(control, version).map(|(pending, _)| pending)
 }
 
 /// M6: only the typed journal observation may reach a caller, including in full output.
-pub(crate) fn list_with_capacity(
-    control: &Path,
+pub(crate) fn list_with_capacity<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
 ) -> Result<(Vec<PendingClientRequest>, usize), ErrorLine> {
+    let control = control.into();
     match crate::service::request(control, ControlMethod::ClientRequestList {}, version)? {
         ControlResponse::ClientRequests { pending, capacity } => Ok((pending, capacity)),
         other => Err(crate::service::refusal(&other)),
@@ -282,16 +301,22 @@ pub(crate) fn list_with_capacity(
 }
 
 /// M8: forget the saved request; never cancels native work.
-pub fn forget(control: &Path, version: &str, nonce: Incarnation) -> Result<bool, ErrorLine> {
+pub fn forget<'a>(
+    control: impl Into<Target<'a>>,
+    version: &str,
+    nonce: Incarnation,
+) -> Result<bool, ErrorLine> {
+    let control = control.into();
     forget_at(control, version, nonce, None)
 }
 
-pub(crate) fn forget_at(
-    control: &Path,
+pub(crate) fn forget_at<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     nonce: Incarnation,
     instance: Option<Incarnation>,
 ) -> Result<bool, ErrorLine> {
+    let control = control.into();
     match crate::service::request_fenced(
         control,
         ControlMethod::ClientRequestForget { nonce },

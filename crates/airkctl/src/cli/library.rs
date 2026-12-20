@@ -19,10 +19,13 @@
 //! (U98), checked against the target's current name with the core rule the
 //! admin pages use (`CatalogOperation::confirmation_target`).
 use super::{
-    Context, Output, Selection, VERSION, fail, installed, json_line, print_control,
-    report_control_error, running, usage,
+    Context, Located, Output, Selection, VERSION, fail, installed, json_line, print_control,
+    report_control_error, usage,
 };
-use crate::contract::{CatalogChangeStep, ErrorLine, ExitClass, IndexSetReused, LibraryDocument};
+use crate::{
+    contract::{CatalogChangeStep, ErrorLine, ExitClass, IndexSetReused, LibraryDocument},
+    service::ServiceControl,
+};
 use airk_core::{
     catalog_management::{
         CatalogCursor, CatalogEntity, CatalogItem, CatalogKind, CatalogOperation,
@@ -113,14 +116,16 @@ pub(super) fn run_folder(cx: &mut Context, mut selection: Selection, command: Fo
         FolderCommand::Approve { draft_file } => (|| {
             let draft = setup_draft_file(cx, &draft_file)?;
             let target = match &selection.control {
-                Some(explicit) => explicit.clone(),
+                Some(explicit) => ServiceControl::explicit(explicit.clone()),
                 None => control(cx, &selection, None)?,
             };
             apply_setup(cx, &target, draft, FOLDER_OUTCOME_GUIDANCE)
         })(),
         FolderCommand::Receipt { draft_file } => (|| {
             let draft = setup_draft_file(cx, &draft_file)?;
-            let control = resolve_control(cx, &selection, None)?;
+            let control = resolve_control(cx, &selection, None)?
+                .observe()
+                .map_err(|line| fail(cx, &line))?;
             let response = request(
                 cx,
                 &control,
@@ -307,28 +312,28 @@ pub(super) struct ApplyArgs {
     runtime_dir: Option<PathBuf>,
 }
 
-/// The service's control directory, as `projects` resolves it.
+/// The service, as `projects` resolves it.
 fn control(
     cx: &mut Context,
     selection: &Selection,
     runtime_dir: Option<PathBuf>,
-) -> Result<PathBuf, u8> {
-    let control = resolve_control(cx, selection, runtime_dir)?;
-    super::online_control(cx, control)
+) -> Result<ServiceControl, u8> {
+    resolve_control(cx, selection, runtime_dir)?.admit(cx)
 }
 
 fn resolve_control(
     cx: &mut Context,
     selection: &Selection,
     runtime_dir: Option<PathBuf>,
-) -> Result<PathBuf, u8> {
-    if let Some(control) = runtime_dir.or_else(|| selection.control.clone()) {
-        return Ok(control);
-    }
-    installed(cx).map(|verified| PathBuf::from(&verified.record.locations.state))
+) -> Result<Located, u8> {
+    Located::installed(cx, selection, runtime_dir)
 }
 
-fn request(cx: &mut Context, control: &Path, method: ControlMethod) -> Result<ControlResponse, u8> {
+fn request(
+    cx: &mut Context,
+    control: &ServiceControl,
+    method: ControlMethod,
+) -> Result<ControlResponse, u8> {
     crate::service::request(control, method, VERSION).map_err(|line| fail(cx, &line))
 }
 
@@ -672,14 +677,25 @@ fn setup(
     choice: Setup,
     runtime_dir: Option<PathBuf>,
 ) -> Result<u8, u8> {
-    let control = resolve_control(cx, selection, runtime_dir)?;
-    let data_root = match &selection.data_dir {
-        Some(data) => data.clone(),
-        None => installed(cx).map(|verified| PathBuf::from(&verified.record.locations.data))?,
+    // A draft in the installation's default storage takes the full check, and
+    // the same snapshot names both that storage and the service asked.
+    let (located, data_root) = match &selection.data_dir {
+        Some(data) => (resolve_control(cx, selection, runtime_dir)?, data.clone()),
+        None => {
+            let verified = installed(cx)?;
+            let data = PathBuf::from(&verified.record.locations.data);
+            let located = match runtime_dir.or_else(|| selection.control.clone()) {
+                Some(explicit) => Located::Explicit(explicit),
+                None => Located::managed(selection, *verified),
+            };
+            (located, data)
+        }
     };
-    if choice.start_if_missing {
-        running(cx, &control, &mut None)?;
-    }
+    let control = if choice.start_if_missing {
+        located.admit(cx)?
+    } else {
+        located.observe().map_err(|line| fail(cx, &line))?
+    };
     let additional_roots = choice
         .additional
         .iter()
@@ -757,7 +773,7 @@ fn setup(
 /// The catalog revision a draft is reviewed against: the first index page's.
 fn current_revision(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     output: &mut CatalogOutput,
 ) -> Result<CatalogRevision, u8> {
     let method = ControlMethod::CatalogPage {
@@ -860,7 +876,7 @@ fn print_folder_receipt(
 
 fn apply_setup(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     draft: IndexSetupDraft,
     recovery_hint: &str,
 ) -> Result<u8, u8> {
@@ -889,7 +905,7 @@ fn setup_apply_error(
 /// The current detail of `entity` (at any revision).
 fn detail(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     entity: CatalogEntity,
     revision: Option<CatalogRevision>,
     output: &mut CatalogOutput,
@@ -909,7 +925,7 @@ fn detail(
 
 fn project(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     set: &str,
     output: &mut CatalogOutput,
 ) -> Result<QueryProject, u8> {
@@ -925,7 +941,7 @@ fn project(
 
 fn index_definition(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     index: &str,
     output: &mut CatalogOutput,
 ) -> Result<IndexDefinition, u8> {
@@ -946,7 +962,7 @@ fn refused(code: &str, message: &str) -> ErrorLine {
 /// The text `--confirm` must equal for `operation` at `revision`, if any.
 fn confirmation(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     operation: &CatalogOperation,
     revision: CatalogRevision,
     output: &mut CatalogOutput,
@@ -997,7 +1013,11 @@ fn change(
     selection: &Selection,
     apply: ApplyArgs,
     output: &mut CatalogOutput,
-    build: impl FnOnce(&mut Context, &Path, &mut CatalogOutput) -> Result<CatalogOperation, u8>,
+    build: impl FnOnce(
+        &mut Context,
+        &ServiceControl,
+        &mut CatalogOutput,
+    ) -> Result<CatalogOperation, u8>,
 ) -> Result<u8, u8> {
     let control = control(cx, selection, apply.runtime_dir)?;
     let operation = build(cx, &control, output)?;
@@ -1018,7 +1038,7 @@ fn change(
 /// service answered with a receipt.
 fn reviewed(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     operation: CatalogOperation,
     yes: bool,
     confirm: Option<&str>,
@@ -1030,7 +1050,7 @@ fn reviewed(
 
 fn reviewed_at(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     expected_catalog_revision: CatalogRevision,
     operation: CatalogOperation,
     yes: bool,
@@ -1187,7 +1207,7 @@ fn new_set_id(cx: &mut Context) -> Result<QueryProjectId, u8> {
 /// Every page of `kind` (for one index or set) at one catalog revision.
 fn pages(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     kind: CatalogKind,
     index_id: Option<IndexId>,
     project_id: Option<QueryProjectId>,

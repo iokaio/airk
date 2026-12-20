@@ -307,11 +307,12 @@ fn online_window_admission_preserves_original_bound_selection() {
             data_dir: None,
             collection: "fixture".into(),
             collection_explicit: true,
+            service: Default::default(),
         };
         let resolved = resolve_call(&mut cx, &selection, "search");
         if permitted {
             let (target, selected) = resolved.unwrap();
-            assert_eq!(target, control);
+            assert_eq!(target, ServiceControl::explicit(control.clone()));
             let ToolSelection::Window {
                 window_id,
                 lease: selected_lease,

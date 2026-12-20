@@ -39,6 +39,10 @@ ownership files through protected parents. It checks the installation ID,
 selected alias, canonical client path, exact expected launcher path and
 current launcher digest. Setup uses the same encoding and remains the only
 writer of the shortcut receipts. These observations add no record fields.
+The note hash covers text that names the client path. `note_body` spells that
+path with native separators, because the install record names executables with
+`/` and setup does not. A present note file must match the receipt's text. A
+missing note file is accepted, as setup accepts it.
 
 ## Purpose
 
@@ -223,13 +227,51 @@ custody before any effect; candidate execution requires its independent full
 payload and signature proof.
 
 `install_reader` owns the bounded pointer/record/executable filesystem reader
-formerly in `airkctl::install`. It depends only on Core contracts and the
-existing endpoint privacy check. Platform user-folder discovery and signature
+formerly in `airkctl::install`. It depends only on Core contracts, the
+existing endpoint privacy check and the no-follow folder handles in
+`airk_process::directory`. Platform user-folder discovery and signature
 policy remain injected by callers; this module starts no process and opens no
-registry/catalog state. `Verified`, `Discovery`, `read` and `owned_bytes` are
+registry/catalog state. Only `Recorded::health` contacts the service. `Verified`, `Discovery`, `read` and `owned_bytes` are
 shared by the CLI and native installed-service entry point.
 
-This extraction preserves decision/function bodies, error text, signature
+`read_recorded` returns a `Recorded` installation for a command that only asks
+the running service. It makes every pointer and record check that `read` makes,
+and confirms that both executables are regular files of the recorded size. It
+reads neither file's content and checks no signature.
+
+Both readers resolve the parent of the program folder once, so a link above the
+program folder is accepted: a home or profile folder can be a symbolic link or a
+junction. From there they open the program folder, each folder inside it and the
+executable one at a time, without following a link. They refuse a symbolic link
+or a Windows reparse point at any of these, and a second name for the file. The
+size comes from that open file. `read` hashes the same file. The returned paths
+keep the recorded spelling.
+
+`read` keeps both executables open until the signature callback has returned.
+The callback receives their paths and opens them again. On Windows the files are
+open with read sharing only. While they are open, another program can read them
+but cannot write, rename, delete or replace them. A link above the program folder
+can still be changed to another folder, and the callback then follows it. On Unix
+an open file does not stop a replacement at its path.
+
+`Recorded` and `Verified` are separate types, and no conversion leads from
+`Recorded` to `Verified`. The other direction exists, because the full check
+implies the recorded one. `Recorded` keeps its control folder private to this
+crate. The only request it can send is `Health`. `bind` compares the answer's
+version and executable digest with the record and returns a `BoundService`, or
+nothing. The `BoundService` names the control folder and the service instance,
+so the caller can fence every later request. A caller that starts, stops or
+changes the service needs `Verified`. A caller that just started the service
+compares the answer through `bind` too. `control_for_fixture` and the conversion
+from `Discovery` exist only for tests.
+
+The service reports its own digest, so `bind` is a consistency check beside the
+endpoint's user check. It is not proof against another program running as the
+same user. An ordinary read no longer notices that a file on disk was changed to
+other content of the same size while the service runs. The next start, doctor,
+status or setup still refuses it.
+
+The `install_reader` extraction preserves decision/function bodies, error text, signature
 callback ordering, canonical I4 decoder use and complete result fields. The
 existing `airkctl::install::tests` identities/assertions remain unchanged and
 exercise this owner through reexports. No recovery exception is added to the

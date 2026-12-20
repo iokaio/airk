@@ -2,7 +2,10 @@
 //! Project registration (split step 3c.4b): M4a plans the canonical
 //! registration and M4b prepares the reserved storage; `init` runs them
 //! around the existing `ReserveProject` exactly as `airk init` did.
-use crate::contract::{ErrorLine, ExitClass};
+use crate::{
+    contract::{ErrorLine, ExitClass},
+    service::Target,
+};
 use airk_core::service::{
     ControlMethod, ControlResponse, ProjectBinding, ProjectRegistration, RegisteredProject,
     RegistrationStorage,
@@ -34,8 +37,8 @@ pub fn absolute(path: &Path) -> Option<String> {
 }
 
 /// M4a: the canonical registration for a root, data root and collection.
-pub fn plan(
-    control: &Path,
+pub fn plan<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     root: &Path,
     data: &Path,
@@ -63,8 +66,8 @@ pub fn plan(
 }
 
 /// M4b: create the storage the registry reserved for the project.
-pub fn prepare_storage(
-    control: &Path,
+pub fn prepare_storage<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     project: ProjectBinding,
 ) -> Result<ProjectRegistration, ErrorLine> {
@@ -83,14 +86,15 @@ pub enum Init {
 
 /// `airk init`'s sequence: plan (storage may be missing), check a requested
 /// binding, reserve, check the acknowledgement, then prepare the storage.
-pub fn init(
-    control: &Path,
+pub fn init<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     root: &Path,
     data: &Path,
     collection: &str,
     requested: Option<ProjectBinding>,
 ) -> Result<Init, ErrorLine> {
+    let control = control.into();
     let registration = plan(
         control,
         version,

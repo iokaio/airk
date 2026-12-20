@@ -178,6 +178,151 @@ complete native document or MCP result and its failure streams; the fixture
 contract distinguishes those bytes from the I3 envelope. The live command and
 the cases use the same private output formatters.
 
+### Installation checks by command
+
+A command finds the installed service in one of two ways. Both check the install
+pointer and the install record in full. Both also refuse an executable that is a
+link or has a second name, and a program folder, or a folder inside it, that is a
+link or a Windows junction. A folder above the program folder may be a link, as a
+home or profile folder sometimes is. Both checks resolve that part of the path
+once and follow no link after it.
+
+- **Full check** (`install::discover`, type `Verified`). Reads both executables,
+  compares their SHA-256 digests with the record, and checks their signatures.
+- **Recorded check** (`install::recorded`, type `Recorded`). Confirms that both
+  executables are regular files of the recorded size, without reading them. It
+  then sends `Health` and nothing else. The answer must give the recorded
+  version and service digest, or the command refuses with `pair_mismatch`
+  (exit 4). The endpoint's own checks come first. A service of another version,
+  protocol or user is refused with `service_rebind_required` or
+  `service_protocol_incompatible` (exit 4) before the digests are compared.
+
+A command binds one service instance, whichever check it made. Every request
+after the first `Health` names it in `expected_instance`. A command that falls
+back to a second route keeps the instance it bound first. `init` and `service
+requests …` bind it before their first step. `doctor --index` reads the index
+from the instance that its status report describes. If the service is replaced,
+the command ends with `service_instance_changed`. It never binds a second
+instance.
+
+These full-check commands differ, each for its own reason:
+
+- `service login`, `service record-error`, `service logs`, `service
+  abandon-lifecycle`, `service prepare-registration` and `agents …` send at most
+  one request, so they name no instance. `agents repair` and `agents remove` use
+  one endpoint answer for the whole command.
+- `service start` waits for a new instance, and `service restart` replaces one.
+  The stop request of a restart names the old instance.
+- `open`, `rotate` and `project` ask once for the service's loopback HTTP
+  address. The rest goes over HTTP, which `expected_instance` does not cover.
+- `workbench`, `case run`, `tools shell` and `session` outlive one instance. The
+  browser form of `workbench` opens a page at the same HTTP address instead.
+
+The compiler keeps the two checks apart. `Recorded` can send only `Health` and
+converts to no `Verified`. Functions that start, change or remove an installation
+take a `Verified` or a path from one. A `Verified` can become a `Recorded`: a
+command that made the full check then binds the service in the same way. A
+failure to read or match the record is a refusal, never a lighter check.
+
+The service reports its own digest. The comparison is a consistency check beside
+the endpoint's user check. It is not proof against another program running as the
+same user. An ordinary read no longer notices that a file on disk was changed to
+other content of the same size while the service runs. The next start, doctor,
+status or setup still refuses it.
+
+The table covers commands that use the installed service. "Started" means a full
+check and then an automatic start. "Refused" means `service_unavailable`. "Not
+sent" means that the command refuses its selectors first, so it makes no check
+and sends nothing.
+
+In the rows for evidence reads, the **scoped reads** are `search`, `find`,
+`read-document`, `related`, `index status` and `trail`. The **other evidence
+commands** are the rest of them, such as `code-facts`, `files` and `read`. They
+take no `--index`, `--set` or `--workspace`.
+
+| Command | Check | If the service is stopped |
+|---|---|---|
+| Scoped reads, other evidence commands and `help TOPIC` without a selector | Recorded | Started |
+| Scoped reads, `help TOPIC`, `records read`, `records show` and `records trace` with `--index`, `--set` or `--workspace` | Recorded | Started |
+| `citation open`, `citation verify`. They always name one index | Recorded | Started |
+| Scoped reads, other evidence commands, `help TOPIC`, `records read`, `records show` and `records trace` with `--project`, alone or with `--index` | Recorded | Refused |
+| `help TOPIC` with `--root` | Recorded | Refused |
+| `search`, `find`, `read-document`, `related`, `index status`, other evidence commands and `help TOPIC` with `--service-project` | Recorded | Started |
+| Scoped reads with only `--data-dir` or `--collection` | Recorded | Refused |
+| Other evidence commands and `help TOPIC` with only `--data-dir` or `--collection` | Recorded | Started |
+| `records read`, `records show` and `records trace` without `--index`, `--set`, `--workspace` or `--project`; `trail` with `--service-project` | None | Not sent |
+| `--project` with `--set` or `--workspace`; `--service-project` with `--index`, `--set` or `--workspace`; `citation open` or `citation verify` with a project | None | Not sent |
+| `records list` | Recorded | Refused |
+| `records settings set`, `records settings disclosure`, `records owner` | Full. They control what AIRK records or discloses | Started |
+| `settings apply` | Full. Its request can name a recording key | Refused |
+| `settings show`, `settings permission`, `settings child-limit`, `settings tool`, `case show` | Recorded | Started |
+| `settings project` | Recorded | Started. Refused with `--project` |
+| `tools list`, `tools help` | Recorded | Started |
+| `tools call` with `--index`, `--set` or `--workspace`, and of `list_scopes` | Recorded | Started. Not sent with a project |
+| `tools call` of `read_work` or `trail_query` with `--project` | Recorded | Refused |
+| `tools call` of `read_work` or `trail_query` without `--project` or with `--service-project`, when no index, set or workspace is named | None | Not sent |
+| `tools call` of any other tool | Recorded | Started. The running service can still refuse the folder or project |
+| `index`, `inspect`, `setup-model`, `progress`, `jobs …`, `configure`, `usage …`, `scope resolve` | Recorded | Started |
+| `index refresh` | Recorded | Refused |
+| `index pause`, `index resume`, `index watch` | Recorded | Refused. Started with `--service-project` |
+| `projects`, `folders`, `service inventory`, `service purge-plan`, `service purge` | Recorded, and this `airk` must be the recorded client | Started |
+| `library setup`, `folder add` that use the installation's default storage | Full. One check supplies both the data folder and the service | Started |
+| `library setup --data-dir`, `folder add` with `--storage` or `--data-dir`, `folder approve`, the other `library …` commands | Recorded, and this `airk` must be the recorded client | Started |
+| `folder receipt`, `admin url`, `scope select`, `scope default`, `scope defaults` | Recorded, and this `airk` must be the recorded client | Refused |
+| `service health` | Recorded | Refused |
+| `service rpc` | Full, for every method. A raw request can stop the service or register a project | Reported as `service_unavailable` on standard output |
+| `service start`, `service stop`, `service restart`, `service shutdown`, `service uninstall`, `service abandon-lifecycle`, `service login`, `service record-error`, `service setup-receipt` | Full | As each command defines |
+| `service status`, `service logs`, `doctor`, `version` | Full | Reported |
+| `init` | Full | Started |
+| `service requests …`, `service prepare-registration` | Full | Refused |
+| `service register`, `service prepare-configuration`, `service prepare-storage` | None. They require `--runtime-dir`, an explicit endpoint | Refused |
+| `open`, `rotate`, `project` | Full | Refused |
+| `workbench`, `case run`, `tools shell`, `session` | Full | As each command defines |
+| `agents …` | Full. These commands write or check client configuration that names the installed `airk` | As each command defines |
+| `citation snapshot` | None. It reads one local source file and compares its hash | Not applicable |
+| `feedback`, `hook`, `result export`, `agents hooks remove-all`, parser help, `--version` | None. They do not look for the installed service | Not applicable |
+
+A damaged installation gives `installation_unverified` (exit 7), or the failed
+check's own code. Commands that resolve only a control folder report it as
+`installation_not_found`. They include the evidence reads, `settings …`,
+`records …`, `service health` and `service shutdown`. No request is sent in
+either case.
+
+The full check that precedes an automatic start must find the same pointer and
+record that the recorded check read, and this `airk` must be the recorded
+client. The started service must then match the record as a running one does. A
+saved explicit Stop is not the same as an absent service. The start path
+refuses the automatic start, and the command reports that refusal with the
+advice to run `airk service start`.
+
+**Gap between the check and the launch.** A start, automatic or explicit, gives
+the launcher the path of the image that was just checked, not the checked file.
+Another program running as the same user could replace that file between the
+check and the launch. The service takes the installation's startup gate only
+after it runs. A replaced image is found afterwards by the next full check. An
+automatic start also finds it when the started service reports another digest.
+This gap is older than the recorded check, which does not change it.
+
+The same limit applies inside the full check. It reads the record, opens both
+images and checks their signatures by path, one after another. Only the same user
+can change a link above the program folder or swap a file between two of these
+steps, and that user can also swap the image after the last one. The check
+narrows this but does not close it. Both images stay open until their signatures
+are checked. On Windows they are open with read sharing only, so until then
+another program can read them but cannot write, rename, delete or replace them. On
+macOS and Linux an open file does not stop a replacement.
+
+**Explicit endpoints.** With `--service-runtime-dir` or `--runtime-dir` no
+install record describes the service. The endpoint's user, version and protocol
+checks apply, and the command does not bind an instance at the start. Commands
+keep the fences they already had. `service rpc`, `service shutdown`, `service
+stop`, `service restart`, `doctor`, catalog reads and `index refresh` name the
+instance that answered their own first `Health`. `service register` and `service
+requests …` send their steps to the named endpoint without one. Starting a service still needs the full
+check. So does borrowing the installation's data folder when the command names
+neither a project nor a data folder. If that check fails, the command asks for
+`--data-dir` and sends nothing.
+
 Online commands share one admission gate after their existing target/input
 resolution: probe native health; only a missing service can start automatically,
 using the verified matching installation and `StartMode::Automatic`. Saved Stop,

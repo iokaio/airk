@@ -12,7 +12,7 @@ use crate::contract::{
     PRODUCT, VERSION_SCHEMA, VersionDocument,
 };
 use crate::evidence::EvidenceCommand;
-use crate::own_digest;
+use crate::{install::Recorded, own_digest, service::ServiceControl};
 use airk_core::service::{
     ControlMethod, ControlResponse, ProjectBinding, ToolResponseMode, ToolSelection,
     ToolsCatalogDetail,
@@ -20,9 +20,11 @@ use airk_core::service::{
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use std::cell::OnceCell;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 mod read_context;
 pub use read_context::InvocationReadContext;
@@ -858,8 +860,20 @@ fn installation_of(discovery: &crate::install::Discovery) -> (Installation, Opti
 
 /// The pair is exact when the record names this version and this executable.
 fn pair_exact(record: &airk_core::install_record::InstallRecord) -> bool {
-    record.version == VERSION
-        && own_digest().as_deref() == Some(record.executables.airkctl.sha256.to_string().as_str())
+    client_exact(&record.version, record.executables.airkctl.sha256)
+}
+
+fn client_exact(version: &str, client: airk_core::identity::Sha256Digest) -> bool {
+    version == VERSION && own_digest().as_deref() == Some(client.to_string().as_str())
+}
+
+fn other_client() -> ErrorLine {
+    ErrorLine::new(
+        ExitClass::IncompatiblePair,
+        "pair_mismatch",
+        false,
+        "This airk is not the installation's airk; use the installed one.",
+    )
 }
 
 fn version_document() -> VersionDocument {
@@ -939,6 +953,7 @@ struct Selection {
     data_dir: Option<PathBuf>,
     collection: String,
     collection_explicit: bool,
+    service: CommandService,
 }
 
 impl Selection {
@@ -963,16 +978,227 @@ fn operation_failed(cx: &mut Context, message: String) -> u8 {
     fail(cx, &line)
 }
 
-/// Resolve an online command's target, then apply the shared automatic policy.
-fn control(cx: &mut Context, selection: &Selection) -> Result<PathBuf, u8> {
-    let control = window_control(cx, selection)?;
-    online_control(cx, control)
+/// As [`control`] after the full check, for a command that changes what AIRK
+/// records or discloses. Its requests are bound to one instance in the same way.
+fn verified_service(cx: &mut Context, selection: &Selection) -> Result<ServiceControl, u8> {
+    match Located::verified(selection) {
+        Ok(located) => located.admit(cx),
+        Err(line) => Err(fail(cx, &line)),
+    }
 }
 
-/// Admit an already-resolved target without changing its selector/ownership rules.
-fn online_control(cx: &mut Context, control: PathBuf) -> Result<PathBuf, u8> {
-    running(cx, &control, &mut None)?;
-    Ok(control)
+/// Resolve an online command's target, then apply the shared automatic policy.
+fn control(cx: &mut Context, selection: &Selection) -> Result<ServiceControl, u8> {
+    match Located::of(selection) {
+        Ok(located) => located.admit(cx),
+        Err(line) => Err(fail(cx, &line)),
+    }
+}
+
+/// The installed service this command already bound, with the record it
+/// matched. Every copy of the command's selection shares it, so a second route
+/// or a fallback talks to the same instance or refuses. It never picks another.
+#[derive(Clone, Default)]
+struct CommandService(Rc<OnceCell<(Rc<Recorded>, ServiceControl)>>);
+
+/// The service a one-shot command asks.
+enum Located {
+    /// `--service-runtime-dir` or `--runtime-dir`: no record describes it.
+    Explicit(PathBuf),
+    /// The installed service, by its recorded metadata.
+    Managed {
+        recorded: Rc<Recorded>,
+        service: CommandService,
+    },
+}
+
+impl Located {
+    fn of(selection: &Selection) -> Result<Self, ErrorLine> {
+        if let Some(control) = &selection.control {
+            return Ok(Self::Explicit(control.clone()));
+        }
+        if let Some(bound) = Self::bound(selection) {
+            return Ok(bound);
+        }
+        match crate::install::recorded() {
+            crate::install::RecordedDiscovery::Recorded(found) => {
+                Ok(Self::managed(selection, *found))
+            }
+            _ => Err(control_not_found()),
+        }
+    }
+
+    /// As [`installed`] reports a missing installation and another client,
+    /// but by the recorded metadata.
+    fn installed(
+        cx: &mut Context,
+        selection: &Selection,
+        runtime_dir: Option<PathBuf>,
+    ) -> Result<Self, u8> {
+        if let Some(control) = runtime_dir.or_else(|| selection.control.clone()) {
+            return Ok(Self::Explicit(control));
+        }
+        let located = match Self::bound(selection) {
+            Some(bound) => bound,
+            None => match crate::install::recorded() {
+                crate::install::RecordedDiscovery::Recorded(found) => {
+                    Self::managed(selection, *found)
+                }
+                crate::install::RecordedDiscovery::NotFound => {
+                    return Err(no_installation(cx));
+                }
+                crate::install::RecordedDiscovery::Unverified { code, message } => {
+                    return Err(unverified_installation(cx, &code, message));
+                }
+            },
+        };
+        if let Self::Managed { recorded, .. } = &located
+            && !client_exact(recorded.version(), recorded.client_sha256())
+        {
+            return Err(fail(cx, &other_client()));
+        }
+        Ok(located)
+    }
+
+    /// As [`Self::of`] after the full check of both images, for a command that
+    /// changes what AIRK records.
+    fn verified(selection: &Selection) -> Result<Self, ErrorLine> {
+        if let Some(control) = &selection.control {
+            return Ok(Self::Explicit(control.clone()));
+        }
+        match crate::install::discover() {
+            crate::install::Discovery::Verified(found) => Ok(Self::managed(selection, *found)),
+            _ => Err(control_not_found()),
+        }
+    }
+
+    fn managed(selection: &Selection, recorded: impl Into<Recorded>) -> Self {
+        Self::Managed {
+            recorded: Rc::new(recorded.into()),
+            service: selection.service.clone(),
+        }
+    }
+
+    fn bound(selection: &Selection) -> Option<Self> {
+        let (recorded, _) = selection.service.0.get()?;
+        Some(Self::Managed {
+            recorded: recorded.clone(),
+            service: selection.service.clone(),
+        })
+    }
+
+    /// The default index data folder. A managed service's own record names it.
+    /// For an explicit control folder it is borrowed from the installation,
+    /// which takes the full check.
+    fn default_data(&self) -> Option<PathBuf> {
+        match self {
+            Self::Managed { recorded, .. } => Some(recorded.data().to_owned()),
+            Self::Explicit(_) => match crate::install::discover() {
+                crate::install::Discovery::Verified(found) => {
+                    Some(PathBuf::from(&found.record.locations.data))
+                }
+                _ => None,
+            },
+        }
+    }
+
+    /// The running service. Never starts one.
+    fn observe(self) -> Result<ServiceControl, ErrorLine> {
+        self.once(|recorded| crate::service::bind(recorded, VERSION))
+    }
+
+    /// The running service, started first if it is down (contracts §3.2).
+    fn admit(self, cx: &mut Context) -> Result<ServiceControl, u8> {
+        if let Self::Explicit(control) = self {
+            running(cx, &control)?;
+            return Ok(ServiceControl::explicit(control));
+        }
+        self.once(|recorded| {
+            admit_recorded(recorded, |found, mode| {
+                let control = Path::new(&found.record.locations.state);
+                crate::start::start_with(&found.airk, control, VERSION, mode)
+            })
+        })
+        .map_err(|line| fail(cx, &line))
+    }
+
+    /// The command's bound service, or the one `bind` finds now.
+    fn once(
+        self,
+        bind: impl FnOnce(&Recorded) -> Result<ServiceControl, ErrorLine>,
+    ) -> Result<ServiceControl, ErrorLine> {
+        match self {
+            Self::Explicit(control) => Ok(ServiceControl::explicit(control)),
+            Self::Managed { recorded, service } => {
+                if let Some((_, control)) = service.0.get() {
+                    return Ok(control.clone());
+                }
+                let control = bind(&recorded)?;
+                Ok(service.0.get_or_init(|| (recorded, control)).1.clone())
+            }
+        }
+    }
+}
+
+/// Only metadata was read so far. Starting the service takes the full check
+/// of the same installation first, and the started service must match it.
+fn admit_recorded(
+    recorded: &Recorded,
+    start: impl FnOnce(
+        &crate::install::Verified,
+        airk_core::install_record::StartMode,
+    ) -> Result<crate::start::Started, ErrorLine>,
+) -> Result<ServiceControl, ErrorLine> {
+    #[cfg(test)]
+    if let Some(result) = online_admission::intercept(recorded.control_for_fixture()) {
+        return result
+            .map(|()| ServiceControl::explicit(recorded.control_for_fixture().to_owned()));
+    }
+    online_admission::admit(
+        || crate::service::bind(recorded, VERSION),
+        |mode, line| {
+            let found = match crate::install::discover() {
+                crate::install::Discovery::Verified(found) => found,
+                crate::install::Discovery::NotFound => return Err(line),
+                crate::install::Discovery::Unverified { code, message } => {
+                    return Err(ErrorLine::new(
+                        ExitClass::InstallationUnverified,
+                        &code,
+                        false,
+                        &message,
+                    ));
+                }
+            };
+            if !recorded.same_installation(&found) {
+                return Err(ErrorLine::new(
+                    ExitClass::IncompatiblePair,
+                    "pair_mismatch",
+                    false,
+                    "The AIRK installation changed while this command ran. Run the command again.",
+                ));
+            }
+            if !pair_exact(&found.record) {
+                return Err(other_client());
+            }
+            let started = start(&found, mode)?;
+            let ControlResponse::Health { observation } = &started.health else {
+                return Err(crate::service::refusal(&started.health));
+            };
+            recorded
+                .bind(observation)
+                .map(Into::into)
+                .ok_or_else(crate::service::record_mismatch)
+        },
+    )
+}
+
+fn control_not_found() -> ErrorLine {
+    ErrorLine::new(
+        ExitClass::ServiceMissing,
+        "installation_not_found",
+        false,
+        "No AIRK installation was found; pass --service-runtime-dir <service control directory>.",
+    )
 }
 
 fn version(cx: &mut Context) -> u8 {
@@ -1071,7 +1297,7 @@ fn resolve_call(
     cx: &mut Context,
     selection: &Selection,
     tool: &str,
-) -> Result<(PathBuf, ToolSelection), u8> {
+) -> Result<(ServiceControl, ToolSelection), u8> {
     let explicit = selection.tool_selection();
     if matches!(tool, "airk_help" | "help") {
         return Ok((control(cx, selection)?, explicit));
@@ -1095,13 +1321,23 @@ fn resolve_call(
     ))
 }
 
-/// The control root of a session-routed window read: the flag's, else the
-/// installation's.
-fn window_control(cx: &mut Context, selection: &Selection) -> Result<PathBuf, u8> {
-    window_control_path(selection).map_err(|error| fail(cx, &error))
+/// The running service of one command: the flag's, else the recorded one.
+fn window_control(cx: &mut Context, selection: &Selection) -> Result<ServiceControl, u8> {
+    observed_control(selection).map_err(|error| fail(cx, &error))
 }
 
-fn window_control_path(selection: &Selection) -> Result<PathBuf, ErrorLine> {
+fn observed_control(selection: &Selection) -> Result<ServiceControl, ErrorLine> {
+    Located::of(selection)?.observe()
+}
+
+/// The control folder for work that outlives one service instance, leaves the
+/// fenced control endpoint or stops the service: the flag's, else the
+/// installation's after the full check of both images.
+fn verified_control(cx: &mut Context, selection: &Selection) -> Result<PathBuf, u8> {
+    verified_control_path(selection).map_err(|error| fail(cx, &error))
+}
+
+fn verified_control_path(selection: &Selection) -> Result<PathBuf, ErrorLine> {
     if let Some(control) = &selection.control {
         return Ok(control.clone());
     }
@@ -1109,12 +1345,7 @@ fn window_control_path(selection: &Selection) -> Result<PathBuf, ErrorLine> {
         crate::install::Discovery::Verified(found) => {
             Ok(PathBuf::from(&found.record.locations.state))
         }
-        _ => Err(ErrorLine::new(
-            ExitClass::ServiceMissing,
-            "installation_not_found",
-            false,
-            "No AIRK installation was found; pass --service-runtime-dir <service control directory>.",
-        )),
+        _ => Err(control_not_found()),
     }
 }
 
@@ -1127,7 +1358,7 @@ fn window_control_path(selection: &Selection) -> Result<PathBuf, ErrorLine> {
 fn project_for(
     cx: &mut Context,
     selection: &Selection,
-) -> Result<(PathBuf, airk_core::service::ProjectRegistration), u8> {
+) -> Result<(ServiceControl, airk_core::service::ProjectRegistration), u8> {
     project_for_operation(cx, selection, None)
 }
 
@@ -1135,55 +1366,26 @@ fn project_for_operation(
     cx: &mut Context,
     selection: &Selection,
     tool: Option<&str>,
-) -> Result<(PathBuf, airk_core::service::ProjectRegistration), u8> {
-    let not_found = |cx: &mut Context, message: &str| {
-        fail(
-            cx,
-            &ErrorLine::new(
-                ExitClass::ServiceMissing,
-                "installation_not_found",
-                false,
-                message,
-            ),
-        )
-    };
-    let mut verified = None;
-    let discover = |verified: &mut Option<Box<crate::install::Verified>>| {
-        if verified.is_none()
-            && let crate::install::Discovery::Verified(found) = crate::install::discover()
-        {
-            *verified = Some(found);
-        }
-    };
-    if selection.control.is_none() || selection.project.is_none() && selection.data_dir.is_none() {
-        discover(&mut verified);
-    }
-    let control = match selection.control.clone().or_else(|| {
-        verified
-            .as_ref()
-            .map(|found| PathBuf::from(&found.record.locations.state))
-    }) {
-        Some(control) => control,
-        None => {
-            return Err(not_found(
-                cx,
-                "No AIRK installation was found; pass --service-runtime-dir <service control directory>.",
-            ));
-        }
-    };
+) -> Result<(ServiceControl, airk_core::service::ProjectRegistration), u8> {
+    let located = Located::of(selection).map_err(|line| fail(cx, &line))?;
     let target = match selection.project {
         Some(project) => airk_core::service::ResolveTarget::Binding { project },
         None => {
-            let data = match selection.data_dir.clone().or_else(|| {
-                verified
-                    .as_ref()
-                    .map(|found| PathBuf::from(&found.record.locations.data))
-            }) {
+            let data = match selection
+                .data_dir
+                .clone()
+                .or_else(|| located.default_data())
+            {
                 Some(data) => data,
                 None => {
-                    return Err(not_found(
+                    return Err(fail(
                         cx,
-                        "No AIRK installation was found; pass --data-dir <project data folder>.",
+                        &ErrorLine::new(
+                            ExitClass::ServiceMissing,
+                            "installation_not_found",
+                            false,
+                            "No AIRK installation was found; pass --data-dir <project data folder>.",
+                        ),
                     ));
                 }
             };
@@ -1202,7 +1404,7 @@ fn project_for_operation(
             }
         }
     };
-    running(cx, &control, &mut verified)?;
+    let control = located.admit(cx)?;
     match crate::service::request(&control, ControlMethod::ResolveProject { target }, VERSION) {
         Ok(ControlResponse::Resolved { registration }) => Ok((control, registration)),
         Ok(ControlResponse::Failure { code }) if code == "project_not_registered" => Err(fail(
@@ -1232,11 +1434,7 @@ fn missing_registration_message(selection: &Selection, tool: Option<&str>) -> &'
 /// The service at `control` answers `Health`, or the installed service is
 /// started automatically (contracts §3.2; pair-exact, a saved explicit Stop
 /// is honored). The installation is discovered only when a start is needed.
-fn running(
-    cx: &mut Context,
-    control: &Path,
-    verified: &mut Option<Box<crate::install::Verified>>,
-) -> Result<(), u8> {
+fn running(cx: &mut Context, control: &Path) -> Result<(), u8> {
     #[cfg(test)]
     if let Some(result) = online_admission::intercept(control) {
         return result.map_err(|line| fail(cx, &line));
@@ -1248,21 +1446,11 @@ fn running(
             Err(line) => Err(line),
         },
         |mode, line| {
-            if verified.is_none()
-                && let crate::install::Discovery::Verified(found) = crate::install::discover()
-            {
-                *verified = Some(found);
-            }
-            let Some(found) = verified.as_ref() else {
+            let crate::install::Discovery::Verified(found) = crate::install::discover() else {
                 return Err(line);
             };
             if !pair_exact(&found.record) {
-                return Err(ErrorLine::new(
-                    ExitClass::IncompatiblePair,
-                    "pair_mismatch",
-                    false,
-                    "This airk is not the installation's airk; use the installed one.",
-                ));
+                return Err(other_client());
             }
             crate::start::start_with(&found.airk, control, VERSION, mode).map(|_| ())
         },
@@ -1287,15 +1475,15 @@ fn init(cx: &mut Context, selection: Selection) -> u8 {
         Ok(verified) => verified,
         Err(code) => return code,
     };
-    let control = PathBuf::from(&verified.record.locations.state);
     let data = selection
         .data_dir
         .clone()
         .unwrap_or_else(|| PathBuf::from(&verified.record.locations.data));
-    let mut verified = Some(verified);
-    if let Err(code) = running(cx, &control, &mut verified) {
-        return code;
-    }
+    // The whole sequence goes to the instance that answered first.
+    let control = match Located::managed(&selection, *verified).admit(cx) {
+        Ok(control) => control,
+        Err(code) => return code,
+    };
     match crate::registration::init(
         &control,
         VERSION,
@@ -1541,7 +1729,7 @@ fn project_control(
 
 fn index_control_request(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     method: ControlMethod,
     instance: Option<airk_core::identity::Incarnation>,
 ) -> u8 {
@@ -1603,7 +1791,7 @@ fn job(cx: &mut Context, selection: Selection, kind: airk_core::service::JobKind
 
 fn job_at(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     project: ProjectBinding,
     kind: airk_core::service::JobKind,
     fence: Option<crate::journal::CatalogJobFence>,
@@ -1673,7 +1861,7 @@ fn configuration_inspection_job(
 /// Wait on one inspection the service has already accepted. Only repeat its
 /// read, and only use the service's delay when the reply is a typed Retry.
 fn wait_configuration_inspection(
-    control: &Path,
+    control: &ServiceControl,
     id: airk_core::identity::Sha256Digest,
     deadline: std::time::Instant,
 ) -> Result<airk_core::service::JobOutcome, ErrorLine> {
@@ -1730,7 +1918,7 @@ fn wait_configuration_inspection(
 /// the journaled `ConfigureProject`, submitted, printed and forgotten.
 fn configure(
     cx: &mut Context,
-    control: &Path,
+    control: &ServiceControl,
     project: ProjectBinding,
     draft: airk_core::service_configuration::ConfigurationDraft,
 ) -> u8 {
@@ -1942,12 +2130,9 @@ fn admin_command(cx: &mut Context, selection: Selection, action: AdminCommand) -
     let AdminCommand::Url { runtime_dir, page } = action;
     let screen = page.page.as_deref();
     let project = selection.catalog_project;
-    let control = match runtime_dir.or(selection.control) {
-        Some(control) => control,
-        None => match installed(cx) {
-            Ok(verified) => PathBuf::from(&verified.record.locations.state),
-            Err(code) => return code,
-        },
+    let control = match installed_service(cx, &selection, runtime_dir) {
+        Ok(control) => control,
+        Err(code) => return code,
     };
     match crate::admin::url(
         &control,
@@ -1987,7 +2172,10 @@ fn parse_agent_entry(value: &str) -> Result<crate::agents::config::Entry, String
 }
 
 /// `agents …` (split 3e).
-fn agent_settings(control: &Path, method: ControlMethod) -> Result<Value, ErrorLine> {
+fn agent_settings<'a>(
+    control: impl Into<crate::service::Target<'a>>,
+    method: ControlMethod,
+) -> Result<Value, ErrorLine> {
     let response = crate::service::request(control, method, VERSION)?;
     match response {
         ControlResponse::AgentSettings { document } => serde_json::to_value(document)
@@ -1996,7 +2184,10 @@ fn agent_settings(control: &Path, method: ControlMethod) -> Result<Value, ErrorL
     }
 }
 
-fn record_disclosure(control: &Path, full_text: Option<bool>) -> Result<Value, ErrorLine> {
+fn record_disclosure<'a>(
+    control: impl Into<crate::service::Target<'a>>,
+    full_text: Option<bool>,
+) -> Result<Value, ErrorLine> {
     let response = crate::service::request(
         control,
         ControlMethod::WorkbenchRecordDisclosure { full_text },
@@ -2413,12 +2604,9 @@ fn scope_command(cx: &mut Context, selection: Selection, action: ScopeCommand) -
         | ScopeCommand::Default { runtime_dir, .. }
         | ScopeCommand::Defaults { runtime_dir } => runtime_dir.clone(),
     };
-    let control = match runtime_dir.or(selection.control.clone()) {
-        Some(control) => control,
-        None => match installed(cx) {
-            Ok(verified) => PathBuf::from(&verified.record.locations.state),
-            Err(code) => return code,
-        },
+    let control = match installed_service(cx, &selection, runtime_dir) {
+        Ok(control) => control,
+        Err(code) => return code,
     };
     let result = match action {
         ScopeCommand::Resolve => unreachable!(),
@@ -2598,12 +2786,19 @@ fn requests(
     } else {
         None
     };
-    let control = match runtime_dir.or(selection.control) {
-        Some(control) => control,
-        None => match installed(cx) {
-            Ok(verified) => PathBuf::from(&verified.record.locations.state),
-            Err(code) => return code,
-        },
+    let control = match runtime_dir.or_else(|| selection.control.clone()) {
+        Some(control) => ServiceControl::explicit(control),
+        // Every step of the command goes to the instance that answered first.
+        None => {
+            let bound = match installed(cx) {
+                Ok(verified) => Located::managed(&selection, *verified).observe(),
+                Err(code) => return code,
+            };
+            match bound {
+                Ok(control) => control,
+                Err(line) => return fail(cx, &line),
+            }
+        }
     };
     let line = |cx: &mut Context, value: serde_json::Value| {
         let result = writeln!(cx.io.stdout, "{value}");
@@ -2684,14 +2879,9 @@ fn requests(
 /// `projects [--runtime-dir]` (step 3c.2): every registered project, as
 /// `airk projects` listed them.
 fn projects(cx: &mut Context, selection: Selection, runtime_dir: Option<PathBuf>) -> u8 {
-    let control = match runtime_dir.or(selection.control.clone()) {
-        Some(control) => control,
-        None => match installed(cx) {
-            Ok(verified) => PathBuf::from(&verified.record.locations.state),
-            Err(code) => return code,
-        },
-    };
-    let control = match online_control(cx, control) {
+    let control = match Located::installed(cx, &selection, runtime_dir)
+        .and_then(|located| located.admit(cx))
+    {
         Ok(control) => control,
         Err(code) => return code,
     };
@@ -2891,7 +3081,7 @@ fn read_budget(
 /// Send one resolved M3 call and print its answer.
 fn call_resolved(
     cx: &mut Context,
-    control: PathBuf,
+    control: ServiceControl,
     selection: ToolSelection,
     tool: String,
     arguments: Map<String, Value>,
@@ -2916,7 +3106,7 @@ fn call_resolved(
 
 fn call_resolved_at(
     cx: &mut Context,
-    control: PathBuf,
+    control: ServiceControl,
     selection: ToolSelection,
     tool: String,
     arguments: Map<String, Value>,
@@ -3159,6 +3349,8 @@ fn rpc_service(
     if let Some(code) = method.metadata_relay_refusal() {
         return print_compact(cx, &failure(code));
     }
+    // A raw method can stop the service or register a project, so raw requests
+    // keep the full check. `Health` below supplies their instance fence.
     let control = match runtime_dir.or(selection.control) {
         Some(control) => control,
         None => match installed(cx) {
@@ -3200,6 +3392,18 @@ fn print_compact(cx: &mut Context, response: &ControlResponse) -> u8 {
     }
 }
 
+/// The running service of a command that names its installation's errors:
+/// the flag's, else the recorded one. Never starts a service.
+fn installed_service(
+    cx: &mut Context,
+    selection: &Selection,
+    runtime_dir: Option<PathBuf>,
+) -> Result<ServiceControl, u8> {
+    Located::installed(cx, selection, runtime_dir)?
+        .observe()
+        .map_err(|line| fail(cx, &line))
+}
+
 /// `service health` and `service shutdown`, as `airk service health|shutdown
 /// --runtime-dir` ran them: `Health` with the pair check (version and
 /// protocol; the executable digest joins with the install record, step
@@ -3210,40 +3414,38 @@ fn print_compact(cx: &mut Context, response: &ControlResponse) -> u8 {
 fn installed(cx: &mut Context) -> Result<Box<crate::install::Verified>, u8> {
     let verified = match crate::install::discover() {
         crate::install::Discovery::Verified(verified) => verified,
-        crate::install::Discovery::NotFound => {
-            return Err(fail(
-                cx,
-                &ErrorLine::new(
-                    ExitClass::ServiceMissing,
-                    "installation_not_found",
-                    false,
-                    "No AIRK installation was found for this user.",
-                ),
-            ));
-        }
+        crate::install::Discovery::NotFound => return Err(no_installation(cx)),
         crate::install::Discovery::Unverified { code, message } => {
-            // An interrupted replacement leaves files of two versions.
-            let pointer = crate::install::pointer_path().ok();
-            let message = crate::start::with_unfinished_setup(&message, pointer.as_deref(), None)
-                .unwrap_or(message);
-            return Err(fail(
-                cx,
-                &ErrorLine::new(ExitClass::InstallationUnverified, &code, false, &message),
-            ));
+            return Err(unverified_installation(cx, &code, message));
         }
     };
     if !pair_exact(&verified.record) {
-        return Err(fail(
-            cx,
-            &ErrorLine::new(
-                ExitClass::IncompatiblePair,
-                "pair_mismatch",
-                false,
-                "This airk is not the installation's airk; use the installed one.",
-            ),
-        ));
+        return Err(fail(cx, &other_client()));
     }
     Ok(verified)
+}
+
+fn no_installation(cx: &mut Context) -> u8 {
+    fail(
+        cx,
+        &ErrorLine::new(
+            ExitClass::ServiceMissing,
+            "installation_not_found",
+            false,
+            "No AIRK installation was found for this user.",
+        ),
+    )
+}
+
+fn unverified_installation(cx: &mut Context, code: &str, message: String) -> u8 {
+    // An interrupted replacement leaves files of two versions.
+    let pointer = crate::install::pointer_path().ok();
+    let message =
+        crate::start::with_unfinished_setup(&message, pointer.as_deref(), None).unwrap_or(message);
+    fail(
+        cx,
+        &ErrorLine::new(ExitClass::InstallationUnverified, code, false, &message),
+    )
 }
 
 fn report_uninstall(cx: &mut Context<'_, '_>, value: &serde_json::Value) -> u8 {
@@ -3601,7 +3803,7 @@ fn status_service(cx: &mut Context, selection: Selection, runtime_dir: Option<Pa
 
 fn doctor(
     cx: &mut Context,
-    mut selection: Selection,
+    selection: Selection,
     index: Option<String>,
     portable: Option<&airk_ipc::portable::Package>,
 ) -> u8 {
@@ -3636,7 +3838,7 @@ fn doctor(
             },
             control,
         )
-    } else if let Some(explicit) = selection.control.take() {
+    } else if let Some(explicit) = selection.control.clone() {
         (
             Installation {
                 state: InstallationState::Unverified,
@@ -3730,20 +3932,20 @@ fn doctor(
             );
         }
     };
-    selection.control = control;
+    // The index reads go to the instance the status above describes.
+    let observed = health["instance"]
+        .as_str()
+        .and_then(|instance| instance.parse().ok());
+    let Some((control, instance)) = control.zip(observed) else {
+        return fail(cx, &scope_selection::catalog_scope_error());
+    };
     let scope = crate::evidence::ReadScope {
         indexes: vec![index],
         ..Default::default()
     };
-    let resolved = match scope_selection::catalog(cx, &selection, &scope) {
-        Ok(resolved)
-            if health["instance"]
-                .as_str()
-                .is_some_and(|instance| instance == resolved.instance.to_string()) =>
-        {
-            resolved
-        }
-        Ok(_) => return fail(cx, &scope_selection::catalog_scope_error()),
+    let control = ServiceControl::observed(control, instance);
+    let resolved = match scope_selection::catalog_on(cx, control, &selection, &scope) {
+        Ok(resolved) => resolved,
         Err(error) => return fail(cx, &error),
     };
     if let Some(owner_selection) = doctor_owner_status_selection(&selection, &resolved.grant) {
@@ -4069,7 +4271,13 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
     if runtime_dir.is_some() {
         selection.control = runtime_dir;
     }
-    let control = match window_control(cx, &selection) {
+    // A stop keeps the full check; only `health` is an ordinary read.
+    let control = if shutdown {
+        verified_control(cx, &selection).map(ServiceControl::explicit)
+    } else {
+        window_control(cx, &selection)
+    };
+    let control = match control {
         Ok(control) => control,
         Err(code) => return code,
     };
@@ -4135,14 +4343,14 @@ fn open_at(
 fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
     match command {
         Command::Open { path, page } => {
-            let root = match window_control(cx, &selection) {
+            let root = match verified_control(cx, &selection) {
                 Ok(root) => root,
                 Err(code) => return code,
             };
             open_at(cx, &root, selection.catalog_project, path, page)
         }
         Command::Rotate => {
-            let root = match window_control(cx, &selection) {
+            let root = match verified_control(cx, &selection) {
                 Ok(root) => root,
                 Err(code) => return code,
             };
@@ -4440,6 +4648,7 @@ fn run_command_line(mut arguments: Vec<OsString>, io: &mut Io, native_owner: boo
         data_dir: cli.data_dir,
         collection: cli.collection,
         collection_explicit,
+        service: CommandService::default(),
     };
     if !native_owner && matches!(&cli.command, Command::Open { .. } | Command::Rotate) {
         return not_yet_served(&mut cx);
@@ -4542,6 +4751,7 @@ fn run_portable(cx: &mut Context, cli: Cli) -> u8 {
         data_dir: None,
         collection: cli.collection,
         collection_explicit: false,
+        service: CommandService::default(),
     };
     match cli.command {
         Command::Open { path, page } => {
@@ -4567,6 +4777,8 @@ mod library;
 mod online_admission;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 mod portable_fixture;
+#[cfg(test)]
+mod recorded_tests;
 pub mod session;
 mod shell;
 mod storage;

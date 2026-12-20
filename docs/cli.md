@@ -64,13 +64,13 @@ Portable packages do not register PATH. From the extracted package's root:
 
 ```powershell
 .\rk.cmd --help
-.\rk.cmd service status
+.\rk.cmd doctor
 ```
 
 ```sh
 # macOS or Linux
 ./rk --help
-./rk service status
+./rk doctor
 ```
 
 The portable shortcut selects its packaged matching client, including the app

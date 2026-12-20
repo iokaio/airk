@@ -508,7 +508,9 @@ impl<'a> Host<'a> {
             help_root: None,
             permission_instance: None,
             permission_reader: PermissionContext::read_owner_permission,
-            permission_writer: super::permissions::update,
+            permission_writer: |root, instance, update| {
+                super::permissions::update(root, instance, update)
+            },
             reviewed_permissions: BTreeMap::new(),
             reviewed_skills: BTreeMap::new(),
             #[cfg(all(windows, test))]

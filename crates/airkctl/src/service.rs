@@ -2,8 +2,13 @@
 //! The I1 control client (split plan Option A): one framed control request
 //! per call over `airk-ipc`, mapped to the I2 exit classes (contracts §3.4).
 use crate::contract::{ErrorLine, ExitClass};
-use airk_core::service::{ControlMethod, ControlResponse};
-use std::path::Path;
+use crate::install::Recorded;
+use airk_core::{
+    identity::Incarnation,
+    service::{ControlMethod, ControlResponse},
+};
+use airk_ipc::install_reader::BoundService;
+use std::path::{Path, PathBuf};
 
 /// The refusal `airk-ipc` raises when a `Health` answer names another
 /// version, protocol or user.
@@ -13,8 +18,8 @@ const REGISTRY_BUSY_GUIDANCE: &str =
 pub(crate) const REGISTRY_OUTCOME_UNKNOWN: &str = "registry_response_unknown_retry_with_key";
 
 /// Send one control request to the service owning `runtime_dir`.
-pub fn request(
-    runtime_dir: &Path,
+pub fn request<'a>(
+    runtime_dir: impl Into<Target<'a>>,
     method: ControlMethod,
     version: &str,
 ) -> Result<ControlResponse, ErrorLine> {
@@ -23,28 +28,33 @@ pub fn request(
 
 /// Send one control request that the service answers only while its instance
 /// is `expected_instance` (otherwise `service_instance_changed`).
-pub fn request_fenced(
-    runtime_dir: &Path,
+pub fn request_fenced<'a>(
+    runtime_dir: impl Into<Target<'a>>,
     method: ControlMethod,
     version: &str,
-    expected_instance: Option<airk_core::identity::Incarnation>,
+    expected_instance: Option<Incarnation>,
 ) -> Result<ControlResponse, ErrorLine> {
     request_fenced_until(runtime_dir, method, version, expected_instance, None)
 }
 
-pub(crate) fn request_fenced_until(
-    runtime_dir: &Path,
+pub(crate) fn request_fenced_until<'a>(
+    runtime_dir: impl Into<Target<'a>>,
     method: ControlMethod,
     version: &str,
-    expected_instance: Option<airk_core::identity::Incarnation>,
+    expected_instance: Option<Incarnation>,
     deadline: Option<std::time::Instant>,
 ) -> Result<ControlResponse, ErrorLine> {
+    let Target { root, instance } = runtime_dir.into();
+    let expected_instance = match (instance, expected_instance) {
+        (Some(bound), Some(expected)) if bound != expected => return Err(instance_changed()),
+        (bound, expected) => bound.or(expected),
+    };
     request_runtime()?
         .block_on(async {
             match deadline {
                 Some(until) => {
                     airk_ipc::control::request_once_before(
-                        runtime_dir,
+                        root,
                         method,
                         version,
                         expected_instance,
@@ -53,12 +63,114 @@ pub(crate) fn request_fenced_until(
                     .await
                 }
                 None => {
-                    airk_ipc::control::request_once(runtime_dir, method, version, expected_instance)
-                        .await
+                    airk_ipc::control::request_once(root, method, version, expected_instance).await
                 }
             }
         })
         .map_err(request_error)
+}
+
+/// Where one command sends its requests: a control folder and, when the
+/// command chose the installed service, the one instance it may talk to.
+#[derive(Clone, Copy, Debug)]
+pub struct Target<'a> {
+    root: &'a Path,
+    instance: Option<Incarnation>,
+}
+
+impl<'a> From<&'a Path> for Target<'a> {
+    fn from(root: &'a Path) -> Self {
+        Self {
+            root,
+            instance: None,
+        }
+    }
+}
+
+impl<'a> From<&'a PathBuf> for Target<'a> {
+    fn from(root: &'a PathBuf) -> Self {
+        root.as_path().into()
+    }
+}
+
+impl<'a> From<&'a ServiceControl> for Target<'a> {
+    fn from(control: &'a ServiceControl) -> Self {
+        Self {
+            root: &control.root,
+            instance: control.instance,
+        }
+    }
+}
+
+/// An owned [`Target`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ServiceControl {
+    root: PathBuf,
+    instance: Option<Incarnation>,
+}
+
+impl ServiceControl {
+    /// A control folder the caller named. No install record describes it, so
+    /// its requests rest on the endpoint's user, version and protocol checks.
+    pub(crate) fn explicit(root: PathBuf) -> Self {
+        Self {
+            root,
+            instance: None,
+        }
+    }
+
+    /// The control folder whose running `instance` the caller already observed.
+    pub(crate) fn observed(root: PathBuf, instance: Incarnation) -> Self {
+        Self {
+            root,
+            instance: Some(instance),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn instance(&self) -> Option<Incarnation> {
+        self.instance
+    }
+}
+
+impl From<BoundService> for ServiceControl {
+    fn from(bound: BoundService) -> Self {
+        Self {
+            root: bound.control().to_owned(),
+            instance: Some(bound.instance()),
+        }
+    }
+}
+
+fn instance_changed() -> ErrorLine {
+    refusal(&ControlResponse::Failure {
+        code: "service_instance_changed".into(),
+    })
+}
+
+/// The running service does not report the recorded installation.
+pub(crate) fn record_mismatch() -> ErrorLine {
+    ErrorLine::new(
+        ExitClass::IncompatiblePair,
+        "pair_mismatch",
+        false,
+        "The running AIRK service does not match this installation's record. Run `airk doctor` to check the installation.",
+    )
+}
+
+/// Bind one command to the recorded service: `Health`, compared with the
+/// record before any other request. A failure is a refusal.
+pub(crate) fn bind(recorded: &Recorded, version: &str) -> Result<ServiceControl, ErrorLine> {
+    let response = request_runtime()?
+        .block_on(recorded.health(version))
+        .map_err(request_error)?;
+    let ControlResponse::Health { observation } = &response else {
+        return Err(refusal(&response));
+    };
+    recorded
+        .bind(observation)
+        .map(Into::into)
+        .ok_or_else(record_mismatch)
 }
 
 pub(crate) fn request_runtime() -> Result<tokio::runtime::Runtime, ErrorLine> {

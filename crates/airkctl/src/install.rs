@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The I4 installation reader (`docs/split/contracts.md` §5.2–§5.4; split step
 //! 3b.1c): the per-user install pointer, the install record it names and the
-//! pair of executables the record lists. Every check fails closed. Executable
+//! pair of executables the record lists. Every check fails closed. A command that
+//! only asks the running service uses [`recorded`], which reads the metadata and
+//! neither executable; everything else uses [`discover`]. Executable
 //! signatures (§5.4.3; step 3b.1c-sig) are checked by the one implementation
 //! in `airk_process::signature` against the C10 identity: Windows
 //! Authenticode, macOS `codesign`, Linux digest only (documented weaker).
@@ -10,6 +12,7 @@ use airk_core::install_record::Signing;
 use airk_core::install_record::{InstallPointer, InstallRecord, MAX_POINTER_BYTES};
 pub(crate) use airk_ipc::install_reader::owned_bytes;
 pub use airk_ipc::install_reader::{Discovery, Verified, read};
+pub(crate) use airk_ipc::install_reader::{Recorded, RecordedDiscovery, read_recorded};
 #[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -22,6 +25,10 @@ pub fn pointer_path() -> anyhow::Result<PathBuf> {
         FIXTURE_DISCOVERY.with(|factory| factory.try_borrow().is_ok_and(|value| value.is_none())),
         "native install pointer discovery refused in a CLI fixture"
     );
+    #[cfg(test)]
+    if let Some(fixture) = FIXTURE_POINTER.with_borrow(Clone::clone) {
+        return Ok(fixture.pointer);
+    }
     airk_process::user_folders::install_pointer()
 }
 
@@ -62,8 +69,34 @@ pub(crate) fn write_shortcut(
     }
 }
 
-/// Discover this user's installation.
+/// This user's installation by its metadata alone, for a command that only
+/// asks the running service. Nothing here can become a [`Verified`].
+pub(crate) fn recorded() -> RecordedDiscovery {
+    #[cfg(test)]
+    if let Some(fixture) = FIXTURE_POINTER.with_borrow(Clone::clone) {
+        return read_recorded(&fixture.pointer);
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(observation) =
+        FIXTURE_DISCOVERY.with_borrow_mut(|factory| factory.as_mut().map(|factory| factory()))
+    {
+        return observation.into();
+    }
+    match pointer_path() {
+        Ok(path) => read_recorded(&path),
+        Err(error) => RecordedDiscovery::Unverified {
+            code: "installation_unverified".into(),
+            message: format!("{error:#}"),
+        },
+    }
+}
+
+/// Discover this user's installation and verify both images.
 pub fn discover() -> Discovery {
+    #[cfg(test)]
+    if let Some(fixture) = FIXTURE_POINTER.with_borrow(Clone::clone) {
+        return read(&fixture.pointer, |_, _| fixture.signature.clone());
+    }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(observation) =
         FIXTURE_DISCOVERY.with_borrow_mut(|factory| factory.as_mut().map(|factory| factory()))
@@ -105,6 +138,42 @@ type FixtureDiscovery = Box<dyn FnMut() -> Discovery>;
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static FIXTURE_DISCOVERY: std::cell::RefCell<Option<FixtureDiscovery>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static FIXTURE_POINTER: std::cell::RefCell<Option<FixturePointer>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+#[derive(Clone)]
+struct FixturePointer {
+    pointer: PathBuf,
+    signature: Result<(), (String, String)>,
+}
+
+/// Every lookup sees the private installation at `pointer`, and each reader
+/// makes its own checks. The fixture images carry no signature, so the caller
+/// gives that check's result.
+#[cfg(test)]
+pub(crate) fn with_fixture_pointer<R>(
+    pointer: &Path,
+    signature: Result<(), (String, String)>,
+    run: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<FixturePointer>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FIXTURE_POINTER.with_borrow_mut(|current| *current = self.0.take());
+        }
+    }
+    let fixture = FixturePointer {
+        pointer: pointer.to_owned(),
+        signature,
+    };
+    let previous = FIXTURE_POINTER.with_borrow_mut(|current| current.replace(fixture));
+    let _restore = Restore(previous);
+    run()
 }
 
 /// Locate the disposable console root from its canonical portable client image.

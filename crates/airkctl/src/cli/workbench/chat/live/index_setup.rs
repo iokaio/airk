@@ -62,7 +62,7 @@ impl Chat {
             .ok_or_else(super::scope::return_changed)?
             .scope;
         let retained = self.scope.return_selection(original)?;
-        let control = super::window_control_path(selection)?;
+        let control = super::verified_control_path(selection)?;
         let project = super::project::selected(
             &control,
             self.project.id,

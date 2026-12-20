@@ -2,7 +2,10 @@
 //! Open or print the bookmark for an AIRK Management page.
 mod launch;
 
-use crate::contract::{ErrorLine, ExitClass};
+use crate::{
+    contract::{ErrorLine, ExitClass},
+    service::Target,
+};
 use airk_core::{
     index_catalog::QueryProjectId,
     service::{ControlMethod, ControlResponse},
@@ -159,8 +162,8 @@ fn fragment(
 }
 
 /// Resolve the current loopback listener over private native control.
-pub fn url(
-    control: &Path,
+pub fn url<'a>(
+    control: impl Into<Target<'a>>,
     version: &str,
     project: Option<QueryProjectId>,
     page: Option<&str>,
@@ -178,7 +181,10 @@ fn clean_bookmark(endpoint: &EndpointDescriptor, path: &str, fragment: &str) -> 
     format!("http://127.0.0.1:{port}{path}{fragment}")
 }
 
-pub(crate) fn endpoint(control: &Path, version: &str) -> Result<EndpointDescriptor, ErrorLine> {
+pub(crate) fn endpoint<'a>(
+    control: impl Into<Target<'a>>,
+    version: &str,
+) -> Result<EndpointDescriptor, ErrorLine> {
     match crate::service::request(control, ControlMethod::HttpEndpoint, version)? {
         ControlResponse::HttpEndpoint {
             endpoint: Some(endpoint),

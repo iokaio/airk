@@ -6,36 +6,44 @@
 //! A purge applies exactly the plan its digest names (`purge-plan` prints
 //! it) and needs `--confirm <path>`: the location's path as the service's
 //! inventory lists it now, the same typed text the admin page checks (U98).
-use super::{Context, Selection, VERSION, fail, installed, print_control, usage};
-use crate::contract::{ErrorLine, ExitClass};
+use super::{Context, Located, Selection, VERSION, fail, installed, print_control, usage};
+use crate::{
+    contract::{ErrorLine, ExitClass},
+    service::ServiceControl,
+};
 use airk_core::{
     identity::Sha256Digest,
     service::{ControlMethod, ControlResponse},
     storage_admin::{LoginStartupAction, StorageLocationKind},
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn control(
     cx: &mut Context,
     selection: &Selection,
     runtime_dir: Option<PathBuf>,
-) -> Result<PathBuf, u8> {
-    let control = resolve_control(cx, selection, runtime_dir)?;
-    super::online_control(cx, control)
+) -> Result<ServiceControl, u8> {
+    Located::installed(cx, selection, runtime_dir)?.admit(cx)
 }
 
-fn resolve_control(
+/// Login startup changes the installation, so it keeps the full check.
+fn login_control(
     cx: &mut Context,
     selection: &Selection,
     runtime_dir: Option<PathBuf>,
-) -> Result<PathBuf, u8> {
+) -> Result<ServiceControl, u8> {
     if let Some(control) = runtime_dir.or_else(|| selection.control.clone()) {
-        return Ok(control);
+        return Ok(ServiceControl::explicit(control));
     }
-    installed(cx).map(|verified| PathBuf::from(&verified.record.locations.state))
+    installed(cx)
+        .map(|verified| ServiceControl::explicit(PathBuf::from(&verified.record.locations.state)))
 }
 
-fn send(cx: &mut Context, control: &Path, method: ControlMethod) -> Result<ControlResponse, u8> {
+fn send(
+    cx: &mut Context,
+    control: &ServiceControl,
+    method: ControlMethod,
+) -> Result<ControlResponse, u8> {
     crate::service::request(control, method, VERSION).map_err(|line| fail(cx, &line))
 }
 
@@ -164,7 +172,7 @@ pub(super) fn login(
     action: &str,
 ) -> u8 {
     let run = || -> Result<u8, u8> {
-        let control = resolve_control(cx, selection, runtime_dir)?;
+        let control = login_control(cx, selection, runtime_dir)?;
         let action: LoginStartupAction =
             serde_json::from_value(serde_json::Value::String(action.to_owned()))
                 .map_err(|_| usage(cx, "invalid login action"))?;

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     contract::{ErrorLine, ExitClass},
+    service::ServiceControl,
     workbench::ReadScope,
 };
 use airk_core::{
@@ -51,7 +52,7 @@ pub(super) struct SelectionArgs {
     args_file: Option<PathBuf>,
 }
 
-pub(super) fn run(cx: &mut Context, control: PathBuf, request: SelectionArgs) -> u8 {
+pub(super) fn run(cx: &mut Context, control: ServiceControl, request: SelectionArgs) -> u8 {
     let Ok(revision) = CatalogRevision::try_from(request.revision) else {
         return usage(cx, "Invalid catalog revision");
     };
@@ -86,7 +87,7 @@ pub(super) fn run(cx: &mut Context, control: PathBuf, request: SelectionArgs) ->
 }
 
 fn expand_selected_sets(
-    control: &Path,
+    control: &ServiceControl,
     selection: &mut WindowScopeSelection,
 ) -> Result<Incarnation, ErrorLine> {
     let catalog = catalog_clock(control)?.ok_or_else(catalog_scope_error)?;
@@ -122,7 +123,7 @@ fn expand_selected_sets(
 
 fn run_selected(
     cx: &mut Context,
-    control: PathBuf,
+    control: ServiceControl,
     selection: WindowScopeSelection,
     tool: Option<String>,
     arguments: Map<String, Value>,
@@ -223,7 +224,7 @@ pub(super) fn catalog_scope_error() -> ErrorLine {
 }
 
 pub(super) struct CatalogScope {
-    pub(super) control: PathBuf,
+    pub(super) control: ServiceControl,
     pub(super) indexes: Vec<IndexDefinition>,
     pub(super) grant: WindowScopeSelection,
     pub(super) instance: Incarnation,
@@ -303,7 +304,7 @@ fn readable_project_members(
 }
 
 struct Catalog<'a> {
-    control: &'a Path,
+    control: &'a ServiceControl,
     instance: Incarnation,
     revision: CatalogRevision,
     namespace: Incarnation,
@@ -532,6 +533,20 @@ pub(super) fn catalog(
     catalog_with_root(cx, selection, scope, false)
 }
 
+/// As [`catalog`], at the service `control` already names. Never finds or
+/// observes another one.
+pub(super) fn catalog_on(
+    cx: &Context,
+    control: ServiceControl,
+    selection: &Selection,
+    scope: &ReadScope,
+) -> Result<CatalogScope, ErrorLine> {
+    if cx.io.window.is_some() {
+        return Err(catalog_scope_error());
+    }
+    catalog_at(control, selection, scope, false)?.ok_or_else(catalog_scope_error)
+}
+
 pub(super) fn catalog_with_root(
     cx: &Context,
     selection: &Selection,
@@ -541,7 +556,7 @@ pub(super) fn catalog_with_root(
     if cx.io.window.is_some() || !scope.sets.is_empty() || scope.workspace.is_some() {
         return Err(catalog_scope_error());
     }
-    let control = super::window_control_path(selection)?;
+    let control = super::observed_control(selection)?;
     catalog_at(control, selection, scope, require_root)?.ok_or_else(catalog_scope_error)
 }
 
@@ -553,7 +568,7 @@ pub(super) fn catalog_for_record_list(
     if cx.io.window.is_some() || scope.sets.len() > 1 || scope.workspace.is_some() {
         return Err(catalog_scope_error());
     }
-    let control = super::window_control_path(selection)?;
+    let control = super::observed_control(selection)?;
     catalog_at(control, selection, scope, false)?.ok_or_else(catalog_scope_error)
 }
 
@@ -572,7 +587,7 @@ struct CoveringIndex {
 pub(super) enum ImplicitScope {
     Window(CatalogScope),
     Workspace {
-        control: PathBuf,
+        control: ServiceControl,
         instance: Incarnation,
         workspace: String,
         default: WorkspaceDefault,
@@ -638,7 +653,10 @@ pub(super) fn implicit_catalog(
     folder_scope(&control, selection).map_err(|error| fail(cx, &error))
 }
 
-fn folder_scope(control: &Path, selection: &Selection) -> Result<Option<ImplicitScope>, ErrorLine> {
+fn folder_scope(
+    control: &ServiceControl,
+    selection: &Selection,
+) -> Result<Option<ImplicitScope>, ErrorLine> {
     let Some(catalog) = catalog_clock(control)? else {
         return Ok(None);
     };
@@ -751,7 +769,7 @@ fn ambiguous_folder_scope(covering: &[CoveringIndex]) -> ErrorLine {
     error
 }
 
-fn catalog_clock(control: &Path) -> Result<Option<Catalog<'_>>, ErrorLine> {
+fn catalog_clock(control: &ServiceControl) -> Result<Option<Catalog<'_>>, ErrorLine> {
     let health = crate::service::request(control, ControlMethod::Health, VERSION)?;
     let ControlResponse::Health { observation } = health else {
         return Err(crate::service::refusal(&health));
@@ -765,7 +783,7 @@ fn catalog_clock(control: &Path) -> Result<Option<Catalog<'_>>, ErrorLine> {
 }
 
 fn catalog_at(
-    control: PathBuf,
+    control: ServiceControl,
     selection: &Selection,
     scope: &ReadScope,
     require_root: bool,

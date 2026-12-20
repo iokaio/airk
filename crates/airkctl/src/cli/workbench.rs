@@ -88,7 +88,7 @@ pub(super) fn general(cx: &mut Context, selection: Selection, action: GeneralCom
             {
                 return fail(cx, &super::scope_selection::catalog_scope_error());
             }
-            let root = match super::window_control(cx, &selection) {
+            let root = match super::verified_control(cx, &selection) {
                 Ok(root) => root,
                 Err(code) => return code,
             };
@@ -477,8 +477,9 @@ fn open(_: &mut Context, _: Selection, _: Option<airk_core::index_catalog::Query
     crate::workbench::open()
 }
 
+/// The owner dispatcher can alter retained records, so it takes the full check.
 fn record_owner(cx: &mut Context, selection: &Selection) -> u8 {
-    let control = match super::control(cx, selection) {
+    let control = match super::verified_service(cx, selection) {
         Ok(control) => control,
         Err(code) => return code,
     };

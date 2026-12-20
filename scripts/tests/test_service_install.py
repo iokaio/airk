@@ -203,7 +203,11 @@ class ServiceInstallCheckTests(unittest.TestCase):
 
     def test_modern_lifecycle_contract_retains_scope_disconnect_and_exact_stop_fences(self):
         cases = [(fault, False) for fault in (None, "authority", "instance", "stop_pending", "envelope")]
-        cases += [(None, True), ("instance", True)]  # Split pair: airkctl user commands, airk U93 operations.
+        # Split pair: airk user commands, airksvc U93 operations. The agent read is refused; the CLI read is not.
+        cases += [(fault, True) for fault in (None, "instance", "envelope", "agent_read_admitted",
+                                              "refusal_discloses", "cli_read_failed", "cli_read_changed",
+                                              "api_extra_timing", "api_malformed", "api_no_text", "api_flag_missing",
+                                              "api_flag_not_boolean", "api_structured_changed")]
         for fault, split in cases:
             with self.subTest(fault=fault, split=split), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -223,7 +227,18 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 health = {"instance":"c" * 32,"runtime_sha256":"d" * 64}
                 clients, calls, enrollments = [], [], []
                 body = {"schema":"airk.agent.document/2","path":"sentinel.md","locations":[{"text":"Original source proof"}]}
-                envelope = {"content":[{"type":"text","text":json.dumps(body)}],"isError":False}
+                document = {"content":[{"type":"text","text":json.dumps(body)}],"isError":False}
+                refusal = {"error":{"code":"scoped_read_unavailable","message":"Open read refused: scoped_read_unavailable."}}
+                envelope = document
+                if split and fault != "agent_read_admitted":
+                    envelope = {"content":[{"type":"text","text":json.dumps(refusal)}],"structuredContent":refusal,"isError":True}
+                if fault == "refusal_discloses":
+                    envelope["path"] = "sentinel.md"
+                protected = document
+                if fault == "cli_read_failed":
+                    protected = {**document,"isError":True}
+                if fault == "cli_read_changed":
+                    protected = {"content":[{"type":"text","text":json.dumps({**body,"locations":[{"text":"Other"}]})}],"isError":False}
                 class Client:
                     def __init__(self, endpoint, selected_control, *, scope):
                         self_outer.assertEqual(selected_control, control)
@@ -246,7 +261,16 @@ class ServiceInstallCheckTests(unittest.TestCase):
                     def receive(self, identifier): return self.responses.pop(identifier)
                     def api_read(self, tool, arguments, *_):
                         self_outer.assertEqual((tool, arguments), ("read_document", {"path": "sentinel.md"}))
-                        return {**envelope,"future_provenance":{"unselected":True}} if fault == "envelope" else envelope
+                        # Only the JSON API reply differs; the MCP refusal stays exact.
+                        return {
+                            "envelope": {**envelope,"future_provenance":{"unselected":True}},
+                            "api_extra_timing": {**envelope,"request_id":"fixture"},
+                            "api_malformed": {**envelope,"content":[{"type":"text","text":"not JSON"}]},
+                            "api_no_text": {**envelope,"content":[]},
+                            "api_flag_missing": {key:value for key,value in envelope.items() if key != "isError"},
+                            "api_flag_not_boolean": {**envelope,"isError":1},
+                            "api_structured_changed": {**envelope,"structuredContent":{"error":{"code":"scoped_read_unavailable"}}},
+                        }.get(fault, envelope)
                     def close(self): self.closed = True
                 self_outer = self
                 def invoke(image, *arguments, input=None, rejected=False, timeout=None):
@@ -258,7 +282,8 @@ class ServiceInstallCheckTests(unittest.TestCase):
                     elif split:
                         self.assertEqual(image, cli)
                         self.assertNotEqual(arguments[:2], smoke.INTERIM_SELECTOR)
-                        self.assertTrue(arguments[:2] == ("service", "rpc") or arguments[-1] == "index", arguments)
+                        self.assertTrue(arguments[:2] == ("service", "rpc") or arguments[-1] == "index"
+                                        or "read-document" in arguments, arguments)
                     else:
                         self.assertEqual(image, main)
                         self.assertNotEqual(arguments[:2], smoke.INTERIM_SELECTOR)
@@ -295,6 +320,11 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         credential.write_text("fixture owned reference"); ca.write_text("fixture owned CA reference")
                         return {"schema":1,"connection_id":requested["connection_id"],"selection":{"kind":"scoped","selection":authority},"credential_file":str(credential),"ca_certificate_file":str(ca)}
                     if arguments[-1] == "index": return {"job":{"id":"job-owned"}}
+                    if "read-document" in arguments:
+                        self.assertTrue(split)
+                        self.assertEqual(arguments, ("--service-runtime-dir", control, "read-document", "sentinel.md",
+                                                     "--index", "idx_original", "--output", "json"))
+                        return protected
                     action = arguments[1]
                     if action == "prepare-client": return {"launcher":None,"executable":str(main),"service_lifecycle_changed":False}
                     if action == "lifecycle":
@@ -341,19 +371,27 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         self.assertEqual(len(clients), 2)
                         self.assertNotEqual(clients[0].session, clients[1].session)
                         self.assertEqual(sum(arguments[:2] == ("runtime","lifecycle") for arguments,_ in calls),1)
+                        self.assertEqual(sum("read-document" in arguments for arguments,_ in calls), int(split))
                     elif fault == "authority":
                         with self.assertRaisesRegex(ValueError, "endpoint identity"):
                             smoke.modern_client_lifecycle(*args)
                     else:
-                        with self.assertRaisesRegex(RuntimeError, "authority|replaced|Stop|parity"):
+                        expected = {"agent_read_admitted":"MCP source read was not refused",
+                                    "refusal_discloses":"MCP source read was not refused",
+                                    **({"envelope":"JSON API source read was not refused"} if split else {}),
+                                    **{name:"JSON API source read was not refused" for name in (
+                                        "api_extra_timing", "api_malformed", "api_no_text", "api_flag_missing",
+                                        "api_flag_not_boolean", "api_structured_changed")},
+                                    "cli_read_failed":"source read failed", "cli_read_changed":"lost exact original"}
+                        with self.assertRaisesRegex(RuntimeError, expected.get(fault, "authority|replaced|Stop|parity")):
                             smoke.modern_client_lifecycle(*args, cli=cli)
                 self.assertTrue(all(client.closed for client in clients))
                 if split:
                     self.assertIn((cli, ("service", "rpc")), images)
-                    if fault != "instance":
+                    if fault is None:
                         self.assertIn((main, smoke.INTERIM_SELECTOR), images)
                     else:
-                        self.assertNotIn((main, smoke.INTERIM_SELECTOR), images, "Crossed endpoint refuses before a runtime mutation")
+                        self.assertNotIn((main, smoke.INTERIM_SELECTOR), images, "A failed check refuses before a runtime mutation")
                 self.assertEqual((source / "sentinel.md").read_bytes(),b"Original source proof\n")
 
     def test_complete_envelope_parity_normalizes_only_documented_timing(self):

@@ -182,10 +182,9 @@ fn endpoint_url(inputs: &Inputs<'_>) -> Option<String> {
         .and_then(|endpoint| endpoint["url"].as_str().map(str::to_owned))
 }
 
-fn observe<T>(inputs: &Inputs<'_>, read: impl FnOnce(&Observations<'_>) -> T) -> T {
-    let url = endpoint_url(inputs);
+fn observe<T>(url: Option<&str>, read: impl FnOnce(&Observations<'_>) -> T) -> T {
     let observations = Observations {
-        endpoint_url: url.as_deref(),
+        endpoint_url: url,
         path_exists: &config::path_exists,
         verified_launchers: &[],
         windows: cfg!(windows),
@@ -195,7 +194,13 @@ fn observe<T>(inputs: &Inputs<'_>, read: impl FnOnce(&Observations<'_>) -> T) ->
 
 /// Classify every recognized entry in the selected files.
 pub fn report(inputs: &Inputs<'_>) -> config::Report {
-    observe(inputs, |observations| {
+    report_at(inputs, endpoint_url(inputs).as_deref())
+}
+
+/// As [`report`], with the endpoint URL the command already asked for. One
+/// answer serves the whole command, so it never mixes two service instances.
+fn report_at(inputs: &Inputs<'_>, url: Option<&str>) -> config::Report {
+    observe(url, |observations| {
         let (user_files, mut blockers) = if inputs.user {
             config::expand_user_files(&config::user_locations(Platform::host(), &user_env()))
         } else {
@@ -573,9 +578,9 @@ fn project_root_of<'a>(
 /// `"toolTimeoutSec"`). `_replacement` (`--connection-id`) is ignored:
 /// connections no longer exist.
 pub fn repair(inputs: &Inputs<'_>, _replacement: Option<Incarnation>) -> Result<Value, ErrorLine> {
-    let report = report(inputs);
     let url = endpoint_url(inputs)
         .ok_or_else(|| refused("the AIRK service's HTTPS endpoint is not available"))?;
+    let report = report_at(inputs, Some(&url));
     let mut actions = Vec::new();
     for entry in &report.entries {
         let Some(status) = entry.status else { continue };
@@ -646,7 +651,8 @@ pub fn remove(
     connection: Option<Incarnation>,
     selected: &[config::Entry],
 ) -> Result<Value, ErrorLine> {
-    let report = report(inputs);
+    let url = endpoint_url(inputs);
+    let report = report_at(inputs, url.as_deref());
     let entries = selected_entries(&report.entries, connection, selected)?;
     let mut actions = Vec::new();
     for entry in entries {
@@ -663,7 +669,7 @@ pub fn remove(
                 |source| {
                     let source = source.ok_or("configuration file disappeared")?;
                     if !selected.is_empty() {
-                        observe(inputs, |observations| {
+                        observe(url.as_deref(), |observations| {
                             config::revalidate_entry(source, entry, observations)
                         })?;
                     }
@@ -733,7 +739,7 @@ fn selected_entries<'a>(
 
 #[cfg(test)]
 mod retained_action_tests {
-    use super::{Inputs, config, remove};
+    use super::{Inputs, config, remove, repair, report};
     use serde_json::{Value, json};
     use std::{fs, path::Path};
 
@@ -773,6 +779,65 @@ mod retained_action_tests {
         let current: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
         assert_eq!(current["keep"], true);
         assert!(current["mcpServers"].get("airk").is_none());
+    }
+
+    /// One endpoint answer serves a whole repair or removal. A service that was
+    /// replaced in between cannot supply a second one.
+    #[test]
+    fn repair_and_removal_ask_the_service_once() {
+        use airk_ipc::endpoint::{Listener, endpoint, prepare_root, read_message, write_message};
+        use std::{sync::mpsc, time::Duration};
+        const WAIT: Duration = Duration::from_secs(60);
+
+        if !airk_ipc::test_support::enter_isolated_git_test() {
+            return;
+        }
+        let owner = tempfile::tempdir().unwrap();
+        let control = owner.path().canonicalize().unwrap().join("control");
+        prepare_root(&control).unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (sender, requests) = mpsc::channel();
+        let address = endpoint(&control, "control").unwrap();
+        let mut listener = runtime.block_on(async { Listener::bind(&address).unwrap() });
+        runtime.spawn(async move {
+            loop {
+                let mut stream = listener.accept().await.unwrap();
+                let request: airk_core::service::ControlRequest =
+                    read_message(&mut stream, WAIT).await.unwrap().unwrap();
+                sender
+                    .send(serde_json::to_value(&request.method).unwrap())
+                    .unwrap();
+                let answer = json!({"status": "agent_refused", "message": "fixture"});
+                write_message(&mut stream, &answer, WAIT).await.unwrap();
+            }
+        });
+        let asked = || requests.try_iter().collect::<Vec<Value>>();
+        let once = [json!({"agent_endpoint": {}})];
+
+        let fixture = config::EditableFixture::new();
+        let file = fixture.path().join(".mcp.json");
+        fs::write(&file, ORIGINAL).unwrap();
+        let inputs = Inputs {
+            control: &control,
+            ..removal_inputs(fixture.path())
+        };
+        let error = repair(&inputs, None).unwrap_err();
+        assert_eq!(
+            error.message,
+            "the AIRK service's HTTPS endpoint is not available"
+        );
+        assert_eq!(asked(), once);
+        let entries = report(&inputs).entries;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(asked(), once);
+        // The selected entry is checked again just before its edit.
+        let result = remove(&inputs, None, &entries).unwrap();
+        assert_eq!(result["actions"][0]["changed"], true, "{result}");
+        assert_eq!(asked(), once);
     }
 
     #[test]

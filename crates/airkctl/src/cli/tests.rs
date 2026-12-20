@@ -210,6 +210,7 @@ fn trim_doctor_owner_status_selects_only_the_resolved_project_free_index() -> an
         data_dir: None,
         collection: String::new(),
         collection_explicit: false,
+        service: Default::default(),
     };
     let mut grant = WindowScopeSelection {
         namespace: Incarnation::from_bytes([2; 16]),
@@ -311,6 +312,7 @@ fn missing_registration_guidance_distinguishes_an_explicit_read() {
         data_dir: None,
         collection: "default".into(),
         collection_explicit: false,
+        service: Default::default(),
     };
     assert_eq!(
         missing_registration_message(&selection, Some("airk_read_file")),
@@ -499,7 +501,7 @@ async fn reversed_indexed_line_range_names_both_arguments_and_keeps_native_resul
             };
             let code = call_resolved_at(
                 &mut cx,
-                control,
+                ServiceControl::explicit(control),
                 ToolSelection::Open {
                     index_ids: vec!["idx_22222222222222222222222222222222".parse().unwrap()],
                     index_set_ids: Vec::new(),

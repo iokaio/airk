@@ -2,8 +2,8 @@
 //! Workbench projections over the revision-checked owner settings routes.
 
 use super::super::{
-    Context, Output, Selection, agent_settings, control, fail, json_line, print_json,
-    record_disclosure, usage,
+    Context, Located, Output, Selection, agent_settings, control, fail, json_line, print_json,
+    record_disclosure, usage, verified_service,
 };
 use crate::{
     contract::ExitClass,
@@ -27,9 +27,10 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: Selection, action: Settin
             validate_file,
         } => super::super::settings_command(cx, selection, view, validate_file),
         SettingsCommand::Apply => {
-            let control = match super::super::window_control(cx, &selection) {
+            // The request can name a recording key, so it takes the full check.
+            let control = match Located::verified(&selection).and_then(Located::observe) {
                 Ok(control) => control,
-                Err(code) => return code,
+                Err(line) => return fail(cx, &line),
             };
             let request =
                 super::super::bounded(cx.io.stdin, airk_core::service::MAX_FRAME_BYTES as u64)
@@ -167,7 +168,7 @@ pub(super) fn records(cx: &mut Context, selection: Selection, action: RecordSett
             if full_text == Some(true) && warn(cx, DISCLOSURE_CAUTION).is_err() {
                 return ExitClass::Internal.code();
             }
-            let control = match control(cx, &selection) {
+            let control = match verified_service(cx, &selection) {
                 Ok(control) => control,
                 Err(code) => return code,
             };
@@ -221,8 +222,17 @@ fn apply(
     )
 }
 
+/// Capture and retention are recording controls and take the full check. The
+/// other keys `apply` writes are ordinary settings of the running service.
 fn settings(cx: &mut Context, selection: &Selection, method: ControlMethod) -> u8 {
-    let control = match control(cx, selection) {
+    let recording = matches!(&method, ControlMethod::AgentSettingsApplyOwner { request }
+        if request.changes.iter().any(|change| change.key.starts_with("workbench.records.")));
+    let control = if recording {
+        verified_service(cx, selection)
+    } else {
+        control(cx, selection)
+    };
+    let control = match control {
         Ok(control) => control,
         Err(code) => return code,
     };
