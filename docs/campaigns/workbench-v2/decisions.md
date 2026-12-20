@@ -219,3 +219,9 @@ The features and dependencies removed are `local-inference`, `bundled-model`, `g
 - **The `airk-inference` crate.** Nothing else depends on it, so T04c removes it in its manifest step (C5).
 
 The owner accepted the risk: a 1.9.x helper process that installer replacement missed is no longer tracked by AIRK.
+**Clarification (coordinator, 19 December 2026, within Decision 178).** The live checkpoint Packet schema 1 also stores a required provider completion witness. It ties that witness to the worker roster and exposes it in the checkpoint observation. The witness's only producer is the native completion ledger removed above. Without a further change, a service with no providers could not issue checkpoints.
+
+- New packets move to a new schema version without the witness, and the checkpoint observation is versioned with it.
+- Existing schema-1 packet files are not rewritten. They keep their current validation.
+
+No other persisted shape changes. The owner may revise this clarification.
