@@ -1511,3 +1511,10 @@ The coordinator did not accept the finding about the extra access right, because
 - A range over a whole hidden row could fail to say that it left out hidden cells.
 
 The coordinator checks this correction and lands T10 without a fifth Sol round, unless it changes more than these two points.
+
+**T06b part 1 review: CORRECT on three points** (P202/T06b/review/review.md 2BAAF2B3…F941). Rulings are in P202/T06b/lead/correction-r1-task.md (ctx_42e046b81bfc):
+- **Withheld branches.** Watching and the change witness also stop at a nested worktree whose rules are unavailable, so it no longer disturbs the rest of the folder. Every reply that shows coverage will name these branches.
+- **Stored roster.** A stored record that contradicts itself or passes its limits is refused.
+- **Marker checks.** A link in place of a Git control file is never read as absent. The coordinator did not require protection against a change between two metadata checks: no content is read, and the next full scan corrects the label.
+- **PDF files.** They are reported without being opened. The report before approval calls its counts likely, because it judges by file name.
+- **Git changes.** A `.git` entry that appears, disappears or is renamed starts a full scan. Ordinary Git commands do not. Changes inside `.git` wait for the periodic scan.
