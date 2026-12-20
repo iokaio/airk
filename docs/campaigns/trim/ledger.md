@@ -604,3 +604,109 @@ Still open for T04a:
 - the coordinator's shared pass on MCP Help, role admission and the VS Code README;
 - T04d stale script and journey references;
 - pdf-extract, which moves to C5.
+## T04b review ruled; correction batch r2 sent
+
+Antigravity ctx_05e889ccdfe9 completed its review: review/implementation-review.md, C7A13C97…2E44. The patch matches on all 183 paths, and the reviewer independently verified the 46 settings digest pins and the Balanced arithmetic. It reported five blockers and four deferred findings.
+
+Blockers:
+- **B1:** the VS Code editorSearch DOM test still expects scores.
+- **B2:** two Admin DOM tests still navigate to /manage/scoring.
+- **B3:** the Windows CLI golden was edited by hand.
+- **B4:** the `airksvc` help_guide.txt still describes the GTE and scorer smoke test.
+- **B5:** a `gte-model-tests` cfg is still live in candle_startup.rs, and the dead `scorer_startup_codes` remains.
+
+Deferred:
+- **D-1:** the VS Code package script tests fail.
+- **D-2:** the T04d list of stale references is incomplete.
+- **D-3:** cancellation and resources are not proved in one run, and a leftover fixture remains.
+- **D-4:** the arbiter-v3 assertion was lost.
+
+The ruling is in T04/T04b/implementation-review-ruling.md, SHA-256 735BF830…42F3:
+- B1, B2, B4 and B5 are accepted.
+- B3 is fixed by reverting the golden to HEAD. That file is dated history captured at 3baf6848.
+- D-1 moves to T04b, because these are the VS Code package's own tests for the surface T04b changes.
+- D-2 stays with T04d, but the lead completes the list in the receipt and fixes three prose references in its own area.
+- D-3: the test switches to RAII cleanup, and the coordinator removed the 73-byte leftover from trim-t04b-scoring-source-scratch. No combined end-to-end test is required; T05 repeats the check.
+- D-4 needs no action, because it has no surviving requirement under Decisions 72 and 176.
+
+The batch also rebases onto 879d51d6b. It was reopened on the same lead, ctx_e87ce91a8829, as a follow-up of ctx_8a2d31de20e4. The lead owns the target again and must clean the workspace members first.
+
+Review note: both reviewers so far missed checks that would fail. Grok missed the Nextest binary filter, and the lead's narrow DOM name filters skipped the broken files. From now on, the brief requires complete package test files rather than name-pattern subsets.
+## T04b r2 frozen; VS Code failures traced to T03
+
+T04b r2 is frozen at HEAD 879d51d6b:
+- patch 1AD773BF…80FC
+- delta BEAF23C1…E0E2
+- manifest 2219E04A…4603
+- receipt 30BCFA37…76E7
+
+The lead reports these results:
+- The rebased native tests passed 4 of 4.
+- The Admin package passed 877, with 5 fixture-gated skips.
+- In Chromium, the corrected B1 case passed, and both complete Admin DOM files passed.
+- The full VS Code package suite had 18 failures.
+
+The lead asked whether to defer the remaining failures. The coordinator ran `npm test --prefix packages/vscode` with Playwright Chromium in the main checkout at fdcc11c5c, which has the same code as 879d51d6b and contains no T04b changes. Result: exit 1 after 242 s; 873 tests, 854 passed, 17 failed, 2 skipped. The log is T04/T04b/coordinator-base-vscode/base-vscode-package.log.
+
+The 17 failures are exactly the candidate's 18 minus B1:
+- 8 Connect and serviceDialogs cases;
+- the Management mounting case;
+- the first-missing-step case;
+- the collapsed conversation case;
+- the editor permission controls;
+- the uncertain-turn Stop case;
+- the shipped editor shell;
+- two SCR-05 statement cases.
+
+T03 landed without the full VS Code package suite passing. These 17 failures are a T03 regression: the recording hooks, live conversation and turn controls, and the SCR-05 composer source were removed in 1db6bd124. They block the T04 checkpoint and need a T03a follow-up slice. They are not part of T04b.
+
+The Antigravity delta check is reopened on ctx_05e889ccdfe9.
+The T04b lead finished r2 (worker_done). The receipt was revised after the coordinator's base-run reply. Its SHA-256 is now 1BC2127A…71D4; the patch, delta and manifest are unchanged. The reviewer was given the new hash. The lead reports that no compiler processes remain and the shared target is released.
+
+## T04b r2 accepted; coordinator native validation started
+
+Antigravity's delta review accepted r2 (review/implementation-r2-review.md, 5DF627CE…FF9A). It found no new defects across 192 paths, and every drift, Help, rustfmt, diff and repository check passed.
+
+The coordinator checked the T04b worktree against the r2 candidate:
+- All 192 paths match the r2 manifest SHA-256 values (2219E04A…4603).
+- No other path has changed.
+- The r2 patch reverse-applies cleanly.
+
+The coordinator's own diff bytes hash differently from the lead's patch file because the diff was produced differently. File contents are the identity used.
+
+The lead's post-rebase Clippy covered only airk-core, airk-ipc and airk-cli. The coordinator is therefore running these checks on trim-t00-baseline\target, in background task b7mdf94c1 with output to T04/T04b/native-coordinator:
+- Clean of the 19 workspace members.
+- Workspace Clippy, model-free with test-i4-fixture.
+- Workspace Clippy with airk-cli/local-inference.
+- The four acceptance selectors.
+- Kernel `service_resources::` tests.
+## T04b GTE scoring removal landed locally
+
+The coordinator ran native validation in the T04b worktree on the r2 inputs. All 192 paths match the manifest. The shared target trim-t00-baseline\target ran with workspace members cleaned first and CARGO_INCREMENTAL=0. Logs are in T04/T04b/native-coordinator.
+
+Results:
+- **Clippy, model-free workspace** (all targets, no default features, airk-cli/test-i4-fixture, -D warnings): passed in 121.3 s.
+- **Clippy, workspace with airk-cli/local-inference:** passed in 121.2 s.
+  - The first attempt stopped in the airk-host build script, which needs the MiniLM payload and could not find it in the worktree.
+  - The rerun used AIRK_BUNDLED_MODEL_DIR pointing at the main checkout's verified target\local-vector-model. The build script checks that payload against the catalog.
+- **Model-free airk and airksvc build** with test-i4-fixture: passed in 99 s.
+- **Acceptance selectors:** 4 of 4 passed, 692 skipped, in 80.7 s.
+  - The selectors cover the retired settings keys, the unknown control method, delayed registry replies, and model-free full-read parity.
+  - TMP pointed at the checkout's -source-scratch sibling. AIRK_ISOLATED_FIXTURE_CLIENT pointed at the built airk.exe. AIRK_USAGE_MODE was disabled.
+  - Two earlier attempts failed on coordinator setup, not on the product: one had the wrong TMP and one had no client set. Their logs are kept.
+- **Kernel `service_resources::`:** 27 of 27 passed, in 79.2 s.
+- **Cleanup:** no processes left, 0 incremental entries, empty scratch.
+
+Main checkout:
+- The r2 patch applied cleanly. All 192 manifest SHA-256 values matched.
+- `git diff --check` was clean. The repository check passed on 7,245 files.
+- The i2, i3, workbench_packet and workbench_reads drift checks passed.
+- The two new generated Admin assets were added by path.
+
+The candidate is committed locally as 1fe8c2844 "Trim: remove GTE scoring" (191 files, 1,222 insertions and 11,285 deletions), signed off and not pushed. The restored Windows CLI golden has no change, which is why the commit has 191 files against 192 manifest paths. The T04b worktree was blob-identical to the commit; it was reset, fast-forwarded to 1fe8c2844 and is clean.
+
+Open follow-ups:
+- **T03 VS Code package failures:** the 17 failures recorded above.
+- **T04d stale references:** the list in the r2 receipt.
+- **GTE model directory:** the main checkout's target\local-vector-model\gte-reranker-modernbert-base (about 300 MB) is a disposable payload copy. Remove it in a cleanup pass.
+- **Combined cancellation check:** a single run combining cancellation with the resource snapshot is repeated at T05.
