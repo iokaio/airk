@@ -1552,3 +1552,7 @@ Limits accepted for 1.10, all around an interrupted setup:
 - If the user turns the old startup entry off, or deletes the new one, in the moment between two setup steps, the next setup run finishes the move and startup is on.
 - If another program takes the new entry's name during the interruption, the setup report names that entry, but AIRK's login status can still say registered.
 - A setup killed in the middle of a write can leave a partial file. The next setup refuses that folder and says what to do.
+
+**T06s r2 recheck: CORRECT on one point** (P202/T06s/review/r2-review.md B3553B8A…A835). All five earlier rulings hold. The last correction runs as ctx_a458734e7dd6, and the coordinator checks and lands it:
+- Setup could delete a file that it had just reported as unreadable, when that file had the name of its startup record. It now deletes only a valid record of its own.
+- Uninstall could refuse after an interrupted upgrade that had written the new receipt but not yet the startup entry. It now finishes.
