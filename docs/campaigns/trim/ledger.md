@@ -814,3 +814,24 @@ The T05 prep lead (ctx_f19bad4a3c77) finished: inventory.md 89C927E2…8041, rec
 - **Hold point:** crates/airk-installer runtime_install.rs:2678 and runtime_install/activation/rebuild.rs:429 still call airk_inference. C5 cannot remove the crate until those calls go. The coordinator schedules that smallest seam with C5 and keeps the predecessor stop-roster proof.
 
 An Antigravity Gemini 4 Neon high reviewer (ctx_49954e3f6be3, keep-open) started from review/task.md 3869A14A…4192.
+
+### T05 preparation review: changes required; r2 sent
+
+The Antigravity review (review.md AFFF8E43…0AFE) required changes: 6 blockers and 5 deferred items. Among them:
+
+- an invalid dev-check.py command and a Nextest filter that selects nothing;
+- 22 setup_role files and several airkctl and state-contract files missing from the writer split;
+- an infeasible Decision 178 witness (1.9.15 has no separate helper, and OS I/O tracing cannot prove SQLite table reads are absent);
+- C5's brief omitting activation/rebuild.rs:429;
+- stale T03 failure claims;
+- the in_place.rs conflict with Decision 176.
+
+Coordinator ruling (T05/prep/coordinator-ruling.md A58BD92B…4BCB):
+
+- **C5 scope:** C5 deletes both installer quiesce checks and the airk-installer dependency on airk-inference.
+- **1.9.x replacement:** follows installation-and-migration.md and Decision 176. The program location is kept, storage is new, previous data is left outside the new store, and nothing is reviewed in place.
+- **Persisted identities:** T05a proposes the exact identities before editing. The coordinator records them, and they go to the owner only if they depart from the design.
+- **Portable:** `service setup --portable` is retired in T05b, as the design says.
+- **Decision 178 witness:** the reviewer's three-part design is accepted.
+
+The r2 correction batch went to the same lead (follow-up ctx_dfe4a32ab2c7).
