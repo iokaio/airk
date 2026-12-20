@@ -797,3 +797,8 @@ Kept, because they are not indexes:
 - the install pointer in %LOCALAPPDATA%\AIRK
 
 WSL was not started for this. Its AIRK state can be removed the next time WSL runs for a task.
+### Parallel work: T05 preparation started; second Decision 178 clarification
+
+The owner asked for parallel work. A T05 preparation lead (Sol medium, read-only, keep-open) started in ctx_f19bad4a3c77. It runs on the clean checkout trim-t04b-scoring, fast-forwarded to 83ae0de89. Task: T05/prep/lead/task.md, SHA-256 ABA2FA3B…5C2B. It inventories install paths, the T05a and T05b writer split, acceptance cases (including Decision 178's replacement proof and the deferred combined cancellation run), the 1.9.15 fixture and the validation selectors. It runs no Cargo, builds or installs. T04c still owns the single Windows target. A reviewer starts when the inventory is frozen.
+
+T04c found that the legacy registry digest and empty_legacy still expect service_provider_drains. The coordinator approved the lead's proposal as a second clarification under Decision 178 (a4903de97): the table is retired and excluded from both functions, the digest is versioned, existing receipts are kept, and in-flight schema-1 operations are refused with fresh setup and rebuild as the recovery.
