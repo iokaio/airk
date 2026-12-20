@@ -1603,3 +1603,12 @@ Part 2 stores and shows the repositories and the omitted files. It starts after 
 - **Restart under contention.** If another process held the index lock for a long time while AIRK restarted, AIRK could give up on the folder until it was reset. It will keep trying.
 
 The writer also rebases onto c799626c0. Its compile gate is the first over T06f, T06s, T06b part 1 and T06a together.
+
+**T06a landed as 57700db34** (t06a-r3.patch 12F597CA…3D30, 133 files, and contract rows 6 to 8). The coordinator reviewed the changes since r2 against the four rulings and matched every file to the manifest. The compile gate passed on Windows. It was the first over T06f, T06s, T06b part 1 and T06a together. No test of the new behavior has run, and macOS and Linux are uncompiled.
+- Accepted: failed reads of a committed scan are counted under a key of their own, `scan:<project>`, in the existing registry table. Schema 13 is unchanged.
+- Accepted: while another process holds an index, AIRK tries to start that folder's worker again every two seconds and does not count it as a failure.
+- A long reply keeps the answer it had when the request ran, with the date of its check. The next read shows a later change.
+- For the phase pair: a plan whose reply nearly fills its byte limit can fail when `current` is replaced by the longer `changes_detected`. Test it and correct it if it happens.
+- No installer may be built from this commit on Windows before T06w lands.
+
+**Started:** T06w part 2 (P202/T06w/lead/part2-task.md) and T06b part 2 (P202/T06b/lead/part2-task.md). T06w lands first. T06c rebases onto this commit.
