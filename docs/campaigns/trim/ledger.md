@@ -1526,3 +1526,9 @@ The coordinator checks this correction and lands T10 without a fifth Sol round, 
 - On Windows, T06a is sound only together with T06w, so no installer is built between the two.
 
 **Screen change.** Admin and the VS Code summary show a short freshness sentence, with the date of the last check, beside the state of an index. The coordinator approves it under the standing delegation, and the owner sees it in the final installer.
+
+**T06f r2 recheck: CORRECT on two points** (P202/T06f/review/r2-review.md 6ACDB3A7…46DD). The last correction runs as ctx_2c17a0e90134, and the coordinator checks and lands it:
+- `init`, `doctor --index` and `service requests retry` could talk to a second service if the first was replaced halfway. They now keep the first one.
+- The program files stay open until their signature is checked. The coordinator did not require more. Only the same user could swap a file between two checks, and that user can also swap it afterwards. This is one documented limit.
+
+**1.9.201 evidence.** Sol checked the 66 recovered files. They support most claims that had no saved output. Still without one: the outer exit line of the first installer run, whether the old data was read, and that the portable copy opened exactly one browser tab. The lifecycle fixture has not passed its upgrade, rollback and uninstall steps, which the next installer test must run.
