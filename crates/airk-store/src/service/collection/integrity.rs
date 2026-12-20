@@ -9,7 +9,7 @@ pub mod census;
 mod lexical_repair;
 pub use lexical_repair::{
     LexicalAuditArm, LexicalAuditCursor, LexicalAuditDelivery, LexicalAuditWaiter,
-    LexicalSearchNomination, VerifiedLexicalRepair,
+    LexicalSearchNomination, MAX_RECENT_PATHS, VerifiedLexicalRepair,
 };
 pub mod verify;
 

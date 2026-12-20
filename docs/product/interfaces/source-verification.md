@@ -111,8 +111,10 @@ files before edits." and a dated sentence replaced it after a match; the user
 removed both that day, deciding that what an agent receives is content and
 file references without editorial (see the
 [Core contract](../../../crates/airk-core/src/verification/CONTRACT.md#plan-warnings-user-decision-27-november-2026)).
-Collection `freshness.live_source_verified` continues to be false: checking
-returned files does not verify the entire index.Serialized receipts are not signatures or transferable source-read authority.
+[Index freshness](../../architecture/service/service-freshness.md) is a separate
+answer. Every returned file can verify while the folder has new or changed files
+that the index does not hold. A reply whose check finds a changed or missing file
+does not call that folder `current`. Serialized receipts are not signatures or transferable source-read authority.
 
 ## Work and limits
 

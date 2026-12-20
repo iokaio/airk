@@ -41,8 +41,8 @@ def verify_payload(builder, binary, runtime_receipt, build):
 
 
 def scoped_source_work(clients, service, status, deadline):
-    """Measure owned scheduler metadata separately from scoped evidence privacy."""
-    clients.assert_scoped_freshness_private(status)
+    """Measure owned scheduler metadata separately from the folder's freshness."""
+    clients.assert_folder_freshness(status)
     project = service.projects["verification"]["binding"]
     progress = service.rpc({"progress": {"project": project}}, deadline=deadline)
     watch = service.rpc({"watch": {"project": project}}, deadline=deadline)
@@ -106,6 +106,7 @@ def run(args):
             for name, content in contents.items():
                 (root / name).write_bytes(content)
             with clients.Fixture(runtime, owner) as service:
+                assert service.single_image, "single_image_runtime_required"
                 service.register("verification", root, state)
                 service.rpc({"configure_watch": {"project": service.projects["verification"]["binding"], "enabled": False}})
                 service.configure("verification", {"operation": "vectors", "enabled": False})
@@ -137,13 +138,12 @@ def run(args):
                     cli_tools = {tool["name"].removeprefix("airk_"): tool for tool in cli_catalog["tools"]}
                     expected_native = {tool.removeprefix("airk_") for tool in clients.TOOLS}
                     expected_operations = expected_native - {"parse"}
-                    expected_cli = clients.MCP_TOOLS if service.single_image else expected_native
+                    expected_cli = clients.MCP_TOOLS
                     assert len(cli_catalog["tools"]) == len(expected_cli) and set(cli_tools) == expected_cli, "native_cli_tool_inventory_changed"
                     assert set(operations) == expected_operations, "canonical_operation_inventory_changed"
                     public_names = [tool["name"] for tool in catalog["tools"]]
                     assert len(public_names) == len(clients.MCP_TOOLS) and set(public_names) == clients.MCP_TOOLS, "public_tool_inventory_changed"
-                    if service.single_image:
-                        assert cli_tools == {tool["name"]: tool for tool in catalog["tools"]}, "complete_cli_mcp_catalog_mismatch"
+                    assert cli_tools == {tool["name"]: tool for tool in catalog["tools"]}, "complete_cli_mcp_catalog_mismatch"
                     compared = 0
                     cli_compared = 0
                     for tool in catalog["tools"]:
@@ -184,27 +184,21 @@ def run(args):
                             publication = token
                         return envelope, value, timing
 
-                    status_tool = "diagnostics" if service.single_image else "status"
-                    _, before_status, _ = call(status_tool, {})
-                    work_fields = ("state", "requested_watermark", "completed_watermark", "running_watermark", "source_job", "last_success_unix_ms")
+                    _, before_status, _ = call("diagnostics", {})
                     # A new frontend can initially expose a pending management
                     # observation even after the fixture's index job completed.
                     # Settle that observation before comparing source-work state.
                     settle_deadline = time.monotonic() + 20
                     report["source_work_warmup_observations"] = 1
                     while True:
-                        if service.single_image:
-                            settled, before_work, raw_work = scoped_source_work(clients, service, before_status, settle_deadline)
-                            report["source_work_before_raw"] = raw_work
-                        else:
-                            settled = before_status.get("freshness", {}).get("state") == "idle"
-                            before_work = {key: before_status.get("freshness", {}).get(key) for key in work_fields}
+                        settled, before_work, raw_work = scoped_source_work(clients, service, before_status, settle_deadline)
+                        report["source_work_before_raw"] = raw_work
                         if settled:
                             break
                         if time.monotonic() >= settle_deadline:
                             raise AssertionError("source_work_observation_did_not_settle")
                         time.sleep(.05)
-                        _, before_status, _ = call(status_tool, {})
+                        _, before_status, _ = call("diagnostics", {})
                         report["source_work_warmup_observations"] += 1
                     report["source_work_before"] = before_work
                     cases = [(name, "file_info", {"path": name}, [name]) for name in ("small.txt", "medium.txt", "large.txt")]
@@ -256,13 +250,10 @@ def run(args):
                     assert value["error"]["retryable"] is False
                     report["checks"]["require_mismatch_preserves_indexed_evidence"] = value["content_hash"] == hashlib.sha256(contents["small.txt"]).hexdigest()
                     (root / "small.txt").write_bytes(contents["small.txt"])
-                    _, after_status, _ = call(status_tool, {})
-                    if service.single_image:
-                        settled, after_work, raw_work = scoped_source_work(clients, service, after_status, time.monotonic() + 20)
-                        report["source_work_after_raw"] = raw_work
-                        assert settled, "verification_queued_source_work"
-                    else:
-                        after_work = {key: after_status.get("freshness", {}).get(key) for key in work_fields}
+                    _, after_status, _ = call("diagnostics", {})
+                    settled, after_work, raw_work = scoped_source_work(clients, service, after_status, time.monotonic() + 20)
+                    report["source_work_after_raw"] = raw_work
+                    assert settled, "verification_queued_source_work"
                     report["source_work_after"] = after_work
                     assert before_work == after_work, "verification_changed_source_work"
                     report["checks"]["source_work_identity_and_watermarks_unchanged"] = True

@@ -162,10 +162,10 @@ class ProducerTests(unittest.TestCase):
                  "automatic_retries_exhausted": False, "automatic_retry_canceled": False,
                  "requested_revision": 2, "completed_revision": 2, "observed_unix_ms": 1, "future": {"retained": True}}}
         service = SimpleNamespace(projects={"verification": {"binding": project}}, rpc=mock.Mock(side_effect=[progress, watch]))
-        clients = SimpleNamespace(assert_scoped_freshness_private=mock.Mock())
+        clients = SimpleNamespace(assert_folder_freshness=mock.Mock())
         settled, stable, raw = VERIFICATION.scoped_source_work(clients, service, {"freshness": "opaque"}, 123)
         self.assertTrue(settled)
-        clients.assert_scoped_freshness_private.assert_called_once_with({"freshness": "opaque"})
+        clients.assert_folder_freshness.assert_called_once_with({"freshness": "opaque"})
         self.assertEqual(raw, {"progress": progress, "watch": watch})
         changed = copy.deepcopy(watch); changed["observation"]["observed_unix_ms"] = 2
         service.rpc = mock.Mock(side_effect=[{**progress, "observed_unix_ms": 2}, changed])

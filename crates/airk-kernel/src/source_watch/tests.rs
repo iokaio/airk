@@ -73,8 +73,7 @@ fn directory_plan_with_policy(
         path_bytes: 0,
         usage: BTreeMap::new(),
         failures: BTreeMap::from([(project, vec![None])]),
-        publishing: false,
-        published_after: None,
+        ..Plan::default()
     };
     while !plan.step()? {}
     Ok((project, plan))
@@ -357,7 +356,8 @@ fn removing_an_ignored_watch_scope_keeps_its_parent_and_requests_source_reconcil
     watcher.install(binding(&root, &data, "ignore-scope")?)?;
     watcher.watched = initial.wanted.clone();
     watcher.force_rebind = false;
-    watcher.entries.get_mut(&project).unwrap().dirty = None;
+    // The first walk already asked for its scan.
+    watcher.entries.get_mut(&project).unwrap().announced = true;
     assert!(watcher.publish_plan(initial)?.is_none());
     assert!(watcher.entries[&project].dirty.is_none());
 
@@ -492,8 +492,7 @@ fn traversal_reports_a_disappeared_subdirectory_and_clears_on_the_next_successfu
         path_bytes: 0,
         usage: BTreeMap::new(),
         failures: BTreeMap::from([(project, vec![None])]),
-        publishing: false,
-        published_after: None,
+        ..Plan::default()
     };
     // A directory discovered by the parent disappears before its queued visit.
     while !plan.step()? {}
@@ -545,7 +544,14 @@ fn notice_rotation_and_acknowledgements_preserve_later_dirty_work() -> Result<()
                 }),
                 sequence: 0,
                 inflight: None,
-                periodic: now,
+                epoch: None,
+                broken: 0,
+                unwalked: None,
+                changes: 0,
+                closing: None,
+                closed: None,
+                announced: true,
+                reported: None,
             },
         );
     }
@@ -599,8 +605,7 @@ fn directory_budget_degrades_one_scope_without_adding_unbounded_native_registrat
         path_bytes: MAX_PATH_BYTES,
         usage: BTreeMap::new(),
         failures: BTreeMap::from([(project, vec![None])]),
-        publishing: false,
-        published_after: None,
+        ..Plan::default()
     };
     while !plan.step()? {}
     assert_eq!(plan.wanted.len(), MAX_DIRECTORIES);
@@ -625,8 +630,7 @@ fn four_project_plans_exceed_old_directory_limit_and_keep_scope_budgets_independ
         path_bytes: 0,
         usage: BTreeMap::new(),
         failures: BTreeMap::new(),
-        publishing: false,
-        published_after: None,
+        ..Plan::default()
     };
     for n in 0..4 {
         let root = base.join(format!("project-{n}"));

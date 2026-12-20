@@ -962,6 +962,12 @@ impl Kernel {
         }
         Ok(())
     }
+    /// The catalog identity of the folder this scoped session reads.
+    pub(crate) fn scoped_index_id(&self) -> Option<IndexId> {
+        self.read_scope
+            .as_ref()
+            .map(|scope| scope.authority.index_id())
+    }
     pub fn scoped_read_fingerprint(&self) -> Result<Option<Sha256Digest>> {
         self.read_scope
             .as_ref()
@@ -1162,7 +1168,7 @@ impl Kernel {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use airk_core::{identity::Incarnation, index_catalog::*};
 
@@ -1759,7 +1765,7 @@ mod tests {
         Ok(())
     }
     /// A window selection of one project over the whole of one source.
-    fn fixture(root: &str) -> SelectionReadAuthority {
+    pub(crate) fn fixture(root: &str) -> SelectionReadAuthority {
         let project = QueryProjectId::from_identity(Incarnation::from_bytes([1; 16]));
         let index = IndexId::from_identity(Incarnation::from_bytes([2; 16]));
         let source = SourceRootId::from_identity(Incarnation::from_bytes([3; 16]));

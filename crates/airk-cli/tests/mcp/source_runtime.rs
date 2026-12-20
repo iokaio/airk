@@ -62,8 +62,8 @@ fn wait_until(service: &crate::common::Service, state: &str, until: Instant) -> 
     );
     loop {
         // The owner-authenticated management path observes actual accepted jobs
-        // and source-intent watermarks. Scoped evidence freshness deliberately
-        // cannot expose this whole-project scheduler state, even in Full mode.
+        // and source-intent watermarks. Freshness in an evidence reply answers
+        // for the folder and carries no scheduler revisions, even in Full mode.
         let project = service.project.binding;
         let progress = service.request_until(ControlMethod::Progress { project }, until)?;
         let watch = service.request_until(ControlMethod::Watch { project }, until)?;

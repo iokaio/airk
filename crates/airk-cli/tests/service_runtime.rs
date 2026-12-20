@@ -696,7 +696,8 @@ fn unavailable_source_ancestor_keeps_retained_evidence_and_cancelable_typed_reco
         let stable_until = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             let sampled = body(connection.read_retry("airk_search".into(), serde_json::json!({"query":"copper harbor","mode":"lexical","include_status":true}).as_object().unwrap().clone()).await?)?;
-            if sampled["freshness"]["state"] == "unregistered" { break }
+            // The index predates the service, whose sample says nobody watches it.
+            if sampled["freshness"]["reason"] == "unwatched" { break }
             ensure!(tokio::time::Instant::now() < stable_until, "service freshness was not forwarded: {sampled}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -3038,6 +3039,7 @@ fn private_worker_channel_renews_only_the_live_scoped_generation() -> Result<()>
             &Control::RunJob {
                 identity,
                 allowance,
+                watch: None,
             },
         )?;
         ensure!(

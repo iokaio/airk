@@ -15,54 +15,6 @@ pub const MAX_LINEAGE_RECORDS: usize = 10_000;
 pub const MAX_LINEAGE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_LINEAGE_AGE_SECONDS: u64 = 90 * 24 * 60 * 60;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FreshnessState {
-    Unregistered,
-    Unavailable,
-    Idle,
-    Pending,
-    Running,
-    Paused,
-    Blocked,
-    Failed,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FreshnessObservation {
-    pub observed_unix_ms: u64,
-    /// Latest observed service source attempt; distinct from an index token.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_job: Option<Sha256Digest>,
-    pub state: FreshnessState,
-    pub requested_watermark: Option<u64>,
-    pub completed_watermark: Option<u64>,
-    pub running_watermark: Option<u64>,
-    pub last_success_unix_ms: Option<u64>,
-    pub error: Option<String>,
-    pub live_source_verified: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_inventory_unix_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_index: Option<IndexTimingObservation>,
-}
-
-/// Latest completed source pass, independent of live source freshness.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct IndexTimingObservation {
-    #[serde(default)]
-    pub completed_unix_ms: u64,
-    #[serde(default)]
-    pub path_scoped: bool,
-    #[serde(default)]
-    pub scan_extract_us: u64,
-    #[serde(default)]
-    pub publish_us: u64,
-    pub first_ready_us: Option<u64>,
-    pub fully_ready_us: Option<u64>,
-}
-
 /// Count events, resolver records and ancestry together, including detail records.
 /// The store supplies actual encoded bytes, not an estimated payload size.
 pub fn validate_lineage_budget(total_records: usize, encoded_bytes: usize) -> Result<()> {

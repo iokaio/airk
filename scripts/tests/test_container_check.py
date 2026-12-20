@@ -411,7 +411,7 @@ class ContainerCheckTests(unittest.TestCase):
         initial = {"index_state": "available", "collection": "project-a",
                    "read_scope": {"source": "named", "index_ids": scope["selection"]["index_ids"]},
                    "publication": {"token": "airk-r1:" + "a" * 32 + ":1:" + "b" * 64},
-                   "discovery_readiness": {"state": "ready"}, "freshness": {"state": "unavailable"}}
+                   "discovery_readiness": {"state": "ready"}, "freshness": {"state": "unknown", "reason": "evidence_unavailable", "checked_unix_ms": 1}}
         next_publication = {"collection": "project-a", "incarnation": "a" * 32, "generation": 2,
                             "revision": "c" * 64, "token": "airk-r1:" + "a" * 32 + ":2:" + "c" * 64}
         full = MagicMock(side_effect=[
@@ -433,7 +433,7 @@ class ContainerCheckTests(unittest.TestCase):
         status = {"index_state": "available", "collection": "project-a",
                   "read_scope": {"source": "named", "index_ids": scope["selection"]["index_ids"]},
                   "publication": {"token": "airk-r1:" + "a" * 32 + ":1:" + "b" * 64},
-                  "discovery_readiness": {"state": "ready"}, "freshness": {"state": "unavailable"}}
+                  "discovery_readiness": {"state": "ready"}, "freshness": {"state": "unknown", "reason": "evidence_unavailable", "checked_unix_ms": 1}}
         quick = MagicMock(return_value=status)
         full = MagicMock(return_value={**status, "discovery_readiness": {"state": "failed"}})
         with self.assertRaises(AssertionError):
@@ -668,7 +668,7 @@ class ContainerCheckTests(unittest.TestCase):
                             value["hits"] = [{"citation":{"path":"README.md", "content_hash":hashlib.sha256(original.read_bytes()).hexdigest()},"text":"authenticate"}] if collection == "project-a" else []
                         else:
                             value.update(index_state="available", files=2, discovery_readiness={"state": discovery},
-                                         freshness={"state": "unavailable"})
+                                         freshness={"state": "unknown", "reason": "evidence_unavailable", "checked_unix_ms": 1})
                         output = json.dumps(envelope(value))
                     elif tail == ("collections", "remove", "project-b", "--output", "json"):
                         self.assertFalse(check)

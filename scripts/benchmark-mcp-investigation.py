@@ -272,7 +272,7 @@ def observation(envelope):
             "definition_hint_pointers": sum(len(hint.get("matches", [])) for hint in hints if isinstance(hint, dict) and isinstance(hint.get("matches"), list)) if isinstance(hints, list) else 0,
             "discovery_state": state("discovery_readiness"),
             "freshness_state": state("freshness"),
-            "live_source_verified": freshness.get("live_source_verified") if isinstance(freshness, dict) else None,
+            "freshness_reason": freshness.get("reason") if isinstance(freshness, dict) else None,
             "source_verification": verification}
 
 

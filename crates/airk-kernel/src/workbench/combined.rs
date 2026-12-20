@@ -389,6 +389,99 @@ fn member_partial(value: &Value) -> bool {
     value["partial"] == true || value["structuredContent"]["partial"] == true
 }
 
+/// The canonical body of one adapter reply.
+fn reply_body(value: &Value) -> &Value {
+    value.get("structuredContent").unwrap_or(value)
+}
+
+/// A plan never says `current` for an index whose files its own source checks
+/// found changed or missing. Steps finish before the final check, so their
+/// combined replies are corrected here. This reads no file.
+fn withdraw_contradicted_members(result: &mut ResultEnvelope) -> Result<()> {
+    use airk_core::{
+        combined_reads::header_templates::{
+            HEADER_SCHEMA, SharedHeaderTemplates, materialize_header, share_native_headers,
+        },
+        verification::{contradicted_at, withdraw_current},
+    };
+    let mut contradicted = BTreeMap::<String, u64>::new();
+    for member in result
+        .steps
+        .iter()
+        .filter_map(|step| step.result.as_ref())
+        .chain(&result.member_verification)
+        .filter_map(|reply| reply_body(reply)["members"].as_array())
+        .flatten()
+    {
+        if let Some(index) = member["index_id"].as_str()
+            && let Some(observed) = contradicted_at(&member["result"])
+        {
+            let last = contradicted.entry(index.into()).or_default();
+            *last = observed.max(*last);
+        }
+    }
+    if contradicted.is_empty() {
+        return Ok(());
+    }
+    for reply in result
+        .steps
+        .iter_mut()
+        .filter_map(|step| step.result.as_mut())
+    {
+        let mut body = reply_body(reply).clone();
+        if body["schema"] != airk_core::combined_reads::COMBINED_READ_SCHEMA {
+            continue;
+        }
+        let table = (body["shared_values"]["schema"] == HEADER_SCHEMA)
+            .then(|| serde_json::from_value::<SharedHeaderTemplates>(body["shared_values"].clone()))
+            .transpose()?;
+        let mut changed = false;
+        let members = body["members"]
+            .as_array_mut()
+            .context("combined members are missing")?;
+        for member in members.iter_mut() {
+            if let Some(table) = &table {
+                member["result"] = materialize_header(table, &member["result"])?;
+            }
+            if let Some(observed) = member["index_id"]
+                .as_str()
+                .and_then(|index| contradicted.get(index))
+            {
+                changed |= withdraw_current(&mut member["result"], *observed);
+            }
+        }
+        if !changed {
+            continue;
+        }
+        if table.is_some() {
+            let mut bodies = members
+                .iter_mut()
+                .filter(|member| {
+                    ["complete", "exhausted"].contains(&member["outcome"].as_str().unwrap_or(""))
+                })
+                .map(|member| &mut member["result"])
+                .collect::<Vec<_>>();
+            let shared = share_native_headers(&mut bodies)?;
+            body["shared_values"] = serde_json::to_value(shared)?;
+        }
+        if let Some(fields) = body.as_object_mut() {
+            fields.retain(|key, value| key != "shared_values" || !value.is_null());
+            // The step's own delivery receipt covers the body as it was. The
+            // plan's receipt covers this one.
+            fields.remove("delivery_observation");
+        }
+        if reply.get("structuredContent").is_some() {
+            if let Some(text) = reply.pointer_mut("/content/0/text") {
+                *text = body.to_string().into();
+            }
+            reply["structuredContent"] = body;
+        } else {
+            *reply = body;
+        }
+    }
+    Ok(())
+}
+
 /// Execute each plan step once through the same combined native owner. An
 /// internal final verification callback receives only the bounded projection;
 /// it is not an exposed plan operator and cannot add query authority.
@@ -1002,6 +1095,7 @@ where
             report.result = None;
         }
     }
+    withdraw_contradicted_members(&mut result)?;
     result = if response_verification.is_some() {
         fit_verification_frame(result, 4096)?
     } else {
@@ -1053,6 +1147,7 @@ where
             result.status = "partial".into();
             result.completeness.push("Response source-verification observations are incomplete; complete member outcomes retained.".into());
         }
+        withdraw_contradicted_members(&mut result)?;
         ensure!(
             serde_json::to_vec(&result)?.len() <= plan.output.max_bytes,
             "complete combined verification receipt exceeds output budget"
@@ -1493,6 +1588,104 @@ mod tests {
             json!(index(2))
         );
         assert!(result.member_verification.is_some());
+        Ok(())
+    }
+
+    /// One combined reply about indexes 2 and 3, both `current`, with the
+    /// repeated header fields shared as the combined owner shares them.
+    fn both_current() -> Result<Value> {
+        let mut reply = fixture(2, "queue.rs");
+        let hits = reply["members"][0]["result"]["structuredContent"]["hits"].clone();
+        let mut bodies = [2, 3].map(|byte| {
+            json!({"collection":"c".repeat(600),"hits":hits,
+                "freshness":{"index_id":index(byte),"describes":"folder","state":"current",
+                    "checked_unix_ms":100 + u64::from(byte),
+                    "last_reconciled_unix_ms":100 + u64::from(byte)}})
+        });
+        let shared = airk_core::combined_reads::header_templates::share_native_headers(
+            &mut bodies.iter_mut().collect::<Vec<_>>(),
+        )?
+        .context("the repeated header is shared")?;
+        reply["shared_values"] = serde_json::to_value(shared)?;
+        reply["members"] = json!([2, 3].map(|byte| json!({"index_id":index(byte),
+            "outcome":"complete","result":bodies[usize::from(byte) - 2]})));
+        reply["ranking"][0]["result_pointer"] = "/members/0/result/hits/0".into();
+        reply["delivery_observation"] = json!({"receipt":{"result_digest":"original"}});
+        Ok(
+            json!({"content":[{"type":"text","text":reply.to_string()}],"structuredContent":reply,
+            "isError":false}),
+        )
+    }
+
+    /// Each member's answer, after the receiving client restored the header.
+    fn member_freshness(reply: &Value) -> Result<[Value; 2]> {
+        let table = serde_json::from_value(reply["shared_values"].clone())?;
+        let one = |member: usize| -> Result<Value> {
+            let body = airk_core::combined_reads::header_templates::materialize_header(
+                &table,
+                &reply["members"][member]["result"],
+            )?;
+            assert_eq!(body["collection"], "c".repeat(600));
+            assert_eq!(body["hits"].as_array().map(Vec::len), Some(1));
+            Ok(body["freshness"].clone())
+        };
+        Ok([one(0)?, one(1)?])
+    }
+
+    #[test]
+    fn a_plan_withdraws_current_only_for_the_index_its_final_check_contradicts() -> Result<()> {
+        let original = both_current()?;
+        for (state, index_two) in [
+            (
+                "missing",
+                json!({"index_id":index(2),"describes":"folder","state":"changes_detected",
+                    "checked_unix_ms":900,"last_reconciled_unix_ms":102}),
+            ),
+            (
+                "matched",
+                json!({"index_id":index(2),"describes":"folder","state":"current",
+                    "checked_unix_ms":102,"last_reconciled_unix_ms":102}),
+            ),
+        ] {
+            let result = run(execute(
+                request(json!({"schema":REQUEST_SCHEMA,"mode":"execute","text":"/search Queue"})),
+                selection(),
+                identity(),
+                |tool, _| {
+                    std::future::ready(Ok(if tool == "__airk_verify_projection" {
+                        json!({"schema":"airk.combined-verification/1","scope_identity":identity(),
+                            "partial":false,"members":[{"index_id":index(2),"reference_bindings":[],
+                            "result":{"source_verification":{"observed_to_unix_ms":900,
+                                "sources":[{"state":state}]}}}]})
+                    } else {
+                        original.clone()
+                    }))
+                },
+            ))?;
+            let reply = result.steps[0].result.as_ref().context("step result")?;
+            let body = &reply["structuredContent"];
+            assert_eq!(
+                member_freshness(body)?,
+                [
+                    index_two,
+                    json!({"index_id":index(3),"describes":"folder","state":"current",
+                        "checked_unix_ms":103,"last_reconciled_unix_ms":103})
+                ]
+            );
+            assert_eq!(
+                serde_json::from_str::<Value>(reply["content"][0]["text"].as_str().unwrap())?,
+                *body,
+                "both copies say the same"
+            );
+            // The step's digest no longer covers a corrected body.
+            assert_eq!(
+                body.get("delivery_observation").is_some(),
+                state == "matched"
+            );
+            if state == "matched" {
+                assert_eq!(*reply, original);
+            }
+        }
         Ok(())
     }
 }

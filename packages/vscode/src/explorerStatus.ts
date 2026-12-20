@@ -1,26 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ConnectionState, FreshnessState, IndexState, ProjectSummary, ReadRouteView, StatusSummary } from './explorerContracts';
+import type { ConnectionState, IndexState, ProjectSummary, ReadRouteView, SourceUpdate, StatusSummary } from './explorerContracts';
 import { comparePublicationVector } from './publications';
 import { observedConcurrency } from './indexingCatalog';
+import { folderFreshness, type FreshnessState } from './savedSourceObservation';
 
 type Value = Record<string, unknown>;
 const obj = (value: unknown): Value => value && typeof value === 'object' && !Array.isArray(value) ? value as Value : {};
 const count = (value: unknown): number | undefined => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T => allowed.find(entry => entry === value) ?? fallback;
 
-const FRESHNESS: readonly FreshnessState[] = ['unregistered', 'unavailable', 'idle', 'pending', 'running', 'paused', 'blocked', 'failed'];
+/** Worst first. */
+const FRESHNESS: readonly FreshnessState[] = ['unknown', 'changes_detected', 'refreshing', 'current'];
+const SOURCE_UPDATES: readonly SourceUpdate[] = ['failed', 'interrupted', 'running', 'pending', 'paused', 'unknown', 'idle'];
+
+/**
+ * The work that one folder's freshness report implies. A folder that nothing watches has none waiting. After a gap
+ * in watching, nobody knows whether changes wait, so the report names none.
+ */
+function sourceUpdate(freshness: Value): SourceUpdate {
+    if (freshness.state === 'refreshing') { return 'running'; }
+    if (freshness.reason === 'reconciliation_failed' || typeof freshness.failure === 'string') { return 'failed'; }
+    if (freshness.reason === 'paused') { return 'paused'; }
+    if (freshness.reason === 'reconciliation_interrupted') { return 'interrupted'; }
+    if (freshness.state === 'changes_detected' || freshness.reason === 'reconciliation_pending') { return 'pending'; }
+    return freshness.state === 'current' || ['unwatched', 'polled'].includes(String(freshness.reason)) ? 'idle' : 'unknown';
+}
 
 /** Prefer the complete MCP snapshot; use console metadata until it arrives. Never combine revisions. */
 export function indexContents(project: ProjectSummary, status?: StatusSummary) {
     if(status)return {...status};
     return {indexState:project.indexState,files:project.indexedFiles,chunks:undefined,
-        discoveryState:project.discoveryState,publication:project.publication,observedAt:project.observedAt,freshness:undefined};
+        discoveryState:project.discoveryState,publication:project.publication,observedAt:project.observedAt,sourceUpdate:undefined};
 }
 
-export function sourceWorkExplanation(freshness?:string):string {
+export function sourceWorkExplanation(update?:SourceUpdate):string {
     return ({pending:'More saved changes are waiting to be indexed.',running:'Updating the text index from saved source changes.',
-        paused:'Source updates are paused.',blocked:'Source updates are blocked; see the current issue below.',failed:'The latest source update failed; the published snapshot is shown above.',
-        idle:'No source update is currently reported as pending. This does not verify unsaved or live file contents.'} as Record<string,string>)[freshness??'']??'Current source-update status has not been reported in this observation.';
+        paused:'Source updates are paused.',interrupted:'The latest source update did not finish; the published snapshot is shown above.',failed:'The latest source update failed; the published snapshot is shown above.',
+        idle:'No source update is currently reported as pending. This does not verify unsaved or live file contents.'} as Record<string,string>)[update??'']??'Current source-update status has not been reported in this observation.';
 }
 
 /** airk_status payload → published readiness summary. Unknown or absent values stay unknown. */
@@ -40,7 +55,7 @@ export function statusSummary(payload: Value, observedAt = Date.now(), rawPayloa
     const summary: StatusSummary = {
         indexState,
         ...(Object.keys(obj(payload.legacy_adoption)).length ? { legacyAdoption: structuredClone(obj(payload.legacy_adoption)) } : {}),
-        freshness: pick(freshness.state, FRESHNESS, 'unknown'),
+        freshness: folderFreshness(freshness), sourceUpdate: sourceUpdate(freshness),
         observedAt,
         ...(Array.isArray(payload.retired_vector_inputs) ? {
             retiredVectorInputs: payload.retired_vector_inputs.filter((name): name is string => typeof name === 'string'),
@@ -52,7 +67,6 @@ export function statusSummary(payload: Value, observedAt = Date.now(), rawPayloa
         ...(count(payload.files) !== undefined ? { files: count(payload.files) } : {}),
         ...(count(payload.chunks) !== undefined ? { chunks: count(payload.chunks) } : {}),
         ...(typeof discovery.state==='string' ? {discoveryState:discovery.state.slice(0,64)} : {}),
-        ...(typeof freshness.live_source_verified === 'boolean' ? { liveSourceVerified: freshness.live_source_verified } : {}),
         ...('versions_match' in runtime ? { versionsMatch: typeof runtime.versions_match === 'boolean' ? runtime.versions_match : null } : {}),
         ...(runtime.mcp_frontend || runtime.index_worker ? { runtimeVersions } : {}),
         ...(typeof progress.phase === 'string' ? { workPhase: progress.phase.slice(0, 64) } : {}),
@@ -86,12 +100,16 @@ function combinedStatusSummary(payload: Value, observedAt: number, rawPayload: V
         const value = usable.reduce((total, member) => total + member.status[key]!, 0);
         return Number.isSafeInteger(value) ? value : undefined;
     };
-    const freshness = (['failed', 'blocked', 'running', 'pending', 'paused', 'unavailable', 'unregistered', 'unknown', 'idle'] as const)
-        .find(state => members.some(member => member.status.freshness === state)) ?? 'unknown';
+    // The weakest folder speaks for all of them, and among equals the one whose check is oldest or undated.
+    const reports = members.map(member => member.status.freshness);
+    const weakest = FRESHNESS.find(state => reports.some(report => report.state === state));
+    const freshness = reports.filter(report => report.state === weakest)
+        .sort((left, right) => (left.checkedAt ?? 0) - (right.checkedAt ?? 0))[0] ?? folderFreshness(undefined);
+    const update = SOURCE_UPDATES.find(state => members.some(member => member.status.sourceUpdate === state)) ?? 'unknown';
     const partial = !complete || payload.partial === true;
     return {
         indexState: usable.length ? 'available' : members.length && members.every(member => member.status.indexState === 'unavailable') ? 'unavailable' : 'unknown',
-        freshness, observedAt, liveSourceVerified: false,
+        freshness, sourceUpdate: update, observedAt,
         ...(sum('files') !== undefined ? { files: sum('files') } : {}), ...(sum('chunks') !== undefined ? { chunks: sum('chunks') } : {}),
         ...(observedConcurrency(payload.query_concurrency) !== undefined ? { queryConcurrency: observedConcurrency(payload.query_concurrency) } : {}),
         combined: { available: usable.length, total: rows.length, partial,
@@ -146,13 +164,13 @@ export function headline(connection: ConnectionState, status: StatusSummary | un
     if (!status) { return { word: connection === 'degraded' ? 'degraded' : 'ready', severity: connection === 'degraded' ? 'warn' : 'info' }; }
     if (status.combined?.partial) { return { word: status.combined.available ? 'partial indexes' : 'member status unknown', severity: 'warn' }; }
     if (status.indexState !== 'available') {
-        if (work.pendingJobState === 'pending' || status.freshness === 'pending' || status.freshness === 'running') { return { word: 'indexing…', severity: 'info' }; }
+        if (work.pendingJobState === 'pending' || status.sourceUpdate === 'pending' || status.sourceUpdate === 'running') { return { word: 'indexing…', severity: 'info' }; }
         if (status.indexState === 'unknown' && status.indexError) { return { word: `not readable (${status.indexError})`.slice(0, 96), severity: 'warn' }; }
         return { word: 'index unavailable', severity: 'warn' };
     }
-    if (status.freshness === 'failed' || status.freshness === 'blocked') { return { word: 'attention', severity: 'error' }; }
+    if (status.sourceUpdate === 'failed' || status.sourceUpdate === 'interrupted') { return { word: 'attention', severity: 'error' }; }
     if (connection === 'degraded') { return { word: 'degraded', severity: 'warn' }; }
-    if (status.freshness === 'running' || status.freshness === 'pending') { return { word: 'indexing', severity: 'info' }; }
+    if (status.sourceUpdate === 'running' || status.sourceUpdate === 'pending') { return { word: 'indexing', severity: 'info' }; }
     return { word: 'ready', severity: 'ok' };
 }
 

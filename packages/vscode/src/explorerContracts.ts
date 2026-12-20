@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Window scope and shared evidence types used by the Workbench and browser Admin.
+import type { FolderFreshness } from './savedSourceObservation';
+
 export interface CapturedLifecycleResponse {
     capturedAt:number; qualification:'historical_native_lifecycle_response';
     runtime:{installDir:string;controlDir:string;runtimeSha256:string}; namespace:string;
@@ -32,7 +34,8 @@ export type ConnectionState = 'connecting' | 'ready' | 'degraded' | 'disconnecte
 
 export type IndexState = 'not_registered' | 'not_indexed' | 'indexing' | 'available' | 'unavailable' | 'unknown';
 
-export type FreshnessState = 'unregistered' | 'unavailable' | 'idle' | 'pending' | 'running' | 'paused' | 'blocked' | 'failed' | 'unknown';
+/** What the same report says about the latest indexing of saved changes. */
+export type SourceUpdate = 'idle' | 'pending' | 'running' | 'paused' | 'interrupted' | 'failed' | 'unknown';
 
 
 export type EvidenceClass = 'E1' | 'E2' | 'E3' | 'E4';
@@ -84,8 +87,9 @@ export interface StatusSummary {
     readonly chunks?: number;
     readonly discoveryState?: string;
     readonly legacyAdoption?: Record<string, unknown>;
-    readonly freshness: FreshnessState;
-    readonly liveSourceVerified?: boolean;
+    /** Whether the index accounts for the saved files, with the date of the check. It is a separate claim from `indexState`. */
+    readonly freshness: FolderFreshness;
+    readonly sourceUpdate: SourceUpdate;
     readonly versionsMatch?: boolean | null;
     readonly runtimeVersions?: readonly FactRow[];
     readonly workPhase?: string;

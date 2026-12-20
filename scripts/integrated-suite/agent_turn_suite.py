@@ -587,7 +587,8 @@ class Suite:
                 status = status.get("structuredContent", status)
             if (status.get("publication") and status.get("discovery_readiness", {}).get("state") == "ready"
                     and status.get("semantic_readiness", {}).get("state") in {"ready", "disabled"}
-                    and status.get("freshness", {}).get("state") not in {"pending", "running", "failed", "blocked"}):
+                    and status.get("freshness", {}).get("state") not in {"refreshing", "changes_detected"}
+                    and status.get("freshness", {}).get("reason") not in {"reconciliation_pending", "reconciliation_failed", "reconciliation_interrupted"}):
                 return index
             time.sleep(.6)
         raise ProductFailure("The isolated fixture index did not publish within 75 seconds")

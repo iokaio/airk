@@ -432,7 +432,7 @@ test('Management mounts shared pages using scoped fixture responses and named co
   const source = 'src_' + '37'.repeat(16);
   const sourceRow = { kind: 'source', value: { id: source, index_id: index, owner: true, canonical_path: folder, aliases: [], enabled: true } };
   const running = { kind: 'job_running', job, job_kind: 'index', project: binding, sequence: 1, observed_unix_ms: timestamp };
-  const status = { index_state: 'available', health: 'ok', files: 248, chunks: 1000, freshness: { state: 'idle' } };
+  const status = { index_state: 'available', health: 'ok', files: 248, chunks: 1000, freshness: { state: 'current', checked_unix_ms: timestamp } };
   const replies = {
     'agents.endpoint': { status: 'agent_endpoint', endpoint: { url: 'http://127.0.0.1:9898/mcp', state: 'ready' }, manual: [] },
     'indexes.list': { status: 'projects', page: { revision: 1, projects: [], after: null } },

@@ -6,7 +6,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact
 import { TERMS } from '../../ui/src/terms';
 import { observeBrowserIndexStatus, type CallResult } from './api';
 import { describe, fromPreview, indexName, num, previewOf, ReviewedChange, type Reviewed, str, text, ui, type Rec } from './catalogChange';
-import { indexedFiles, IndexState, sourceFolder, indexTarget, useIndexStatuses, useKeptPages, type IndexStatuses } from './catalogList';
+import { indexedFiles, IndexFreshness, IndexState, sourceFolder, indexTarget, useIndexStatuses, useKeptPages, type IndexStatuses } from './catalogList';
 import { type Item } from './catalogRequests';
 import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
 import { readableFolderPath } from './folderPicker';
@@ -294,7 +294,7 @@ export function ProjectsPage(props: {
       {members.length ? ui.CompactTable({ label: 'Member indexes', rows: members, key: row => row.id, columns: [
         { label: 'Index', cell: row => row.item ? <button type="button" class="link" onClick={() => props.onOpenIndex(row.id)}>{row.name}</button> : row.name },
         { label: 'Source folder', cell: row => sourceFolder(row.item) },
-        { label: 'Status', cell: row => row.item ? <IndexState id={row.id} statuses={statuses} repair={() => props.onOpenIndex(row.id)} /> : 'Not found' },
+        { label: 'Status', cell: row => row.item ? <><IndexState id={row.id} statuses={statuses} repair={() => props.onOpenIndex(row.id)} />{' '}<IndexFreshness id={row.id} statuses={statuses} /></> : 'Not found' },
         { label: 'Files', cell: row => indexedFiles(row.id, statuses) },
         { label: 'Action', cell: row => <button type="button" class="link" aria-label={`Remove ${row.name}…`}
           onClick={() => start({ view: 'remove', index: row.id })}>Remove…</button> },

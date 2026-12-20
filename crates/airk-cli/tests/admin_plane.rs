@@ -49,7 +49,9 @@ fn native_full_and_summary_status_have_lexical_shape() -> Result<()> {
     let summary = kernel.status_summary()?;
     let complete = serde_json::to_value(kernel.status()?)?;
     for status in [summary, complete] {
-        assert_eq!(status["schema"], "airk.index.status/2");
+        assert_eq!(status["schema"], "airk.index.status/3");
+        assert_eq!(status["freshness"]["state"], "unknown");
+        assert_eq!(status["freshness"]["reason"], "unwatched");
         assert_eq!(status["files"], 1);
         assert_eq!(status["discovery_readiness"]["state"], "ready");
         assert!(status.get("semantic_readiness").is_none());

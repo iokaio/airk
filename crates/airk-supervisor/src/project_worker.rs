@@ -9,7 +9,7 @@ use crate::{
 };
 use airk_core::service::{ConnectionGrant, JobKind, JobOutcome, MAX_FRAME_BYTES, WorkerIdentity};
 use airk_kernel::{
-    Kernel,
+    Kernel, RefreshRequest,
     service_broker::{Broker, BrokerLimits, SessionPurpose},
 };
 use airk_store::service::{ProjectLease, registry::ServiceRegistry};
@@ -50,7 +50,7 @@ pub(crate) type Observation<'a> =
 /// Service functions the project owner calls but does not own. The service
 /// composition root supplies them (split plan G5), so this module depends on
 /// neither runtime metadata, installation nor reference-refresh control.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Hooks {
     /// Runtime bundle for an unscoped `airk_diagnostics` call.
     pub(crate) runtime_bundle: for<'a> fn(
@@ -66,6 +66,10 @@ pub struct Hooks {
         airk_core::service::ProjectBinding,
     )
         -> Result<Option<airk_core::rebuild::RebuildObservation>>,
+    /// The running watcher's reports, which a reader compares with its sample at
+    /// delivery. The project supervisor puts its own board here. A worker in a
+    /// process of its own has an empty one, so it never extends a dated check.
+    pub(crate) watch: crate::source_supervisor::ContinuityBoard,
 }
 struct State {
     control: std::path::PathBuf,
@@ -136,19 +140,25 @@ fn integrity_observation_code(error: &anyhow::Error) -> &'static str {
     }
 }
 
+/// One granted job, and how the folder was watched before its dispatch.
+type Dispatch = (
+    airk_core::service_resources::WorkAllowance,
+    Option<airk_core::index_freshness::WatchOpening>,
+);
+
 enum WorkTurn {
-    Run(airk_core::service_resources::WorkAllowance),
+    Run(Box<Dispatch>),
     ArmLexicalAudit,
     Closed,
 }
 
 async fn next_work_turn(
-    receiver: &mut mpsc::Receiver<airk_core::service_resources::WorkAllowance>,
+    receiver: &mut mpsc::Receiver<Dispatch>,
     lexical_audit: &Notify,
 ) -> WorkTurn {
     tokio::select! {
         biased;
-        work = receiver.recv() => work.map_or(WorkTurn::Closed, WorkTurn::Run),
+        work = receiver.recv() => work.map_or(WorkTurn::Closed, |work| WorkTurn::Run(Box::new(work))),
         _ = lexical_audit.notified() => WorkTurn::ArmLexicalAudit,
         _ = tokio::time::sleep(Duration::from_millis(200)) => WorkTurn::ArmLexicalAudit,
     }
@@ -170,6 +180,108 @@ fn incompatible_publication(kernel: &Kernel) -> Result<bool> {
     Ok(selected
         .require_service_current_format()
         .is_err_and(|error| error.is::<airk_store::index::IncompatibleIndex>()))
+}
+
+/// Someone else holds the collection, so a new owner could not learn what it
+/// opens. The owner left without settling or starting anything, and its start
+/// is repeated without a charge for as long as that lasts.
+#[derive(Debug)]
+pub(crate) struct CollectionHeld;
+impl std::fmt::Display for CollectionHeld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the collection is in use; its owner starts again shortly")
+    }
+}
+impl std::error::Error for CollectionHeld {}
+
+fn collection_contention(error: &anyhow::Error) -> bool {
+    use airk_store::current::{
+        CurrentGateContention, CurrentOpenContention, CurrentReadContention,
+    };
+    error.is::<airk_store::service::collection::SelectionContention>()
+        || error.is::<CurrentGateContention>()
+        || error.is::<CurrentReadContention>()
+        || error.is::<CurrentOpenContention>()
+}
+
+fn held(error: anyhow::Error) -> anyhow::Error {
+    if collection_contention(&error) {
+        error.context(CollectionHeld)
+    } else {
+        error
+    }
+}
+
+/// What a new owner must know before it settles a departed one's jobs: whether
+/// the index has an old format, and which rebuild it last selected.
+fn read_collection(
+    kernel: &Kernel,
+) -> Result<(
+    bool,
+    Option<airk_store::service::collection::RebuildReceipt>,
+)> {
+    let format = kernel
+        .refresh_service_snapshot()?
+        .require_service_current_format();
+    let incompatible = match format {
+        Err(error) if collection_contention(&error) => return Err(error),
+        format => format.is_err_and(|error| error.is::<airk_store::index::IncompatibleIndex>()),
+    };
+    Ok((incompatible, kernel.service_rebuild_receipt()?))
+}
+
+/// Settle what a departed owner left behind. A scan is committed together with
+/// its proof, so `stored` is asked before an interrupted scan job can run again.
+/// While it cannot answer, that job stays unsettled, and the returned time says
+/// when to call again. The folder's ordinary work budget limits those calls.
+fn recover_jobs(
+    runtime: &Path,
+    registry: &mut ServiceRegistry,
+    lease: &ProjectLease,
+    receipt: Option<&airk_store::service::collection::RebuildReceipt>,
+    stored: impl FnOnce() -> Result<Option<airk_core::index_freshness::Reconciliation>>,
+) -> Result<Option<Instant>> {
+    use airk_store::service::registry::CommittedScan;
+    let read = if registry.interrupted_scan(lease)? {
+        stored()
+    } else {
+        Ok(None)
+    };
+    let error = match read {
+        Ok(proof) => {
+            registry.recover_committed_jobs(lease, receipt, CommittedScan::Read(proof.as_ref()))?;
+            return Ok(None);
+        }
+        Err(error) => error,
+    };
+    let code = if error.is::<airk_store::current::CurrentReadContention>()
+        || error.is::<airk_store::current::CurrentOpenContention>()
+    {
+        "current_database_admission_busy".into()
+    } else {
+        airk_kernel::diagnostics::indexing_failure_code(&error)
+            .unwrap_or_else(|| "committed_scan_unreadable".into())
+    };
+    let _ = airk_host::service_logs::record_service_error(
+        runtime,
+        "committed_scan_recovery",
+        &code,
+        &error,
+    );
+    let now: u64 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?;
+    let next = registry.defer_committed_scan(lease, now)?;
+    registry.recover_committed_jobs(
+        lease,
+        receipt,
+        match next {
+            Some(_) => CommittedScan::Unread,
+            None => CommittedScan::Unreadable { code: &code },
+        },
+    )?;
+    Ok(next.map(|next| Instant::now() + Duration::from_millis(next.saturating_sub(now))))
 }
 
 fn observe_native_integrity(
@@ -721,6 +833,7 @@ fn execute(
     kernel: &Kernel,
     kind: JobKind,
     job: airk_core::identity::Sha256Digest,
+    request: RefreshRequest,
 ) -> Result<JobOutcome> {
     use airk_core::service_progress::WorkPhase;
     airk_kernel::service_execution::progress_phase(match kind {
@@ -750,13 +863,16 @@ fn execute(
     let kernel = &selected;
     match kind {
         JobKind::Index | JobKind::Reconcile => {
-            kernel.index_service_sources()?;
+            // Committed. Reading the publication back could only turn this
+            // success into a failure.
+            let (_, receipt) = kernel.refresh_service_sources(request)?;
+            Ok(JobOutcome::Succeeded {
+                revision: Some(receipt.proof.publication),
+            })
         }
-        JobKind::Vectors | JobKind::ModelSetup => {
-            return Ok(JobOutcome::Failed {
-                code: "retired_vector_job".into(),
-            });
-        }
+        JobKind::Vectors | JobKind::ModelSetup => Ok(JobOutcome::Failed {
+            code: "retired_vector_job".into(),
+        }),
         JobKind::Verify => unreachable!("service Verify owns its durable continuation"),
         JobKind::Recover
         | JobKind::Configure
@@ -766,18 +882,10 @@ fn execute(
         | JobKind::Repair => {
             unreachable!("handled outside ordinary execution")
         }
-        JobKind::Rebuild => {
-            return Ok(JobOutcome::Succeeded {
-                revision: Some(kernel.rebuild_service(job)?),
-            });
-        }
+        JobKind::Rebuild => Ok(JobOutcome::Succeeded {
+            revision: Some(kernel.rebuild_service_for(job, request)?),
+        }),
     }
-    Ok(JobOutcome::Succeeded {
-        revision: kernel
-            .status()?
-            .publication
-            .map(|publication| publication.token),
-    })
 }
 
 pub async fn run(hooks: Hooks) -> Result<()> {
@@ -869,7 +977,8 @@ pub(crate) async fn serve(
         Path::new(&registration.root),
         Some((&registration.data_root).into()),
         &registration.collection,
-    )?
+    )
+    .map_err(held)?
     .with_expected_source_policy(if scopes_required {
         registry
             .catalog_index_for_binding(init.project)?
@@ -879,7 +988,10 @@ pub(crate) async fn serve(
     } else {
         None
     })?
-    .with_service_freshness(identity)?
+    .with_service_freshness(identity, {
+        let (watch, project) = (hooks.watch.clone(), init.project);
+        Arc::new(move || watch.reading(project))
+    })?
     .with_retired_runtime_models(&init.runtime);
     let rebuild_control = init.runtime.clone();
     let rebuild_project = init.project;
@@ -896,9 +1008,21 @@ pub(crate) async fn serve(
             .install(Path::new(&registration.data_root), identity)?,
     }
     airk_kernel::service_execution::checkpoint()?;
-    let incompatible_index = incompatible_publication(&kernel)?;
-    let receipt = kernel.service_rebuild_receipt()?;
-    registry.recover_jobs_with_rebuild_receipt(&lease, receipt.as_ref())?;
+    let (incompatible_index, receipt) = read_collection(&kernel).map_err(held)?;
+    // An index in an old format cannot hold the record of a scan.
+    let mut unread_scan = recover_jobs(
+        &init.runtime,
+        &mut registry,
+        &lease,
+        receipt.as_ref(),
+        || {
+            if incompatible_index {
+                Ok(None)
+            } else {
+                kernel.stored_reconciliation()
+            }
+        },
+    )?;
     if !incompatible_index {
         source_configuration::recover(&kernel, &mut registry, &lease, init.engine)?;
     }
@@ -1046,9 +1170,15 @@ pub(crate) async fn serve(
     let jobs = tokio::task::spawn_blocking(move || -> Result<ServiceRegistry> {
         let mut last_integrity_failure = initial_integrity_failure;
         while !job_closing.load(Ordering::Acquire) {
-            let allowance =
+            // Until then no other job of this folder can be claimed.
+            if unread_scan.is_some_and(|at| Instant::now() >= at) {
+                unread_scan = recover_jobs(&init.runtime, &mut registry, &job_lease, None, || {
+                    kernel.stored_reconciliation()
+                })?;
+            }
+            let (allowance, watch) =
                 match work_runtime.block_on(next_work_turn(&mut work_receiver, &lexical_audit)) {
-                    WorkTurn::Run(allowance) => allowance,
+                    WorkTurn::Run(dispatch) => *dispatch,
                     WorkTurn::ArmLexicalAudit => {
                         let _ = kernel.arm_pending_lexical_audit(&mut registry, &job_lease);
                         continue;
@@ -1359,69 +1489,100 @@ pub(crate) async fn serve(
                                 std::thread::yield_now();
                             }
                         }
+                        let request = RefreshRequest {
+                            refresh: Some(airk_core::index_freshness::RefreshAttempt {
+                                job_id: job.id,
+                                attempt: job.attempts,
+                            }),
+                            explicit: registry.explicitly_requested(job.id, init.service)?,
+                            watch,
+                        };
                         let outcome = with_private_maintenance_log(&init.runtime, &warned, || {
-                            execute(&kernel, kind, job.id)
+                            execute(&kernel, kind, job.id, request)
                         })?;
-                        // Successful changes refresh console metadata while this exact job
-                        // still owns its fenced lease. Refreshing the UI must not require
-                        // a second Inspect job to see new counts or semantic readiness.
-                        if matches!(
+                        // What follows only describes a finished result. It cannot turn a
+                        // committed one into a failure.
+                        let committed = matches!(
                             kind,
                             JobKind::Index
                                 | JobKind::Reconcile
-                                | JobKind::Vectors
-                                | JobKind::ModelSetup
                                 | JobKind::Rebuild
                                 | JobKind::Repair
                                 | JobKind::Recover
-                        ) && matches!(outcome, JobOutcome::Succeeded { .. })
-                            && let Ok(snapshot) = kernel.inspect_service(identity.project)
-                        {
-                            let observed = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)?
-                                .as_millis()
-                                .try_into()?;
-                            let _ = registry.record_inspection(
-                                &job_lease, identity, job.id, observed, &snapshot,
+                        ) && matches!(outcome, JobOutcome::Succeeded { .. });
+                        let described = (|| -> Result<bool> {
+                            // Successful changes refresh console metadata while this exact job
+                            // still owns its fenced lease. Refreshing the UI must not require
+                            // a second Inspect job to see new counts or semantic readiness.
+                            if matches!(
+                                kind,
+                                JobKind::Index
+                                    | JobKind::Reconcile
+                                    | JobKind::Vectors
+                                    | JobKind::ModelSetup
+                                    | JobKind::Rebuild
+                                    | JobKind::Repair
+                                    | JobKind::Recover
+                            ) && matches!(outcome, JobOutcome::Succeeded { .. })
+                                && let Ok(snapshot) = kernel.inspect_service(identity.project)
+                            {
+                                let observed = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)?
+                                    .as_millis()
+                                    .try_into()?;
+                                let _ = registry.record_inspection(
+                                    &job_lease, identity, job.id, observed, &snapshot,
+                                );
+                            }
+                            // Inspection and plan preview must not turn a status
+                            // request into a complete current-object census. A
+                            // dedicated admitted maintenance job continues cleanup.
+                            if !matches!(
+                                kind,
+                                JobKind::Maintain
+                                    | JobKind::Index
+                                    | JobKind::Reconcile
+                                    | JobKind::Rebuild
+                                    | JobKind::Repair
+                                    | JobKind::Recover
+                                    | JobKind::Vectors
+                                    | JobKind::ModelSetup
+                            ) {
+                                return Ok(false);
+                            }
+                            airk_kernel::service_execution::progress_phase(
+                                airk_core::service_progress::WorkPhase::Retiring,
                             );
-                        }
-                        // Inspection and plan preview must not turn a status
-                        // request into a complete current-object census. A
-                        // dedicated admitted maintenance job continues cleanup.
-                        if !matches!(
-                            kind,
-                            JobKind::Maintain
-                                | JobKind::Index
-                                | JobKind::Reconcile
-                                | JobKind::Rebuild
-                                | JobKind::Repair
-                                | JobKind::Recover
-                                | JobKind::Vectors
-                                | JobKind::ModelSetup
-                        ) {
-                            return Ok(outcome);
-                        }
-                        airk_kernel::service_execution::progress_phase(
-                            airk_core::service_progress::WorkPhase::Retiring,
-                        );
-                        let (mut maintenance, maintenance_detail) = observe_maintenance(&kernel)?;
-                        maintenance.failed |= warned.get();
-                        let _ = registry.record_maintenance(&job_lease, &maintenance);
-                        let failed = kind == JobKind::Maintain && maintenance.failed;
-                        if failed {
-                            failure_detail = maintenance_detail;
-                        }
-                        completed_maintenance = Some(maintenance.clone());
-                        job_status
-                            .lock()
-                            .map_err(|_| anyhow::anyhow!("work status unavailable"))?
-                            .maintenance = Some(maintenance);
-                        if failed {
-                            Ok(JobOutcome::Failed {
+                            let (mut maintenance, maintenance_detail) =
+                                observe_maintenance(&kernel)?;
+                            maintenance.failed |= warned.get();
+                            let _ = registry.record_maintenance(&job_lease, &maintenance);
+                            let failed = kind == JobKind::Maintain && maintenance.failed;
+                            if failed {
+                                failure_detail = maintenance_detail;
+                            }
+                            completed_maintenance = Some(maintenance.clone());
+                            job_status
+                                .lock()
+                                .map_err(|_| anyhow::anyhow!("work status unavailable"))?
+                                .maintenance = Some(maintenance);
+                            Ok(failed)
+                        })();
+                        match described {
+                            Ok(true) => Ok(JobOutcome::Failed {
                                 code: "owned_retirement_failed".into(),
-                            })
-                        } else {
-                            Ok(outcome)
+                            }),
+                            Ok(false) => Ok(outcome),
+                            Err(error) if committed => {
+                                let _ = airk_host::service_logs::record_service_error(
+                                    &init.runtime,
+                                    "committed_job_description",
+                                    "committed_job_description_failed",
+                                    &error,
+                                );
+                                Ok(outcome)
+                            }
+                            Err(error) => Err(error),
                         }
                     })
                 };
@@ -1512,6 +1673,8 @@ pub(crate) async fn serve(
                             } else if error.is::<airk_kernel::service_projects::SourceUnavailable>()
                             {
                                 "source_unavailable"
+                            } else if error.is::<airk_kernel::SourceRootChanged>() {
+                                "source_root_changed"
                             } else if error.is::<airk_store::service::registry::SourceBoundary>() {
                                 "protected_source_boundary"
                             } else if error
@@ -1813,13 +1976,13 @@ pub(crate) async fn serve(
                         let renewed=expected==identity&&airk_kernel::service_execution::renew(identity).is_ok()&&state.broker.lock().map_err(|_|anyhow::anyhow!("query policy unavailable"))?.renew(identity,Instant::now(),Duration::from_secs(300)).is_ok();
                         replies.send(if renewed{Reply::Renewed}else{Reply::Failed})?;
                     },
-                    Some(Command::RunJob{identity:expected, allowance})=>{
+                    Some(Command::RunJob{identity:expected, allowance, watch})=>{
                         let accepted=!checkpoint_sealed && !state.quarantined() && expected==identity && allowance.identity==identity && allowance.validate().is_ok()
                             && !busy.swap(true, Ordering::AcqRel);
                         let accepted=if accepted {
                             airk_kernel::service_execution::activate(&allowance)?;
                             {let mut status=work_status.lock().map_err(|_|anyhow::anyhow!("work status unavailable"))?;status.active=Some(allowance.id);status.finished=None;status.failure=None;}
-                            work_sender.try_send(allowance).is_ok()
+                            work_sender.try_send((allowance, watch)).is_ok()
                         }else{false};
                         replies.send(if accepted{Reply::WorkAccepted}else{Reply::Failed})?;
                         idle=Instant::now();
@@ -1960,6 +2123,8 @@ mod vector_progress_tests {
 
 #[cfg(test)]
 mod diagnostic_tests;
+#[cfg(test)]
+mod recovery_tests;
 
 mod source_configuration;
 

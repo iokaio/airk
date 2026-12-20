@@ -47,6 +47,7 @@ mod razor;
 mod repository_binding;
 pub mod repository_discovery;
 mod repository_syntax;
+pub mod root_identity;
 mod scss;
 mod semantic_projection;
 mod source_read;

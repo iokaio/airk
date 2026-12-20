@@ -406,7 +406,7 @@ mod tests {
     fn bodies() -> Vec<Value> {
         (0..32).map(|n|json!({"collection":format!("fixture{n}"),"generation":2,"truncated":false,
         "request_id":format!("{n:032x}"),"publication":{"member":n},"execution":{"version":2,"served_mode":"lexical","requested_mode":"lexical"},
-        "freshness":{"observed_unix_ms":1000+n,"state":"unavailable","error":"original bounded fixture ".repeat(20),"live_source_verified":false},
+        "freshness":{"checked_unix_ms":1000+n,"state":"unknown","failure":"original bounded fixture ".repeat(20)},
         "scope_observation":{"schema":1,"fingerprint":format!("{n:064x}"),"grant":{"id":"original-fixture","revision":1},"members":[{"index_id":format!("index-{n}"),"source_revision":1,"policy_epoch":0}]},
         "hits":[{"citation":{"path":"api/one.rs","content_hash":"a".repeat(64)},"text":"original evidence"}],
         "source_verification":{"original_complete_receipt":n}})).collect()

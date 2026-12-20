@@ -62,6 +62,39 @@ pub(crate) fn envelope(read: &CurrentRead) -> Result<RevisionEnvelope> {
 #[derive(Default)]
 pub(crate) struct RequestPublication(std::sync::Mutex<Option<Arc<CurrentRead>>>);
 
+/// Whether source work needs a person. An unwatched folder is a normal choice,
+/// so it stays `ok`; its freshness says what is not known.
+///
+/// A caller who may not see the whole folder is told nothing here. Health that
+/// moved with the folder's work would reveal what its freshness withholds.
+fn health(
+    freshness: &airk_core::index_freshness::FolderFreshness,
+    discovery_failed: bool,
+) -> &'static str {
+    use airk_core::index_freshness::{
+        FreshnessCoverage, FreshnessReason as Reason, IndexFreshness as State,
+    };
+    if freshness.describes == FreshnessCoverage::Selection {
+        return "unknown";
+    }
+    if discovery_failed {
+        return "needs_attention";
+    }
+    match (freshness.state, freshness.reason) {
+        (State::Refreshing, _) => "updating",
+        (_, Some(Reason::ReconciliationFailed | Reason::ReconciliationInterrupted)) => {
+            "needs_attention"
+        }
+        (_, Some(Reason::Paused)) => "paused",
+        (State::ChangesDetected, _) | (_, Some(Reason::ReconciliationPending)) => "updating",
+        (
+            State::Unknown,
+            Some(Reason::NeverIndexed | Reason::WatchGap | Reason::EvidenceUnavailable) | None,
+        ) => "unknown",
+        (State::Current, _) | (State::Unknown, Some(Reason::Unwatched | Reason::Polled)) => "ok",
+    }
+}
+
 struct SearchPresentation<'a> {
     node: &'a airk_core::SearchNodeFilter,
     navigation: bool,
@@ -85,7 +118,7 @@ impl Kernel {
         let retired = self.retired_vector_inputs()?;
         let blocked = |error| {
             self.attach_rebuild_observation(serde_json::json!({
-                "schema": "airk.index.status/2",
+                "schema": crate::INDEX_STATUS_SCHEMA,
                 "version": env!("CARGO_PKG_VERSION"),
                 "health": "needs_attention",
                 "index_state": "unavailable",
@@ -95,7 +128,7 @@ impl Kernel {
                 "files": null,
                 "chunks": null,
                 "source_policy": source_policy,
-                "freshness": {"state":"blocked", "live_source_verified":false},
+                "freshness": self.unavailable_freshness(None),
                 "discovery_readiness": {"state":"unknown"},
                 "retired_vector_inputs": retired,
                 "index_error": error,
@@ -119,27 +152,17 @@ impl Kernel {
             .context("current collection configuration missing")?;
         mark("status_collection_metadata_finished");
         let discovery = super::progress::readiness_with_state(&read, &self.store, &state)?;
-        let freshness = self.changes_freshness();
-        let health = if discovery.state == airk_core::readiness::DiscoveryState::Failed {
-            "needs_attention"
-        } else {
-            match freshness.state {
-                airk_core::changes::FreshnessState::Failed
-                | airk_core::changes::FreshnessState::Blocked => "needs_attention",
-                airk_core::changes::FreshnessState::Pending
-                | airk_core::changes::FreshnessState::Running => "updating",
-                airk_core::changes::FreshnessState::Paused => "paused",
-                airk_core::changes::FreshnessState::Unavailable
-                | airk_core::changes::FreshnessState::Unregistered => "unknown",
-                airk_core::changes::FreshnessState::Idle => "ok",
-            }
-        };
+        let freshness = self.read_freshness(Some(&read), None, None);
+        let health = health(
+            &freshness,
+            discovery.state == airk_core::readiness::DiscoveryState::Failed,
+        );
         let mut result = serde_json::json!({
-            "schema":"airk.index.status/2", "version":env!("CARGO_PKG_VERSION"),
+            "schema":crate::INDEX_STATUS_SCHEMA, "version":env!("CARGO_PKG_VERSION"),
             "health":health, "index_state":"available", "collection":self.collection,
             "generation":read.head().sequence, "publication":{"token":envelope(&read)?.token},
             "files":state.counts.files, "chunks":state.counts.chunks,
-            "freshness":{"state":freshness.state,"live_source_verified":freshness.live_source_verified},
+            "freshness":freshness,
             "discovery_readiness":{"state":discovery.state}, "retired_vector_inputs":retired,
         });
         if let Some(source_policy) = source_policy {
@@ -322,7 +345,7 @@ impl Kernel {
         let discovery_readiness = super::progress::readiness(&read, &self.store)?;
         let rebuild = self.rebuild_metadata()?;
         Ok(Status {
-            schema: "airk.index.status/2",
+            schema: crate::INDEX_STATUS_SCHEMA,
             retired_vector_inputs: self.retired_vector_inputs()?,
             rebuild: rebuild.observation,
             rebuild_unavailable: rebuild.unavailable,
@@ -331,7 +354,7 @@ impl Kernel {
             source_availability: self.service_source_observation(),
             execution: self.execution_status()?,
             indexing: c.index_coverage(),
-            freshness: self.changes_freshness(),
+            freshness: self.read_freshness(Some(&read), None, None),
             retention: crate::maintenance::RetentionObservation {
                 policy: None,
                 last_maintenance: None,

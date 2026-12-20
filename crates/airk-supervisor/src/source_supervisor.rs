@@ -27,8 +27,10 @@ use std::{
     time::{Duration, Instant},
 };
 mod checkpoint;
+mod continuity;
 use airk_catalog_control::catalog_source_change_control::NativeMissingSourceEvent;
 pub(crate) use checkpoint::SourceCheckpointObservation;
+pub use continuity::ContinuityBoard;
 
 #[derive(Default)]
 struct Replies {
@@ -63,6 +65,27 @@ struct WatchReport {
 }
 enum Outgoing {
     Commands(Vec<Command>),
+}
+
+/// How often the supervisor asks for a scan that no notice prompted. The
+/// watcher asks for none on its own clock.
+const PERIODIC_SCAN: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScanTurn {
+    Wait,
+    /// A request left from before this service counts as the first one.
+    Covered,
+    Request,
+}
+
+/// Whether an enabled folder's next periodic scan is due.
+fn scan_turn(last: Option<Instant>, now: Instant, outstanding: bool) -> ScanTurn {
+    match last {
+        Some(last) if now.duration_since(last) < PERIODIC_SCAN => ScanTurn::Wait,
+        None if outstanding => ScanTurn::Covered,
+        _ => ScanTurn::Request,
+    }
 }
 
 /// In-process watcher control frames queue like bytes in a child's pipes.
@@ -182,6 +205,7 @@ fn record_watch_quarantine(log: &airk_host::service_logs::Log) {
 fn observe_replies(
     mut output: Box<dyn FrameSource<Reply>>,
     observed: &Mutex<Replies>,
+    board: &ContinuityBoard,
     ready: &SyncSender<Reply>,
     service: Incarnation,
     worker: Incarnation,
@@ -234,6 +258,10 @@ fn observe_replies(
                     break;
                 }
                 let released = matches!(reply, Reply::PolicyReleased { .. });
+                if !released {
+                    // The watcher has dropped the folder's watch.
+                    board.withdraw(project);
+                }
                 let Ok(mut observed) = observed.lock() else {
                     break;
                 };
@@ -256,7 +284,12 @@ fn observe_replies(
                 watched_directories,
                 projects,
                 pending_events,
+                emptied_ms,
             } => {
+                board.turn(
+                    worker,
+                    emptied_ms.and_then(crate::source_worker::clock_instant),
+                );
                 if !protocol::valid_pulse(watched_directories, projects, pending_events) {
                     break;
                 }
@@ -267,6 +300,15 @@ fn observe_replies(
                 observed.directories = Some(watched_directories);
                 observed.projects = Some(projects);
                 observed.pending = Some(pending_events);
+            }
+            Reply::Continuity {
+                project,
+                configuration_epoch,
+                continuity,
+            } => {
+                if !board.record(worker, project, configuration_epoch, continuity) {
+                    break;
+                }
             }
             Reply::RemovalResult {
                 project,
@@ -366,13 +408,19 @@ fn observe_replies(
             }
         }
     }
+    board.release(worker);
     if let Ok(mut observed) = observed.lock() {
         observed.alive = false;
     }
 }
 
 impl WatchChild {
-    fn start(root: &Path, service: Incarnation, pid: Arc<AtomicU32>) -> Result<Self> {
+    fn start(
+        root: &Path,
+        service: Incarnation,
+        pid: Arc<AtomicU32>,
+        board: ContinuityBoard,
+    ) -> Result<Self> {
         // Unknown predecessor capacity stays reserved until its OS lease releases.
         drop(SourceWatchLease::acquire(root)?);
         let worker = new_instance_id()?;
@@ -405,6 +453,7 @@ impl WatchChild {
             ..Replies::default()
         }));
         let observed = replies.clone();
+        board.adopt(worker);
         let (ready, handshake) = mpsc::sync_channel(2);
         let mut child = Self {
             process,
@@ -424,7 +473,7 @@ impl WatchChild {
             std::thread::Builder::new()
                 .name("airk-watch-replies".into())
                 .spawn(move || {
-                    observe_replies(Box::new(output), &observed, &ready, service, worker)
+                    observe_replies(Box::new(output), &observed, &board, &ready, service, worker)
                 })?,
         );
         let (sender, receiver) = mpsc::sync_channel::<Outgoing>(8);
@@ -782,6 +831,7 @@ pub struct SourceSupervisor {
     pub process_id: Arc<AtomicU32>,
     pub telemetry_complete: Arc<AtomicBool>,
     cache: Arc<Mutex<Cache>>,
+    continuity: ContinuityBoard,
     idle_safe: Arc<AtomicBool>,
     configuration_revision: Arc<AtomicU64>,
     missing_reporter: Arc<Mutex<Option<Arc<dyn MissingSourceReporter>>>>,
@@ -825,6 +875,8 @@ impl SourceSupervisor {
         let telemetry = telemetry_complete.clone();
         let cache = Arc::new(Mutex::new(Cache::default()));
         let state = cache.clone();
+        let continuity = ContinuityBoard::default();
+        let board = continuity.clone();
         let idle_safe = Arc::new(AtomicBool::new(false));
         let idle = idle_safe.clone();
         let configuration_revision = Arc::new(AtomicU64::new(0));
@@ -942,6 +994,7 @@ impl SourceSupervisor {
                         // Never wait for it here: it stops on its own thread and
                         // the poll above reaps it, or quarantines it, later.
                         if let Some(failed) = child.take() {
+                            board.release(failed.worker);
                             stopping = Some(StoppingWatch::new(failed, Instant::now()));
                         }
                         pid.store(0, Ordering::Release);
@@ -987,7 +1040,7 @@ impl SourceSupervisor {
                                 let results = std::mem::take(&mut replies.removal_results);
                                 for (project, (complete, failed)) in results {
                                     if removal_in_flight == Some(project) { removal_in_flight = None; }
-                                    if complete { failed_removals.remove(&project); log.record(airk_core::service_logs::LogKind::ProjectRemovalCompleted, Some(project), None); }
+                                    if complete { board.forget(project); failed_removals.remove(&project); log.record(airk_core::service_logs::LogKind::ProjectRemovalCompleted, Some(project), None); }
                                     else if failed && failed_removals.insert(project) { log.record(airk_core::service_logs::LogKind::ProjectRemovalFailed, Some(project), None); }
                                     else if !failed { failed_removals.remove(&project); }
                                 }
@@ -1072,6 +1125,7 @@ impl SourceSupervisor {
                                     configuration_epoch,
                                 ) {
                                     Ok(true) => {
+                                        board.forget(project);
                                         enabled.remove(&project);
                                         periodic.remove(&project);
                                         sent.remove(&project);
@@ -1141,6 +1195,11 @@ impl SourceSupervisor {
                                 }
                             }
                         }
+                        if let Some(active) = child.as_ref() {
+                            board.deliver_closes(active.worker, |project, job| {
+                                active.send(vec![Command::Close { project, job }]).is_ok()
+                            });
+                        }
                         if child.is_none() {
                             removal_in_flight = None;
                         }
@@ -1153,7 +1212,7 @@ impl SourceSupervisor {
                                             && stopping.is_none()
                                             && attempts < 3
                                             && Instant::now() >= retry
-                                            && let Ok(active) = WatchChild::start(&root, service, pid.clone())
+                                            && let Ok(active) = WatchChild::start(&root, service, pid.clone(), board.clone())
                                         {
                                             pid.store(active.process.id().unwrap_or(0), Ordering::Release);
                                             child = Some(active);
@@ -1193,16 +1252,17 @@ impl SourceSupervisor {
                                 }
                                 if project.observation.enabled {
                                     enabled.insert(id);
-                                    if periodic.get(&id).is_none_or(|time| {
-                                        time.elapsed() >= Duration::from_secs(300)
-                                    }) && ((!periodic.contains_key(&id)
-                                        && project.observation.requested_revision
-                                            > project.observation.completed_revision)
-                                        || registry
+                                    let outstanding = project.observation.requested_revision
+                                        > project.observation.completed_revision;
+                                    let now = Instant::now();
+                                    if match scan_turn(periodic.get(&id).copied(), now, outstanding) {
+                                        ScanTurn::Wait => false,
+                                        ScanTurn::Covered => true,
+                                        ScanTurn::Request => registry
                                             .source_changed(id, project.configuration_epoch)
-                                            .is_ok())
-                                    {
-                                        periodic.insert(id, Instant::now());
+                                            .is_ok(),
+                                    } {
+                                        periodic.insert(id, now);
                                     }
                                 } else {
                                     enabled.remove(&id);
@@ -1217,7 +1277,7 @@ impl SourceSupervisor {
                                     if !predecessor
                                         && registry.reset_native_watch_observations().is_ok()
                                     {
-                                        match WatchChild::start(&root, service, pid.clone()) {
+                                        match WatchChild::start(&root, service, pid.clone(), board.clone()) {
                                             Ok(active) => {
                                                 pid.store(active.process.id().unwrap_or(0), Ordering::Release);
                                                 child = Some(active);
@@ -1251,7 +1311,7 @@ impl SourceSupervisor {
                                             configuration_epoch: project.configuration_epoch,
                                         }])
                                         .and_then(|()| {
-                                            send_configuration(active, &project, &mut sent)
+                                            send_configuration(active, &project, &mut sent, &board)
                                         })
                                         .is_err()
                                     {
@@ -1360,11 +1420,16 @@ impl SourceSupervisor {
             process_id,
             telemetry_complete,
             cache,
+            continuity,
             idle_safe,
             configuration_revision,
             missing_reporter,
             policy_fences,
         })
+    }
+    /// What the running watcher can prove, for the owner that samples it.
+    pub fn continuity(&self) -> ContinuityBoard {
+        self.continuity.clone()
     }
     pub fn set_missing_reporter(&self, reporter: Arc<dyn MissingSourceReporter>) -> Result<()> {
         let mut current = self
@@ -1475,9 +1540,12 @@ fn send_configuration(
     child: &WatchChild,
     project: &WatchProject,
     sent: &mut BTreeMap<ProjectBinding, (u64, Option<Sha256Digest>)>,
+    board: &ContinuityBoard,
 ) -> Result<()> {
     let id = project.project.registration.binding;
     let epoch = project.configuration_epoch;
+    // Nothing watches a folder under a configuration that is no longer saved.
+    board.withdraw_other_configurations(id, epoch);
     if !project.observation.enabled {
         if sent.get(&id) != Some(&(epoch, None)) {
             child.send(vec![Command::Remove {
@@ -1543,6 +1611,24 @@ mod retry_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two folders, one with a request left from the previous service. The
+    /// folders do not affect each other, and only one timer asks for scans.
+    #[test]
+    fn periodic_scans_have_one_timer_per_folder() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert_eq!(scan_turn(None, at(0), true), ScanTurn::Covered);
+        assert_eq!(scan_turn(None, at(0), false), ScanTurn::Request);
+        for quiet in [0, 10, 299] {
+            assert_eq!(scan_turn(Some(at(0)), at(quiet), false), ScanTurn::Wait);
+            assert_eq!(scan_turn(Some(at(0)), at(quiet), true), ScanTurn::Wait);
+        }
+        assert_eq!(scan_turn(Some(at(0)), at(300), false), ScanTurn::Request);
+        assert_eq!(scan_turn(Some(at(120)), at(300), false), ScanTurn::Wait);
+        // Work that stays outstanding is asked for again, not forgotten.
+        assert_eq!(scan_turn(Some(at(0)), at(300), true), ScanTurn::Request);
+    }
 
     #[test]
     fn a_stuck_watcher_is_quarantined_with_its_lease_and_reaped_after_its_own_exit() -> Result<()> {

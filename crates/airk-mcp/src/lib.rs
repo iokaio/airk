@@ -1111,7 +1111,7 @@ impl AirkServer {
 
     #[tool(
         name = "airk_status",
-        description = "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
+        description = "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, index freshness, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. freshness says whether the index accounts for the saved files: current (as of checked_unix_ms), refreshing, changes_detected or unknown, with a reason. Does not start indexing or repair.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -1143,7 +1143,7 @@ impl AirkServer {
                 if airk_kernel::retrieval_retry::read_retry_hint(&error).is_some() {
                     return Err(error);
                 }
-                kernel.attach_rebuild_observation(serde_json::json!({"schema":"airk.index.status/2","version":env!("CARGO_PKG_VERSION"),"health":"unknown","index_state":"unavailable","publication":null,"files":null,"chunks":null,"freshness":kernel.changes_freshness(),"index_error":{"code":"index_status_unavailable","message":"Published index metadata could not be read. Use diagnostics for details."}}))
+                kernel.attach_rebuild_observation(serde_json::json!({"schema":airk_kernel::INDEX_STATUS_SCHEMA,"version":env!("CARGO_PKG_VERSION"),"health":"unknown","index_state":"unavailable","publication":null,"files":null,"chunks":null,"freshness":kernel.index_freshness(),"index_error":{"code":"index_status_unavailable","message":"Published index metadata could not be read. Use diagnostics for details."}}))
             })?;
             status["observed_unix_ms"] = serde_json::json!(std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64);
@@ -1672,9 +1672,9 @@ pub(crate) fn unavailable_status(
     work: Option<serde_json::Value>,
     message: &str,
 ) -> serde_json::Value {
-    serde_json::json!({"schema":"airk.index.status/2","collection":kernel.collection(),"index_state":"unavailable",
+    serde_json::json!({"schema":airk_kernel::INDEX_STATUS_SCHEMA,"collection":kernel.collection(),"index_state":"unavailable",
         "index_error":{"code":"index_status_unavailable","message":message.chars().take(1024).collect::<String>()},
-        "publication":null,"files":null,"chunks":null,"freshness":kernel.changes_freshness(),"runtime":runtime,"work":work})
+        "publication":null,"files":null,"chunks":null,"freshness":kernel.index_freshness(),"runtime":runtime,"work":work})
 }
 
 fn render<T: Serialize>(
@@ -1718,7 +1718,8 @@ fn render<T: Serialize>(
         });
         if let Some(publication) = publication {
             object.entry("freshness").or_insert_with(|| {
-                serde_json::to_value(kernel.changes_freshness()).unwrap_or(serde_json::Value::Null)
+                serde_json::to_value(kernel.publication_freshness(publication.token))
+                    .unwrap_or(serde_json::Value::Null)
             });
             if !object.contains_key("discovery_readiness") {
                 match readiness::observe_with_retry(
@@ -1783,6 +1784,8 @@ fn render<T: Serialize>(
                 Err(error) => verification_error = Some(error),
             }
         }
+        // A plan brings the receipts of its steps.
+        airk_core::verification::withdraw_contradicted_freshness(display);
         verification_failed |= airk_core::verification::mark_required_failure(display);
         // A verification fence may refuse this otherwise materialized read.
         // Do not acknowledge observations that the client never receives.
@@ -1861,7 +1864,7 @@ mod tests {
             "collection": "project-a",
             "hits": [{"citation":{"path":"src/a.cs","content_hash":"hash"}}],
             "truncated": true,
-            "freshness": {"live_source_verified":false},
+            "freshness": {"state":"current","checked_unix_ms":1},
             "discovery_readiness": {"state":"ready"},
             "discovery_readiness": {"state":"partial"},
             "indexing": {"level":"agent_lean", "note":"long explanation"}
@@ -1872,7 +1875,7 @@ mod tests {
         assert_eq!(response["truncated"], true);
         assert_eq!(response["discovery_readiness"]["state"], "partial");
         assert_eq!(response["indexing"]["level"], "agent_lean");
-        assert_eq!(response["freshness"]["live_source_verified"], false);
+        assert_eq!(response["freshness"]["state"], "current");
         assert!(response.get("freshness").is_some());
     }
 
@@ -1995,7 +1998,10 @@ mod tests {
             } else {
                 assert_eq!(body["items"][0]["name"], "authenticate");
             }
-            assert_eq!(body["freshness"]["live_source_verified"], false);
+            // Indexed here without a service: complete, but nothing watches it.
+            assert_eq!(body["freshness"]["state"], "unknown");
+            assert_eq!(body["freshness"]["reason"], "unwatched");
+            assert!(body["freshness"]["last_reconciled_unix_ms"].is_u64());
         }
         assert_eq!(kernel.status()?.generation, generation);
         Ok(())

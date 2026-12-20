@@ -247,6 +247,149 @@ async fn scope_observation_survives_actual_sessions_terse_errors_and_workbench_c
     Ok(())
 }
 
+/// Two agents read the same file through real MCP sessions while the folder
+/// works. One may read the whole folder and one only `public`.
+#[tokio::test]
+async fn a_limited_agent_learns_nothing_of_the_folders_work_from_a_read() -> Result<()> {
+    use airk_core::{
+        index_freshness::{
+            AttemptOutcome, FailureCode, RefreshAttempt, RefreshJob, SourceAttempt,
+            SourceObservation, WatchEvidence,
+        },
+        service::{ProjectRegistration, WorkerIdentity},
+    };
+    let temporary = tempfile::tempdir()?;
+    let root = temporary.path().join("source");
+    let data = temporary.path().join("data");
+    std::fs::create_dir_all(root.join("public"))?;
+    std::fs::create_dir(&data)?;
+    std::fs::write(root.join("public/a.rs"), "pub struct Public;\n")?;
+    std::fs::write(root.join("secret.rs"), "pub struct Secret;\n")?;
+    let (root, data) = (root.canonicalize()?, data.canonicalize()?);
+    let identity = WorkerIdentity {
+        service: Incarnation::from_bytes([1; 16]),
+        worker: Incarnation::from_bytes([2; 16]),
+        project: ProjectRegistration::new(
+            root.to_str().context("root")?.into(),
+            data.to_str().context("data")?.into(),
+            "paired".into(),
+        )?
+        .binding,
+        fencing_generation: 1,
+    };
+    let kernel = Kernel::open_service_collection(&root, Some(data), "paired")?
+        .with_service_freshness(identity, std::sync::Arc::new(|| None))?;
+    let (_, receipt) = kernel.refresh_service_sources(airk_kernel::RefreshRequest {
+        refresh: Some(RefreshAttempt {
+            job_id: Sha256Digest::from_bytes([1; 32]),
+            attempt: 1,
+        }),
+        explicit: true,
+        watch: None,
+    })?;
+    let checked = receipt.proof.completed_unix_ms;
+
+    let part = authority(&kernel)?;
+    let mut whole = part.clone();
+    whole.atoms[0].1.path = String::new();
+    let mut owner = local::LocalTools::new(kernel.clone()).await?;
+    let mut whole = owner
+        .selection_session_with_client(whole, ClientFamily::Cli)
+        .await?;
+    let mut part = owner
+        .selection_session_with_client(part, ClientFamily::Cli)
+        .await?;
+    let read = async |session: &local::LocalTools| -> Result<Value> {
+        let reply = session
+            .call(
+                "airk_list_files".into(),
+                json!({"prefix":"public","limit":10,"max_bytes":4096,"verification":"off",
+                    "response_mode":"full"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            )
+            .await?;
+        let body = payload(&reply)?;
+        assert_eq!(body["paths"], json!(["public/a.rs"]), "{body}");
+        Ok(body)
+    };
+
+    // A job that runs over files outside `public`, after an attempt that failed.
+    let running = "0303030303030303030303030303030303030303030303030303030303030303";
+    let idle = SourceObservation {
+        observed_unix_ms: 1,
+        watch: WatchEvidence::Off,
+        configuration_epoch: 1,
+        reading: None,
+        pending: false,
+        paused: false,
+        active: None,
+        attempt: Some(SourceAttempt {
+            job: Some(Sha256Digest::from_bytes([2; 32])),
+            attempt: Some(1),
+            outcome: AttemptOutcome::Failed,
+            publication: None,
+            failure: Some(FailureCode::StorageFull),
+        }),
+    };
+    let working = SourceObservation {
+        pending: true,
+        active: Some(RefreshJob {
+            job_id: Sha256Digest::from_bytes([3; 32]),
+            processed: 4,
+            total: Some(9),
+        }),
+        ..idle.clone()
+    };
+    for (sample, state, reason, job) in [
+        (
+            working,
+            "refreshing",
+            Value::Null,
+            json!({"job_id":running,"processed":4,"total":9}),
+        ),
+        (idle, "unknown", json!("reconciliation_failed"), Value::Null),
+    ] {
+        kernel.observe_service_freshness(identity, Some(sample))?;
+        let full = read(&whole).await?["freshness"].clone();
+        assert_eq!(full["describes"], "folder", "{full}");
+        assert_eq!(full["state"], state, "{full}");
+        assert_eq!(full["reason"], reason, "{full}");
+        assert_eq!(full["job"], job, "{full}");
+        // The failure code belongs to the folder's status, not to a read.
+        assert!(full.get("failure").is_none(), "{full}");
+        assert_eq!(full["last_reconciled_unix_ms"], checked, "{full}");
+
+        let reply = read(&part).await?;
+        let mut limited = reply["freshness"].clone();
+        let observed = limited
+            .as_object_mut()
+            .and_then(|fields| fields.remove("checked_unix_ms"))
+            .context("a dated answer")?;
+        assert!(observed.as_u64().is_some_and(|at| at >= checked));
+        assert_eq!(
+            limited,
+            json!({"index_id":"idx_02020202020202020202020202020202","describes":"selection",
+                "state":"unknown","reason":"evidence_unavailable"})
+        );
+        // No other field of the reply says what this one leaves out.
+        let text = reply.to_string();
+        for private in [
+            running,
+            "\"processed\"",
+            "storage_full",
+            "reconciliation_failed",
+        ] {
+            assert!(!text.contains(private), "{private}: {text}");
+        }
+    }
+    whole.close().await?;
+    part.close().await?;
+    owner.close().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn preserved_read_failure_retains_current_scope_fence_and_rejects_foreign_observation()
 -> Result<()> {

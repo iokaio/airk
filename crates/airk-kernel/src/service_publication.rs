@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Replacement coordination; selection, ownership and bytes stay in store.
-use crate::Kernel;
+use crate::{Kernel, RefreshRequest};
 use airk_core::identity::{RevisionToken, Sha256Digest};
 use airk_store::service::collection;
 use anyhow::{Context, Result, ensure};
@@ -106,6 +106,21 @@ impl Kernel {
         Ok(selected)
     }
     pub fn rebuild_service(&self, job: Sha256Digest) -> Result<RevisionToken> {
+        self.rebuild_service_for(
+            job,
+            RefreshRequest {
+                explicit: true,
+                ..RefreshRequest::default()
+            },
+        )
+    }
+    /// Build and verify a replacement index, then select it in one step. Its
+    /// own scan is recorded as the folder's check for `request`.
+    pub fn rebuild_service_for(
+        &self,
+        job: Sha256Digest,
+        request: RefreshRequest,
+    ) -> Result<RevisionToken> {
         self.source_policy_for_work()?;
         self.require_service_sources()?;
         let collection = self
@@ -147,7 +162,7 @@ impl Kernel {
         // Record actual replacement source work once, even if later verification
         // or manifest handoff fails. Job completion remains a separate receipt.
         next.observe_service_index(airk_core::usage::UsageOperation::Reindex, || {
-            next.index_current(true, true)
+            Ok(next.index_current_requested(true, true, request)?.0)
         })?;
         // Bounded pages authenticate retained sources/extractions and identify
         // one exact target revision. No live-source substitution is permitted.

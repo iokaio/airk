@@ -42,12 +42,12 @@ const tool = status => ({ status: 'tool_result',
   result: { content: [{ type: 'text', text: 'status' }], structuredContent: status, isError: false } });
 const ready = { version: '1.9.0', health: 'ok', index_state: 'available', publication: { token: 'p-17' },
   files: 1441, chunks: 20250,
-  freshness: { state: 'idle', live_source_verified: false } };
+  freshness: { state: 'current', checked_unix_ms: 1 } };
 const indexing = { version: '1.9.0', health: 'ok', index_state: 'available', publication: { token: 'p-3' },
   files: 312, chunks: 4100,
-  freshness: { state: 'running', live_source_verified: false } };
+  freshness: { state: 'refreshing', checked_unix_ms: 1 } };
 const failed = { version: '1.9.0', health: 'degraded', index_state: 'unavailable', publication: null, files: null, chunks: null,
-  freshness: { state: 'failed' },
+  freshness: { state: 'unknown', reason: 'reconciliation_failed', checked_unix_ms: 1, failure: 'source_unavailable' },
   index_error: { code: 'index_open_failed', retryable: false, message: 'The published snapshot could not be opened.' } };
 const starting = { version: '1.9.0', health: 'unknown', index_state: 'unknown', publication: null, files: null, chunks: null,
   requested_scope: { confirmed: false, selection: { index_ids: [STARTING] } },
@@ -55,7 +55,7 @@ const starting = { version: '1.9.0', health: 'unknown', index_state: 'unknown', 
     message: 'The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.',
     warm_up: { uptime_ms: 41000, startup_window_ms: 300000 } } };
 const warmed = { version: '1.9.0', health: 'ok', index_state: 'available', publication: { token: 'p-9' },
-  files: 58, chunks: 600, freshness: { state: 'idle', live_source_verified: false } };
+  files: 58, chunks: 600, freshness: { state: 'current', checked_unix_ms: 1 } };
 
 /** What the open index page states. Detailed coverage stays under Details. */
 const shown = index => `(() => {
@@ -189,9 +189,9 @@ test('index settings show the observed value and clear it when the selected sett
 // index only. Jobs, pause and watching are separate reads.
 const observed = { version: '1.9.1', health: 'unknown', index_state: 'available', publication: { token: 'p-4' },
   files: 12, chunks: 40, query_concurrency: 16,
-  freshness: { state: 'unavailable', live_source_verified: false } };
+  freshness: { state: 'unknown', reason: 'evidence_unavailable', checked_unix_ms: 1 } };
 const unpublished = { version: '1.9.1', health: 'unknown', index_state: 'unavailable', publication: null, files: null, chunks: null,
-  freshness: { state: 'unavailable', live_source_verified: false },
+  freshness: { state: 'unknown', reason: 'never_indexed', checked_unix_ms: 1 },
   index_error: { code: 'index_status_unavailable', retryable: false } };
 const jobOf = (kind, state) => ({ id: '9e'.repeat(32), kind, state });
 const setting = name => `(() => { const row = [...document.querySelectorAll('.setting')].find(node => node.checkVisibility() && node.querySelector('strong').textContent === ${JSON.stringify(name)});
@@ -299,7 +299,7 @@ test('a source folder change shows as indexing, and its folder as included once 
       case 'catalog.page': { const { kind } = input.catalog_page.request;
         return { page: { namespace, revision: 7, continuation: null, items: kind === 'indexes' ? [rows[0]] : kind === 'sources' ? [source('1a', true), source('2b', false)] : [] } }; }
       case 'catalog.detail': return { detail: { namespace, revision: 7, item: rows[0] } };
-      case 'indexes.status': return step === 'done' ? tool(observed) : step === 'failed before' ? tool({ ...observed, freshness: { state: 'failed' } })
+      case 'indexes.status': return step === 'done' ? tool(observed) : step === 'failed before' ? tool({ ...observed, freshness: { state: 'unknown', reason: 'reconciliation_failed', checked_unix_ms: 1, failure: 'source_unavailable' } })
         : { refusal: { status: 409, error: { code: 'scoped_read_unavailable', class: 'refused', retryable: false } } };
       case 'indexes.progress': return { status: 'progress', project, project_paused: step === 'paused', queued_jobs: [], observation: null,
         pending_job: step === 'done' ? null : jobOf('index', step === 'failed before' ? 'running' : 'pending') };
@@ -466,7 +466,15 @@ test('browser Admin Indexes shows readiness, file count and reported status from
     const expected = [[READY, 'Ready'], [INDEXING, 'Indexing'], [FAILED, 'Failed'], [STARTING, 'Service starting'], [REFUSED, 'Status unavailable']];
     for (const [index, state] of expected) await until(browser, `${tableStatus(index)} === ${JSON.stringify(state)}`, 'status of ' + index);
 
+    // The state says that the index can be searched. What stands beside it says whether it accounts for the saved files.
+    const beside = index => browser.evaluate(`document.querySelector('${list} tr:has([data-index-id="${index}"]) [data-field="freshness"]')?.textContent ?? null`);
+    assert.match(await beside(READY), /^Up to date \(checked [^)]+\)$/);
+    assert.match(await beside(INDEXING), /^May be out of date \(checked [^)]+\): saved changes are being indexed$/);
+    for (const index of [FAILED, STARTING, REFUSED, RETIRED]) assert.equal(await beside(index), null, index);
+
     await openStatus(browser, READY, 'ready-index');
+    const heading = '[...document.querySelectorAll(".page-facts > [data-field=freshness]")].filter(node => node.checkVisibility()).map(node => node.textContent)';
+    assert.match((await browser.evaluate(heading)).join(), /^Up to date \(checked [^)]+\)$/);
     assert.deepEqual(await browser.evaluate(shown(READY)), { item: 'ready-index', state: 'ready', readiness: 'Ready',
       files: { text: '1,441 files', value: '1441' },
       reason: null });

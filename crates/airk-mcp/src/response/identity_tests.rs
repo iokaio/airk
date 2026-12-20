@@ -45,7 +45,7 @@ fn status_receipts_do_not_cross_frozen_authority() {
 fn evidence(token: &str, collection: &str, incarnation: &str) -> Value {
     json!({"collection":collection,
         "publication":{"token":token,"incarnation":incarnation,"generation":7},
-        "freshness":{"state":"idle","observed_unix_ms":1,"live_source_verified":false},
+        "freshness":{"state":"unknown","reason":"watch_gap","checked_unix_ms":1},
         "discovery_readiness":{"state":"ready","committed_artifacts":1},
         "read":{"validator":"exact-source-validator","original_root":"/fictional/source",
             "publication":{"token":token,"incarnation":incarnation},

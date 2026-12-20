@@ -405,7 +405,7 @@ management/upgrade, retire or move to admin.
 | 11 | `ABOUT_LINKS` (93) | const | UI | Help on both shells |
 | 12 | `ConnectionState` (107) | type | UI | |
 | 13 | `IndexState` (108) | type | UI | derived display state |
-| 14 | `FreshnessState` (110) | type | WIRE | mirrors `airk_status.freshness.state` [I] |
+| 14 | `FolderFreshness` (110, now in `savedSourceObservation.ts`) | type | WIRE | mirrors `airk_status.freshness` (`airk.index.status/3`) with its dates and reason [I] |
 | 15 | `SemanticState` (111) | type | UI | derived |
 | 16 | `EvidenceClass` (113) | type | UI | |
 | 17 | `SearchMode` (114) | type | WIRE | native search mode values |

@@ -21,6 +21,7 @@ use airk_core::{
     },
     identity::{ArtifactId, Incarnation, Sha256Digest, framed_digest},
     index_catalog::PathScope,
+    index_freshness::ReconciledScan,
     publication::InventoryFile,
     scoped_reads::{CompiledPathAtom, CompiledReadScope},
 };
@@ -1214,6 +1215,219 @@ fn a_reader_keeps_its_snapshot_across_a_commit() -> Result<()> {
     assert_eq!(after.head().sequence, 2);
     assert!(after.artifact("z/short.rs")?.is_none());
     assert_ne!(before.token()?, after.token()?);
+    Ok(())
+}
+
+/// The record commits with the batch it covers, and a scan that changed nothing
+/// moves only the record.
+#[test]
+fn a_reconciliation_record_names_exactly_one_publication() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let store = FileStore::new(directory.path().join("collections-1.2").join(COLLECTION));
+    let scope = CurrentScope {
+        root: ROOT.into(),
+        collection: COLLECTION.into(),
+        incarnation: Incarnation::from_bytes([5; 16]),
+    };
+    let created = initialize(&store, &scope)?;
+    let lock = store.lock()?;
+    let mut writer = store.plain_writer(&lock)?;
+    let batch = |body: &[u8]| super::plain_writer::PlainPublication {
+        changes: vec![],
+        resources: vec![super::plain_writer::PlainResource {
+            key: "scan-work".into(),
+            body: Some(body.to_vec()),
+        }],
+        configuration: None,
+        recount: false,
+    };
+    let scan = |started_unix_ms| ReconciledScan {
+        sources: Sha256Digest::from_bytes([9; 32]),
+        roots: None,
+        watch: None,
+        refresh: None,
+        started_unix_ms,
+        completed_unix_ms: started_unix_ms + 50,
+    };
+    let dated = || -> Result<Option<(u64, u64)>> {
+        Ok(store
+            .current_read(&scope)?
+            .reconciliation()?
+            .map(|record| (record.publication.generation, record.completed_unix_ms)))
+    };
+    assert_eq!(dated()?, None);
+    writer.publish(batch(b"partial"))?;
+    assert_eq!(dated()?, None, "an ordinary batch claims nothing");
+
+    let last = writer.publish_reconciled(batch(b"complete"), scan(1_000))?;
+    assert_eq!(last.token.sequence, created.sequence + 2);
+    assert_eq!(dated()?, Some((last.token.sequence, 1_050)));
+
+    let open = store.current_read(&scope)?;
+    let unchanged = writer.record_reconciliation(scan(2_000))?;
+    assert_eq!(
+        (
+            unchanged.publication.generation,
+            unchanged.completed_unix_ms
+        ),
+        (last.token.sequence, 2_050),
+        "no publication was created"
+    );
+    assert_eq!(dated()?, Some((last.token.sequence, 2_050)));
+    assert_eq!(
+        open.reconciliation()?
+            .map(|record| record.completed_unix_ms),
+        Some(1_050),
+        "an open reader keeps its snapshot"
+    );
+
+    let next = writer.publish(batch(b"partial again"))?;
+    assert_eq!(next.token.sequence, last.token.sequence + 1);
+    assert_eq!(
+        dated()?,
+        Some((last.token.sequence, 2_050)),
+        "a later publication does not inherit the check"
+    );
+    Ok(())
+}
+
+/// One resource batch, as the scan's working state is published.
+fn scan_work(body: &[u8]) -> super::plain_writer::PlainPublication<'static> {
+    super::plain_writer::PlainPublication {
+        changes: vec![],
+        resources: vec![super::plain_writer::PlainResource {
+            key: "scan-work".into(),
+            body: Some(body.to_vec()),
+        }],
+        configuration: None,
+        recount: false,
+    }
+}
+
+fn complete_scan(completed_unix_ms: u64) -> ReconciledScan {
+    ReconciledScan {
+        sources: Sha256Digest::from_bytes([9; 32]),
+        roots: None,
+        watch: None,
+        refresh: None,
+        started_unix_ms: 1,
+        completed_unix_ms,
+    }
+}
+
+#[test]
+fn a_staged_publication_is_invisible_until_its_one_commit() -> Result<()> {
+    let fixture = Fixture::with(
+        vec![
+            utf8("a.md", "alpha\n", vec![]),
+            utf8("b.md", "beta\n", vec![]),
+        ],
+        BTreeMap::new(),
+    )?;
+    let store = &fixture.store;
+    let lock = store.lock()?;
+    let first = store
+        .plain_writer(&lock)?
+        .publish_reconciled(
+            // The fixture wrote its files without counting them.
+            super::plain_writer::PlainPublication {
+                recount: true,
+                ..scan_work(b"first")
+            },
+            complete_scan(1_000),
+        )?
+        .token;
+    // What a reader that opens now selects: publication, check and files.
+    type Selected = (u64, Option<u64>, Option<Vec<u8>>, bool);
+    let selected = || -> Result<Selected> {
+        let read = store.plain_read()?;
+        Ok((
+            read.sequence(),
+            read.reconciliation()?.map(|proof| proof.completed_unix_ms),
+            read.resource("scan-work")?,
+            read.input("a.md")?.is_some(),
+        ))
+    };
+    let before = (first.sequence, Some(1_000), Some(b"first".to_vec()), true);
+    assert_eq!(selected()?, before);
+
+    let remove = || super::plain_writer::PlainPublication {
+        changes: vec![super::plain_writer::PlainChange::Delete("a.md".into())],
+        ..scan_work(b"second")
+    };
+    for (case, last) in [("after one batch", false), ("at the final batch", true)] {
+        let mut stage = store.plain_stage(&lock)?;
+        assert_eq!(selected()?, before);
+        stage.publish(remove(), None)?;
+        assert!(stage.read().input("a.md")?.is_none(), "{case}");
+        if last {
+            stage.publish(scan_work(b"third"), Some(complete_scan(2_000)))?;
+        }
+        assert_eq!(selected()?, before, "{case}");
+        // A canceled, failed or killed refresh never reaches the commit.
+        drop(stage);
+        assert_eq!(selected()?, before, "{case}");
+    }
+
+    let held = store.plain_read()?;
+    let mut stage = store.plain_stage(&lock)?;
+    let staged = stage.publish(remove(), None)?.token;
+    assert_eq!(
+        stage
+            .publish(scan_work(b"third"), Some(complete_scan(2_000)))?
+            .token,
+        staged
+    );
+    assert_eq!(stage.commit()?, staged);
+    // Two batches, one publication, with the check that covers it.
+    assert_eq!(staged.sequence, first.sequence + 1);
+    assert_eq!(
+        selected()?,
+        (staged.sequence, Some(2_000), Some(b"third".to_vec()), false)
+    );
+    let proof = store.plain_read()?.reconciliation()?.unwrap();
+    assert_eq!(proof.publication.generation, staged.sequence);
+    assert_eq!(proof.publication.revision, staged.digest);
+    assert_eq!(held.sequence(), first.sequence);
+    assert!(held.input("a.md")?.is_some());
+    Ok(())
+}
+
+#[test]
+fn an_oversized_mistyped_or_future_check_is_refused_by_the_public_reader() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let lock = fixture.store.lock()?;
+    let current = fixture
+        .store
+        .plain_writer(&lock)?
+        .publish_reconciled(scan_work(b"first"), complete_scan(1_000))?
+        .token;
+    drop(lock);
+    let open = || fixture.store.current_read(&fixture.scope);
+    let stored = open()?.reconciliation()?.expect("stored check");
+    assert_eq!(stored.publication.generation, current.sequence);
+    let database = rusqlite::Connection::open(fixture.store.directory().join("index.sqlite3"))?;
+    let held = open()?;
+    let good = stored.encode()?;
+    let future = String::from_utf8(good.clone())?.replacen("\"version\":1", "\"version\":2", 1);
+    assert_ne!(future.as_bytes(), good);
+    let cases: [(&str, rusqlite::types::Value); 4] = [
+        ("future version", future.into_bytes().into()),
+        ("over 1,024 bytes", vec![b' '; 1_025].into()),
+        ("64 MiB", vec![0u8; 64 << 20].into()),
+        ("text", String::from_utf8(good.clone())?.into()),
+    ];
+    for (case, value) in cases {
+        database.execute(
+            "UPDATE meta SET value=?1 WHERE key='reconciliation'",
+            [value],
+        )?;
+        let read = open()?;
+        assert!(read.reconciliation().is_err(), "{case}");
+        // Only the claim is refused. The index itself stays readable.
+        assert_eq!(read.token()?.sequence, current.sequence, "{case}");
+    }
+    assert_eq!(held.reconciliation()?, Some(stored));
     Ok(())
 }
 

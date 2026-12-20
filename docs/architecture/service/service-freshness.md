@@ -1,8 +1,97 @@
-# Service source freshness observations
+# Index freshness
 
-**1.8.8 P4 development:** [Saved-source verification](../../product/interfaces/source-verification.md) defaults to Report for evidence reads, with bounded native checks and explicit Off/Require choices. CLI, MCP, Workbench and Inspector/Checker retain dated outcomes and uncertainty. Phase acceptance and performance qualification remain in the [ledger](../../research/implementation-v190.md).
+Index freshness says whether one indexed folder accounts for its saved files. It is reported as `freshness` in `airk.index.status/3` and with evidence reads. It is separate from two other answers:
 
-Service freshness describes saved source-work intent independently of authenticated index identity and extraction coverage. It does not verify live source files. The service registry combines its watcher state, pending/running source jobs and latest source outcome in one bounded read transaction. Verification, vector-only work and other derived maintenance cannot overwrite the latest source failure. Planned repair work reuses its existing durable source-job association.
+- **Search coverage** says what a search could examine in the index.
+- **[Source verification](../../product/interfaces/source-verification.md)** says whether a cited span still matches its file. Every citation can verify while the folder has a new file the index does not hold.
+
+`airk_core::index_freshness` owns the states, the reasons, the report and the one derivation. Every other component only supplies evidence.
+
+## States
+
+| State | Meaning | Evidence that establishes it |
+|---|---|---|
+| `current` | A completed full scan covers this publication as of `checked_unix_ms`, and no change is known to be outstanding. | A reconciliation record for exactly this publication, roots and source policy, and either one unbroken watch from before that scan until now, or, where native watching is not on, a caller that waited for that refresh. |
+| `refreshing` | A scan of this folder is running. `job` carries its identity and progress. | A running index job with the current worker generation, not paused. A queued or paused job is job status, not `refreshing`. |
+| `changes_detected` | A saved file changed after the last scan began. | A higher change count from the watcher that the record names, or a changed or missing file that this reply's own source check found. |
+| `unknown` | Nothing proves either answer. `reason` says what is missing. | Anything else. |
+
+`current` is a statement about the displayed check. It does not promise that no native notice is still on its way: the operating systems offer no barrier that could prove that instant. It never survives a known or possible gap.
+
+`checked_unix_ms` is the completion time of the scan for `current` and the time of the report otherwise. `last_reconciled_unix_ms` is the last completed full scan, also when it no longer applies. Both are for display. No time is compared to decide a state. `changes` appears only when the number of changed files was measured. The report never names a file, including an excluded one.
+
+| Reason | Meaning |
+|---|---|
+| `never_indexed` | No full scan has completed for this index. |
+| `unwatched` | Watching is off. |
+| `polled` | Native watching cannot vouch for the folder, because it is beyond a watch limit or because the system is macOS. Scans still run when the watcher asks for them and periodically. |
+| `watch_gap` | Change notices may have been missed since the last scan. |
+| `reconciliation_failed`, `reconciliation_interrupted` | A later attempt failed, or was canceled or did not cover the whole folder. |
+| `reconciliation_pending` | A needed scan, or the watcher report that closes the last one, is outstanding. |
+| `paused` | The folder is paused with a scan outstanding. |
+| `evidence_unavailable` | The evidence could not be read, or this caller may not see it. |
+
+`failure` says why the newest attempt failed. It appears only in the whole folder's status, never in an evidence reply, and is one of `source_unavailable`, `source_changed`, `source_limit_exceeded`, `protected_source_boundary`, `storage_full`, `storage_quota_reached`, `index_old_format`, `index_damaged`, `index_busy`, `work_stalled`, `work_interrupted` and `refresh_failed`. Any other job failure code becomes `refresh_failed`.
+
+`index_id` is the catalog identity of the folder's index. It is absent only where the read carries no catalog identity.
+
+## Who may see what
+
+`describes` says what the report is about.
+
+- `folder`: the caller may read the whole folder. The report covers the folder, also when the read itself was narrowed to part of it.
+- `selection`: the caller may read only part of the folder. The report is `current` with its date, or `unknown` with `evidence_unavailable`. No other state, reason, date, job, failure or count appears, and `health` stays `unknown`.
+
+A limited caller can still see that one bit change. When `current` turns into `unknown`, something happened in the folder, possibly outside the part that this caller may read. This is an accepted limit. Removing it would mean telling such a caller nothing, even when the whole folder is proven current.
+
+## Evidence
+
+**The reconciliation record.** A complete scan stores one record with the index, in the transaction of its final batch. A scan that found nothing to publish stores it beside the unchanged publication. The record names the publication, the digest of the configured roots and source policy, the digest of the root directories' native identities, how the folder was watched when the job was dispatched (mode, configuration epoch and the watcher's report), the job and attempt that ran it, and two times for display. See the [index contract](../../../crates/airk-store/src/index/CONTRACT.md) and the [indexing contract](../../../crates/airk-kernel/src/current/indexing/CONTRACT.md).
+
+**Order, not time.** The watcher's report names the watcher incarnation, the configuration epoch, the gap epoch and the number of change notices taken up. The service captures it when it dispatches the job, before the scan reads its first directory. After the job has succeeded, the service asks the watcher to close it. The watcher answers once a turn has emptied its notice queue without an overflow. The folder is `current` only while the newest report has the same incarnation, configuration epoch, gap epoch and change count, and names that job as closed. A report from another epoch, including a cached one, supports nothing.
+
+**Compared at delivery.** Project workers and the source watcher run in one service process, and the watcher's newest report of each folder lies in memory that both share (`ContinuityBoard`). Every change to it gets a new number. A read that uses a cached sample compares that number again at the moment it answers. If the report was replaced or withdrawn, the sample's closed mark no longer counts and the answer is not `current`. A worker in a process of its own has no such memory and never answers `current` from watching.
+
+**When an answer was true.** Every `current` in a reply is derived after the request arrived, or after an identical request arrived that this one joined while it ran. It describes one moment while the request ran, and it carries the date of its check. AIRK does not ask again after source verification, after the members of a combined read have joined, or before the reply is sent, so a change in that time is reported by the next read. A finished reply that is served again never repeats `current`. The short cache of the last status reply therefore keeps only a reply that states another state; a reply that says `current`, or leaves the state out because the client already knows it, is never reused.
+
+**The publication it describes.** The answer is derived for the publication whose evidence the reply returns, also when the readiness of that publication had to be read again. If another publication was selected meanwhile, the stored record names that one, and the answer for the reply's own publication is `unknown` with `reconciliation_interrupted`.
+
+**No contradiction within a reply.** If the same reply's source verification finds that a cited file changed, is missing or changed during the check, the reply does not say `current` for that folder. It says `changes_detected` with the time of the check, or `unknown` with `evidence_unavailable` to a caller that may read only part of the folder. This holds for every step of a plan and for each index of a combined reply by itself. It is drawn from the check that the reply carries anyway and changes nothing for a later read. A combined step that is corrected this way loses its own delivery receipt, because that receipt covers the earlier text; the plan's receipt covers the corrected one.
+
+**Notices still in the queue.** A closed mark also needs an empty queue. The watcher tells the service at the end of every turn, about four times a second, when it last found its notice queue empty. It says nothing while notices wait. A closed mark counts only if that was less than one second ago, for all folders together. So an old `current` can outlive a notice that AIRK has received by at most one second, also when the watcher hangs or its message is read late.
+
+A request, a pause or a change of the watch setting is recorded in the registry and reaches a worker with its next sample, normally within one second. The sample expires after five.
+
+A scan accounts for what was saved before it began. A change that arrives during the scan may have been missed, so it counts as detected.
+
+**The directories.** The record and the watcher's report both carry the identities of the root directories: canonical path, volume or device, file ID and creation time. The scan reads them before and after it lists files, and fails with `source_changed` if one differs. An explicit refresh also fails, with `source_unavailable`, if one cannot be read at either end. An automatic scan then publishes without this proof, and its record never supports `current`. For the watcher, a root that was replaced, or whose identity cannot be read, starts a new gap epoch, and only a later full scan can be vouched for. [`airk_process::root_identity`](../../../crates/airk-process/src/root_identity.rs) reads and compares the identity and lists what each system cannot tell apart.
+
+**Pending work.** A notice buffered in the watcher, a notice recorded in the registry and an accepted request that no completed job covers all count as pending.
+
+**The newest attempt.** The registry keeps the outcome of the last finished source job of each folder. It must be the job and attempt that the record names. Once the registry has rotated that job's row away, its summary has no attempt number, and this comparison uses only the job and the publication. The lookup of a refresh's receipt (`Kernel::refresh_receipt`) is different: it always uses the exact attempt. A failed or canceled attempt after the recorded scan makes the answer `unknown`, while the indexed evidence stays readable.
+
+## A refresh as a dated check
+
+An explicit refresh of a whole folder is an ordinary incremental index job. When it succeeds, its receipt is the stored record itself, also when nothing changed and when watching is off. `Kernel::freshness_after_refresh(receipt)` gives the answer to a caller that waited for that job. Where nothing watches the folder, or native watching cannot vouch for it, the answer is `current` with the limit as its `reason`, provided that the folder still holds exactly that record, with verified roots, and nothing is pending, failed or changed. Another job's receipt, an earlier attempt's or an older publication's does not count. Where native watching is on, the watch decides for this caller too, because a gap since the check is known to the watcher.
+
+This exception serves only the reply to that refresh. It is asked once, when the refresh ends, and no later status read may use it. Its `reason`, `polled` or `unwatched`, says that watching cannot vouch for the answer, so a polled watcher that is lost meanwhile changes nothing in it: that watcher never vouched for anything.
+
+A known gap also decides where native watching has since ended. The receipt counts only if the folder was already unwatched or polled, under the same watch configuration, when the job was dispatched. A folder that lost native watching during or after its refresh is `unknown` until the next one.
+
+A passive read of an unwatched folder stays `unknown`.
+
+An explicit refresh of a folder that already has a completed check or a complete index keeps that publication and its date selected until its own final commit. A failure or a cancellation before that commit changes neither. After the commit the refresh has succeeded, and a job receipt that was lost in between is recovered from the stored record. If that record cannot be read, the job stays open and the read is repeated within the project's work budget, then reported ([worker contract](../../../crates/airk-supervisor/src/project_worker/CONTRACT.md)). See the [indexing contract](../../../crates/airk-kernel/src/current/indexing/CONTRACT.md) for the mechanism and its bounds. First indexing and automatic indexing publish their batches as they go.
+
+## Limits
+
+- On macOS native watching never supports `current`. All folders share one event stream, every added or removed directory restarts it, and `notify` does not report a failed start. Notices still prompt scans. Such a folder is `polled` and relies on a completed check that the caller waited for.
+- On Windows the system can discard a full notice buffer. The buffer can be lost as a whole, so no delivered notice announces the loss. The directory adapter has to report a lost buffer and a failed watch as a rescan event. The watcher then starts a new gap epoch. The `notify` crate's own Windows backend does not report either, so this holds only with AIRK's adapter in place.
+- A change to an ignored file inside a watched directory can briefly show `changes_detected`. The following scan clears it.
+- Right after a refresh, `changes_detected` can appear when the watcher takes up the notice for an edit that was saved just before the refresh. The following automatic scan settles it.
+- The periodic full scan briefly shows `unknown` with `reconciliation_pending`, then `refreshing`.
+- A file system that has no file IDs cannot pass an explicit refresh, because its root directories cannot be identified.
+- With watching off, a file saved during a scan after its directory was read cannot be told apart from one saved later.
+- A repair of the search tables without a scan ends a folder's `current` state until the next full scan.
 
 ## Source work during semantic backlogs
 
@@ -34,13 +123,13 @@ publication overhead separately, and require subsequent Vector progress. Current
 qualification and remaining platform limits are in the
 [implementation ledger](../../research/implementation-v190.md#p6d--source-admission-fairness-3-november-2026-accepted).
 
-Explorer labels this observation **Source work**. From 1.5.5, native directory planning uses indexing's ignore policy, so an unreadable fully ignored output directory does not by itself make the watched source scope unavailable. Included-directory failures, ignore-rule errors and exhausted traversal budgets remain explicit. This changes notification scope, not semantic coverage or the meaning of a published revision; see [source watching](service-source-watching.md).
+From 1.5.5, native directory planning uses indexing's ignore policy, so an unreadable fully ignored output directory does not by itself make the watched source scope unavailable. Included-directory failures, ignore-rule errors and exhausted traversal budgets remain explicit. This changes notification scope, not semantic coverage or the meaning of a published revision; see [source watching](service-source-watching.md).
 
-Each project retains one source-outcome summary, at most 2 KiB of outcome payload, within the registry's existing 32 MiB ceiling. Terminal transitions update it in the same transaction as the job receipt, including pending cancellation and interrupted-start settlement. Job-receipt rotation cannot erase the latest source failure. On open, existing retained terminal jobs seed missing summaries using bounded aggregation over the registry's maximum 1,024 jobs. Source attempts have distinct `source_job` IDs; a new failure with the same code is still a changed observation. A job ID is separate from the exact index revision token.
+Each project retains one source-outcome summary, at most 2 KiB of outcome payload, within the registry's existing 32 MiB ceiling. Terminal transitions update it in the same transaction as the job receipt, including pending cancellation and interrupted-start settlement. Job-receipt rotation cannot erase the latest source failure. On open, existing retained terminal jobs seed missing summaries using bounded aggregation over the registry's maximum 1,024 jobs. A job ID is separate from the exact index revision token.
 
-The supervisor sends a content-free sample through the existing private work-status control, normally once per second. The worker accepts it only for its exact project/worker/fencing identity and registered source/data/collection binding. Its kernel clones share one cache; retrieval calls read that cache without registry or legacy-scheduler I/O. Samples are bounded to 4 KiB and reject live-source claims or inconsistent source watermarks. Missing or rejected metadata stays unavailable.
+The supervisor sends a content-free sample through the existing private work-status control, normally once per second. It reads the watcher's report before the registry, so a notice that moves from one to the other is counted at least once. The worker accepts the sample only for its exact project/worker/fencing identity and registered source/data/collection binding. Its kernel clones share one cache; retrieval calls read that cache without registry or local-queue I/O. Samples are bounded to 4 KiB.
 
-After five seconds without a received valid sample, the cache reports unavailable while retaining the last observed watermarks, source attempt and bounded failure context. Expiry uses a monotonic clock and never releases work capacity, ownership or evidence leases. The original service observation timestamp remains visible; the interval is a cache policy, not a real-time scheduling guarantee. A stale observation does not become current merely because a client asks for Full.
+Five seconds after the last valid sample, the cache no longer vouches for watching or for a running job. Recorded changes and the last attempt remain facts. Expiry uses a monotonic clock and never releases work capacity, ownership or evidence leases. The interval is a cache policy, not a real-time scheduling guarantee.
 
 Terse clients receive first/changed/requested observations through their own [status receipts](../../product/interfaces/mcp-response-modes.md). Publication readiness and source availability remain separate: retained evidence stays readable when a source root disappears, while the rejected source attempt reports its actual failure. No query text, source content or embedding payload enters service brokerage for this metadata.
 
@@ -58,8 +147,3 @@ Native status reports a content-free `source_availability.reason`: `missing`, `p
 Development checks cover actual non-root Unix permission denial at the source and an ancestor, a redirected root with a separate untouched source tree, a directory replaced by a file, and refusal to create an unbound collection. The Windows native fixture denies directory listing on its own temporary source, starts a worker afterward, queries prior evidence and checks the durable failed-job code and original bytes. Platform results and remaining console/installed-platform gates are recorded in the completion checklist.
 
 Availability evidence, October 23, 2026: Windows passed two kernel availability regressions, four service-publication tests and the inspection regression. All fourteen prior native service scenarios passed, followed by the new real-ACL denied-root process regression with its query connection released before shutdown. Non-root Linux passed all four availability regressions, four publication tests, inspection and fourteen native service scenarios. Windows all-feature workspace Clippy and Linux CLI Clippy pass; MCP and repository/Python checks remain part of the recorded development matrix. The Unix denial fixtures restore permissions on both success and failure; the Windows fixture removes only its own explicit denial on its temporary source. No actual macOS runtime result is claimed.
-
-The 1.8.8 [evidence guidance](../../product/interfaces/evidence-guidance.md) labels outstanding observed
-source watermarks as `stale` with subject `source_work_watermark`. That label
-does not establish that a cited file differs on disk; original observation age,
-failure and live-verification limits remain authoritative. Advice starts no work.

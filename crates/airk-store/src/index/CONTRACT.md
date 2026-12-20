@@ -82,6 +82,36 @@ here first.
     [incarnation, sequence])` of the publication that last changed lexical
     rows. Readers report it as `CurrentHead::lexical_commit` and as every
     lexical candidate's `manifest_digest`.
+  - `reconciliation`: canonical JSON of `index_freshness::Reconciliation`,
+    version 1, at most 1 KiB: the publication token, the digest of the
+    configured roots and source policy (`sources`), the digest of the scanned
+    root directories' native identities (`roots`), how the folder was watched
+    when the job was dispatched (`watch`: mode, configuration epoch and the
+    watcher's report, if it had one), the job and attempt that ran it
+    (`refresh`), and when the scan started and completed. Only a complete scan of every root
+    writes it. `roots`, `watch` and `refresh` are absent where the system, the
+    service or the caller supplied none. `PlainWriter::publish_reconciled`
+    commits the record in the final batch's transaction.
+    `PlainWriter::record_reconciliation` replaces it through
+    `IndexWriter::annotate` after a scan that changed nothing: the sequence,
+    the token and every continuation stay as they are, and an open reader
+    keeps the value of its snapshot. An ordinary batch leaves the key alone, so
+    a later publication does not match the token it names. A missing key means
+    that no full scan has completed. Like the other keys, it goes when the
+    index is rebuilt. A reader checks the stored type and length before it
+    loads the value, and refuses a record that is larger, of another version
+    or not canonical.
+- **Stage.** `IndexStage` assembles one publication from several batches in one
+  open write transaction. Readers on other connections keep the previous
+  publication; `IndexStage::reader` includes the staged rows. `commit` makes all
+  of them visible with one sequence step. Dropping the stage or a crash leaves
+  the previous publication as it was. Uncommitted pages spill to the WAL file,
+  which holds at most one copy of each changed page plus the batches' own
+  rewrites of spilled pages. SQLite cannot checkpoint those pages before the
+  commit. `journal_size_limit` asks SQLite to keep no more than 64 MiB of the
+  file once it can reset the log. That is a target, not a limit: a reader that
+  still holds an older snapshot prevents the reset, and the file then keeps its
+  size.
 - **Head.** A reader synthesizes `CurrentHead { version: 2, scope, sequence,
   artifact_root: framed_digest(b"airk-index/root/1", [incarnation,
   sequence]), lexical_sequence: sequence, lexical_commit, graph_head }`, where

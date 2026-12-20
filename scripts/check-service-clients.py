@@ -2009,12 +2009,24 @@ def source_work_settled(progress, watch, project):
             and completed == requested)
 
 
-def assert_scoped_freshness_private(status):
+def assert_folder_freshness(status):
+    """One folder's dated answer. It carries no scheduler revisions, paths or other fields.
+
+    An answer that describes only the reader's selection carries nothing about the folder's work.
+    """
     freshness = status["freshness"]
-    assert freshness["state"] == "unavailable" and freshness["error"] == "scoped_freshness_unavailable", freshness
-    assert freshness["live_source_verified"] is False, freshness
-    assert all(key in freshness and freshness[key] is None for key in
-               ("requested_watermark", "completed_watermark", "running_watermark", "last_success_unix_ms")), freshness
+    assert set(freshness) <= {"index_id", "describes", "state", "reason", "checked_unix_ms", "last_reconciled_unix_ms",
+                              "changes", "job", "failure"}, freshness
+    assert freshness["describes"] in ("folder", "selection"), freshness
+    assert freshness["state"] in ("current", "refreshing", "changes_detected", "unknown"), freshness
+    assert type(freshness["checked_unix_ms"]) is int and freshness["checked_unix_ms"] > 0, freshness
+    assert freshness["state"] != "unknown" or freshness.get("reason"), freshness
+    assert (freshness["state"] == "refreshing") or freshness.get("job") is None, freshness
+    if freshness["state"] == "current":
+        assert freshness["checked_unix_ms"] == freshness.get("last_reconciled_unix_ms"), freshness
+    elif freshness["describes"] == "selection":
+        assert set(freshness) <= {"index_id", "describes", "state", "reason", "checked_unix_ms"}, freshness
+        assert (freshness["state"], freshness["reason"]) == ("unknown", "evidence_unavailable"), freshness
 
 
 def automatic_orphan_recovery(fixture, root):
@@ -2043,16 +2055,14 @@ def automatic_orphan_recovery(fixture, root):
             status = fixture.published_status("project-a", deadline)
             last["status"] = status
             if fixture.catalog_authority:
-                assert_scoped_freshness_private(status)
+                assert_folder_freshness(status)
                 progress = fixture.rpc({"progress": {"project": project}}, deadline=deadline)
                 last["progress"] = progress
                 watch = fixture.rpc({"watch": {"project": project}}, deadline=deadline)
                 last["watch"] = watch
                 idle = source_work_settled(progress, watch, project)
             else:
-                freshness = status.get("freshness", {})
-                idle = (freshness.get("state") == "idle"
-                        and freshness.get("completed_watermark", 0) >= freshness.get("requested_watermark", 1))
+                idle = status.get("freshness", {}).get("state") == "current"
             if status["publication"]["token"] != before and idle:
                 break
             assert time.monotonic() < deadline, "Automatic source work did not publish after obsolete request settlement"

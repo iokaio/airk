@@ -1777,6 +1777,7 @@ async fn run_resident(
         policy.clone(),
         sources.process_id.clone(),
         sources.telemetry_complete.clone(),
+        sources.continuity(),
         log.clone(),
         ownership.clone(),
         airk_supervisor::runtime_metadata::project_worker_hooks(),

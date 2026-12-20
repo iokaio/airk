@@ -91,6 +91,7 @@ pub fn is_read_contention(error: &anyhow::Error) -> bool {
 
 mod integrity_guard;
 mod jobs;
+pub use jobs::CommittedScan;
 pub(crate) mod owner_session;
 pub use integrity_guard::{AuditDrainProof, AuditEvidence, IntegrityAuditState};
 mod progress;

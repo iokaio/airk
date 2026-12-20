@@ -37,6 +37,24 @@ Quiet-background lifetime evidence on October 23, 2026: Windows passed ten nativ
 At service startup the source coordinator waits for the metadata owner’s first registry bootstrap attempt to complete. The initial wake releases that gate; dropping an unreleased coordinator closes it without opening the registry. This avoids concurrent cold schema creation while preserving independent health and explicit metadata failures. Existing control deadlines and registry validation remain in force.
 
 
+## Unbroken watching
+
+For each folder the watcher counts the change notices it has taken up and keeps a gap epoch, which names one unbroken watch over every configured root. A gap ends the epoch. A new one begins with the first complete walk after the gap that had nothing left to register, and it is bound to the native identities of the root directories that this walk saw. These events are gaps: a notice queue overflow or a rescan event, a deliberate renewal of the registrations, a revoked or missing backend, an unreadable or incomplete walk, a newly registered directory, a watched directory that was removed or moved, and a root whose identity changed or cannot be read. A wall clock takes no part.
+
+A new epoch requests one full scan, because only a scan that starts later can be vouched for. A new directory keeps its folder pending until a later walk has covered it. A gap that concerns one folder starts no scan in another. The service requests the periodic scan of each watched folder every five minutes; the watcher process adds no period of its own.
+
+After a source job has succeeded, the service asks the watcher to close it. The watcher names the job as closed after a turn that emptied its notice queue without an overflow. The service drops these reports when the watcher is lost or replaced, when the folder's configuration changes, and when the registry refuses the watcher's notice for the folder. Every turn also ends with a pulse (`Pulse`) whose `emptied_ms` says when the watcher last found the queue empty, on the monotonic clock of the service process. It is absent while notices wait, and the service then withholds the closed mark of every folder. [Index freshness](service-freshness.md) combines them with the reconciliation record.
+
+**Refused registrations.** A directory that the system refuses to watch leaves its folder without coverage: the folder reports `backend_unavailable` and has no gap epoch. The walk keeps its place and continues with the other folders. One walk tries at most 64 refused directories under each root. The rest count as uncovered too, and the next walk, about ten seconds later, starts after the last one tried. A drive that supports no notifications therefore settles and costs every folder one polling turn.
+
+**Moved and removed directories.** A move can arrive as one notice with both names, as separate notices, or as an ordinary removal. Each form forgets the registrations of the directory and of everything below it, and the folder is walked again. A notice that names an unknown path in the short Windows form, such as `LONGNA~1`, counts as a possible gap.
+
+**Renewal.** An overflow or a rescan event opens one new epoch and registers every directory again. Losses that the old registrations report during that renewal ask for a scan but not for another renewal.
+
+**A stopped adapter.** When the directory adapter reports that it has stopped, the watcher process ends with that error and the supervisor starts a new one. The new process has a new incarnation, so no earlier report or record supports `current`.
+
+On macOS all folders share one event stream. Its restarts cannot be confirmed, so watching there prompts scans and never supports `current`.
+
 ## Confirmed missing project folders
 
 From 1.6.4, trusted open folders register and start indexing automatically after upgrades unless explicitly opted out. Confirmed missing project folders leave active indexing automatically. Removing a project stops its work, drains owned workers and deletes its AIRK index files and saved settings; only an opaque project identifier and removal time remain in native history. Source files are untouched. Cleanup resumes after interruptions, including for registrations removed before this upgrade.

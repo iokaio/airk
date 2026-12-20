@@ -1,89 +1,181 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Scheduler freshness is independent of exact current evidence.
+//! Collect the evidence for one folder's index freshness. The answer itself
+//! comes only from `airk_core::index_freshness::derive`.
 use crate::Kernel;
-use airk_core::changes::*;
-use std::time::{SystemTime, UNIX_EPOCH};
+use airk_core::{
+    identity::RevisionToken,
+    index_freshness::{
+        AttemptOutcome, FailureCode, FolderFreshness, FreshnessCoverage, FreshnessInput,
+        Reconciliation, RefreshAttempt, RefreshReceipt, SourceAttempt, SourceObservation,
+        WatchEvidence, derive,
+    },
+};
+use airk_store::{current::CurrentRead, usage::unix_ms};
+use anyhow::Result;
+
 impl Kernel {
-    pub fn changes_freshness(&self) -> FreshnessObservation {
-        if self.read_scope.is_some() {
-            return crate::service_freshness::unavailable("scoped_freshness_unavailable");
+    /// Freshness of the folder's selected publication.
+    pub fn index_freshness(&self) -> FolderFreshness {
+        self.observe_freshness(None, None)
+    }
+
+    /// Freshness of the exact publication a read used, for its reply. A failure
+    /// code belongs to the folder's status and is not repeated with evidence.
+    pub fn publication_freshness(&self, publication: RevisionToken) -> FolderFreshness {
+        FolderFreshness {
+            failure: None,
+            ..self.observe_freshness(Some(publication), None)
         }
-        let mut observation = FreshnessObservation {
-            source_job: None,
-            observed_unix_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |value| {
-                    value.as_millis().min(u128::from(u64::MAX)) as u64
-                }),
-            state: FreshnessState::Unregistered,
-            requested_watermark: None,
-            completed_watermark: None,
-            running_watermark: None,
-            last_success_unix_ms: None,
-            error: None,
-            live_source_verified: false,
-            last_inventory_unix_ms: None,
-            last_index: None,
+    }
+
+    /// Freshness for a caller that waited for the refresh this receipt came
+    /// from. While the folder still holds that proof and nothing is
+    /// outstanding, it is a dated check even with watching off. Any later
+    /// change, request or failed attempt that is known stays visible.
+    ///
+    /// Only the reply to that refresh may use this, once, when the refresh
+    /// ends. A later status read uses [`Self::index_freshness`].
+    pub fn freshness_after_refresh(&self, receipt: &RefreshReceipt) -> FolderFreshness {
+        self.observe_freshness(None, Some(receipt))
+    }
+
+    /// The check stored with the selected index, if one has completed.
+    pub fn stored_reconciliation(&self) -> Result<Option<Reconciliation>> {
+        let selected = self.refresh_service_snapshot()?;
+        if selected.current_scope()?.is_none() || !selected.store.plain_index_present()? {
+            return Ok(None);
+        }
+        selected.store.plain_read()?.reconciliation()
+    }
+
+    /// The receipt of one successful refresh, for a caller that waited for it.
+    /// `refresh` and `publication` come from the job's own record: its ID, its
+    /// attempt number and the revision it succeeded with. `None` if the stored
+    /// check is of any other attempt or publication.
+    pub fn refresh_receipt(
+        &self,
+        refresh: RefreshAttempt,
+        publication: RevisionToken,
+    ) -> Result<Option<RefreshReceipt>> {
+        Ok(self
+            .stored_reconciliation()?
+            .filter(|proof| proof.refresh == Some(refresh) && proof.publication == publication)
+            .map(|proof| RefreshReceipt { proof }))
+    }
+
+    fn observe_freshness(
+        &self,
+        publication: Option<RevisionToken>,
+        receipt: Option<&RefreshReceipt>,
+    ) -> FolderFreshness {
+        let read = (|| {
+            let indexed = self.current_scope()?.is_some() && self.store.plain_index_present()?;
+            indexed.then(|| self.current_reader()).transpose()
+        })();
+        match read {
+            Ok(read) => self.read_freshness(read.as_deref(), publication, receipt),
+            Err(_) => self.unavailable_freshness(None),
+        }
+    }
+
+    /// Whether this caller may see the whole folder. A narrowed read by a
+    /// caller who may is still answered for the folder.
+    fn whole_folder(&self, read: Option<&CurrentRead>) -> bool {
+        self.scoped_index_id().is_none()
+            || read.is_some_and(|read| !read.selected_scope_restricts_paths())
+    }
+
+    pub(crate) fn unavailable_freshness(&self, read: Option<&CurrentRead>) -> FolderFreshness {
+        let describes = if self.whole_folder(read) {
+            FreshnessCoverage::Folder
+        } else {
+            FreshnessCoverage::Selection
         };
+        FolderFreshness::unavailable(self.scoped_index_id(), describes, unix_ms())
+    }
+
+    /// The same answer over a reader the caller already holds.
+    pub(crate) fn read_freshness(
+        &self,
+        read: Option<&CurrentRead>,
+        publication: Option<RevisionToken>,
+        receipt: Option<&RefreshReceipt>,
+    ) -> FolderFreshness {
+        self.derived_freshness(read, publication, receipt)
+            .unwrap_or_else(|_| self.unavailable_freshness(read))
+    }
+
+    fn derived_freshness(
+        &self,
+        read: Option<&CurrentRead>,
+        publication: Option<RevisionToken>,
+        receipt: Option<&RefreshReceipt>,
+    ) -> Result<FolderFreshness> {
+        let selected = read
+            .map(|read| read.token().map(crate::current::runtime::revision))
+            .transpose()?;
+        let roots =
+            airk_store::roots::RootConfig::load(self.store.directory(), &self.root_id())?.roots;
+        let (source, live) = match self.source_observation()? {
+            Some((source, live)) => (Some(source), live),
+            None => (None, false),
+        };
+        Ok(derive(&FreshnessInput {
+            index_id: self.scoped_index_id(),
+            now_unix_ms: unix_ms(),
+            publication: publication.or(selected),
+            sources: Some(crate::current::indexing::source_binding_identity(
+                &roots,
+                self.source_policy_digest()?,
+            )),
+            reconciliation: read.map(CurrentRead::reconciliation).transpose()?.flatten(),
+            source,
+            live,
+            receipt: receipt.cloned(),
+            changes: None,
+            whole_folder: self.whole_folder(read),
+        }))
+    }
+
+    /// Service source work lives in the user's service registry, not in the
+    /// local queue. Never substitute that unrelated queue for a service sample.
+    /// The flag says whether the sample still speaks for now.
+    fn source_observation(&self) -> Result<Option<(SourceObservation, bool)>> {
         if self.service_collection.is_some() {
-            // Service source intents live in the user's service registry, not
-            // the legacy per-root scheduler namespace. Never substitute that
-            // unrelated queue for an unavailable service observation.
-            return self.service_freshness.as_ref().map_or_else(
-                || {
-                    crate::service_freshness::unavailable(
-                        "service_freshness_observation_unavailable",
-                    )
-                },
-                |cache| cache.read(std::time::Instant::now()),
-            );
+            return Ok(self
+                .service_freshness
+                .as_ref()
+                .and_then(|cache| cache.read(std::time::Instant::now())));
         }
-        match airk_store::scheduler::Queue::new(&self.data_root)
-            .status(&self.collection, &self.root_id())
-        {
-            Ok(Some(job)) => {
-                let inventory = job
-                    .scan_completed_unix_ms
-                    .max(job.inventory_completed_unix_ms);
-                observation.last_inventory_unix_ms = (inventory != 0).then_some(inventory);
-                observation.last_index = job
-                    .last_report
-                    .as_deref()
-                    .and_then(|bytes| serde_json::from_str::<IndexTimingObservation>(bytes).ok())
-                    .map(|mut timing| {
-                        timing.completed_unix_ms = job.last_completed_unix_ms;
-                        timing
-                    });
-                observation.requested_watermark = Some(job.requested_revision);
-                observation.completed_watermark = Some(job.completed_revision);
-                observation.running_watermark = Some(job.running_revision);
-                observation.last_success_unix_ms =
-                    (job.last_completed_unix_ms != 0).then_some(job.last_completed_unix_ms);
-                observation.state = if job.paused {
-                    FreshnessState::Paused
-                } else if job.blocked {
-                    FreshnessState::Blocked
-                } else if job.running_revision != 0 {
-                    FreshnessState::Running
-                } else if job.error.is_some() || job.scan_error.is_some() {
-                    FreshnessState::Failed
-                } else if job.requested_revision > job.completed_revision {
-                    FreshnessState::Pending
-                } else {
-                    FreshnessState::Idle
-                };
-                observation.error = job
-                    .error
-                    .or(job.scan_error)
-                    .map(|error| error.chars().take(512).collect());
-            }
-            Ok(None) => {}
-            Err(error) => {
-                observation.state = FreshnessState::Unavailable;
-                observation.error = Some(error.to_string().chars().take(512).collect());
-            }
+        let queued = airk_store::scheduler::Queue::new(&self.data_root)
+            .status(&self.collection, &self.root_id())?;
+        let mut source = SourceObservation {
+            observed_unix_ms: unix_ms(),
+            watch: WatchEvidence::Off,
+            configuration_epoch: 0,
+            reading: None,
+            pending: false,
+            paused: false,
+            active: None,
+            attempt: None,
+        };
+        if let Some(job) = queued {
+            // The local queue records requests, not an unbroken watch, and its
+            // work has no job identity to report as a refresh.
+            source.watch = WatchEvidence::Polled;
+            source.pending =
+                job.running_revision != 0 || job.requested_revision > job.completed_revision;
+            source.paused = job.paused;
+            source.attempt =
+                (job.error.is_some() || job.scan_error.is_some()).then_some(SourceAttempt {
+                    job: None,
+                    attempt: None,
+                    outcome: AttemptOutcome::Failed,
+                    publication: None,
+                    failure: Some(FailureCode::RefreshFailed),
+                });
         }
-        observation
+        Ok(Some((source, true)))
     }
 
     pub fn discovery_observation(
@@ -122,3 +214,6 @@ impl Kernel {
         )?))
     }
 }
+
+#[cfg(test)]
+mod tests;

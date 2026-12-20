@@ -102,14 +102,35 @@ test('code, document and passage coverage preserve the native worker startup ref
   }
 });
 
+/** The reader's time zone decides the hour. Noon UTC is the same day nearly everywhere. */
+const untimed = text => text.replace(/(Dec \d+, 2026), \d+:\d\d\s[AP]M/g, '$1');
+
+test('a folder summary dates each freshness claim and says why it is not stronger', () => {
+  const day = date => Date.UTC(2026, 11, date, 12);
+  const line = freshness => untimed(owner.searchMemberSummary('Exporter', {}, { freshness }, undefined, { state: 'complete' })).split(' · ')[2];
+  for (const [freshness, expected] of [
+    [{ state: 'current', checked_unix_ms: day(14) }, 'Up to date (checked Dec 14, 2026)'],
+    [{ state: 'refreshing', checked_unix_ms: day(14) }, 'May be out of date (checked Dec 14, 2026): saved changes are being indexed'],
+    [{ state: 'changes_detected', checked_unix_ms: day(14) }, 'May be out of date (checked Dec 14, 2026): saved changes are waiting to be indexed'],
+    [{ state: 'unknown', reason: 'watch_gap', checked_unix_ms: day(14), last_reconciled_unix_ms: day(13) },
+      'Couldn’t confirm whether the index is up to date (checked Dec 14, 2026): AIRK may have missed changes since its last full check; last full check Dec 13, 2026'],
+    [{ state: 'unknown', reason: 'evidence_unavailable', checked_unix_ms: day(14) },
+      'Couldn’t confirm whether the index is up to date (checked Dec 14, 2026): the service has no check that it can report'],
+    // A claim without its date, and a word that this version does not know, confirm nothing.
+    [{ state: 'current' }, 'Couldn’t confirm whether the index is up to date'],
+    [{ state: 'unknown', reason: 'private words' }, 'Couldn’t confirm whether the index is up to date'],
+    [undefined, 'Couldn’t confirm whether the index is up to date'],
+  ]) assert.equal(line(freshness), expected);
+});
+
 test('folder summaries distinguish bounded retrieval, pagination and unavailable text verification', () => {
   const raw = packet('search', [indexes[0]]);
   const payload = raw.members[0].result.structuredContent;
   Object.assign(payload, { publication: { member: 0 }, total: 24, cursor: 'native-cursor', truncated: true,
-    freshness: { live_source_verified: true }, source_verification: { status: 'verified' } });
+    freshness: { state: 'current', checked_unix_ms: Date.UTC(2026, 11, 14, 12) }, source_verification: { status: 'verified' } });
   const [paginated] = owner.projectPassages(raw, roots.slice(0, 1), query).coverage;
   assert.equal(paginated.state, 'complete');
-  assert.equal(paginated.summary, 'Exporter · Indexed version 1 · Up to date · Searched · Showing ' +
+  assert.equal(untimed(paginated.summary), 'Exporter · Indexed version 1 · Up to date (checked Dec 14, 2026) · Searched · Showing ' +
     raw.ranking.length + ' of 24 passages · More passages available · Text verification unavailable');
   payload.stop = { reason: 'deadline' };
   payload.warnings = [{ message: 'Some matches were excluded when the service ran out of time.' }];

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Interpret a retained native verification receipt without reading live source files.
+// Interpret what AIRK reported about saved sources, without reading live source files.
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): Fields =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -38,4 +38,49 @@ export function savedSourceObservation(raw: unknown): { state: 'verified' | 'inc
     if(validMatch)return { state: 'verified', label: `Saved sources verified at ${date}: ${matched} referenced source${matched===1?'':'s'} matched the indexed bytes.` };
     if(value.status==='not_applicable'&&counts.references===0&&counts.requested_sources===0&&references.length===0&&sources.length===0&&value.inventory_complete===true)return { state: 'not_checked', label: `No returned saved-source references to verify (${date}).` };
     return { state: 'incomplete', label: `Saved-source check at ${date}: ${matched} of ${total} referenced sources matched; verification incomplete.` };
+}
+
+export type FreshnessState = 'current' | 'refreshing' | 'changes_detected' | 'unknown';
+/** One folder's report of whether its index accounts for the saved files, and the check that it rests on. */
+export interface FolderFreshness {
+    readonly state: FreshnessState;
+    readonly reason?: string;
+    /** When AIRK made this observation. */
+    readonly checkedAt?: number;
+    /** When a complete scan last accounted for every saved file. */
+    readonly lastFullCheckAt?: number;
+}
+const UNCONFIRMED: Readonly<Record<string, string>> = {
+    never_indexed: 'the folder has not been indexed yet',
+    unwatched: 'AIRK is not watching the folder for changes',
+    polled: 'AIRK checks the folder from time to time instead of watching it',
+    watch_gap: 'AIRK may have missed changes since its last full check',
+    reconciliation_failed: 'the latest full check failed',
+    reconciliation_interrupted: 'the latest full check did not finish',
+    reconciliation_pending: 'a full check is still needed',
+    paused: 'indexing is paused',
+    evidence_unavailable: 'the service has no check that it can report',
+};
+const instant = (value: unknown): number | undefined =>
+    Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= 8640000000000000 ? Number(value) : undefined;
+
+/** A report without the date of its check cannot say that an index is up to date. */
+export function folderFreshness(raw: unknown): FolderFreshness {
+    const value=fields(raw),checkedAt=instant(value.checked_unix_ms),lastFullCheckAt=instant(value.last_reconciled_unix_ms);
+    const state=value.state==='refreshing'||value.state==='changes_detected'||(value.state==='current'&&checkedAt!==undefined)?value.state:'unknown';
+    return { state, ...(typeof value.reason==='string'&&Object.hasOwn(UNCONFIRMED,value.reason)?{ reason: value.reason }:{}),
+        ...(checkedAt!==undefined?{ checkedAt }:{}), ...(lastFullCheckAt!==undefined?{ lastFullCheckAt }:{}) };
+}
+
+const when = (at: number): string => new Date(at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+
+/** The claim, when it was checked, and why it is not stronger. */
+export function freshnessText(freshness: FolderFreshness): string {
+    const checked=freshness.checkedAt===undefined?'':` (checked ${when(freshness.checkedAt)})`;
+    if(freshness.state==='current')return `Up to date${checked}`;
+    if(freshness.state==='refreshing')return `May be out of date${checked}: saved changes are being indexed`;
+    if(freshness.state==='changes_detected')return `May be out of date${checked}: saved changes are waiting to be indexed`;
+    const why=[freshness.reason===undefined?'':UNCONFIRMED[freshness.reason],
+        freshness.lastFullCheckAt===undefined?'':`last full check ${when(freshness.lastFullCheckAt)}`].filter(Boolean).join('; ');
+    return `Couldn’t confirm whether the index is up to date${checked}${why&&': '+why}`;
 }

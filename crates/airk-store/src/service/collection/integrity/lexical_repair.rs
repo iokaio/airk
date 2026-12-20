@@ -21,7 +21,8 @@ use std::{
 };
 
 const FILES_PER_TURN: usize = 2;
-const MAX_RECENT_PATHS: usize = 32;
+/// How many recently published paths wait for a check. Later ones are dropped.
+pub const MAX_RECENT_PATHS: usize = 32;
 const TURN_WINDOW: Duration = Duration::from_millis(250);
 
 /// Coalesced wake result for the existing automatic Verify cohort.

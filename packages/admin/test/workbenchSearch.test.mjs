@@ -446,17 +446,18 @@ test('Details adds up the pages of one folder and takes only from the last page 
     if (at < 3) { body.cursor = 'page-' + (at + 1); packet.cursor = 'member-' + at; }
     if (at === 1) packet.warnings = [{ message: 'One file could not be read.' }];
     if (at === 2) packet.stop = { reason: 'deadline' };
-    packet.freshness = { live_source_verified: at !== 2 };
+    packet.freshness = { state: at === 2 ? 'unknown' : 'current', checked_unix_ms: Date.UTC(2026, 11, 10 + at, 12) };
   }));
-  const summary = result => result.coverage.find(row => row.name === 'Exporter').summary;
+  // The reader's time zone decides the hour.
+  const summary = result => result.coverage.find(row => row.name === 'Exporter').summary.replace(/(Dec \d+, 2026), \d+:\d\d\s[AP]M/g, '$1');
   const first = await port.search(query, unchanged, undefined, 'passages');
-  assert.equal(summary(first), 'Exporter · Indexed version 1 · Up to date · Searched · Showing 1 of 3 passages · More passages available'
+  assert.equal(summary(first), 'Exporter · Indexed version 1 · Up to date (checked Dec 11, 2026) · Searched · Showing 1 of 3 passages · More passages available'
     + ' · Text not checked · 1 warning · One file could not be read.');
   const second = await port.more(first, unchanged);
-  assert.equal(summary(second), 'Exporter · Indexed version 1 · Couldn’t confirm whether the index is up to date · Partly searched (time limit reached)'
+  assert.equal(summary(second), 'Exporter · Indexed version 1 · Couldn’t confirm whether the index is up to date (checked Dec 12, 2026) · Partly searched (time limit reached)'
     + ' · Showing 2 of 3 passages · More passages available · Text not checked · 1 warning · One file could not be read.');
   const third = await port.more(second, unchanged);
-  assert.equal(summary(third), 'Exporter · Indexed version 1 · Couldn’t confirm whether the index is up to date · Partly searched (time limit reached)'
+  assert.equal(summary(third), 'Exporter · Indexed version 1 · Couldn’t confirm whether the index is up to date (checked Dec 12, 2026) · Partly searched (time limit reached)'
     + ' · Text not checked · 1 warning · One file could not be read.');
   assert.equal(summary(first).includes('Showing 1 of 3'), true, 'the earlier list does not change');
 });

@@ -179,7 +179,7 @@ export async function editorJourney(fixture, inputs, hostOnly = false, pages) {
       + JSON.stringify(index.value.name) + ')?.querySelector("button")';
     // The list shows this index as the browser does.
     await observed('[...document.querySelectorAll("main table[aria-label=\\"Indexes\\"] tbody tr")].find(row => row.cells[0]?.innerText.trim() === '
-      + JSON.stringify(index.value.name) + ')?.cells[2].innerText.trim() === "Ready"');
+      + JSON.stringify(index.value.name) + ')?.cells[2].querySelector(".index-state").innerText.trim() === "Ready"');
     await press(pick);
     await press(button('Settings', '[aria-label="Index views"]'));
     // One saved setting at a time is read under Details on this tab.

@@ -17,7 +17,7 @@ pub use reader::{
 };
 pub use schema::IncompatibleIndex;
 pub(crate) use schema::is_legacy_database;
-pub use writer::{Batch, Commit, IndexWriter};
+pub use writer::{Batch, Commit, IndexStage, IndexWriter};
 pub(crate) use writer::{FTS_RESTORE_MAX_BYTES, FtsPublication, FtsRestore, FtsWitness};
 
 use airk_core::identity::Sha256Digest;

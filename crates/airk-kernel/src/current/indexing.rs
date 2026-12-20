@@ -7,16 +7,23 @@
 //! per file. A file whose stored record is unchanged needs no work.
 use super::{CurrentUpdater, progress, update::PlainOptions, update::PlainPayloads};
 use crate::Kernel;
-use airk_core::{Artifact, identity::Incarnation};
+use airk_core::{
+    Artifact,
+    identity::{Incarnation, Sha256Digest},
+    index_freshness::{
+        ReconciledScan, Reconciliation, RefreshAttempt, RefreshReceipt, WatchOpening,
+    },
+};
 use airk_store::{
     WriterLock,
     current::{
         ArtifactChange, CapturedInput, CurrentScope,
         collection::CollectionConfiguration,
-        plain_writer::{CapturedPayload, PlainRead},
+        plain_writer::{CapturedPayload, PlainRead, PlainStage},
         resources::ResourceChange,
     },
     quota::Quota,
+    service::collection::integrity::MAX_RECENT_PATHS,
 };
 use anyhow::{Context, Result, ensure};
 
@@ -24,6 +31,94 @@ const MAX_INDEX_RESERVATION_BYTES: u64 = 32 << 30;
 const INITIAL_BATCH_FILES: usize = 32;
 /// A pending batch is flushed before its captured source bytes pass this.
 const MAX_BATCH_BYTES: usize = 64 << 20;
+
+/// Who asked for a whole-folder scan, and what the service knew when it
+/// dispatched it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RefreshRequest {
+    /// The service job and attempt that run the scan.
+    pub refresh: Option<RefreshAttempt>,
+    /// Someone asked for this refresh. It then replaces an earlier complete
+    /// index in one step, at its end, or not at all.
+    pub explicit: bool,
+    /// How the service watched the folder before the scan.
+    pub watch: Option<WatchOpening>,
+}
+
+/// A source root named another directory after the scan than before it, so the
+/// scan describes neither.
+#[derive(Clone, Copy, Debug)]
+pub struct SourceRootChanged;
+impl std::fmt::Display for SourceRootChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a source root was replaced during indexing")
+    }
+}
+impl std::error::Error for SourceRootChanged {}
+
+/// What a refresh that did not finish left selected, as context of its error.
+#[derive(Clone, Debug)]
+pub struct RetainedCheck {
+    pub publication: airk_core::identity::RevisionToken,
+    /// The last completed check. It names the publication it covers.
+    pub reconciliation: Option<Reconciliation>,
+}
+impl std::fmt::Display for RetainedCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the refresh did not finish; the previous index stays selected")
+    }
+}
+impl std::error::Error for RetainedCheck {}
+
+/// The points at which a refresh that publishes in one step can still stop.
+/// Tests act on them; other builds do nothing here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// The root directories are about to be identified, before or after the scan.
+    Identifying,
+    /// One batch is staged, and not visible.
+    Staged,
+    /// Every source has been read. The roots are not yet checked again.
+    Scanned,
+    /// Every batch is staged. Only the commit is left.
+    Committing,
+    /// The scan found nothing to publish and is about to record its check.
+    Recording,
+}
+#[cfg(not(test))]
+fn reach(_: Step) -> Result<()> {
+    Ok(())
+}
+#[cfg(test)]
+type StepObserver = Box<dyn FnMut(Step) -> Result<()>>;
+#[cfg(test)]
+thread_local! {
+    static STEPS: std::cell::RefCell<Option<StepObserver>> =
+        const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+fn reach(step: Step) -> Result<()> {
+    STEPS.with(|observer| match observer.borrow_mut().as_mut() {
+        Some(observe) => observe(step),
+        None => Ok(()),
+    })
+}
+/// Run `work` while this thread reports each step it reaches to `observe`.
+#[cfg(test)]
+pub(crate) fn observing_steps<T>(
+    observe: impl FnMut(Step) -> Result<()> + 'static,
+    work: impl FnOnce() -> T,
+) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            STEPS.with(|observer| *observer.borrow_mut() = None);
+        }
+    }
+    STEPS.with(|observer| *observer.borrow_mut() = Some(Box::new(observe)));
+    let _reset = Reset;
+    work()
+}
 
 fn incarnation() -> Result<Incarnation> {
     let mut bytes = [0; 16];
@@ -60,6 +155,14 @@ fn same_artifact(old: &Artifact, new: &Artifact) -> Result<bool> {
     Ok(serde_json::to_vec(old)? == serde_json::to_vec(new)?)
 }
 
+/// What only the last batch of a scan carries.
+#[derive(Default)]
+struct FinalBatch<'a> {
+    moves: Option<&'a std::collections::BTreeMap<String, String>>,
+    recount: bool,
+    reconciled: Option<ReconciledScan>,
+}
+
 /// The changed files of the scan, published in bounded batches as they come.
 struct ProgressiveBase<'a> {
     kernel: &'a Kernel,
@@ -78,8 +181,17 @@ struct ProgressiveBase<'a> {
     force_all: bool,
     /// Path-scoped scans publish once at the end.
     intermediate: bool,
+    /// Nothing becomes visible before the final batch.
+    atomic: bool,
+    /// The open publication of an atomic scan, from its first batch on.
+    stage: Option<PlainStage>,
+    staged_changes: u64,
+    /// The first staged paths, up to the number that the audit queue keeps.
+    staged_paths: std::collections::BTreeSet<String>,
     /// Scheduled scans publish their start and failure as discovery coverage.
     record_progress: bool,
+    /// The publication this scan started from has a complete inventory.
+    complete_before: bool,
     last_flush: std::time::Instant,
     flush_interval: std::time::Duration,
     last_pause_check: std::time::Instant,
@@ -184,8 +296,7 @@ impl ProgressiveBase<'_> {
         &mut self,
         changes: Vec<ArtifactChange>,
         resources: &[ResourceChange],
-        moves: Option<&std::collections::BTreeMap<String, String>>,
-        recount: bool,
+        options: FinalBatch<'_>,
     ) -> Result<super::CurrentUpdateResult> {
         let reservation = self
             .kernel
@@ -203,20 +314,26 @@ impl ProgressiveBase<'_> {
             resources,
             PlainOptions {
                 payloads: std::mem::take(&mut self.payloads),
-                moves,
-                recount,
+                moves: options.moves,
+                recount: options.recount,
+                reconciled: options.reconciled,
+                stage: self.stage.as_mut(),
             },
         )?;
-        if self.kernel.service_collection.is_some()
-            && let Ok(mut audit) = self.kernel.lexical_audit.try_lock()
-        {
-            audit.note_publication(
-                result.commit.token,
-                changes.iter().filter_map(|change| match change {
-                    ArtifactChange::Upsert(input) => Some(input.artifact.path.as_str()),
-                    ArtifactChange::Delete(_) => None,
-                }),
-            );
+        let upserted = changes.iter().filter_map(|change| match change {
+            ArtifactChange::Upsert(input) => Some(input.artifact.path.as_str()),
+            ArtifactChange::Delete(_) => None,
+        });
+        if self.stage.is_some() {
+            self.staged_changes += changes.len() as u64;
+            for path in upserted {
+                if self.staged_paths.len() >= MAX_RECENT_PATHS {
+                    break;
+                }
+                self.staged_paths.insert(path.to_owned());
+            }
+        } else {
+            self.note_publication(result.commit.token, upserted);
         }
         self.published_any = true;
         if self.maintenance_error.is_none() {
@@ -234,9 +351,39 @@ impl ProgressiveBase<'_> {
         Ok(result)
     }
 
+    fn note_publication<'p>(
+        &self,
+        token: airk_store::current::CurrentToken,
+        upserted: impl Iterator<Item = &'p str>,
+    ) {
+        if self.kernel.service_collection.is_some()
+            && let Ok(mut audit) = self.kernel.lexical_audit.try_lock()
+        {
+            audit.note_publication(token, upserted);
+        }
+    }
+
+    /// Make an atomic scan's publication visible. Nothing that follows may
+    /// report the refresh as failed.
+    fn commit_stage(&mut self) -> Result<()> {
+        let Some(stage) = self.stage.take() else {
+            return Ok(());
+        };
+        reach(Step::Committing)?;
+        self.check_pause()?;
+        let token = stage.commit()?;
+        crate::service_execution::progress_committed(self.staged_changes);
+        let paths = std::mem::take(&mut self.staged_paths);
+        self.note_publication(token, paths.iter().map(String::as_str));
+        Ok(())
+    }
+
     fn flush(&mut self) -> Result<()> {
         if self.batch.is_empty() {
             return Ok(());
+        }
+        if self.atomic && self.stage.is_none() {
+            self.stage = Some(self.kernel.store.plain_stage(self.writer)?);
         }
         let _stage = airk_core::stage_timing::scope("index.flush");
         self.check_pause()?;
@@ -249,24 +396,28 @@ impl ProgressiveBase<'_> {
             .collect::<Vec<_>>();
         let count = changes.len() as u64;
         let result = self
-            .publish(changes, &resources, None, false)
+            .publish(changes, &resources, FinalBatch::default())
             .context("publish progressive base batch")?;
         self.committed += count;
         self.batch_bytes = 0;
         self.scan_work = next_scan_work;
-        self.first_ready_us.get_or_insert_with(|| {
-            u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX)
-        });
-        self.kernel
-            .emit_progress(airk_core::readiness::IndexProgress {
-                collection: String::new(),
-                phase: "base_committed",
-                revision: Some(super::runtime::revision(result.commit.token).to_string()),
-                processed_artifacts: self.processed,
-                committed_artifacts: self.committed,
-                total_artifacts: None,
-                ..Default::default()
+        if self.stage.is_some() {
+            reach(Step::Staged)?;
+        } else {
+            self.first_ready_us.get_or_insert_with(|| {
+                u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX)
             });
+            self.kernel
+                .emit_progress(airk_core::readiness::IndexProgress {
+                    collection: String::new(),
+                    phase: "base_committed",
+                    revision: Some(super::runtime::revision(result.commit.token).to_string()),
+                    processed_artifacts: self.processed,
+                    committed_artifacts: self.committed,
+                    total_artifacts: None,
+                    ..Default::default()
+                });
+        }
         // Amortize publications while keeping the initial batch small and
         // later batches bounded by count, bytes and scan time.
         self.flush_interval = publication_interval(publication_started.elapsed());
@@ -278,7 +429,15 @@ impl ProgressiveBase<'_> {
     fn fail(&mut self, error: &anyhow::Error) -> Result<()> {
         // A direct index call reports its failure to the caller and leaves the
         // last publication as it was; a scheduled scan records it as coverage.
-        if !self.intermediate || !self.record_progress {
+        // An atomic scan changes nothing, and its stage is dropped here.
+        self.stage = None;
+        if !self.intermediate || !self.record_progress || self.atomic {
+            return Ok(());
+        }
+        // A refresh that stopped before its first batch changed nothing. The
+        // complete publication it started from stays exactly as it was, and the
+        // job outcome reports the failure.
+        if self.complete_before && !self.published_any {
             return Ok(());
         }
         self.scan_work.advanced(self.processed, self.committed)?;
@@ -390,7 +549,38 @@ impl Kernel {
         full: bool,
         defer_completion: bool,
     ) -> Result<airk_ingest::IndexReport> {
-        self.index_current_selected(full, defer_completion, None)
+        Ok(self
+            .index_current_requested(full, defer_completion, RefreshRequest::default())?
+            .0)
+    }
+
+    /// Scan the whole folder, and return the check that now covers it.
+    pub(crate) fn index_current_requested(
+        &self,
+        full: bool,
+        defer_completion: bool,
+        request: RefreshRequest,
+    ) -> Result<(airk_ingest::IndexReport, RefreshReceipt)> {
+        let (report, proof) = self.index_current_once(full, defer_completion, None, request)?;
+        let proof = proof.context("a whole-folder scan ended without its check")?;
+        Ok((report, RefreshReceipt { proof }))
+    }
+
+    /// Add what is still selected to the error of a refresh that did not
+    /// finish. An index that cannot be read has nothing to add.
+    pub(crate) fn with_retained_check(&self, error: anyhow::Error) -> anyhow::Error {
+        let retained = (|| {
+            let selected = self.refresh_service_snapshot()?;
+            let read = selected.store.plain_read()?;
+            anyhow::Ok(RetainedCheck {
+                publication: super::runtime::revision(read.token()),
+                reconciliation: read.reconciliation().ok().flatten(),
+            })
+        })();
+        match retained {
+            Ok(retained) => error.context(retained),
+            Err(_) => error,
+        }
     }
 
     /// Refresh saved logical paths; untouched bindings retain their indexed revision.
@@ -417,16 +607,14 @@ impl Kernel {
                 Ok(path)
             })
             .collect::<Result<std::collections::BTreeSet<_>>>()?;
-        self.index_current_selected(false, defer_completion, Some(&paths))
-    }
-
-    fn index_current_selected(
-        &self,
-        full: bool,
-        defer_completion: bool,
-        paths: Option<&std::collections::BTreeSet<String>>,
-    ) -> Result<airk_ingest::IndexReport> {
-        self.index_current_once(full, defer_completion, paths)
+        Ok(self
+            .index_current_once(
+                false,
+                defer_completion,
+                Some(&paths),
+                RefreshRequest::default(),
+            )?
+            .0)
     }
 
     /// Discard an old-format collection (the old current store and no plain
@@ -474,12 +662,31 @@ impl Kernel {
         Ok(snapshot)
     }
 
+    /// Resources that describe the whole finished scan. They commit in the
+    /// final batch's transaction, with its reconciliation record.
+    fn final_resources(
+        &self,
+        writer: &WriterLock,
+        reservation: &airk_store::quota::Reservation,
+        scan_work: Option<&progress::ScanWork>,
+    ) -> Result<Vec<ResourceChange>> {
+        let mut resources = vec![ResourceChange {
+            key: "analysis".into(),
+            reference: None,
+        }];
+        if let Some(work) = scan_work {
+            resources.push(work.resource_change(&self.store, writer, reservation)?);
+        }
+        Ok(resources)
+    }
+
     fn index_current_once(
         &self,
         full: bool,
         defer_completion: bool,
         paths: Option<&std::collections::BTreeSet<String>>,
-    ) -> Result<airk_ingest::IndexReport> {
+        request: RefreshRequest,
+    ) -> Result<(airk_ingest::IndexReport, Option<Reconciliation>)> {
         use crate::diagnostics::IndexFailureStage as Stage;
         self.source_policy_for_work()?;
         if self.is_service_collection() {
@@ -565,6 +772,10 @@ impl Kernel {
             ),
             None => (None, None),
         };
+        // A damaged record is still a check that an explicit refresh replaces.
+        let checked_before = read
+            .as_ref()
+            .is_some_and(|read| !matches!(read.reconciliation(), Ok(None)));
         drop(read);
         let configuration_changed = applied
             .as_ref()
@@ -608,12 +819,20 @@ impl Kernel {
         let scope = self
             .bootstrap_current(&writer, &configuration)
             .context("bootstrap current")?;
-        // Every unscoped scan publishes in bounded batches; the plain index has
-        // no atomic rebuild boundary. A full rebuild and a configuration change
-        // replace every file batch by batch and recount at the end.
+        // Every unscoped scan publishes in bounded batches. A full rebuild and a
+        // configuration change replace every file batch by batch and recount at
+        // the end. Only an explicit refresh of a folder that was complete once
+        // keeps its batches invisible until the last.
         let intermediate = paths.is_none();
+        let complete_before = existing.is_some()
+            && applied.is_some()
+            && prior_scan_work.as_ref().is_none_or(|work| work.complete());
+        let atomic = intermediate
+            && request.explicit
+            && (checked_before || (complete_before && !previous.artifacts.is_empty()));
         let force_all = full || (configuration_changed && applied.is_some());
         let publish_scan_start = intermediate
+            && !atomic
             && defer_completion
             && previous.artifacts.is_empty()
             && prior_scan_work.as_ref().is_none_or(|work| !work.complete());
@@ -635,7 +854,12 @@ impl Kernel {
             batch_bytes: 0,
             force_all,
             intermediate,
+            atomic,
+            stage: None,
+            staged_changes: 0,
+            staged_paths: Default::default(),
             record_progress: defer_completion,
+            complete_before,
             last_flush: std::time::Instant::now(),
             flush_interval: std::time::Duration::from_secs(2),
             last_pause_check: std::time::Instant::now(),
@@ -651,7 +875,7 @@ impl Kernel {
         if publish_scan_start {
             let resources = [progressive.resources(&progressive.scan_work)?[0].clone()];
             progressive
-                .publish(vec![], &resources, None, false)
+                .publish(vec![], &resources, FinalBatch::default())
                 .context("publish progressive scan start")?;
         }
         let mut reusable = std::collections::BTreeMap::new();
@@ -671,6 +895,18 @@ impl Kernel {
                 .or_insert(artifact);
         }
         let permanent_policy = self.source_policy_for_work()?;
+        // Read before the first directory entry, and again after the last one. A
+        // refresh that someone asked for needs both readings. An automatic scan
+        // goes on without them, and its record then supports no `current`.
+        let opening_roots = match self.scanned_roots(&roots, request.explicit) {
+            Ok(roots) => roots,
+            Err(error) => {
+                return Err(
+                    record_scan_failure(&mut progressive, error).context(Stage("scan_sources"))
+                );
+            }
+        };
+        let scan_started_unix_ms = airk_store::usage::unix_ms();
         let scan_started = std::time::Instant::now();
         let scan_result = airk_ingest::scan_payloads_with_optional_control_snapshot(
             &self.root,
@@ -772,6 +1008,24 @@ impl Kernel {
         // An unavailable root is not a complete inventory of zero files. Preserve
         // committed evidence instead of constructing a root-wide deletion batch.
         self.require_service_sources()?;
+        reach(Step::Scanned)?;
+        let same_roots = self
+            .scanned_roots(&roots, request.explicit)
+            .and_then(|closing| {
+                ensure!(
+                    opening_roots.is_none() || closing.is_none() || opening_roots == closing,
+                    SourceRootChanged
+                );
+                Ok(opening_roots.filter(|_| closing.is_some()))
+            });
+        let scanned_roots = match same_roots {
+            Ok(roots) => roots,
+            Err(error) => {
+                return Err(
+                    record_scan_failure(&mut progressive, error).context(Stage("scan_sources"))
+                );
+            }
+        };
         // The final batch: files still pending, deletions and moves.
         let changes_stage = airk_core::stage_timing::scope("index.final_changes");
         let mut changes = std::mem::take(&mut progressive.batch);
@@ -802,6 +1056,7 @@ impl Kernel {
             let _stage = airk_core::stage_timing::scope("index.moves");
             compatible_moves(
                 &self.store,
+                progressive.stage.as_ref().map(PlainStage::read),
                 &previous,
                 &snapshot,
                 &observation,
@@ -820,6 +1075,16 @@ impl Kernel {
             }
         }
         drop(changes_stage);
+        // A path-scoped pass looked at its hinted paths only, so it never
+        // vouches for the rest of the folder.
+        let reconciled = (paths.is_none() && observation.complete).then(|| ReconciledScan {
+            sources: source_identity(&configuration),
+            roots: scanned_roots,
+            watch: request.watch,
+            refresh: request.refresh,
+            started_unix_ms: scan_started_unix_ms,
+            completed_unix_ms: airk_store::usage::unix_ms().max(scan_started_unix_ms),
+        });
         let mut final_scan_work = intermediate.then(|| progressive.scan_work.clone());
         if let Some(work) = final_scan_work.as_mut() {
             work.finish(snapshot.artifacts.len() as u64)?;
@@ -844,30 +1109,33 @@ impl Kernel {
             airk_ingest::semantic::validate_build_inputs(&self.root, manifest).is_err()
         });
         let recount = force_all && progressive.published_any;
+        let mut proof = None;
         if !changes.is_empty()
             || configuration_changed
             || analysis_expired
             || final_scan_work.is_some()
             || recount
         {
-            let mut resources = vec![ResourceChange {
-                key: "analysis".into(),
-                reference: None,
-            }];
-            if let Some(work) = &final_scan_work {
-                resources.push(work.resource_change(&self.store, &writer, &reservation)?);
-            }
+            let resources =
+                self.final_resources(&writer, &reservation, final_scan_work.as_ref())?;
             let apply_stage = airk_core::stage_timing::scope("index.final_apply");
             let result = progressive
                 .publish(
                     changes.into_values().collect(),
                     &resources,
-                    Some(&moves),
-                    recount,
+                    FinalBatch {
+                        moves: Some(&moves),
+                        recount,
+                        reconciled,
+                    },
                 )
                 .context("publish final scanned current")?;
+            progressive
+                .commit_stage()
+                .context("commit the refreshed index")?;
             drop(apply_stage);
             report.generation = result.commit.token.sequence;
+            proof = reconciled.map(|scan| scan.bind(super::runtime::revision(result.commit.token)));
             let observed = if paths.is_some() {
                 report.indexed + report.reused
             } else {
@@ -887,18 +1155,85 @@ impl Kernel {
                 ..Default::default()
             });
         } else {
-            report.generation = self.store.plain_read()?.sequence();
+            // Nothing to publish. The check itself is still recorded, beside
+            // the publication it confirmed.
+            report.generation = match reconciled {
+                Some(scan) => {
+                    reach(Step::Recording)?;
+                    progressive.check_pause()?;
+                    let recorded = self
+                        .store
+                        .plain_writer(&writer)?
+                        .record_reconciliation(scan)
+                        .context("record unchanged reconciliation")?;
+                    let generation = recorded.publication.generation;
+                    proof = Some(recorded);
+                    generation
+                }
+                None => self.store.plain_read()?.sequence(),
+            };
         }
+        // The refresh is committed. What follows only describes it.
         report.current = Some(progressive.current.clone());
         report.first_ready_us = progressive.first_ready_us.or_else(|| {
             Some(u64::try_from(index_started.elapsed().as_micros()).unwrap_or(u64::MAX))
         });
         report.maintenance_error = progressive.maintenance_error.take();
         drop(progressive);
-        report.discovery_readiness = Some(progress::plain_readiness(&self.store.plain_read()?)?);
+        report.discovery_readiness = self
+            .store
+            .plain_read()
+            .and_then(|read| progress::plain_readiness(&read))
+            .ok();
         report.publish_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-        Ok(report)
+        Ok((report, proof))
     }
+
+    /// Which directories the primary and additional roots name now. If any of
+    /// them cannot be identified, that is an error where the proof is
+    /// `required`, and otherwise no claim.
+    fn scanned_roots(
+        &self,
+        roots: &std::collections::BTreeMap<String, String>,
+        required: bool,
+    ) -> Result<Option<Sha256Digest>> {
+        let observed = reach(Step::Identifying).and_then(|()| {
+            let primary = self.root.to_str().context("source root is not UTF-8")?;
+            airk_ingest::root_identity::observe_roots(
+                std::iter::once(primary).chain(roots.values().map(String::as_str)),
+            )
+        });
+        match observed {
+            Ok(roots) => Ok(Some(roots)),
+            Err(error) if required => {
+                Err(error.context(crate::service_projects::SourceUnavailable))
+            }
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+/// Identity of the roots and source policy a scan covers. A folder whose saved
+/// sources differ from its last reconciliation needs another one.
+pub(crate) fn source_identity(
+    configuration: &CollectionConfiguration,
+) -> airk_core::identity::Sha256Digest {
+    source_binding_identity(&configuration.roots, configuration.source_policy_digest)
+}
+
+pub(crate) fn source_binding_identity(
+    roots: &std::collections::BTreeMap<String, String>,
+    policy: Option<airk_core::identity::Sha256Digest>,
+) -> airk_core::identity::Sha256Digest {
+    let mut fields = vec![policy.map_or_else(Vec::new, |digest| digest.as_bytes().to_vec())];
+    for (alias, root) in roots {
+        fields.push(alias.as_bytes().to_vec());
+        fields.push(root.as_bytes().to_vec());
+    }
+    airk_core::identity::framed_digest(
+        b"airk/reconciled-sources/1",
+        &fields.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+    )
 }
 
 /// Unique content (path, profile, size) that disappeared from one path and
@@ -906,6 +1241,7 @@ impl Kernel {
 /// destination's text comes from the batch, else from the stored payload.
 fn compatible_moves(
     store: &airk_store::FileStore,
+    staged: Option<&PlainRead>,
     previous: &airk_core::Snapshot,
     next: &airk_core::Snapshot,
     observation: &airk_ingest::observations::ScanObservation,
@@ -969,10 +1305,16 @@ fn compatible_moves(
         let chunks = match payloads.get(to) {
             Some(captured) => &captured.artifact.chunks,
             None => {
-                if read.is_none() {
-                    read = Some(store.plain_read()?);
-                }
-                let read = read.as_ref().expect("opened above");
+                // Only an open stage has the payloads of its own batches.
+                let read = match staged {
+                    Some(staged) => staged,
+                    None => {
+                        if read.is_none() {
+                            read = Some(store.plain_read()?);
+                        }
+                        read.as_ref().expect("opened above")
+                    }
+                };
                 stored = read.captured(&next.artifacts[to])?;
                 &stored.artifact.chunks
             }

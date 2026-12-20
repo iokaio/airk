@@ -567,8 +567,12 @@ impl Session {
             };
             let mut substantive = value.clone();
             if let Some(state) = substantive.as_object_mut() {
-                // Observation time can vary within the same status.
+                // Observation time can vary within the same status. The date of
+                // a current index is the check itself, so a new one is news.
                 state.remove("observed_unix_ms");
+                if field == "freshness" && state.get("state") != Some(&"current".into()) {
+                    state.remove("checked_unix_ms");
+                }
             }
             let Ok(bytes) = serde_json::to_vec(&substantive) else {
                 continue;
@@ -775,7 +779,7 @@ mod tests {
     }
     fn response() -> Value {
         serde_json::json!({"collection":"one", "publication":{"incarnation":"a","token":"exact-token"},
-            "freshness":{"observed_unix_ms":1,"state":"idle","live_source_verified":false},
+            "freshness":{"state":"unknown","reason":"watch_gap","checked_unix_ms":1},
             "discovery_readiness":{"state":"partial","failure":null,"committed_artifacts":1},
             "facts":[{"name":"call","code":{"basis":"syntax","target":"x.work","producer":"tree-sitter","producer_version":"1","coverage":"candidate"}}]})
     }
@@ -793,10 +797,16 @@ mod tests {
         first.display(&mut value, ResponseMode::Terse, false);
         assert!(value.get("freshness").is_some());
         let mut later = response();
-        later["freshness"]["observed_unix_ms"] = 999.into();
+        later["freshness"]["checked_unix_ms"] = 999.into();
         first.display(&mut later, ResponseMode::Terse, false);
         assert!(later.get("freshness").is_none());
         assert!(later.get("discovery_readiness").is_none());
+        for checked in [10, 11] {
+            let mut current = response();
+            current["freshness"] = serde_json::json!({"state":"current","checked_unix_ms":checked});
+            first.display(&mut current, ResponseMode::Terse, false);
+            assert_eq!(current["freshness"]["checked_unix_ms"], checked);
+        }
         let mut other = response();
         second.display(&mut other, ResponseMode::Terse, false);
         assert!(other.get("freshness").is_some());

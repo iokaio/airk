@@ -700,3 +700,26 @@ fn caller_meta_publishes_atomically_and_engine_keys_are_refused() -> Result<()> 
     assert_eq!(writer.sequence()?, 1);
     Ok(())
 }
+
+#[test]
+fn an_annotation_changes_one_caller_value_beside_the_expected_publication() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut writer = two_files(directory.path())?;
+    let before = IndexReader::open(directory.path())?;
+    writer.annotate(1, "note", b"first")?;
+    assert_eq!(writer.sequence()?, 1, "an annotation never publishes");
+    assert_eq!(before.meta("note")?, None);
+    let after = IndexReader::open(directory.path())?;
+    assert_eq!((after.sequence(), after.file_count()?), (1, 2));
+    assert_eq!(after.meta("note")?.as_deref(), Some(b"first".as_slice()));
+    assert!(
+        writer.annotate(2, "note", b"moved").is_err(),
+        "the publication it describes is not the committed one"
+    );
+    for key in ["", "sequence", "format"] {
+        assert!(writer.annotate(1, key, b"1").is_err(), "key {key:?}");
+    }
+    let last = IndexReader::open(directory.path())?;
+    assert_eq!(last.meta("note")?.as_deref(), Some(b"first".as_slice()));
+    Ok(())
+}

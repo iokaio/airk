@@ -576,7 +576,7 @@ test('shipped editor cards keep native order and details across indexes',
       const results = [row('a','Alpha','first'),row('b','Beta','second'),row('c','Gamma','first')];
       const coverage = ['Survey guides', 'Harbor handbook'].map((name, position) => ({
         indexId: position ? 'second' : 'first', name, coverage: 'complete', reasons: [],
-        summary: searchMemberSummary(name, {}, { publication: indexes[position].publication, freshness: { live_source_verified: true } },
+        summary: searchMemberSummary(name, {}, { publication: indexes[position].publication, freshness: { state: 'current', checked_unix_ms: Date.UTC(2026, 11, 14, 12) } },
           undefined, { state: 'complete' }),
       }));
       const details = 'document.querySelector(".wk-work details")';
@@ -590,9 +590,11 @@ test('shipped editor cards keep native order and details across indexes',
       await browser.observed('document.querySelectorAll(".wb-citations .wk-result-title").length === 3');
       assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".wb-citations .wk-result-title")].map(el=>el.textContent)'),
         ['Beta', 'Alpha', 'Gamma']);
-      assert.deepEqual(await browser.evaluate('[...' + details + '.querySelectorAll(".detail-list li")].map(el=>el.textContent.trim())'), [
-        'Survey guides · Indexed version 1 · Up to date · Searched · Text not checked · 2 matches',
-        'Harbor handbook · Indexed version 2 · Up to date · Searched · Text not checked · 1 match',
+      assert.deepEqual((await browser.evaluate('[...' + details + '.querySelectorAll(".detail-list li")].map(el=>el.textContent.trim())'))
+        // The reader's time zone decides the hour.
+        .map(line => line.replace(/(Dec 14, 2026), \d+:\d\d\s[AP]M/, '$1')), [
+        'Survey guides · Indexed version 1 · Up to date (checked Dec 14, 2026) · Searched · Text not checked · 2 matches',
+        'Harbor handbook · Indexed version 2 · Up to date (checked Dec 14, 2026) · Searched · Text not checked · 1 match',
         searchLimitNote,
       ]);
       assert.equal(await browser.evaluate(details + '.open'), false);

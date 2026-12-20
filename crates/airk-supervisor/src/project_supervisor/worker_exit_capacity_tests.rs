@@ -53,10 +53,12 @@ fn exit_capacity_refusal_retains_child_and_closes_all_fresh_admission() -> Resul
         output: receiver,
         reader: None,
         stderr: None,
+        held: Default::default(),
         identity: Some(identity),
         role: protocol::role(identity.worker),
         runtime: root,
         last_renewal: Instant::now(),
+        last_reading: None,
         last_status: Instant::now(),
         waiting: None,
     };
@@ -97,7 +99,7 @@ fn exit_capacity_refusal_retains_child_and_closes_all_fresh_admission() -> Resul
     };
     assert!(
         retained
-            .run_job(allowance)
+            .run_job(allowance, None)
             .unwrap_err()
             .to_string()
             .contains("draining")

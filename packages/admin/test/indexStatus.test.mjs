@@ -21,10 +21,14 @@ const { indexActivity, indexStatusView, READINESS_LABEL } = await import(
 
 const ok = status => ({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
   result: { status: 'tool_result', result: { content: [{ type: 'text', text: 'status' }], structuredContent: status, isError: false } } } });
+/** The reader's time zone decides the hour. Noon UTC is the same day nearly everywhere. */
+const untimed = view => view.freshness === undefined ? view
+  : { ...view, freshness: view.freshness.replace(/(Dec \d+, 2026), \d+:\d\d\s[AP]M/g, '$1') };
+const noon = day => Date.UTC(2026, 11, day, 12);
 const published = {
-  schema: 'airk.index.status/2', health: 'ok', index_state: 'available', publication: { token: 'p-17' },
+  schema: 'airk.index.status/3', health: 'ok', index_state: 'available', publication: { token: 'p-17' },
   files: 1441, chunks: 20250, retired_vector_inputs: [],
-  freshness: { state: 'idle', live_source_verified: false },
+  freshness: { state: 'current', checked_unix_ms: noon(14) },
 };
 
 test('the index states have the labels the page shows', () => {
@@ -63,7 +67,7 @@ test('Admin explains the worker startup refusal and offers no automatic retry', 
 test('an older index asks for an explicit rebuild and lists retained inputs', () => {
   const error = { code: 'index_old_format', message: 'The saved index requires a fresh rebuild.', retryable: false };
   const inputs = ['objects/models', 'vector-policy.json'];
-  const view = indexStatusView(ok({ schema: 'airk.index.status/2', index_state: 'unavailable',
+  const view = indexStatusView(ok({ schema: 'airk.index.status/3', index_state: 'unavailable',
     index_error: error, retired_vector_inputs: inputs }));
   assert.equal(view.reason, 'This index was made with an older search format. Open Indexes and sources to rebuild it.');
   assert.equal(view.reindexRequired, true);
@@ -72,23 +76,38 @@ test('an older index asks for an explicit rebuild and lists retained inputs', ()
   assert.equal(indexStatusView(ok({ index_state: 'unavailable', index_error: { ...error, retryable: true } })).reindexRequired, undefined);
 });
 test('a published, idle index is ready', () => {
-  assert.deepEqual(indexStatusView(ok(published)), {
-    readiness: 'ready', reason: null, files: 1441, retryable: false,
+  assert.deepEqual(untimed(indexStatusView(ok(published))), {
+    readiness: 'ready', reason: null, files: 1441, retryable: false, freshness: 'Up to date (checked Dec 14, 2026)',
   });
+});
+
+test('a ready index whose freshness is unknown says both things', () => {
+  const view = freshness => untimed(indexStatusView(ok({ ...published, freshness: { checked_unix_ms: noon(14), ...freshness } })));
+  for (const [freshness, expected] of [
+    [{ state: 'unknown', reason: 'watch_gap', last_reconciled_unix_ms: noon(13) },
+      'Couldn’t confirm whether the index is up to date (checked Dec 14, 2026): AIRK may have missed changes since its last full check; last full check Dec 13, 2026'],
+    [{ state: 'unknown', reason: 'unwatched' },
+      'Couldn’t confirm whether the index is up to date (checked Dec 14, 2026): AIRK is not watching the folder for changes'],
+    [{ state: 'unknown', reason: 'evidence_unavailable' },
+      'Couldn’t confirm whether the index is up to date (checked Dec 14, 2026): the service has no check that it can report'],
+  ]) assert.deepEqual(view(freshness), { readiness: 'ready', reason: null, files: 1441, retryable: false, freshness: expected });
+  // Nothing is claimed for an index that could not be read.
+  assert.equal(indexStatusView(ok({ ...published, index_state: 'unavailable' })).freshness, undefined);
 });
 
 test('running source work is indexing and keeps the published counts', () => {
   const view = indexStatusView(ok({ ...published, files: 1200,
-    freshness: { state: 'running' } }));
-  assert.deepEqual(view, {
+    freshness: { state: 'refreshing', checked_unix_ms: noon(14) } }));
+  assert.deepEqual(untimed(view), {
     readiness: 'indexing', files: 1200, retryable: true,
+    freshness: 'May be out of date (checked Dec 14, 2026): saved changes are being indexed',
     reason: 'Saved source changes are being indexed. Counts describe the published snapshot.',
   });
 });
 
 test('a first build with no publication is indexing without a file count', () => {
   const view = indexStatusView(ok({ version: '1.9.0', health: 'ok', index_state: 'unavailable', publication: null,
-    files: null, chunks: null, freshness: { state: 'pending' } }));
+    files: null, chunks: null, freshness: { ...{ state: 'refreshing', checked_unix_ms: 1 }, reason: 'never_indexed' } }));
   assert.equal(view.readiness, 'indexing');
   assert.equal(view.files, null);
   assert.equal(view.reason, 'The first publication is not ready yet.');
@@ -96,7 +115,7 @@ test('a first build with no publication is indexing without a file count', () =>
 
 test('an unreadable index shows a failed status and advice to check again', () => {
   const view = indexStatusView(ok({ version: '1.9.0', health: 'degraded', index_state: 'unavailable', publication: null,
-    files: null, chunks: null, freshness: { state: 'failed' },
+    files: null, chunks: null, freshness: { ...{ state: 'unknown', reason: 'reconciliation_failed', checked_unix_ms: 1, failure: 'source_unavailable' }, reason: 'never_indexed' },
     index_error: { code: 'index_open_failed', retryable: false, message: 'The published snapshot could not be opened.' } }));
   assert.equal(view.readiness, 'failed');
   assert.equal(view.files, null);
@@ -106,16 +125,21 @@ test('an unreadable index shows a failed status and advice to check again', () =
 
 test('a readable index whose latest update failed needs attention', () => {
   assert.deepEqual(
-    (({ readiness, files, reason }) => ({ readiness, files, reason }))(indexStatusView(ok({ ...published, freshness: { state: 'failed' } }))),
+    (({ readiness, files, reason }) => ({ readiness, files, reason }))(indexStatusView(ok({ ...published, freshness: { state: 'unknown', reason: 'reconciliation_failed', checked_unix_ms: 1, failure: 'source_unavailable' } }))),
     { readiness: 'attention', files: 1441, reason: 'The latest source update failed. The published snapshot is still readable.' },
   );
-  assert.equal(indexStatusView(ok({ ...published, freshness: { state: 'blocked' } })).readiness, 'attention');
+  assert.equal(indexStatusView(ok({ ...published, freshness: { state: 'unknown', reason: 'reconciliation_interrupted', checked_unix_ms: 1 } })).readiness, 'attention');
+  // A change that waits is indexing. A folder that nothing watches is simply ready.
+  for (const [freshness, readiness] of [
+    [{ state: 'unknown', reason: 'reconciliation_pending', checked_unix_ms: 1 }, 'indexing'], [{ state: 'changes_detected', checked_unix_ms: 1 }, 'indexing'],
+    [{ state: 'unknown', reason: 'unwatched', checked_unix_ms: 1 }, 'ready'], [{ state: 'unknown', reason: 'watch_gap', checked_unix_ms: 1 }, 'ready'],
+  ]) assert.equal(indexStatusView(ok({ ...published, freshness })).readiness, readiness, freshness.reason ?? freshness.state);
 });
 
 test('a paused index says so, unless its last update failed', () => {
   const state = status => { const { readiness, files, reason } = indexStatusView(ok({ ...published, work: { project_paused: true }, ...status })); return [readiness, files, reason]; };
   assert.deepEqual(state({}), ['paused', 1441, null]);
-  assert.deepEqual(state({ freshness: { state: 'failed' } }), ['attention', 1441, 'The latest source update failed. The published snapshot is still readable.']);
+  assert.deepEqual(state({ freshness: { state: 'unknown', reason: 'reconciliation_failed', checked_unix_ms: 1, failure: 'source_unavailable' } }), ['attention', 1441, 'The latest source update failed. The published snapshot is still readable.']);
 });
 
 // The replies of one index as the service sends them: the status never names a
@@ -124,9 +148,9 @@ const progressOf = result => ({ kind: 'ok', status: 200, envelope: { schema: 'ai
   result: { status: 'progress', project: '5c'.repeat(32), project_paused: false, pending_job: null, queued_jobs: [], observation: null, ...result } } });
 const work = (kind, state, progress = { phase: 'finished', captured_files: 0, total_files: null }) =>
   ({ job: { id: '9e'.repeat(32), kind, state }, progress });
-const live = { ...published, freshness: { state: 'unavailable', live_source_verified: false } };
+const live = { ...published, freshness: { state: 'unknown', reason: 'evidence_unavailable', checked_unix_ms: 1 } };
 const unpublished = { version: '1.9.1', health: 'unknown', index_state: 'unavailable', publication: null, files: null, chunks: null,
-  freshness: { state: 'unavailable', live_source_verified: false }, index_error: { code: 'index_status_unavailable', retryable: false } };
+  freshness: { state: 'unknown', reason: 'never_indexed', checked_unix_ms: 1 }, index_error: { code: 'index_status_unavailable', retryable: false } };
 
 test('a refused status follows the change that is waiting or being applied, and only that', () => {
   const refused = code => ({ kind: 'failed', status: 409, envelope: { schema: 'airk-admin/1', ok: false, error: { code, class: 'refused', retryable: false } } });
@@ -183,7 +207,7 @@ test('a published index shows work, a pause and a check without confusing them',
   // A refused progress read reports no pause and no work.
   const refused = { kind: 'failed', status: 404, envelope: { schema: 'airk-admin/1', ok: false, operation: 'indexes.progress',
     error: { class: 'not_found', code: 'admin_operation_unknown', retryable: false } } };
-  assert.deepEqual(indexActivity(ok(live), refused), { ...idle, paused: null, changes: 'unavailable' });
+  assert.deepEqual(indexActivity(ok(live), refused), { ...idle, paused: null, changes: 'unknown' });
 });
 
 test('a starting service shows its own message and no counts (decision 84)', () => {

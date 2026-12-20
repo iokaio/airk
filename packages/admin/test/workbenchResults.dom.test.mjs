@@ -826,7 +826,7 @@ test('passages appear in native order while outlines are pending, busy index doe
     const member = data.members[0].result.structuredContent;
     member.scope_observation.members[0].source_root_ids = [index.rootId];
     member.scope_observation.members[0].memberships = [{ project_id: project }];
-    member.freshness = { state: 'idle', live_source_verified: true };
+    member.freshness = { state: 'current', checked_unix_ms: 1 };
     const base = member.hits[0];
     member.hits = ['First', 'Second', 'Third'].map(label => ({ ...base, text: fixtureQuery + ' ' + label }));
     data.members[0].result.content = [{ type: 'text', text: JSON.stringify(member) }];

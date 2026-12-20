@@ -335,7 +335,7 @@ impl IndexWriter {
     }
 }
 
-fn apply_resource(transaction: &Transaction<'_>, resource: &ResourceChange) -> Result<()> {
+fn apply_resource(transaction: &Connection, resource: &ResourceChange) -> Result<()> {
     ensure!(
         !resource.key.is_empty()
             && resource.key.len() <= 256
@@ -352,6 +352,17 @@ fn apply_resource(transaction: &Transaction<'_>, resource: &ResourceChange) -> R
         )?,
         None => transaction.execute("DELETE FROM resources WHERE key=?1", [&resource.key])?,
     };
+    Ok(())
+}
+
+fn validate_meta(key: &str, value: &[u8]) -> Result<()> {
+    ensure!(
+        !key.is_empty()
+            && key.len() <= 256
+            && !ENGINE_META_KEYS.contains(&key)
+            && value.len() <= MAX_METADATA_BYTES,
+        "invalid index meta value"
+    );
     Ok(())
 }
 
@@ -403,89 +414,36 @@ impl IndexWriter {
 
     /// Publish one batch. Either all of it is visible to the next reader or none.
     pub fn apply(&mut self, batch: Batch) -> Result<Commit> {
-        let mut previous: Option<&str> = None;
-        for change in &batch.files {
-            validate_path(change.path())?;
-            ensure!(
-                previous.is_none_or(|prior| prior < change.path()),
-                "batch paths are unsorted or repeated"
-            );
-            previous = Some(change.path());
-        }
-        for resource in &batch.resources {
-            ensure!(
-                !resource.key.is_empty()
-                    && resource.key.len() <= 256
-                    && resource
-                        .body
-                        .as_ref()
-                        .is_none_or(|body| body.len() <= MAX_RESOURCE_BYTES),
-                "invalid index resource"
-            );
-        }
-        for (key, value) in &batch.meta {
-            ensure!(
-                !key.is_empty()
-                    && key.len() <= 256
-                    && !ENGINE_META_KEYS.contains(&key.as_str())
-                    && value.len() <= MAX_METADATA_BYTES,
-                "invalid index meta value"
-            );
-        }
+        validate_batch(&batch)?;
         let publishes =
             !batch.files.is_empty() || !batch.resources.is_empty() || !batch.meta.is_empty();
         let transaction = self.connection.transaction()?;
         let next = sequence(&transaction)?
             .checked_add(u64::from(publishes))
             .context("index sequence overflow")?;
-        let mut commit = Commit {
-            sequence: next,
-            files_changed: batch.files.len(),
-            chunks_added: 0,
-            payloads_written: 0,
-        };
-        // Remove every changed file first: a moved handle or payload may pass
-        // from a later path to an earlier one within the same batch.
-        let mut retired = Vec::new();
-        for change in &batch.files {
-            retired.extend(remove_file(&transaction, change.path())?);
-        }
-        for change in &batch.files {
-            if let FileChange::Upsert(entry) = change {
-                let (chunks, written) = insert_file(&transaction, entry, next)?;
-                commit.chunks_added += chunks;
-                commit.payloads_written += usize::from(written);
-            }
-        }
-        for digest in retired {
-            transaction.execute(
-                "DELETE FROM payloads WHERE digest=?1 AND NOT EXISTS (SELECT 1 FROM files WHERE payload=?1)",
-                [digest_bytes(&digest)],
-            )?;
-        }
-        for (path, stat) in &batch.stats {
-            validate_path(path)?;
-            transaction.execute(
-                "UPDATE files SET stat_size=?2, stat_modified_ns=?3, stat_file_id=?4 WHERE path=?1",
-                params![
-                    path,
-                    i64::try_from(stat.size)?,
-                    stat.modified_ns,
-                    stat.file_id
-                ],
-            )?;
-        }
-        for resource in &batch.resources {
-            apply_resource(&transaction, resource)?;
-        }
-        for (key, value) in &batch.meta {
-            schema::set_meta(&transaction, key, value.as_slice())?;
-        }
+        let commit = write_batch(&transaction, &batch, next)?;
         if publishes {
             schema::set_meta(&transaction, "sequence", i64::try_from(next)?)?;
         }
         transaction.commit()?;
         Ok(commit)
+    }
+
+    /// Replace one caller meta value beside the committed publication
+    /// `sequence`, without creating another publication. Open readers keep
+    /// the value of their snapshot.
+    pub fn annotate(&mut self, expected: u64, key: &str, value: &[u8]) -> Result<()> {
+        validate_meta(key, value)?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        ensure!(
+            sequence(&transaction)? == expected,
+            "index publication moved before its annotation"
+        );
+        schema::set_meta(&transaction, key, value)?;
+        transaction.commit()?;
+        Ok(())
     }
 
     /// Run SQLite's own checks: the database and the lexical index.
@@ -565,8 +523,144 @@ fn verify_database(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The WAL file size that SQLite aims for when it can reset the log after a
+/// stage. An older reader prevents the reset, so this is no limit.
+const STAGE_WAL_RETAINED_BYTES: u64 = 64 << 20;
+
+/// One publication assembled from several bounded batches in one open write
+/// transaction. Readers keep the previous publication until `commit`; dropping
+/// the stage, or a crash, leaves it exactly as it was.
+///
+/// SQLite spills changed pages beyond the connection's page cache to the WAL and
+/// cannot checkpoint them before the commit. The WAL holds at most one copy of each page that
+/// the publication changes, plus the batches' own rewrites of spilled pages.
+pub struct IndexStage {
+    reader: super::IndexReader,
+    next: u64,
+    intact: bool,
+}
+
+impl IndexStage {
+    pub fn begin(directory: &Path) -> Result<Self> {
+        let connection = schema::open_writer(&directory.join(DATABASE_FILE))?;
+        connection.execute_batch(&format!(
+            "PRAGMA journal_size_limit={STAGE_WAL_RETAINED_BYTES}; BEGIN IMMEDIATE"
+        ))?;
+        let reader = super::IndexReader::within(connection)?;
+        let next = reader
+            .sequence()
+            .checked_add(1)
+            .context("index sequence overflow")?;
+        Ok(Self {
+            reader,
+            next,
+            intact: true,
+        })
+    }
+
+    /// Reads that include every staged batch. `sequence` is still the
+    /// committed publication.
+    pub fn reader(&self) -> &super::IndexReader {
+        &self.reader
+    }
+
+    /// Add one batch. A failed batch spoils the stage, which then cannot commit.
+    pub fn apply(&mut self, batch: &Batch) -> Result<Commit> {
+        ensure!(self.intact, "staged index publication already failed");
+        validate_batch(batch)?;
+        self.intact = false;
+        let commit = write_batch(self.reader.connection(), batch, self.next)?;
+        self.intact = true;
+        Ok(commit)
+    }
+
+    /// Make every staged batch visible at once, as one publication.
+    pub fn commit(self) -> Result<u64> {
+        ensure!(self.intact, "staged index publication already failed");
+        let connection = self.reader.connection();
+        schema::set_meta(connection, "sequence", i64::try_from(self.next)?)?;
+        connection.execute_batch("COMMIT")?;
+        Ok(self.next)
+    }
+}
+
+fn validate_batch(batch: &Batch) -> Result<()> {
+    let mut previous: Option<&str> = None;
+    for change in &batch.files {
+        validate_path(change.path())?;
+        ensure!(
+            previous.is_none_or(|prior| prior < change.path()),
+            "batch paths are unsorted or repeated"
+        );
+        previous = Some(change.path());
+    }
+    for resource in &batch.resources {
+        ensure!(
+            !resource.key.is_empty()
+                && resource.key.len() <= 256
+                && resource
+                    .body
+                    .as_ref()
+                    .is_none_or(|body| body.len() <= MAX_RESOURCE_BYTES),
+            "invalid index resource"
+        );
+    }
+    for (key, value) in &batch.meta {
+        validate_meta(key, value)?;
+    }
+    Ok(())
+}
+
+/// Write one validated batch inside the caller's transaction.
+fn write_batch(transaction: &Connection, batch: &Batch, next: u64) -> Result<Commit> {
+    let mut commit = Commit {
+        sequence: next,
+        files_changed: batch.files.len(),
+        chunks_added: 0,
+        payloads_written: 0,
+    };
+    // Remove every changed file first: a moved handle or payload may pass
+    // from a later path to an earlier one within the same batch.
+    let mut retired = Vec::new();
+    for change in &batch.files {
+        retired.extend(remove_file(transaction, change.path())?);
+    }
+    for change in &batch.files {
+        if let FileChange::Upsert(entry) = change {
+            let (chunks, written) = insert_file(transaction, entry, next)?;
+            commit.chunks_added += chunks;
+            commit.payloads_written += usize::from(written);
+        }
+    }
+    for digest in retired {
+        transaction.execute(
+            "DELETE FROM payloads WHERE digest=?1 AND NOT EXISTS (SELECT 1 FROM files WHERE payload=?1)",
+            [digest_bytes(&digest)],
+        )?;
+    }
+    for (path, stat) in &batch.stats {
+        validate_path(path)?;
+        transaction.execute(
+            "UPDATE files SET stat_size=?2, stat_modified_ns=?3, stat_file_id=?4 WHERE path=?1",
+            params![
+                path,
+                i64::try_from(stat.size)?,
+                stat.modified_ns,
+                stat.file_id
+            ],
+        )?;
+    }
+    for resource in &batch.resources {
+        apply_resource(transaction, resource)?;
+    }
+    for (key, value) in &batch.meta {
+        schema::set_meta(transaction, key, value.as_slice())?;
+    }
+    Ok(commit)
+}
+
 /// Delete a file's rows; return its old payload digest for reclamation.
-fn remove_file(transaction: &Transaction<'_>, path: &str) -> Result<Option<Sha256Digest>> {
+fn remove_file(transaction: &Connection, path: &str) -> Result<Option<Sha256Digest>> {
     let row: Option<(i64, Vec<u8>)> = transaction
         .query_row(
             "SELECT id,payload FROM files WHERE path=?1",
@@ -589,11 +683,7 @@ fn remove_file(transaction: &Transaction<'_>, path: &str) -> Result<Option<Sha25
 }
 
 /// Insert one file; return its chunk count and whether its payload was new.
-fn insert_file(
-    transaction: &Transaction<'_>,
-    entry: &FileEntry,
-    sequence: u64,
-) -> Result<(u64, bool)> {
+fn insert_file(transaction: &Connection, entry: &FileEntry, sequence: u64) -> Result<(u64, bool)> {
     ensure!(
         entry.record.len() <= MAX_RECORD_BYTES && entry.metadata.len() <= MAX_METADATA_BYTES,
         "file record or metadata exceeds byte limit"

@@ -23,6 +23,7 @@ pub mod compression;
 mod continuity;
 pub mod coverage;
 pub mod current;
+pub use current::indexing::{RefreshRequest, RetainedCheck, SourceRootChanged};
 pub mod diagnostics;
 mod discovery;
 mod execution;
@@ -196,6 +197,8 @@ fn managed_data_path(path: PathBuf) -> Result<PathBuf> {
     }
 }
 
+pub const INDEX_STATUS_SCHEMA: &str = "airk.index.status/3";
+
 #[derive(Serialize)]
 pub struct Status {
     pub schema: &'static str,
@@ -212,7 +215,7 @@ pub struct Status {
     pub source_availability: Option<service_projects::SourceObservation>,
     pub execution: airk_core::execution::ExecutionPlan,
     pub indexing: airk_core::extraction::IndexCoverage,
-    pub freshness: airk_core::changes::FreshnessObservation,
+    pub freshness: airk_core::index_freshness::FolderFreshness,
     pub retention: maintenance::RetentionObservation,
     pub publication: Option<airk_core::evidence::RevisionEnvelope>,
     pub discovery_readiness: airk_core::readiness::DiscoveryReadiness,

@@ -53,8 +53,10 @@ partly because the tools told them not to trust it.
   test-strategy and references notes) are gone, and `dated_warnings` with its
   "Saved sources verified ..." sentence is deleted: a verified receipt is
   reported only by `source_verification` itself.
-- **Stays.** The receipt, `source_verification`, `completeness` codes and
-  `freshness.live_source_verified`.
+- **Stays.** The receipt, `source_verification` and `completeness` codes.
+  (`freshness.live_source_verified` left the replies on 20 December 2026:
+  [index freshness](../../../../docs/architecture/service/service-freshness.md)
+  never describes cited files, so the constant `false` said nothing.)
 
 `warnings` remains a list of strings, now empty for these results: no wire
 shape, digest input or persisted format changes. The retained pre-split capture
@@ -68,3 +70,8 @@ The saved-source selection digest uses the domain
 `saved-source-verification-selection/2`. The recipe ignores current observation
 fields such as discovery readiness and freshness. The receipt carries the
 digest without interpreting its bytes.
+
+`withdraw_contradicted_freshness` therefore leaves a receipt valid when it
+corrects the freshness of the reply around it. A source that is `mismatch`,
+`missing` or `changed_during_check` takes `current` away from its folder; every
+other source state says nothing about the saved file and leaves it.

@@ -50,6 +50,14 @@ struct Snapshot {
     reused: bool,
     receipt: airk_mcp::response::StatusReceipt,
 }
+/// Whether a later request may be answered with this status. One that says
+/// `current` describes its own moment only, and one that omits the state may
+/// stand for a `current` that the client was told before.
+fn repeatable(status: &CachedStatus) -> bool {
+    status.body["freshness"]["state"]
+        .as_str()
+        .is_some_and(|state| state != "current")
+}
 fn cached_status_without_live_counts(mut cached: CachedStatus) -> CachedStatus {
     if let Some(object) = cached.body.as_object_mut() {
         object.remove("vector_counts");
@@ -1016,7 +1024,7 @@ impl StatusOwner {
         if !self.closed.load(Ordering::Acquire)
             && self.epoch.load(Ordering::Acquire) == epoch
             && expires.is_none_or(|until| Instant::now() < until)
-            && snapshot.cached.is_some()
+            && snapshot.cached.as_ref().is_some_and(repeatable)
         {
             // Immutable logical observation only: no stream/read/transaction retained.
             let saved = Snapshot {
@@ -1233,7 +1241,8 @@ mod ownership_tests {
         Ok(())
     }
     #[tokio::test]
-    async fn fresh_ipc_status_keeps_live_counts_and_only_reuses_the_old_shape() -> Result<()> {
+    async fn fresh_ipc_status_keeps_live_counts_and_never_repeats_a_finished_current() -> Result<()>
+    {
         let directory = airk_host::test_support::tempdir()?;
         let root = directory.path().join("runtime");
         local_ipc::prepare_root(&root)?;
@@ -1241,21 +1250,34 @@ mod ownership_tests {
         let mut listener = local_ipc::Listener::bind(&endpoint)?;
         let peer = tokio::spawn(async move {
             let mut stream = listener.accept().await?;
-            let query: Query = local_ipc::read_message(&mut stream, Duration::from_secs(5))
-                .await?
-                .context("missing fresh status query")?;
-            ensure!(query.tool == "airk_status", "unexpected query");
-            let reply = protocol::QueryResult {
-                result: airk_mcp::unified::success(serde_json::json!({
+            // The second reply leaves the state out, as a reply does whose
+            // state the client already knows.
+            for freshness in [
+                serde_json::json!({"describes":"folder","state":"current","checked_unix_ms":5}),
+                serde_json::Value::Null,
+                serde_json::json!({"describes":"folder","state":"unknown","reason":"watch_gap",
+                    "checked_unix_ms":9}),
+            ] {
+                let query: Query = local_ipc::read_message(&mut stream, Duration::from_secs(5))
+                    .await?
+                    .context("missing fresh status query")?;
+                ensure!(query.tool == "airk_status", "unexpected query");
+                let mut body = serde_json::json!({
                     "index_state": "available",
                     "publication": {"token": "original-query"},
                     "vector_counts": {"vector_selected_files": 7, "vector_completed_files": 3}
-                })),
-                status_receipt: Default::default(),
-                rebind: false,
-                read_admission: None,
-            };
-            local_ipc::write_message(&mut stream, &reply, Duration::from_secs(5)).await?;
+                });
+                if !freshness.is_null() {
+                    body["freshness"] = freshness;
+                }
+                let reply = protocol::QueryResult {
+                    result: airk_mcp::unified::success(body),
+                    status_receipt: Default::default(),
+                    rebind: false,
+                    read_admission: None,
+                };
+                local_ipc::write_message(&mut stream, &reply, Duration::from_secs(5)).await?;
+            }
             Ok::<_, anyhow::Error>(())
         });
 
@@ -1301,9 +1323,16 @@ mod ownership_tests {
                 airk_core::usage::ClientFamily::Unknown,
             )
         };
+        // Neither of these may answer the request after it.
+        for state in [serde_json::json!("current"), serde_json::Value::Null] {
+            let fresh = status().await?;
+            assert_eq!(fresh["structuredContent"]["cached"], false);
+            assert_eq!(fresh["structuredContent"]["freshness"]["state"], state);
+        }
         let fresh = status().await?;
         peer.await??;
         let body = &fresh["structuredContent"];
+        assert_eq!(body["freshness"]["reason"], "watch_gap");
         assert_eq!(body["index_state"], "available");
         assert_eq!(body["cached"], false);
         assert_eq!(
@@ -1313,6 +1342,7 @@ mod ownership_tests {
         let reused = status().await?;
         let reused = &reused["structuredContent"];
         assert_eq!(reused["cached"], true);
+        assert_eq!(reused["freshness"], body["freshness"]);
         assert_eq!(reused["publication"]["token"], "original-query");
         assert_eq!(reused["observed_unix_ms"], body["observed_unix_ms"]);
         assert!(reused.get("vector_counts").is_none());
@@ -1341,7 +1371,8 @@ mod ownership_tests {
             let _ = sent.send(());
             finish.await?;
             local_ipc::write_message(&mut stream,&protocol::QueryResult{
-                result:airk_mcp::unified::success(serde_json::json!({"index_state":"available","publication":{"token":"same"}})),
+                result:airk_mcp::unified::success(serde_json::json!({"index_state":"available","publication":{"token":"same"},
+                    "freshness":{"describes":"folder","state":"unknown","reason":"watch_gap","checked_unix_ms":1}})),
                 status_receipt:receipt,rebind:false,read_admission:None},Duration::from_secs(5)).await?;
             Ok::<_, anyhow::Error>(())
         });
@@ -1736,16 +1767,32 @@ mod ownership_tests {
 /// The status body when no index query was submitted (`work` present: the
 /// catalog refused read authority, U103; absent: no worker was reached).
 fn unsubmitted_status(work: Option<serde_json::Value>) -> serde_json::Value {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| {
+            u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+        });
+    use airk_core::index_freshness::{FolderFreshness, FreshnessCoverage};
+    // This route has no catalog session, and so no index ID to name.
+    let freshness = FolderFreshness::unavailable(
+        None,
+        if work.is_some() {
+            FreshnessCoverage::Selection
+        } else {
+            FreshnessCoverage::Folder
+        },
+        now,
+    );
     match work {
         Some(work) => {
-            serde_json::json!({"schema":"airk.index.status/2","version":env!("CARGO_PKG_VERSION"),"health":"unknown",
-            "index_state":"unknown","publication":null,"files":null,"chunks":null,
+            serde_json::json!({"schema":airk_kernel::INDEX_STATUS_SCHEMA,"version":env!("CARGO_PKG_VERSION"),"health":"unknown",
+            "index_state":"unknown","publication":null,"files":null,"chunks":null,"freshness":freshness,
             "index_error":{"code":"index_read_unavailable","message":"The current selection cannot read this index. In AIRK Management, open Projects and choose a project that includes it, or open Indexes and sources and select Make this folder searchable."},
             "work":work})
         }
         None => {
-            serde_json::json!({"schema":"airk.index.status/2","version":env!("CARGO_PKG_VERSION"),"health":"unknown",
-            "index_state":"unavailable","publication":null,"files":null,"chunks":null,
+            serde_json::json!({"schema":airk_kernel::INDEX_STATUS_SCHEMA,"version":env!("CARGO_PKG_VERSION"),"health":"unknown",
+            "index_state":"unavailable","publication":null,"files":null,"chunks":null,"freshness":freshness,
             "index_error":{"code":"index_worker_unavailable","message":"No index query was submitted. Call diagnostics for service and queued-job diagnosis."}})
         }
     }
@@ -1760,8 +1807,13 @@ mod unsubmitted_status_tests {
         assert_eq!(body["index_state"], "unknown");
         assert_eq!(body["index_error"]["code"], "index_read_unavailable");
         assert_eq!(body["work"], work);
+        assert_eq!(body["freshness"]["state"], "unknown");
+        assert_eq!(body["freshness"]["reason"], "evidence_unavailable");
+        assert_eq!(body["freshness"]["describes"], "selection");
         let body = super::unsubmitted_status(None);
+        assert_eq!(body["freshness"]["describes"], "folder");
         assert_eq!(body["index_state"], "unavailable");
+        assert_eq!(body["schema"], "airk.index.status/3");
         assert_eq!(body["index_error"]["code"], "index_worker_unavailable");
         assert!(body.get("work").is_none());
     }

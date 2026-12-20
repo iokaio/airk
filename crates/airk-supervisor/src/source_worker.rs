@@ -12,7 +12,7 @@ use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
-        Arc, OnceLock,
+        Arc, LazyLock, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -20,6 +20,21 @@ use std::{
 };
 
 static OWNERSHIP: OnceLock<airk_store::service::SourceWatchLease> = OnceLock::new();
+
+/// Where the watcher's and its supervisor's common clock starts. Both are
+/// threads of the service process. A moment, unlike an age, stays true however
+/// long its frame waits to be read.
+static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// `at` on the common clock. `None` if it lies before the clock's start.
+fn clock_ms(at: Instant) -> Option<u64> {
+    let since = at.checked_duration_since(*CLOCK)?;
+    u64::try_from(since.as_millis()).ok()
+}
+
+pub(crate) fn clock_instant(ms: u64) -> Option<Instant> {
+    CLOCK.checked_add(Duration::from_millis(ms))
+}
 
 struct Pending {
     registration: airk_core::service::ProjectRegistration,
@@ -188,7 +203,6 @@ pub(crate) fn serve(
     let mut policy_fences = BTreeMap::new();
     let mut removal_registry = None;
     let mut failed_removals = BTreeSet::new();
-    let mut last_pulse = Instant::now();
     while !closing.load(Ordering::Acquire) {
         for _ in 0..32 {
             let command = match receiver.try_recv() {
@@ -463,6 +477,7 @@ pub(crate) fn serve(
                     configuration_epoch,
                     sequence,
                 } => watcher.acknowledge(project, configuration_epoch, sequence),
+                Command::Close { project, job } => watcher.close(project, job),
             }
         }
         watcher.poll()?;
@@ -483,15 +498,20 @@ pub(crate) fn serve(
                 sequence: event.sequence,
             })?;
         }
-        if last_pulse.elapsed() >= Duration::from_millis(250) {
-            let (directories, projects) = watcher.counts();
-            reply(Reply::Pulse {
-                watched_directories: directories,
-                projects,
-                pending_events: watcher.pending_count(),
+        for update in watcher.continuity_updates(1024) {
+            reply(Reply::Continuity {
+                project: update.project,
+                configuration_epoch: update.epoch,
+                continuity: update.continuity,
             })?;
-            last_pulse = Instant::now();
         }
+        let (directories, projects) = watcher.counts();
+        reply(Reply::Pulse {
+            watched_directories: directories,
+            projects,
+            pending_events: watcher.pending_count(),
+            emptied_ms: watcher.emptied().and_then(clock_ms),
+        })?;
         std::thread::sleep(Duration::from_millis(250));
     }
     Ok(())

@@ -421,7 +421,7 @@ mod tests {
     async fn open_status_memory_belongs_to_each_http_backend_session() -> anyhow::Result<()> {
         let body = json!({"collection":"one",
             "publication":{"token":"airk-r1:01010101010101010101010101010101:1:0202020202020202020202020202020202020202020202020202020202020202"},
-            "freshness":{"state":"idle","observed_unix_ms":1},
+            "freshness":{"state":"current","checked_unix_ms":1},
             "scope_observation":{"schema":1,"qualifier":"selected_subset",
                 "fingerprint":"0303030303030303030303030303030303030303030303030303030303030303",
                 "selection":{"owner":"agent","scope_identity":"0404040404040404040404040404040404040404040404040404040404040404","catalog_revision":1},

@@ -948,7 +948,7 @@ mod tests {
                     );
                 }
                 Ok(success(
-                    json!({"index_state":"available","publication":{"token":"fixture"},"freshness":{"state":"idle"}}),
+                    json!({"index_state":"available","publication":{"token":"fixture"},"freshness":{"state":"current","checked_unix_ms":1}}),
                 ))
             })
         }

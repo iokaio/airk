@@ -741,7 +741,7 @@ export function IndexingLine({ activity, onActivity }: { activity: IndexActivity
   const line = activity.paused ? 'Paused. Resume indexing under Settings.'
     : activity.changes === 'idle' ? 'Idle. No indexing work is waiting.'
     : activity.changes === 'failed' ? 'The latest source update failed.'
-    : activity.changes === 'blocked' ? 'Source updates are blocked.'
+    : activity.changes === 'interrupted' ? 'The latest source update did not finish.'
     : activity.changes === 'running' || activity.changes === 'pending' ? 'Source changes are waiting to be indexed.'
     : 'No indexing work was reported.';
   return <div class="page-facts"><span role="status">{line}</span>{link('View jobs')}</div>;
@@ -878,6 +878,7 @@ export function IndexDetail(props: {
     </PageHead>
     <div class="page-facts">
       <span data-field="readiness"><IndexState id={props.id} statuses={props.statuses} retired={retired} /></span>
+      {status?.freshness !== undefined && <span class="muted" data-field="freshness">{status.freshness}</span>}
       {status?.files != null && <span data-field="files" data-value={String(status.files)}>{files(status.files)} {status.files === 1 ? 'file' : 'files'}</span>}
       {!retired && watching.on !== null && <span class="muted">{watching.on ? 'Watching for file changes' : 'Not watching for file changes'}</span>}
       <FolderPath value={readableFolderPath(str(rec(index.backing)?.root) ?? 'Folder unavailable')} />

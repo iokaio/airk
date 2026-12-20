@@ -124,11 +124,15 @@ struct ChildWorker {
     output: Receiver<Reply>,
     reader: Option<std::thread::JoinHandle<()>>,
     stderr: Option<airk_host::process_diagnostics::WorkerStderr>,
+    /// Set by an in-process owner that left because the collection was held.
+    held: Arc<std::sync::atomic::AtomicBool>,
     identity: Option<WorkerIdentity>,
     role: String,
     runtime: PathBuf,
     last_renewal: Instant,
     last_status: Instant,
+    /// The watcher's report that this worker was last told about.
+    last_reading: Option<airk_core::service_watch::WatchReading>,
     waiting: Option<(
         Incarnation,
         airk_core::service_resources::WaitReason,
@@ -379,6 +383,8 @@ impl ChildWorker {
         // Keep the reply stream open until a startup error has been published.
         // A disconnected Ready channel can then recover the original cause.
         let keep_replies = replies.retain();
+        let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let left_held = held.clone();
         let handle = std::thread::Builder::new()
             .name("airk-project-owner".into())
             .stack_size(OWNER_STACK_BYTES)
@@ -391,13 +397,20 @@ impl ChildWorker {
                     derived,
                     hooks,
                 )
-                .map_err(|error| match failures.try_send(error) {
-                    Ok(()) => anyhow::anyhow!("project owner failed during startup"),
-                    // Once startup settled, the join is the remaining owner of
-                    // the cause. Do not replace it with a generic exit error.
-                    Err(
-                        mpsc::TrySendError::Disconnected(error) | mpsc::TrySendError::Full(error),
-                    ) => error,
+                .map_err(|error| {
+                    left_held.store(
+                        error.is::<crate::project_worker::CollectionHeld>(),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                    match failures.try_send(error) {
+                        Ok(()) => anyhow::anyhow!("project owner failed during startup"),
+                        // Once startup settled, the join is the remaining owner of
+                        // the cause. Do not replace it with a generic exit error.
+                        Err(
+                            mpsc::TrySendError::Disconnected(error)
+                            | mpsc::TrySendError::Full(error),
+                        ) => error,
+                    }
                 });
                 drop(keep_replies);
                 result
@@ -418,11 +431,13 @@ impl ChildWorker {
             output: receiver,
             reader: None,
             stderr: None,
+            held,
             identity: None,
             role: protocol::role(worker),
             runtime: root.into(),
             last_renewal: Instant::now(),
             last_status: Instant::now(),
+            last_reading: None,
             waiting: None,
         };
         let started = (|| -> Result<()> {
@@ -511,17 +526,23 @@ impl ChildWorker {
                 identity,
                 allowance,
             })?;
+        let reply = self.output.recv_timeout(Duration::from_secs(10));
+        // The owner says so before its replies end.
+        if reply.is_err() && self.held.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(crate::project_worker::CollectionHeld.into());
+        }
         ensure!(
-            matches!(
-                self.output.recv_timeout(Duration::from_secs(10))?,
-                Reply::Activated
-            ),
+            matches!(reply?, Reply::Activated),
             "project activation failed"
         );
         Ok(())
     }
 
-    fn run_job(&mut self, allowance: airk_core::service_resources::WorkAllowance) -> Result<()> {
+    fn run_job(
+        &mut self,
+        allowance: airk_core::service_resources::WorkAllowance,
+        watch: Option<airk_core::index_freshness::WatchOpening>,
+    ) -> Result<()> {
         ensure!(
             self.read_settlement.is_none(),
             "native read worker is retiring"
@@ -534,6 +555,7 @@ impl ChildWorker {
             .send(WorkerCommand::RunJob {
                 identity,
                 allowance,
+                watch,
             })?;
         ensure!(
             matches!(
@@ -548,7 +570,7 @@ impl ChildWorker {
         &mut self,
         control: Option<protocol::WorkControl>,
         keep_for_maintenance: bool,
-        freshness: Option<airk_core::changes::FreshnessObservation>,
+        freshness: Option<airk_core::index_freshness::SourceObservation>,
     ) -> Result<protocol::WorkObservation> {
         self.require_catalog_ready()?;
         let identity = self.identity.context("project identity missing")?;
@@ -788,12 +810,27 @@ fn reconcile_worker_circuit(
     now: Instant,
     now_ms: u64,
 ) {
-    if saved.failures == 0 {
-        backoff.remove(&project);
-    } else {
+    // A wait without a charge leaves the count alone, so it outlives this.
+    let uncharged = backoff
+        .remove(&project)
+        .filter(|(until, failures)| *until > now && *failures == saved.failures);
+    if saved.failures > 0 {
         let delay = Duration::from_millis(saved.next_ms.saturating_sub(now_ms).min(60_000));
-        backoff.insert(project, (now + delay, saved.failures));
+        let until = uncharged.map_or(now + delay, |(until, _)| until.max(now + delay));
+        backoff.insert(project, (until, saved.failures));
+    } else if let Some(wait) = uncharged {
+        backoff.insert(project, wait);
     }
+}
+
+/// Put off the next start by the first ordinary delay and charge nothing.
+fn wait_uncharged(
+    backoff: &mut BTreeMap<ProjectBinding, (Instant, u32)>,
+    project: ProjectBinding,
+    now: Instant,
+) {
+    let failures = backoff.get(&project).map_or(0, |(_, failures)| *failures);
+    backoff.insert(project, (now + Duration::from_secs(2), failures));
 }
 
 fn trace_worker_control_failure(project: ProjectBinding, phase: &str, error: &anyhow::Error) {
@@ -1365,6 +1402,10 @@ fn start_worker(
         worker.exiting = true;
         workers.insert(project, worker);
         let _ = begin_worker_exit(workers, project, drains);
+        if error.is::<crate::project_worker::CollectionHeld>() {
+            wait_uncharged(backoff, project, Instant::now());
+            return Err(error.context(ConnectionSetupPending::RestartBackoff));
+        }
         let code = record_worker_error(
             root,
             "project_worker_activate",
@@ -1410,10 +1451,12 @@ impl Supervisor {
         policy: Arc<Mutex<Broker>>,
         source_pid: Arc<std::sync::atomic::AtomicU32>,
         source_telemetry: Arc<std::sync::atomic::AtomicBool>,
+        source_continuity: crate::source_supervisor::ContinuityBoard,
         log: airk_host::service_logs::Log,
         ownership: Arc<airk_store::service::ServiceLease>,
-        hooks: crate::project_worker::Hooks,
+        mut hooks: crate::project_worker::Hooks,
     ) -> Result<Self> {
+        hooks.watch = source_continuity.clone();
         ensure!(
             ownership.root() == root.as_path(),
             "foreign native supervisor owner"
@@ -1489,7 +1532,7 @@ impl Supervisor {
                     let _ = poll_worker_exits(&mut resource_drains,
 &mut resources,
 &policy,
-WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks });
+WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: hooks.clone() });
                     if registry.is_none() {
                         registry = ServiceRegistry::open(&root, instance).ok();
                     }
@@ -1752,7 +1795,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         Ok(Envelope::Catalog { gate, operation, reply }) => {
                             let result = catalog::execute(&mut catalog_gate, gate, *operation, &mut workers,
                                 &mut registry, &root, instance, may_allocate, &mut backoff,
-                                WorkerAdmission { log: &log, policy: &policy, resources: &mut resources, drains: &mut resource_drains }, hooks);
+                                WorkerAdmission { log: &log, policy: &policy, resources: &mut resources, drains: &mut resource_drains }, hooks.clone());
                             catalog::send_reply(&reply, result);
                         },
                         Ok(Envelope::ReuseOptional {reservation,warm_extra_bytes,reply})=> {
@@ -1826,7 +1869,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                                     .get(project)?
                                     .registration;
                                 start_worker(&mut workers,
-WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks },
+WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: hooks.clone() },
 registration,
 false,
 &mut backoff,
@@ -1978,7 +2021,7 @@ WorkerAdmission {
                     {
                         if let Ok(record) = registry.get(project) {
                             let _ = start_worker(&mut workers,
-WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks },
+WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: hooks.clone() },
 record.registration,
 false,
 &mut backoff,
@@ -2030,7 +2073,7 @@ WorkerAdmission {
                                 continue;
                             };
                             let _ = start_worker(&mut workers,
-WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks },
+WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: hooks.clone() },
 registration,
 derived,
 &mut backoff,
@@ -2105,9 +2148,16 @@ WorkerAdmission {
                                 continue;
                             },
                         }
-                        if worker.last_status.elapsed() < Duration::from_secs(1) {
+                        // The watcher's board first: a notice leaves it only
+                        // after the registry has recorded it. News from the
+                        // watcher is passed on at once.
+                        let watch = source_continuity.reading(*project);
+                        if worker.last_status.elapsed() < Duration::from_secs(1)
+                            && worker.last_reading == watch
+                        {
                             continue;
                         }
+                        worker.last_reading = watch;
                         let control = resources.running(*project).and_then(|grant| {
                             registry.as_ref().and_then(|registry| {
                                 let (plan_paused, plan_canceled) =
@@ -2142,9 +2192,22 @@ WorkerAdmission {
                                 .ok()?
                                 .as_millis();
                             registry
-                                .source_freshness(*project, u64::try_from(now).ok()?)
+                                .source_freshness(*project, u64::try_from(now).ok()?, watch)
                                 .ok()
                         });
+                        // The job has ended, so a report that follows this
+                        // request says what its scan may have missed.
+                        if let Some(job) = freshness
+                            .as_ref()
+                            .and_then(|sample| sample.attempt.as_ref())
+                            .filter(|attempt| {
+                                attempt.outcome
+                                    == airk_core::index_freshness::AttemptOutcome::Succeeded
+                            })
+                            .and_then(|attempt| attempt.job)
+                        {
+                            source_continuity.close(*project, job);
+                        }
                         match worker.work_status(control, keep_for_maintenance, freshness) {
                             Ok(observation) => {
                                 if let Some(code) = observation.integrity_observation_failure.as_deref() {
@@ -2223,7 +2286,11 @@ WorkerAdmission {
                         };
                         let project = grant.identity.project;
                         if let Some(worker) = workers.get_mut(&project) {
-                            if let Err(error) = worker.run_job(grant) {
+                            let reading = source_continuity.reading(project);
+                            let watch = registry
+                                .as_ref()
+                                .and_then(|registry| registry.watch_opening(project, reading).ok());
+                            if let Err(error) = worker.run_job(grant, watch) {
                                 trace_worker_control_failure(project, "run job", &error);
                                 if clean_disconnected_exit(&mut worker.child, &error) {
                                     clean_exits.insert(project);
@@ -2268,7 +2335,7 @@ WorkerAdmission {
                     let _ = poll_worker_exits(&mut resource_drains,
 &mut resources,
 &policy,
-WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks });
+WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: hooks.clone() });
                     let (all_quarantined, held) = stopping_quarantined();
                     if workers.is_empty() && all_quarantined && resource_drains.identities().iter().all(|identity| held.contains(identity) || resource_drains.released(*identity).unwrap_or(false)) { break; }
                     std::thread::sleep(Duration::from_millis(100));
@@ -2560,6 +2627,22 @@ mod tests {
         reconcile_worker_circuit(&mut circuits, a, RecoveryBudget::default(), now, 1_000);
         assert!(circuits.is_empty());
 
+        // A wait without a charge holds while the count stays as it was, and
+        // never shortens or replaces a charged delay.
+        wait_uncharged(&mut circuits, a, now);
+        reconcile_worker_circuit(&mut circuits, a, RecoveryBudget::default(), now, 1_000);
+        assert_eq!(circuits[&a], (now + Duration::from_secs(2), 0));
+        let once = RecoveryBudget {
+            failures: 1,
+            next_ms: 6_000,
+            ..RecoveryBudget::default()
+        };
+        reconcile_worker_circuit(&mut circuits, a, once, now, 1_000);
+        assert_eq!(circuits[&a], (now + Duration::from_secs(5), 1));
+        let later = now + Duration::from_secs(9);
+        reconcile_worker_circuit(&mut circuits, a, RecoveryBudget::default(), later, 1_000);
+        assert!(circuits.is_empty());
+
         // A new service reads the saved state. A committed circuit survives
         // restart. An unrecorded failure supplies no durable charge.
         let mut restarted = BTreeMap::new();
@@ -2672,11 +2755,13 @@ mod tests {
             output,
             reader: None,
             stderr: None,
+            held: Default::default(),
             identity: Some(identity),
             role: protocol::role(identity.worker),
             runtime: root.to_owned(),
             last_renewal: Instant::now(),
             last_status: Instant::now(),
+            last_reading: None,
             waiting: None,
         };
         Ok((worker, release))
@@ -2817,6 +2902,141 @@ mod tests {
                 ),
             ]
         );
+        Ok(())
+    }
+
+    /// A scan was committed and its owner is gone. Another process then holds
+    /// the index selection for longer than the three starts that a failing
+    /// owner has. The saved file changed meanwhile, so a second scan would
+    /// select something else.
+    #[test]
+    fn a_held_selection_delays_the_start_until_the_committed_scan_can_be_settled() -> Result<()> {
+        use airk_core::{
+            index_freshness::RefreshAttempt,
+            service::{JobKind, JobOutcome, JobState},
+        };
+        let owner = airk_host::test_support::tempdir()?;
+        let base = owner.path().canonicalize()?;
+        let (root, source, data) = (base.join("control"), base.join("source"), base.join("data"));
+        local_ipc::prepare_root(&root)?;
+        for path in [&source, &data] {
+            std::fs::create_dir(path)?;
+        }
+        std::fs::write(source.join("memo.md"), "# First\n")?;
+        let service = new_instance_id()?;
+        let mut registry = ServiceRegistry::open(&root, service)?;
+        airk_store::service::data_scope::bind(&data, &root, registry.incarnation()?)?;
+        let registration = airk_kernel::service_projects::registration(&source, &data, "held")?;
+        registry.register(&registration)?;
+        let project = registration.binding;
+        let kernel =
+            airk_kernel::Kernel::open_service_collection(&source, Some(data.clone()), "held")?;
+        let job = registry
+            .enqueue_internal(project, service, JobKind::Index, new_instance_id()?)?
+            .id;
+        let mut departed = ProjectLease::acquire(&root, project)?;
+        registry.admit_worker(&mut departed)?;
+        ensure!(
+            registry.claim_job_id(&departed, job)?.is_some(),
+            "the job cannot be claimed"
+        );
+        let (_, receipt) = kernel.refresh_service_sources(airk_kernel::RefreshRequest {
+            refresh: Some(RefreshAttempt {
+                job_id: job,
+                attempt: 1,
+            }),
+            explicit: true,
+            watch: None,
+        })?;
+        drop(departed);
+        std::fs::write(source.join("memo.md"), "# Second\n")?;
+
+        let selection = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(data.join("collections-1.4/held/manifest.lock"))?;
+        selection.lock()?;
+        let (log, _guard) = airk_host::service_logs::Log::start(root.clone(), service);
+        let policy = Mutex::new(Broker::new(
+            service,
+            airk_kernel::service_broker::BrokerLimits::service(),
+        )?);
+        let mut resources =
+            airk_kernel::service_resources::Resources::new(Default::default(), 8, Some(64 << 30))?;
+        let mut drains = WorkerResourceDrains::default();
+        let (mut workers, mut backoff) = (BTreeMap::new(), BTreeMap::new());
+        let context = || WorkerOwnerContext {
+            root: &root,
+            instance: service,
+            gate: None,
+            hooks: crate::runtime_metadata::project_worker_hooks(),
+        };
+        let engine = airk_host::runtime_pair::engine_identity()?;
+        for attempt in 0..6 {
+            if attempt == 5 {
+                selection.unlock()?;
+            }
+            let mut start = |backoff: &mut BTreeMap<ProjectBinding, (Instant, u32)>,
+                             drains: &mut WorkerResourceDrains| {
+                start_worker(
+                    &mut workers,
+                    context(),
+                    registration.clone(),
+                    false,
+                    backoff,
+                    WorkerAdmission {
+                        log: &log,
+                        policy: &policy,
+                        resources: &mut resources,
+                        drains,
+                    },
+                )
+            };
+            let started = start(&mut backoff, &mut drains);
+            if attempt == 5 {
+                started?;
+                break;
+            }
+            let error = started.expect_err("the selection is held");
+            ensure!(
+                matches!(
+                    error.downcast_ref::<ConnectionSetupPending>(),
+                    Some(ConnectionSetupPending::RestartBackoff)
+                ),
+                "{error:#}"
+            );
+            let saved = ServiceRegistry::open_saved(&root)?;
+            assert_eq!(
+                saved
+                    .recovery_budget(&project.to_string(), engine)?
+                    .failures,
+                0,
+                "a held selection is no failed start"
+            );
+            let left = saved.job(job)?;
+            assert_eq!((left.state, left.attempts), (JobState::Running, 1));
+            next_stop_events(&mut drains)?;
+            poll_worker_exits(&mut drains, &mut resources, &policy, context())?;
+            // The next start waits, and this test does not.
+            let (until, failures) = backoff[&project];
+            assert!(until > Instant::now());
+            assert_eq!(failures, 0);
+            backoff.insert(project, (Instant::now(), 0));
+        }
+
+        let saved = ServiceRegistry::open_saved(&root)?;
+        let settled = saved.job(job)?;
+        assert_eq!(settled.attempts, 1);
+        assert_eq!(
+            settled.outcome,
+            Some(JobOutcome::Succeeded {
+                revision: Some(receipt.proof.publication)
+            })
+        );
+        assert!(saved.next_pending_job(project)?.is_none());
+        assert_eq!(kernel.stored_reconciliation()?, Some(receipt.proof));
+        begin_worker_exit(&mut workers, project, &mut drains)?;
+        next_stop_events(&mut drains)?;
         Ok(())
     }
 

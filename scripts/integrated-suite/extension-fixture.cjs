@@ -29,12 +29,13 @@ function readyStatus(envelope, id) {
         status = body(member.result);
     }
     if (status.discovery_readiness?.failure ||
-        ['failed', 'blocked'].includes(status.freshness?.state)) {
+        ['reconciliation_failed', 'reconciliation_interrupted'].includes(status.freshness?.reason)) {
         throw Error('Native index readiness failed for ' + id);
     }
     return !envelope.isError && status.index_state === 'available' && Boolean(status.publication) &&
         status.discovery_readiness?.state === 'ready' &&
-        !['pending', 'running'].includes(status.freshness?.state);
+        !['refreshing', 'changes_detected'].includes(status.freshness?.state) &&
+        status.freshness?.reason !== 'reconciliation_pending';
 }
 
 async function indexes(c) {

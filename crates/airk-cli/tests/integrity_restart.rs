@@ -514,6 +514,7 @@ fn native_project_worker_runjob_consumes_real_audit_completion() -> Result<()> {
     worker.send(&Control::RunJob {
         identity,
         allowance: grant,
+        watch: None,
     })?;
     ensure!(
         matches!(worker.reply()?, Reply::WorkAccepted),
@@ -698,6 +699,7 @@ fn native_project_worker_accepted_verify_cancel_and_closed_input_retain_owned_dr
         worker.send(&Control::RunJob {
             identity,
             allowance: grant,
+            watch: None,
         })?;
         ensure!(
             matches!(worker.reply()?, Reply::WorkAccepted),

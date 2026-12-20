@@ -2943,7 +2943,8 @@ mod source_brokerage_ipc_tests {
                 }
                 // Distinct wire fixtures exercise the owner's rendering key;
                 // native response-policy tests establish the real generation rule.
-                let mut rendered = serde_json::json!({"index_state":"available","publication":{"token":"original-query"}});
+                let mut rendered = serde_json::json!({"index_state":"available","publication":{"token":"original-query"},
+                    "freshness":{"describes":"folder","state":"unknown","reason":"watch_gap","checked_unix_ms":1}});
                 if render_options
                     && query
                         .arguments

@@ -49,7 +49,7 @@ export function exchange({ operation, body }) {
     case 'indexes.status': {
       const row = folders.find(item => JSON.stringify(body).includes(item.id));
       return result({ status: 'tool_result', result: { isError: false, structuredContent: { index_state: 'available', files: row.files,
-        freshness: { state: 'idle' } } } });
+        freshness: { state: 'current', checked_unix_ms: 1 } } } });
     }
     case 'files.browse':
       return result({ status: 'folders', listing: { schema: 1, breadcrumb: [], truncated: false, marks_complete: true,

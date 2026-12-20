@@ -36,6 +36,7 @@ fn index_failures(kernel: &Kernel) -> [Option<anyhow::Error>; 3] {
             kernel,
             kind,
             airk_core::identity::Sha256Digest::from_bytes([7; 32]),
+            RefreshRequest::default(),
         )
         .err()
     });
@@ -184,7 +185,7 @@ fn previous_index_worker_only_builds_an_explicit_registered_job() -> Result<()> 
         .claim_job(&lease)?
         .context("registered rebuild was not claimable")?;
     assert_eq!(job.id, receipt.id);
-    let outcome = execute(&kernel, job.kind, job.id)?;
+    let outcome = execute(&kernel, job.kind, job.id, RefreshRequest::default())?;
     let JobOutcome::Succeeded {
         revision: Some(revision),
     } = outcome

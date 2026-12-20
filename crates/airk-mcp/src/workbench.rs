@@ -219,11 +219,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn source_work_guidance_uses_the_fenced_cache_and_never_certifies_live_files()
-    -> Result<()> {
+    async fn index_status_reports_the_fenced_service_sample_without_certifying_files() -> Result<()>
+    {
         use airk_core::{
-            changes::{FreshnessObservation, FreshnessState},
             identity::Incarnation,
+            index_freshness::SourceObservation,
             service::{ProjectRegistration, WorkerIdentity},
         };
         let temp = tempfile::tempdir()?;
@@ -245,16 +245,33 @@ mod tests {
             fencing_generation: 1,
         };
         let kernel = Kernel::open_service_collection(&root, Some(data), "one")?
-            .with_service_freshness(identity)?;
+            .with_service_freshness(identity, std::sync::Arc::new(|| None))?;
         let mut tools = local::LocalTools::new(kernel.clone()).await?;
-        for (state, expected) in [
-            (FreshnessState::Pending, "pending"),
-            (FreshnessState::Failed, "failed"),
-            (FreshnessState::Idle, "stale"),
+        let job = "05".repeat(32);
+        for (sample, expected) in [
+            // Nothing is published, so even an unbroken watch proves nothing.
+            (
+                json!({"observed_unix_ms":1,"watch":"native","configuration_epoch":1,"reading":{"report":1,"mark":{"watcher":"07".repeat(16),
+                    "configuration_epoch":1,"gap_epoch":1,"changes":0},"pending":false},"pending":false,"paused":false}),
+                json!({"describes":"folder","state":"unknown","reason":"never_indexed"}),
+            ),
+            (
+                json!({"observed_unix_ms":1,"watch":"off","configuration_epoch":1,"pending":true,"paused":false}),
+                json!({"describes":"folder","state":"unknown","reason":"never_indexed"}),
+            ),
+            (
+                json!({"observed_unix_ms":1,"watch":"off","configuration_epoch":1,"pending":true,"paused":false,
+                    "active":{"job_id":job,"processed":1,"total":2}}),
+                json!({"describes":"folder","state":"refreshing","reason":"never_indexed",
+                    "job":{"job_id":job,"processed":1,"total":2}}),
+            ),
+            (
+                json!({"observed_unix_ms":1,"watch":"off","configuration_epoch":1,"pending":false,"paused":false,
+                    "attempt":{"job":job,"attempt":1,"outcome":"failed","failure":"storage_full"}}),
+                json!({"describes":"folder","state":"unknown","reason":"never_indexed","failure":"storage_full"}),
+            ),
         ] {
-            let sample: FreshnessObservation = serde_json::from_value(
-                json!({"observed_unix_ms":1,"state":state,"requested_watermark":2,"completed_watermark":1,"running_watermark":null,"last_success_unix_ms":null,"error":if state==FreshnessState::Failed {Some("fixture_failure")}else{None},"live_source_verified":false}),
-            )?;
+            let sample: SourceObservation = serde_json::from_value(sample)?;
             kernel.observe_service_freshness(identity, Some(sample))?;
             let result = payload(
                 tools
@@ -264,10 +281,11 @@ mod tests {
                     )
                     .await?,
             )?;
-            assert!(result.get("guidance").is_none(), "{}: {result}", expected);
-            assert_eq!(result["freshness"]["live_source_verified"], false);
-            assert_eq!(result["freshness"]["requested_watermark"], 2);
-            assert_eq!(result["freshness"]["completed_watermark"], 1);
+            assert!(result.get("guidance").is_none(), "{result}");
+            let mut freshness = result["freshness"].clone();
+            let fields = freshness.as_object_mut().unwrap();
+            assert!(fields.remove("checked_unix_ms").unwrap().is_u64());
+            assert_eq!(freshness, expected);
         }
         tools.close().await?;
         Ok(())

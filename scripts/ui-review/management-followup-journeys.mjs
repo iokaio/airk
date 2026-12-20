@@ -366,7 +366,8 @@ export async function managementFollowUp(port, fixture, host, checks, api) {
     const packet = statusBody(initial);
     assert.ok(packet && typeof packet.index_state === 'string');
     const table = 'document.querySelector(' + q('table[aria-label="Indexes"] tr:has([data-index-id="' + fixture.indexId + '"])') + ')';
-    const indexing = ['running', 'pending'].includes(packet.freshness?.state);
+    const indexing = ['refreshing', 'changes_detected'].includes(packet.freshness?.state)
+      || packet.freshness?.reason === 'reconciliation_pending';
     const label = paused ? 'Paused' : indexing ? 'Indexing' : { available: 'Ready', indexing: 'Indexing', warming: 'Service starting' }[packet.index_state];
     assert.ok(label, 'unhandled observed state ' + packet.index_state);
     await screen.observed(table + '?.cells[2].innerText.includes(' + q(label) + ')');

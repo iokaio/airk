@@ -129,6 +129,13 @@ impl IndexReader {
     fn snapshot(connection: Connection) -> Result<Self> {
         // The first read inside BEGIN fixes the snapshot for this reader.
         connection.execute_batch("BEGIN DEFERRED")?;
+        Self::within(connection)
+    }
+
+    /// Read through a connection that already has a transaction open. A writer
+    /// reads its own uncommitted rows this way; `sequence` stays the committed
+    /// publication it started from.
+    pub(super) fn within(connection: Connection) -> Result<Self> {
         let sequence = u64::try_from(
             schema::meta_integer(&connection, "sequence")?.context("index sequence missing")?,
         )?;
@@ -136,6 +143,10 @@ impl IndexReader {
             connection,
             sequence,
         })
+    }
+
+    pub(super) fn connection(&self) -> &Connection {
+        &self.connection
     }
 
     pub fn sequence(&self) -> u64 {
@@ -622,6 +633,27 @@ impl IndexReader {
             Some(Value::Text(text)) => Some(text.into_bytes()),
             Some(_) => anyhow::bail!("index meta value {key:?} is not text or bytes"),
         })
+    }
+
+    /// A caller-owned `meta` value of at most `limit` bytes. SQLite reports the
+    /// stored type and length first, so an oversized value is never loaded.
+    pub fn bounded_meta(&self, key: &str, limit: usize) -> Result<Option<Vec<u8>>> {
+        let shape: Option<(bool, i64)> = self
+            .connection
+            .query_row(
+                "SELECT typeof(value)='blob',length(value) FROM meta WHERE key=?1",
+                [key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((blob, length)) = shape else {
+            return Ok(None);
+        };
+        ensure!(
+            blob && usize::try_from(length).is_ok_and(|length| length <= limit),
+            "index meta value {key:?} is not bytes or exceeds its bound"
+        );
+        schema::require_meta_blob(&self.connection, key, limit).map(Some)
     }
 
     /// The citation stored for one chunk.

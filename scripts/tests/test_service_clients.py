@@ -821,16 +821,31 @@ class ServiceClientTests(unittest.TestCase):
             with self.subTest(invalid_watch=field), self.assertRaises(AssertionError):
                 CLIENTS.source_work_settled(progress, {**watch, "observation": {**watch["observation"], field: value}}, project)
 
-    def test_scoped_evidence_does_not_claim_scheduler_visibility(self):
-        freshness = {"state": "unavailable", "error": "scoped_freshness_unavailable", "live_source_verified": False,
-                     "requested_watermark": None, "completed_watermark": None, "running_watermark": None, "last_success_unix_ms": None}
-        CLIENTS.assert_scoped_freshness_private({"freshness": freshness})
-        for field, value in (("state", "idle"), ("error", None), ("live_source_verified", True),
-                             ("requested_watermark", 3), ("completed_watermark", 3), ("running_watermark", 0), ("last_success_unix_ms", 1)):
-            with self.subTest(field=field), self.assertRaises(AssertionError):
-                CLIENTS.assert_scoped_freshness_private({"freshness": {**freshness, field: value}})
-        with self.assertRaises(AssertionError):
-            CLIENTS.assert_scoped_freshness_private({"freshness": {key: value for key, value in freshness.items() if key != "completed_watermark"}})
+    def test_folder_freshness_is_dated_and_carries_no_scheduler_state(self):
+        current = {"index_id": "idx_" + "01" * 16, "describes": "folder", "state": "current", "checked_unix_ms": 7, "last_reconciled_unix_ms": 7}
+        job = {"job_id": "05" * 32, "processed": 1, "total": 2}
+        for accepted in (current, {**current, "state": "unknown", "reason": "unwatched", "checked_unix_ms": 9},
+                         {"describes": "folder", "state": "refreshing", "checked_unix_ms": 9, "job": job},
+                         {"describes": "folder", "state": "unknown", "reason": "reconciliation_failed", "checked_unix_ms": 9,
+                          "failure": "storage_full"}):
+            CLIENTS.assert_folder_freshness({"freshness": accepted})
+        for field, value in (("state", "idle"), ("state", "unknown"), ("checked_unix_ms", 8), ("checked_unix_ms", None),
+                             ("job", job), ("requested_watermark", 3), ("live_source_verified", False), ("path", "private.md"),
+                             ("describes", "public"), ("describes", None)):
+            with self.subTest(field=field, value=value), self.assertRaises(AssertionError):
+                CLIENTS.assert_folder_freshness({"freshness": {**current, field: value}})
+
+    def test_an_answer_for_a_selection_discloses_no_scheduler_state(self):
+        current = {"describes": "selection", "state": "current", "checked_unix_ms": 7, "last_reconciled_unix_ms": 7}
+        withheld = {"describes": "selection", "state": "unknown", "reason": "evidence_unavailable", "checked_unix_ms": 9}
+        for accepted in (current, withheld):
+            CLIENTS.assert_folder_freshness({"freshness": accepted})
+        job = {"job_id": "05" * 32, "processed": 1, "total": 2}
+        for changed in ({"state": "refreshing", "job": job}, {"state": "changes_detected"}, {"reason": "paused"},
+                        {"reason": "reconciliation_failed"}, {"failure": "storage_full"}, {"changes": 3},
+                        {"last_reconciled_unix_ms": 7}):
+            with self.subTest(changed=changed), self.assertRaises(AssertionError):
+                CLIENTS.assert_folder_freshness({"freshness": {**withheld, **changed}})
 
     def test_fixture_cleanup_failure_preserves_primary_and_retains_separate_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:

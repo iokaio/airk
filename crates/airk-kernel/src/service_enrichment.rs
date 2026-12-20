@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Service source publication and its resource observations.
-use crate::Kernel;
-use anyhow::{Result, ensure};
+use crate::{Kernel, RefreshRequest};
+use airk_core::index_freshness::RefreshReceipt;
+use anyhow::{Context, Result, ensure};
 
 impl Kernel {
     /// Typed temporary exclusion, independent of durable semantic failure.
@@ -37,16 +38,34 @@ impl Kernel {
             None
         }
     }
+    /// An automatic scan. It publishes as it goes and answers to nobody.
     pub fn index_service_sources(&self) -> Result<airk_ingest::IndexReport> {
+        Ok(self.refresh_service_sources(RefreshRequest::default())?.0)
+    }
+    /// Scan the whole folder for `request`. The receipt holds the stored proof
+    /// that the scan finished; a path-scoped pass has none. An explicit refresh
+    /// of a folder that was complete before replaces that index in one step at
+    /// the end. If it is canceled or fails first, the earlier publication and
+    /// its dated check stay selected and [`crate::RetainedCheck`] names them.
+    pub fn refresh_service_sources(
+        &self,
+        request: RefreshRequest,
+    ) -> Result<(airk_ingest::IndexReport, RefreshReceipt)> {
         ensure!(
             self.is_service_collection(),
             "source-only service indexing requires its project owner"
         );
-        crate::service_execution::with_database_admission(|| {
-            self.observe_service_index(airk_core::usage::UsageOperation::Index, || {
-                self.index_current(false, true)
-            })
-        })
+        let refreshed = crate::service_execution::with_database_admission(|| {
+            let mut receipt = None;
+            let report =
+                self.observe_service_index(airk_core::usage::UsageOperation::Index, || {
+                    let (report, finished) = self.index_current_requested(false, true, request)?;
+                    receipt = Some(finished);
+                    Ok(report)
+                })?;
+            Ok((report, receipt.context("refresh receipt missing")?))
+        });
+        refreshed.map_err(|error| self.with_retained_check(error))
     }
     /// One actual native source turn, separate from queue acceptance,
     /// brokerage and waiting clients. Only numeric report fields reach the ledger.

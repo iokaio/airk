@@ -12,7 +12,7 @@ fn body(scope: u8, incarnation: u8) -> Value {
     }
     .to_string();
     json!({"collection":"sample","publication":{"token":token},
-        "freshness":{"state":"idle","observed_unix_ms":1,"live_source_verified":false},
+        "freshness":{"state":"unknown","reason":"watch_gap","checked_unix_ms":1},
         "discovery_readiness":{"state":"ready","committed_artifacts":4,"processed_artifacts":4,"total_artifacts":4,"version":1},
         "indexing":{"level":"complete","note":"retained native detail"},
         "scope_observation":{"schema":1,"qualifier":"selected_subset",
@@ -45,7 +45,7 @@ fn repeated_open_status_elides_only_unchanged_top_level_fields() {
     let original = body(1, 2);
     assert_eq!(call(&session, "search", json!({}), &original), original);
     let mut later = original.clone();
-    later["freshness"]["observed_unix_ms"] = 99.into();
+    later["freshness"]["checked_unix_ms"] = 99.into();
 
     let actual = call(&session, "airk_search", json!({}), &later);
     let mut expected = later;

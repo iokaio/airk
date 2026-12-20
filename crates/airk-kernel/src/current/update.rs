@@ -5,13 +5,15 @@
 //! becomes one `PlainWriter::publish`. Extraction payloads travel with the
 //! batch (`PlainPayloads`); a caller without them (producer imports, policy
 //! trims) reuses the payload already stored for the file.
+use airk_core::index_freshness::ReconciledScan;
 use airk_store::{
     FileStore, WriterLock,
     current::{
         ArtifactChange, CurrentCommit, CurrentScope, MAX_PENDING_INPUTS,
         graph::GraphStatistics,
         plain_writer::{
-            CapturedPayload, PlainChange, PlainPublication, PlainRead, PlainResource, PlainUpsert,
+            CapturedPayload, PlainChange, PlainPublication, PlainRead, PlainResource, PlainStage,
+            PlainUpsert,
         },
     },
     quota::{Quota, Reservation},
@@ -65,6 +67,11 @@ pub(crate) struct PlainOptions<'a> {
     pub moves: Option<&'a BTreeMap<String, String>>,
     /// Recount every file after this batch (a configuration change).
     pub recount: bool,
+    /// Set only for the final batch of a complete scan of every root.
+    pub reconciled: Option<ReconciledScan>,
+    /// Add the batch to this open publication instead of committing it. The
+    /// stage's owner reports it as committed once the whole stage is.
+    pub stage: Option<&'a mut PlainStage>,
 }
 
 impl CurrentUpdater<'_> {
@@ -126,7 +133,63 @@ impl CurrentUpdater<'_> {
             self.store
                 .plain_create(self.writer, self.scope, configuration)?;
         }
-        let read = self.store.plain_read()?;
+        let mut stage = options.stage.take();
+        let (plain, resources) = match &stage {
+            Some(stage) => self.plain_batch(stage.read(), changes, resources, &mut options)?,
+            None => {
+                self.plain_batch(&self.store.plain_read()?, changes, resources, &mut options)?
+            }
+        };
+        let mut writer = match stage {
+            Some(_) => None,
+            None => Some(self.store.plain_writer(self.writer)?),
+        };
+        crate::service_execution::progress_prepared(changes.len() as u64);
+        observer(CurrentUpdateStage::Prepared);
+        crate::service_execution::progress_phase(
+            airk_core::service_progress::WorkPhase::Publishing,
+        );
+        observer(CurrentUpdateStage::Applying);
+        let publication = PlainPublication {
+            changes: plain,
+            resources,
+            configuration: self.configuration,
+            recount: options.recount,
+        };
+        let committed = match (&mut stage, &mut writer, options.reconciled) {
+            (Some(stage), _, scan) => stage.publish(publication, scan),
+            (None, Some(writer), Some(scan)) => writer.publish_reconciled(publication, scan),
+            (None, Some(writer), None) => writer.publish(publication),
+            (None, None, _) => unreachable!("a batch has a stage or a writer"),
+        }
+        .context("publish current batch")?;
+        if stage.is_none() {
+            crate::service_execution::progress_committed(changes.len() as u64);
+            observer(CurrentUpdateStage::Committed);
+        }
+        Ok(CurrentUpdateResult {
+            commit: CurrentCommit {
+                token: committed.token,
+                maintenance_error: None,
+            },
+            lexical: LexicalPublicationWork {
+                changed: airk_store::current::lexical::LexicalWork {
+                    changed_artifacts: committed.changed_artifacts,
+                    added_documents: committed.chunks_added,
+                },
+            },
+            graph: GraphStatistics::default(),
+        })
+    }
+
+    /// The batch's rows, worked out against the publication it follows.
+    fn plain_batch(
+        &self,
+        read: &PlainRead,
+        changes: &[ArtifactChange],
+        resources: &[airk_store::current::resources::ResourceChange],
+        options: &mut PlainOptions<'_>,
+    ) -> Result<(Vec<PlainChange>, Vec<PlainResource>)> {
         ensure!(
             read.scope() == self.scope,
             "current publication scope differs from the index"
@@ -139,7 +202,7 @@ impl CurrentUpdater<'_> {
             .sequence()
             .checked_add(1)
             .context("current sequence overflow")?;
-        let resources = self.plain_resources(&read, resources, changes, next)?;
+        let resources = self.plain_resources(read, resources, changes, next)?;
         let roots = configuration.map(|c| c.roots.clone()).unwrap_or_default();
         let mut plain = Vec::with_capacity(changes.len());
         let mut metadata_bytes = 0usize;
@@ -150,13 +213,13 @@ impl CurrentUpdater<'_> {
                     let artifact = &input.artifact;
                     let captured = match options.payloads.remove(&artifact.path) {
                         Some(captured) => captured,
-                        None => self.stored_payload(&read, artifact)?,
+                        None => self.stored_payload(read, artifact)?,
                     };
                     let moved = options.moves.and_then(|moves| moves.get(&artifact.path));
                     let file = {
                         let _stage = airk_core::stage_timing::scope("publish.metadata");
                         super::metadata::prepare(
-                            &read,
+                            read,
                             &roots,
                             input,
                             &captured,
@@ -180,37 +243,7 @@ impl CurrentUpdater<'_> {
                 }
             }
         }
-        drop(read);
-        let mut writer = self.store.plain_writer(self.writer)?;
-        crate::service_execution::progress_prepared(changes.len() as u64);
-        observer(CurrentUpdateStage::Prepared);
-        crate::service_execution::progress_phase(
-            airk_core::service_progress::WorkPhase::Publishing,
-        );
-        observer(CurrentUpdateStage::Applying);
-        let committed = writer
-            .publish(PlainPublication {
-                changes: plain,
-                resources,
-                configuration: self.configuration,
-                recount: std::mem::take(&mut options.recount),
-            })
-            .context("publish current batch")?;
-        crate::service_execution::progress_committed(changes.len() as u64);
-        observer(CurrentUpdateStage::Committed);
-        Ok(CurrentUpdateResult {
-            commit: CurrentCommit {
-                token: committed.token,
-                maintenance_error: None,
-            },
-            lexical: LexicalPublicationWork {
-                changed: airk_store::current::lexical::LexicalWork {
-                    changed_artifacts: committed.changed_artifacts,
-                    added_documents: committed.chunks_added,
-                },
-            },
-            graph: GraphStatistics::default(),
-        })
+        Ok((plain, resources))
     }
 
     /// The batch form of an extraction that the caller did not capture: the

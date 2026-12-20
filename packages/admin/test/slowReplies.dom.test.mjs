@@ -28,7 +28,7 @@ const catalog = {
   sources: [{ kind: 'source', value: { id: sourceId, index_id: indexId, canonical_path: source, enabled: true, owner: true, aliases: [] } }],
 };
 const status = { version: '1.9.1', health: 'unknown', index_state: 'available', publication: { token: 'p-4' }, files: 12, chunks: 40, indexed_vectors: 40,
-  freshness: { state: 'unavailable', live_source_verified: false } };
+  freshness: { state: 'unknown', reason: 'evidence_unavailable', checked_unix_ms: 1 } };
 
 /** What the service answers when it is not slow. */
 function answer(operation, body, state) {

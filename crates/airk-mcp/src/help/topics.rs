@@ -47,7 +47,7 @@ Run `airk tools help` with a tool name for its accepted arguments. Long argument
         id: "glossary",
         title: "Terminology",
         text: r#"An index holds searchable evidence from selected folders. An index set groups indexes under a name. Removing a set leaves the indexes it grouped. An indexed revision identifies the searchable evidence at the time AIRK published it.
-The service manages indexes. Search coverage shows which folders supplied evidence. Freshness describes observed changes and indexing progress. Check the original file when it matters whether the content is current.
+The service manages indexes. Search coverage shows which folders supplied evidence. Freshness says whether an index accounts for the saved files in its folder, and when that was last checked. Check the original file when it matters whether one passage is current.
 A session map summarizes a repository's structure. Covering tests are files that reference or exercise a piece of code. Agent settings control which tools and observations are available.
 A receipt records an action's observed outcome. If AIRK could not confirm a change, check the original request before repeating it."#,
     },

@@ -81,12 +81,15 @@ pub enum Command {
     RunJob {
         identity: WorkerIdentity,
         allowance: airk_core::service_resources::WorkAllowance,
+        /// How the folder was watched before this job. A scan records it, so that
+        /// later reports can be ordered against it.
+        watch: Option<airk_core::index_freshness::WatchOpening>,
     },
     WorkStatus {
         identity: WorkerIdentity,
         control: Option<WorkControl>,
         keep_for_maintenance: bool,
-        freshness: Option<Box<airk_core::changes::FreshnessObservation>>,
+        freshness: Option<Box<airk_core::index_freshness::SourceObservation>>,
     },
     Grant {
         caller: Incarnation,

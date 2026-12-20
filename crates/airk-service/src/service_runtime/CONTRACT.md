@@ -353,7 +353,9 @@ deadline and source custody through delivery. The execution receipt carries
 version 2, the requested mode and the lexical served mode. Removed mode
 arguments receive a typed refusal before a worker query is submitted.
 
-Index status uses `airk.index.status/2` and inspection uses
+Index status uses `airk.index.status/3`, whose `freshness` is the
+[per-folder answer](../../../../docs/architecture/service/service-freshness.md),
+and inspection uses
 `airk.index.inspection/2`. Progress replies use `airk.service.progress/2`.
 The worker's live vector-count projection and the embedding control methods
 have retired. Ordinary resource observations use `airk.service.resources/3`.

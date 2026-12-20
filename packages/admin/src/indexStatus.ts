@@ -10,6 +10,7 @@ import type { CallResult } from './api';
 import { oldIndexRefusal } from '../../ui/src/workbench/search';
 import { presentError } from '../../ui/src/errorCatalog';
 import { statusSummary } from '../../vscode/src/explorerStatus';
+import { freshnessText } from '../../vscode/src/savedSourceObservation';
 
 export type IndexReadiness = 'ready' | 'indexing' | 'paused' | 'attention' | 'failed' | 'starting' | 'waiting_memory' | 'unavailable';
 
@@ -30,6 +31,11 @@ export type IndexStatusView = {
   reason: string | null;
   /** Files in the published index, exactly as the status reported them. */
   files: number | null;
+  /**
+   * Whether the index accounts for the saved files, with the date of that check. Readiness says only that the index
+   * can be searched. Absent when no published index was observed.
+   */
+  freshness?: string;
   retiredVectorInputs?: readonly string[];
   /** Whether reading again may give a different answer without any change. */
   retryable: boolean;
@@ -158,10 +164,10 @@ export function indexStatusView(reply: CallResult, progress?: CallResult): Index
   }
   const { job, waiting, last } = jobsOf(body);
   const working = job !== null && !READ_ONLY_JOBS.has(job.kind) && !(waiting && status.workPaused)
-    || status.freshness === 'running' || status.freshness === 'pending';
+    || status.sourceUpdate === 'running' || status.sourceUpdate === 'pending';
   const shared = { files: status.files ?? null, ...retired };
   if (status.indexState === 'unavailable') {
-    if (working && status.freshness !== 'failed' && status.workJobState !== 'failed') {
+    if (working && status.sourceUpdate !== 'failed' && status.workJobState !== 'failed') {
       return { ...shared, readiness: 'indexing', retryable: true, reason: 'The first publication is not ready yet.' };
     }
     if (rec(body.work) !== null && (status.indexError === undefined || status.indexError === 'index_status_unavailable')) {
@@ -172,19 +178,20 @@ export function indexStatusView(reply: CallResult, progress?: CallResult): Index
     }
     if (status.indexError !== undefined) return { ...shared, readiness: 'failed', retryable: false,
       reason: statusFailure(status.indexError, indexError?.retryable === true) };
-    if (status.freshness === 'failed' || status.workJobState === 'failed') return { ...shared, readiness: 'failed', retryable: false,
+    if (status.sourceUpdate === 'failed' || status.workJobState === 'failed') return { ...shared, readiness: 'failed', retryable: false,
       reason: 'The latest indexing attempt failed. Check Jobs and logs for this folder.' };
     return { ...shared, readiness: 'attention', retryable: false, reason: 'The index has no readable publication and no indexing work is reported.' };
   }
-  if (status.freshness === 'failed') {
-    return { ...shared, readiness: 'attention', retryable: false, reason: 'The latest source update failed. The published snapshot is still readable.' };
+  const dated = { ...shared, freshness: freshnessText(status.freshness) };
+  if (status.sourceUpdate === 'failed') {
+    return { ...dated, readiness: 'attention', retryable: false, reason: 'The latest source update failed. The published snapshot is still readable.' };
   }
-  if (status.freshness === 'blocked') {
-    return { ...shared, readiness: 'attention', retryable: false, reason: 'Source updates are blocked. The published snapshot is still readable.' };
+  if (status.sourceUpdate === 'interrupted') {
+    return { ...dated, readiness: 'attention', retryable: false, reason: 'The latest source update did not finish. The published snapshot is still readable.' };
   }
-  if (status.workPaused === true) return { ...shared, readiness: 'paused', retryable: false, reason: null };
-  if (working) return { ...shared, readiness: 'indexing', retryable: true, reason: 'Saved source changes are being indexed. Counts describe the published snapshot.' };
-  return { ...shared, readiness: 'ready', retryable: false, reason: null };
+  if (status.workPaused === true) return { ...dated, readiness: 'paused', retryable: false, reason: null };
+  if (working) return { ...dated, readiness: 'indexing', retryable: true, reason: 'Saved source changes are being indexed. Counts describe the published snapshot.' };
+  return { ...dated, readiness: 'ready', retryable: false, reason: null };
 }
 
 /** What the service says about searching one index and its current work. */
@@ -205,14 +212,14 @@ export function indexActivity(reply: CallResult, progressReply?: CallResult): In
   const work = rec(payload.work);
   const progress = waiting ? null : rec(rec(work?.progress)?.progress);
   const current = job !== null && !(waiting && status.workPaused);
-  const observed = status.freshness !== 'unknown' && status.freshness !== 'unavailable';
+  const observed = status.sourceUpdate !== 'unknown';
   const number = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
   return {
     searchable: status.indexState === 'available',
     paused: status.workPaused ?? null,
     work: current ? { phase: waiting ? 'waiting' : status.workPhase ?? null, job: str(job.id),
       done: number(progress?.captured_files), total: number(progress?.total_files) } : null,
-    changes: observed || work === null ? status.freshness
+    changes: observed || work === null ? status.sourceUpdate
       : job !== null && !READ_ONLY_JOBS.has(job.kind) ? waiting ? 'pending' : 'running'
       : last?.state === 'failed' ? 'failed' : 'idle',
   };

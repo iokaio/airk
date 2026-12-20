@@ -21,6 +21,9 @@ const MAX_RETAINED_BYTES: u64 = airk_core::extraction::MAX_PAYLOAD_BYTES as u64;
 /// Caller meta keys of the plain index (mapping contract).
 pub const SCOPE_KEY: &str = "scope";
 pub const COLLECTION_STATE_KEY: &str = "collection_state";
+/// The last completed full reconciliation (`index_freshness::Reconciliation`).
+/// It names the publication it covers, so a later one cannot borrow it.
+pub const RECONCILIATION_KEY: &str = "reconciliation";
 pub const LEXICAL_COMMIT_KEY: &str = "lexical_commit";
 
 /// The digest of a publication's artifact root (contract: `airk-index/root/1`).
@@ -49,6 +52,18 @@ pub fn head_digest(scope: &CurrentScope, sequence: u64) -> Sha256Digest {
             FORMAT.as_bytes(),
         ],
     )
+}
+
+/// The stored reconciliation record. Its size is checked before it is loaded.
+pub(super) fn stored_reconciliation(
+    index: &IndexReader,
+) -> Result<Option<airk_core::index_freshness::Reconciliation>> {
+    use airk_core::index_freshness::{MAX_RECONCILIATION_BYTES, Reconciliation};
+    index
+        .bounded_meta(RECONCILIATION_KEY, MAX_RECONCILIATION_BYTES)?
+        .as_deref()
+        .map(Reconciliation::decode)
+        .transpose()
 }
 
 impl CurrentRead {
@@ -409,6 +424,12 @@ impl CurrentRead {
     /// A stored resource body under its key.
     pub(crate) fn resource_body(&self, key: &str) -> Result<Option<Vec<u8>>> {
         self.with_index(|index| index.resource(key))
+    }
+
+    /// The last completed full reconciliation recorded with this snapshot.
+    /// The caller compares its publication with the one being read.
+    pub fn reconciliation(&self) -> Result<Option<airk_core::index_freshness::Reconciliation>> {
+        self.with_index(stored_reconciliation)
     }
 
     /// Selected snapshot counts for status, without decoding any record.

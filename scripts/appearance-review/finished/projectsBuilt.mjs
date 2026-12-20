@@ -12,7 +12,7 @@ const page = items => reply({ status: 'catalog_page', page: { namespace, revisio
 // The service reports one index in two replies. Its status covers the published
 // index and never its work; its progress has the jobs and whether it is paused.
 const status = (row, { published = true } = {}) => reply({ status: 'tool_result', result: { isError: false, structuredContent: {
-  version: '1.9.1', health: 'unknown', freshness: { state: 'unavailable', live_source_verified: false }, ...(published ? {
+  version: '1.9.1', health: 'unknown', freshness: { state: 'unknown', reason: 'evidence_unavailable', checked_unix_ms: 1 }, ...(published ? {
     index_state: 'available', files: row.files, chunks: row.files * 12,
   } : { index_state: 'unavailable', publication: null, files: null, chunks: null,
     index_error: { code: 'index_status_unavailable', retryable: false } }) } } });

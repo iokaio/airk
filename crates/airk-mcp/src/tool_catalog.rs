@@ -250,7 +250,7 @@ pub(super) fn build_unified_tools() -> Vec<Tool> {
         .iter_mut()
         .find(|t| t.name == "index_status")
         .unwrap();
-    status.description = Some("Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. On a combined connection it reports each selected project and index. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.".into());
+    status.description = Some("Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, index freshness, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. On a combined connection it reports each selected project and index. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. freshness says whether the index accounts for the saved files: current (as of checked_unix_ms), refreshing, changes_detected or unknown, with a reason. Does not start indexing or repair.".into());
     let help = result.iter_mut().find(|t| t.name == "help").unwrap();
     help.description = Some("Explain AIRK usage, CLI commands and tool schemas. Use question to search release guides, topic to read a guide, command to read CLI help, or tool to read its schema.".into());
     let schema = Arc::make_mut(&mut help.input_schema);

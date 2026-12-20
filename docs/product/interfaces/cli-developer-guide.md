@@ -837,7 +837,7 @@ A completed status query that overlaps ordinary scalar-cache invalidation return
 
 **Purpose:** Print the project's publication, freshness, coverage and job status
 
-**Behavior and developer use:** Reads project publication/coverage and job observations. It differs from lightweight MCP status, whose scope excludes detailed job and process probes.
+**Behavior and developer use:** Reads project publication/coverage and job observations. `freshness` says whether the index accounts for the saved files: `current` as of `checked_unix_ms` with no known outstanding change, `refreshing`, `changes_detected` or `unknown`, with a `reason`. `describes` says whether the report covers the `folder` or, for a caller that may read only part of it, the `selection`. `failure` is a fixed code for the latest failed attempt. See [index freshness](../../architecture/service/service-freshness.md). It differs from lightweight MCP status, whose scope excludes detailed job and process probes.
 
 ```text
 Usage: airk index status [OPTIONS]

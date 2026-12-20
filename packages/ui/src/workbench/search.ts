@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { savedSourceObservation } from '../../../vscode/src/savedSourceObservation';
+import { folderFreshness, freshnessText, savedSourceObservation, type FolderFreshness } from '../../../vscode/src/savedSourceObservation';
 import { presentError } from '../errorCatalog';
 import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, QualifiedOrigin, RankedOrigin } from '../../../contracts-gen/i3';
 
@@ -301,7 +301,7 @@ export type MemberFacts = {
   folder: string;
   version?: string;
   missingVersion: string;
-  freshness: typeof FRESHNESS[number];
+  freshness: FolderFreshness;
   state: AgentCoverage;
   causes: readonly string[];
   notes: readonly string[];
@@ -318,9 +318,13 @@ export type MemberFacts = {
 
 const OMITTED = 'Some results omitted', MORE_DOCUMENTS = 'more document results';
 // Each list starts with the word that counts when two pages differ.
-const FRESHNESS = ['May be out of date', 'Couldn’t confirm whether the index is up to date', 'Up to date'] as const;
+const FRESHNESS = ['changes_detected', 'refreshing', 'unknown', 'current'] as const;
 const VERIFICATION = ['unavailable', 'incomplete', 'not_checked', 'verified'] as const;
 const weaker = <T>(order: readonly T[], left: T, right: T): T => order.find(value => value === left || value === right)!;
+/** Two pages of one search rest on two checks. The weaker claim counts, and between equal claims the older check. */
+const weakerFreshness = (left: FolderFreshness, right: FolderFreshness): FolderFreshness => left.state === right.state
+  ? (left.checkedAt ?? 0) <= (right.checkedAt ?? 0) ? left : right
+  : weaker(FRESHNESS, left.state, right.state) === left.state ? left : right;
 const union = <T>(left: readonly T[], right: readonly T[]): T[] => [...new Set([...left, ...right])];
 
 function memberFacts(folder: string, member: Fields, packet: Fields, publicationRow: Fields | undefined,
@@ -331,7 +335,6 @@ function memberFacts(folder: string, member: Fields, packet: Fields, publication
   const version = publication.generation;
   const indexed = Number.isSafeInteger(version) && Number(version) >= 0
     ? 'Indexed version ' + version : indexedVersion(string(publication.token));
-  const freshness = fields(packet.freshness ?? member.freshness);
   const causes = union([...packetReasons(member, packet), ...reasons].map(coverageReason).filter(Boolean), []);
 
   const completeness = packet.completeness ?? member.completeness;
@@ -358,9 +361,7 @@ function memberFacts(folder: string, member: Fields, packet: Fields, publication
     folder, state, causes, more, noun: resultNoun, returned, total,
     ...(indexed !== 'Indexed copy' && { version: indexed }),
     missingVersion: publicationRow?.state === 'unpublished' ? 'No indexed version available' : 'Indexed version unavailable',
-    freshness: freshness.live_source_verified === true ? 'Up to date'
-      : ['pending', 'running', 'paused', 'blocked', 'failed'].includes(string(freshness.state)) ? 'May be out of date'
-        : 'Couldn’t confirm whether the index is up to date',
+    freshness: folderFreshness(packet.freshness ?? member.freshness),
     // While another page is available, what this one leaves out is on that page.
     notes: more ? notes.filter(note => note !== OMITTED) : notes,
     cut: more ? undefined : listLimit(member, packet),
@@ -389,7 +390,7 @@ function memberLine(facts: MemberFacts): string {
   const assessments = facts.assessments.filter(row => row.key !== 'unverified' || facts.verification === 'verified').map(row => row.text);
   const warning = warnings.length
     ? [warnings.length + (warnings.length === 1 ? ' warning' : ' warnings'), ...warnings].join(' · ') : '';
-  return union([facts.folder, facts.version ?? facts.missingVersion, facts.freshness, status, page, ...completeness, verification,
+  return union([facts.folder, facts.version ?? facts.missingVersion, freshnessText(facts.freshness), status, page, ...completeness, verification,
     ...assessments, warning].filter(Boolean), []).join(' · ');
 }
 
@@ -413,7 +414,7 @@ export function joinSearchCoverage(row: SearchCoverage, next: SearchCoverage): S
   const facts: MemberFacts = {
     folder: left.folder, noun: left.noun, state,
     version: left.version ?? right.version, missingVersion: left.missingVersion,
-    freshness: weaker(FRESHNESS, left.freshness, right.freshness),
+    freshness: weakerFreshness(left.freshness, right.freshness),
     causes: union(left.causes.filter(cause => cause !== MORE_DOCUMENTS), right.causes),
     notes: union(left.notes, right.notes),
     cut: left.cut ?? right.cut,

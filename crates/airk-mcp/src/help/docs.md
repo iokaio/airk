@@ -178,7 +178,7 @@ words: service status, is it running, health, service health, check service, run
 
 - `airk service status`: the installation, whether the service runs, a saved Stop, and any unfinished stop or restart. It never starts the service.
 - `airk service health`: exits nonzero unless the service is running and healthy.
-- `airk index status`: the selected index's publication, freshness, coverage and job status. The status includes source discovery and can report when an index needs a fresh rebuild. Use `airk index status --output json` in scripts that read the full status.
+- `airk index status`: the selected index's publication, freshness, coverage and job status. The status includes source discovery, says whether the index accounts for the saved files and can report when an index needs a fresh rebuild. Use `airk index status --output json` in scripts that read the full status.
 
 A healthy service answers requests; that alone does not show that indexing is advancing. Use `airk progress` for that. If the service is down, open the service startup guide.
 
@@ -800,7 +800,7 @@ A path can be missing from the index even when another folder is ready to search
 title: Why are results stale or missing my latest edit?
 words: stale results, out of date, latest edit missing, not updated, old results, changed file, index behind, moved line
 
-Results describe the last published index. When an agent searches for code or related locations, AIRK checks the original file and reports if a location moved or disappeared. To bring the index up to date, open Indexes and sources. Check whether watching is on or queue indexing, then follow the job. Resume the index if it is paused. Freshness describes observed indexing progress. Open the original file to check its current contents.
+Results describe the last published index. When an agent searches for code or related locations, AIRK checks the original file and reports if a location moved or disappeared. To bring the index up to date, open Indexes and sources. Check whether watching is on or queue indexing, then follow the job. Resume the index if it is paused. `airk index status` reports freshness: whether the index accounts for the saved files in that folder, and when that was last checked. Open the original file to check its current contents.
 
 ## ts-service-down
 title: The service is not running. What do I do?
@@ -839,7 +839,7 @@ words: index health, ready, readiness, not readable, publication, counts, discov
 
 Open **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness reports how much of the admitted source has been observed. Older indexes require a fresh rebuild. An index can report saved vector settings or model assets it has left in place.
 An index outside every project can be unavailable to search. Review its project memberships in AIRK Management in VS Code or in the browser before requesting evidence. Deleting a project keeps its member indexes and their data.
-Freshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.
+Freshness says whether the index accounts for the saved files in that folder. `current` means that a completed scan covers this publication as of the time shown, and that AIRK knows of no later change. `refreshing` means that a scan is running. `changes_detected` means that files changed after the last scan began. `unknown` means that nothing proves either answer, and the reason says why, for example that watching is off. On macOS, watching prompts scans but cannot prove that nothing was missed, so a folder there is `current` only for a command that waited for its refresh. A reader who may see only part of a folder gets `current` or `unknown` and nothing else. Freshness does not say whether one cited file still matches. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.
 The work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption.
 
 ## request-recovery

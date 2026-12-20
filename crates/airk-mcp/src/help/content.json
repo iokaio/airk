@@ -2869,7 +2869,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
+      "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, index freshness, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. freshness says whether the index accounts for the saved files: current (as of checked_unix_ms), refreshing, changes_detected or unknown, with a reason. Does not start indexing or repair.",
       "inputSchema": {
         "$defs": {
           "ResponseMode": {
@@ -7364,7 +7364,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. On a combined connection it reports each selected project and index. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
+      "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, index freshness, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. On a combined connection it reports each selected project and index. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. freshness says whether the index accounts for the saved files: current (as of checked_unix_ms), refreshing, changes_detected or unknown, with a reason. Does not start indexing or repair.",
       "inputSchema": {
         "$defs": {
           "ResponseMode": {
@@ -7634,7 +7634,7 @@
     },
     {
       "id": "glossary",
-      "text": "An index holds searchable evidence from selected folders. An index set groups indexes under a name. Removing a set leaves the indexes it grouped. An indexed revision identifies the searchable evidence at the time AIRK published it.\nThe service manages indexes. Search coverage shows which folders supplied evidence. Freshness describes observed changes and indexing progress. Check the original file when it matters whether the content is current.\nA session map summarizes a repository's structure. Covering tests are files that reference or exercise a piece of code. Agent settings control which tools and observations are available.\nA receipt records an action's observed outcome. If AIRK could not confirm a change, check the original request before repeating it.",
+      "text": "An index holds searchable evidence from selected folders. An index set groups indexes under a name. Removing a set leaves the indexes it grouped. An indexed revision identifies the searchable evidence at the time AIRK published it.\nThe service manages indexes. Search coverage shows which folders supplied evidence. Freshness says whether an index accounts for the saved files in its folder, and when that was last checked. Check the original file when it matters whether one passage is current.\nA session map summarizes a repository's structure. Covering tests are files that reference or exercise a piece of code. Agent settings control which tools and observations are available.\nA receipt records an action's observed outcome. If AIRK could not confirm a change, check the original request before repeating it.",
       "title": "Terminology"
     },
     {
@@ -7709,7 +7709,7 @@
     },
     {
       "id": "service-check",
-      "text": "- `airk service status`: the installation, whether the service runs, a saved Stop, and any unfinished stop or restart. It never starts the service.\n- `airk service health`: exits nonzero unless the service is running and healthy.\n- `airk index status`: the selected index's publication, freshness, coverage and job status. The status includes source discovery and can report when an index needs a fresh rebuild. Use `airk index status --output json` in scripts that read the full status.\n\nA healthy service answers requests; that alone does not show that indexing is advancing. Use `airk progress` for that. If the service is down, open the service startup guide.",
+      "text": "- `airk service status`: the installation, whether the service runs, a saved Stop, and any unfinished stop or restart. It never starts the service.\n- `airk service health`: exits nonzero unless the service is running and healthy.\n- `airk index status`: the selected index's publication, freshness, coverage and job status. The status includes source discovery, says whether the index accounts for the saved files and can report when an index needs a fresh rebuild. Use `airk index status --output json` in scripts that read the full status.\n\nA healthy service answers requests; that alone does not show that indexing is advancing. Use `airk progress` for that. If the service is down, open the service startup guide.",
       "title": "How do I check that the service is running?"
     },
     {
@@ -8089,7 +8089,7 @@
     },
     {
       "id": "ts-stale",
-      "text": "Results describe the last published index. When an agent searches for code or related locations, AIRK checks the original file and reports if a location moved or disappeared. To bring the index up to date, open Indexes and sources. Check whether watching is on or queue indexing, then follow the job. Resume the index if it is paused. Freshness describes observed indexing progress. Open the original file to check its current contents.",
+      "text": "Results describe the last published index. When an agent searches for code or related locations, AIRK checks the original file and reports if a location moved or disappeared. To bring the index up to date, open Indexes and sources. Check whether watching is on or queue indexing, then follow the job. Resume the index if it is paused. `airk index status` reports freshness: whether the index accounts for the saved files in that folder, and when that was last checked. Open the original file to check its current contents.",
       "title": "Why are results stale or missing my latest edit?"
     },
     {
@@ -8109,7 +8109,7 @@
     },
     {
       "id": "index-health",
-      "text": "Open **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness reports how much of the admitted source has been observed. Older indexes require a fresh rebuild. An index can report saved vector settings or model assets it has left in place.\nAn index outside every project can be unavailable to search. Review its project memberships in AIRK Management in VS Code or in the browser before requesting evidence. Deleting a project keeps its member indexes and their data.\nFreshness watermarks, timestamps and failures describe observed source intent and indexing completion. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.\nThe work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption.",
+      "text": "Open **Indexes and sources** and choose the folder you want to check. Publication identity and file/chunk counts describe committed queryable evidence. Discovery readiness reports how much of the admitted source has been observed. Older indexes require a fresh rebuild. An index can report saved vector settings or model assets it has left in place.\nAn index outside every project can be unavailable to search. Review its project memberships in AIRK Management in VS Code or in the browser before requesting evidence. Deleting a project keeps its member indexes and their data.\nFreshness says whether the index accounts for the saved files in that folder. `current` means that a completed scan covers this publication as of the time shown, and that AIRK knows of no later change. `refreshing` means that a scan is running. `changes_detected` means that files changed after the last scan began. `unknown` means that nothing proves either answer, and the reason says why, for example that watching is off. On macOS, watching prompts scans but cannot prove that nothing was missed, so a folder there is `current` only for a command that waited for its refresh. A reader who may see only part of a folder gets `current` or `unknown` and nothing else. Freshness does not say whether one cited file still matches. A source watcher being enabled is not complete coverage: check the watcher for a folder-count limit or a source it could not read.\nThe work bundle reports the active or latest job, its phase and counters, queued jobs, pause state, the source watcher and the progress sample's age. A successful health response and a rising heartbeat do not prove that work is advancing; unknown totals stay unknown, and one stale sample does not prove a deadlock or corruption.",
       "title": "How do I tell whether an index is healthy and ready?"
     },
     {

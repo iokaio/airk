@@ -163,6 +163,13 @@ export function IndexState({ id, statuses, retired = false, repair }: {
   </span>;
 }
 
+/** Whether a readable index accounts for the saved files. It stands beside the state, which does not say so. */
+export function IndexFreshness({ id, statuses }: { id: string; statuses: IndexStatuses }): JSX.Element | null {
+  const entry = statuses.entries.get(id);
+  const text = entry?.phase === 'done' ? indexStatusView(entry.result, entry.progress).freshness : undefined;
+  return text === undefined ? null : <span class="muted" data-field="freshness">{text}</span>;
+}
+
 /** Files in the published index, or a dash while none were reported. */
 export function indexedFiles(id: string, statuses: IndexStatuses): string {
   const entry = statuses.entries.get(id);
@@ -273,8 +280,8 @@ export function IndexList(props: Pick<PagesRequest, 'reload' | 'onRevision' | 'o
       {shown.length > 0 ? ui.CompactTable({ label: 'Indexes', rows: shown, key: item => describe(item).id, columns: [
         { label: 'Index', cell: item => <button type="button" class="link" onClick={() => props.openIndex(describe(item).id)}>{describe(item).name}</button> },
         { label: 'Source folder', cell: sourceFolder },
-        { label: 'Status', cell: item => <IndexState id={describe(item).id} statuses={props.statuses} retired={describe(item).retired}
-          repair={() => props.openIndex(describe(item).id)} /> },
+        { label: 'Status', cell: item => <><IndexState id={describe(item).id} statuses={props.statuses} retired={describe(item).retired}
+          repair={() => props.openIndex(describe(item).id)} />{!describe(item).retired && <>{' '}<IndexFreshness id={describe(item).id} statuses={props.statuses} /></>}</> },
         { label: 'Indexed files', cell: item => indexedFiles(describe(item).id, props.statuses) },
       ] }) : ui.EmptyState({ title: 'No index has a name like that',
         description: cursor !== null ? 'Load more indexes to check the rest.' : undefined, action: { label: 'Clear filter', run: () => setQuery('') } })}

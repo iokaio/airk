@@ -361,6 +361,7 @@ fn worker_drain_and_reopen(positive: bool) -> Result<()> {
         worker.send(&Control::RunJob {
             identity: worker.identity,
             allowance: grant,
+            watch: None,
         })?;
         ensure!(
             matches!(worker.reply()?, Reply::WorkAccepted),
@@ -533,6 +534,7 @@ fn run_accepted_verify(
     worker.send(&Control::RunJob {
         identity: worker.identity,
         allowance: grant,
+        watch: None,
     })?;
     ensure!(
         matches!(worker.reply()?, Reply::WorkAccepted),

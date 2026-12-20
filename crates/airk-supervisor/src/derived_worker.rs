@@ -190,6 +190,8 @@ pub(crate) fn serve(
             Command::RunJob {
                 identity: expected,
                 allowance,
+                // Cleanup reads no source.
+                watch: _,
             } if !checkpoint_sealed
                 && !stuck()
                 && expected == identity

@@ -152,7 +152,7 @@ details. Durable-key lookup retains its established rich result. See
 [resumable discovery](discovery.md) for continuation, revision expiry and
 historical outline behavior.
 
-Agent Lean fact replies include bounded discovery and independent scheduler-freshness observations when the reply publication can still be matched. Observation time does not establish live-source equality. Existing Rich Structure/Search Only evidence reply shapes remain compatible. Status exposes applied indexing mode, execution admission and freshness independently of readiness. These reads do not scan live files or start work.
+Agent Lean fact replies include bounded discovery and the [index freshness](../../architecture/service/service-freshness.md) of the folder. Freshness describes the folder, also when the read was narrowed, and not the cited files; `source_verification` describes those. A caller that may read only part of the folder gets `describes: selection` and only `current` with its date or `unknown`. Existing Rich Structure/Search Only evidence reply shapes remain compatible. Status exposes applied indexing mode, execution admission and freshness independently of readiness. These reads do not scan live files or start work.
 
 The former `airk_history` endpoint is absent from the 1.3.0 source catalog because AIRK 1.2 retains only one current index; the published 1.2.4 helper still lists it but returns an unsupported error. Capabilities advertise historical reads/checkpoints as unsupported. Use source control for source history. See [tool retirement](../../history/unreleased-mcp-tool-retirement.md).
 

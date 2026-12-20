@@ -933,6 +933,33 @@ impl ServiceRegistry {
         self.connection.execute("INSERT INTO service_recovery_budget VALUES('helper',?1,0,0,0,1) ON CONFLICT(scope) DO UPDATE SET suppressed=1",[engine.to_string()])?;
         Ok(())
     }
+    /// Charge one failed read of a committed scan to the folder's work budget.
+    /// Returns when to read again, or `None` once that budget is used up. These
+    /// charges have a row of their own, so settling the scan clears exactly them.
+    pub fn defer_committed_scan(
+        &mut self,
+        lease: &crate::service::ProjectLease,
+        now: u64,
+    ) -> Result<Option<u64>> {
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "defer_committed_scan",
+        )?;
+        super::jobs::worker_epoch(&tx, &self.root, lease)?;
+        let project = lease.identity().0;
+        let (work, scan) = (format!("work:{project}"), format!("scan:{project}"));
+        let failures: u32 = tx.query_row(
+            "SELECT coalesce(sum(failures),0) FROM service_recovery_budget WHERE scope IN(?1,?2)",
+            [&work, &scan],
+            |row| row.get(0),
+        )?;
+        if failures >= 2 {
+            return Ok(None);
+        }
+        tx.execute("INSERT INTO service_recovery_budget VALUES(?1,'work',1,0,?2,0) ON CONFLICT(scope) DO UPDATE SET failures=min(failures+1,3)",params![scan,i64::try_from(now)?])?;
+        tx.commit()?;
+        Ok(Some(now.saturating_add(delay(&work, failures + 1))))
+    }
     /// Keep the exact accepted job pending; a missing receipt is never recreated.
     pub fn defer_job_failure(
         &mut self,

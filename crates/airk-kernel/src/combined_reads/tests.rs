@@ -925,8 +925,8 @@ fn thirty_two_full_native_shaped_search_members_fit_and_materialize_without_drop
         let selected = request.selection.member(index(n)).unwrap();
         let mut body = json!({"collection":publication.collection,"generation":publication.generation,"publication":publication,
             "request_id":format!("{n:032x}"),"execution":{"version":2,"requested_mode":"lexical","served_mode":"lexical"},
-            "freshness":{"completed_watermark":null,"error":"scoped_freshness_unavailable","last_success_unix_ms":null,"live_source_verified":false,
-                "observed_unix_ms":1793838000000_u64+u64::from(n),"requested_watermark":null,"running_watermark":null,"state":"unavailable"},
+            "freshness":{"index_id":index(n),"state":"unknown","reason":"watch_gap",
+                "checked_unix_ms":1793838000000_u64+u64::from(n),"last_reconciled_unix_ms":1793837000000_u64},
             "scope_observation":{"schema":1,"qualifier":"selected_subset","fingerprint":format!("{n:064x}"),"selection":window(),
                 "members":[{"index_id":index(n),
                     "memberships":selected.memberships.iter().map(|member|json!({"membership_revision":member.membership.revision,"project_id":member.membership.project_id})).collect::<Vec<_>>(),

@@ -333,7 +333,7 @@ const CHANGES: Readonly<Record<Change, { row: string; title: string; effect: str
   reindex: { row: 'Update the index…', title: 'Update the index', apply: 'Update the index', effect: 'AIRK checks this folder and indexes what changed.' },
 };
 const SAVED_CHANGES: Readonly<Record<string, string>> = {
-  idle: 'None waiting', running: 'Indexing', pending: 'Waiting', failed: 'Failed', blocked: 'Blocked', paused: 'Paused',
+  idle: 'None waiting', running: 'Indexing', pending: 'Waiting', failed: 'Failed', interrupted: 'Did not finish', paused: 'Paused',
 };
 
 /** Each setting with its current state and only the action that applies to it. */

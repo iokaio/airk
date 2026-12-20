@@ -7,7 +7,7 @@ use airk_core::{
     service::{JobError, JobKind, JobOutcome, JobRecord, JobState, ProjectBinding, RequestKey},
 };
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 // Shared canonical insertion primitives. Callers retain the same IMMEDIATE
 // transaction and establish key, registration, queue and source admission first.
@@ -233,6 +233,67 @@ pub(super) fn worker_epoch(
     )?;
     ensure!(u64::try_from(current)? == epoch, JobError::StaleWorker);
     Ok(epoch)
+}
+
+/// A scan job that a departed worker left running.
+const INTERRUPTED_SCAN: &str = "project=?1 AND state='running' AND epoch<>?2
+     AND kind IN('index','reconcile','repair')
+     AND EXISTS(SELECT 1 FROM service_job_source WHERE job=service_jobs.id)";
+
+/// What the index said about the last scan when a new worker asked it.
+#[derive(Clone, Copy, Debug)]
+pub enum CommittedScan<'a> {
+    /// The stored check, or `None` if the index has none. A check of another
+    /// job or attempt is as good as none for the interrupted one.
+    Read(Option<&'a airk_core::index_freshness::Reconciliation>),
+    /// The read failed. Whether the interrupted job finished is not known, so
+    /// it stays as it is, and no other job of the folder starts before it.
+    Unread,
+    /// The reads are used up. The job ends as failed with this code.
+    Unreadable { code: &'a str },
+}
+
+/// The attempt that committed `proof` finished its work, so a departed worker's
+/// job is settled exactly as if its receipt had been written. Any later attempt
+/// of the same job is different work and is left alone.
+fn settle_reconciled_job(
+    transaction: &Transaction<'_>,
+    project: ProjectBinding,
+    epoch: u64,
+    proof: &airk_core::index_freshness::Reconciliation,
+) -> Result<()> {
+    let Some(refresh) = proof.refresh else {
+        return Ok(());
+    };
+    let (job, project) = (refresh.job_id.to_string(), project.to_string());
+    let outcome = serde_json::to_vec(&JobOutcome::Succeeded {
+        revision: Some(proof.publication),
+    })?;
+    let settled = transaction.execute(
+        "UPDATE service_jobs SET state='succeeded',outcome=?1 WHERE id=?2 AND project=?3
+         AND kind IN('index','reconcile','repair') AND state='running' AND epoch<>?4
+         AND attempts=?5 AND EXISTS(SELECT 1 FROM service_job_source WHERE job=?2)",
+        params![
+            outcome,
+            job,
+            project,
+            i64::try_from(epoch)?,
+            refresh.attempt
+        ],
+    )?;
+    if settled == 1 {
+        transaction.execute(
+            "UPDATE service_watch SET indexed=max(indexed,s.revision),last_reconciled_ms=?1
+             FROM service_job_source s WHERE s.job=?2 AND service_watch.project=?3
+             AND service_watch.requested>=s.revision",
+            params![i64::try_from(proof.completed_unix_ms)?, job, project],
+        )?;
+        transaction.execute(
+            "DELETE FROM service_recovery_budget WHERE scope IN('source:'||?1,'work:'||?1)",
+            [project],
+        )?;
+    }
+    Ok(())
 }
 
 impl ServiceRegistry {
@@ -713,8 +774,12 @@ impl ServiceRegistry {
         {
             super::background::audit::automatic::resume(&transaction, project)?;
             transaction.execute(
-                "DELETE FROM service_recovery_budget WHERE scope IN(?1,?2)",
-                params![format!("source:{project}"), format!("work:{project}")],
+                "DELETE FROM service_recovery_budget WHERE scope IN(?1,?2,?3)",
+                params![
+                    format!("source:{project}"),
+                    format!("work:{project}"),
+                    format!("scan:{project}")
+                ],
             )?;
         }
         if let Some(source) = manual_retry {
@@ -1105,7 +1170,7 @@ impl ServiceRegistry {
     /// Call only after acquiring the project lease and persisting its new fencing generation.
     /// Pure reconciliation may retry; interrupted rebuilds require explicit recovery planning.
     pub fn recover_jobs(&mut self, lease: &ProjectLease) -> Result<()> {
-        self.recover_jobs_with_rebuild_receipt(lease, None)
+        self.recover_committed_jobs(lease, None, CommittedScan::Read(None))
     }
     pub fn enqueue_background_job(
         &mut self,
@@ -1190,10 +1255,25 @@ impl ServiceRegistry {
         Ok(changed)
     }
 
-    pub fn recover_jobs_with_rebuild_receipt(
+    /// Whether a departed worker left a scan job that may have committed. Read
+    /// the stored check before [`Self::recover_committed_jobs`] if so.
+    pub fn interrupted_scan(&self, lease: &ProjectLease) -> Result<bool> {
+        let epoch = lease.epoch.ok_or(JobError::StaleWorker)?;
+        Ok(self.connection.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM service_jobs WHERE {INTERRUPTED_SCAN})"),
+            params![lease.binding.to_string(), i64::try_from(epoch)?],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Settle jobs whose worker is gone. A job whose result was committed with
+    /// the index has succeeded, whatever became of its receipt: a rebuild names
+    /// itself in its switch receipt, and a scan in the stored reconciliation.
+    pub fn recover_committed_jobs(
         &mut self,
         lease: &ProjectLease,
         receipt: Option<&crate::service::collection::RebuildReceipt>,
+        scan: CommittedScan<'_>,
     ) -> Result<()> {
         let transaction = self
             .connection
@@ -1211,6 +1291,32 @@ impl ServiceRegistry {
             transaction.execute("UPDATE service_jobs SET state='succeeded',outcome=?1 WHERE id=?2 AND project=?3 AND kind IN('rebuild','repair') AND state='running' AND epoch<>?4",
                 params![outcome,receipt.job.to_string(),lease.binding.to_string(),i64::try_from(epoch)?])?;
         }
+        match scan {
+            CommittedScan::Read(Some(proof)) => {
+                settle_reconciled_job(&transaction, lease.binding, epoch, proof)?;
+            }
+            CommittedScan::Read(None) => {}
+            CommittedScan::Unread => {
+                // A folder runs one job at a time, so nothing else was running.
+                transaction.commit()?;
+                return Ok(());
+            }
+            CommittedScan::Unreadable { code } => {
+                let outcome = serde_json::to_vec(&JobOutcome::Failed { code: code.into() })?;
+                ensure!(outcome.len() <= 2048, "service job receipt exceeds bound");
+                transaction.execute(
+                    &format!(
+                        "UPDATE service_jobs SET state='failed',outcome=?3 WHERE {INTERRUPTED_SCAN}"
+                    ),
+                    params![lease.binding.to_string(), i64::try_from(epoch)?, outcome],
+                )?;
+            }
+        }
+        // The interrupted scan is settled, so its failed reads no longer count.
+        transaction.execute(
+            "DELETE FROM service_recovery_budget WHERE scope=?1",
+            [format!("scan:{}", lease.binding)],
+        )?;
         let failed = serde_json::to_vec(&JobOutcome::Failed {
             code: "interrupted_maintenance_or_retry_exhausted".into(),
         })?;
@@ -1271,6 +1377,16 @@ impl ServiceRegistry {
         super::background::audit::automatic::settle_terminal(&transaction, lease.binding)?;
         transaction.commit()?;
         Ok(())
+    }
+
+    /// Whether anyone but this service asked for the job. Its own requests come
+    /// from watching and the periodic scan.
+    pub fn explicitly_requested(&self, id: Sha256Digest, service: Incarnation) -> Result<bool> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM service_requests WHERE job=?1 AND caller<>?2)",
+            [id.to_string(), service.to_string()],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn claim_job(&mut self, lease: &ProjectLease) -> Result<Option<JobRecord>> {
@@ -2776,18 +2892,18 @@ mod tests {
                 digest: Sha256Digest::from_bytes([9; 32]),
             },
         };
-        registry.recover_jobs_with_rebuild_receipt(&lease, Some(&receipt))?;
+        registry.recover_committed_jobs(&lease, Some(&receipt), CommittedScan::Read(None))?;
         assert_eq!(registry.job(job.id)?.state, JobState::Running);
         drop(lease);
         let mut replacement = ProjectLease::acquire(root.path(), project.binding)?;
         registry.admit_worker(&mut replacement)?;
-        registry.recover_jobs_with_rebuild_receipt(&replacement, Some(&receipt))?;
+        registry.recover_committed_jobs(&replacement, Some(&receipt), CommittedScan::Read(None))?;
         assert_eq!(registry.job(job.id)?.state, JobState::Succeeded);
         assert!(
             !registry.has_background_work()?,
             "rebuild recovery scheduled retired vector work"
         );
-        registry.recover_jobs_with_rebuild_receipt(&replacement, Some(&receipt))?;
+        registry.recover_committed_jobs(&replacement, Some(&receipt), CommittedScan::Read(None))?;
         assert!(
             !registry.has_background_work()?,
             "receipt replay scheduled background work"
@@ -2799,6 +2915,150 @@ mod tests {
                 .id,
             job.id
         );
+        Ok(())
+    }
+
+    /// The worker committed a scan and was gone before it wrote the receipt.
+    #[test]
+    fn a_committed_reconciliation_settles_only_the_attempt_that_wrote_it() -> Result<()> {
+        use airk_core::{
+            identity::RevisionToken,
+            index_freshness::{RECONCILIATION_VERSION, Reconciliation, RefreshAttempt},
+        };
+        let root = tempfile::tempdir()?;
+        let service = Incarnation::from_bytes([7; 16]);
+        let client = Incarnation::from_bytes([8; 16]);
+        let mut registry = ServiceRegistry::open(root.path(), service)?;
+        let project =
+            ProjectRegistration::new("/source".into(), "/state".into(), "fixture".into())?.binding;
+        registry.register(&ProjectRegistration::new(
+            "/source".into(),
+            "/state".into(),
+            "fixture".into(),
+        )?)?;
+        let (namespace, epoch) = registry.request_epoch()?;
+        let key = RequestKey {
+            namespace,
+            epoch,
+            nonce: client,
+        };
+        let job = registry.enqueue(project, client, &key, JobKind::Index)?;
+        assert!(registry.explicitly_requested(job.id, service)?);
+        assert!(!registry.explicitly_requested(job.id, client)?);
+        let publication = RevisionToken {
+            incarnation: Incarnation::from_bytes([9; 16]),
+            generation: 4,
+            revision: Sha256Digest::from_bytes([10; 32]),
+        };
+        let proof = |attempt| Reconciliation {
+            version: RECONCILIATION_VERSION,
+            publication,
+            sources: Sha256Digest::from_bytes([11; 32]),
+            roots: None,
+            watch: None,
+            refresh: Some(RefreshAttempt {
+                job_id: job.id,
+                attempt,
+            }),
+            started_unix_ms: 100,
+            completed_unix_ms: 200,
+        };
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        assert_eq!(registry.claim_job(&lease)?.unwrap().attempts, 1);
+        // The worker that wrote the proof is still alive: its job is its own.
+        registry.recover_committed_jobs(&lease, None, CommittedScan::Read(Some(&proof(1))))?;
+        assert_eq!(registry.job(job.id)?.state, JobState::Running);
+        drop(lease);
+
+        // A read that fails settles nothing. The job stays as the departed
+        // worker left it, and no other work of the folder starts before it.
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        assert!(registry.interrupted_scan(&lease)?);
+        registry.recover_committed_jobs(&lease, None, CommittedScan::Unread)?;
+        assert_eq!(registry.job(job.id)?.state, JobState::Running);
+        assert!(registry.claim_job(&lease)?.is_none());
+        drop(lease);
+
+        // The proof of another attempt says nothing about this one.
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        registry.recover_committed_jobs(&lease, None, CommittedScan::Read(Some(&proof(2))))?;
+        assert_eq!(registry.job(job.id)?.state, JobState::Pending);
+        assert_eq!(registry.claim_job(&lease)?.unwrap().attempts, 2);
+        drop(lease);
+
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        registry.recover_committed_jobs(&lease, None, CommittedScan::Read(Some(&proof(2))))?;
+        let recovered = registry.job(job.id)?;
+        assert_eq!(recovered.state, JobState::Succeeded);
+        assert_eq!(
+            recovered.outcome,
+            Some(JobOutcome::Succeeded {
+                revision: Some(publication)
+            })
+        );
+        let watch = registry.watch(project)?.observation;
+        assert_eq!(watch.requested_revision, watch.completed_revision);
+        assert_eq!(watch.last_reconciled_unix_ms, Some(200));
+        assert!(registry.claim_job(&lease)?.is_none());
+        assert!(!registry.interrupted_scan(&lease)?);
+        Ok(())
+    }
+
+    /// The folder's work budget allows two failed reads to be repeated. The
+    /// third ends the job with the reason, and other work can start again.
+    #[test]
+    fn a_committed_scan_that_stays_unreadable_is_reported_within_the_work_budget() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let service = Incarnation::from_bytes([7; 16]);
+        let mut registry = ServiceRegistry::open(root.path(), service)?;
+        let registration =
+            ProjectRegistration::new("/source".into(), "/state".into(), "fixture".into())?;
+        registry.register(&registration)?;
+        let project = registration.binding;
+        let job = registry.enqueue_internal(
+            project,
+            service,
+            JobKind::Reconcile,
+            Incarnation::from_bytes([3; 16]),
+        )?;
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        registry.claim_job(&lease)?.context("claim")?;
+        drop(lease);
+        let mut lease = ProjectLease::acquire(root.path(), project)?;
+        registry.admit_worker(&mut lease)?;
+        for now in [1_000, 10_000] {
+            let next = registry
+                .defer_committed_scan(&lease, now)?
+                .context("a read is left")?;
+            assert!((now + 2_000..now + 5_000).contains(&next), "{next}");
+        }
+        assert_eq!(registry.defer_committed_scan(&lease, 20_000)?, None);
+        assert_eq!(registry.job(job.id)?.state, JobState::Running);
+        registry.recover_committed_jobs(
+            &lease,
+            None,
+            CommittedScan::Unreadable {
+                code: "current_database_admission_busy",
+            },
+        )?;
+        assert_eq!(
+            registry.job(job.id)?.outcome,
+            Some(JobOutcome::Failed {
+                code: "current_database_admission_busy".into()
+            })
+        );
+        let next = registry.enqueue_internal(
+            project,
+            service,
+            JobKind::Reconcile,
+            Incarnation::from_bytes([4; 16]),
+        )?;
+        assert_eq!(registry.claim_job(&lease)?.map(|job| job.id), Some(next.id));
         Ok(())
     }
 }

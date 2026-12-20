@@ -56,7 +56,86 @@ An unhinted scan starts with a 32-file publication threshold and a 64 MiB cap
 on pending captured source bytes. A time-based flush can publish an earlier,
 smaller batch. After a flush the file threshold doubles up to 4,096. A later
 corpus capacity refusal preserves earlier committed batches, and coverage
-counts every eligible file that still lacks current evidence.
+counts every eligible file that still lacks current evidence. An explicit
+refresh of a folder that was complete once publishes nothing until its end; see
+the next section.
+
+## Reconciliation records and failed refreshes
+
+A complete scan proves which saved files its final publication accounts for.
+`index_current_once` passes the evidence to the final batch: the digest of the
+configured roots and source policy, the native identities of the root
+directories, how the folder was watched when the job was dispatched, the job and
+attempt, and the two display times. It reads the root identities before the
+first directory entry and again after the last. If one differs, the scan fails
+with `SourceRootChanged` (`source_root_changed`) and publishes nothing more. If
+one cannot be read at either end, an explicit refresh fails with
+`source_unavailable`, because it must prove which directories it checked. An
+automatic scan publishes its record without `roots`, and such a record never
+supports `current`. The record format is in the
+[index contract](../../../../airk-store/src/index/CONTRACT.md); only
+`airk_core::index_freshness::derive` turns it into an answer.
+
+- A scan that found nothing to publish still records its check beside the
+  unchanged publication. The token does not move.
+- A pass over named paths never writes a record, because it did not look at the
+  rest of the folder. The later publication then has no completed check, and
+  the folder is `unknown` until the next full scan.
+- Earlier batches of a scan never carry the record.
+- `Kernel::refresh_service_sources` returns a `RefreshReceipt`, which is the
+  stored record. `Kernel::refresh_receipt(refresh, publication)` reads it again
+  while the index still holds the record of that job, attempt and publication.
+- First indexing, automatic indexing and the local `index` and `reindex` calls
+  publish their batches as they go. If they stop after a batch, they keep the
+  committed batches and record incomplete discovery.
+
+### An explicit refresh becomes visible once
+
+An explicit refresh of a whole folder is atomic when the folder has a stored
+check, also a damaged one, or holds a complete, nonempty index. Its first batch
+opens a stage (`IndexStage` in the index contract), every later batch joins it,
+and the final commit makes the new publication, its coverage and its record
+visible together. Until then every reader sees the previous publication with its
+dated check. A failure, a cancellation or a crash before that commit leaves both
+unchanged; the job outcome reports the failure, and a typed error carries the
+retained publication and check (`RetainedCheck`).
+
+Nothing after the final commit can fail the refresh. If the service stops
+between that commit and the job's settlement, the next worker finds the job and
+attempt in the stored record and the registry settles the job as succeeded. See
+the [worker contract](../../../../airk-supervisor/src/project_worker/CONTRACT.md)
+for a record that is absent, different or unreadable.
+
+Bounds of one staged refresh:
+
+- Memory: staging adds no copy of the publication to memory. Captured source
+  bytes trigger a batch at 64 MiB, and the writer connection caches up to 64 MiB
+  of pages. Neither bounds the whole scan: extracted text, the rows of the
+  pending batch and the folder's file inventory come on top, as in every scan.
+  The list of staged paths for the integrity audit keeps at most 32.
+- Disk: the WAL holds one copy of each page the refresh changes and the
+  rewrites of pages that a later batch changes again. For a refresh that changes
+  everything that is about the size of the final index. SQLite cannot checkpoint
+  these pages before the commit. Before each batch the disk-space check counts
+  the WAL as measured and the estimated growth of that batch. It is an estimate
+  made before the writes, not a measured peak or a hard limit. Afterwards SQLite
+  shrinks the file towards 64 MiB when it can reset the log, which a pinned
+  older reader prevents.
+- Locks: the collection's writer lock, which every scan holds throughout, and
+  SQLite's write lock from the first batch to the end. Readers are never
+  blocked. Another SQLite writer waits, or receives a busy error.
+- Pause: a paused refresh keeps its stage open. It holds both locks and its part
+  of the WAL while its grant is renewed, and the worker does not reach the
+  durable boundary of a service checkpoint until the job resumes or drains. A
+  cancellation or a drain drops the stage.
+
+A rebuild already replaces the whole index by switching to a new incarnation.
+
+`FinalBatch` holds what only the last batch carries, and
+`Kernel::final_resources` returns the resources that describe the whole scan.
+Facts that must become visible together with a finished scan, such as
+repository boundaries, belong there. They commit in the same transaction as the
+record.
 
 ## Rebuilding a predecessor index
 

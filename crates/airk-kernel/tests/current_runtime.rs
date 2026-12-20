@@ -12,7 +12,7 @@ fn unlinked_tempdir() -> Result<tempfile::TempDir> {
 fn assert_summary_parity(kernel: &Kernel) -> Result<()> {
     let status = kernel.status()?;
     let summary = kernel.status_summary()?;
-    assert_eq!(summary["schema"], "airk.index.status/2");
+    assert_eq!(summary["schema"], "airk.index.status/3");
     assert_eq!(summary["index_state"], "available");
     assert_eq!(summary["files"], status.files);
     assert_eq!(summary["generation"], status.generation);

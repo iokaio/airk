@@ -317,7 +317,7 @@ fn comparison(value: &Value, owner: SelectionOwnerKind) -> Result<Value> {
             .remove("request_id");
     }
     if let Some(freshness) = logical.get_mut("freshness").and_then(Value::as_object_mut) {
-        freshness.remove("observed_unix_ms");
+        freshness.remove("checked_unix_ms");
     }
     if let Some(verification) = logical
         .get_mut("source_verification")

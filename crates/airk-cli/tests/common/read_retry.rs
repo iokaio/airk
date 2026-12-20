@@ -1016,20 +1016,19 @@ pub fn evidence_for_comparison(value: &mut Value) -> Result<()> {
     };
     fields.remove("request_id");
     if let Some(freshness) = fields.get("freshness").cloned() {
-        let observation: airk_core::changes::FreshnessObservation =
-            serde_json::from_value(freshness)?;
-        assert!(observation.observed_unix_ms > 0);
-        assert!(!observation.live_source_verified);
-        if observation.state == airk_core::changes::FreshnessState::Unavailable {
-            assert!(observation.error.is_some());
+        use airk_core::index_freshness::{FolderFreshness, IndexFreshness};
+        let report: FolderFreshness = serde_json::from_value(freshness)?;
+        assert!(report.checked_unix_ms > 0);
+        if report.state == IndexFreshness::Unknown {
+            assert!(report.reason.is_some());
         }
-        // Preserve states, watermarks, failure and work identity. Only the
-        // transport observation time varies between equivalent complete reads.
+        // Preserve the state, reason, job and failure. Only the time of the
+        // report varies between equivalent complete reads.
         fields
             .get_mut("freshness")
             .and_then(Value::as_object_mut)
             .unwrap()
-            .remove("observed_unix_ms");
+            .remove("checked_unix_ms");
     }
     if let Some(readiness) = fields.get("discovery_readiness").cloned() {
         let _: airk_core::readiness::DiscoveryReadiness = serde_json::from_value(readiness)?;

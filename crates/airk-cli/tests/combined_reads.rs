@@ -5241,15 +5241,11 @@ fn current_member_copy(raw: &Value, status: bool) -> Result<Value> {
     // the actual requested primitive's MCP body. Future/evidence objects are
     // never recursively interpreted as these owned headers.
     let mut result = current_observations(raw, &[], true)?;
-    // The compact Status freshness is a state and a verification flag.
-    // Preserve that exact shape. Only the dated observation has a clock.
-    if let Some(freshness) = raw
-        .get("freshness")
-        .filter(|freshness| !status || freshness.get("observed_unix_ms").is_some())
-    {
-        let _: airk_core::changes::FreshnessObservation =
+    // Only the time of the report varies between equivalent reads.
+    if let Some(freshness) = raw.get("freshness") {
+        let _: airk_core::index_freshness::FolderFreshness =
             serde_json::from_value(freshness.clone())?;
-        result["freshness"] = current_observations(freshness, &["/observed_unix_ms"], false)?;
+        result["freshness"] = current_observations(freshness, &["/checked_unix_ms"], false)?;
     }
     if let Some(receipt) = raw.get("source_verification")
         && receipt["schema"] == "airk.saved-source-verification/1"

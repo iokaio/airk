@@ -19,7 +19,33 @@ and unchanged committed publication.
 A post-publication object sweep can fail after the index job has
 committed. That job retains its successful outcome and reported revision.
 The maintenance observation records the failure and the private diagnostic
-ring receives the raw cause under `current_object_cleanup_failed`.
+ring receives the raw cause under `current_object_cleanup_failed`. The same
+holds for the committed index's description: a failure to read it is logged as
+`committed_job_description_failed` and changes no outcome.
+
+## A job interrupted around its commit
+
+A complete scan commits its reconciliation record with its final batch, and the
+registry settles the job afterwards. A worker that starts with an unsettled full
+scan reads that record before any new claim. There are three outcomes:
+
+- The record names this job and attempt: the job is settled as succeeded, with
+  the publication of the record.
+- The record was read and is absent or names another job or attempt: the job
+  gets its ordinary retry.
+- The record could not be read: the job stays unsettled and no other job of the
+  project starts. The worker reads again after about two and four seconds. Each
+  failed read is charged to the project's existing work budget, and the third
+  ends the job as failed with the reason of the read. Once the job is settled,
+  whatever its outcome, these charges are cleared. Other failed work in that
+  budget stays. They are kept as `scan:<project>` beside `work:<project>`.
+
+Before any of this a worker opens the collection, checks its format and reads
+the receipt of its last rebuild. If someone else holds the collection then, the
+worker leaves without settling or claiming anything. The supervisor starts it
+again after the first ordinary delay, two seconds, for as long as the lock is
+held, and charges no failed start. Nothing else in that folder could run
+without that lock. Every other error at that point keeps its charge.
 
 ## Project startup and recovery accounting
 
@@ -29,6 +55,8 @@ failed accounting write leaves the last confirmed count in force. The
 supervisor records the full error chain privately and never treats a failed
 write as a charge. A registry contention error reported by the new owner
 during startup is a pre-query transient and carries no worker failure charge.
+So is contention on the collection during activation. Its wait leaves the
+count as it was and ends when a saved count differs from it.
 
 A catalog control carrier can disconnect as its idle owner closes. When the
 supervisor observes that exact owner exit successfully, connection setup reports
