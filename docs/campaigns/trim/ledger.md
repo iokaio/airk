@@ -1334,3 +1334,9 @@ The coordinator verified the hashes, and the patch applies cleanly at 9f5cb12e3.
 - only 14 delta paths changed, and the C5 overlap is just the two released paths.
 
 In the main checkout, correction-r1.patch applied at 9f5cb12e3, and all 206 paths match the manifest blobs (159 modified, 44 deleted, 3 added). check-repo passed on 7,134 public files. `git diff --check`, boundary_check and d6_archive_docs all passed. The candidate's strict Clippy and model-free build still stand, because the correction's only Rust change deletes a file that no Cargo target compiled.
+**usinggit.md accepted and landed.** Fable's correction round 1 (E6E2D5B2…8DE2, 47,583 bytes) resolved all nine Astra items. One "Peer disagreement" note remains for the owner: Fable keeps the branch comparison as the first trial, while Astra prefers test co-change evidence. The document recommends:
+- no history feature in 1.10;
+- after 1.10, one trial (H1): `overview --focus history --since <local-branch>` on the user's own routes, with per-repository consent defaulting to off, an in-process reader, no subjects, authors or old content, and no agent access;
+- ten owner decisions, each with a recommendation.
+
+The coordinator copied it into the main checkout, and check-repo and d6_archive_docs passed. It is committed with this ledger.
