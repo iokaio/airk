@@ -751,3 +751,30 @@ Two items are open:
 Grok reviewer started: ctx id in T03/T03a-vscode/review/start.json.
 
 The T04c lead found that the checkpoint Packet schema 1 also persists a required provider completion witness. The coordinator approved the change as a clarification within Decision 178 (commit fcf2b1dc1): new packets get a new schema version without the witness, the observation shape is versioned, and schema-1 files are neither rewritten nor stop being validated. The owner may revise this.
+
+### T03a VS Code follow-up landed
+
+Grok reviewed the 10-path candidate (review.md, SHA-256 A29AB2E7…DCCF) and accepted it without blockers. It agreed with the lead's classification of the 17 baseline failures: 14 stale tests and 3 live product defects. Grok's only finding, F1, was the stale sealed Admin bundle, which it assigned to the coordinator.
+
+The coordinator handled the landing directly and did not reopen the lead:
+
+- Applied candidate.patch (97A24126…D90E) to feat/1.10-trim at 972ba04da. All 10 manifest SHA-256 values matched.
+- Resealed crates/airk-cli/admin-assets with `node packages/admin/build.mjs`. That produced app.20209625.js, replacing app.9c3708e4.js. `--check` then exited 0, and the retired sentence is gone from the bundle.
+- `git diff --check` and check-repo passed, with 7,225 public files.
+- Committed f552f3532 with a pathspec (13 files).
+
+`compile.cjs --check` failed in the main checkout only because the ignored, untracked packages/vscode/out there is stale. The lead's checkout passed it.
+
+The lead's evidence used pinned Node 24.15.0 and Playwright Chromium:
+
+| Suite | Passed | Skipped (fixture-gated) | Failed |
+| --- | --- | --- | --- |
+| VS Code | 861 of 863 | 2 | 0 |
+| Admin | 877 of 882 | 5 | 0 |
+| UI | 333 of 335 | 2 | 0 |
+
+Admin typecheck also passed. The 14 command logs are now in T03/T03a-vscode/lead/native/; every copy matched its source hash. The coordinator then removed the 117.5 MB task scratch in %TEMP%, where all 1,495 entries were owned by the human SID.
+
+Also removed: target/local-vector-model/gte-reranker-modernbert-base in the main checkout (302.8 MB, 5 files, human-owned). Nothing in the current plan needs it, and Hugging Face keeps the pinned revision. GTE is still named in the Dockerfile, scripts/container-inputs.json, the release workflow, the integrated-suite scripts and the development docs. Those references belong to T04d, after C5.
+
+T04c was told to rebase onto f552f3532 before freezing candidate 1.
