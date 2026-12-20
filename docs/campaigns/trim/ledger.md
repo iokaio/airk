@@ -710,3 +710,44 @@ Open follow-ups:
 - **T04d stale references:** the list in the r2 receipt.
 - **GTE model directory:** the main checkout's target\local-vector-model\gte-reranker-modernbert-base (about 300 MB) is a disposable payload copy. Remove it in a cleanup pass.
 - **Combined cancellation check:** a single run combining cancellation with the resource snapshot is repeated at T05.
+## T04c candidate 1 and the T03a VS Code follow-up started
+
+Two pairs are active.
+
+**T04c lead.** Sol at high effort, keep-open. Dispatch ctx_3615af40801b, task_df368c14d764, in trim-t04c-inference at 3accf6ac0. Brief: T04/T04c/lead/implementation-task.md, D1DC0AC1…27AF.
+- Candidate 1 covers slices C1–C4 together, implementing Decision 177 E1–E9. The slices cannot land separately: each one leaves dead code that Clippy rejects under -D warnings.
+- Candidate 2 (C5: manifests, lockfile, pdf-extract and conditional removal of airk-inference) follows the candidate 1 landing, so the mechanical manifest changes stay separate from the behaviour changes.
+- The coordinator assigned T04c the installer quiesce call at runtime_install.rs:2674-2680. T04c also takes the T04a leftover: the PDF-positive management_evidence and contract.json expectations.
+- T04c owns trim-t00-baseline\target. It must clean the workspace members first, and it uses the main checkout's model directory for local-inference builds.
+
+**T03a VS Code follow-up lead.** Sol at high effort, keep-open. Dispatch ctx_75461943eee6, task_d8bd20fdb95f. It reuses trim-t04a-extraction at 3accf6ac0. Brief: T03/T03a-vscode/lead/task.md, 188B3F51…2086.
+- It classifies each of the 17 base failures as either a stale test or a live product defect, and fixes it inside packages/vscode.
+- It runs no Cargo. The complete `npm test --prefix packages/vscode` must reach 0 failures.
+- T04c rebases onto its landing.
+
+Grok reviews both candidates. Capacity at start: Codex 0% weekly (reset), Grok 23%, Antigravity 40%. C: had 1,241.8 GiB free.
+## Decision 178 recorded
+
+The T04c lead found persisted provider-completion files (inference_completion_ledger, provider-completions/) and service_provider_drains rows. Their only production writer is the inference guardian, and catalog admission gates on them. Asked whether to keep, settle or remove them, the owner chose to remove both now and accepted the risk of an untracked 1.9.x helper. Decision 178 is commit b94ac37d4. The ruling went to the T04c lead for candidate 1. The airk-inference crate is removed in C5.
+
+## T03a VS Code follow-up frozen; Grok review started
+
+The lead ctx_75461943eee6 froze 10 paths at 3accf6ac0: patch 97A24126…D90E, manifest 554B3040…A04A, receipt 64A8B993…6F81.
+
+Of the 17 failures, 14 were stale tests (class A) and 3 were live product defects (class B):
+- the editor Search setup cards still described AIRK starting agents;
+- the two SCR-05 reviews showed an empty Agent report card whose source T03 removed (packages/ui/src/workbench/runReview.ts).
+
+Results:
+- VS Code: 861 of 863 passed, 0 failed, 2 fixture-gated skips.
+- Admin: 877 of 882 passed, 5 skips.
+- Shared UI: 333 of 335 passed.
+- The repository check passed. These ran on pinned Node 24.15.0 with Chromium.
+
+Two items are open:
+- The sealed Admin assets are stale (`admin build --check` exits 1), because runReview.ts is part of the Admin bundle.
+- The command logs are in Temp, not in the Run.
+
+Grok reviewer started: ctx id in T03/T03a-vscode/review/start.json.
+
+The T04c lead found that the checkpoint Packet schema 1 also persists a required provider completion witness. The coordinator approved the change as a clarification within Decision 178 (commit fcf2b1dc1): new packets get a new schema version without the witness, the observation shape is versioned, and schema-1 files are neither rewritten nor stop being validated. The owner may revise this.
