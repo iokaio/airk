@@ -1499,3 +1499,9 @@ The next phase installer must be tested as an upgrade from 1.9.201 and from 1.9.
 - **Folder check.** The comparison of the opened folder with the planned one now includes case. A missing folder identity no longer stops the watch, but gives no continuity.
 
 The coordinator did not accept the finding about the extra access right, because CreateFileW already adds that right to every request. The writer confirms this. Sol rechecks the adapter and the rebase together.
+
+**T06f r2 frozen** (t06f-r2.patch 70BA41F1…7B73, base 70fcf3641, 34 files). Both installation checks accept a link above the program folder and refuse one at or below it. The compile gate passed and no test has run. Sol reviews r1 and r2 together (ctx_5574a991672c).
+
+**For the phase pair, from the T06f receipt (read from source, not run):**
+- A new Linux installation is refused when the home folder lies behind a root-owned link, as on systems where `/home` is a link. Setup's own rule allows such a link, but a later step opens the folder without following it. Reproduce it in WSL and correct it.
+- When a parent of an existing installation becomes a link later, uninstall and upgrade refuse, and on Windows the service does not start again. This existed before and is a known limit for 1.10.
