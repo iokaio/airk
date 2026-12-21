@@ -286,7 +286,7 @@
    }
   },
   {
-   "name": "lost_mutation_receipt_handle",
+   "name": "lost_mutation_with_handle",
    "json": {
     "schema": "airk-admin/1",
     "ok": false,
@@ -299,7 +299,7 @@
    }
   },
   {
-   "name": "native_unknown_receipt_handle",
+   "name": "native_unknown_with_handle",
    "json": {
     "schema": "airk-admin/1",
     "ok": false,
@@ -636,58 +636,20 @@
    }
   }
  ],
- "stream_lines": [
-  {
-   "name": "event",
-   "json": {
-    "kind": "event",
-    "cursor": "opaque-1",
-    "event": {
-     "kind": "job"
-    }
-   }
-  },
-  {
-   "name": "resync",
-   "json": {
-    "kind": "resync",
-    "reason": "overflow"
-   }
-  },
-  {
-   "name": "resync_restart",
-   "json": {
-    "kind": "resync",
-    "reason": "service_restarted"
-   }
-  },
-  {
-   "name": "closing",
-   "json": {
-    "kind": "closing"
-   }
-  }
+ "unknown_codes": [
+  "service_request_outcome_unknown",
+  "admin_prepared_reply_unavailable",
+  "catalog_apply_outcome_unknown",
+  "catalog_index_setup_outcome_unknown",
+  "catalog_metadata_saved_outcome_unknown",
+  "source_change_resolution_outcome_unknown"
  ],
- "invalid_stream_lines": [
-  {
-   "name": "unknown_kind",
-   "json": {
-    "kind": "gap"
-   }
-  },
-  {
-   "name": "closing_with_field",
-   "json": {
-    "kind": "closing",
-    "cursor": "x"
-   }
-  },
-  {
-   "name": "unknown_reason",
-   "json": {
-    "kind": "resync",
-    "reason": "later"
-   }
-  }
+ "not_unknown_codes": [
+  "admin_review_capacity",
+  "source_change_jobs_pending",
+  "registry_busy",
+  "not_yet_served",
+  "future_outcome_unknown",
+  "catalog_apply_outcome_unknown_extra"
  ]
 }

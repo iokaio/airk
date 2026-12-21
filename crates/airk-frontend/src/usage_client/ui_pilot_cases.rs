@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Deterministic native report semantics, without a clock or persisted fixture store.
 use super::*;
-use airk_core::{service::UsageDocumentRead, usage::*};
+use airk_core::usage::*;
 use serde_json::json;
 
 fn report_document(populated: bool, project: ProjectBinding) -> Result<Value> {
@@ -136,8 +136,7 @@ async fn ui_pilot_usage_native_cases() -> Result<()> {
         ),
     ];
     let cases = responses.into_iter().map(|(name,days,response)| {
-        let method = ControlMethod::UsageDocument{project,read:UsageDocumentRead::Report{days,format:airk_core::native_reads::ReportFormat::Json}};
-        json!({"name":name,"surface":"usage","request":{"cli_args":["usage","report","--days",days.to_string(),"--format","json","--service-project",project.to_string(),"--output","json"],"admin_operation":"usage.document","admin_body":method},"native_response":response})
+        json!({"name":name,"surface":"usage","request":{"cli_args":["usage","report","--days",days.to_string(),"--format","json","--service-project",project.to_string(),"--output","json"]},"native_response":response})
     }).collect::<Vec<_>>();
     assert_eq!(cases.len(), 5);
     let value = json!({"schema":"airk.split.ui-pilot.native-payloads/1","owner":"airk-frontend::usage_client",

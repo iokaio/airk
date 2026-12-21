@@ -173,18 +173,6 @@
         "status": "usage_document"
       },
       "request": {
-        "admin_body": {
-          "usage_document": {
-            "project": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
-            "read": {
-              "report": {
-                "days": 7,
-                "format": "json"
-              }
-            }
-          }
-        },
-        "admin_operation": "usage.document",
         "cli_args": [
           "usage",
           "report",
@@ -485,18 +473,6 @@
         "status": "usage_document"
       },
       "request": {
-        "admin_body": {
-          "usage_document": {
-            "project": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
-            "read": {
-              "report": {
-                "days": 7,
-                "format": "json"
-              }
-            }
-          }
-        },
-        "admin_operation": "usage.document",
         "cli_args": [
           "usage",
           "report",
@@ -519,18 +495,6 @@
         "status": "usage_read_failed"
       },
       "request": {
-        "admin_body": {
-          "usage_document": {
-            "project": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
-            "read": {
-              "report": {
-                "days": 31,
-                "format": "json"
-              }
-            }
-          }
-        },
-        "admin_operation": "usage.document",
         "cli_args": [
           "usage",
           "report",
@@ -562,18 +526,6 @@
         "status": "usage_read_failed"
       },
       "request": {
-        "admin_body": {
-          "usage_document": {
-            "project": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
-            "read": {
-              "report": {
-                "days": 7,
-                "format": "json"
-              }
-            }
-          }
-        },
-        "admin_operation": "usage.document",
         "cli_args": [
           "usage",
           "report",
@@ -882,18 +834,6 @@
         "status": "usage_document"
       },
       "request": {
-        "admin_body": {
-          "usage_document": {
-            "project": "4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
-            "read": {
-              "report": {
-                "days": 7,
-                "format": "json"
-              }
-            }
-          }
-        },
-        "admin_operation": "usage.document",
         "cli_args": [
           "usage",
           "report",

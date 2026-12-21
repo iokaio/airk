@@ -467,7 +467,7 @@ async fn no_other_entry_serves_the_evidence_rows() {
         local::EVIDENCE_READ_OPERATION,
         local::EVIDENCE_LOCATIONS_OPERATION,
     ] {
-        for caller in [SelectedReadCaller::NativeOwner, SelectedReadCaller::Browser] {
+        for caller in [Caller::NativeOwner, Caller::Http] {
             let body = Full::new(Bytes::from(search_body().to_string()));
             let refused = plane
                 .call(operation, Some(secrets::SERVICE_SPACE), body, caller)

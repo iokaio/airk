@@ -33,15 +33,6 @@ and everything below it, with or without a query, answers 303 to `/admin/`.
 The I3 schema emits the roster to `packages/contracts-gen/i3.routes.ts` for
 the browser.
 
-## Installed Workbench clients
-
-`POST /admin/api/v1/call/workbench.client_inventory` accepts only an empty JSON
-object after the standard same-account and browser credential checks. The
-installation-wide read returns the complete passive `WorkbenchClientInventory`
-owned by Core. It reports an adapter ID and resolved executable for each
-detected Workbench client, including clients with unverified sign-in or edit
-capability. The operation has no request key or mutation authority.
-
 ## Evidence
 
 `POST /admin/api/v1/call/evidence.read` accepts the Core `EvidenceRead`
@@ -81,8 +72,8 @@ The reply is the native `airk_status` tool result for that one index, as
   use their exact canonical spelling. Refuse other names, wrong ports,
   duplicates, forwarded authority, and non-origin-form targets.
 - Static shell, redirects and named assets accept GET with no Origin or
-  exactly the derived Origin. Every API call and event subscription
-  accepts POST with exactly that Origin and existing JSON bounds.
+  exactly the derived Origin. API calls accept POST with exactly that Origin
+  and the existing JSON bounds.
   Apply the same rule to non-browser HTTP clients. Refuse any present
   foreign, null, joined or repeated Origin. Refuse OPTIONS and upgrades.
   If `Sec-Fetch-Site` is present, require one `same-origin` value on API
@@ -92,9 +83,9 @@ The reply is the native `airk_status` tool result for that one index, as
   route. Refuse unavailable or mismatched proof
   with `admin_peer_refused` before a launcher or provider lookup.
   Preserve `admin_host_refused` and `admin_origin_refused`.
-- API calls are `POST /admin/api/v1/call/<operation>` and
-  `POST /admin/api/v1/events`. No address names a folder or group. A page
-  embeds no data and triggers no native operation.
+- API operations use `POST /admin/api/v1/call/<operation>`. An operation
+  without the Admin surface answers `admin_operation_unknown`. The former
+  `/admin/api/v1/events` route answers 404.
 - Admitted requests carry a valid `airk_local` cookie or `Authorization: Bearer`.
   Only Bearer can issue a launch proof at `POST /admin/api/v1/launch`.
   Its closed request is `{ "target": "<page>", "opening"?: {...} }` and its closed 200
@@ -127,8 +118,7 @@ channel may update them.
 ## Interface
 
 - **Wire and limits**. `airk-admin/1` envelopes, 64 KiB request bodies,
-  two streams per space and sixteen per service, 256 lines or 1 MiB queued,
-  and a 120-second stream duration.
+  32 MiB response bodies and 16 active Admin requests.
 - **Admission**. `local::route` selects the closed browser routes.
   `local::admit_transport` checks target form, Host, Origin and same-account
   proof. The caller checks the credential. A request with a Bearer and any
@@ -138,7 +128,7 @@ channel may update them.
   COOP/CORP, Permissions-Policy, `no-store` except digest-named assets; no
   CORS header. Bare 400/431 from hyper are the only non-envelope bodies (L5).
 - **Envelopes** (`Envelope`, `SuccessEnvelope`, `FailureEnvelope`,
-  `StreamLine`, `AdminCode`, `ErrorClass`): status by class; native refusals
+  `AdminCode`, `ErrorClass`): status by class. Native refusals
   keep their code with class `refused`. The reviewed unknown-outcome codes
   validate only as nonretryable `unavailable` failures (503).
 - **Operation table** (`OperationRow`, `RequestKeyRule`, `KeyMode`,
@@ -159,27 +149,11 @@ channel may update them.
   exception, 13 November 2026): `FailureEnvelope.review` is optional, canonical
   32-hex and allowed only on an unknown, nonretryable `unavailable` failure.
   It is not successful completion and introduces no failure `request` field.
-  `recovery_receipt` names only the policy-resume receipt pair pinned by the
-  independent fixture. The handler must bind a retained
-  identity to that matching read, session and service lifetime; never mutation,
-  another receipt or replay. Reserve custody before effects within the existing
-  32 reviews; `admin_review_capacity` is 409/`refused`, nonretryable when custody
-  cannot be reserved. Handler custody and UI consumers land separately.
+  A lost reviewed catalog or setup reply can be looked up using the original
+  review at the corresponding receipt operation.
 
 ## Invariants
 
-- **Management events (§5.1):** the POST body is
-  `EventStreamRequest {cursor?}`. Its opaque cursor is retained in the current
-  session and service, with at most the existing 256 event positions retained
-  per session. Unknown/evicted cursor positions resynchronize; they never
-  invent history. Poll the existing canonical `Events` with no project filter,
-  page limit 32 (the owning native maximum), following `next` before `tail`.
-  Poll every 1,000 ms, matching the existing I2 observer interval. Preserve full
-  content-free native ServiceEvent values. Overflow, native gap, changed native
-  namespace, session expiry and session end have distinct StreamResync values;
-  emit Closing at termination. Existing 2/session, 16/service, 256-event/1-MiB
-  queue and 120-second stream limits remain unchanged. Delivery does not extend
-  session idle lifetime. Stream cancellation releases its reservation.
 - **Admin request rates:** exchange admits at most the existing 8-code
   capacity per existing 60-second
   launch-code lifetime, counting attempts before body/secret work. Other Admin
@@ -188,32 +162,29 @@ channel may update them.
 
 - **R17 preparation, before effects:** a non-journaled keyed mutation's
   ordinary body prepares and validates its immutable native method and returns
-  `MutationPreparation` in the success result; it sends no mutation. The client
+  `MutationPreparation` contains only `preparation` in the result. The client
   retains that acknowledgment before submitting `PreparedMutationCall` to the
   same operation. The opaque handle is bound to the exact operation, native
   method and original key in the service-space or private native custody lifetime. Submit
   atomically claims it once; concurrent/repeated submits never redispatch.
-  `RecoverMutationCall` at that same operation observes the cached known answer
-  or calls only the matching native receipt read with the original identity.
-  A missing receipt is not permission to replay. Lifecycle has no canonical
-  receipt and remains honestly unknown after a lost response. Preparation and
+  `RecoverMutationCall` at the same operation returns the cached answer
+  or reports that the answer is unavailable. Preparation and
   uncertain custody share the existing 32-review budget, cannot be evicted,
   and end on logout, expiry, eviction or service restart. Foreign, expired,
   changed-operation and body-rebinding handles refuse before native dispatch.
   This applies only to effectful generate-mode rows. Journaled
-  Enqueue/ConfigureProject keep their native journal flow; reviewed rows,
+  Enqueue keeps its native journal flow. Reviewed rows,
   natural mutations and preview/read rows keep their existing admission.
   Known native reply caching is limited to 65,536 actual encoded bytes per
   slot (at most 32 MiB across 32 slots × 16 sessions). Larger ordinary replies
   are delivered in full; custody retains the original immutable method/key
   without the reply body. Subsequent submission without a cached reply returns
-  nonretryable `admin_prepared_reply_unavailable`; recovery still uses only the
-  actual matching receipt, or reports that same honest unavailability.
+  nonretryable `admin_prepared_reply_unavailable`.
   Explicit same-operation `AcknowledgedMutationCall {acknowledged}` is sent
   only after retaining the full known final outcome. Ready/Submitted/Unknown
   custody cannot be acknowledged. Known refusal releases its slot; known
-  success becomes evictable receipt-only custody with its original mapping
-  valid until actual eviction. Review release/eviction removes the paired
+  success leaves an evictable prepared-reply cache slot. The handle can
+  recover that reply until eviction. Review release/eviction removes the paired
   preparation/cache. At most 32 content-free acknowledgment tombstones retain
   operation/token binding for safe lost-ack reply retries. Server knowledge
   alone never releases custody; an acknowledgment never replays a mutation.
@@ -242,18 +213,12 @@ generated by `python fixtures/split/i3/admission_cases.py [--check]`.
 retired it. The active browser admission expectations are in the
 Rust-owned `local_trust_cases.json`. `browser_access_cases.json` pins the
 pages, the opening and the evidence requests.
-An A2-scoped `search.call` returns `airk.agent.find/2` or
-`airk.agent.related/2` as its ordinary tool result, whose types are in the
-generated evidence contract.
-[Agent replies](../../../airk-core/src/agent_assist/CONTRACT.md)
-
 `packages/contracts-gen/i3.schema.json` is pinned by
 `admin_contract_schema_matches_the_checked_in_copy` (rewritten only with
 `AIRK_WRITE_CONTRACT_SCHEMA=1`); `python scripts/dev/contract_types.py i3
 --check|--write` renders `i3.ts` beside it.
-`fixtures/split/i3/recovery_reviews.json` independently pins initial receipt
-applicability, capacity and unknown-code semantics; it is not derived from the
-implementation under test.
+`fixtures/split/i3/envelopes.json` independently pins unknown-outcome codes
+and envelope validation.
 `fixtures/split/i3/mutation_preparation.json` independently pins the R17
 preparation/submit/recovery wire and refusal semantics.
 
@@ -283,8 +248,8 @@ for every entry. The request and result are Rust-owned I3 schema roots.
 The existing read-only `agents.endpoint` operation retains the complete native
 `AgentEndpoint` result, including Core-generated `manual` entries beside the
 checked descriptor. Each entry carries client, scope, file, format and exact
-mergeable text. Paths are project-relative until a folder is selected; the
-browser must display the native path/text and never generate JSON or TOML.
+mergeable text. Paths are project-relative until a folder is selected. The
+operation remains in the Admin table without a page client.
 `AgentManualEntry` and `AgentConfigRefusal` are additional shared Core roots in
 the generated I3 schema. This changes no operation, admission, persisted
 endpoint digest or source authority.
@@ -293,7 +258,6 @@ endpoint digest or source authority.
 
 The schema's agent_catalog value contains the Core agent rows for Windows,
 Linux and macOS. Its generated i3.agent-catalog.ts is available to Admin
-and the extension before the service starts. The live inventory response
-contains the current platform's rows and local search evidence. The static
-value has neither installed executable paths nor search folders.
+and the extension before the service starts. The static catalog describes
+platform capabilities and aliases.
 [Agent inventory contract](../../../airk-core/src/workbench_owner/CONTRACT.md)

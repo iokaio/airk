@@ -292,10 +292,6 @@ fn observe(
     let result = envelope["result"].clone();
     let native = serde_json::to_value(service.request(serde_json::from_value(method.clone())?)?)?;
     let cli = match operation {
-        "requests.list" => Some(command_result(
-            &service.installation().control,
-            &["service", "requests", "list", "--full"],
-        )?),
         "storage.inventory" => Some(json!({
             "status": "storage_inventory",
             "inventory": public(&service.installation().control, &["doctor"])?["storage"]["inventory"],
@@ -412,25 +408,14 @@ fn job_parity(
     assert_eq!(result["result"]["job"]["state"], "canceled");
     assert_eq!(result["result"]["job"]["id"], accepted_id);
 
-    let (status, preparation) =
-        browser.call("jobs.retry", &json!({"retry":{"id":accepted_id}}), true)?;
-    assert_eq!(status, 200);
-    let preparation = preparation.context("retry preparation missing")?;
-    assert_eq!(
-        preparation["result"]["receipt_operation"],
-        "requests.receipt"
-    );
-    let handle = preparation["result"]["preparation"]
-        .as_str()
-        .context("original retry handle")?;
-    assert_eq!(
-        browser.call("jobs.retry", &json!({"prepared":handle}), false)?,
-        (200, None)
-    );
-    let (status, recovered) = browser.call("jobs.retry", &json!({"recover":handle}), true)?;
-    assert_eq!(status, 200);
-    let recovered = recovered.context("original retry result missing")?;
-    let job = &recovered["result"]["job"];
+    let Response::RequestEpoch { namespace, epoch } = service.request(Method::RequestEpoch)? else {
+        anyhow::bail!("retry request epoch unavailable");
+    };
+    let retry = json!({"retry":{"id":accepted_id,"caller":"33".repeat(16),
+        "key":{"namespace":namespace,"epoch":epoch,"nonce":"44".repeat(16)}}});
+    let retried = rpc(&service.installation().control, &retry)?;
+    assert_eq!(rpc(&service.installation().control, &retry)?, retried);
+    let job = &retried["job"];
     let successor = job["id"].as_str().context("retry successor identity")?;
     assert_ne!(successor, accepted_id);
     assert_eq!(job["project"], json!(binding));
@@ -444,24 +429,15 @@ fn job_parity(
             "jobs.get",
             &json!({"job":{"id":successor}})
         )?,
-        recovered["result"],
-    );
-    let (status, receipt) = browser.call("jobs.retry", &json!({"acknowledged":handle}), true)?;
-    assert_eq!(status, 200);
-    assert_eq!(
-        receipt.context("retry acknowledgement missing")?["result"]["acknowledged"],
-        handle
+        retried
     );
 
     let mut cursor = Value::Null;
     let mut pages = 0;
     let mut retries = Vec::new();
     loop {
-        let response = observe(
-            service,
-            browser,
-            editor,
-            "events.page",
+        let response = rpc(
+            &service.installation().control,
             &json!({"events":{"project":binding,"cursor":cursor,"limit":1}}),
         )?;
         let events = response["page"]["events"]
@@ -488,15 +464,8 @@ fn job_parity(
         "one accepted retry with no replacement dispatch"
     );
     let invalid = json!({"events":{"project":binding,"cursor":null,"limit":0}});
-    let (status, refusal) = browser.call("events.page", &invalid, true)?;
-    let refusal = refusal.context("event limit refusal")?;
-    let (editor_status, editor_refusal) = editor.call("events.page", &invalid)?;
-    assert_eq!((status, &refusal), (editor_status, &editor_refusal));
-    assert!(status >= 400);
-    let native = rpc(&service.installation().control, &invalid)?;
-    assert_eq!(refusal["error"]["native"], native);
-    assert_eq!(refusal["error"]["retryable"], false);
-    assert!(refusal["error"]["retry_after_ms"].is_null());
+    let refusal = rpc(&service.installation().control, &invalid)?;
+    assert_eq!(refusal["status"], "failure", "{refusal}");
 
     for _ in 0..17 {
         let (code, _, error) = cli(
@@ -514,12 +483,9 @@ fn job_parity(
         )?;
         assert_eq!((code, error), (0, None));
     }
-    let requests = observe(
-        service,
-        browser,
-        editor,
-        "requests.list",
-        &json!({"client_request_list":{}}),
+    let requests = command_result(
+        &service.installation().control,
+        &["service", "requests", "list", "--full"],
     )?;
     assert!(
         requests["pending"]
@@ -575,8 +541,6 @@ fn job_parity(
 
 fn project_log_parity(
     service: &I4Service,
-    browser: &Browser,
-    editor: &mut Editor,
     project: ProjectBinding,
     other: ProjectBinding,
     scope: common::ReviewedScope,
@@ -602,17 +566,7 @@ fn project_log_parity(
         })
         .context("selected log index missing")?;
     assert_eq!(index, scope.index_id);
-    let grant = json!({"admin_scope_grant":{"selection":{
-        "namespace":page.namespace,"expected_catalog_revision":page.revision,
-        "index_ids":[index],"project_ids":[scope.project_id]
-    }}});
     let read = |project| json!({"scoped_logs":{"request":{"project":project,"limit":2}}});
-    let operation = "logs.project_recent";
-    let (status, ungranted) = editor.call(operation, &read(project))?;
-    assert_eq!(status, 409);
-    assert_eq!(ungranted["error"]["code"], "admin_scope_not_granted");
-
-    assert_eq!(editor.call("search.select_scope", &grant)?.0, 200);
 
     let ring = service
         .installation()
@@ -654,25 +608,8 @@ fn project_log_parity(
     let folder = index.to_string();
     let command = ["service", "logs", "--limit", "2", "--in", folder.as_str()];
     assert_eq!(public(control, &command)?, expected_page);
-    let expected =
-        json!({"schema":"airk-admin/1","ok":true,"operation":operation,"result":expected_result});
-    assert_eq!(
-        editor.call(operation, &read(project))?,
-        (200, expected.clone())
-    );
-    let (status, unknown) = browser.call(operation, &read(project), true)?;
-    let unknown = unknown.context("the browser got no refusal")?;
-    assert_eq!(status, 404, "{unknown}");
-    assert_eq!(unknown["error"]["code"], "admin_operation_unknown");
-    assert!(unknown.get("result").is_none());
-
-    let (status, outside) = editor.call(operation, &read(other))?;
-    assert_eq!(status, 409);
-    assert_eq!(outside["error"]["code"], "scoped_read_unavailable");
-    assert!(outside.get("result").is_none());
-
     // A real registry writer owns the WAL write lock throughout these calls.
-    // All three readers must deliver the same previously committed log page.
+    // The pipe and CLI both deliver the previously committed log page.
     let writer = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
     let mode: String = writer.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
     assert_eq!(mode, "wal");
@@ -682,7 +619,6 @@ fn project_log_parity(
         serde_json::to_value(service.request(method()?)?)?,
         expected_result
     );
-    assert_eq!(editor.call(operation, &read(project))?, (200, expected));
     assert_eq!(public(control, &command)?, expected_page);
 
     writer.execute_batch("ROLLBACK")?;
@@ -902,7 +838,7 @@ fn recovery_parity(
         );
         thread::yield_now();
     }
-    let items = observe(service, browser, editor, "recovery.plan_items", &request)?;
+    let items = rpc(&service.installation().control, &request)?;
     assert_eq!(items["page"]["items"][0]["project"], json!(binding));
     Ok(())
 }
@@ -1051,14 +987,7 @@ fn management_service_keeps_native_reads_and_original_retry_receipt() -> Result<
             "other-project",
         )?;
         let scope = common::setup_fixture_project_scope(&control, &project)?;
-        project_log_parity(
-            &service,
-            &browser,
-            &mut editor,
-            project.binding,
-            other.binding,
-            scope,
-        )?;
+        project_log_parity(&service, project.binding, other.binding, scope)?;
         assert_eq!(fs::read(&original)?, b"source original");
         Ok::<_, anyhow::Error>(())
     })();

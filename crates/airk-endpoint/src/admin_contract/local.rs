@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 pub(super) const RETIRED_PAGES: &str = "/admin/spaces";
 pub const SESSION_LOGOUT: &str = "/admin/api/v1/session/logout";
 pub const SESSION_OPENING: &str = "/admin/api/v1/session/opening";
-pub const CLIENT_INVENTORY_OPERATION: &str = "workbench.client_inventory";
 pub const INDEX_STATUS_OPERATION: &str = "indexes.status";
 pub const EVIDENCE_READ_OPERATION: &str = "evidence.read";
 pub const EVIDENCE_LOCATIONS_OPERATION: &str = "evidence.locations";

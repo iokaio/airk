@@ -2,6 +2,7 @@
 use super::*;
 use airk_core::index_catalog::{IndexId, QueryProject};
 use http_body_util::Full;
+use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const PROJECT: &str = "prj_01010101010101010101010101010101";
@@ -48,90 +49,6 @@ fn post(path: String, origin: &str, body: Value) -> Request<Full<Bytes>> {
         )
         .body(Full::new(Bytes::from(body.to_string())))
         .unwrap()
-}
-
-#[tokio::test]
-async fn admin_client_inventory_retains_passive_installations_and_requires_local_admission() {
-    const PATH: &str = "/admin/api/v1/call/workbench.client_inventory";
-    const ORIGIN: &str = "http://localhost:9332";
-    let plane = plane();
-    let response = plane
-        .client_inventory(b"{}", || {
-            inventory::installed(|id| {
-                (id == "grok" || id == "agy")
-                    .then(|| std::path::PathBuf::from(format!("/fixture/{id}")))
-            })
-        })
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    let body: Value =
-        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(
-        body,
-        json!({
-            "schema": "airk-admin/1",
-            "ok": true,
-            "operation": "workbench.client_inventory",
-            "result": { "clients": [
-                {"adapter_id": "grok", "executable": "/fixture/grok"},
-                {"adapter_id": "agy", "executable": "/fixture/agy"}
-            ]}
-        })
-    );
-
-    assert_eq!(
-        plane
-            .handle(
-                post(PATH.into(), ORIGIN, json!({"start":true})),
-                Some(ConnectionPeer::proven(PeerProof::SameUser)),
-                PORT,
-                false
-            )
-            .await
-            .status(),
-        400,
-    );
-    let response = plane
-        .handle(
-            post(PATH.into(), ORIGIN, json!({})),
-            Some(ConnectionPeer::proven(PeerProof::SameUser)),
-            PORT,
-            false,
-        )
-        .await;
-    assert_eq!(response.status(), 200);
-    let observed: Value =
-        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(observed["operation"], "workbench.client_inventory");
-    assert!(observed["result"]["clients"].is_array());
-
-    let mut unsigned = post(PATH.into(), ORIGIN, json!({}));
-    unsigned.headers_mut().remove(http::header::AUTHORIZATION);
-    assert_eq!(
-        plane
-            .handle(
-                unsigned,
-                Some(ConnectionPeer::proven(PeerProof::SameUser)),
-                PORT,
-                false
-            )
-            .await
-            .status(),
-        401,
-    );
-    assert_eq!(
-        plane
-            .handle(
-                post(PATH.into(), ORIGIN, json!({})),
-                Some(ConnectionPeer::proven(PeerProof::Unavailable)),
-                PORT,
-                false
-            )
-            .await
-            .status(),
-        403,
-    );
 }
 
 #[tokio::test]
@@ -233,12 +150,8 @@ fn index_status_plane(
             }),
         })
         .with_selection_reader(Arc::new(move |read| {
-            assert_eq!(read.caller, SelectedReadCaller::BrowserIndexStatus);
-            assert_eq!(read.tool, "airk_status");
-            assert!(read.arguments.is_empty());
-            assert_eq!(read.mode, airk_core::service::ToolResponseMode::Full);
+            assert_eq!(read.selection_ref.owner, SelectionOwnerKind::Admin);
             assert_eq!(read.selection.index_ids.len(), 1);
-            assert!(read.read_attempt.is_none());
             reads.fetch_add(1, Ordering::SeqCst);
             let result = airk_mcp::unified::success(status.clone());
             Box::pin(async move { ControlResponse::ToolResult { result } })
@@ -398,6 +311,23 @@ async fn index_status_refuses_an_unadmitted_index_and_malformed_requests_before_
     }
     assert_eq!(reads.load(Ordering::SeqCst), 0);
     assert_eq!(held.load(Ordering::SeqCst), 0);
+}
+
+/// The scoped-read gate can refuse the selection of the read. Nothing is read
+/// then, and nothing is held.
+#[tokio::test]
+async fn index_status_reads_nothing_when_the_gate_refuses_its_selection() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let held = Arc::new(AtomicUsize::new(0));
+    let plane = index_status_plane(json!({}), Ok(()), reads.clone(), held.clone())
+        .with_selection_authority(SelectionAuthority {
+            register: Arc::new(|_| false),
+            revoke: Arc::new(|_| panic!("a refused selection was never live")),
+        });
+    let (status, reply) = index_status_reply(&plane, json!({"index_id": INDEX})).await;
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(reply["error"]["code"], "scoped_read_unavailable");
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

@@ -32,7 +32,7 @@ test('the host preserves full envelope/body and refuses arbitrary operation befo
   await assert.rejects(held.owner.request(call('shell.execute', {}), () => context)); assert.equal(held.calls.length, 1);
 });
 test('the host retains original preparation before renderer return and READY recover cannot replace immutable body', async () => {
-  const preparation = { preparation: token, receipt_operation: null }, body = { lifecycle: { action: 'stop' } };
+  const preparation = { preparation: token }, body = { lifecycle: { action: 'stop' } };
   const held = fixture(async () => ({ httpStatus: 200, body: JSON.stringify(envelope('service.stop', preparation)) }));
   await held.owner.request(message('admin.session'), () => context);
   await held.owner.request(call('service.stop', body), () => context);
@@ -40,6 +40,16 @@ test('the host retains original preparation before renderer return and READY rec
   const reopened = await held.owner.request(message('admin.session'), () => context);
   assert.equal(reopened.pending.length, 1); assert.deepEqual(reopened.pending[0].body, body);
   assert.deepEqual(reopened.pending[0].acknowledgment.envelope, envelope('service.stop', preparation));
+});
+test('a preparation result with an extra key grants no host custody', async () => {
+  const result = { preparation: token, receipt_operation: null };
+  const held = fixture(async () => ({ httpStatus: 200, body: JSON.stringify(envelope('service.stop', result)) }));
+  await held.owner.request(message('admin.session'), () => context);
+  await held.owner.request(call('service.stop', { lifecycle: { action: 'stop' } }), () => context);
+  const session = await held.owner.request(message('admin.session'), () => context);
+  assert.deepEqual(session.pending, []);
+  await assert.rejects(held.owner.request(call('service.stop', { prepared: token }), () => context));
+  assert.equal(held.calls.length, 1);
 });
 test('the host requires current trust, native execution and epoch before dispatch, and closes without a native start', async () => {
   const held = fixture(async () => { throw Error('unexpected dispatch'); });
@@ -50,7 +60,7 @@ test('the host requires current trust, native execution and epoch before dispatc
   assert.equal(held.session.adminCurrent(identity), false); assert.equal(held.calls.length, 0);
 });
 test('submission/recovery/acknowledgment require original host-retained preparation and matching operation', async () => {
-  const held = fixture(async () => ({ httpStatus: 200, body: JSON.stringify(envelope('service.stop', { preparation: token, receipt_operation: null })) }));
+  const held = fixture(async () => ({ httpStatus: 200, body: JSON.stringify(envelope('service.stop', { preparation: token })) }));
   await held.owner.request(message('admin.session'), () => context);
   for (const body of [{ prepared: token }, { recover: token }, { acknowledged: token }])
     await assert.rejects(held.owner.request(call('service.stop', body), () => context));
@@ -165,7 +175,7 @@ test('a first submission that was not sent changed nothing and may be submitted 
 test('a recovery that was not sent keeps the original action unresolved and recoverable', async () => {
   let answer = 'lost';
   const held = await opened(async (operation, body) => {
-    if (body.lifecycle) return { httpStatus: 200, body: JSON.stringify(envelope(operation, { preparation: token, receipt_operation: null })) };
+    if (body.lifecycle) return { httpStatus: 200, body: JSON.stringify(envelope(operation, { preparation: token })) };
     if (answer === 'unsent') return unsent();
     if (answer === 'lost') throw new SessionError('session_exited', true);
     return { httpStatus: 200, body: JSON.stringify(envelope(operation, body.acknowledged ? { acknowledged: token } : { lifecycle: 'stopping' })) };

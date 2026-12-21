@@ -23,10 +23,10 @@ impl Catalog<'_> {
     }
 
     fn read(&mut self, kind: &str, id: &str) -> Result<(Value, Value)> {
-        let detail = self.ok(
+        let detail = self.native_read(
             "catalog.detail",
-            &json!({"catalog_detail":{"entity":{"kind":kind,"id":id},"expected_catalog_revision":null}}),
-        )?["result"]["detail"]
+            json!({"catalog_detail":{"entity":{"kind":kind,"id":id},"expected_catalog_revision":null}}),
+        )?["detail"]
             .take();
         Ok((detail["revision"].clone(), detail["item"]["value"].clone()))
     }

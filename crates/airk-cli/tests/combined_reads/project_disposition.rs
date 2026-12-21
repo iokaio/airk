@@ -27,25 +27,13 @@ fn disposition(fixture: &Fixture, project: QueryProjectId, request: &Value) -> R
     )
 }
 
-/// What the private native Admin session grants for `selection`.
-async fn admin_grant(fixture: &Fixture, selection: &Value) -> Result<Value> {
-    let mut admin = pipe::NativeAdmin::open(&fixture.control).await?;
-    let envelope = admin.select(selection).await?;
-    admin.close().await?;
-    ensure!(
-        envelope["ok"] == true,
-        "native Admin grant refused: {envelope}"
-    );
-    Ok(envelope["result"].clone())
-}
-
 #[test]
 fn project_disposition_saves_reopens_and_refuses_on_the_owner_pipe() -> Result<()> {
     with_project(|fixture| common::block_on(compare(fixture)))
 }
 
 #[test]
-fn workbench_transfer_v3_on_native_admin_and_owner_routes() -> Result<()> {
+fn workbench_transfer_v3_on_the_owner_route() -> Result<()> {
     with_project(|fixture| common::block_on(transfer_records(fixture)))
 }
 
@@ -76,43 +64,6 @@ async fn transfer_records(fixture: &Fixture) -> Result<()> {
                 "request":request}),
         )
     };
-    let grant = admin_grant(fixture, &narrow).await?;
-    let scope_identity = &grant["scope_identity"];
-    ensure!(scope_identity.is_string(), "missing Admin scope identity");
-    let admin_preview = surface_closure::admin_read(
-        fixture,
-        &narrow,
-        "workbench_records_preview",
-        &json!({"class":"review_note","scope_identity":scope_identity}),
-    )
-    .await?;
-    let preview = &admin_preview["items"][0];
-    assert_eq!(preview["id"], json!(note));
-    let admin_export = surface_closure::admin_read(fixture, &narrow, "workbench_record_export", &json!({"class":"review_note","scope_identity":scope_identity,"id":note,"index_id":selected[0],
-            "kind":"record","snapshot":preview["snapshot"]})).await?;
-    let bytes = admin_export["bundle"]
-        .as_str()
-        .context("Admin portable record")?;
-    let partial = airk_core::workbench_records::transfer::Bundle::decode(bytes.as_bytes())?;
-    assert_eq!(partial.omissions().len(), 1);
-    assert!(partial.items().next().is_none());
-    let omissions = serde_json::to_value(partial.omissions())?;
-    assert_eq!(
-        omissions[0]["citations"][1],
-        json!({"ordinal":1,"reason":"outside_scope"})
-    );
-    assert_eq!(
-        omissions[0]["citations"][2],
-        json!({"ordinal":2,"reason":"outside_scope"})
-    );
-    for projection in [admin_preview.to_string(), admin_export.to_string()] {
-        assert!(!projection.contains("The foreign evidence must not cross the narrowed export."));
-        for foreign in &evidence[1..] {
-            assert!(!projection.contains(foreign["locator"]["source_root_id"].as_str().unwrap()));
-            assert!(!projection.contains(foreign["locator"]["publication"].as_str().unwrap()));
-        }
-    }
-
     let scoped_path = fixture.owner.path().join("record-transfer-partial.json");
     let scoped_receipt = owner(
         &narrow,
@@ -121,7 +72,17 @@ async fn transfer_records(fixture: &Fixture) -> Result<()> {
     let scoped_file = std::fs::read_to_string(&scoped_path)?;
     let scoped_bundle =
         airk_core::workbench_records::transfer::Bundle::decode(scoped_file.as_bytes())?;
-    assert_eq!(serde_json::to_value(scoped_bundle.omissions())?, omissions);
+    assert!(scoped_bundle.items().next().is_none());
+    let omissions = serde_json::to_value(scoped_bundle.omissions())?;
+    assert_eq!(scoped_bundle.omissions().len(), 1);
+    assert_eq!(
+        omissions[0]["citations"][1],
+        json!({"ordinal":1,"reason":"outside_scope"})
+    );
+    assert_eq!(
+        omissions[0]["citations"][2],
+        json!({"ordinal":2,"reason":"outside_scope"})
+    );
     assert_eq!(scoped_receipt["manifest"]["omissions"], omissions);
     assert_eq!(scoped_receipt["outside_scope_count"], 1);
 
@@ -654,15 +615,10 @@ async fn retained_workspace_change(
         anyhow::bail!("stored workspace witness was unavailable")
     };
     assert_eq!(reopened.event, event);
-    let grant = admin_grant(fixture, selection).await?;
-    let identity = &grant["scope_identity"];
-    let preview = surface_closure::admin_read(
-        fixture,
+    let preview = owner(
         selection,
-        "workbench_records_preview",
-        &json!({"class":"activity","scope_identity":identity}),
-    )
-    .await?;
+        json!({"operation":"preview_export","class":"activity"}),
+    )?;
     let rows = preview["items"]
         .as_array()
         .context("project activity preview")?;
@@ -671,21 +627,6 @@ async fn retained_workspace_change(
         .find(|r| r["id"] == json!(id))
         .context("workspace change in project export preview")?;
     let key = json!({"id":id,"index_id":index,"kind":"trail_event","class":"activity","snapshot":witness["snapshot"]});
-    let mut admin_request = key.clone();
-    admin_request["scope_identity"] = identity.clone();
-    let reply = surface_closure::admin_read(
-        fixture,
-        selection,
-        "workbench_record_export",
-        &admin_request,
-    )
-    .await?;
-    let admin_bundle = Bundle::decode(
-        reply["bundle"]
-            .as_str()
-            .context("native Admin workspace witness bundle")?
-            .as_bytes(),
-    )?;
     let output = fixture.owner.path().join("record-workspace-change.json");
     owner(
         selection,
@@ -694,15 +635,6 @@ async fn retained_workspace_change(
     let file_bundle = Bundle::decode(&std::fs::read(output)?)?;
     assert_eq!(file_bundle.items().count(), 1);
     let (item, _) = file_bundle.items().next().unwrap();
-    assert_eq!(
-        item.bytes()?,
-        admin_bundle
-            .items()
-            .next()
-            .context("native Admin exported witness")?
-            .0
-            .bytes()?
-    );
     let wire: Value = serde_json::from_str(item.payload().get())?;
     assert_eq!(wire["event"]["kind"], "workspace_change");
     assert_eq!(wire["event"]["path"], "api/policy.md");

@@ -66,7 +66,6 @@ test('the generated inventory, connection, recording and sign-in menus have the 
 // as their callers switch to the generated catalog.
 const retained = [
   // Inline Rust fixtures live beside these implementations.
-  'crates/airk-https/src/admin_plane/local.rs array: claude, copilot, grok, agy, codex, gemini',
   'crates/airkctl/src/agents/manage.rs array: claude, codex, copilot',
   // Words that the text of a released skill may not use.
   'crates/airk-core/src/skill_catalog/generator.rs array: claude, codex, copilot, gemini, antigravity, grok',

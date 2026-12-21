@@ -7,10 +7,10 @@ the claude-code and claude_code aliases. The vscode alias belongs to Copilot's
 MCP configuration target. Antigravity has the antigravity alias. Existing wire
 and configuration spellings retain their meanings.
 
-The optional catalog on I3 workbench.client_inventory selects the service's
-platform. Generated TypeScript also contains the same rows for Windows, Linux
-and macOS as a static value clients can use before service admission, when a
-service is absent or with an older service that sends neither new field.
+Generated TypeScript contains the same static rows for Windows, Linux and macOS.
+`AgentCatalogRow` remains a schema root so clients have those rows before
+service admission.
+
 The clients array preserves adapter_id and executable. The optional searched
 field is live only. Clients should render an unknown ID or skip reason
 generically and continue with the known rows. Only the native sign-in code
@@ -44,7 +44,7 @@ does not establish the presence of the other. They share the Copilot hook settin
 
 ## Search scope and budgets
 
-An explicit local Admin response reports the checked folders in searched.folders
+Native inventory reports the checked folders in searched.folders
 and typed skips in searched.skipped. A discoverable id missing from clients
 means AIRK did not find the program within that search. Keep searched out of
 logs, copied or downloaded reports and exported diagnostics. The local

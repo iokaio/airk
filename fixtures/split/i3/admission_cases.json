@@ -7,11 +7,7 @@
   "max_sessions": 16,
   "max_request_body_bytes": 65536,
   "max_response_bytes": 33554432,
-  "max_streams_per_session": 2,
-  "max_streams": 16,
-  "stream_buffer_events": 256,
-  "stream_buffer_bytes": 1048576,
-  "stream_seconds": 120,
+  "max_admin_requests": 16,
   "max_asset_name_bytes": 128,
   "max_operation_bytes": 64,
   "secret_text_chars": 43,
@@ -279,10 +275,7 @@
   {
    "target": "/admin/api/v1/events",
    "expect": {
-    "match": "route",
-    "route": {
-     "kind": "events"
-    }
+    "match": "not_found"
    }
   },
   {

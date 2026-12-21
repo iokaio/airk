@@ -7,8 +7,8 @@
 //! mode the handler reads `(namespace, epoch)` with `RequestEpoch`, draws the
 //! request nonce from the OS random source and fills the native caller; a body
 //! that names a rule path itself is refused. In `review` mode the handler
-//! fills the identity a session review token holds. A keyed `Enqueue` or
-//! `ConfigureProject` is journaled the way `airk` journals it (M5
+//! fills the identity a session review token holds. A keyed `Enqueue`
+//! is journaled the way `airk` journals it (M5
 //! prepare, M7 submit, M8 forget after a job is the answer); the other keyed
 //! methods are key-idempotent in their own ledger and are sent once with
 //! their key. A lost reply is resent with the same key or nonce, never a
@@ -21,9 +21,10 @@ use airk_core::{
 use airk_endpoint::admin_contract::{AdminCode, RequestKeyRule, RequestProgress, RequestState};
 use serde_json::{Value, json};
 
-/// The keyed variants the request journal (M5) accepts
-/// (`request_journal::prepare_keyed`).
-pub(super) const JOURNALED: &[&str] = &["enqueue", "configure_project"];
+/// Whether the request journal (M5) holds this keyed method.
+pub(super) fn journaled(method: &ControlMethod) -> bool {
+    matches!(method, ControlMethod::Enqueue { .. })
+}
 
 /// The serde name of the `ControlMethod` a body encodes.
 pub(super) fn variant(body: &Value) -> Option<&str> {
@@ -531,14 +532,9 @@ pub(super) async fn execute(
     key: Option<Key>,
 ) -> Result<Executed, AdminCode> {
     let Some(Key { caller, key }) = key else {
-        // A natural or digest-idempotent mutation: one request. Submit and
-        // forget name an existing journaled request; the others get a
+        // A natural or digest-idempotent mutation: one request under a
         // server-generated nonce that names this admin request only.
-        let nonce = match &method {
-            ControlMethod::ClientRequestSubmit { nonce }
-            | ControlMethod::ClientRequestForget { nonce } => *nonce,
-            _ => identity(random)?,
-        };
+        let nonce = identity(random)?;
         return Ok(match dispatch(method).await {
             Ok(response) => {
                 let request = progress(nonce, &response);
@@ -547,12 +543,7 @@ pub(super) async fn execute(
             Err(_) => Executed::Unknown,
         });
     };
-    let journaled = serde_json::to_value(&method)
-        .ok()
-        .as_ref()
-        .and_then(variant)
-        .is_some_and(|name| JOURNALED.contains(&name));
-    if !journaled {
+    if !journaled(&method) {
         return Ok(match send_twice(dispatch, method).await {
             Some(response) => {
                 let request = progress(key.nonce, &response);
@@ -733,7 +724,7 @@ mod tests {
             .build()
             .unwrap();
         for mut body in [
-            json!({"retry": {"id": "3b".repeat(32), "caller": "c1".repeat(16)}}),
+            json!({"lifecycle": {"action": "restart", "caller": "c1".repeat(16)}}),
             json!({"lifecycle": {"action": "stop", "key": {"namespace": "0a".repeat(16), "epoch": 1, "nonce": "c2".repeat(16)}}}),
             json!({"enqueue": "inspect"}),
         ] {

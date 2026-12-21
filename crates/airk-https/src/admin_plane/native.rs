@@ -44,25 +44,6 @@ struct Entry {
     body: Option<Reply>,
     reservation: Option<Arc<Reservation>>,
     session: Option<secrets::SessionPermit>,
-    /// The whole reply of a Find or Read whose own time limit passed before the
-    /// first byte of its reply. Any other operation has none.
-    expiry: Option<NativeAdminChunk>,
-}
-impl Entry {
-    /// The operation's own time limit passed, whatever its call still allows.
-    fn expired(&self) -> bool {
-        self.expiry.is_some()
-            && self
-                .read_context
-                .as_ref()
-                .is_some_and(|context| std::time::Instant::now() >= context.deadline())
-    }
-}
-/// How the owner-pipe writer delivers a chunk.
-pub struct NativeDelivery {
-    pub context: airk_mcp::read_attempt::ReadAttemptContext,
-    /// What the first chunk becomes when `context` ends before its first byte.
-    pub expiry: Option<NativeAdminChunk>,
 }
 struct Reply {
     status: u16,
@@ -74,36 +55,6 @@ fn now() -> Option<u64> {
 }
 fn failure(code: &str) -> ControlResponse {
     ControlResponse::Failure { code: code.into() }
-}
-/// The tool that the body of an operation calls, if it calls one. The body is
-/// the method itself or a request that holds it.
-fn called_tool(body: &str) -> Option<String> {
-    #[derive(serde::Deserialize)]
-    struct Call {
-        tool: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct Body {
-        tools_call: Option<Call>,
-        method: Option<Box<Body>>,
-    }
-    let body: Body = serde_json::from_str(body).ok()?;
-    match body.method {
-        Some(method) => method.tools_call,
-        None => body.tools_call,
-    }
-    .map(|call| call.tool)
-}
-/// The fixed expiry of a Find or Read, as a complete reply of `operation`.
-async fn expiry(operation: &str) -> Option<NativeAdminChunk> {
-    let error = airk_core::evidence_read::EvidenceRefused::ReadAttemptExpired.error();
-    whole(native(
-        operation,
-        ControlResponse::ToolResult {
-            result: airk_mcp::response::evidence_failure(&error),
-        },
-    ))
-    .await
 }
 fn cancel(phase: &AtomicU8) {
     let _ = phase.try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
@@ -129,16 +80,6 @@ impl Requests {
                 cancel_entry(entry);
                 false
             } else {
-                // Nothing more of it is delivered, so it holds no capacity. A
-                // reply that never started stays, without its bytes: its
-                // caller still gets the fixed expiry.
-                if entry.expired() {
-                    entry.body.take_if(|reply| reply.next > 0);
-                    if let Some(unstarted) = &mut entry.body {
-                        unstarted.bytes = Vec::new();
-                    }
-                    entry.reservation = None;
-                }
                 true
             }
         });
@@ -147,22 +88,6 @@ impl Requests {
         let Some(entry) = self.entries.get_mut(key) else {
             return failure("admin_native_outcome_unknown");
         };
-        // A Find or Read that ended before its reply started has its own fixed
-        // reply. One that started stops here.
-        if entry.expired()
-            && entry.phase.load(Ordering::Acquire) < 2
-            && entry
-                .session
-                .as_ref()
-                .is_some_and(|permit| permit.valid(now_ms))
-        {
-            let unstarted = entry.body.take().is_some_and(|reply| reply.next == 0);
-            entry.reservation = None;
-            return match entry.expiry.clone().filter(|_| unstarted) {
-                Some(chunk) => ControlResponse::AdminNativeChunk { chunk },
-                None => failure("admin_native_outcome_unknown"),
-            };
-        }
         if now().is_none_or(|timestamp| timestamp >= entry.deadline) {
             cancel_entry(entry);
             entry.body = None;
@@ -241,7 +166,7 @@ impl AdminPlane {
         &self,
         session: &NativeAdminSessionSecret,
         request_id: Incarnation,
-    ) -> anyhow::Result<NativeDelivery> {
+    ) -> anyhow::Result<airk_mcp::read_attempt::ReadAttemptContext> {
         anyhow::ensure!(
             self.native_valid(session),
             "native Admin session invalid before delivery"
@@ -255,10 +180,8 @@ impl AdminPlane {
             .entries
             .get(&key)
             .ok_or_else(|| anyhow::anyhow!("native Admin original custody missing"))?;
-        // The writer itself judges the deadline of a Find or Read, which has a
-        // reply for it.
         anyhow::ensure!(
-            (entry.expiry.is_some() || now().is_some_and(|now| now < entry.deadline))
+            now().is_some_and(|now| now < entry.deadline)
                 && entry.phase.load(Ordering::Acquire) < 2,
             "native Admin original deadline/cancellation before delivery"
         );
@@ -277,10 +200,7 @@ impl AdminPlane {
             !context.cancellation().is_cancelled(),
             "native Admin original read canceled"
         );
-        Ok(NativeDelivery {
-            context: context.clone(),
-            expiry: entry.expiry.clone(),
-        })
+        Ok(context.clone())
     }
 
     /// Runs the very same operation admission, confirmation, key custody and
@@ -333,19 +253,6 @@ impl AdminPlane {
                 Ok(context) => context,
                 Err(_) => return failure("admin_native_deadline"),
             };
-        // The saved context is the one that the grant, the read and each chunk
-        // of the reply use, so it has the operation's own limit from the start.
-        let (read_context, expiry) = match called_tool(body.get())
-            .filter(|tool| airk_mcp::read_attempt::evidence_limit(tool).is_some())
-        {
-            Some(tool) => {
-                let Some(expiry) = expiry(&operation).await else {
-                    return failure("admin_native_outcome_unknown");
-                };
-                (read_context.within_operation(&tool), Some(expiry))
-            }
-            None => (read_context, None),
-        };
         let read_context = match &self.delivery_guard_factory {
             Some(factory) => read_context.with_delivery_guard_factory(factory.clone()),
             None => read_context,
@@ -376,7 +283,6 @@ impl AdminPlane {
                     body: None,
                     reservation: Some(reservation.clone()),
                     session: Some(permit.clone()),
-                    expiry: expiry.clone(),
                 },
             );
             reservation
@@ -420,22 +326,6 @@ impl AdminPlane {
             })
         });
         let admission_phase = phase.clone();
-        // Selected reads bypass the generic dispatch closure, so bind its
-        // original native parent explicitly, including the same cancellation.
-        let selection_reader = self.selection_reader.as_ref().map(|reader| {
-            let reader = reader.clone();
-            let parent = read_context.clone();
-            Arc::new(move |mut read: SelectedRead| {
-                let reader = reader.clone();
-                let parent = read.parent_context.take().map_or_else(
-                    || parent.clone(),
-                    |earlier| parent.narrowed(earlier.deadline()),
-                );
-                read.parent_context = Some(parent);
-                Box::pin(async move { reader(read).await })
-                    as Pin<Box<dyn Future<Output = ControlResponse> + Send>>
-            }) as SelectionReader
-        });
         let view = Self {
             dispatch: guarded,
             instance: self.instance,
@@ -445,8 +335,7 @@ impl AdminPlane {
             native: self.native.clone(),
             scope_check: self.scope_check.clone(),
             selection: self.selection.clone(),
-            selection_reader,
-            scoped_log_reader: self.scoped_log_reader.clone(),
+            selection_reader: self.selection_reader.clone(),
             browser_access: Default::default(),
             browser_catalog: self.browser_catalog.clone(),
             browser_evidence: None,
@@ -475,7 +364,7 @@ impl AdminPlane {
                     &operation,
                     Some(session.cookie()),
                     http_body_util::Full::new(Bytes::copy_from_slice(body.get().as_bytes())),
-                    SelectedReadCaller::NativeOwner,
+                    Caller::NativeOwner,
                 )
                 .await
             };
@@ -484,21 +373,8 @@ impl AdminPlane {
                 return None;
             }
             Some((response.status().as_u16(), collect(response).await?))
-        };
-        // A Find or Read ends at its own limit, prepared or not.
-        let prepared = match expiry {
-            None => prepared.await,
-            Some(expiry) => {
-                match tokio::time::timeout_at(read_context.deadline().into(), prepared).await {
-                    Ok(prepared) => prepared,
-                    Err(_) if phase.load(Ordering::Acquire) >= 2 => None,
-                    Err(_) => {
-                        self.native_finish_failed(&key);
-                        return ControlResponse::AdminNativeChunk { chunk: expiry };
-                    }
-                }
-            }
-        };
+        }
+        .await;
         let Some((status, bytes)) = prepared else {
             self.native_finish_failed(&key);
             return failure("admin_native_outcome_unknown");
@@ -507,9 +383,7 @@ impl AdminPlane {
         let Some(entry) = requests.entries.get_mut(&key) else {
             return failure("admin_native_outcome_unknown");
         };
-        if phase.load(Ordering::Acquire) >= 2
-            || (!entry.expired() && now().is_none_or(|now| now >= deadline_ns))
-        {
+        if phase.load(Ordering::Acquire) >= 2 || now().is_none_or(|now| now >= deadline_ns) {
             entry.reservation = None;
             return failure("admin_native_outcome_unknown");
         }
@@ -598,7 +472,6 @@ impl AdminPlane {
                     body: None,
                     reservation: None,
                     session: None,
-                    expiry: None,
                 },
             );
         } else {

@@ -312,8 +312,7 @@ async fn blocking_scope_check(
     }
 }
 
-/// The admin plane's A2 read (selection authority S2): the W4 selection read
-/// path under the session's grant, in process.
+/// The admin plane's status read of one index, in process.
 fn admin_selection_reader(
     state: Arc<std::sync::OnceLock<std::sync::Weak<State>>>,
 ) -> airk_https::admin_plane::SelectionReader {
@@ -325,15 +324,7 @@ fn admin_selection_reader(
                     code: "service_draining".into(),
                 };
             };
-            let decoded = match tools_call::read_context(&read.tool, read.read_attempt) {
-                Ok(context) => context,
-                Err(error) => return tools_call::failed(&error),
-            };
-            let context = read.parent_context.map_or_else(
-                || decoded.clone(),
-                |parent| parent.narrowed(decoded.deadline()),
-            );
-            if let Err(error) = tools_call::require_live(&context) {
+            if let Err(error) = tools_call::require_live(&read.context) {
                 return tools_call::failed(&error);
             }
             let grant = tools_call::SelectionGrant {
@@ -341,47 +332,7 @@ fn admin_selection_reader(
                 scope_identity: read.scope_identity,
                 selection_ref: read.selection_ref,
             };
-            if matches!(
-                read.tool.as_str(),
-                record_transfer::BROWSER_PREVIEW | record_transfer::BROWSER_DETAIL
-            ) {
-                return record_transfer::browser_read(
-                    &state,
-                    &grant,
-                    &read.tool,
-                    read.arguments,
-                    context,
-                )
-                .await;
-            }
-            let caller = match read.caller {
-                airk_https::admin_plane::SelectedReadCaller::Browser => {
-                    crate::workbench_records::reads::Caller::Browser
-                }
-                airk_https::admin_plane::SelectedReadCaller::NativeOwner => {
-                    crate::workbench_records::reads::Caller::OwnerWindow(
-                        grant.selection_ref.grant_nonce,
-                    )
-                }
-                airk_https::admin_plane::SelectedReadCaller::BrowserIndexStatus => {
-                    return match tools_call::admin_index_status(&state, &grant, context).await {
-                        Ok(result) => ControlResponse::ToolResult { result },
-                        Err(error) => error.into_response(),
-                    };
-                }
-            };
-            match tools_call::selection_read(
-                &state,
-                &grant,
-                read.tool,
-                read.arguments,
-                read.mode,
-                read.client,
-                context,
-                caller,
-            )
-            .await
-            {
+            match tools_call::admin_index_status(&state, &grant, read.context).await {
                 Ok(result) => ControlResponse::ToolResult { result },
                 Err(error) => error.into_response(),
             }
@@ -389,8 +340,8 @@ fn admin_selection_reader(
     })
 }
 
-/// The admin plane's A2 catalog check: the shared `scope_grant` check, off
-/// the async workers.
+/// The admin plane's catalog check: the shared `scope_grant` check, off the
+/// async workers.
 fn admin_scope_check(control: std::path::PathBuf) -> airk_https::admin_plane::ScopeCheck {
     Arc::new(move |selection, context| {
         let control = control.clone();
@@ -606,7 +557,7 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
         None
     };
     let mut window_read = None;
-    let mut reply_form = policy_writer::Form::of_method(&request.method);
+    let reply_form = policy_writer::Form::of_method(&request.method);
     let admin_delivery = match &request.method {
         ControlMethod::AdminNativeCall {
             session,
@@ -746,21 +697,15 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
             }
         }
     };
-    if let ControlResponse::AdminNativeChunk { chunk } = &response
+    if let ControlResponse::AdminNativeChunk { .. } = &response
         && let Some((session, id)) = admin_delivery
     {
-        let delivery = state.admin.native_delivery(&session, id)?;
-        // Only a reply that has not started can still be replaced.
-        if let Some(expiry) = delivery.expiry.filter(|_| chunk.offset == 0) {
-            reply_form = policy_writer::Form::AdminEvidence(expiry);
-        }
+        let context = state.admin.native_delivery(&session, id)?;
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-        let _ = evidence_read::delivery_gate::hold(
-            evidence_read::delivery_gate::Step::Chunk,
-            &delivery.context,
-        )
-        .await;
-        delivery_context = Some(delivery.context);
+        let _ =
+            evidence_read::delivery_gate::hold(evidence_read::delivery_gate::Step::Chunk, &context)
+                .await;
+        delivery_context = Some(context);
     }
     if let ControlResponse::Failure { code, .. }
     | ControlResponse::CatalogOutcomeUnknown { code, .. }
@@ -884,7 +829,7 @@ fn canonical_control(
                         code: "admin_scope_not_granted".into(),
                     }
                 } else {
-                    scoped_logs::read(state.control_root.clone(), request, None).await
+                    scoped_logs::read(state.control_root.clone(), request).await
                 }
             }
             ControlMethod::HttpEndpoint => ControlResponse::HttpEndpoint {
@@ -1810,7 +1755,7 @@ async fn run_resident(
     service_startup_diagnostic(started, "control_bound");
     let plane = windows(instance, root.canonicalize()?, catalog_gate.clone());
     let catalog_gate_for_agents = catalog_gate.clone();
-    // The A2 read runs in process; `State` is bound once it exists.
+    // These reads run in process; `State` is bound once it exists.
     let reader_state: Arc<std::sync::OnceLock<std::sync::Weak<State>>> =
         Arc::new(std::sync::OnceLock::new());
     let admin = airk_https::admin_plane::AdminPlane::new(
@@ -1818,14 +1763,6 @@ async fn run_resident(
         instance,
     )
     .with_scope_check(admin_scope_check(root.canonicalize()?));
-    let log_state = reader_state.clone();
-    let admin =
-        admin.with_scoped_log_reader(Arc::new(move |request, selection, grant, context| {
-            let state = log_state.get().and_then(std::sync::Weak::upgrade);
-            Box::pin(scoped_logs::read_selected(
-                state, request, selection, grant, context,
-            ))
-        }));
     let catalog_state = reader_state.clone();
     let admin = admin.with_browser_catalog(Arc::new(move || {
         let state = catalog_state.get().and_then(std::sync::Weak::upgrade);

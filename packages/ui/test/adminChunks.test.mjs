@@ -46,11 +46,11 @@ function session(answer, options = {}, gate = () => {}) {
 test('actual Node session assembles native multibyte chunks with original target and preserves full unknown fields', async () => {
   const row = fixture.cases.find(item => item.name === 'multibyte_split'); let position = 0, target;
   const held = session((frame, child) => {
-    if (frame.request.admin_call) { target = frame.id; assert.equal(frame.request.admin_call.operation, 'usage.document'); }
+    if (frame.request.admin_call) { target = frame.id; assert.equal(frame.request.admin_call.operation, 'logs.recent'); }
     else if (frame.request.admin_read) { assert.equal(frame.request.admin_read.target, target); assert.equal(frame.request.admin_read.offset, row.chunks[position].offset); }
     child.send(frame.id, { status: 'admin_chunk', chunk: row.chunks[position++] });
   });
-  try { await held.owner.control('ping'); const reply = await held.owner.adminCall(held.owner.captureAdmin(), 'usage.document', { original: true });
+  try { await held.owner.control('ping'); const reply = await held.owner.adminCall(held.owner.captureAdmin(), 'logs.recent', { original: true });
     assert.deepEqual(JSON.parse(reply.body), row.payload); assert.equal(position, row.chunks.length); }
   finally { held.owner.dispose(); }
 });

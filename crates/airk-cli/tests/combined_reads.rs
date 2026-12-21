@@ -438,30 +438,6 @@ impl AgentParitySession {
         );
         Ok(frame["outcome"].clone())
     }
-
-    /// The envelope of one call that succeeds.
-    fn admin(&mut self, operation: &str, body: Value) -> Result<Value> {
-        let (status, envelope) = self.admin_reply(operation, body)?;
-        ensure!(
-            status == 200,
-            "{operation} was refused: {status} {envelope}"
-        );
-        Ok(envelope)
-    }
-
-    fn admin_reply(&mut self, operation: &str, body: Value) -> Result<(u16, Value)> {
-        let result = self
-            .call(json!({"admin_call":{"operation":operation,"body":body,"deadline_ms":15000}}))?;
-        ensure!(
-            result["status"] == "admin_chunk",
-            "I3 call refused: {result}"
-        );
-        let chunk: airk_core::native_admin::NativeAdminChunk =
-            serde_json::from_value(result["chunk"].clone())?;
-        chunk.validate()?;
-        ensure!(chunk.done, "the I3 fixture needs a complete frame");
-        Ok((chunk.http_status, serde_json::from_slice(&chunk.data)?))
-    }
 }
 
 impl Drop for AgentParitySession {
@@ -660,21 +636,12 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
     let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let _service = fixture.start().await?;
     set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
-    let ControlResponse::Health { observation } =
-        crate::common::registry::request(&fixture.control, ControlMethod::Health).await?
-    else {
-        anyhow::bail!("fixture health unavailable")
-    };
-    let clock = observation.catalog_clock.context("fixture catalog clock")?;
-    let mut session = AgentParitySession::start(&fixture)?;
     for include_unpublished in [false, true] {
         let indexes = if include_unpublished {
             fixture.indexes.clone()
         } else {
             vec![fixture.indexes[0], fixture.indexes[2]]
         };
-        let scope = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-            "index_ids":indexes,"project_ids":[fixture.projects[0],fixture.projects[2]]});
         let window = pipe::open_window(
             &fixture.control,
             "agent code fixture",
@@ -682,19 +649,11 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
             vec![fixture.projects[0], fixture.projects[2]],
         )
         .await?;
-        let admin = session.admin(
-            "search.select_scope",
-            json!({"admin_scope_grant":{"selection":scope}}),
-        )?;
-        ensure!(
-            admin["result"]["status"] == "admin_scope_granted",
-            "I3 fixture selection refused"
-        );
         let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes(indexes.clone()))?;
         // The folder without a publication stays reported beside both rows.
         let find = json!({"query":"wb_probe","kind":"definition","reply_detail":"rich"});
         let arms = [(0, "api"), (2, "")];
-        // The window and Admin read as the owner, who learns why.
+        // The owner window reports why a folder has no publication.
         let unavailable = |cause| {
             if include_unpublished {
                 vec![(1, cause)]
@@ -706,28 +665,16 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
             let line = if folder == 0 { 1 } else { 2 };
             (folder, "api/probe.rs", line, "definition", Some("wb_probe"))
         };
-        let admin_find =
-            |session: &mut AgentParitySession, args: &Value| -> Result<Value> {
-                let reply = session.admin("search.call", json!({"tools_call":{
-                "tool":"find_code","arguments":args,"selection":"admin","response_mode":"full",
-                "usage_client":"unknown",
-            }}))?;
-                ensure!(reply["result"]["status"] == "tool_result", "{reply}");
-                Ok(reply["result"]["result"].clone())
-            };
         http::assert_open_read_refused(&mcp.call_mcp(9, "find_code", find.clone())?)?;
         let from_window = window_read(&fixture, &window, "find_code", &find).await?;
-        let from_admin = body(&admin_find(&mut session, &find)?)?;
         let from_open = body(&mcp.pipe(&fixture, "find_code", &find).await?)?;
-        for found in [&from_window, &from_admin] {
-            assert_found(
-                &fixture,
-                found,
-                &arms,
-                &unavailable(Some("not_indexed")),
-                &[probe(0), probe(2)],
-            )?;
-        }
+        assert_found(
+            &fixture,
+            &from_window,
+            &arms,
+            &unavailable(Some("not_indexed")),
+            &[probe(0), probe(2)],
+        )?;
         // The open read names the folders themselves, each one whole.
         assert_found(
             &fixture,
@@ -757,7 +704,6 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 read_envelope(&fixture, window.tool_selection(), "find_code", &narrow).await?,
                 &named_refusal,
             ),
-            (admin_find(&mut session, &narrow)?, &named_refusal),
             (
                 mcp.pipe(&fixture, "find_code", &narrow).await?,
                 &open_refusal,
@@ -772,7 +718,6 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
             named["project_ids"] = json!([fixture.projects[folder]]);
             named["index_ids"] = json!([fixture.indexes[folder]]);
             let from_window = window_read(&fixture, &window, "find_code", &named).await?;
-            let from_admin = body(&admin_find(&mut session, &named)?)?;
             let from_open = owner_read(
                 &fixture,
                 open_selection(&[&fixture.indexes[folder].to_string()], &[]),
@@ -780,7 +725,7 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 &narrow,
             )
             .await?;
-            for found in [&from_window, &from_admin, &from_open] {
+            for found in [&from_window, &from_open] {
                 assert_found(
                     &fixture,
                     found,
@@ -802,16 +747,6 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 &from_window,
                 &window_read(&fixture, &window, "related_code", &args).await?,
             )?;
-            let admin = session.admin(
-                "search.call",
-                json!({"tools_call":{
-                    "tool":"related_code","arguments":args,"selection":"admin",
-                    "response_mode":"full","usage_client":"unknown",
-                }}),
-            )?;
-            ensure!(admin["result"]["status"] == "tool_result", "{admin}");
-            let from_admin = body(&admin["result"]["result"])?;
-            assert_parity("a map in a window and in Admin", &from_window, &from_admin)?;
             http::assert_open_read_refused(&mcp.call_mcp(id, "related_code", full.clone())?)?;
             let from_open = body(&mcp.pipe(&fixture, "related_code", &full).await?)?;
             assert_eq!(
@@ -5399,121 +5334,6 @@ async fn find_reads_its_held_grant_narrowed_by_an_explicit_subset() -> Result<()
     .map_err(|e| anyhow::anyhow!("{e}"))?;
     assert_eq!(code(&outside), "invalid_arguments", "{outside}");
 
-    // Admin: the session's A2 grant, narrowed the same way.
-    let mut session = AgentParitySession::start(&fixture)?;
-    let ControlResponse::Health { observation } =
-        crate::common::registry::request(&fixture.control, ControlMethod::Health).await?
-    else {
-        anyhow::bail!("fixture health unavailable")
-    };
-    let clock = observation.catalog_clock.context("fixture catalog clock")?;
-    let scope = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-        "index_ids":[folders[0],folders[2]],"project_ids":[groups[0],groups[2]]});
-    let granted = session.admin(
-        "search.select_scope",
-        json!({"admin_scope_grant":{"selection":scope}}),
-    )?;
-    ensure!(
-        granted["result"]["status"] == "admin_scope_granted",
-        "{granted}"
-    );
-    for (arguments, expected) in [
-        (
-            find(json!({"project_ids":[groups[2]]})),
-            Some(vec![json!(folders[2])]),
-        ),
-        (find(json!({"project_ids":[groups[1]]})), None),
-    ] {
-        let admin = session.admin(
-            "search.call",
-            json!({"tools_call":{
-                "tool":"find_code","arguments":arguments,"selection":"admin",
-                "response_mode":"full","usage_client":"unknown",
-            }}),
-        )?;
-        ensure!(admin["result"]["status"] == "tool_result", "{admin}");
-        let reply = &admin["result"]["result"];
-        match expected {
-            Some(expected) => assert_eq!(members(reply)?, expected),
-            None => assert_eq!(code(reply), "invalid_arguments", "{reply}"),
-        }
-    }
-    Ok(())
-}
-
-/// T07 S4: a discovery and a references continuation bind the live Admin
-/// grant that issued them. The same grant resumes both; an otherwise equal
-/// grant admitted separately (another Admin session, same selection and
-/// revision) gets the combined facade's existing refusal of a cursor from
-/// another scope, never the next page. Discovery names no cause; a member tool
-/// calls the cursor expired.
-#[tokio::test]
-async fn admin_continuations_follow_the_same_live_grant_only() -> Result<()> {
-    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
-    let _service = fixture.start().await?;
-    let ControlResponse::Health { observation } =
-        crate::common::registry::request(&fixture.control, ControlMethod::Health).await?
-    else {
-        anyhow::bail!("fixture health unavailable")
-    };
-    let clock = observation.catalog_clock.context("fixture catalog clock")?;
-    let (folders, groups) = (&fixture.indexes, &fixture.projects);
-    let scope = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-        "index_ids":[folders[0],folders[2]],"project_ids":[groups[0],groups[2]]});
-    let grant = |session: &mut AgentParitySession| -> Result<()> {
-        let granted = session.admin(
-            "search.select_scope",
-            json!({"admin_scope_grant":{"selection":scope}}),
-        )?;
-        ensure!(
-            granted["result"]["status"] == "admin_scope_granted",
-            "{granted}"
-        );
-        Ok(())
-    };
-    let call = |session: &mut AgentParitySession, tool: &str, arguments: &Value| -> Result<Value> {
-        let admin = session.admin(
-            "search.call",
-            json!({"tools_call":{
-                "tool":tool,"arguments":arguments,"selection":"admin",
-                "response_mode":"full","usage_client":"unknown",
-            }}),
-        )?;
-        ensure!(admin["result"]["status"] == "tool_result", "{admin}");
-        Ok(admin["result"]["result"].clone())
-    };
-    let mut first = AgentParitySession::start(&fixture)?;
-    grant(&mut first)?;
-    let mut second = AgentParitySession::start(&fixture)?;
-    grant(&mut second)?;
-    for (tool, arguments, refused) in [
-        (
-            "query_scope",
-            json!({"view":"projects","limit":1,"max_bytes":16384}),
-            "combined_read_unavailable",
-        ),
-        (
-            "airk_references",
-            json!({"name":"wb_trace_leaf","limit_per_index":1,"max_bytes":8192,"verification":"off"}),
-            "combined_cursor_expired",
-        ),
-    ] {
-        let page = call(&mut first, tool, &arguments)?;
-        ensure!(page["isError"] != true, "{tool}: {page}");
-        let mut resumed = arguments.clone();
-        resumed["cursor"] = body(&page)?["cursor"]
-            .as_str()
-            .map(Value::from)
-            .with_context(|| format!("{tool}: the first page needs a cursor: {page}"))?;
-        let next = call(&mut first, tool, &resumed)?;
-        ensure!(next["isError"] != true, "{tool}: same grant: {next}");
-        let other = call(&mut second, tool, &resumed)?;
-        assert_eq!(other["isError"], true, "{tool}: {other}");
-        assert_eq!(
-            other["structuredContent"]["error"]["code"], refused,
-            "{tool}: {other}"
-        );
-    }
     Ok(())
 }
 
@@ -6983,14 +6803,6 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
         ]
     );
 
-    let clock = pipe::clock(&fixture.control).await?;
-    let mut session = AgentParitySession::start(&fixture)?;
-    let select = |index, project| {
-        json!({
-            "namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-            "index_ids":[index],"project_ids":[project]
-        })
-    };
     let window = pipe::open_window(
         &fixture.control,
         "whole-root records fixture",
@@ -7141,24 +6953,6 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
     loopback_full_text(&fixture, true)?;
     assert_record_mcp_refused(&mut mcp, 27, &list)?;
 
-    // The session Admin pipe remains a native owner channel, separate from the
-    // cookieless browser endpoint and the loopback MCP setting.
-    let native_admin_scope = select(index, fixture.projects[2]);
-    let grant = session.admin(
-        "search.select_scope",
-        json!({"admin_scope_grant":{
-            "selection": native_admin_scope
-        }}),
-    )?;
-    assert_eq!(grant["result"]["status"], "admin_scope_granted", "{grant}");
-    let native_admin_list = session.admin(
-        "search.call",
-        json!({"tools_call":{
-            "tool":"read_work","arguments":list,"selection":"admin",
-            "response_mode":"full","usage_client":"unknown"
-        }}),
-    )?;
-    assert_eq!(body(&native_admin_list["result"]["result"])?, owner_list);
     loopback_full_text(&fixture, false)?;
 
     let restricted = pipe::open_window(
@@ -7584,73 +7378,10 @@ fn loopback_full_text(fixture: &Fixture, enabled: bool) -> Result<()> {
 /// authenticated result digest and documented timing fields are handled by
 /// the common comparator. Keep the public grant identity, selections,
 /// sources, publications, availability, and every evidence field.
-fn management_scope_comparison(value: &Value, owner: &str, cross_owner: bool) -> Result<Value> {
-    let mut comparable = parity_comparison_copy(value)?;
-    let selected = &value["selection"]["selection"];
-    assert_eq!(selected["owner"], owner);
-    if cross_owner {
-        // The selected-scope digest includes the owner kind in its input.
-        let _: Sha256Digest = serde_json::from_value(value["selection"]["identity"].clone())?;
-        comparable["selection"]["identity"] = Value::Null;
-        comparable["selection"]["selection"]["owner"] = Value::Null;
-    }
-    let fingerprint = value["publication_vector"]["authority"].clone();
-    let _: Sha256Digest = serde_json::from_value(fingerprint.clone())?;
-    let mut delivery = value["delivery_observation"].clone();
-    assert_eq!(delivery["receipt"]["scope_identity"], fingerprint);
-    let receipt = delivery["receipt"]
-        .as_object_mut()
-        .context("native delivery receipt missing")?;
-    receipt.remove("result_digest");
-    receipt.insert("scope_identity".into(), Value::Null);
-    assert!(
-        comparable["cursor"].is_null(),
-        "compare paging separately under its original lease"
-    );
-    comparable["publication_vector"]["authority"] = Value::Null;
-    comparable["delivery_observation"] = delivery;
-    for member in comparable["members"]
-        .as_array_mut()
-        .context("native members missing")?
-    {
-        if let Some(observation) = member.pointer_mut("/result/scope_observation") {
-            let typed: airk_core::scoped_reads::ScopeObservation =
-                serde_json::from_value(observation.clone())?;
-            typed.validate()?;
-            assert_eq!(&observation["selection"], selected);
-            observation["fingerprint"] = Value::Null;
-            if cross_owner {
-                observation["selection"]["owner"] = Value::Null;
-            }
-        }
-    }
-    Ok(comparable)
-}
-
-fn assert_management_scope_parity(
-    label: &str,
-    (left_owner, left): (&str, &Value),
-    (right_owner, right): (&str, &Value),
-) -> Result<()> {
-    let cross_owner = left_owner != right_owner;
-    let left_comparison = management_scope_comparison(left, left_owner, cross_owner)
-        .with_context(|| format!("{label}: left grant"))?;
-    let right_comparison = management_scope_comparison(right, right_owner, cross_owner)
-        .with_context(|| format!("{label}: right grant"))?;
-    if let Some(difference) = first_difference(&left_comparison, &right_comparison, "") {
-        let retained = save_replies(label, &json!({"left":left,"right":right}))?;
-        anyhow::bail!(
-            "{label}: {difference}; complete replies: {}",
-            retained.display()
-        );
-    }
-    Ok(())
-}
-
-/// W4 and native Admin use the same scope grant at the same revision, even
+/// I2 scope selection and W4 grants agree at the same revision, even
 /// when one registered member has no indexed publication.
 #[tokio::test]
-async fn management_scope_switches_through_window_and_admin() -> Result<()> {
+async fn management_scope_switches_through_session_and_window() -> Result<()> {
     use airk_core::service::WindowScopeSelection;
 
     let f = Fixture::new(false)?;
@@ -7689,16 +7420,6 @@ async fn management_scope_switches_through_window_and_admin() -> Result<()> {
         };
         let grant = i2.call(json!({"scope_select":{"selection":selection}}))?;
         assert_eq!(grant["status"], "scope", "{grant}");
-        let admin = i2.admin(
-            "search.select_scope",
-            json!({"admin_scope_grant":{"selection":selection}}),
-        )?;
-        assert_eq!(
-            admin["result"]["catalog_revision"],
-            grant["catalog_revision"]
-        );
-        assert_eq!(admin["result"]["scope_identity"], grant["scope_identity"]);
-
         let window = pipe::open_window(
             &f.control,
             "management scope fixture",
@@ -7719,33 +7440,15 @@ async fn management_scope_switches_through_window_and_admin() -> Result<()> {
             grant["catalog_revision"]
         );
 
-        let method = json!({"tools_call":{"tool":"airk_list_files","arguments":arguments,
-            "selection":"admin","response_mode":"full","usage_client":"unknown"}});
-        let admin_result = i2.admin("search.call", method.clone())?;
-        assert_eq!(admin_result["ok"], true, "{admin_result}");
-        let admin_body = body(&admin_result["result"]["result"])?;
         assert_eq!(
-            admin_body["selection"]["selection"]["scope_identity"],
-            grant["scope_identity"]
-        );
-        assert_eq!(
-            admin_body["selection"]["selection"]["catalog_revision"],
-            grant["catalog_revision"]
-        );
-        assert_management_scope_parity(
-            "same granted selection through W4 and A2",
-            ("window", &window_result),
-            ("admin", &admin_body),
-        )?;
-        assert_eq!(
-            admin_body["members"]
+            window_result["members"]
                 .as_array()
                 .context("member observations")?
                 .len(),
             indexes.len()
         );
         if indexes.len() > 1 {
-            let missing = admin_body["members"]
+            let missing = window_result["members"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -7754,23 +7457,20 @@ async fn management_scope_switches_through_window_and_admin() -> Result<()> {
             assert_ne!(missing["outcome"], "complete");
         }
         if let Some(cursor) = previous.take() {
-            let mut foreign = method.clone();
-            foreign["tools_call"]["arguments"]["cursor"] = cursor;
-            let (_, refused) = i2.admin_reply("search.call", foreign)?;
+            let mut foreign = arguments.clone();
+            foreign["cursor"] = cursor;
+            let refused =
+                read_envelope(&f, window.tool_selection(), "airk_list_files", &foreign).await?;
             assert_eq!(
-                refused
-                    .pointer("/result/result/structuredContent/error/code")
-                    .or_else(|| refused.pointer("/error/code")),
+                refused.pointer("/structuredContent/error/code"),
                 Some(&json!("combined_cursor_expired")),
                 "{refused}",
             );
         }
         if indexes.as_slice() == [f.indexes[0]] {
-            let mut first_page = method.clone();
-            first_page["tools_call"]["arguments"]["limit_per_index"] = json!(1);
-            // The native Admin session holds one grant, so its pages continue.
-            let held = i2.admin("search.call", first_page.clone())?;
-            let held = body(&held["result"]["result"])?;
+            let mut first_page = arguments.clone();
+            first_page["limit_per_index"] = json!(1);
+            let held = window_read(&f, &window, "airk_list_files", &first_page).await?;
             let cursor = held["cursor"]
                 .as_str()
                 .context("published member did not produce a continuation")?;
@@ -7780,9 +7480,8 @@ async fn management_scope_switches_through_window_and_admin() -> Result<()> {
                 json!(["api/policy.md"]),
                 "{held}"
             );
-            first_page["tools_call"]["arguments"]["cursor"] = json!(cursor);
-            let next = i2.admin("search.call", first_page.clone())?;
-            let next = body(&next["result"]["result"])?;
+            first_page["cursor"] = json!(cursor);
+            let next = window_read(&f, &window, "airk_list_files", &first_page).await?;
             assert_eq!(
                 next["members"][0]["result"]["paths"],
                 json!(["api/second.md"]),
@@ -7797,12 +7496,6 @@ async fn management_scope_switches_through_window_and_admin() -> Result<()> {
                 airk_core::index_catalog::CatalogRevision::try_from(u64::from(clock.revision) + 1)?;
             let reply = i2.call(json!({"scope_select":{"selection":stale}}))?;
             assert_eq!(reply["code"], "scoped_read_unavailable", "{reply}");
-            let (status, refused) = i2.admin_reply(
-                "search.select_scope",
-                json!({"admin_scope_grant":{"selection":stale}}),
-            )?;
-            assert_eq!(status, 409, "{refused}");
-            assert_eq!(refused["error"]["code"], reply["code"], "{refused}");
         }
     }
 
@@ -7834,68 +7527,90 @@ async fn management_scope_switches_through_window_and_admin() -> Result<()> {
     f.assert_sources_unchanged()
 }
 
-#[tokio::test]
-async fn management_workspace_defaults_cross_browser_cookie_native_and_cli() -> Result<()> {
+async fn open_admin_browser(
+    control: &Path,
+    endpoint: &airk_core::service_http::EndpointDescriptor,
+    bookmark: &str,
+) -> Result<(
+    hyper::client::conn::http1::SendRequest<http_body_util::Full<bytes::Bytes>>,
+    tokio::task::JoinHandle<Result<(), hyper::Error>>,
+    hyper::header::HeaderValue,
+)> {
     use airk_ipc::http_access::{self, LaunchReply};
     use bytes::Bytes;
     use http_body_util::{BodyExt, Full};
     use hyper::{Request, client::conn::http1, header};
     use hyper_util::rt::TokioIo;
 
+    let token = http_access::load(control, endpoint)?;
+    let port = endpoint.url.port();
+    let host = format!("127.0.0.1:{port}");
+    let origin = format!("http://{host}");
+    let socket = tokio::net::TcpSocket::new_v4()?;
+    let loopback = std::net::Ipv4Addr::LOCALHOST;
+    // Reserve the test client's source port on the same interface before connecting.
+    socket.bind((loopback, 0).into())?;
+    let socket = socket
+        .connect((loopback, port).into())
+        .await
+        .context("connect the workspace-defaults browser fixture")?;
+    let (mut client, connection) = http1::handshake(TokioIo::new(socket)).await?;
+    let driver = tokio::spawn(connection);
+    let launch = Request::post(http_access::LAUNCH_PATH)
+        .header(header::HOST, &host)
+        .header(header::ORIGIN, &origin)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("x-airk-request", "1")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Full::new(Bytes::from(
+            json!({"target":bookmark}).to_string(),
+        )))?;
+    let launched = client.send_request(launch).await?;
+    assert_eq!(launched.status(), 200);
+    let LaunchReply { proof } =
+        serde_json::from_slice(&launched.into_body().collect().await?.to_bytes())?;
+    let entered = client
+        .send_request(
+            Request::get(format!("{}?l={proof}", http_access::ENTER_PATH))
+                .header(header::HOST, &host)
+                .header("sec-fetch-site", "none")
+                .body(Full::new(Bytes::new()))?,
+        )
+        .await?;
+    assert_eq!(entered.status(), 303);
+    assert_eq!(entered.headers()[header::LOCATION], bookmark);
+    let (cookie, _) = entered.headers()[header::SET_COOKIE]
+        .to_str()?
+        .split_once(';')
+        .context("browser session cookie absent")?;
+    let cookie = header::HeaderValue::from_str(cookie)?;
+    entered.into_body().collect().await?;
+    let shell = client
+        .send_request(
+            Request::get(bookmark)
+                .header(header::HOST, &host)
+                .header(header::COOKIE, &cookie)
+                .header("sec-fetch-site", "same-origin")
+                .body(Full::new(Bytes::new()))?,
+        )
+        .await?;
+    assert_eq!(shell.status(), 200);
+    shell.into_body().collect().await?;
+    Ok((client, driver, cookie))
+}
+
+#[tokio::test]
+async fn management_workspace_defaults_cross_browser_cookie_native_and_cli() -> Result<()> {
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, Full};
+    use hyper::{Request, header};
+
     let f = Fixture::new(false)?;
     let _service = f.start().await?;
     let listener = http::HttpMcpSession::start(&f.control, http::Scope::none())?;
-    let token = http_access::load(&f.control, &listener.endpoint)?;
-    let port = listener.endpoint.url.port();
-    let host = format!("127.0.0.1:{port}");
+    let host = format!("127.0.0.1:{}", listener.endpoint.url.port());
     let origin = format!("http://{host}");
-    let bookmark = "/admin/manage/agents";
-    let open = || async {
-        let socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-        let (mut client, connection) = http1::handshake(TokioIo::new(socket)).await?;
-        let driver = tokio::spawn(connection);
-        let launch = Request::post(http_access::LAUNCH_PATH)
-            .header(header::HOST, &host)
-            .header(header::ORIGIN, &origin)
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .header("x-airk-request", "1")
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Full::new(Bytes::from(
-                json!({"target":bookmark}).to_string(),
-            )))?;
-        let launched = client.send_request(launch).await?;
-        assert_eq!(launched.status(), 200);
-        let LaunchReply { proof } =
-            serde_json::from_slice(&launched.into_body().collect().await?.to_bytes())?;
-        let entered = client
-            .send_request(
-                Request::get(format!("{}?l={proof}", http_access::ENTER_PATH))
-                    .header(header::HOST, &host)
-                    .header("sec-fetch-site", "none")
-                    .body(Full::new(Bytes::new()))?,
-            )
-            .await?;
-        assert_eq!(entered.status(), 303);
-        assert_eq!(entered.headers()[header::LOCATION], bookmark);
-        let (cookie, _) = entered.headers()[header::SET_COOKIE]
-            .to_str()?
-            .split_once(';')
-            .context("browser session cookie absent")?;
-        let cookie = header::HeaderValue::from_str(cookie)?;
-        entered.into_body().collect().await?;
-        let shell = client
-            .send_request(
-                Request::get(bookmark)
-                    .header(header::HOST, &host)
-                    .header(header::COOKIE, &cookie)
-                    .header("sec-fetch-site", "same-origin")
-                    .body(Full::new(Bytes::new()))?,
-            )
-            .await?;
-        assert_eq!(shell.status(), 200);
-        shell.into_body().collect().await?;
-        Ok::<_, anyhow::Error>((client, driver, cookie))
-    };
+    let open = || open_admin_browser(&f.control, &listener.endpoint, "/admin/manage/agents");
     let post =
         |operation: &str, value: &Value, cookie: Option<&header::HeaderValue>, origin: &str| {
             let mut request = Request::post(format!("/admin/api/v1/call/{operation}"))
@@ -8265,64 +7980,44 @@ mod surface_closure {
         Ok((status, envelope))
     }
 
-    /// `{"selection", "method"}` in one private native Admin session. The
-    /// reply is the complete envelope of the grant when that is refused, else
-    /// the envelope of the read.
-    async fn admin_exchange(fixture: &Fixture, request: Value) -> Result<Value> {
-        let mut admin = pipe::NativeAdmin::open(&fixture.control).await?;
-        let mut envelope = admin.select(&request["selection"]).await?;
-        if envelope["ok"] == true {
-            envelope = admin.call("search.call", &request["method"]).await?;
-        }
-        admin.close().await?;
-        Ok(envelope)
+    pub(super) async fn selected_window(
+        fixture: &Fixture,
+        selection: &Value,
+    ) -> Result<pipe::Window> {
+        let selection: airk_core::service::WindowScopeSelection =
+            serde_json::from_value(selection.clone())?;
+        pipe::open_window_for(&fixture.control, "scoped evidence fixture", selection).await
     }
 
-    pub(super) async fn admin_call(fixture: &Fixture, request: Value) -> Result<Value> {
-        let envelope = admin_exchange(fixture, request).await?;
-        ensure!(
-            envelope["ok"] == true && envelope["operation"] == "search.call",
-            "native Admin read refused: {envelope}"
-        );
-        Ok(envelope["result"].clone())
-    }
-
-    pub(super) async fn admin_read(
+    async fn scoped_tool(
         fixture: &Fixture,
         selection: &Value,
         tool: &str,
         arguments: &Value,
     ) -> Result<Value> {
-        let mut admin = granted_admin(fixture, selection).await?;
-        let result = held_read(&mut admin, tool, arguments).await;
-        admin.close().await?;
+        let window = selected_window(fixture, selection).await?;
+        let result = read_envelope(fixture, window.tool_selection(), tool, arguments).await;
+        pipe::close_window(&fixture.control, &window).await?;
         result
     }
 
-    /// A native Admin session that holds a grant for `selection`. A record
-    /// cursor belongs to the session's grant, so a list pages in one session.
-    async fn granted_admin(fixture: &Fixture, selection: &Value) -> Result<pipe::NativeAdmin> {
-        let mut admin = pipe::NativeAdmin::open(&fixture.control).await?;
-        let grant = admin.select(selection).await?;
-        ensure!(grant["ok"] == true, "native Admin grant refused: {grant}");
-        Ok(admin)
-    }
-
-    async fn held_read(
-        admin: &mut pipe::NativeAdmin,
+    pub(super) async fn scoped_read(
+        fixture: &Fixture,
+        selection: &Value,
         tool: &str,
         arguments: &Value,
     ) -> Result<Value> {
-        let method = json!({"tools_call":{
-            "tool":tool,"arguments":arguments,"selection":"admin",
-            "response_mode":"full","usage_client":"unknown"
-        }});
-        let envelope = admin.call("search.call", &method).await?;
-        ensure!(
-            envelope["result"]["status"] == "tool_result",
-            "native Admin {tool} refused: {envelope}"
-        );
-        body(&envelope["result"]["result"])
+        body(&scoped_tool(fixture, selection, tool, arguments).await?)
+    }
+
+    async fn held_read(
+        fixture: &Fixture,
+        window: &pipe::Window,
+        tool: &str,
+        arguments: &Value,
+    ) -> Result<Value> {
+        pipe::renew(&fixture.control, window).await?;
+        body(&read_envelope(fixture, window.tool_selection(), tool, arguments).await?)
     }
 
     fn set_scope_fixture(agent_code: bool) -> Result<Fixture> {
@@ -8624,7 +8319,7 @@ mod surface_closure {
         let ids = &fixture.indexes[..2];
         let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
             "index_ids":ids,"project_ids":[project]});
-        let result = admin_read(&fixture, &selection, "airk_status", &json!({})).await?;
+        let result = scoped_read(&fixture, &selection, "airk_status", &json!({})).await?;
         if result["error"]["code"] == "combined_status_timeout" {
             match airk_host::service_logs::export_raw(&fixture.control) {
                 Ok(raw) => {
@@ -8777,7 +8472,7 @@ mod surface_closure {
     }
 
     #[tokio::test]
-    async fn exhausted_worker_refusal_matches_native_admin_and_mcp() -> Result<()> {
+    async fn exhausted_worker_refusal_matches_native_window_and_mcp() -> Result<()> {
         let fixture = Fixture::with_agent_code(true, false)?;
         let index = fixture.indexes[2];
         let project = fixture.projects[2];
@@ -8825,18 +8520,11 @@ mod surface_closure {
         scope_arguments["index_ids"] = json!([index]);
         scope_arguments["project_ids"] = json!([project]);
         scope_arguments["member_availability"] = json!("report");
-        let response = admin_call(
-            &fixture,
-            json!({
-                "selection":{"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-                    "index_ids":[index],"project_ids":[project]},
-                "method":{"tools_call":{"tool":"airk_find_code","arguments":scope_arguments,
-                    "selection":"admin","response_mode":"full","usage_client":"unknown"}}
-            }),
-        )
-        .await?;
-        assert_eq!(response["status"], "tool_result", "{response}");
-        check("native Admin", &response["result"])?;
+        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "index_ids":[index],"project_ids":[project]});
+        let response =
+            scoped_tool(&fixture, &selection, "airk_find_code", &scope_arguments).await?;
+        check("scoped window", &response)?;
         fixture.assert_sources_unchanged()
     }
 
@@ -8912,22 +8600,19 @@ mod surface_closure {
             max_bytes: None,
             cursor: None,
         };
-        let mut empty_roster = selection.clone();
-        empty_roster["index_ids"] = json!([]);
-        let refusal = admin_exchange(
-            &fixture,
-            json!({"selection":empty_roster, "method":{"tools_call":{
-                "tool":READ_WORK_TOOL,"arguments":request,"selection":"admin",
-                "response_mode":"full","usage_client":"unknown"
-            }}}),
+        let mut empty_roster = window.selection.clone();
+        empty_roster.index_ids.clear();
+        let refused = crate::common::registry::request(
+            &fixture.control,
+            ControlMethod::WindowScopeGrant {
+                window_id: window.window_id,
+                lease: window.lease.clone(),
+                selection: empty_roster,
+            },
         )
         .await?;
-        assert_eq!(
-            refusal["error"],
-            json!({
-                "code":"scoped_read_unavailable","class":"refused","retryable":false,
-                "native":{"status":"failure","code":"scoped_read_unavailable"}
-            })
+        assert!(
+            matches!(refused, ControlResponse::Failure { code } if code == "scoped_read_unavailable")
         );
 
         let project_text = project.to_string();
@@ -8953,10 +8638,10 @@ mod surface_closure {
             assert_eq!(member["state"] == "published", published, "{member}");
         }
 
-        let mut held = granted_admin(&fixture, &selection).await?;
+        let held = selected_window(&fixture, &selection).await?;
         let mut open_cursor = None;
         let mut window_cursor = None;
-        let mut admin_cursor = None;
+        let mut scoped_cursor = None;
         for (position, (index, id, note_text)) in
             [first_note?, second_note?].into_iter().enumerate()
         {
@@ -8993,11 +8678,11 @@ mod surface_closure {
             } else {
                 assert_eq!(owner, owner_window);
             }
-            let admin_request = page(admin_cursor.take())?;
-            let admin = held_read(&mut held, READ_WORK_TOOL, &admin_request).await?;
+            let scoped_request = page(scoped_cursor.take())?;
+            let scoped = held_read(&fixture, &held, READ_WORK_TOOL, &scoped_request).await?;
             let owner_page = &owner["result"];
-            let admin_page = &admin["result"];
-            for page in [owner_page, admin_page] {
+            let scoped_page = &scoped["result"];
+            for page in [owner_page, scoped_page] {
                 assert_eq!(page["project_id"], json!(project));
                 assert_eq!(page["disclosure"], "full_text");
                 let rows = page["records"].as_array().context("Records page")?;
@@ -9011,13 +8696,13 @@ mod surface_closure {
             }
             let owner_row = &owner_page["records"][0];
             assert_eq!(owner_row["record"]["full_text"]["body"]["text"], note_text);
-            assert_eq!(&admin_page["records"][0], owner_row);
+            assert_eq!(&scoped_page["records"][0], owner_row);
             let cursor = |page: &Value| page["next_cursor"].as_str().map(str::to_owned);
             open_cursor = cursor(owner_page);
             window_cursor = cursor(&owner_window["result"]);
-            admin_cursor = cursor(admin_page);
+            scoped_cursor = cursor(scoped_page);
         }
-        held.close().await?;
+        pipe::close_window(&fixture.control, &held).await?;
         // The loopback transport intentionally exposes only the single-index
         // Records view, even when the caller requests a set or a native view.
         let refused = mcp.request(
@@ -9127,8 +8812,8 @@ mod surface_closure {
             with_scoped_record_cursor(&owner)?,
             with_scoped_record_cursor(&selected)?
         );
-        let mut held = granted_admin(&fixture, &selection).await?;
-        let admin = held_read(&mut held, "read_work", &input).await?;
+        let held = selected_window(&fixture, &selection).await?;
+        let scoped = held_read(&fixture, &held, "read_work", &input).await?;
         let expected = |index, slot: usize, full_text: &Value| {
             let locator = &located[slot];
             json!({
@@ -9139,29 +8824,29 @@ mod surface_closure {
         };
         let denied = json!({"status":"omitted","reason":"outside_scope"});
         let unverifiable = json!({"status":"omitted","reason":"scope_unverifiable"});
-        assert_eq!(admin["schema"], "airk.workbench.read-work-list/2");
+        assert_eq!(scoped["schema"], "airk.workbench.read-work-list/2");
         assert_eq!(
-            with_scoped_record_cursor(&admin)?,
+            with_scoped_record_cursor(&scoped)?,
             with_scoped_record_cursor(&owner)?
         );
-        assert_eq!(admin["result"]["disclosure"], "full_text");
-        let full_text = &admin["result"]["records"][2]["record"]["full_text"];
+        assert_eq!(scoped["result"]["disclosure"], "full_text");
+        let full_text = &scoped["result"]["records"][2]["record"]["full_text"];
         assert_eq!(
             full_text["body"]["excerpt"],
             "Private fixture excerpt from index 0"
         );
         assert_eq!(
-            admin["result"]["records"],
+            scoped["result"]["records"],
             json!([denied, unverifiable, expected(first, 0, full_text)])
         );
         let owner_cursor = record_cursor(&owner)?;
         let window_cursor = record_cursor(&selected)?;
-        let admin_cursor = record_cursor(&admin)?;
-        input["cursor"] = json!(admin_cursor);
-        let admin_next = held_read(&mut held, "read_work", &input).await?;
-        let full_text = &admin_next["result"]["records"][0]["record"]["full_text"];
+        let scoped_cursor = record_cursor(&scoped)?;
+        input["cursor"] = json!(scoped_cursor);
+        let scoped_next = held_read(&fixture, &held, "read_work", &input).await?;
+        let full_text = &scoped_next["result"]["records"][0]["record"]["full_text"];
         assert_eq!(
-            admin_next,
+            scoped_next,
             json!({"schema":"airk.workbench.read-work-list/2","result":{"project_id":project,
                 "disclosure":"full_text","records":[expected(second, 1, full_text)],
                 "next_cursor":null}})
@@ -9177,7 +8862,7 @@ mod surface_closure {
             owner,
             window_read(&fixture, &window, "read_work", &window_next).await?
         );
-        assert_eq!(owner, admin_next);
+        assert_eq!(owner, scoped_next);
         let fresh = json!({"view":"project_list","project_id":project,"limit":4});
         let fresh = owner_read(&fixture, open.clone(), "read_work", &fresh).await?;
         let fresh_result = &fresh["result"];
@@ -9209,9 +8894,9 @@ mod surface_closure {
         let filtered_owner =
             owner_read(&fixture, open.clone(), "read_work", &filter_request).await?;
         let filtered_window = window_read(&fixture, &window, "read_work", &filter_request).await?;
-        let filtered_admin = held_read(&mut held, "read_work", &filter_request).await?;
+        let filtered_scoped = held_read(&fixture, &held, "read_work", &filter_request).await?;
         let expected_omissions = json!([denied, unverifiable]);
-        for page in [&filtered_owner, &filtered_window, &filtered_admin] {
+        for page in [&filtered_owner, &filtered_window, &filtered_scoped] {
             assert_eq!(page["result"]["records"], expected_omissions);
         }
         filter_request["cursor"] = json!(record_cursor(&filtered_owner)?);
@@ -9222,7 +8907,7 @@ mod surface_closure {
             terminal_owner,
             window_read(&fixture, &window, "read_work", &filter_request).await?
         );
-        filter_request["cursor"] = json!(record_cursor(&filtered_admin)?);
+        filter_request["cursor"] = json!(record_cursor(&filtered_scoped)?);
         assert_eq!(
             terminal_owner,
             json!({
@@ -9232,7 +8917,7 @@ mod surface_closure {
             })
         );
         assert_eq!(
-            held_read(&mut held, "read_work", &filter_request).await?,
+            held_read(&fixture, &held, "read_work", &filter_request).await?,
             terminal_owner
         );
 
@@ -9312,21 +8997,21 @@ mod surface_closure {
             expired
         );
 
-        let blocked = admin_read(&fixture, &selection, "read_work", &owner_next).await?;
+        let blocked = scoped_read(&fixture, &selection, "read_work", &owner_next).await?;
         assert_eq!(blocked["result"], json!({"reason":"cursor_expired"}));
 
         let mut narrow = selection.clone();
         narrow["index_ids"] = json!([first]);
-        let stale_scope = admin_read(&fixture, &narrow, "read_work", &input).await?;
+        let stale_scope = scoped_read(&fixture, &narrow, "read_work", &input).await?;
         assert_eq!(stale_scope["result"], json!({"reason":"cursor_expired"}));
         let mut changed_filter = input.clone();
         changed_filter["classes"] = json!(["decision"]);
-        let stale_filter = held_read(&mut held, "read_work", &changed_filter).await?;
+        let stale_filter = held_read(&fixture, &held, "read_work", &changed_filter).await?;
         assert_eq!(stale_filter["result"], json!({"reason":"cursor_expired"}));
-        held.close().await?;
+        pipe::close_window(&fixture.control, &held).await?;
         for (class, retention) in [("decision", "days_90"), ("brief", "until_removed")] {
             let filtered = json!({"view":"project_list","project_id":project,"classes":[class],"retention":retention});
-            let filtered = admin_read(&fixture, &selection, "read_work", &filtered).await?;
+            let filtered = scoped_read(&fixture, &selection, "read_work", &filtered).await?;
             assert_eq!(filtered["result"]["records"], json!([denied, unverifiable]));
             assert_eq!(filtered["result"]["next_cursor"], Value::Null);
         }
@@ -9388,13 +9073,13 @@ mod surface_closure {
         let mut revised = selection.clone();
         revised["expected_catalog_revision"] = json!(pipe::clock(&fixture.control).await?.revision);
         assert_ne!(revised, selection);
-        let replay = admin_read(&fixture, &revised, "read_work", &input).await?;
+        let replay = scoped_read(&fixture, &revised, "read_work", &input).await?;
         assert_eq!(replay["result"], json!({"reason":"cursor_expired"}));
         Ok(())
     }
 
     #[tokio::test]
-    async fn admin_and_open_find_code_keep_the_same_group_membership() -> Result<()> {
+    async fn window_and_open_find_code_keep_the_same_group_membership() -> Result<()> {
         let fixture = Fixture::with_agent_code(true, true)?;
         let _service = fixture.start().await?;
         at_rest(&fixture, &[2]).await?;
@@ -9412,17 +9097,12 @@ mod surface_closure {
         )
         .await?;
         http::assert_open_read_refused(&mcp.call_mcp(2, "find_code", arguments.clone())?)?;
-        let admin = admin_call(&fixture, json!({
-            "selection":{"namespace":clock.namespace, "expected_catalog_revision":clock.revision,
-                "index_ids":[index],"project_ids":[project]},
-            "method":{"tools_call":{"tool":"airk_find_code","arguments":arguments,
-                "selection":"admin","response_mode":"full","usage_client":"unknown"}}
-        })).await?;
-        assert_eq!(admin["status"], "tool_result", "{admin}");
-        // Admin selects the folder and its group, the owner names the group.
-        // Both reach the one whole folder and the one definition in it.
-        let (admin, owner) = (body(&admin["result"])?, body(&owner)?);
-        for found in [&admin, &owner] {
+        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "index_ids":[index],"project_ids":[project]});
+        // The window selects the folder and its group, while the owner names the group.
+        let scoped = scoped_read(&fixture, &selection, "airk_find_code", &arguments).await?;
+        let owner = body(&owner)?;
+        for found in [&scoped, &owner] {
             assert_found(
                 &fixture,
                 found,
@@ -9431,7 +9111,7 @@ mod surface_closure {
                 &[(2, "api/probe.rs", 2, "definition", Some("wb_probe"))],
             )?;
         }
-        assert_same_answer_from_two_bases("Admin and open Find Code", &admin, &owner)?;
+        assert_same_answer_from_two_bases("Window and open Find Code", &scoped, &owner)?;
         fixture.assert_sources_unchanged()
     }
 
@@ -9514,7 +9194,7 @@ mod surface_closure {
 
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     #[test]
-    fn isolated_i4_guides_compare_native_admin_and_window() -> Result<()> {
+    fn isolated_i4_guides_keep_window_scope_and_publication() -> Result<()> {
         let owner = source_fixture_owner()?;
         let mut i4 =
             common::i4_fixture::I4Fixture::prepare(owner.path(), &std::env::current_exe()?)?;
@@ -9550,26 +9230,21 @@ mod surface_closure {
         let clock = pipe::clock(&fixture.control).await?;
         let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
             "index_ids":[index],"project_ids":[project]});
-        let mut admin = pipe::NativeAdmin::open(&fixture.control).await?;
-        let mut crossed = selection.clone();
-        crossed["index_ids"] = json!([fixture.indexes[0]]);
-        let refused = admin.select(&crossed).await?;
-        assert_eq!(
-            refused["error"]["code"], "scoped_read_unavailable",
-            "{refused}"
+        let window = selected_window(fixture, &selection).await?;
+        let mut crossed = window.selection.clone();
+        crossed.index_ids = vec![fixture.indexes[0]];
+        let refused = crate::common::registry::request(
+            &fixture.control,
+            ControlMethod::WindowScopeGrant {
+                window_id: window.window_id,
+                lease: window.lease.clone(),
+                selection: crossed,
+            },
+        )
+        .await?;
+        assert!(
+            matches!(refused, ControlResponse::Failure { code } if code == "scoped_read_unavailable")
         );
-        let admin_grant = admin.select(&selection).await?["result"].clone();
-        admin.close().await?;
-        assert_eq!(
-            admin_grant["status"], "admin_scope_granted",
-            "{admin_grant}"
-        );
-        let window = fixture
-            .window_for(&SessionScope {
-                project_ids: vec![project],
-                index_ids: Some(vec![index]),
-            })
-            .await?;
 
         use airk_core::scoped_reads::{ScopeObservation, SelectionOwnerKind};
         let compare_plan = |raw: &Value, owner| -> Result<Value> {
@@ -9592,11 +9267,7 @@ mod surface_closure {
                         && scope.members[0].memberships[0].project_id == project,
                     "guide observation crossed its admitted Project"
                 );
-                let authority = match owner {
-                    SelectionOwnerKind::Admin => admin_grant["scope_identity"].clone(),
-                    SelectionOwnerKind::Window => json!(window.scope_identity),
-                    _ => Value::Null,
-                };
+                let authority = json!(window.scope_identity);
                 ensure!(
                     observation["selection"]["scope_identity"] == authority,
                     "guide result did not match the live source grant"
@@ -9639,13 +9310,13 @@ mod surface_closure {
             body["payload_bytes"] = json!(workbench_step_payload_bytes(&body)?);
             Ok(body)
         };
-        let compare_guides = |guide: &str, admin: &Value, owner: &Value| -> Result<()> {
-            let admin = compare_plan(admin, SelectionOwnerKind::Admin)?;
+        let compare_guides = |guide: &str, scoped: &Value, owner: &Value| -> Result<()> {
+            let scoped = compare_plan(scoped, SelectionOwnerKind::Window)?;
             let owner = compare_plan(owner, SelectionOwnerKind::Window)?;
             ensure!(
-                admin == owner,
+                scoped == owner,
                 "{guide}: {:?}",
-                first_difference(&admin, &owner, "")
+                first_difference(&scoped, &owner, "")
             );
             Ok(())
         };
@@ -9664,7 +9335,7 @@ mod surface_closure {
         ] {
             let request = json!({"schema":"airk.parse.request/1","mode":"prepare","verification":"off",
                 "recipe":{"id":guide,"parameters":parameters},"path_prefix":"api/"});
-            let preview = admin_read(fixture, &selection, "airk_parse", &request).await?;
+            let preview = scoped_read(fixture, &selection, "airk_parse", &request).await?;
             ensure!(
                 preview["status"] == "prepared",
                 "{guide} preview: {preview}"
@@ -9678,15 +9349,13 @@ mod surface_closure {
 
             let execute = json!({"schema":"airk.parse.request/1","mode":"execute","plan":preview["plan"],
                 "expected_digest":preview["plan"]["digest"]});
-            let admin = admin_read(fixture, &selection, "airk_parse", &execute).await?;
-            assert_eq!(admin["executed"], true, "{admin}");
-            assert_eq!(admin["plan"], preview["plan"]);
-            assert_eq!(admin["steps"][0]["tool"], "status");
+            let scoped = scoped_read(fixture, &selection, "airk_parse", &execute).await?;
+            assert_eq!(scoped["executed"], true, "{scoped}");
+            assert_eq!(scoped["plan"], preview["plan"]);
+            assert_eq!(scoped["steps"][0]["tool"], "status");
             let selected = window_read(fixture, &window, "airk_parse", &execute).await?;
-            compare_guides(guide, &admin, &selected)?;
-            eprintln!(
-                "complete {guide} preview and execution compared across native Admin and the window"
-            );
+            compare_guides(guide, &scoped, &selected)?;
+            eprintln!("complete {guide} preview and execution compared across window leases");
             if guide == "airk.core/explain" {
                 explained = Some((preview, execute));
             }
@@ -9716,13 +9385,13 @@ mod surface_closure {
             let latest = pipe::clock(&fixture.control).await?;
             let refreshed = json!({"namespace":latest.namespace,"expected_catalog_revision":latest.revision,
                 "index_ids":[index],"project_ids":[project]});
-            let old = admin_read(fixture, &refreshed, "airk_parse", &execute).await?;
+            let old = scoped_read(fixture, &refreshed, "airk_parse", &execute).await?;
             assert_eq!(old["status"], "publication_changed", "{old}");
             assert_eq!(old["executed"], false);
             let mut plan = inputs.clone();
             plan.insert("schema".into(), json!("airk.parse.plan/1"));
             let reprepare = json!({"schema":"airk.parse.request/1","mode":"prepare","plan":plan});
-            let prepared = admin_read(fixture, &refreshed, "airk_parse", &reprepare).await?;
+            let prepared = scoped_read(fixture, &refreshed, "airk_parse", &reprepare).await?;
             assert_eq!(prepared["status"], "prepared", "{prepared}");
             assert_ne!(
                 prepared["plan"]["publication"],
@@ -9732,7 +9401,7 @@ mod surface_closure {
             assert_eq!(prepared["plan"]["budgets"], inputs["budgets"]);
             let execute_new = json!({"schema":"airk.parse.request/1","mode":"execute",
                 "plan":prepared["plan"],"expected_digest":prepared["plan"]["digest"]});
-            let replay = admin_read(fixture, &refreshed, "airk_parse", &execute_new).await?;
+            let replay = scoped_read(fixture, &refreshed, "airk_parse", &execute_new).await?;
             assert_eq!(replay["executed"], true, "{replay}");
             assert_eq!(
                 replay["plan"]["publication"],
@@ -9838,18 +9507,10 @@ mod surface_closure {
                 "find_code"
             };
             let public = mcp.call_mcp(id, public_tool, input.clone())?["result"].clone();
-            let admin = admin_call(
-                &fixture,
-                json!({
-                    "selection":selection, "method":{"tools_call":{"tool":name,"arguments":input,
-                        "selection":"admin","response_mode":"full","usage_client":"unknown"}}
-                }),
-            )
-            .await?;
-            assert_eq!(admin["status"], "tool_result", "{admin}");
+            let selected = scoped_tool(&fixture, &selection, &name, &input).await?;
             let replies = [
                 (&native, SelectionOwnerKind::Agent),
-                (&admin["result"], SelectionOwnerKind::Admin),
+                (&selected, SelectionOwnerKind::Window),
             ];
             // Trim's loopback owner refuses evidence before admission. Passage
             // search is outside the public catalog and refuses even earlier.
@@ -9897,7 +9558,7 @@ mod surface_closure {
                     )?;
                     if let Some(expected) = &expected {
                         assert_same_answer_from_two_bases(
-                            "native and Admin Find Code",
+                            "Find Code across owner windows",
                             &found,
                             expected,
                         )?;
@@ -9989,7 +9650,7 @@ mod surface_closure {
     }
 
     #[tokio::test]
-    async fn workbench_surface_closure_compares_native_admin_and_mcp() -> Result<()> {
+    async fn workbench_surface_closure_compares_native_window_and_mcp() -> Result<()> {
         let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
         let _service = fixture.start().await?;
         at_rest(&fixture, &[2]).await?;
@@ -10077,10 +9738,10 @@ mod surface_closure {
             owner.append(&admitted, event)?,
             WriteResult::Accepted(_)
         ));
-        let admin_trail = admin_read(&fixture, &selection, "trail_query", &trail).await?;
+        let scoped_trail = scoped_read(&fixture, &selection, "trail_query", &trail).await?;
         let selected = window_read(&fixture, &window, "trail_query", &trail).await?;
         let owner_trail = owner_read(&fixture, open.clone(), "trail_query", &trail).await?;
-        assert_eq!(admin_trail, owner_trail);
+        assert_eq!(scoped_trail, owner_trail);
         assert_eq!(selected, owner_trail);
         assert_eq!(owner_trail["result"]["events"].as_array().unwrap().len(), 1);
 
@@ -10107,10 +9768,10 @@ mod surface_closure {
                 "{native}: {refused}"
             );
             if matches!(advertised, "find_code" | "related_code") {
-                let admin = admin_read(&fixture, &selection, native, &input).await?;
+                let scoped = scoped_read(&fixture, &selection, native, &input).await?;
                 let selected = window_read(&fixture, &window, native, &input).await?;
                 if advertised == "find_code" {
-                    for found in [&admin, &selected] {
+                    for found in [&scoped, &selected] {
                         assert_found(
                             &fixture,
                             found,
@@ -10120,11 +9781,7 @@ mod surface_closure {
                         )?;
                     }
                 }
-                assert_parity(
-                    &format!("{native} native Admin and window"),
-                    &admin,
-                    &selected,
-                )?;
+                assert_parity(&format!("{native} across windows"), &scoped, &selected)?;
             }
         }
         let help = json!({"topic":"searching"});

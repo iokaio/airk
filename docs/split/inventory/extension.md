@@ -939,7 +939,7 @@ shared package reexports that single owner. The host consumes the sealed
 `out/uiPilotRuntime.js` bundle, and both existing Usage/Help screens expose the
 read preview without retiring their richer workflows. `pilotProjection.ts`
 unwraps only the operation-specific wrappers established by the actual
-Rust-emitted `fixtures/split/ui_pilot/native_reads.json`: I2 stdout contains the
+Historical pre-Trim UI pilot fixture (retired in t13n): I2 stdout contains the
 Usage document or Help MCP result directly; I3 retains the corresponding native
 `usage_document` or `tool_result` wrapper. Twelve independent cases compare the
 full request bodies/arguments, projected values and complete original channels,

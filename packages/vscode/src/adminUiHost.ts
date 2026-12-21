@@ -78,7 +78,7 @@ export class AdminUiHost {
             if (envelope.schema === 'airk-admin/1' && envelope.ok === true && envelope.operation === request.operation) {
                 const result = envelope.result as Record<string, unknown> | null;
                 if (result && typeof result.preparation === 'string' && /^[0-9a-f]{32}$/.test(result.preparation)
-                    && (result.receipt_operation === null || typeof result.receipt_operation === 'string')) {
+                    && Object.keys(result).length === 1) {
                     const preparation = result as MutationPreparation;
                     const previous = held.pending.get(preparation.preparation);
                     // READY recover retains the original immutable input, never {recover}.

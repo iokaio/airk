@@ -119,7 +119,7 @@ fn session_frame_receipt_deadline_survives_blocked_hello_admission() {
         client.send(&frame(
             10,
             if admin {
-                json!({"admin_call":{"operation":"usage.document","body":{},"deadline_ms":5}})
+                json!({"admin_call":{"operation":"logs.recent","body":{},"deadline_ms":5}})
             } else {
                 json!({"invoke":{"argv":["version"],"deadline_ms":5}})
             },

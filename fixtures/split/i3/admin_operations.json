@@ -81,12 +81,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -102,12 +100,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -145,12 +141,10 @@
    "surfaces": [
     "pipe",
     "airkctl",
-    "session",
-    "admin"
+    "session"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -167,12 +161,10 @@
    "surfaces": [
     "pipe",
     "airkctl",
-    "session",
-    "admin"
+    "session"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -210,12 +202,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -253,12 +243,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -297,12 +285,10 @@
    "surfaces": [
     "pipe",
     "airkctl",
-    "session",
-    "admin"
+    "session"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -446,12 +432,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -490,12 +474,10 @@
    "surfaces": [
     "pipe",
     "airkctl",
-    "session",
-    "admin"
+    "session"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -536,12 +518,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -557,12 +537,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -578,39 +556,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ],
-   "request_key": {
-    "mode": "review",
-    "caller": "caller",
-    "key": "key"
-   }
-  },
-  {
-   "operation": "usage.document",
-   "method": "UsageDocument",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "session",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -648,12 +597,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -669,12 +616,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -711,12 +656,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -817,12 +760,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -922,12 +863,10 @@
    "surfaces": [
     "pipe",
     "airkctl",
-    "session",
-    "admin"
+    "session"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -946,12 +885,10 @@
    "surfaces": [
     "pipe",
     "airkctl",
-    "session",
-    "admin"
+    "session"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "read",
    "idempotency": "read",
@@ -988,24 +925,6 @@
   {
    "operation": "indexes.status",
    "method": "IndexStatus",
-   "plane": "management",
-   "surfaces": [
-    "admin"
-   ],
-   "authorization": [
-    "admin_local_read"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ]
-  },
-  {
-   "operation": "workbench.client_inventory",
-   "method": "WorkbenchClientInventory",
    "plane": "management",
    "surfaces": [
     "admin"
@@ -1062,35 +981,15 @@
    ]
   },
   {
-   "operation": "search.select_scope",
-   "method": "AdminScopeGrant",
-   "plane": "evidence",
-   "surfaces": [
-    "admin"
-   ],
-   "authorization": [
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
    "operation": "indexes.prepare_storage",
    "method": "PrepareStorage",
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1106,12 +1005,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1127,12 +1024,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -1142,12 +1037,7 @@
     "P3",
     "P5",
     "P9"
-   ],
-   "request_key": {
-    "mode": "generate",
-    "caller": "caller",
-    "key": "key"
-   }
+   ]
   },
   {
    "operation": "indexes.watch",
@@ -1230,12 +1120,10 @@
    "surfaces": [
     "pipe",
     "airkctl",
-    "session",
-    "admin"
+    "session"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -1246,12 +1134,7 @@
     "P4",
     "P5",
     "P9"
-   ],
-   "request_key": {
-    "mode": "generate",
-    "caller": "caller",
-    "key": "key"
-   }
+   ]
   },
   {
    "operation": "jobs.cancel",
@@ -1295,12 +1178,7 @@
     "P3",
     "P5",
     "P9"
-   ],
-   "request_key": {
-    "mode": "generate",
-    "caller": "caller",
-    "key": "key"
-   }
+   ]
   },
   {
    "operation": "requests.submit",
@@ -1308,12 +1186,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -1331,12 +1207,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1407,12 +1281,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "request_key",
@@ -1422,12 +1294,7 @@
     "P3",
     "P5",
     "P9"
-   ],
-   "request_key": {
-    "mode": "generate",
-    "caller": "caller",
-    "key": "key"
-   }
+   ]
   },
   {
    "operation": "catalog.source_resolve",
@@ -1435,12 +1302,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1507,12 +1372,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1528,12 +1391,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1572,12 +1433,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1649,12 +1508,10 @@
    "plane": "management",
    "surfaces": [
     "pipe",
-    "airkctl",
-    "admin"
+    "airkctl"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "natural",
@@ -1713,12 +1570,10 @@
    "surfaces": [
     "pipe",
     "airkctl",
-    "session",
-    "admin"
+    "session"
    ],
    "authorization": [
-    "owner_pipe",
-    "admin_local"
+    "owner_pipe"
    ],
    "effect": "mutation",
    "idempotency": "natural",

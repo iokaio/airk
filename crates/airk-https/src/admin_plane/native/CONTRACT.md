@@ -1,13 +1,11 @@
 # Native Admin entry
 
 The owner pipe alone calls `AdminPlane::native_*`. These methods share the
-existing Admin session owner, operation table, confirmation, native-key custody,
-A2 grants and complete I3 result projection. They create no HTTP peer or Origin
+existing Admin session owner, operation table, confirmation, native-key custody
+and complete I3 result projection. They create no HTTP peer or Origin
 proof. Browser HTTP admission remains in `admin_contract`.
 
-The native session serves the rows of the operation table with these
-differences. `search.call`, `search.select_scope`, `usage.document` and
-`logs.project_recent` are served here only, until T13 removes them.
+The native session serves operations whose rows have the Admin surface.
 `indexes.status` gives the same reply as in the browser, from the same handler.
 `evidence.read` and `evidence.locations` are served to the page only and
 answer `admin_malformed_request` here. A native client uses the owner pipe's
@@ -21,8 +19,6 @@ Reads, queueing and retries do not renew it. The injected canonical dispatch
 runs in process, avoiding recursive owner-pipe admission.
 The direct dispatcher receives `NativeDispatchCheck` and calls it again after
 canonical checkpoint admission, immediately before entering the operation.
-The pure live-service callback also fences direct grant publication while its
-session lock is held; it never reacquires that lock.
 Session permits carry revocation and the original idle/absolute expiry. The
 effect check and each buffered delivery recheck them without acquiring the
 session lock. Expiry during dispatch or between chunks suppresses delivery
@@ -45,7 +41,7 @@ prevents entry; after dispatch it suppresses delivery and preserves native
 mutation recovery under its original identity. It never claims rollback or
 replays a mutation under another key. A cancellation that arrives before its
 call retains a tombstone for the full I2 deadline ceiling. Session close revokes
-only that session and its A2 grants, cancels its pending calls and frees its
+only that session, cancels its pending calls and frees its
 buffers. Service end cancels all calls and ends every session. Cookie expiry,
 restart, or abrupt native-client loss does not imply persistent recovery.
 

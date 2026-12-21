@@ -47,8 +47,7 @@ export function recoverPreparedResult(result: ApiResult, observe?: ObserveRecove
 export function mutationPreparation(result: ApiResult): MutationPreparation | null {
   if (result.kind !== 'ok' || !result.envelope.result || typeof result.envelope.result !== 'object') return null;
   const value = result.envelope.result as Record<string, unknown>;
-  return Object.keys(value).length === 2 && typeof value.preparation === 'string' && TOKEN.test(value.preparation)
-    && (value.receipt_operation === null || typeof value.receipt_operation === 'string')
+  return Object.keys(value).length === 1 && typeof value.preparation === 'string' && TOKEN.test(value.preparation)
     ? value as MutationPreparation : null;
 }
 

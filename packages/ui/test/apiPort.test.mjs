@@ -2,7 +2,6 @@
 // Actual common API/session facade; native host transport is injected, not impersonated.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 const { build } = createRequire(new URL('../../vscode/package.json', import.meta.url))('esbuild');
@@ -10,9 +9,9 @@ const bundle = await build({ stdin: { contents: `export * from './packages/admin
   resolveDir: fileURLToPath(new URL('../../../', import.meta.url)) }, bundle: true, write: false, platform: 'node', format: 'esm' });
 let instance = 0;
 const fresh = () => import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text + `\n// instance ${instance++}`).toString('base64')}`);
-const fixture = JSON.parse(await readFile(new URL('../../../fixtures/split/ui_pilot/native_reads.json', import.meta.url), 'utf8'));
-const native = fixture.cases.find(entry => entry.name === 'usage_unknown_fields');
-const reply = { kind: 'ok', status: native.i3.status, envelope: native.i3.body };
+const body = { recent: { future_input: 'unchanged' } };
+const reply = { kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true,
+  operation: 'logs.recent', result: { status: 'logs', entries: [], future_result: { retained: true } } } };
 const port = change => ({ kind: 'native', serviceInstance: 'a'.repeat(32), isCurrent: () => true,
   call: async () => reply, close: async () => {}, ...change });
 
@@ -21,11 +20,11 @@ test('actual API native port retains full I3 outcome and never reads browser cre
   globalThis.window = new Proxy({}, { get() { throw Error('Native UI touched browser auth/storage'); } });
   globalThis.fetch = () => { throw Error('Native UI attempted HTTP fetch'); };
   try {
-    const lifetime = actual.createNativeSessionLifetime(port({ call: async (operation, body) => {
-      calls++; assert.equal(operation, 'usage.document'); assert.deepEqual(body, native.request.admin_body); return reply;
+    const lifetime = actual.createNativeSessionLifetime(port({ call: async (operation, sent) => {
+      calls++; assert.equal(operation, 'logs.recent'); assert.deepEqual(sent, body); return reply;
     } }));
     assert.equal(actual.adoptNativeSession(lifetime), lifetime.session);
-    assert.equal(await actual.call('usage.document', native.request.admin_body), reply); assert.equal(calls, 1);
+    assert.equal(await actual.call('logs.recent', body), reply); assert.equal(calls, 1);
     assert.deepEqual(actual.currentSession(), { kind: 'native', serviceInstance: 'a'.repeat(32) });
   } finally { globalThis.window = saved.window; globalThis.fetch = saved.fetch; }
 });

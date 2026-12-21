@@ -642,8 +642,9 @@ of further results or undo accepted native effects. No request is automatically
 replayed. Timers, cancellation and worker completions remain actor events;
 workers recheck cancellation and original deadline before first dispatch.
 
-The native Admin client adds `admin-management/1` without changing protocol2 or
-the old frame limits. Core owns the reviewed
+The native Admin client advertises `admin-management/1`. It serves rows with
+the Admin surface. Evidence uses the typed I2 evidence frames and event
+observation uses the native event source. Core owns the reviewed
 [native Admin contract](../../../airk-core/src/native_admin/CONTRACT.md).
 AdminCall carries operation, raw JSON body and original bounded deadline_ms;
 AdminRead and AdminCancel name that original outer request ID; AdminClose ends

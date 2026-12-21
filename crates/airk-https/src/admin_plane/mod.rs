@@ -3,7 +3,6 @@
 mod access;
 mod assets;
 mod confirm;
-mod events;
 mod evidence;
 mod local;
 mod mutations;
@@ -21,14 +20,14 @@ pub use assets::digests as embedded_asset_digests;
 pub use evidence::{BrowserEvidence, BrowserEvidenceRead};
 pub(crate) use evidence::{ReplyDelivery, SessionHolds};
 pub use local::BrowserCatalog;
-pub use native::{NativeDelivery, NativeDispatch, NativeDispatchCheck, NativeServiceLive};
+pub use native::{NativeDispatch, NativeDispatchCheck, NativeServiceLive};
 pub(crate) use peer::ConnectionPeer;
 
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
     index_catalog::CatalogRevision,
     scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
-    service::{ControlMethod, ControlResponse, ToolSelection, WindowScopeSelection},
+    service::{ControlMethod, ControlResponse, WindowScopeSelection},
 };
 use airk_endpoint::admin_contract::{
     self as contract, AdminCode, Effect, ErrorBody, ErrorClass, FailureEnvelope, KeyMode,
@@ -63,7 +62,7 @@ pub type Dispatch = Arc<
         + Sync,
 >;
 
-/// The A2 catalog check (the one W4 uses; `service_runtime::scope_grant`):
+/// The catalog check that W4 also uses (`service_runtime::scope_grant`):
 /// the selection's scope identity and catalog revision, or the refusal code.
 pub type ScopeCheck = Arc<
     dyn Fn(
@@ -75,57 +74,37 @@ pub type ScopeCheck = Arc<
         + Sync,
 >;
 
-/// The scoped-read admission gate's side of an A2 grant's in-memory read
-/// authority (selection authority §3.1, §3.3), injected by
-/// `service_runtime`. `register` makes a new grant's nonce live; it is
-/// called nested inside the plane's lock (owner, then gate; §3.7) and
-/// answers whether the gate accepted it. `revoke` revokes dropped nonces and
-/// is called only after the plane's lock is released.
+/// The scoped-read admission gate's side of one index status read, injected
+/// by `service_runtime`. `register` makes the read's nonce live and answers
+/// whether the gate accepted it. `revoke` ends it with the reply.
 #[derive(Clone)]
 pub struct SelectionAuthority {
     pub register: Arc<dyn Fn(&SelectionScopeRef) -> bool + Send + Sync>,
     pub revoke: Arc<dyn Fn(Vec<Incarnation>) + Send + Sync>,
 }
 
-/// One A2 read (selection authority S2): the session's checked grant and
-/// the browser's tools call. The nonce inside `selection_ref` reaches only
-/// the in-process admission; the answer never carries it (N3).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SelectedReadCaller {
-    Browser,
-    BrowserIndexStatus,
-    NativeOwner,
-}
-
+/// The status read of one index under its own checked selection. The nonce
+/// inside `selection_ref` reaches only the in-process admission; the answer
+/// never carries it (N3).
 pub struct SelectedRead {
-    pub caller: SelectedReadCaller,
-    /// Native carrier and an earlier same-process Admin parent, never output.
-    pub read_attempt: Option<airk_core::read_attempt::ReadAttemptBudget>,
-    pub parent_context: Option<airk_mcp::read_attempt::ReadAttemptContext>,
+    pub context: airk_mcp::read_attempt::ReadAttemptContext,
     pub selection: WindowScopeSelection,
     pub scope_identity: Sha256Digest,
     pub selection_ref: SelectionScopeRef,
-    pub tool: String,
-    pub arguments: serde_json::Map<String, Value>,
-    pub mode: airk_core::service::ToolResponseMode,
-    pub client: airk_core::usage::ClientFamily,
 }
-
-/// The canonical diagnostic read retains its original selection on the writer's context.
-pub type ScopedLogReader = Arc<
-    dyn Fn(
-            airk_core::service_logs::ScopedLogRequest,
-            WindowScopeSelection,
-            SelectionScopeRef,
-            airk_mcp::read_attempt::ReadAttemptContext,
-        ) -> Pin<Box<dyn Future<Output = ControlResponse> + Send>>
-        + Send
-        + Sync,
->;
 
 pub type SelectionReader = Arc<
     dyn Fn(SelectedRead) -> Pin<Box<dyn Future<Output = ControlResponse> + Send>> + Send + Sync,
 >;
+
+/// Who sent a `call`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    /// A signed-in browser or a program with the access secret.
+    Http,
+    /// The private native session of the owner pipe.
+    NativeOwner,
+}
 
 /// Bodies are read under this deadline (the listener's header deadline).
 const BODY_SECONDS: u64 = 15;
@@ -137,8 +116,6 @@ const MAX_PREPARED_REPLY_BYTES: usize = 64 * 1024;
 struct Secrets {
     sessions: secrets::Sessions,
     active_requests: usize,
-    active_streams: usize,
-    event_wait: Option<events::Wait>,
 }
 
 struct AdminRequestPermit(Arc<Mutex<Secrets>>);
@@ -159,13 +136,10 @@ pub struct AdminPlane {
     secrets: Arc<Mutex<Secrets>>,
     native: Arc<Mutex<native::Requests>>,
     native_admission: Option<Arc<dyn Fn() -> Result<(), AdminCode> + Send + Sync>>,
-    /// Without it `search.select_scope` answers `not_yet_served`.
+    /// Without one of these three `indexes.status` answers `not_yet_served`.
     scope_check: Option<ScopeCheck>,
-    /// Without it an A2 grant holds no read authority.
     selection: Option<SelectionAuthority>,
-    /// Without it a search under an A2 grant answers `not_yet_served`.
     selection_reader: Option<SelectionReader>,
-    scoped_log_reader: Option<ScopedLogReader>,
     browser_access: access::BrowserAccess,
     browser_catalog: Option<BrowserCatalog>,
     browser_evidence: Option<BrowserEvidence>,
@@ -192,17 +166,12 @@ impl ReviewReservation<'_> {
         self.release_on_drop = true;
     }
 
-    fn finish(
-        mut self,
-        caller: Option<Value>,
-        purpose: secrets::ReviewPurpose,
-    ) -> Result<String, AdminCode> {
+    fn finish(mut self, caller: Option<Value>) -> Result<String, AdminCode> {
         let stored = {
             self.plane.secrets().sessions.finish_review(
                 &self.cookie,
                 self.token,
                 caller,
-                purpose,
                 (self.plane.clock)(),
             )
         };
@@ -228,43 +197,6 @@ struct GeneratedReview<'a> {
     key: mutations::Key,
     caller_generated: bool,
     reservation: ReviewReservation<'a>,
-    recovery_receipt: Option<&'static str>,
-}
-
-/// The plane's lock. On release it revokes the selection nonces its holder
-/// dropped (grant replacement, logout, expiry, eviction, service end), after
-/// the lock itself is released (§3.3, §3.7, N4), so no path that drops a
-/// grant can skip its revocation.
-struct SecretsGuard<'a> {
-    guard: Option<std::sync::MutexGuard<'a, Secrets>>,
-    selection: Option<&'a SelectionAuthority>,
-}
-
-impl std::ops::Deref for SecretsGuard<'_> {
-    type Target = Secrets;
-    fn deref(&self) -> &Secrets {
-        self.guard.as_ref().expect("held until drop")
-    }
-}
-
-impl std::ops::DerefMut for SecretsGuard<'_> {
-    fn deref_mut(&mut self) -> &mut Secrets {
-        self.guard.as_mut().expect("held until drop")
-    }
-}
-
-impl Drop for SecretsGuard<'_> {
-    fn drop(&mut self) {
-        let dropped = self
-            .guard
-            .as_mut()
-            .map(|secrets| secrets.sessions.take_dropped())
-            .unwrap_or_default();
-        self.guard = None;
-        if let (false, Some(selection)) = (dropped.is_empty(), self.selection) {
-            (selection.revoke)(dropped);
-        }
-    }
 }
 
 fn system_clock() -> u64 {
@@ -304,15 +236,12 @@ impl AdminPlane {
             secrets: Arc::new(Mutex::new(Secrets {
                 sessions: secrets::Sessions::new(instance),
                 active_requests: 0,
-                active_streams: 0,
-                event_wait: None,
             })),
             native: Arc::new(Mutex::new(native::Requests::default())),
             native_admission: None,
             scope_check: None,
             selection: None,
             selection_reader: None,
-            scoped_log_reader: None,
             browser_access: access::BrowserAccess::default(),
             browser_catalog: None,
             browser_evidence: None,
@@ -339,26 +268,20 @@ impl AdminPlane {
         }
     }
 
-    /// Serve searches under A2 grants (selection authority S2).
-    pub fn with_scoped_log_reader(mut self, reader: ScopedLogReader) -> Self {
-        self.scoped_log_reader = Some(reader);
-        self
-    }
-
+    /// Read the status of one index under its own selection.
     pub fn with_selection_reader(mut self, reader: SelectionReader) -> Self {
         self.selection_reader = Some(reader);
         self
     }
 
-    /// Give each A2 grant an in-memory read authority whose nonce is live
-    /// with the scoped-read admission gate while the grant is stored.
+    /// Make the nonce of each status read live with the scoped-read admission
+    /// gate while its reply lasts.
     pub fn with_selection_authority(mut self, selection: SelectionAuthority) -> Self {
         self.selection = Some(selection);
         self
     }
 
-    /// Service end (§3.3): every session ends and every grant's nonce is
-    /// revoked once the lock is released.
+    /// Service end: every session ends.
     pub fn end(&self) {
         self.secrets().sessions.end();
         self.native
@@ -367,21 +290,16 @@ impl AdminPlane {
             .end();
     }
 
-    /// Serve A2 grants with the shared catalog check.
+    /// Check the selection of a status read against the catalog.
     pub fn with_scope_check(mut self, check: ScopeCheck) -> Self {
         self.scope_check = Some(check);
         self
     }
 
-    fn secrets(&self) -> SecretsGuard<'_> {
-        SecretsGuard {
-            guard: Some(
-                self.secrets
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()),
-            ),
-            selection: self.selection.as_ref(),
-        }
+    fn secrets(&self) -> std::sync::MutexGuard<'_, Secrets> {
+        self.secrets
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
     }
 
     /// Serve one admin-plane request (`contract::route` placed it here).
@@ -490,17 +408,6 @@ impl AdminPlane {
             Route::Retired => respond_retired(),
             Route::Logout => refusal(AdminCode::AdminInternal),
             Route::Asset { name } => static_asset(&name, ResponseKind::Asset),
-            Route::Call { operation }
-                if operation == contract::local::CLIENT_INVENTORY_OPERATION =>
-            {
-                match read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await {
-                    Ok(body) => self
-                        .client_inventory(&body, local::installed_clients)
-                        .await
-                        .unwrap_or_else(refusal),
-                    Err(code) => refusal(code),
-                }
-            }
             Route::Call { operation } if operation == contract::local::INDEX_STATUS_OPERATION => {
                 match read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await {
                     Ok(body) => self.index_status(&body).await.unwrap_or_else(refusal),
@@ -540,22 +447,13 @@ impl AdminPlane {
             Route::Call { operation } => {
                 let cookie = Some(secrets::SERVICE_SPACE);
                 match self
-                    .call(
-                        &operation,
-                        cookie,
-                        request.into_body(),
-                        SelectedReadCaller::Browser,
-                    )
+                    .call(&operation, cookie, request.into_body(), Caller::Http)
                     .await
                 {
                     Ok(response) => response,
                     Err(code) => refusal(code),
                 }
             }
-            Route::Events => match self.event_stream(request).await {
-                Ok(response) => response,
-                Err(code) => refusal(code),
-            },
         }
     }
 
@@ -568,35 +466,21 @@ impl AdminPlane {
         Ok(AdminRequestPermit(self.secrets.clone()))
     }
 
-    async fn event_stream<B>(&self, request: Request<B>) -> Result<HttpResponse, AdminCode>
-    where
-        B: Body<Data = Bytes> + Send + 'static,
-        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
-    {
-        let bytes = read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await?;
-        let request =
-            serde_json::from_slice(&bytes).map_err(|_| AdminCode::AdminMalformedRequest)?;
-        events::open(self, secrets::SERVICE_SPACE, request)
-    }
-
     /// One reviewed operation through the canonical control handler.
     async fn call<B>(
         &self,
         operation: &str,
         cookie: Option<&str>,
         body: B,
-        caller: SelectedReadCaller,
+        caller: Caller,
     ) -> Result<HttpResponse, AdminCode>
     where
         B: Body<Data = Bytes> + Send + 'static,
         B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
         self.require_native_admission()?;
-        if caller != SelectedReadCaller::NativeOwner && browser_owner_policy(operation) {
+        if caller != Caller::NativeOwner && browser_owner_policy(operation) {
             return Ok(settings_owner_required(operation));
-        }
-        if caller != SelectedReadCaller::NativeOwner && retired_for_browsers(operation) {
-            return Err(AdminCode::AdminOperationUnknown);
         }
         let table = operations::table().map_err(|_| AdminCode::AdminInternal)?;
         let row = table
@@ -632,8 +516,6 @@ impl AdminPlane {
         let target = match operations::served(&row.method) {
             Served::Direct => row.method.as_str(),
             Served::Equivalent(method) => method,
-            // Only the local route serves the roster; no control body names it.
-            Served::ClientInventory => return Err(AdminCode::AdminMalformedRequest),
             // Served only by its own route and typed request.
             Served::Local => return Err(AdminCode::AdminMalformedRequest),
         };
@@ -646,11 +528,7 @@ impl AdminPlane {
                     .map_err(|_| AdminCode::AdminReviewUnknown)?;
                 let now = (self.clock)();
                 let review = cookie
-                    .and_then(|cookie| {
-                        self.secrets()
-                            .sessions
-                            .review(cookie, &token, operation, now)
-                    })
+                    .and_then(|cookie| self.secrets().sessions.review(cookie, &token, now))
                     .ok_or(AdminCode::AdminReviewUnknown)?;
                 mutations::restore(rule, &mut body, &review)?;
                 Some(review)
@@ -697,36 +575,15 @@ impl AdminPlane {
         // reservation or failing to retain a normal success after effects.
         let mut generated = generate
             .zip(key.as_ref())
-            .map(|(rule, key)| {
-                self.reserve_review(
-                    cookie,
-                    rule,
-                    key,
-                    if row.effect == Effect::Read {
-                        None
-                    } else {
-                        contract::recovery_receipt(operation)
-                    },
-                )
-            })
+            .map(|(rule, key)| self.reserve_review(cookie, rule, key))
             .transpose()?;
-        if row.effect != Effect::Read
-            && generate.is_some()
-            && !mutations::JOURNALED.contains(
-                &mutations::variant(
-                    &serde_json::to_value(&method).map_err(|_| AdminCode::AdminInternal)?,
-                )
-                .unwrap_or_default(),
-            )
-        {
+        if row.effect != Effect::Read && generate.is_some() && !mutations::journaled(&method) {
             let generated = generated.take().ok_or(AdminCode::AdminInternal)?;
             return self.prepare_mutation(operation, cookie, method, generated);
         }
         if row.effect == Effect::Read {
             let Some(mut generated) = generated else {
-                return self
-                    .read(operation, cookie, method, restored.as_ref(), caller)
-                    .await;
+                return self.read(operation, method, restored.as_ref()).await;
             };
             // A draft or preview: the identity stays in the session.
             generated.reservation.dispatched(false);
@@ -734,9 +591,6 @@ impl AdminPlane {
                 .await
                 .map_err(|_| AdminCode::AdminInternal)?;
             return self.issue(operation, generated, response, None);
-        }
-        if let ControlMethod::AdminScopeGrant { selection } = method {
-            return self.grant(operation, cookie, selection).await;
         }
         if let Some(generated) = generated.as_mut() {
             generated.reservation.dispatched(true);
@@ -752,27 +606,10 @@ impl AdminPlane {
                 )),
             },
             mutations::Executed::Unknown => {
-                let review = match generated {
-                    Some(generated) => {
-                        let GeneratedReview {
-                            key,
-                            caller_generated,
-                            reservation,
-                            recovery_receipt,
-                        } = generated;
-                        if let Some(receipt) = recovery_receipt {
-                            Some(reservation.finish(
-                                caller_generated.then(|| serde_json::json!(key.caller)),
-                                secrets::ReviewPurpose::ReceiptOnly(receipt),
-                            )?)
-                        } else {
-                            reservation.release();
-                            None
-                        }
-                    }
-                    None => None,
-                };
-                Ok(outcome_unknown(review))
+                if let Some(generated) = generated {
+                    generated.reservation.release();
+                }
+                Ok(outcome_unknown(None))
             }
         }
     }
@@ -790,7 +627,6 @@ impl AdminPlane {
             mut reservation,
             ..
         } = generated;
-        let (receipt_operation, receipt_method) = prepared_receipt(&method);
         let token = reservation.token;
         self.require_native_admission()?;
         self.secrets().sessions.store_preparation(
@@ -800,14 +636,12 @@ impl AdminPlane {
                 operation: operation.to_owned(),
                 method,
                 key,
-                receipt_operation,
-                receipt_method,
                 state: secrets::PreparedState::Ready,
             },
             (self.clock)(),
         )?;
         reservation.release_on_drop = false;
-        preparation_response(operation, token, receipt_operation)
+        preparation_response(operation, token)
     }
 
     async fn prepared_call(
@@ -854,17 +688,10 @@ impl AdminPlane {
                 .sessions
                 .preparation(cookie, token, operation, submit, (self.clock)())?
         };
-        let identity = secrets::Review {
-            token,
-            caller: Some(serde_json::json!(prepared.key.caller)),
-            key: serde_json::json!(prepared.key.key),
-            purpose: secrets::ReviewPurpose::Prepared,
-        };
+        let key = serde_json::json!(prepared.key.key);
         match prepared.state {
             secrets::PreparedState::Known { status, envelope } => Ok(api(status, &envelope)),
-            secrets::PreparedState::Ready if !submit => {
-                preparation_response(operation, token, prepared.receipt_operation)
-            }
+            secrets::PreparedState::Ready if !submit => preparation_response(operation, token),
             secrets::PreparedState::Ready => {
                 let executed = mutations::execute(
                     &self.dispatch,
@@ -879,21 +706,19 @@ impl AdminPlane {
                         let mut unknown =
                             matches!(disposition, mutations::NativeOutcome::Unknown(_));
                         let refused = matches!(disposition, mutations::NativeOutcome::Refused(_));
-                        let result =
-                            match mutations::public_projection(&response, Some(&identity.key)) {
-                                Ok((value, _)) => native_value(
-                                    operation,
-                                    value,
-                                    request,
-                                    (unknown || (!refused && prepared.receipt_operation.is_some()))
-                                        .then(|| token.to_string()),
-                                    disposition,
-                                ),
-                                Err(code) => {
-                                    unknown = true;
-                                    refusal(code)
-                                }
-                            };
+                        let result = match mutations::public_projection(&response, Some(&key)) {
+                            Ok((value, _)) => native_value(
+                                operation,
+                                value,
+                                request,
+                                unknown.then(|| token.to_string()),
+                                disposition,
+                            ),
+                            Err(code) => {
+                                unknown = true;
+                                refusal(code)
+                            }
+                        };
                         let (parts, body) = result.into_parts();
                         let bytes = body
                             .collect()
@@ -918,76 +743,20 @@ impl AdminPlane {
                         outcome_unknown(Some(token.to_string())),
                     ),
                 };
-                self.secrets().sessions.settle_preparation(
-                    cookie,
-                    token,
-                    state,
-                    false,
-                    (self.clock)(),
-                )?;
+                self.secrets()
+                    .sessions
+                    .settle_preparation(cookie, token, state, (self.clock)())?;
                 Ok(response)
             }
             secrets::PreparedState::Submitted
             | secrets::PreparedState::Unknown
-            | secrets::PreparedState::BodyUnavailable { .. } => {
-                let unavailable = matches!(
+            | secrets::PreparedState::BodyUnavailable { .. } => Ok(prepared_unavailable(
+                token,
+                matches!(
                     prepared.state,
                     secrets::PreparedState::BodyUnavailable { .. }
-                );
-                if submit {
-                    return Ok(prepared_unavailable(token, unavailable));
-                }
-                let Some(method) = prepared.receipt_method else {
-                    return Ok(prepared_unavailable(token, unavailable));
-                };
-                let response = (self.dispatch)(method.clone()).await;
-                // A receipt read cannot settle custody by absence or imply
-                // mutation completion. Preserve its complete native evidence.
-                Ok(match response {
-                    Ok(response) => {
-                        if prepared_receipt_known(&method, &response) {
-                            let result = native_request(operation, response, None, Some(&identity));
-                            let (parts, body) = result.into_parts();
-                            let bytes = body
-                                .collect()
-                                .await
-                                .map_err(|_| AdminCode::AdminInternal)?
-                                .to_bytes();
-                            let state = if bytes.len() <= MAX_PREPARED_REPLY_BYTES {
-                                secrets::PreparedState::Known {
-                                    status: parts.status.as_u16(),
-                                    envelope: serde_json::from_slice(&bytes)
-                                        .map_err(|_| AdminCode::AdminInternal)?,
-                                }
-                            } else {
-                                secrets::PreparedState::BodyUnavailable { refused: false }
-                            };
-                            self.secrets().sessions.settle_preparation(
-                                cookie,
-                                token,
-                                state,
-                                true,
-                                (self.clock)(),
-                            )?;
-                            Response::from_parts(parts, Chunks { bytes }.boxed())
-                        } else {
-                            match mutations::public_projection(&response, Some(&identity.key)) {
-                                Ok((value, _)) => native_value(
-                                    operation,
-                                    value,
-                                    None,
-                                    Some(token.to_string()),
-                                    mutations::NativeOutcome::Unknown(
-                                        "service_request_outcome_unknown".into(),
-                                    ),
-                                ),
-                                Err(code) => refusal(code),
-                            }
-                        }
-                    }
-                    Err(_) => prepared_unavailable(token, unavailable),
-                })
-            }
+                ),
+            )),
         }
     }
 
@@ -996,7 +765,6 @@ impl AdminPlane {
         cookie: Option<&str>,
         rule: &RequestKeyRule,
         key: &mutations::Key,
-        recovery_receipt: Option<&'static str>,
     ) -> Result<GeneratedReview<'a>, AdminCode> {
         let cookie = cookie.ok_or(AdminCode::AdminSessionInvalid)?;
         let token = mutations::identity(&self.random)?;
@@ -1014,7 +782,6 @@ impl AdminPlane {
         Ok(GeneratedReview {
             key: key.clone(),
             caller_generated,
-            recovery_receipt,
             reservation: ReviewReservation {
                 plane: self,
                 cookie: cookie.to_owned(),
@@ -1026,9 +793,8 @@ impl AdminPlane {
 
     /// The answer of a generate-mode row: the identity leaves the native
     /// result and stays in the session under a new review token, which the
-    /// success envelope names (contracts §4.3b). Unknown generated mutations
-    /// expose only their approved receipt-only handle; no-effect refusals release
-    /// their unused reservation. Every path redacts the original identity.
+    /// success envelope names (contracts §4.3b). Every other outcome releases
+    /// the reservation. Every path redacts the original identity.
     fn issue(
         &self,
         operation: &str,
@@ -1041,7 +807,6 @@ impl AdminPlane {
             key,
             caller_generated,
             reservation,
-            recovery_receipt,
         } = generated;
         let key_value = serde_json::json!(key.key);
         let (value, redacted) = mutations::public_projection(&response, Some(&key_value))?;
@@ -1049,18 +814,8 @@ impl AdminPlane {
             .then(|| serde_json::json!(key.caller))
             .or(redacted);
         let review = match &disposition {
-            mutations::NativeOutcome::Success(_) => {
-                Some(reservation.finish(caller, secrets::ReviewPurpose::Ordinary)?)
-            }
-            mutations::NativeOutcome::Unknown(_) => {
-                if let Some(receipt) = recovery_receipt {
-                    Some(reservation.finish(caller, secrets::ReviewPurpose::ReceiptOnly(receipt))?)
-                } else {
-                    reservation.release();
-                    None
-                }
-            }
-            mutations::NativeOutcome::Refused(_) => {
+            mutations::NativeOutcome::Success(_) => Some(reservation.finish(caller)?),
+            mutations::NativeOutcome::Unknown(_) | mutations::NativeOutcome::Refused(_) => {
                 reservation.release();
                 None
             }
@@ -1068,77 +823,13 @@ impl AdminPlane {
         Ok(native_value(operation, value, request, review, disposition))
     }
 
-    /// A read row. Search runs only unselected (help) or under the
-    /// session's A2 grant; a browser never names a project, catalog grant,
-    /// combined session or window.
+    /// A read row.
     async fn read(
         &self,
         operation: &str,
-        cookie: Option<&str>,
         method: ControlMethod,
         identity: Option<&secrets::Review>,
-        caller: SelectedReadCaller,
     ) -> Result<HttpResponse, AdminCode> {
-        if let ControlMethod::ScopedLogs { request } = method {
-            return self.read_scoped_logs(operation, cookie, request).await;
-        }
-        if let ControlMethod::ToolsCall {
-            selection,
-            read_attempt,
-            tool,
-            ..
-        } = &method
-        {
-            if matches!(selection, ToolSelection::Unselected)
-                && !airk_frontend::tool_call::is_local_help(tool)
-            {
-                return Err(AdminCode::AdminMalformedRequest);
-            }
-            if let Some(attempt) = read_attempt {
-                let admitted = airk_host::read_attempt::decode(*attempt).and_then(|context| {
-                    anyhow::ensure!(
-                        std::time::Instant::now() < context.deadline(),
-                        "original canonical read deadline expired"
-                    );
-                    Ok(())
-                });
-                if let Err(error) = admitted {
-                    return Ok(native(
-                        operation,
-                        ControlResponse::ToolCallFailed {
-                            message: format!("{error:#}"),
-                        },
-                    ));
-                }
-            }
-            match selection {
-                ToolSelection::Unselected => {}
-                ToolSelection::Admin => {
-                    // The tool's own ceiling: Answer's 605 s, 125 s for the others.
-                    let parent = match read_attempt {
-                        Some(attempt) => airk_host::read_attempt::decode_for_tool(*attempt, tool)
-                            .map_err(|_| AdminCode::AdminInternal)?,
-                        None => airk_mcp::read_attempt::ReadAttemptContext::for_tool(
-                            tool,
-                            Default::default(),
-                        ),
-                    }
-                    .within_operation(tool);
-                    let parent = self.read_parent.as_ref().map_or_else(
-                        || parent.clone(),
-                        |original| original.narrowed(parent.deadline()),
-                    );
-                    let parent = match &self.delivery_guard_factory {
-                        Some(factory) => parent.with_delivery_guard_factory(factory.clone()),
-                        None => parent,
-                    };
-                    return self
-                        .granted_read(operation, cookie, method, parent, caller)
-                        .await;
-                }
-                _ => return Err(AdminCode::AdminMalformedRequest),
-            }
-        }
         let method = match (operation, method) {
             ("indexes.progress", ControlMethod::Progress { project, .. }) => {
                 ControlMethod::Progress { project }
@@ -1151,276 +842,21 @@ impl AdminPlane {
         Ok(native_request(operation, response, None, identity))
     }
 
-    async fn read_scoped_logs(
-        &self,
-        operation: &str,
-        cookie: Option<&str>,
-        request: airk_core::service_logs::ScopedLogRequest,
-    ) -> Result<HttpResponse, AdminCode> {
-        self.require_native_admission()?;
-        let grant = |cookie| self.secrets().sessions.grant(cookie, (self.clock)());
-        let Some(cookie) = cookie else {
-            return Ok(native(
-                operation,
-                ControlResponse::Failure {
-                    code: "admin_scope_not_granted".into(),
-                },
-            ));
-        };
-        let Some((selection, reference)) =
-            grant(cookie).and_then(|grant| Some((grant.selection, grant.selection_ref?)))
-        else {
-            return Ok(native(
-                operation,
-                ControlResponse::Failure {
-                    code: "admin_scope_not_granted".into(),
-                },
-            ));
-        };
-        let reader = self
-            .scoped_log_reader
-            .as_ref()
-            .ok_or(AdminCode::NotYetServed)?;
-        let context = self.read_parent.clone().ok_or(AdminCode::AdminInternal)?;
-        let response = reader(request, selection, reference, context).await;
-        self.require_native_admission()?;
-        if grant(cookie).and_then(|grant| grant.selection_ref) != Some(reference) {
-            return Ok(native(
-                operation,
-                ControlResponse::Failure {
-                    code: "scoped_read_unavailable".into(),
-                },
-            ));
-        }
-        Ok(native(operation, response))
-    }
-
-    /// M3 under the session's A2 grant. The grant is rechecked against the
-    /// current catalog first; the read itself needs a scoped-read admission
-    /// for in-memory grants, which does not exist yet (`CONTRACT.md`).
-    async fn granted_read(
-        &self,
-        operation: &str,
-        cookie: Option<&str>,
-        method: ControlMethod,
-        context: airk_mcp::read_attempt::ReadAttemptContext,
-        caller: SelectedReadCaller,
-    ) -> Result<HttpResponse, AdminCode> {
-        let now = (self.clock)();
-        let grant = cookie.and_then(|cookie| self.secrets().sessions.grant(cookie, now));
-        let Some(grant) = grant else {
-            let response = ControlResponse::Failure {
-                code: "admin_scope_not_granted".into(),
-            };
-            return Ok(native(operation, response));
-        };
-        let check = self.scope_check.as_ref().ok_or(AdminCode::NotYetServed)?;
-        match check(grant.selection.clone(), Some(context.clone())).await {
-            Ok(current) if current == (grant.scope_identity, grant.catalog_revision) => {
-                let (Some(reader), Some(selection_ref)) =
-                    (self.selection_reader.as_ref(), grant.selection_ref)
-                else {
-                    return Err(AdminCode::NotYetServed);
-                };
-                let ControlMethod::ToolsCall {
-                    tool,
-                    arguments,
-                    response_mode,
-                    usage_client,
-                    read_attempt,
-                    ..
-                } = method
-                else {
-                    return Err(AdminCode::AdminMalformedRequest);
-                };
-                let response = reader(SelectedRead {
-                    caller,
-                    read_attempt,
-                    parent_context: Some(context),
-                    selection: grant.selection,
-                    scope_identity: grant.scope_identity,
-                    selection_ref,
-                    tool,
-                    arguments,
-                    mode: response_mode,
-                    client: usage_client,
-                })
-                .await;
-                Ok(native(operation, response))
-            }
-            Ok(_) => Ok(native(
-                operation,
-                ControlResponse::Failure {
-                    code: "scoped_read_unavailable".into(),
-                },
-            )),
-            Err(code) => Ok(native(operation, ControlResponse::Failure { code })),
-        }
-    }
-
-    /// A2: check the selection, then bind the grant to this session and
-    /// instance. A failed check leaves the previous grant (W4's rule).
-    async fn grant(
-        &self,
-        operation: &str,
-        cookie: Option<&str>,
-        selection: WindowScopeSelection,
-    ) -> Result<HttpResponse, AdminCode> {
-        let check = self.scope_check.as_ref().ok_or(AdminCode::NotYetServed)?;
-        let cookie = cookie.ok_or(AdminCode::AdminSessionInvalid)?;
-        let (scope_identity, catalog_revision) =
-            match check(selection.clone(), self.read_parent.clone()).await {
-                Ok(checked) => checked,
-                Err(code) => return Ok(native(operation, ControlResponse::Failure { code })),
-            };
-        self.require_native_admission()?;
-        // A fresh nonce per stored grant (§3.1); a re-selection gets a new one.
-        let selection_ref = match &self.selection {
-            Some(_) => {
-                let random = (self.random)().ok_or(AdminCode::AdminInternal)?;
-                let mut nonce = [0u8; 16];
-                nonce.copy_from_slice(&random[..16]);
-                Some(SelectionScopeRef {
-                    owner: SelectionOwnerKind::Admin,
-                    grant_nonce: Incarnation::from_bytes(nonce),
-                    service_instance: self.instance,
-                    scope_identity,
-                    catalog_revision,
-                })
-            }
-            None => None,
-        };
-        let grant = secrets::Grant {
-            selection,
-            scope_identity,
-            catalog_revision,
-            instance: self.instance,
-            selection_ref,
-        };
-        let now = (self.clock)();
-        let mut secrets = self.secrets();
-        self.require_native_admission()?;
-        // Registered nested inside the plane's lock (owner, then gate), so a
-        // concurrent replacement or logout revokes it after this store.
-        if let (Some(selection), Some(selection_ref)) = (&self.selection, &selection_ref)
-            && !(selection.register)(selection_ref)
-        {
-            return Ok(native(
-                operation,
-                ControlResponse::Failure {
-                    code: "scoped_read_unavailable".into(),
-                },
-            ));
-        }
-        // The session may have ended while the catalog was read; a grant
-        // that is not stored is revoked when the lock is released.
-        let expires_at_ms = secrets
-            .sessions
-            .set_grant(cookie, grant, now)
-            .ok_or(AdminCode::AdminSessionInvalid)?;
-        drop(secrets);
-        Ok(native(
-            operation,
-            ControlResponse::AdminScopeGranted {
-                scope_identity,
-                catalog_revision,
-                expires_at_ms,
-            },
-        ))
-    }
-
     fn require_native_admission(&self) -> Result<(), AdminCode> {
         self.native_admission
             .as_ref()
             .map_or(Ok(()), |admit| admit())
     }
-
-    #[cfg(test)]
-    fn sessions(&self) -> usize {
-        self.secrets().sessions.len()
-    }
 }
 
-fn preparation_response(
-    operation: &str,
-    token: Incarnation,
-    receipt: Option<&str>,
-) -> Result<HttpResponse, AdminCode> {
+fn preparation_response(operation: &str, token: Incarnation) -> Result<HttpResponse, AdminCode> {
     let result = contract::MutationPreparation {
         preparation: token.to_string(),
-        receipt_operation: receipt.map(str::to_owned),
     };
     Ok(success(
         operation,
         serde_json::to_value(result).map_err(|_| AdminCode::AdminInternal)?,
     ))
-}
-
-fn prepared_receipt(method: &ControlMethod) -> (Option<&'static str>, Option<ControlMethod>) {
-    let (operation, method) = match method {
-        ControlMethod::CatalogPolicyResume {
-            index_id,
-            operation_id,
-            caller,
-            key,
-        } => (
-            "catalog.policy_resume_receipt",
-            ControlMethod::CatalogPolicyResumeReceipt {
-                index_id: *index_id,
-                operation_id: *operation_id,
-                caller: *caller,
-                key: key.clone(),
-            },
-        ),
-        ControlMethod::Retry { caller, key, .. } => (
-            "requests.receipt",
-            ControlMethod::RequestReceipt {
-                caller: *caller,
-                key: key.clone(),
-                project: None,
-            },
-        ),
-        // Neither lifecycle nor plan/journal preparation has a canonical
-        // exact-key receipt read in this plane. Never substitute status or
-        // invent a receipt, and never replay an uncertain mutation.
-        _ => return (None, None),
-    };
-    (Some(operation), Some(method))
-}
-
-fn prepared_receipt_known(method: &ControlMethod, response: &ControlResponse) -> bool {
-    match (method, response) {
-        (
-            ControlMethod::CatalogPolicyResumeReceipt {
-                index_id,
-                operation_id,
-                caller,
-                key,
-            },
-            ControlResponse::CatalogPolicyResumeReceipt {
-                index_id: found_index,
-                operation_id: found_operation,
-                caller: found_caller,
-                key: found_key,
-                receipt: Some(_),
-                expired: false,
-            },
-        ) => {
-            index_id == found_index
-                && operation_id == found_operation
-                && caller == found_caller
-                && key == found_key
-        }
-        (
-            ControlMethod::RequestReceipt { .. },
-            ControlResponse::RequestReceipt {
-                job: Some(_),
-                expired: false,
-                ..
-            },
-        ) => true,
-        _ => false,
-    }
 }
 
 fn values(headers: &HeaderMap, name: &'static str) -> Vec<String> {
@@ -1647,15 +1083,6 @@ fn needs_session(route: &Route) -> bool {
         Route::Call { operation } => is_evidence(operation),
         _ => false,
     }
-}
-
-/// Rows that only the private native entry still serves. T13 removes them with
-/// their last caller.
-fn retired_for_browsers(operation: &str) -> bool {
-    matches!(
-        operation,
-        "search.call" | "search.select_scope" | "usage.document" | "logs.project_recent"
-    )
 }
 
 fn browser_owner_policy(operation: &str) -> bool {

@@ -59,18 +59,13 @@ pub(crate) fn not_indexed(args: Map<String, Value>) -> Result<Value> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Caller {
     Loopback,
-    Browser,
     Owner,
     OwnerWindow(Incarnation),
 }
 
 impl Caller {
-    fn is_owner(self) -> bool {
+    pub(crate) fn is_owner(self) -> bool {
         matches!(self, Self::Owner | Self::OwnerWindow(_))
-    }
-
-    pub(crate) fn can_browse_project(self) -> bool {
-        self == Self::Browser || self.is_owner()
     }
 }
 
@@ -227,7 +222,7 @@ impl Owner {
         let operation = airk_core::tool_names::operation(tool);
         let result = match operation {
             TRAIL_SESSIONS_TOOL => {
-                if !caller.can_browse_project() {
+                if !caller.is_owner() {
                     bail!("workbench_trail_sessions_owner_required");
                 }
                 let query = serde_json::from_value(Value::Object(args))?;
@@ -241,10 +236,8 @@ impl Owner {
             }
             READ_WORK_TOOL => {
                 let request: NativeReadWorkRequest = serde_json::from_value(Value::Object(args))?;
-                if matches!(request, NativeReadWorkRequest::ProjectList(_))
-                    && !caller.can_browse_project()
-                {
-                    bail!("Project record browsing requires an owner or project browser");
+                if matches!(request, NativeReadWorkRequest::ProjectList(_)) && !caller.is_owner() {
+                    bail!("Project record browsing requires its owner");
                 }
                 // Release and setting mutation are serialized in the service.
                 let (access, mut policy) = match caller {
@@ -259,7 +252,6 @@ impl Owner {
                         )?;
                         (access, Some(policy))
                     }
-                    Caller::Browser => (WorkAccess::BrowserTitles, None),
                     Caller::Owner | Caller::OwnerWindow(_) => (WorkAccess::OwnerPrivate, None),
                 };
                 let project = |access| {

@@ -676,52 +676,6 @@ async fn a_find_reply_that_never_started_ends_as_its_typed_expiry() -> Result<()
     Ok(())
 }
 
-/// The first chunk of a native Admin Find or Read that waits past its own limit
-/// is the fixed Admin reply. A later chunk is not replaced: its channel closes.
-#[tokio::test]
-async fn an_admin_chunk_that_waits_too_long_is_its_expiry_only_as_the_first() -> Result<()> {
-    use crate::service_runtime::policy_writer::{Form, write_response};
-    let chunk = |offset: u64, data: &[u8], done: bool| airk_core::native_admin::NativeAdminChunk {
-        http_status: 200,
-        total_bytes: offset + data.len() as u64 + u64::from(!done),
-        offset,
-        data: data.to_vec(),
-        done,
-    };
-    let expiry = chunk(0, b"the fixed expiry", true);
-    let frame = refusal_frame(&ControlResponse::AdminNativeChunk {
-        chunk: expiry.clone(),
-    })
-    .await?;
-    for (offset, form, expected) in [
-        (0, Form::AdminEvidence(expiry), Some(frame)),
-        (64 * 1024, Form::Other, None),
-    ] {
-        let context =
-            ReadAttemptContext::new(Instant::now() + Duration::from_secs(90), Default::default())
-                .narrowed(Instant::now() + Duration::from_millis(300));
-        let (parked, waker) = tokio::sync::oneshot::channel();
-        let mut writer = RecordingWriter::new(Some((0, parked)));
-        let accepted = writer.accepted.clone();
-        let written = write_response(
-            &mut writer,
-            &context,
-            None,
-            form,
-            &ControlResponse::AdminNativeChunk {
-                chunk: chunk(offset, b"evidence", false),
-            },
-            64 * 1024,
-        )
-        .await;
-        drop(waker.await?);
-        assert_eq!(written.is_ok(), expected.is_some(), "{written:?}");
-        let accepted = accepted.lock().unwrap().clone();
-        assert_eq!(accepted, expected.unwrap_or_default());
-    }
-    Ok(())
-}
-
 /// An evidence reply under a window grant that backs its reader: it is
 /// transmitted while the grant is live, whatever becomes of the reader alone.
 #[tokio::test]

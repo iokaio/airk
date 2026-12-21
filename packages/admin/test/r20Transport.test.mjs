@@ -114,7 +114,7 @@ test('R20 lost fetch settles as uncertain and never supplies a recovery handle',
   } finally { host.close(); }
 });
 
-const recoveryCases = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/recovery_reviews.json', import.meta.url), 'utf8'));
+const recoveryCases = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/envelopes.json', import.meta.url), 'utf8'));
 const token = '5f'.repeat(16);
 /** A refusal of the service with its native detail. The retained fixture owns the codes. */
 function refusal(code, { review = true, status = 503 } = {}) {

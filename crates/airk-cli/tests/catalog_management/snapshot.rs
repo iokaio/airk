@@ -12,14 +12,12 @@ use std::{sync::Arc, time::Duration};
 #[derive(Clone, Copy)]
 pub(super) enum Read {
     Health,
-    Workers,
     Progress,
 }
 impl Read {
     fn operation(self) -> &'static str {
         match self {
             Self::Health => "service.health",
-            Self::Workers => "service.workers",
             Self::Progress => "indexes.progress",
         }
     }
@@ -82,7 +80,7 @@ pub(super) fn retained(
             // Both are private commands that print the native document.
             let args: &[&str] = match read {
                 Read::Health => &["service", "health"],
-                Read::Workers | Read::Progress => &["service", "rpc", "--stdin"],
+                Read::Progress => &["service", "rpc", "--stdin"],
             };
             let (code, rows) = cli(&control, discovery, args, &input)?;
             ensure!(

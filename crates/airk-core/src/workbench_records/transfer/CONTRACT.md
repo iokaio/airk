@@ -58,21 +58,10 @@ VS Code. A browser request cannot change it. Owner-channel authorization
 to handle a body still requires its current class capture setting.
 [AgentSettings owner](../../agent_assist/CONTRACT.md#workbench-v2-settings)
 
-In an admitted browser workspace, the class preview shows titles,
-status, owners, citations and locators. A per-record download requires an
-explicit detail request for the exact item, scope and retained snapshot.
-The class preview and linked lookups fetch no detail. Recheck detail
-permission, scope, expiry and capture before release.
-
-Under decision 37, the browser records owner also accepts an explicit
-`export_classes` request for Saved Query and Reusable Read Plan. It requires
-a same-user peer and a live Project selection covering the whole selected
-index. The class request authorizes every eligible recipe in those chosen
-classes. It uses the native export's capture, expiry and delivery checks
-and returns the manifest, capture counts and omissions under the browser
-bundle and response limits. The per-record detail rule applies to other
-browser record downloads. CLI and VS Code use the private owner channel.
-MCP provides no transfer operation.
+The verified owner can preview a project record class and select an exact
+item, scope and retained snapshot for per-record export. Preview and linked
+lookups fetch no detail. Export rechecks permission, scope, expiry and
+capture before release. CLI and VS Code use the private owner channel.
 [Decision 21](../../../../../docs/campaigns/workbench-v2/decisions.md)
 
 ## Bundle and manifest
@@ -221,7 +210,7 @@ precedence apply to both classes.
 The bundle pins two native origins with the same evidence ID, a report
 linked to a sender's output assertion, and both capture levels. The cases
 pin the digest inputs, a rename, two-item interruption and retry, scoped
-removal, policy precedence and per-record browser selection. Emit
+removal, policy precedence and per-record selection. Emit
 equivalent Rust results during implementation.
 [Bundle](../../../tests/fixtures/workbench_records/transfer-single-v3.json) · [Expected cases](../../../tests/fixtures/workbench_records/transfer-cases-v3.json)
 

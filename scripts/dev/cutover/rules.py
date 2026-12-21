@@ -95,7 +95,6 @@ GENERATED_FILES = frozenset({
     "crates/airk-mcp/src/help/cli_commands.json",
     "crates/airk-mcp/src/help/content.json",
     "docs/cli-reference.md",
-    "fixtures/split/ui_pilot/native_reads.json",
     "fixtures/split/ui_pilot/help_native.json",
     "packages/vscode/src/generated/i2.ts",
     "packages/vscode/src/generated/i2.schema.json",

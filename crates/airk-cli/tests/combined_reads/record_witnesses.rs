@@ -3,7 +3,7 @@
 
 use super::super::{
     Fixture, McpSession, assert_record_mcp_refused, http, loopback_full_text, open_selection,
-    owner_read, pipe, surface_closure::admin_read, window_read,
+    owner_read, pipe, surface_closure::scoped_read, window_read,
 };
 use airk_core::{
     combined_reads::{MemberPublication, PublicationVector},
@@ -273,7 +273,7 @@ impl Reads<'_> {
         let windowed = window_read(self.fixture, window, "read_work", &list).await?;
         assert_eq!(owner, windowed);
 
-        let admin = admin_read(self.fixture, &self.selection, "read_work", &list).await?;
+        let admin = scoped_read(self.fixture, &self.selection, "read_work", &list).await?;
         assert_eq!(owner, admin);
         let owner_page = &owner["result"];
         assert_eq!(owner_page["disclosure"], "full_text");

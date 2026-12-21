@@ -225,7 +225,7 @@ test('a queued Admin deadline floors fractional time and never sends after it en
             session.bind(IMAGE); await session.control('health');
             for (let n = 0; n < MAX_IN_FLIGHT; n++) { const blocked = session.control('hold', 1000); blockers.push(blocked); void blocked.catch(() => {}); }
             assert.equal(held.length, MAX_IN_FLIGHT);
-            const pending = session.adminCall(session.captureAdmin(), 'usage.document', {}, { deadlineMs: 10 });
+            const pending = session.adminCall(session.captureAdmin(), 'logs.recent', {}, { deadlineMs: 10 });
             void pending.catch(() => {});
             now = observed; child.send(answer(held[0]));
             if (expected === 0) { await assert.rejects(pending, (error: SessionError) => error.code === 'session_deadline_exceeded' && !error.sent); }

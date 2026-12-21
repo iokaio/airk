@@ -423,7 +423,7 @@ fn workbench_trail_distinguishes_empty_current_off_and_unsupported() -> Result<(
 }
 
 #[test]
-fn workbench_trail_roster_matches_owner_and_browser_scope() -> Result<()> {
+fn workbench_trail_roster_is_the_owners_and_keeps_its_scope() -> Result<()> {
     let temp = airk_host::test_support::tempdir()?;
     let control = temp.path().join("control");
     airk_ipc::endpoint::prepare_root(&control)?;
@@ -442,7 +442,7 @@ fn workbench_trail_roster_matches_owner_and_browser_scope() -> Result<()> {
 
     let context =
         ReadAttemptContext::for_standalone_tools_call(TRAIL_SESSIONS_TOOL, Default::default());
-    let browser = |scope: &Scope, caller| {
+    let read = |scope: &Scope, caller| {
         owner.read(
             &control,
             scope,
@@ -452,7 +452,7 @@ fn workbench_trail_roster_matches_owner_and_browser_scope() -> Result<()> {
             &context,
         )
     };
-    let full = browser(&scope, Caller::Browser)?;
+    let full = read(&scope, Caller::Owner)?;
     let native =
         owner.trail_sessions(&control, &scope, TrailSessionsQuery::default(), &|| Ok(()))?;
     assert_eq!(full, serde_json::to_value(native)?);
@@ -463,9 +463,9 @@ fn workbench_trail_roster_matches_owner_and_browser_scope() -> Result<()> {
     assert_eq!(full["scan_limited"], false);
 
     scope.roots.clear();
-    let narrowed = browser(&scope, Caller::Browser)?;
+    let narrowed = read(&scope, Caller::Owner)?;
     assert_eq!(narrowed["sessions"], json!([visible.session_id]));
-    assert!(browser(&scope, Caller::Loopback).is_err());
+    assert!(read(&scope, Caller::Loopback).is_err());
     Ok(())
 }
 

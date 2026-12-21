@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 mod browser_evidence;
-mod scoped_logs;
 use super::*;
 use airk_core::{
     identity::Sha256Digest,
@@ -570,7 +569,9 @@ async fn admin_local_trust_holds_on_real_loopback() -> anyhow::Result<()> {
     let port = held.port()?;
     let f = fixture(port)?;
     f.gateway.set_admin(Arc::new(AdminPlane::new(
-        Arc::new(|_| Box::pin(async { anyhow::bail!("unexpected native dispatch") })),
+        Arc::new(|_| {
+            Box::pin(async { Ok(airk_core::service::ControlResponse::ClientErrorRecorded {}) })
+        }),
         Incarnation::from_bytes([5; 16]),
     )));
 
@@ -582,17 +583,17 @@ async fn admin_local_trust_holds_on_real_loopback() -> anyhow::Result<()> {
         let authority = format!("localhost:{port}");
         let origin = format!("Origin: http://{authority}\r\n");
         let cross_alias = format!("Origin: http://127.0.0.1:{port}\r\n");
-        let path = "/admin/api/v1/call/workbench.client_inventory";
+        let path = "/admin/api/v1/call/service.health";
         for (method, path, host, origin, status, expected) in [
             ("GET", "/admin/", authority.as_str(), "", "200", "/admin/assets/app."),
-            ("POST", path, authority.as_str(), origin.as_str(), "200", "\"operation\":\"workbench.client_inventory\""),
+            ("POST", path, authority.as_str(), origin.as_str(), "200", "\"operation\":\"service.health\""),
             ("POST", path, authority.as_str(), cross_alias.as_str(), "403", "admin_origin_refused"),
             ("POST", path, authority.as_str(), "", "403", "admin_origin_refused"),
             ("POST", path, "other.invalid", origin.as_str(), "403", "admin_host_refused"),
         ] {
             let mut socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
             let (headers, body) = if method == "POST" {
-                ("Content-Type: application/json\r\nContent-Length: 2\r\n", "{}")
+                ("Content-Type: application/json\r\nContent-Length: 8\r\n", "\"health\"")
             } else {
                 ("", "")
             };

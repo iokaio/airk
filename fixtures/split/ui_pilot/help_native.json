@@ -16,19 +16,6 @@
         "status": "tool_result"
       },
       "request": {
-        "admin_body": {
-          "tools_call": {
-            "arguments": {
-              "max_bytes": 32768,
-              "start_line": 1
-            },
-            "response_mode": "terse",
-            "selection": "unselected",
-            "tool": "airk_help",
-            "usage_client": "unknown"
-          }
-        },
-        "admin_operation": "search.call",
         "cli_args": [
           "tools",
           "call",
@@ -57,20 +44,6 @@
         "status": "tool_result"
       },
       "request": {
-        "admin_body": {
-          "tools_call": {
-            "arguments": {
-              "max_bytes": 32768,
-              "start_line": 1,
-              "topic": "overview"
-            },
-            "response_mode": "terse",
-            "selection": "unselected",
-            "tool": "airk_help",
-            "usage_client": "unknown"
-          }
-        },
-        "admin_operation": "search.call",
         "cli_args": [
           "tools",
           "call",
@@ -99,20 +72,6 @@
         "status": "tool_result"
       },
       "request": {
-        "admin_body": {
-          "tools_call": {
-            "arguments": {
-              "max_bytes": 32768,
-              "start_line": 2,
-              "topic": "overview"
-            },
-            "response_mode": "terse",
-            "selection": "unselected",
-            "tool": "airk_help",
-            "usage_client": "unknown"
-          }
-        },
-        "admin_operation": "search.call",
         "cli_args": [
           "tools",
           "call",
@@ -141,20 +100,6 @@
         "status": "tool_result"
       },
       "request": {
-        "admin_body": {
-          "tools_call": {
-            "arguments": {
-              "max_bytes": 32768,
-              "start_line": 1,
-              "topic": "no-such-pilot-topic"
-            },
-            "response_mode": "terse",
-            "selection": "unselected",
-            "tool": "airk_help",
-            "usage_client": "unknown"
-          }
-        },
-        "admin_operation": "search.call",
         "cli_args": [
           "tools",
           "call",
@@ -183,20 +128,6 @@
         "status": "tool_result"
       },
       "request": {
-        "admin_body": {
-          "tools_call": {
-            "arguments": {
-              "max_bytes": 32768,
-              "start_line": 100000,
-              "topic": "overview"
-            },
-            "response_mode": "terse",
-            "selection": "unselected",
-            "tool": "airk_help",
-            "usage_client": "unknown"
-          }
-        },
-        "admin_operation": "search.call",
         "cli_args": [
           "tools",
           "call",
@@ -225,19 +156,6 @@
         "status": "tool_result"
       },
       "request": {
-        "admin_body": {
-          "tools_call": {
-            "arguments": {
-              "max_bytes": 32768,
-              "start_line": 1
-            },
-            "response_mode": "terse",
-            "selection": "unselected",
-            "tool": "airk_help",
-            "usage_client": "unknown"
-          }
-        },
-        "admin_operation": "search.call",
         "cli_args": [
           "tools",
           "call",
@@ -266,20 +184,6 @@
         "status": "tool_result"
       },
       "request": {
-        "admin_body": {
-          "tools_call": {
-            "arguments": {
-              "max_bytes": 32768,
-              "start_line": 1,
-              "topic": "overview"
-            },
-            "response_mode": "terse",
-            "selection": "unselected",
-            "tool": "airk_help",
-            "usage_client": "unknown"
-          }
-        },
-        "admin_operation": "search.call",
         "cli_args": [
           "tools",
           "call",

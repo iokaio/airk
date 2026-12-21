@@ -37,13 +37,11 @@ fn catalog_observation(
     let repeatable = matches!(
         operation,
         "catalog.page"
-            | "catalog.detail"
             | "catalog.preview"
             | "catalog.receipt"
             | "catalog.index_setup_draft"
             | "catalog.index_setup_receipt"
             | "catalog.source_draft"
-            | "catalog.source_observation"
             | "indexes.progress"
             | "indexes.status"
     );
@@ -376,17 +374,18 @@ impl Catalog<'_> {
             unknown || applied["result"]["receipt"] == receipt["result"]["receipt"],
             "original receipt changed: {applied} / {receipt}"
         );
-        let (status, detail) = self.both(
+        let detail = self.native_read(
             "catalog.detail",
-            &json!({"catalog_detail":{
-            "entity":{"kind":"project","id":id},"expected_catalog_revision":null}}),
+            json!({"catalog_detail":{
+                "entity":{"kind":"project","id":id},"expected_catalog_revision":null
+            }}),
         )?;
         let shown = self.service.ask(&["group", "show", id])?;
         ensure!(
-            status == 200 && shown["group"] == detail["result"]["detail"]["item"]["value"],
+            shown["group"] == detail["detail"]["item"]["value"],
             "group detail: {detail} {shown}"
         );
-        ensure!(detail["result"]["detail"]["item"]["value"]["name"] == "Catalog parity set");
+        ensure!(detail["detail"]["item"]["value"]["name"] == "Catalog parity set");
         Ok(())
     }
 
@@ -618,16 +617,12 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
         let binding = &receipt["request"]["registration"]["binding"];
         let mut editor = Editor::open(&service.control, service.fixture_discovery())?;
         let entity = serde_json::to_value(CatalogEntity::Index { id: index })?;
-        let (status, detail) = editor.call(
-            "catalog.detail",
-            &json!({"catalog_detail":{
-                "entity":entity,"expected_catalog_revision":null
-            }}),
-        )?;
+        let detail = serde_json::to_value(service.request(serde_json::from_value(
+            json!({"catalog_detail":{"entity":entity,"expected_catalog_revision":null}}),
+        )?))?;
         ensure!(
-            status == 200
-                && detail["result"]["detail"]["item"]["value"]["id"] == json!(index)
-                && detail["result"]["detail"]["item"]["value"]["tombstone"] == false,
+            detail["detail"]["item"]["value"]["id"] == json!(index)
+                && detail["detail"]["item"]["value"]["tombstone"] == false,
             "Management detail after setup: {detail}"
         );
         let progress_request = json!({"progress":{"project":binding}});
@@ -724,7 +719,7 @@ fn scope_status(packet: &Value, index: airk_core::index_catalog::IndexId) -> Res
 }
 
 #[test]
-fn catalog_pages_and_project_settings_match_across_transports() -> Result<()> {
+fn catalog_pages_and_reviewed_changes_match_across_transports() -> Result<()> {
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let extra = tempfile::tempdir()?;
@@ -758,18 +753,11 @@ fn catalog_pages_and_project_settings_match_across_transports() -> Result<()> {
         catalog.catalog_pages()?;
         catalog.create_set_and_recover()?;
         service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(120))?;
-        let binding = service.project.binding.to_string();
         snapshot::retained(
             &mut catalog,
             &service,
             snapshot::Read::Health,
             json!("health"),
-        )?;
-        snapshot::retained(
-            &mut catalog,
-            &service,
-            snapshot::Read::Workers,
-            json!({"workers":{"projects":[binding,secondary.binding]}}),
         )?;
         for project in [service.project.binding, secondary.binding] {
             snapshot::retained(
@@ -778,27 +766,6 @@ fn catalog_pages_and_project_settings_match_across_transports() -> Result<()> {
                 snapshot::Read::Progress,
                 json!({"progress":{"project":project}}),
             )?;
-        }
-        for view in [
-            "extraction_policy",
-            "roots",
-            "scan_limits",
-            "quota_policy",
-            "quota_status",
-        ] {
-            let input =
-                json!({"usage_document":{"project":binding,"read":{"settings":{"view":view}}}});
-            // The page asks for no usage document, so only the editor gets one.
-            let (status, envelope) = catalog.editor.call("usage.document", &input)?;
-            ensure!(
-                status == 200 && envelope["ok"] == true,
-                "settings {view}: {envelope}"
-            );
-            let (status, refused) = catalog.browser("usage.document", &input)?;
-            ensure!(
-                status == 404 && refused["error"]["code"] == "admin_operation_unknown",
-                "settings {view} in the browser: {refused}"
-            );
         }
         std::fs::write(extra.path().join("additional.md"), "Independent source.\n")?;
         catalog.before_setup(browse_root.path())?;

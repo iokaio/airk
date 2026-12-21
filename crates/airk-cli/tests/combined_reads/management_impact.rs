@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Live review and agent facts through the I4-owned service, in a window and in native Admin.
+//! Live review and agent facts through an I4-owned window and agent scope.
 use super::super::*;
 use airk_core::{
     agent_assist::settings::{SettingChange, SettingsApply},
@@ -77,9 +77,6 @@ fn management_impact_compares_live_i4_transports() -> Result<()> {
 struct Transports<'a> {
     control: &'a Path,
     window: pipe::Window,
-    admin: pipe::NativeAdmin,
-    /// The envelope of the grant that `admin` holds.
-    grant: Value,
 }
 
 impl<'a> Transports<'a> {
@@ -90,21 +87,10 @@ impl<'a> Transports<'a> {
     ) -> Result<Self> {
         let control = &fixture.control;
         let window = pipe::open_window(control, "Impact fixture", indexes, vec![project]).await?;
-        let mut admin = pipe::NativeAdmin::open(control).await?;
-        let grant = admin
-            .select(&serde_json::to_value(&window.selection)?)
-            .await?;
-        ensure!(grant["ok"] == true, "native Admin scope: {grant}");
-        Ok(Self {
-            control,
-            window,
-            admin,
-            grant,
-        })
+        Ok(Self { control, window })
     }
 
     async fn close(self) -> Result<()> {
-        self.admin.close().await?;
         pipe::close_window(self.control, &self.window).await
     }
 
@@ -115,10 +101,6 @@ impl<'a> Transports<'a> {
         disabled: bool,
         receipts: &mut Vec<Value>,
     ) -> Result<Value> {
-        let input = json!({"tools_call":{
-            "tool":tool,"arguments":args,"selection":"admin","response_mode":"full","usage_client":"unknown"
-        }});
-        let admin = self.admin.call("search.call", &input).await?["result"].clone();
         let native = crate::common::registry::request(
             self.control,
             ControlMethod::ToolsCall {
@@ -137,27 +119,11 @@ impl<'a> Transports<'a> {
                 serde_json::to_string(&native)?
             );
         };
-        receipts.push(
-            json!({"operation":tool,"arguments":args,"admin_request":input,"admin":admin,"native":native}),
-        );
-        ensure!(
-            admin["status"] == "tool_result",
-            "{tool} native Admin refused: {admin}"
-        );
+        receipts.push(json!({"operation":tool,"arguments":args,"native":native}));
         if disabled {
             assert_eq!(body(&native)?["error"]["code"], "tool_disabled", "{native}");
         }
-        let expected = comparison(&native, SelectionOwnerKind::Window)?;
-        let actual = comparison(&admin["result"], SelectionOwnerKind::Admin)?;
-        if let Some(difference) = first_difference(
-            &expected["structuredContent"],
-            &actual["structuredContent"],
-            "/structuredContent",
-        )
-        .or_else(|| first_difference(&expected, &actual, ""))
-        {
-            anyhow::bail!("{tool} native Admin differs at {difference}");
-        }
+        comparison(&native, SelectionOwnerKind::Window)?;
         Ok(native)
     }
 }
@@ -586,21 +552,17 @@ async fn verify_screen_context(
         EvidenceDraft, ScreenOperation, TurnDraft, TurnOutcome, freeze_turn,
     };
 
-    let admin_scope: Sha256Digest =
-        serde_json::from_value(read.grant["result"]["scope_identity"].clone())?;
-    let admin_read = receipts.last().context("live comparison receipt")?;
-    assert_eq!(
-        admin_read
-            .pointer("/admin/result/structuredContent/scope_observation/selection/scope_identity"),
-        Some(&json!(admin_scope))
-    );
     let editor_scope = read.window.scope_identity;
-    assert_eq!(admin_scope, editor_scope);
+    let observation = receipts.last().context("live window receipt")?;
+    assert_eq!(
+        observation.pointer("/native/structuredContent/scope_observation/selection/scope_identity"),
+        Some(&json!(editor_scope))
+    );
     let item_id = Incarnation::from_bytes([41; 16]);
     let text = serde_json::to_string_pretty(screen)?;
     let mut draft = TurnDraft {
         revision: Incarnation::from_bytes([42; 16]),
-        read_scope_id: admin_scope,
+        read_scope_id: editor_scope,
         destination: "I4 preparation only".into(),
         prompt: "Inspect the covering tests.".into(),
         history: vec![],
@@ -610,7 +572,7 @@ async fn verify_screen_context(
         evidence: vec![EvidenceDraft::screen(
             item_id,
             ScreenOperation::CoveringTests,
-            admin_scope,
+            editor_scope,
             text.clone(),
         )?],
     };
@@ -618,14 +580,14 @@ async fn verify_screen_context(
     let TurnOutcome::Ready { request, receipt } =
         freeze_turn(&draft, draft.revision, packet_id).outcome
     else {
-        anyhow::bail!("live native Admin screen scope did not prepare");
+        anyhow::bail!("live window screen scope did not prepare");
     };
     request.validate_with_origins(|_| false)?;
     assert_eq!(receipt.included_item_ids, [item_id]);
     let attachment: Value = serde_json::from_slice(request.attachment_bytes())?;
     assert_eq!(
         attachment["items"][0]["origin"]["screen_context"]["read_scope_id"],
-        json!(admin_scope)
+        json!(editor_scope)
     );
     let different = pipe::open_window(
         read.control,
@@ -635,29 +597,12 @@ async fn verify_screen_context(
     )
     .await?;
     draft.read_scope_id = different.scope_identity;
-    assert_ne!(draft.read_scope_id, admin_scope);
+    assert_ne!(draft.read_scope_id, editor_scope);
     assert!(matches!(
         freeze_turn(&draft, draft.revision, packet_id).outcome,
         TurnOutcome::Blocked { .. }
     ));
     pipe::close_window(read.control, &different).await?;
-    draft.read_scope_id = editor_scope;
-    draft.evidence = vec![EvidenceDraft::screen(
-        item_id,
-        ScreenOperation::CoveringTests,
-        editor_scope,
-        text,
-    )?];
-    let TurnOutcome::Ready { request, receipt } =
-        freeze_turn(&draft, draft.revision, packet_id).outcome
-    else {
-        anyhow::bail!("live Window screen scope did not prepare");
-    };
-    request.validate_with_origins(|_| false)?;
-    assert_eq!(receipt.included_item_ids, [item_id]);
-    receipts.push(
-        json!({"screen_context_admin_scope":read.grant,"screen_context_window_receipt":receipt,
-        "rebound_admin_item":"refused"}),
-    );
+    receipts.push(json!({"screen_context_window_receipt":receipt, "rebound_item":"refused"}));
     Ok(())
 }

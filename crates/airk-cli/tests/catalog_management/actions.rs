@@ -27,49 +27,6 @@ fn assert_index_name_refused_by_cli(output: &std::process::Output, native: &Valu
     Ok(())
 }
 
-// I3 public projection removes only the original native request keys and their
-// adjacent callers. Keep every other field, including opaque job extensions.
-fn source_public(mut raw: Value) -> Result<Value> {
-    let mut keys = Vec::new();
-    for path in [
-        "/observation/begin/request/key",
-        "/observation/begin/metadata/key",
-        "/observation/completion/key",
-    ] {
-        if let Some(key) = raw.pointer(path) {
-            serde_json::from_value::<airk_core::service::RequestKey>(key.clone())?;
-            keys.push(key.clone());
-        }
-    }
-    fn remove_private(value: &mut Value, keys: &[Value]) {
-        match value {
-            Value::Object(row) => {
-                let mut matched = false;
-                for field in ["key", "request_key"] {
-                    if row.get(field).is_some_and(|value| keys.contains(value)) {
-                        row.remove(field);
-                        matched = true;
-                    }
-                }
-                if matched {
-                    row.remove("caller");
-                }
-                for child in row.values_mut() {
-                    remove_private(child, keys);
-                }
-            }
-            Value::Array(items) => {
-                for item in items {
-                    remove_private(item, keys);
-                }
-            }
-            _ => {}
-        }
-    }
-    remove_private(&mut raw, &keys);
-    Ok(raw)
-}
-
 // Catalog source movement invalidates the previous evidence scope. Management
 // admission depends on quiet native jobs and their queued background phases.
 pub(super) fn wait_for_jobs(service: &common::Service) -> Result<()> {
@@ -145,22 +102,21 @@ impl Catalog<'_> {
     fn compare_read(&mut self, op: &str, input: Value) -> Result<Value> {
         let (status, envelope) = self.both(op, &input)?;
         ensure!(status == 200, "{op} refused: {envelope}");
-        let (code, rpc) = self.cli(&["service", "rpc", "--stdin"], &input)?;
+        let native = self.native_read(op, input.clone())?;
         ensure!(
-            code == 0 && rpc.len() == 1,
-            "expected one native CLI response for {op}"
-        );
-        let raw = rpc.into_iter().next().context("missing CLI result")?;
-        let public = if op == "catalog.source_observation" {
-            source_public(raw)?
-        } else {
-            raw
-        };
-        ensure!(
-            public == envelope["result"],
+            native == envelope["result"],
             "native CLI {op} public response differs for {input}"
         );
-        Ok(envelope["result"].clone())
+        Ok(native)
+    }
+
+    pub(super) fn native_read(&self, op: &str, input: Value) -> Result<Value> {
+        let (code, replies) = self.cli(&["service", "rpc", "--stdin"], &input)?;
+        ensure!(
+            code == 0 && replies.len() == 1,
+            "expected one native CLI response for {op}"
+        );
+        replies.into_iter().next().context("missing CLI result")
     }
 
     pub(super) fn before_setup(&mut self, root: &Path) -> Result<()> {
@@ -242,7 +198,7 @@ impl Catalog<'_> {
             "crossed setup receipt: {receipt}"
         );
         let id = current["index_id"].as_str().context("created index id")?;
-        let result = self.compare_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
+        let result = self.native_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
         let created = &result["detail"]["item"]["value"];
         let shown = self.service.ask(&["folder", "show", id])?;
         ensure!(
@@ -357,7 +313,7 @@ impl Catalog<'_> {
         // Prevent a scheduled folder watch from starting background indexing
         // between the source review and apply. The manual source jobs still run.
         service.watch_off()?;
-        let detail = self.compare_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
+        let detail = self.native_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
         ensure!(
             detail["detail"]["item"]["value"]["backing"]["binding"]
                 == service.project.binding.to_string(),
@@ -418,8 +374,9 @@ impl Catalog<'_> {
             let observe = json!({"catalog_source_change_observation":{"begin_operation":begin}});
             let until = Instant::now() + Duration::from_secs(60);
             loop {
-                let observation = self.http_ok("catalog.source_observation", observe.clone())?;
-                let saved = &observation["result"]["observation"];
+                let observation =
+                    self.native_read("catalog.source_observation", observe.clone())?;
+                let saved = &observation["observation"];
                 ensure!(
                     saved["begin"]["metadata"]["operation_id"] == *begin,
                     "source change observation differs from the accepted begin: {observation}"
@@ -436,7 +393,6 @@ impl Catalog<'_> {
                     "source change did not complete: {observation}"
                 );
             }
-            self.compare_read("catalog.source_observation", observe)?;
             let page_input = json!({"catalog_page":{"request":{"kind":"sources","index_id":id,"project_id":null,
                 "after":null,"expected_catalog_revision":self.revision()?,"limit":32,"max_bytes":49152}}});
             let page = self.compare_read("catalog.page", page_input.clone())?;

@@ -29,21 +29,13 @@ pub const MAX_REQUEST_BODY_BYTES: u64 = 64 * 1024;
 /// One opening name: 32 hexadecimal characters in a closed object.
 pub const MAX_OPENING_BODY_BYTES: u64 = 128;
 pub const MAX_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
-pub const MAX_STREAMS_PER_SESSION: usize = 2;
-pub const MAX_STREAMS: usize = 16;
-pub const STREAM_BUFFER_EVENTS: usize = 256;
-pub const STREAM_BUFFER_BYTES: usize = 1024 * 1024;
-pub const STREAM_SECONDS: u64 = 120;
-pub const EVENT_POLL_MS: u64 = 1_000;
-pub const NATIVE_EVENT_PAGE_LIMIT: usize = 32;
 pub const MAX_ADMIN_REQUESTS: usize = MAX_SESSIONS;
 pub const MAX_ASSET_NAME_BYTES: usize = 128;
 pub const MAX_OPERATION_BYTES: usize = 64;
 /// U98: the typed confirmation text of a destructive call.
 pub const MAX_CONFIRM_TEXT_BYTES: usize = 256;
-/// Review custody per session. Ordinary preview tokens retain their existing
-/// eviction policy; reserved receipt-only recovery custody (§4.4.1) must not
-/// be evicted to admit a mutation. The capacity is unchanged.
+/// Review custody per session. An ordinary preview token may be evicted for a
+/// newer one. A pending or prepared mutation may not.
 pub const MAX_REVIEWS_PER_SESSION: usize = 32;
 
 pub const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
@@ -198,8 +190,7 @@ pub enum AdminCode {
     /// not hold (another session, logout, restart, eviction). Run the review
     /// again (U98).
     AdminReviewUnknown,
-    /// Receipt-only recovery custody could not be reserved before dispatch.
-    /// Nothing was sent; the existing review capacity is not enlarged.
+    /// Custody could not be reserved before dispatch. Nothing was sent.
     AdminReviewCapacity,
     /// A destructive call's typed text does not equal the target's current
     /// display name, or its digest does not match the review (U98).
@@ -337,9 +328,6 @@ pub struct ReviewedCall {
 pub struct MutationPreparation {
     #[schemars(schema_with = "schema::incarnation")]
     pub preparation: String,
-    /// The exact native receipt read available after uncertainty. Absence is
-    /// honest lack of a canonical receipt, never permission to replay.
-    pub receipt_operation: Option<String>,
 }
 
 /// Explicit dispatch after the client has retained the preparation handle.
@@ -388,26 +376,15 @@ pub struct FailureEnvelope {
     #[schemars(schema_with = "schema::constant_false")]
     pub ok: bool,
     pub error: ErrorBody,
-    /// Receipt-only recovery handle for an unknown generated mutation
-    /// (§4.4.1). It holds the original identity in this admin session and
-    /// never authorizes another mutation or a different receipt operation.
+    /// The handle of a prepared mutation whose outcome is unknown (§4.4.1).
+    /// It never authorizes another mutation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "schema::incarnation_option")]
     pub review: Option<String>,
 }
 
-/// The initial, reviewed generated-mutation recovery applicability (§4.4.1).
-/// A handle may restore its identity only into this matching read operation;
-/// ordinary U98 review tokens retain their existing applicability.
-pub fn recovery_receipt(operation: &str) -> Option<&'static str> {
-    match operation {
-        "catalog.policy_resume" => Some("catalog.policy_resume_receipt"),
-        _ => None,
-    }
-}
-
 /// Existing unknown-outcome codes whose failure envelope is unavailable,
-/// nonretryable and may carry a receipt-only handle when applicable. This is
+/// nonretryable and may carry the handle of a prepared mutation. This is
 /// envelope validation, not classification of a native control response.
 pub fn is_unknown_outcome_code(code: &str) -> bool {
     matches!(
@@ -520,39 +497,6 @@ impl FailureEnvelope {
     }
 }
 
-/// One NDJSON line of `/admin/api/v1/events`. Cursors are opaque and scoped
-/// to the service instance and the session.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum StreamLine {
-    Event {
-        cursor: String,
-        event: serde_json::Value,
-    },
-    /// Re-read current state; a gap is never reported as history.
-    Resync { reason: StreamResync },
-    /// The server ends the stream (after `STREAM_SECONDS`); reconnect with the
-    /// last cursor. A struct variant, so an unknown field is refused.
-    Closing {},
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum StreamResync {
-    Overflow,
-    NativeGap,
-    ServiceRestarted,
-    SessionExpired,
-    SessionEnded,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EventStreamRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-}
-
 fn admin_cookies(headers: &[String]) -> impl Iterator<Item = &str> {
     headers
         .iter()
@@ -652,7 +596,6 @@ pub enum Route {
     Call {
         operation: String,
     },
-    Events,
     /// Take the scope and query the CLI handed over, once.
     Opening,
     Logout,
@@ -660,10 +603,7 @@ pub enum Route {
 
 impl Route {
     pub fn is_api(&self) -> bool {
-        matches!(
-            self,
-            Self::Call { .. } | Self::Events | Self::Opening | Self::Logout
-        )
+        matches!(self, Self::Call { .. } | Self::Opening | Self::Logout)
     }
 
     pub fn body_limit(&self) -> u64 {
@@ -718,7 +658,6 @@ pub fn route(target: &[u8]) -> PathMatch {
         "/admin" | "/admin/" => Some(Route::Page {
             page: Page::Landing,
         }),
-        "/admin/api/v1/events" => Some(Route::Events),
         local::SESSION_OPENING => Some(Route::Opening),
         local::SESSION_LOGOUT => Some(Route::Logout),
         _ => {
@@ -749,7 +688,6 @@ pub fn route(target: &[u8]) -> PathMatch {
 #[serde(rename_all = "snake_case")]
 pub enum ResponseKind {
     Api,
-    Events,
     /// The shell document.
     Shell,
     Asset,
@@ -778,7 +716,6 @@ pub fn response_headers(kind: ResponseKind) -> Vec<(&'static str, &'static str)>
     ));
     match kind {
         ResponseKind::Api => headers.push(("content-type", "application/json")),
-        ResponseKind::Events => headers.push(("content-type", "application/x-ndjson")),
         ResponseKind::Shell => headers.push(("content-type", "text/html; charset=utf-8")),
         ResponseKind::Redirect => headers.push(("location", "/admin/")),
         ResponseKind::Asset => {}

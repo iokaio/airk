@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admin plane state and handler rules with a manual clock and fixed random
 //! bytes; no listener, no sleeps.
-mod event_stream;
 mod preparation;
-mod scoped_log_cases;
 mod session_permit;
-mod ui_pilot_cases;
 mod watch_state;
 use super::*;
 use airk_endpoint::admin_contract::MAX_SESSIONS;
@@ -310,7 +307,7 @@ async fn answer(
                     Some(&slot),
                     request.into_body(),
                     // The private slot is a native owner session.
-                    SelectedReadCaller::NativeOwner,
+                    Caller::NativeOwner,
                 )
                 .await
                 .unwrap_or_else(refusal)
@@ -395,6 +392,7 @@ async fn static_routes_require_a_local_credential_and_carry_the_contract_headers
     for (method, target) in [
         ("GET", "/admin/launch"),
         ("POST", "/admin/api/v1/session"),
+        ("POST", "/admin/api/v1/events"),
         ("POST", "/admin/api/v1/workbench/bootstrap"),
         ("POST", "/admin/api/v1/workbench/renew"),
     ] {
@@ -525,34 +523,64 @@ async fn an_address_of_an_earlier_release_leads_to_the_landing_page() {
     }
 }
 
-/// The browser lost these reads with the pages that used them. The editor
-/// still calls them through its own protected entry.
+/// No page and no extension calls these operations. The browser and the
+/// editor's protected entry both answer that the operation is unknown.
 #[tokio::test]
-async fn a_browser_cannot_call_the_reads_of_the_removed_pages() {
-    let (plane, _) = plane(1);
+async fn an_operation_without_a_client_is_unknown_to_both_entries() {
+    let (plane, sent, _) = scripted_plane(Vec::new());
+    let (cookie, csrf) = private_slot(&plane);
     for operation in [
         "search.call",
         "search.select_scope",
         "usage.document",
         "logs.project_recent",
+        "workbench.client_inventory",
+        "events.page",
+        "indexes.configure",
+        "jobs.retry",
+        "catalog.policy_resume",
     ] {
-        let (status, _, body) = answer(
-            &plane,
-            request(
-                "POST",
-                &format!("/admin/api/v1/call/{operation}"),
-                &[HOST, ORIGIN, JSON],
-                "{}",
-            ),
-            PeerProof::SameUser,
-        )
-        .await;
-        assert_eq!(
-            (status, code_of(&body).as_str()),
-            (404, "admin_operation_unknown"),
-            "{operation}"
-        );
+        let path = format!("/admin/api/v1/call/{operation}");
+        for call in [
+            request("POST", &path, &[HOST, ORIGIN, JSON], "{}"),
+            api_call(&cookie, &csrf, operation, "{}"),
+        ] {
+            let (status, _, body) = answer(&plane, call, PeerProof::SameUser).await;
+            assert_eq!(
+                (status, code_of(&body).as_str()),
+                (404, "admin_operation_unknown"),
+                "{operation}"
+            );
+        }
     }
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+/// Sixteen API calls run at once. The next one is told to come back, and a
+/// finished call returns its place.
+#[tokio::test]
+async fn the_request_budget_bounds_api_calls_and_returns_with_each_reply() {
+    let (plane, _, _) = scripted_plane(vec![Some(ControlResponse::ClientErrorRecorded {})]);
+    let mut permits: Vec<_> = (0..16)
+        .map(|_| plane.admit_admin_request().unwrap())
+        .collect();
+    let health = || {
+        request(
+            "POST",
+            "/admin/api/v1/call/service.health",
+            &[HOST, ORIGIN, JSON],
+            "\"health\"",
+        )
+    };
+    let (status, _, body) = answer(&plane, health(), PeerProof::SameUser).await;
+    assert_eq!(
+        (status, code_of(&body).as_str()),
+        (503, "admin_stream_limit")
+    );
+    permits.pop();
+    let (status, _, _) = answer(&plane, health(), PeerProof::SameUser).await;
+    assert_eq!(status, 200);
+    assert!(plane.admit_admin_request().is_ok());
 }
 
 #[tokio::test]
@@ -624,6 +652,17 @@ fn native_answers_keep_the_complete_response() {
     assert_eq!(
         (status, envelope["error"]["code"].as_str()),
         (409, Some("agent_refused"))
+    );
+    // A typed retry keeps its own delay.
+    let (status, envelope) = runtime.block_on(read(native(
+        "agents.verify",
+        ControlResponse::registry_busy(),
+    )));
+    assert_eq!(status, 409);
+    assert_eq!(
+        envelope["error"],
+        json!({"code": "registry_busy", "class": "refused", "retryable": true, "retry_after_ms": 100,
+            "native": {"status": "retry", "code": "registry_busy", "retry_after_ms": 100}})
     );
     let (status, envelope) = runtime.block_on(read(native(
         "service.health",
@@ -714,11 +753,7 @@ async fn envelope(plane: &AdminPlane, request: Request<Full<Bytes>>) -> (u16, Va
         && operation.as_deref().is_some_and(|operation| {
             matches!(
                 operation,
-                "jobs.retry"
-                    | "catalog.policy_resume"
-                    | "recovery.plan_create"
-                    | "service.stop"
-                    | "service.restart"
+                "recovery.plan_create" | "service.stop" | "service.restart"
             )
         })
         && let Ok(ack) =
@@ -776,7 +811,7 @@ async fn custody_envelope(
             operation,
             Some(cookie),
             Full::new(Bytes::from(body.to_string())),
-            SelectedReadCaller::Browser,
+            Caller::Http,
         )
         .await
         .unwrap_or_else(refusal);
@@ -792,7 +827,7 @@ async fn custody_envelope(
                 operation,
                 Some(cookie),
                 Full::new(Bytes::from(json!({"prepared":retained}).to_string())),
-                SelectedReadCaller::Browser,
+                Caller::Http,
             )
             .await
             .unwrap_or_else(refusal);
@@ -852,22 +887,6 @@ fn error_code(reply: &Value) -> String {
         .to_owned()
 }
 
-fn grant_body(index: &str, revision: u64) -> String {
-    json!({"admin_scope_grant": {"selection": {
-        "namespace": "0a".repeat(16),
-        "expected_catalog_revision": revision,
-        "index_ids": [index],
-        "project_ids": ["prj_02020202020202020202020202020202"],
-    }}})
-    .to_string()
-}
-
-fn search_body() -> String {
-    json!({"tools_call": {"tool": "airk_search", "arguments": {"query": "q"},
-        "selection": "admin", "response_mode": "terse", "usage_client": "unknown"}})
-    .to_string()
-}
-
 #[tokio::test]
 async fn mutations_answer_with_a_server_generated_request() {
     let (plane, sent, _) = scripted_plane(vec![Some(ControlResponse::ClientErrorRecorded {})]);
@@ -888,9 +907,9 @@ async fn mutations_answer_with_a_server_generated_request() {
     assert_eq!(*sent.lock().unwrap(), [pause]);
     // A browser never supplies a key: refused before anything is sent.
     let lifecycle = json!({"lifecycle": {"action": "stop", "caller": "c1".repeat(16)}});
-    let retry = json!({"retry": {"id": "3b".repeat(32),
+    let restart = json!({"lifecycle": {"action": "restart",
         "key": {"namespace": "0a".repeat(16), "epoch": 1, "nonce": "c2".repeat(16)}}});
-    for (operation, body) in [("service.stop", lifecycle), ("jobs.retry", retry)] {
+    for (operation, body) in [("service.stop", lifecycle), ("service.restart", restart)] {
         let (status, reply) = envelope(
             &plane,
             api_call(&cookie, &csrf, operation, &body.to_string()),
@@ -939,134 +958,12 @@ async fn keyed_mutations_fill_the_key_from_the_service_epoch() {
     );
 }
 
-#[tokio::test]
-async fn the_admin_grant_belongs_to_its_session() {
-    let (plane, sent, catalog) = scripted_plane(Vec::new());
-    let (cookie, csrf) = private_slot(&plane);
-    let search = |cookie: &str, csrf: &str| api_call(cookie, csrf, "search.call", &search_body());
-    // No grant yet: the search is refused, typed.
-    let (status, reply) = envelope(&plane, search(&cookie, &csrf)).await;
-    assert_eq!(
-        (status, error_code(&reply).as_str()),
-        (409, "admin_scope_not_granted")
-    );
-    let (status, reply) = envelope(
-        &plane,
-        api_call(
-            &cookie,
-            &csrf,
-            "search.select_scope",
-            &grant_body(GRANTED_INDEX, 12),
-        ),
-    )
-    .await;
-    assert_eq!(status, 200, "{reply}");
-    assert_eq!(
-        reply["result"],
-        json!({"status": "admin_scope_granted", "scope_identity": "5c".repeat(32),
-            "catalog_revision": 12, "expires_at_ms": SESSION_IDLE_MS})
-    );
-    // A failed grant leaves the previous one.
-    let (status, reply) = envelope(
-        &plane,
-        api_call(
-            &cookie,
-            &csrf,
-            "search.select_scope",
-            &grant_body("idx_0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f", 12),
-        ),
-    )
-    .await;
-    assert_eq!(
-        (status, error_code(&reply).as_str()),
-        (409, "scoped_read_unavailable")
-    );
-    // Granted: the read under it waits for the in-memory grant admission.
-    let (status, reply) = envelope(&plane, search(&cookie, &csrf)).await;
-    assert_eq!(
-        (status, error_code(&reply).as_str()),
-        (503, "not_yet_served")
-    );
-    // A catalog change since the grant makes it stale.
-    catalog.store(13, Ordering::SeqCst);
-    let (status, reply) = envelope(&plane, search(&cookie, &csrf)).await;
-    assert_eq!(
-        (status, error_code(&reply).as_str()),
-        (409, "scoped_read_unavailable")
-    );
-    catalog.store(12, Ordering::SeqCst);
-    // Another session has no grant.
-    let (other_cookie, other_csrf) = private_slot(&plane);
-    let (status, reply) = envelope(&plane, search(&other_cookie, &other_csrf)).await;
-    assert_eq!(
-        (status, error_code(&reply).as_str()),
-        (409, "admin_scope_not_granted")
-    );
-    // The browser never names a project, catalog grant or window instead.
-    let project = json!({"tools_call": {"tool": "airk_search", "arguments": {},
-        "selection": {"project": {"binding": "ab".repeat(32)}},
-        "response_mode": "terse", "usage_client": "unknown"}});
-    let (status, _) = envelope(
-        &plane,
-        api_call(&cookie, &csrf, "search.call", &project.to_string()),
-    )
-    .await;
-    assert_eq!(status, 400);
-    // Closing the private slot drops its grant.
-    assert!(plane.secrets().sessions.remove(&cookie));
-    assert!(plane.secrets().sessions.grant(&cookie, 0).is_none());
-    assert!(sent.lock().unwrap().is_empty());
-}
-
-#[test]
-fn grants_end_with_their_session_and_never_cross_instances() {
-    let instance = Incarnation::from_bytes([1; 16]);
-    let mut sessions = secrets::Sessions::new(instance);
-    let minted = sessions.create(&[1; 32], &[2; 32], 0);
-    let grant = |instance| secrets::Grant {
-        selection: WindowScopeSelection {
-            namespace: Incarnation::from_bytes([0x0a; 16]),
-            expected_catalog_revision: CatalogRevision::try_from(12).unwrap(),
-            index_ids: vec![GRANTED_INDEX.parse().unwrap()],
-            project_ids: Vec::new(),
-        },
-        scope_identity: Sha256Digest::from_bytes([0x5c; 32]),
-        catalog_revision: CatalogRevision::try_from(12).unwrap(),
-        instance,
-        selection_ref: None,
-    };
-    // A grant checked by another instance is never stored.
-    assert_eq!(
-        sessions.set_grant(&minted.cookie, grant(Incarnation::from_bytes([2; 16])), 1),
-        None
-    );
-    assert!(sessions.grant(&minted.cookie, 1).is_none());
-    assert_eq!(
-        sessions.set_grant(&minted.cookie, grant(instance), 1),
-        Some(SESSION_IDLE_MS)
-    );
-    assert!(sessions.grant(&minted.cookie, 2).is_some());
-    // Idle expiry ends the session and its grant.
-    assert!(
-        sessions
-            .grant(&minted.cookie, 1 + SESSION_IDLE_MS)
-            .is_none()
-    );
-    // An unknown session has nothing to bind to.
-    let unknown = secrets::secret_text(&[9; 32]);
-    assert_eq!(sessions.set_grant(&unknown, grant(instance), 2), None);
-    // A restarted service (a new instance) knows no session or grant.
-    let mut restarted = secrets::Sessions::new(Incarnation::from_bytes([2; 16]));
-    assert!(restarted.grant(&minted.cookie, 2).is_none());
-}
-
 /// The reviewed mapping (contracts §4.3 amendment), written out by hand.
 #[test]
 fn rows_without_a_control_method_follow_the_reviewed_mapping() {
     use operations::{MAPPINGS, Served, served};
-    let expected: [(&str, Served); 5] = [
+    let expected: [(&str, Served); 4] = [
         ("LogsExport", Served::Equivalent("Logs")),
-        ("WorkbenchClientInventory", Served::ClientInventory),
         ("IndexStatus", Served::Local),
         ("EvidenceRead", Served::Local),
         ("LocationTree", Served::Local),
@@ -1095,10 +992,6 @@ fn rows_without_a_control_method_follow_the_reviewed_mapping() {
             Served::Equivalent(method) => {
                 assert!(!is_variant(&row.method), "{}", row.operation);
                 assert!(is_variant(method), "{}", row.operation);
-            }
-            Served::ClientInventory => {
-                assert!(!is_variant(&row.method), "{}", row.operation);
-                assert_eq!(row.operation, contract::local::CLIENT_INVENTORY_OPERATION);
             }
             // The evidence rows name native methods, but only their own route may call them.
             Served::Local => assert_eq!(
@@ -1477,83 +1370,16 @@ fn r04_native_outcome_fixture_has_the_independent_case_roster() {
         names,
         [
             "catalog_unknown",
-            "source_resolution_unknown",
             "source_change_busy",
             "job_accepted",
             "catalog_completed"
         ]
     );
-    let receipt_cases = fixture["recovery_receipts"].as_array().unwrap();
-    let names: Vec<&str> = receipt_cases
-        .iter()
-        .map(|case| case["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["policy_known_accepted", "policy_receipt_missing"]);
-    let identity = secrets::Review {
-        token: "5f".repeat(16).parse().unwrap(),
-        caller: Some(json!("04".repeat(16))),
-        key: json!({"namespace": "0a".repeat(16), "epoch": 7, "nonce": "05".repeat(16)}),
-        purpose: secrets::ReviewPurpose::Ordinary,
-    };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
-    for case in receipt_cases {
-        let response = r04_response(&case["response"]);
-        match &response {
-            ControlResponse::CatalogPolicyResumeReceipt {
-                index_id,
-                operation_id,
-                receipt: Some(receipt),
-                ..
-            } => {
-                receipt.configuration.request.validate().unwrap();
-                assert_eq!(receipt.job.kind, airk_core::service::JobKind::Configure);
-                let airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy {
-                    policy,
-                    operation_id: accepted_operation,
-                } = &receipt.configuration.request.configuration
-                else {
-                    panic!("policy resume fixture must retain its actual native action");
-                };
-                assert_eq!(policy.index_id, *index_id);
-                assert_eq!(*accepted_operation, *operation_id);
-                assert_eq!(receipt.job.project, policy.owner_binding);
-            }
-            ControlResponse::CatalogPolicyResumeReceipt { receipt: None, .. } => {}
-            _ => panic!("unexpected recovery receipt fixture {}", case["name"]),
-        }
-        let result = native_request(
-            case["operation"].as_str().unwrap(),
-            response,
-            None,
-            Some(&identity),
-        );
-        assert_eq!(result.status().as_u16(), 200);
-        let body = runtime
-            .block_on(result.into_body().collect())
-            .unwrap()
-            .to_bytes();
-        let envelope: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            envelope["result"], case["expect"]["native"],
-            "{}",
-            case["name"]
-        );
-        assert!(envelope.get("request").is_none());
-        assert!(envelope.get("review").is_none());
-        assert!(case["expect"]["resolved"].is_boolean());
-    }
 }
 
 #[tokio::test]
 async fn r04_catalog_unknown_is_not_a_completed_admin_mutation() {
     r04_through_handler("catalog_unknown").await;
-}
-
-#[tokio::test]
-async fn r04_source_resolution_unknown_is_not_a_completed_admin_mutation() {
-    r04_through_handler("source_resolution_unknown").await;
 }
 
 #[tokio::test]
@@ -1654,13 +1480,11 @@ async fn r04_unknown_apply_keeps_the_existing_receipt_identity_without_replay() 
     );
 }
 
-fn r04_recovery_body() -> Value {
-    json!({"catalog_policy_resume": {"index_id": GRANTED_INDEX, "operation_id": "2b".repeat(16)}})
-}
+/// The body of a mutation that is prepared before it is submitted.
+const PREPARED: &str = "service.stop";
 
-fn r04_recovery_read(token: &str) -> Value {
-    let method = json!({"catalog_policy_resume_receipt": {"index_id": GRANTED_INDEX, "operation_id": "2b".repeat(16)}});
-    json!({"method": method, "review": token})
+fn r04_prepared_body() -> Value {
+    json!({"lifecycle": {"action": "stop"}})
 }
 
 fn r04_unknown_metadata() -> ControlResponse {
@@ -1669,46 +1493,6 @@ fn r04_unknown_metadata() -> ControlResponse {
     ControlResponse::Failure {
         code: "catalog_metadata_saved_outcome_unknown".into(),
     }
-}
-
-fn r04_recovery_reply() -> ControlResponse {
-    let key = json!({"namespace": "0a".repeat(16), "epoch": 7, "nonce": "05".repeat(16)});
-    let body = json!({"status": "catalog_policy_resume_receipt", "index_id": GRANTED_INDEX,
-        "operation_id": "2b".repeat(16), "caller": "04".repeat(16), "key": key,
-        "expired": false, "receipt": null});
-    r04_response(&body)
-}
-
-fn r04_known_recovery_reply() -> ControlResponse {
-    let fixture = r04_fixture();
-    let name = "policy_known_accepted";
-    r04_response(
-        &fixture["recovery_receipts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|case| case["name"] == name)
-            .unwrap()["response"],
-    )
-}
-
-fn r04_policy_success() -> ControlResponse {
-    let value = json!({"status": "catalog_policy_resumed", "index_id": GRANTED_INDEX,
-        "accepted_job_id": "3b".repeat(32), "status_basis": "current_policy",
-        "snapshot": {"schema": 1, "operation_id": "2b".repeat(16),
-            "policy": {"schema": "airk.source-policy/1", "index_id": GRANTED_INDEX,
-                "owner_binding": "ab".repeat(32), "namespace": "collections-1.4", "collection": "docs", "epoch": 1,
-                "roots": [{"id": "src_01010101010101010101010101010101", "canonical_path": "/fiction/docs", "aliases": [], "owner": true}],
-                "positive_includes": null, "denies": []},
-            "job": "3b".repeat(32), "application": null, "application_job": null, "last_error": null},
-        "job": {"id": "3b".repeat(32), "project": "ab".repeat(32), "kind": "configure", "state": "pending",
-            "fencing_generation": 0, "attempts": 0, "outcome": null}});
-    let response = r04_response(&value);
-    let ControlResponse::CatalogPolicyResumed { snapshot, .. } = &response else {
-        unreachable!()
-    };
-    snapshot.validate().unwrap();
-    response
 }
 
 fn r04_recovery_plane(
@@ -1746,113 +1530,73 @@ fn r04_handle(status: u16, reply: &Value, native: bool) -> String {
     }
     let token = reply["review"]
         .as_str()
-        .expect("unknown generated mutation retains its receipt identity");
+        .expect("an unknown mutation keeps the handle of its preparation");
     assert_eq!(token.len(), 32);
     let decoded: FailureEnvelope = serde_json::from_value(reply.clone()).unwrap();
     decoded.validate().unwrap();
     token.to_owned()
 }
 
-async fn r04_unknown_generated_pair(lost: bool) {
-    let mut script = vec![Some(epoch(7))];
-    if lost {
-        script.extend([None, None]);
-    } else {
-        script.push(Some(r04_unknown_metadata()));
-    }
-    script.push(Some(r04_known_recovery_reply()));
-    let (plane, sent, _) = r04_recovery_plane(script);
-    let (cookie, csrf) = private_slot(&plane);
-    let (status, reply) = envelope(
-        &plane,
-        api_call(
-            &cookie,
-            &csrf,
-            "catalog.policy_resume",
-            &r04_recovery_body().to_string(),
-        ),
-    )
-    .await;
-    let token = r04_handle(status, &reply, !lost);
-    assert_eq!(plane.secrets().sessions.review_count(&cookie), 1);
-    let sent_before = sent.lock().unwrap().len();
-    if lost {
-        let sent = sent.lock().unwrap();
-        assert_eq!(sent.len(), 3);
+/// The handle of a lost change asks about that change and nothing else.
+#[tokio::test]
+async fn r04_an_unknown_change_keeps_its_custody_without_replay() {
+    for lost in [false, true] {
+        let mut script = vec![Some(epoch(7))];
+        if lost {
+            script.extend([None, None]);
+        } else {
+            script.push(Some(r04_unknown_metadata()));
+        }
+        let (plane, sent, _) = r04_recovery_plane(script);
+        let (cookie, csrf) = private_slot(&plane);
+        let (status, reply) = envelope(
+            &plane,
+            api_call(&cookie, &csrf, PREPARED, &r04_prepared_body().to_string()),
+        )
+        .await;
+        let token = r04_handle(status, &reply, !lost);
+        assert_eq!(plane.secrets().sessions.review_count(&cookie), 1);
+        let sent_before = sent.lock().unwrap().len();
+        if lost {
+            let sent = sent.lock().unwrap();
+            assert_eq!(sent.len(), 3);
+            assert_eq!(
+                sent[1], sent[2],
+                "native resend retains the exact original identity"
+            );
+        }
+        // It is no review of another change.
+        let mut mutation = r04_fixture()["review"]["apply"].clone();
+        mutation["review"] = json!(token);
+        let (status, reply) = envelope(
+            &plane,
+            api_call(&cookie, &csrf, "catalog.apply", &mutation.to_string()),
+        )
+        .await;
         assert_eq!(
-            sent[1], sent[2],
-            "native resend retains the exact original identity"
+            (status, error_code(&reply).as_str()),
+            (400, "admin_review_unknown")
+        );
+        let recover = json!({"recover": token}).to_string();
+        let (foreign_cookie, foreign_csrf) = private_slot(&plane);
+        let (status, reply) = envelope(
+            &plane,
+            api_call(&foreign_cookie, &foreign_csrf, PREPARED, &recover),
+        )
+        .await;
+        assert_eq!(
+            (status, error_code(&reply).as_str()),
+            (400, "admin_review_unknown")
+        );
+        let (status, reply) = envelope(&plane, api_call(&cookie, &csrf, PREPARED, &recover)).await;
+        assert_eq!(r04_handle(status, &reply, false), token);
+        assert_eq!(plane.secrets().sessions.review_count(&cookie), 1);
+        assert_eq!(
+            sent.lock().unwrap().len(),
+            sent_before,
+            "asking again never repeats the change"
         );
     }
-    let mut mutation = r04_fixture()["review"]["apply"].clone();
-    mutation["review"] = json!(token);
-    let (status, reply) = envelope(
-        &plane,
-        api_call(&cookie, &csrf, "catalog.apply", &mutation.to_string()),
-    )
-    .await;
-    assert_eq!(
-        (status, error_code(&reply).as_str()),
-        (400, "admin_review_unknown")
-    );
-    let (foreign_cookie, foreign_csrf) = private_slot(&plane);
-    let receipt = json!({"recover":token});
-    let receipt_operation = "catalog.policy_resume";
-    let (status, reply) = envelope(
-        &plane,
-        api_call(
-            &foreign_cookie,
-            &foreign_csrf,
-            receipt_operation,
-            &receipt.to_string(),
-        ),
-    )
-    .await;
-    assert_eq!(
-        (status, error_code(&reply).as_str()),
-        (400, "admin_review_unknown")
-    );
-    assert_eq!(
-        sent.lock().unwrap().len(),
-        sent_before,
-        "invalid custody restores nothing to native dispatch"
-    );
-    let (status, reply) = envelope(
-        &plane,
-        api_call(&cookie, &csrf, receipt_operation, &receipt.to_string()),
-    )
-    .await;
-    assert_eq!(status, 200, "{reply}");
-    assert_eq!(reply["result"]["operation_id"], "2b".repeat(16));
-    assert_eq!(reply["result"]["expired"], false);
-    assert!(reply["result"].get("caller").is_none());
-    assert!(reply["result"].get("key").is_none());
-    assert!(
-        reply.get("review").is_none(),
-        "a receipt lookup issues no new mutation authority"
-    );
-    let sent = sent.lock().unwrap();
-    assert_eq!(
-        sent.len(),
-        sent_before + 1,
-        "only the receipt was sent after the unknown outcome"
-    );
-    let variant = "catalog_policy_resume_receipt";
-    assert_eq!(sent.last().unwrap()[variant]["caller"], "04".repeat(16));
-    assert_eq!(
-        sent.last().unwrap()[variant]["key"],
-        json!({"namespace": "0a".repeat(16), "epoch": 7, "nonce": "05".repeat(16)})
-    );
-}
-
-#[tokio::test]
-async fn r04_policy_native_unknown_can_only_read_its_original_receipt() {
-    r04_unknown_generated_pair(false).await;
-}
-
-#[tokio::test]
-async fn r04_policy_double_lost_replies_keep_the_original_receipt_identity() {
-    r04_unknown_generated_pair(true).await;
 }
 
 #[tokio::test]
@@ -1866,24 +1610,14 @@ async fn r04_recovery_capacity_refuses_before_another_generated_effect() {
     for _ in 0..contract::MAX_REVIEWS_PER_SESSION {
         let (status, reply) = envelope(
             &plane,
-            api_call(
-                &cookie,
-                &csrf,
-                "catalog.policy_resume",
-                &r04_recovery_body().to_string(),
-            ),
+            api_call(&cookie, &csrf, PREPARED, &r04_prepared_body().to_string()),
         )
         .await;
         r04_handle(status, &reply, true);
     }
     let (status, reply) = envelope(
         &plane,
-        api_call(
-            &cookie,
-            &csrf,
-            "catalog.policy_resume",
-            &r04_recovery_body().to_string(),
-        ),
+        api_call(&cookie, &csrf, PREPARED, &r04_prepared_body().to_string()),
     )
     .await;
     assert_eq!(
@@ -1899,7 +1633,7 @@ async fn r04_recovery_capacity_refuses_before_another_generated_effect() {
         sent.lock()
             .unwrap()
             .iter()
-            .filter(|method| method.get("catalog_policy_resume").is_some())
+            .filter(|method| method.get("lifecycle").is_some())
             .count(),
         contract::MAX_REVIEWS_PER_SESSION
     );
@@ -1915,7 +1649,7 @@ async fn r04_competing_pending_reservations_refuse_before_the_extra_effect() {
         if matches!(method, ControlMethod::RequestEpoch) {
             return Box::pin(async { Ok(epoch(7)) });
         }
-        assert!(matches!(method, ControlMethod::CatalogPolicyResume { .. }));
+        assert!(matches!(method, ControlMethod::Lifecycle { .. }));
         let n = observed.fetch_add(1, Ordering::SeqCst);
         let mut waiting = waiting.clone();
         let entered = entered.clone();
@@ -1940,13 +1674,7 @@ async fn r04_competing_pending_reservations_refuse_before_the_extra_effect() {
         let plane = plane.clone();
         let cookie = cookie.clone();
         tasks.push(tokio::spawn(async move {
-            custody_envelope(
-                &plane,
-                &cookie,
-                "catalog.policy_resume",
-                r04_recovery_body(),
-            )
-            .await
+            custody_envelope(&plane, &cookie, PREPARED, r04_prepared_body()).await
         }));
     }
     for _ in 0..contract::MAX_REVIEWS_PER_SESSION {
@@ -1956,13 +1684,7 @@ async fn r04_competing_pending_reservations_refuse_before_the_extra_effect() {
             .unwrap();
     }
     let held = plane.secrets().sessions.review_count(&cookie);
-    let extra = custody_envelope(
-        &plane,
-        &cookie,
-        "catalog.policy_resume",
-        r04_recovery_body(),
-    )
-    .await;
+    let extra = custody_envelope(&plane, &cookie, PREPARED, r04_prepared_body()).await;
     release.send(true).unwrap();
     let mut replies = Vec::new();
     for task in tasks {
@@ -1996,17 +1718,11 @@ async fn r04_ordinary_preview_pressure_never_evicts_pinned_recovery() {
             Some(r04_response(&fixture["review"]["response"])),
         ]);
     }
-    script.push(Some(r04_known_recovery_reply()));
     let (plane, sent, _) = r04_recovery_plane(script);
     let (cookie, csrf) = private_slot(&plane);
     let (status, reply) = envelope(
         &plane,
-        api_call(
-            &cookie,
-            &csrf,
-            "catalog.policy_resume",
-            &r04_recovery_body().to_string(),
-        ),
+        api_call(&cookie, &csrf, PREPARED, &r04_prepared_body().to_string()),
     )
     .await;
     let token = r04_handle(status, &reply, true);
@@ -2026,32 +1742,20 @@ async fn r04_ordinary_preview_pressure_never_evicts_pinned_recovery() {
             "ordinary previews still evict ordinary previews: {preview}"
         );
     }
-    let receipt = json!({"recover":token});
-    let (status, reply) = envelope(
-        &plane,
-        api_call(
-            &cookie,
-            &csrf,
-            "catalog.policy_resume",
-            &receipt.to_string(),
-        ),
-    )
-    .await;
+    let recover = json!({"recover": token}).to_string();
+    let (status, reply) = envelope(&plane, api_call(&cookie, &csrf, PREPARED, &recover)).await;
     assert_eq!(
-        status, 200,
-        "pinned original recovery survives ordinary review pressure: {reply}"
+        r04_handle(status, &reply, false),
+        token,
+        "a pinned change survives ordinary review pressure"
     );
     assert_eq!(
         plane.secrets().sessions.review_count(&cookie),
         contract::MAX_REVIEWS_PER_SESSION
     );
-    assert!(
-        sent.lock()
-            .unwrap()
-            .last()
-            .unwrap()
-            .get("catalog_policy_resume_receipt")
-            .is_some()
+    assert_eq!(
+        sent.lock().unwrap().len(),
+        2 + 2 * (contract::MAX_REVIEWS_PER_SESSION + 1)
     );
 }
 
@@ -2060,30 +1764,25 @@ async fn r04_normal_success_releases_reservation_for_ordinary_eviction() {
     let fixture = r04_fixture();
     let mut script = Vec::new();
     for _ in 0..contract::MAX_REVIEWS_PER_SESSION {
-        script.extend([Some(epoch(7)), Some(r04_policy_success())]);
+        script.extend([
+            Some(epoch(7)),
+            Some(ControlResponse::ClientErrorRecorded {}),
+        ]);
     }
     script.extend([
         Some(epoch(7)),
         Some(r04_response(&fixture["review"]["response"])),
     ]);
-    let (plane, sent, _) = r04_recovery_plane(script);
+    let (plane, _, _) = r04_recovery_plane(script);
     let (cookie, csrf) = private_slot(&plane);
-    let mut first = None;
     for _ in 0..contract::MAX_REVIEWS_PER_SESSION {
         let (status, reply) = envelope(
             &plane,
-            api_call(
-                &cookie,
-                &csrf,
-                "catalog.policy_resume",
-                &r04_recovery_body().to_string(),
-            ),
+            api_call(&cookie, &csrf, PREPARED, &r04_prepared_body().to_string()),
         )
         .await;
         assert_eq!(status, 200, "{reply}");
         assert_eq!(reply["request"]["state"], "completed");
-        let token = reply["review"].as_str().unwrap().to_owned();
-        first.get_or_insert(token);
     }
     let (status, preview) = envelope(
         &plane,
@@ -2099,23 +1798,6 @@ async fn r04_normal_success_releases_reservation_for_ordinary_eviction() {
         status, 200,
         "normal success must not leave its custody pinned: {preview}"
     );
-    let old_receipt = r04_recovery_read(first.as_deref().unwrap());
-    let before = sent.lock().unwrap().len();
-    let (status, reply) = envelope(
-        &plane,
-        api_call(
-            &cookie,
-            &csrf,
-            "catalog.policy_resume_receipt",
-            &old_receipt.to_string(),
-        ),
-    )
-    .await;
-    assert_eq!(
-        (status, error_code(&reply).as_str()),
-        (400, "admin_review_unknown")
-    );
-    assert_eq!(sent.lock().unwrap().len(), before);
     assert_eq!(
         plane.secrets().sessions.review_count(&cookie),
         contract::MAX_REVIEWS_PER_SESSION
@@ -2139,12 +1821,7 @@ async fn r04_no_effect_refusal_releases_its_reserved_review_slot() {
     for _ in 0..contract::MAX_REVIEWS_PER_SESSION {
         let (status, reply) = envelope(
             &plane,
-            api_call(
-                &cookie,
-                &csrf,
-                "catalog.policy_resume",
-                &r04_recovery_body().to_string(),
-            ),
+            api_call(&cookie, &csrf, PREPARED, &r04_prepared_body().to_string()),
         )
         .await;
         assert_eq!((status, error_code(&reply).as_str()), (409, "key_conflict"));
@@ -2153,12 +1830,7 @@ async fn r04_no_effect_refusal_releases_its_reserved_review_slot() {
     }
     let (status, reply) = envelope(
         &plane,
-        api_call(
-            &cookie,
-            &csrf,
-            "catalog.policy_resume",
-            &r04_recovery_body().to_string(),
-        ),
+        api_call(&cookie, &csrf, PREPARED, &r04_prepared_body().to_string()),
     )
     .await;
     r04_handle(status, &reply, true);
@@ -2173,12 +1845,7 @@ async fn r04_recovery_handle_lifetime_follows_its_session_and_service() {
         let (cookie, csrf) = private_slot(&plane);
         let (status, reply) = envelope(
             &plane,
-            api_call(
-                &cookie,
-                &csrf,
-                "catalog.policy_resume",
-                &r04_recovery_body().to_string(),
-            ),
+            api_call(&cookie, &csrf, PREPARED, &r04_prepared_body().to_string()),
         )
         .await;
         let token = r04_handle(status, &reply, true);
@@ -2192,30 +1859,12 @@ async fn r04_recovery_handle_lifetime_follows_its_session_and_service() {
             "service_end" | "restart" => plane.end(),
             _ => unreachable!(),
         }
-        let receipt = r04_recovery_read(&token);
+        let recover = json!({"recover": token}).to_string();
         let (status, reply) = if end == "restart" {
             let (restarted, _) = self::plane(2);
-            envelope(
-                &restarted,
-                api_call(
-                    &cookie,
-                    &csrf,
-                    "catalog.policy_resume_receipt",
-                    &receipt.to_string(),
-                ),
-            )
-            .await
+            envelope(&restarted, api_call(&cookie, &csrf, PREPARED, &recover)).await
         } else {
-            envelope(
-                &plane,
-                api_call(
-                    &cookie,
-                    &csrf,
-                    "catalog.policy_resume_receipt",
-                    &receipt.to_string(),
-                ),
-            )
-            .await
+            envelope(&plane, api_call(&cookie, &csrf, PREPARED, &recover)).await
         };
         assert_eq!(
             (status, error_code(&reply).as_str()),
@@ -2226,7 +1875,7 @@ async fn r04_recovery_handle_lifetime_follows_its_session_and_service() {
         assert_eq!(
             sent.lock().unwrap().len(),
             2,
-            "ended custody sends no receipt: {end}"
+            "an ended session sends nothing: {end}"
         );
     }
 }
@@ -2571,7 +2220,7 @@ async fn r04_observed_cancellation_releases_read_custody_but_pins_uncertain_muta
             assert!(if read {
                 matches!(method, ControlMethod::CatalogPreview { .. })
             } else {
-                matches!(method, ControlMethod::CatalogPolicyResume { .. })
+                matches!(method, ControlMethod::Lifecycle { .. })
             });
             observed.fetch_add(1, Ordering::SeqCst);
             let entered = entered.clone();
@@ -2593,16 +2242,12 @@ async fn r04_observed_cancellation_releases_read_custody_but_pins_uncertain_muta
         let body = if read {
             fixture["review"]["body"].clone()
         } else {
-            r04_recovery_body()
+            r04_prepared_body()
         };
         let request = api_call(
             &cookie,
             &csrf,
-            if read {
-                "catalog.preview"
-            } else {
-                "catalog.policy_resume"
-            },
+            if read { "catalog.preview" } else { PREPARED },
             &body.to_string(),
         );
         let running = plane.clone();
@@ -2623,230 +2268,4 @@ async fn r04_observed_cancellation_releases_read_custody_but_pins_uncertain_muta
         [(true, 1, 0, 1), (false, 1, 1, 1)],
         "only a canceled read proves its reserved mutation identity was unused"
     );
-}
-
-/// A fake gate side of the A2 read authority: records every registered ref
-/// and every revoked nonce; `accept` decides registration.
-#[allow(clippy::type_complexity)]
-fn recorded_authority() -> (
-    SelectionAuthority,
-    Arc<Mutex<Vec<SelectionScopeRef>>>,
-    Arc<Mutex<Vec<Incarnation>>>,
-    Arc<std::sync::atomic::AtomicBool>,
-) {
-    let registered = Arc::new(Mutex::new(Vec::new()));
-    let revoked = Arc::new(Mutex::new(Vec::new()));
-    let accept = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let (register_log, revoke_log, accepting) =
-        (registered.clone(), revoked.clone(), accept.clone());
-    let authority = SelectionAuthority {
-        register: Arc::new(move |selection: &SelectionScopeRef| {
-            register_log.lock().unwrap().push(*selection);
-            accepting.load(Ordering::SeqCst)
-        }),
-        revoke: Arc::new(move |nonces: Vec<Incarnation>| {
-            revoke_log.lock().unwrap().extend(nonces);
-        }),
-    };
-    (authority, registered, revoked, accept)
-}
-
-/// Selection authority §3.1, §3.3 (N4) for A2: each stored grant registers
-/// a fresh live nonce nested in the plane's lock; replacing it, logging out
-/// and service end revoke the dropped nonce once the lock is released; a
-/// failed check registers and revokes nothing.
-#[tokio::test]
-async fn admin_grants_hold_a_live_nonce_until_their_session_drops_them() {
-    let (plane, sent, _) = scripted_plane(Vec::new());
-    let (authority, registered, revoked, _) = recorded_authority();
-    let plane = plane.with_selection_authority(authority);
-    // The native slot fixture consumes draws 1–3.
-    let (cookie, csrf) = private_slot(&plane);
-    let select = |cookie: &str, csrf: &str, index: &str| {
-        api_call(cookie, csrf, "search.select_scope", &grant_body(index, 12))
-    };
-    let (status, reply) = envelope(&plane, select(&cookie, &csrf, GRANTED_INDEX)).await;
-    assert_eq!(status, 200, "{reply}");
-    let first = SelectionScopeRef {
-        owner: SelectionOwnerKind::Admin,
-        grant_nonce: Incarnation::from_bytes([4; 16]),
-        service_instance: Incarnation::from_bytes([1; 16]),
-        scope_identity: Sha256Digest::from_bytes([0x5c; 32]),
-        catalog_revision: CatalogRevision::try_from(12).unwrap(),
-    };
-    assert_eq!(*registered.lock().unwrap(), [first]);
-    assert!(revoked.lock().unwrap().is_empty());
-    // The nonce never reaches the browser.
-    assert!(!reply.to_string().contains(&"04".repeat(16)), "{reply}");
-    // A re-selection gets a new nonce and revokes the replaced one.
-    let (status, _) = envelope(&plane, select(&cookie, &csrf, GRANTED_INDEX)).await;
-    assert_eq!(status, 200);
-    let second = SelectionScopeRef {
-        grant_nonce: Incarnation::from_bytes([5; 16]),
-        ..first
-    };
-    assert_eq!(*registered.lock().unwrap(), [first, second]);
-    assert_eq!(*revoked.lock().unwrap(), [first.grant_nonce]);
-    // A failed check keeps the current grant: nothing registered or revoked.
-    let other = "idx_0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f";
-    let (status, _) = envelope(&plane, select(&cookie, &csrf, other)).await;
-    assert_eq!(status, 409);
-    assert_eq!(registered.lock().unwrap().len(), 2);
-    assert_eq!(revoked.lock().unwrap().len(), 1);
-    // Logout revokes the session's grant.
-    assert!(plane.secrets().sessions.remove(&cookie));
-    assert_eq!(
-        *revoked.lock().unwrap(),
-        [first.grant_nonce, second.grant_nonce]
-    );
-    // Service end revokes every remaining grant.
-    let (cookie, csrf) = private_slot(&plane);
-    let (status, _) = envelope(&plane, select(&cookie, &csrf, GRANTED_INDEX)).await;
-    assert_eq!(status, 200);
-    let third = registered.lock().unwrap()[2];
-    plane.end();
-    assert_eq!(revoked.lock().unwrap()[2..], [third.grant_nonce]);
-    assert_eq!(plane.sessions(), 0);
-    assert!(sent.lock().unwrap().is_empty());
-}
-
-/// A nonce the gate refuses is never stored: the grant answers
-/// `scoped_read_unavailable` and the session stays without a grant.
-#[tokio::test]
-async fn an_admin_grant_the_gate_refuses_is_not_stored() {
-    let (plane, _, _) = scripted_plane(Vec::new());
-    let (authority, registered, revoked, accept) = recorded_authority();
-    accept.store(false, Ordering::SeqCst);
-    let plane = plane.with_selection_authority(authority);
-    let (cookie, csrf) = private_slot(&plane);
-    let (status, reply) = envelope(
-        &plane,
-        api_call(
-            &cookie,
-            &csrf,
-            "search.select_scope",
-            &grant_body(GRANTED_INDEX, 12),
-        ),
-    )
-    .await;
-    assert_eq!(
-        (status, error_code(&reply).as_str()),
-        (409, "scoped_read_unavailable")
-    );
-    assert_eq!(registered.lock().unwrap().len(), 1);
-    assert!(revoked.lock().unwrap().is_empty());
-    assert!(plane.secrets().sessions.grant(&cookie, 0).is_none());
-}
-
-/// N4 at the session store: replacement, a store that found no session,
-/// idle expiry, eviction, logout and service end each hand back the nonce
-/// of the grant they dropped, once.
-#[test]
-fn every_dropped_admin_grant_hands_back_its_nonce() {
-    let instance = Incarnation::from_bytes([1; 16]);
-    let grant = |nonce: u8| secrets::Grant {
-        selection: WindowScopeSelection {
-            namespace: Incarnation::from_bytes([0x0a; 16]),
-            expected_catalog_revision: CatalogRevision::try_from(12).unwrap(),
-            index_ids: vec![GRANTED_INDEX.parse().unwrap()],
-            project_ids: Vec::new(),
-        },
-        scope_identity: Sha256Digest::from_bytes([0x5c; 32]),
-        catalog_revision: CatalogRevision::try_from(12).unwrap(),
-        instance,
-        selection_ref: Some(SelectionScopeRef {
-            owner: SelectionOwnerKind::Admin,
-            grant_nonce: Incarnation::from_bytes([nonce; 16]),
-            service_instance: instance,
-            scope_identity: Sha256Digest::from_bytes([0x5c; 32]),
-            catalog_revision: CatalogRevision::try_from(12).unwrap(),
-        }),
-    };
-    let nonce = |n: u8| Incarnation::from_bytes([n; 16]);
-    let mut sessions = secrets::Sessions::new(instance);
-    let first = sessions.create(&[1; 32], &[2; 32], 0);
-    assert!(sessions.set_grant(&first.cookie, grant(10), 0).is_some());
-    assert!(sessions.take_dropped().is_empty());
-    assert!(sessions.set_grant(&first.cookie, grant(11), 0).is_some());
-    assert_eq!(sessions.take_dropped(), [nonce(10)]);
-    let unknown = secrets::secret_text(&[9; 32]);
-    assert_eq!(sessions.set_grant(&unknown, grant(12), 0), None);
-    assert_eq!(sessions.take_dropped(), [nonce(12)]);
-    // Idle expiry, observed by the next session operation.
-    assert!(sessions.grant(&first.cookie, SESSION_IDLE_MS).is_none());
-    assert_eq!(sessions.take_dropped(), [nonce(11)]);
-    // Eviction of the oldest session at the bound.
-    let oldest = sessions.create(&[3; 32], &[4; 32], 1);
-    assert!(sessions.set_grant(&oldest.cookie, grant(13), 1).is_some());
-    for index in 1..MAX_SESSIONS {
-        let index = u8::try_from(index).unwrap();
-        sessions.create(&[20 + index; 32], &[60 + index; 32], 1);
-    }
-    assert!(sessions.take_dropped().is_empty());
-    let last = sessions.create(&[90; 32], &[91; 32], 1);
-    assert_eq!(sessions.take_dropped(), [nonce(13)]);
-    assert!(sessions.set_grant(&last.cookie, grant(14), 1).is_some());
-    assert!(sessions.remove(&last.cookie));
-    assert_eq!(sessions.take_dropped(), [nonce(14)]);
-    let kept = secrets::secret_text(&[21; 32]);
-    assert!(sessions.set_grant(&kept, grant(15), 1).is_some());
-    sessions.end();
-    assert_eq!(sessions.take_dropped(), [nonce(15)]);
-    assert_eq!(sessions.len(), 0);
-}
-
-#[tokio::test]
-async fn invalid_original_read_parent_observes_no_scope_or_backend() {
-    let (plane, sent, _) = scripted_plane(Vec::new());
-    let (cookie, csrf) = private_slot(&plane);
-    let (status, reply) = envelope(
-        &plane,
-        api_call(
-            &cookie,
-            &csrf,
-            "search.select_scope",
-            &grant_body(GRANTED_INDEX, 12),
-        ),
-    )
-    .await;
-    assert_eq!(status, 200, "{reply}");
-    let observations = Arc::new(AtomicU64::new(0));
-    let counted = observations.clone();
-    let plane = plane.with_scope_check(Arc::new(move |_, _| {
-        counted.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Err("invalid original parent reached scope observation".to_owned()) })
-    }));
-    let now = airk_process::monotonic::now_ns().unwrap();
-    for schema in [1, 2] {
-        let result = plane
-            .read(
-                "search.call",
-                Some(&cookie),
-                ControlMethod::ToolsCall {
-                    tool: "airk_search".into(),
-                    arguments: serde_json::Map::new(),
-                    selection: ToolSelection::Admin,
-                    response_mode: airk_core::service::ToolResponseMode::Full,
-                    usage_client: airk_core::usage::ClientFamily::Cli,
-                    read_attempt: Some(airk_core::read_attempt::ReadAttemptBudget {
-                        schema,
-                        request_id: Incarnation::from_bytes([8; 16]),
-                        clock: if cfg!(windows) {
-                            airk_core::read_attempt::ReadClock::WindowsPerformanceCounter
-                        } else {
-                            airk_core::read_attempt::ReadClock::UnixMonotonic
-                        },
-                        expires_monotonic_ns: now,
-                        remaining_ns: 2_000_000_000,
-                        native_retry_expires_monotonic_ns: None,
-                    }),
-                },
-                None,
-                SelectedReadCaller::Browser,
-            )
-            .await;
-        assert!(result.is_ok(), "typed canonical read failure response");
-    }
-    assert_eq!(observations.load(Ordering::SeqCst), 0);
-    assert!(sent.lock().unwrap().is_empty());
 }

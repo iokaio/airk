@@ -68,7 +68,6 @@
         "airk-catalog-control",
         "airk-core",
         "airk-endpoint",
-        "airk-frontend",
         "airk-host",
         "airk-installer",
         "airk-ipc",

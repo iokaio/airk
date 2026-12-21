@@ -4,44 +4,31 @@ use super::super::*;
 use common::i4_fixture::I4Fixture;
 
 #[tokio::test]
-async fn native_admin_code_search_preserves_the_review_fixture_citation() -> Result<()> {
+async fn window_code_search_preserves_the_review_fixture_citation() -> Result<()> {
     let (install, fixture) = review_fixture()?;
     let service = install.start()?;
     let outcome = async {
         let clock = pipe::clock(&fixture.control).await?;
         let project = fixture.projects[2];
         let index = fixture.indexes[2];
-        let envelope = surface_closure::admin_call(
-            &fixture,
-            json!({
-                "selection": {
-                    "namespace": clock.namespace,
-                    "expected_catalog_revision": clock.revision,
-                    "index_ids": [index],
-                    "project_ids": [project]
-                },
-                "method": {
-                    "tools_call": {
-                        "tool": "airk_find_code",
-                        "arguments": {
-                            "query": "wb_probe",
-                            "limit": 32,
-                            "max_bytes": 65536,
-                            "detail": true,
-                            "project_ids": [project],
-                            "index_ids": [index],
-                            "member_availability": "report"
-                        },
-                        "selection": "admin",
-                        "response_mode": "full",
-                        "usage_client": "unknown"
-                    }
-                }
-            }),
-        )
-        .await?;
-        assert_eq!(envelope["status"], "tool_result");
-        let result = body(&envelope["result"])?;
+        let selection = json!({
+            "namespace": clock.namespace,
+            "expected_catalog_revision": clock.revision,
+            "index_ids": [index],
+            "project_ids": [project]
+        });
+        let arguments = json!({
+            "query": "wb_probe",
+            "limit": 32,
+            "max_bytes": 65536,
+            "detail": true,
+            "project_ids": [project],
+            "index_ids": [index],
+            "member_availability": "report"
+        });
+        let result =
+            surface_closure::scoped_read(&fixture, &selection, "airk_find_code", &arguments)
+                .await?;
         // One definition, cited at its own line. The text of the same line is
         // no second row.
         assert_found(

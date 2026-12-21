@@ -275,7 +275,7 @@ def main(argv=None):
             print(f"{routes_target.relative_to(ROOT).as_posix()} differs from its schema; run --write after review",
                   file=sys.stderr)
             return 1
-        if "WorkbenchClientInventory" in document.get("roots", []):
+        if "AgentCatalogRow" in document.get("roots", []):
             try:
                 static_source = agent_catalog_source(schema, document)
             except Unsupported as error:

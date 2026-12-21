@@ -3,7 +3,7 @@
 **Owner:** `airk-https`; the service injects its dispatch and authority hooks.
 
 The service's `/admin` handler (split plan §7.1–7.3; [contracts](../../../../docs/split/contracts.md)
-§2.7 (A1, A2) and §4 (I3) as amended by §4.3a, §4.11 and the adopted
+§2.7 (A1) and §4 (I3) as amended by §4.3a, §4.11 and the adopted
 [security review](../../../../docs/split/security-review-i3.md)). Every
 admission, header and envelope decision is
 [`admin_contract`](../../../airk-endpoint/src/admin_contract/CONTRACT.md)'s; this module supplies the
@@ -120,14 +120,9 @@ execution requires the authenticated owner channel at the policy effect.
 ## Interface
 
 The reviewed operation table is `fixtures/split/i3/admin_operations.json`,
-which `admission_cases.py` generates. It has 77 rows. Admin admits 74 of them:
-45 reads, 26 mutations and three destructive calls. The three others are
-`indexes.resolve`, `evidence.native_read_scoped` and `requests.prepare`. Four
-of the 74, `search.call`, `search.select_scope`, `usage.document` and
-`logs.project_recent`, are served only to the private native owner session and
-answer a browser `admin_operation_unknown`. T13 removes them with their last
-caller. Agent settings use `agents.settings` and `agents.settings_apply`
-(`airk-core/src/agent_assist/CONTRACT.md` A14). Every admitted method names a
+which `admission_cases.py` generates. It has 74 rows, of which 40 serve
+Admin. Operations without the Admin surface return `admin_operation_unknown`
+to HTTP and native Admin clients. Each admitted method names a
 native ControlMethod or one of the approved mappings below. Destructive rows
 are `catalog.apply`, `recovery.plan_execute` and `storage.purge`, with their
 own confirmation rules. The resident service supplies the injected hooks. A
@@ -139,25 +134,14 @@ injected handler do not qualify an operation through a live listener.
   injected by `service_runtime` (its own control endpoint through
   `request_for_instance`), so this module never names `service_runtime`
   and adds no module cycle.
-- `with_scope_check(ScopeCheck)`: the A2 catalog check, injected by
-  `service_runtime` (`service_runtime::scope_grant::check`, the same check
-  W4 uses, run on a blocking thread). Without it `search.select_scope`
-  answers `not_yet_served`. A2 takes the exact, nonempty index roster.
-- `with_selection_authority(SelectionAuthority)`: the scoped-read
-  admission gate's side of an A2 grant (selection authority spec §3.1,
-  §3.3), injected by `service_runtime` when the catalog gate exists:
-  `register` (`NativeCatalogAdmission::register_selection`) and `revoke`
-  (`revoke_selection`, then `RevokeScope` to each affected worker on a
-  blocking thread). Without it a grant holds no read authority.
-- `AdminPlane::end()`: service end; every session ends and every grant's
-  nonce is revoked.
+- The local status hook takes a whole-index selection for one request.
+- `AdminPlane::end()` invalidates native session permits and buffered calls.
   Native call admission can capture a private in-memory `SessionPermit` after
   validating the native slot and proof and renewing idle lifetime once. Its
   pure live-bit/expiry check takes no mutex, so canonical actor/worker gates
   can recheck it without reversing the secrets-to-catalog lock order. Logout,
   expiry observation, eviction and owner drop invalidate every cloned permit;
-  no permit extends the session's absolute expiry. Full session purging still
-  runs through SecretsGuard so A2 revocation occurs after the secrets lock.
+  a permit carries the original session expiry.
 - `AdminPlane::handle(request, peer, port, draining)`: called by
   `http_gateway::Gateway::handle_on_connection` for every origin-form target
   `admin_contract::route` places in the admin plane, before the bearer
@@ -176,19 +160,6 @@ injected handler do not qualify an operation through a live listener.
 ## Owner-wide exit diagnostics
 
 The authenticated `service.health` operation returns the native Health observation with its optional `previous_exit` diagnostic unchanged. `logs.recent` and Jobs and logs use the same native diagnostic ring as the CLI. The previous-exit entry is owner-wide and cannot be returned from a project-scoped log request.
-
-## Project diagnostics
-
-`logs.project_recent` takes the Rust-owned ScopedLogs body. Only the
-authenticated native slot can use it, with its current A2 reference. It retains
-the original grant and issue on the request context before the ring read. The
-owner-pipe writer rechecks the original live selection at each write, including
-buffered and final chunks. An intervening revocation or catalog change stops
-delivery.
-A native Retry refusal keeps its full native object and populates the existing
-error envelope's retryability and positive retry delay. Transport loss keeps
-its own unknown retry state. Row 57 approval is recorded in the native service
-runtime contract.
 
 ## Owned state and invariants
 
@@ -213,7 +184,6 @@ runtime contract.
   | Row | Table `method` | Served by |
   |---|---|---|
   | `logs.export` | `LogsExport` | `Logs` |
-  | `workbench.client_inventory` | `WorkbenchClientInventory` | the local roster handler (`Served::ClientInventory`); the generic call path refuses it as malformed |
   | `indexes.status` | `IndexStatus` | the plane's own handler (`Served::Local`), for the page and the private native session |
   | `evidence.read` | `EvidenceRead` | the plane's own handler (`Served::Local`), for the page only |
   | `evidence.locations` | `LocationTree` | the plane's own handler (`Served::Local`), for the page only |
@@ -230,17 +200,13 @@ runtime contract.
   restrictions belong to their temporary selection.
 - **Request identities** (`mutations`; contracts §2.4, §4.3b, U98).
   - **R17 acknowledgment before dispatch:** effectful generate-mode rows
-    (except native-journaled Enqueue/ConfigureProject) first return the Rust
-    `MutationPreparation` result without sending the mutation. The browser
+    (except native-journaled Enqueue) first return the Rust
+    `MutationPreparation` result containing only `preparation`. The browser
     retains it before an explicit same-operation `{prepared: handle}` call.
     Session custody stores the immutable native method/original key and claims
     it once under the session mutex. Concurrent/repeated submits never dispatch
-    again. `{recover: handle}` observes cached native evidence or calls only
-    the exact policy-resume or retry receipt read. Missing,
-    expired, mismatched or still-unknown receipts remain nonretryable unknown
-    outcomes with all native evidence preserved. Lifecycle, plan creation and
-    journal preparation have no canonical receipt here and remain honestly
-    unknown after a lost reply; status is never substituted for a receipt.
+    again. `{recover: handle}` returns a cached result or reports an unknown
+    outcome. Status never substitutes for a receipt.
     Prepared handles are distinct from ordinary review authority, share one
     pinned slot in the existing 32-slot session budget, and end with the cookie
     or service. Known replies cache at most 65,536 encoded bytes per slot
@@ -250,8 +216,8 @@ runtime contract.
     natural mutations retain their existing protocol.
     Only an explicit same-operation `{acknowledged: handle}` after the client
     retains the full known final outcome releases pinned custody. Known
-    refusal removes its slot; known success becomes evictable receipt-only
-    custody, with the original mapping valid until actual eviction. Ready,
+    refusal removes its slot. Known success leaves an evictable prepared-reply
+    cache slot. The handle recovers the cached reply until eviction. Ready,
     Submitted and Unknown cannot be acknowledged. Every eviction/release
     removes the paired preparation/cache, keeping both maps within 32 slots;
     32 content-free acknowledgment tombstones bound safe lost-ack retries.
@@ -263,8 +229,8 @@ runtime contract.
     source and a fresh caller.
     Before dispatch, it reserves one `secrets::Review` slot
     (at most 32 including pending/recovery custody), evicting only the oldest
-    ordinary preview token when necessary. A live reservation or receipt-only
-    recovery identity is never evicted. If no slot can be made available,
+    ordinary review or acknowledged preparation when necessary. Active
+    reservations and unacknowledged preparations stay pinned. If no slot is available,
     `admin_review_capacity` (409/refused/nonretryable) occurs before any
     mutation is sent. Normal success converts the slot to an ordinary token;
     an ordinary no-effect refusal releases it. The handler removes the exact
@@ -282,47 +248,22 @@ runtime contract.
     `{method, review, confirm_text?}`. The handler fills the identity the
     token holds. A missing, unknown or other-session token is 400
     `admin_review_unknown`.
-  - Tokens are not consumed: a repeated apply carries the same key and the
-    native key idempotency answers it. An R04 receipt-only token is different:
-    it restores its identity only into the approved matching receipt read,
-    never another receipt or a mutation. Pending tokens are not restorable.
-  - **R04 unknown custody** (contracts §4.4.1): the approved policy-resume
-    generated mutation retains their reserved original identity
-    on a native unknown result or double-lost native reply. The failure is
-    503/unavailable/nonretryable with an optional `review` receipt-only handle;
-    no successful progress is claimed. A lost reply invents no native body.
-    Existing reviewed setup applies retain their original token.
-    Other generated rows gain no recovery-handle applicability from this work.
-    Request/session/service lifetime and the existing budget remain unchanged.
+  - Repeated reviewed apply carries the original key. After a lost reply the
+    caller uses the original review at `catalog.receipt` or
+    `catalog.index_setup_receipt`, as appropriate. Pending tokens cannot
+    be restored.
   - **Interruption:** an RAII reservation guard releases canceled generate/read
     work. Once mutation dispatch starts, cancellation cannot establish no
     effects, so uncertain custody stays pinned until a known response settles
     it or the session ends. No lock is held across native work. Recovery of a
     failure envelope itself lost by the browser is not established by this
     session-only contract.
-  - Receipt-only handles stay receipt-only and pinned through the existing
-    session lifetime, including after a receipt establishes a known outcome.
-    That receipt may resolve the UI's uncertainty; it never grants mutation
-    authority. Thirty-two pinned identities refuse further generated issuance
-    before effects. Reclaiming settled recovery slots earlier is a follow-up;
-    this correction neither increases capacity nor silently discards custody.
-  - **Keyed mutation methods** (`Enqueue`, `ConfigureProject`, `Retry`,
-    `PlanCreate`, `CatalogPolicyResume`, `Lifecycle`). `Enqueue` and
-  `ConfigureProject` are journaled as `airk` journals them: M5
-  `ClientRequestPrepare`, M7 `ClientRequestSubmit` by nonce, M8
-  `ClientRequestForget` once a job is the answer (a refusal keeps the
-  journal entry for `requests.submit`/`requests.forget`). The other keyed
-  methods are key-idempotent in their own ledgers and are sent with their
-  key. A lost reply is resent once with the same key or nonce, never a new
-  one; a second loss answers 503 `service_request_outcome_unknown`
-  (`retryable: false`; a journaled request stays in `requests.list`).
-  Natural and digest-idempotent mutations are sent once.
-- **`request` in the success envelope:** every successful mutation carries
-  `request: {nonce, state}`. For keyed methods the nonce is the request
-  key's nonce (M5's nonce when journaled); for `requests.submit` and
-  `requests.forget` it is the named journal nonce; for the other natural and
-  digest-idempotent mutations it is a server-generated nonce that names this
-  admin request only (no journal entry, no key, not retryable by nonce).
+  - **Keyed mutation methods.** Enqueue uses the native journal to prepare,
+    submit and forget after a job is accepted. Plan creation and lifecycle
+    carry their original keys. A lost reply is resent once with that same key
+    or nonce. A second loss answers 503 `service_request_outcome_unknown`.
+- **`request` in the success envelope.** Keyed mutations carry their request
+  nonce. Other mutations carry a generated observation nonce.
   `state` is `accepted` for a job without an outcome or a
   `LifecycleAccepted`, otherwise `completed` for existing native successes.
   Refused/unknown outcomes carry no `request`. `mutations::outcome` exhaustively
@@ -346,13 +287,8 @@ runtime contract.
     `airk_status` body in `structuredContent`. A "service starting" status
     (decision 84) arrives as that same success, with unknown readiness and
     null counts. A refusal keeps its native code.
-  - The selection passes the shared W4/A2 catalog check. It is registered
-    under a fresh nonce for this request only and revoked when the response
-    body is dropped, as for a project `search.call`. It never reads,
-    replaces or outlives a session's `search.select_scope` grant, and no
-    evidence cursor is retained. The service holds a separate, request-local
-    lease for the whole-index read at the Admin grant's exact revision. The
-    Admin grant still guards the response delivery.
+  - The request-local status selection passes the shared catalog check and
+    remains bound to that catalog revision through delivery.
   - A catalog without a revision, a retired or unknown index and a changed
     catalog answer `scoped_read_unavailable`. A busy registry answers the
     retryable `registry_busy`. A body with any other field, a malformed id
@@ -361,10 +297,6 @@ runtime contract.
     The page reads four folders at a time, each with its status, progress
     and watch state, so it holds at most 12 of the 16 admin request slots.
     A removed folder is listed without a status request.
-- `workbench.client_inventory` is read through the
-  authenticated local management plane. The shared Workbench executable
-  resolver supplies the roster, including installed adapters unavailable
-  for turns. The read observes executable filesystem metadata only.
 - **Lifecycle (U85):** `service.stop` and `service.restart` send the keyed
   `Lifecycle` method. The answer is the complete `LifecycleAccepted`
   record (state `accepted`); the service then drains and exits, which ends
@@ -396,65 +328,19 @@ runtime contract.
     - `recovery.plan_execute`: the first 12 hex characters of the plan id.
   - The request is then sent once, and the native digest decides whether the
     reviewed draft is current.
-- **Admin read grant (A2; §4.6, U77):** `search.select_scope` sends
-  `{"admin_scope_grant":{"selection":{namespace, expected_catalog_revision,
-  index_ids, project_ids}}}`. The selection is checked by the shared W4/A2
-  catalog check (existing indexes only, the current catalog revision, every
-  index a member of a selected project; refusal `scoped_read_unavailable`),
-  then stored in the calling session (`secrets::Grant`) with the service
-  instance; a failed check leaves the previous grant. The answer is
-  `AdminScopeGranted { scope_identity, catalog_revision, expires_at_ms }`
-  (the session's current expiry). Logout, expiry, eviction and restart drop
-  it; a grant of another instance is never stored or used; the grant never
-  reaches the browser or the pipe.
-- **A2 read authority (selection authority §3.1, §3.3, §3.7, N4):** with a
-  selection authority, each stored grant draws a fresh nonce (the first 16
-  bytes of one OS random draw) and carries a `SelectionScopeRef { owner:
-  Admin, grant_nonce, service_instance, scope_identity, catalog_revision }`
-  (`secrets::Grant::selection_ref`). The nonce is registered live with the
-  gate nested inside the plane's lock (owner, then gate); a refused
-  registration answers 409 `scoped_read_unavailable` and stores nothing.
-  Every path that drops a grant (replacement, logout, idle or absolute
-  expiry found by any session operation, eviction of the oldest session, a
-  store whose session ended meanwhile, service end) records its nonce in
-  `secrets::Sessions`; the plane's lock guard (`SecretsGuard`) takes those
-  nonces and revokes them after the lock is released, so no drop path can
-  skip its revocation. The nonce never reaches the browser, the pipe or a
-  log (`SelectionScopeRef`'s `Debug` redacts it).
-- **Search (`search.call`)**, for the native session only, runs only with `selection: "unselected"` (the
-  help tool, through `Dispatch`) or `"admin"`. Any other selection is 400.
-  Under `"admin"`: no grant → 409 `admin_scope_not_granted`; the grant is
-  rechecked against the current catalog (changed → 409
-  `scoped_read_unavailable`); a current grant's read runs through the
-  injected `SelectionReader` (selection authority S2): the W4 selection read
-  path in process, one index or the combined facade, with the session's
-  `SelectionScopeRef`, whose nonce never reaches the answer (N3). On the
-  pipe, `ToolSelection::Admin` is `admin_scope_not_granted` and
-  `AdminScopeGrant` is `admin_session_required`.
+- A signed-in browser uses `evidence.read` and `evidence.locations`. Each
+  request names its own base and holds read authority through delivery.
 - Embedded assets: `crates/airk-cli/admin-assets/` files listed in its
   `manifest.json`, sealed by `build.rs` (missing or stale bytes fail the
   build); lookup by exact name only. `/admin/` and `/admin/launch` serve the
   one shell document `index.html` (M1).
 - Lock order: the plane's one `Mutex` is never held across an `.await`.
 
-## Management event delivery
+## Request admission
 
-- `/admin/api/v1/events` accepts the Rust `EventStreamRequest`, serves bounded
-  NDJSON through the existing canonical `Events` read, and preserves complete
-  native ServiceEvent data. Its opaque reconnect cursors stay session/service
-  scoped. Native pages are 32 events, polled every 1,000 ms, draining `next`
-  before advancing to `tail`. Existing limits are 2 streams per session,
-  16 globally, 256 queued lines / 1 MiB, and 120 seconds. Stream reservations
-  remain globally counted until body end/drop, including expired sessions;
-  canceling a body aborts its read observer. Overflow, native gaps, namespace
-  replacement, session expiry and logout/end are explicit resync reasons,
-  followed by Closing. A retained-prefix gap moves to the native live tail
-  after resync, without presenting incomplete retained history as complete.
-  A stream does not renew session idle lifetime. Admin requests have a separate
-  16-active-call admission budget (`admin_stream_limit` at capacity); session
-  exchange permits 8 attempts per 60-second code lifetime before body/secret
-  work (`admin_exchange_rate_limited`). These budgets never alter public-read
-  plane admission.
+Admin has a 16-active-call admission budget (`admin_stream_limit` at capacity).
+The former `/admin/api/v1/events` path answers 404. The native session retains
+its canonical service event observer.
 
 ## T0
 
@@ -506,12 +392,3 @@ with `with_trust_inspect`, `TrustInspect` and `Served::TrustInspect`) and
 (`HttpOnly; SameSite=Strict; Path=/`, no `__Host-`, no `Secure`); see
 `admin_contract/CONTRACT.md`. The Admin shell's trust card and the CA steps of
 the agent snippets are gone and the sealed bundle is rebuilt.
-
-## Installed agent inventory
-
-Only an explicit admitted workbench.client_inventory call initiates discovery.
-The searched field is for the local Admin response. Leave it out of rendered,
-copied or downloaded diagnostics and all logs. Program discovery has no
-connection or sign-in side effects. The native catalog describes launch,
-MCP configuration and hook capabilities and their distinct availability.
-[Agent catalog and discovery](../../../airk-core/src/workbench_owner/CONTRACT.md)

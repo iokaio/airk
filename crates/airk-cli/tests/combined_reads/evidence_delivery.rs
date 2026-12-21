@@ -1042,179 +1042,6 @@ async fn a_windows_admission_counts_towards_its_operations_time_limit() -> Resul
     Ok(())
 }
 
-/// One native Admin session over the protected pipe, with a grant of folder 2.
-struct Admin<'a> {
-    fixture: &'a Fixture,
-    session: airk_core::native_admin::NativeAdminSessionSecret,
-}
-
-impl<'a> Admin<'a> {
-    /// What each call allows: far beyond the 5 seconds of a Read.
-    const ALLOWED: Duration = Duration::from_secs(60);
-
-    fn deadline() -> Result<u64> {
-        airk_process::monotonic::now_ns()?
-            .checked_add(u64::try_from(Self::ALLOWED.as_nanos())?)
-            .context("Admin deadline")
-    }
-
-    /// One request that waits as long as its call allows, as the Admin client
-    /// does.
-    async fn request(&self, method: ControlMethod) -> Result<ControlResponse> {
-        airk_ipc::control::request_once_before(
-            &self.fixture.control,
-            method,
-            env!("CARGO_PKG_VERSION"),
-            None,
-            tokio::time::Instant::now() + Self::ALLOWED,
-        )
-        .await
-    }
-
-    async fn open(fixture: &'a Fixture) -> Result<Self> {
-        let opened = crate::common::registry::request(
-            &fixture.control,
-            ControlMethod::AdminNativeOpen {
-                deadline_ns: Self::deadline()?,
-            },
-        )
-        .await?;
-        let ControlResponse::AdminNativeOpened { session, .. } = opened else {
-            anyhow::bail!("no native Admin session");
-        };
-        let admin = Self { fixture, session };
-        let ControlResponse::Health { observation } =
-            crate::common::registry::request(&fixture.control, ControlMethod::Health).await?
-        else {
-            anyhow::bail!("fixture health unavailable");
-        };
-        let clock = observation.catalog_clock.context("fixture catalog clock")?;
-        let selection = json!({"namespace":clock.namespace,
-            "expected_catalog_revision":clock.revision,
-            "index_ids":[fixture.indexes[2]],"project_ids":[fixture.projects[2]]});
-        let grant = json!({"admin_scope_grant":{"selection":selection}});
-        let granted = admin.call(1, "search.select_scope", grant).await?;
-        let granted: Value = serde_json::from_slice(&granted.data)?;
-        ensure!(
-            granted["result"]["status"] == "admin_scope_granted",
-            "{granted}"
-        );
-        Ok(admin)
-    }
-
-    fn id(id: u8) -> airk_core::identity::Incarnation {
-        airk_core::identity::Incarnation::from_bytes([id; 16])
-    }
-
-    /// The first chunk of an operation's reply, as the client receives it.
-    async fn call(
-        &self,
-        id: u8,
-        operation: &str,
-        body: Value,
-    ) -> Result<airk_core::native_admin::NativeAdminChunk> {
-        let method = ControlMethod::AdminNativeCall {
-            session: self.session.clone(),
-            request_id: Self::id(id),
-            operation: operation.into(),
-            body: serde_json::value::RawValue::from_string(body.to_string())?,
-            deadline_ns: Self::deadline()?,
-        };
-        match self.request(method).await? {
-            ControlResponse::AdminNativeChunk { chunk } => {
-                chunk.validate()?;
-                Ok(chunk)
-            }
-            other => anyhow::bail!("Admin refused: {}", serde_json::to_string(&other)?),
-        }
-    }
-
-    async fn read_plan(&self, id: u8) -> Result<airk_core::native_admin::NativeAdminChunk> {
-        let body = json!({"tools_call":{"tool":"read_document",
-            "arguments":{"path":"docs/plan.md","detail":true},"selection":"admin",
-            "response_mode":"full","usage_client":"unknown"}});
-        self.call(id, "search.call", body).await
-    }
-
-    /// The rest of a reply whose first chunk arrived, as the tool result.
-    async fn finish(
-        &self,
-        id: u8,
-        first: airk_core::native_admin::NativeAdminChunk,
-    ) -> Result<Value> {
-        let (mut bytes, mut done) = (first.data, first.done);
-        while !done {
-            let ControlResponse::AdminNativeChunk { chunk } =
-                self.next(id, bytes.len() as u64).await?
-            else {
-                anyhow::bail!("the started reply ended");
-            };
-            chunk.validate()?;
-            bytes.extend_from_slice(&chunk.data);
-            done = chunk.done;
-        }
-        let mut reply: Value = serde_json::from_slice(&bytes)?;
-        Ok(reply["result"]["result"].take())
-    }
-
-    /// The next chunk of a reply, or whatever ended it.
-    async fn next(&self, id: u8, offset: u64) -> Result<ControlResponse> {
-        self.request(ControlMethod::AdminNativeRead {
-            session: self.session.clone(),
-            request_id: Self::id(id),
-            offset,
-        })
-        .await
-    }
-}
-
-/// A Read through native Admin ends at its own 5 seconds, although its Admin
-/// call has a minute. Before the first byte the client gets the typed expiry in
-/// the Admin reply; a reply that has started stops, and nothing replaces it.
-#[tokio::test]
-async fn an_admin_read_ends_at_its_own_limit_as_its_expiry_or_not_at_all() -> Result<()> {
-    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
-    let gate = Gate::new(&fixture)?;
-    let _service = fixture.start_with_env(&[gate.env()?]).await?;
-    let long: String = (1..=12_000)
-        .map(|line| format!("Line {line} of the \"settlement plan\".\n"))
-        .collect();
-    publish(&fixture, 2, &[("docs/plan.md", &long)]).await?;
-    let admin = Admin::open(&fixture).await?;
-
-    let held = gate.hold("chunk")?;
-    let expiry = gate.through(admin.read_plan(2)).await?;
-    let left = held.left().context("the first chunk was never held")?;
-    assert!(left <= Duration::from_secs(5), "{left:?}");
-    drop(held);
-    assert!(expiry.done, "an expiry is one whole reply");
-    let reply: Value = serde_json::from_slice(&expiry.data)?;
-    let result = &reply["result"]["result"];
-    assert_eq!(result["isError"], true, "{reply}");
-    let body = &result["structuredContent"];
-    expired(&serde_json::from_value(body["error"].clone())?);
-    assert_eq!(body.as_object().map(|body| body.len()), Some(1), "{reply}");
-    assert!(!reply.to_string().contains("settlement"), "{reply}");
-
-    // The same Read, started in time and then held at its second chunk. The
-    // detailed reply carries its text twice, which one chunk does not hold.
-    let first = gate.through(admin.read_plan(3)).await?;
-    assert!(
-        !first.done,
-        "the reply needs a second chunk: {}",
-        String::from_utf8_lossy(&first.data)
-    );
-    let held = gate.hold("chunk")?;
-    let next = admin.next(3, first.data.len() as u64).await;
-    assert!(held.left().is_some(), "the second chunk was never held");
-    drop(held);
-    assert!(next.is_err(), "a stopped reply was replaced");
-    // Its place is free, and the next call is answered.
-    let again = gate.through(admin.read_plan(4)).await?;
-    assert_eq!((again.http_status, again.done), (200, false));
-    Ok(())
-}
-
 /// The writer lock of one folder's index, taken as a scan takes it.
 fn writer(fixture: &Fixture, folder: usize) -> Result<airk_store::WriterLock> {
     let project = &fixture.registrations[folder];
@@ -1277,79 +1104,79 @@ async fn reads_answer_from_the_publication_while_a_writer_holds_the_index() -> R
     Ok(())
 }
 
-/// Two replies of one folder are written at the same time, and a scan of it
-/// starts and publishes between their writes, so it got its writer lock. Both
-/// replies arrive whole and name the publication that they were read from. A
-/// change of the catalog at the same moment ends a started reply.
+/// A signed-in browser and the owner pipe read the same indexed publication.
 #[tokio::test]
-async fn started_replies_arrive_whole_while_a_scan_publishes() -> Result<()> {
+async fn browser_evidence_preserves_the_complete_native_reply() -> Result<()> {
+    use bytes::Bytes;
+    use http_body_util::{BodyExt, Full};
+    use hyper::{Request, header};
+
     let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let gate = Gate::new(&fixture)?;
     let _service = fixture.start_with_env(&[gate.env()?]).await?;
-    // Long signatures, so that one Find needs more than one 64 KiB chunk.
-    let inputs: String = (0..48)
-        .map(|n| format!("settlement_argument_{n}: Vec<Option<String>>, "))
-        .collect();
-    let many: String = (0..32)
-        .map(|n| format!("pub mod m{n} {{ pub fn wb_many({inputs}) {{}} }}\n"))
-        .collect();
-    publish(&fixture, 2, &[("api/many.rs", &many)]).await?;
-    let before = gate
-        .through(ask(
-            &fixture,
-            json!({"base":{"kind":"named","name":fixture.indexes[2]},"operation":probe()}),
-            Duration::from_secs(60),
-        ))
-        .await?
-        .map_err(|error| anyhow::anyhow!("the fixture read was refused: {error:?}"))?;
-    let read = json!(before.context.publications);
-    let admin = Admin::open(&fixture).await?;
-    let find = json!({"tools_call":{"tool":"find_code",
-        "arguments":{"query":"wb_many","kind":"definition","limit":32,"detail":true},
-        "selection":"admin","response_mode":"full","usage_client":"unknown"}});
-    let started = async |id: u8| -> Result<airk_core::native_admin::NativeAdminChunk> {
-        let first = gate
-            .through(admin.call(id, "search.call", find.clone()))
-            .await?;
-        ensure!(
-            !first.done,
-            "the reply needs a second chunk: {}",
-            String::from_utf8_lossy(&first.data)
-        );
-        Ok(first)
-    };
-    let (one, two) = (started(2).await?, started(3).await?);
     publish(
         &fixture,
         2,
-        &[("api/late.rs", "pub fn wb_many() -> i32 { 1 }\n")],
+        &[("docs/plan.md", "Read the whole indexed plan.\n")],
     )
     .await?;
-    let mut whole = Vec::new();
-    for (id, first) in [(2, one), (3, two)] {
-        let mut result = admin.finish(id, first).await?;
-        assert_ne!(result["isError"], true, "{result}");
-        whole.push(result["structuredContent"].take());
+    at_rest(&fixture, &[2]).await?;
+    let endpoint = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
+    let host = format!("127.0.0.1:{}", endpoint.endpoint.url.port());
+    let (mut browser, driver, cookie) =
+        open_admin_browser(&fixture.control, &endpoint.endpoint, "/admin/workbench").await?;
+    let base = json!({"kind":"named","name":fixture.indexes[2]});
+    for operation in [
+        probe(),
+        json!({"op":"read","input":{"path":"docs/plan.md"}}),
+    ] {
+        let input = json!({"base":base,"operation":operation});
+        let native = gate
+            .through(ask(&fixture, input.clone(), Duration::from_secs(60)))
+            .await?
+            .map_err(|error| anyhow::anyhow!("native evidence refused: {error:?}"))?;
+        let request = Request::post("/admin/api/v1/call/evidence.read")
+            .header(header::HOST, &host)
+            .header(header::ORIGIN, format!("http://{host}"))
+            .header(header::COOKIE, &cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("sec-fetch-site", "same-origin")
+            .header("x-airk-request", "1")
+            .body(Full::new(Bytes::from(input.to_string())))?;
+        let (status, mut observed): (u16, Value) = gate
+            .through(async {
+                let response = browser.send_request(request).await?;
+                let status = response.status().as_u16();
+                let body =
+                    serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+                Ok((status, body))
+            })
+            .await?;
+        assert_eq!(status, 200, "{observed}");
+        let mut expected = json!({"schema":"airk-admin/1","ok":true,"operation":"evidence.read",
+            "result":{"status":"evidence_read","reply":native}});
+        // Each read timestamps its own freshness check. The reconciliation
+        // timestamp, publication, coverage and all other evidence must agree.
+        for envelope in [&mut expected, &mut observed] {
+            let folders = envelope["result"]["reply"]["status"]["folders"]
+                .as_array_mut()
+                .context("folder freshness was omitted")?;
+            assert_eq!(folders.len(), 1);
+            for folder in folders {
+                let checked = folder["checked_unix_ms"]
+                    .as_u64()
+                    .context("freshness check time")?;
+                if let Some(reconciled) = folder.get("last_reconciled_unix_ms") {
+                    let reconciled = reconciled.as_u64().context("reconciliation time")?;
+                    assert!(checked >= reconciled);
+                }
+                folder["checked_unix_ms"] = json!("<per-read freshness check>");
+            }
+        }
+        assert_eq!(observed, expected);
     }
-    for body in &whole {
-        assert_eq!(body["context"]["publications"], read);
-        assert_eq!(body["result"], whole[0]["result"]);
-        assert!(!body["result"].to_string().contains("api/late.rs"));
-    }
-
-    let third = started(4).await?;
-    set_rules(
-        &fixture,
-        1,
-        2,
-        &[(2, "", airk_core::group_rules::RuleMode::Subtree)],
-    )
-    .await?;
-    let next = admin.next(4, third.data.len() as u64).await;
-    ensure!(
-        !matches!(next, Ok(ControlResponse::AdminNativeChunk { .. })),
-        "a reply went on after its access was lost"
-    );
+    drop(browser);
+    driver.await??;
     Ok(())
 }
 

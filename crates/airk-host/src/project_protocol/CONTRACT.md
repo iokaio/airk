@@ -36,7 +36,7 @@ and null allocations, and foreign attempt/selection/index binding. Select
 This foundation does not qualify combined Answer execution, models or transports.
 
 Ordinary Focus applicability adds no field or grant. The actual Host resolves a
-singleton W4/A2/Open roster before capturing the existing allowance: parent
+singleton W4/Open roster before capturing the existing allowance: parent
 calls/rounds/fanout one, resources calls one, at most 2048 tokens, 64 candidates
 and 65536 receipt-metadata bytes, bounded by its actual original native frame.
 Assessment ordinals are empty and cannot authorize Context work. Search

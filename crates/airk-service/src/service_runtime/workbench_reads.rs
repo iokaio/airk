@@ -209,7 +209,7 @@ pub(super) async fn call(
     let (index, list_project) = match list_view {
         Some(view @ ("list" | "project_list")) => {
             let is_project = view == "project_list";
-            if is_project && !admission.caller.can_browse_project() {
+            if is_project && !admission.caller.is_owner() {
                 return Err(SelectionRead::Refused("scoped_read_unavailable"));
             }
             if !is_project && admission.indexes.len() != 1 {

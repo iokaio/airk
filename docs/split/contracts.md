@@ -107,7 +107,7 @@ current classes, `session_commands.rs:102` [V]).
 |---|---|---|---|---|---|
 | M1 [3c.1: binding and registration; 3c.4c: catalog session, served; amended] | `ResolveProject { target: Binding{project} \| Registration{root, data_root, collection} \| Catalog{request: ScopedConnectRequest} }` (absolute paths; `airk` supplies `data_root`, by default the install record's `locations.data`, U39) | `Resolved { registration }` | `service_frontend::saved` :444 (read-only registry lookup; `planned_registration` for a registration); `service_frontend::resolve_scoped` :287 for a catalog session (the `CatalogDetail` read and its readiness checks; the index's backing project, as the CLI resolved it before `tools shell`; a session that does not resolve answers `RegistrationRefused { message }` with the CLI's error chain, since the reason is the user's next step); the service never starts or elects another. `RootScope{root}` and the `observation`/`planned` fields land with their first caller, `runtime source-scope`'s consumer (Phase 6; no `airk` command, commands.md); `init` needs only M4 (3c.4) | R | Read |
 | M2 [landed: `airk_core::service`, fixture `fixtures/split/i1/control_methods.json`] | `ToolsCatalog { detail: List{schemas: bool} \| Help{tool}, combined?: CombinedConnectRequest }` (3a.2d: a combined session's catalog, served after the session resolves) | `ToolsCatalog { document: String }`: the exact pretty JSON text `tools list --json` / `tools help --json` printed, carried as text so a client keeps the help document's field order (list documents are key-sorted values); an unknown tool → `unknown_tool` | `tools::inspect_catalog` `tools.rs:225`; `airk_mcp::unified::tools` | R | Read |
-| M3 [contract landed 3a.2a: `airk_core::service`, group `tools_call` in `fixtures/split/i1/control_methods.json`] | `ToolsCall { tool, arguments: Map, selection: Unselected \| Project{binding} \| Catalog{request: ScopedConnectRequest} \| Combined{request: CombinedConnectRequest, project_ids?, index_ids?, member_availability?} (3a.2d; the service adds the narrowing defaults to the arguments and refuses a conflicting argument): Terse \| Full, usage_client }`. Without a catalog session the help tool is answered in process before any resolution, as `main.rs:1536` does (`Unselected` serves only it; another tool fails `project binding required`). `Window{..}` with W4 (3f), `Admin` (a unit selection, `"admin"`; the calling admin session's A2 grant, resolved only by the admin plane; on the pipe `admin_scope_not_granted`; amended Phase 5b). No `read_budget`: the service runs the CLI's own call path, whose per-exchange `ReadAttemptBudget` and selection-admission retry stay inside `project_client` unchanged | `ToolResult { result: Value }` (the complete unified envelope the CLI printed) or `ToolCallFailed { message }` (the CLI's `operation_failed` message, full error chain ≤ 4,096 characters) | `tools::run_remote_selected` :391 with `public_project_backend` :435, `RemoteSession::call` (response-mode insertion, `remote::call_observed`); `Catalog` via `service_frontend::resolve_scoped` :287; status cache `project_client.rs:756` | R | Read; read-retry rules unchanged |
+| M3 [contract landed 3a.2a: `airk_core::service`, group `tools_call` in `fixtures/split/i1/control_methods.json`] | `ToolsCall { tool, arguments: Map, selection: Unselected \| Project{binding} \| Catalog{request: ScopedConnectRequest} \| Combined{request: CombinedConnectRequest, project_ids?, index_ids?, member_availability?} (3a.2d; the service adds the narrowing defaults to the arguments and refuses a conflicting argument): Terse \| Full, usage_client }`. Without a catalog session the help tool is answered in process before any resolution, as `main.rs:1536` does (`Unselected` serves only it; another tool fails `project binding required`). `Window{..}` with W4 (3f). No `read_budget`: the service runs the CLI's own call path, whose per-exchange `ReadAttemptBudget` and selection-admission retry stay inside `project_client` unchanged | `ToolResult { result: Value }` (the complete unified envelope the CLI printed) or `ToolCallFailed { message }` (the CLI's `operation_failed` message, full error chain ≤ 4,096 characters) | `tools::run_remote_selected` :391 with `public_project_backend` :435, `RemoteSession::call` (response-mode insertion, `remote::call_observed`); `Catalog` via `service_frontend::resolve_scoped` :287; status cache `project_client.rs:756` | R | Read; read-retry rules unchanged |
 | N1 [contract landed 3c.5c-1; amended] | `UsageDocument { project, catalog?: ScopedConnectRequest, read: Settings{view} \| ValidateSettingsFile{view, path} \| Report{days, format} \| ReportFile{days, format, price_scenario_path} \| Policy }`: one complete document instead of per-page scoped reads, so the CLI's pager and reassembly (`usage_client::collect_selected`) run once, in the service, unchanged, and `airk` mirrors nothing; paths absolute | `UsageDocument { document }` (the value `airk` printed; a CSV or Markdown report is a string) or `UsageReadFailed { message, native? }` (error chain ≤ 4,096 characters; `native` is a failed native read's complete result, which `airk` printed on stdout before its error line) | `usage_client::{settings_selected, validate_settings_file_selected, render_selected, render_file_selected}` and the `UsagePolicy` read (`main.rs:1799`) | R | Read |
 | M4a [served 3c.4b; amended] | `PlanRegistration { root, data_root, collection, storage: Planned \| Existing }` (absolute paths; `airk` supplies `data_root` as for M1, U39; `Planned` for `init`/`service prepare-registration`, `Existing` for `service register`, as the CLI chose) | `RegistrationPlan { registration }`, or `RegistrationRefused { message }` (full error chain ≤ 4,096 characters, as the CLI's `operation_failed` line) | `service_registration::prepare` :7 (`planned_registration`); `service_projects::registration` | R | Read |
 | M4b [served 3c.4b; amended] | `PrepareStorage { project: ProjectBinding }` (the binding the CLI's `--project` named; the registry supplies the reservation) | `StoragePrepared { registration }` or `RegistrationRefused { message }`; no `created` flag (the canonical function does not observe it) | `service_registration::prepare_storage` :13 | M, X | Idempotent: a repeat finds the storage and answers the same registration |
@@ -304,10 +304,10 @@ project refuses the whole read (`scoped_read_unavailable`).
 
 ### 2.6 Event subscription basis (C3)
 
-No new I1 method: sessions and the admin stream poll the existing `Events`
-(`EventPage { retained_prefix_lost, next, tail }`, errors
-`event_cursor_expired`/`event_scope_changed` [V `service_events.rs`]) and
-`Health`; buffering and resynchronization are I2 (§3.7) and I3 (§4.8) rules.
+Sessions poll the existing `Events` (`EventPage { retained_prefix_lost,
+next, tail }`, errors `event_cursor_expired`/`event_scope_changed` [V
+`service_events.rs`]) and `Health`. I2 owns buffering and resynchronization
+(§3.7).
 
 ### 2.7 Admin launch code (C3)
 
@@ -325,28 +325,9 @@ appears in logs, `Debug` output or errors; the code appears only in the A1
 reply, in the one-shot `airk admin url|open` URL fragment and in the §4.5
 exchange body.
 
-**A2 (amendment, Phase 5b; §4.6, U77).** `AdminScopeGrant { selection:
-WindowScopeSelection }` → `AdminScopeGranted { scope_identity,
-catalog_revision, expires_at_ms }` [contract landed: `airk_core::service`,
-group `admin_scope_grant` in `fixtures/split/i1/control_methods.json`; M3
-case `admin_selection`]. The W4 selection without a lease: served only by
-the service's admin plane, which checks it with the catalog check W4 shares
-(`service_runtime::scope_grant`: existing, non-retired indexes; the current
-catalog revision exactly, an older one is stale; with projects selected,
-every index a member of one; refusal `scoped_read_unavailable`) and binds the
-grant in memory to the calling session and service instance. `expires_at_ms`
-is the session's current expiry; logout, expiry, eviction and restart drop
-the grant, and a failed check leaves the previous one. The pipe has no admin
-session: `AdminScopeGrant` → `admin_session_required`; the metadata relay
-refuses it (`console_method_not_reviewed`) and `airk session`'s `control`
-relay refuses it by method. Reads under a W4 grant are served (§2.5
-amendment, step S1b). Each stored A2 grant now carries an in-memory
-selection authority (step S2a): a fresh nonce registered live with the
-scoped-read admission gate inside the admin plane's lock, revoked after that
-lock is released on replacement, logout, expiry, eviction, a store whose
-session ended, and service end. Reads under an A2 grant are served (step
-S2b): the admin plane's injected `SelectionReader` runs the same
-`selection_read` path W4 uses, in process, with the session's selection ref.
+**A2 (historical, Phase 5b, U77).** Trim t13n retired Admin session grant
+service and kept the native `AdminScopeGrant` / `AdminScopeGranted` wire
+types pending T03c. Current browser evidence admission is specified in §4.6.
 
 ### 2.8 Per-method byte budgets [P]
 
@@ -403,7 +384,7 @@ Open admission (step 3, single index): `OpenConnectRequest {selection_ref
 requires the exact current revision, an activated authority-1 catalog, a live
 complete index and a ready policy; disabled sources are not read, a foreign
 source refuses. Agent nonces have their own gate budget,
-`MAX_AGENT_SELECTIONS` = 32 (W4/A2 keep 160), and agent installations are
+`MAX_AGENT_SELECTIONS` = 32 (W4 keeps 160), and agent installations are
 counted apart in the gate (32 live / 32 revoked per worker) and the worker
 ledger (64). The agent plane leases one nonce per (connection, resolved scope
 identity `airk/open-agent-scope/1`, catalog revision), at most 4 per
@@ -1064,8 +1045,7 @@ critical finding stops for the user.**
 | `/admin/assets/<name>` | GET | no | Embedded files looked up by exact name in the sealed inventory; no filesystem path, so no traversal |
 | `/admin/api/v1/session` | POST | no (code) | Exchange code → cookie + anti-forgery token |
 | `/admin/api/v1/session/logout` | POST | valid browser cookie | Expire that cookie under decision 142. No parameters or body. |
-| `/admin/api/v1/call/<operation>` | POST | yes | Every read and mutation in the operation table |
-| `/admin/api/v1/events` | POST | yes | Bounded streamed NDJSON (fetch stream, so the anti-forgery header can be sent) |
+| `/admin/api/v1/call/<operation>` | POST | yes | Operations with the `admin` surface (`evidence.read` and `evidence.locations` require a signed-in browser) |
 
 Any other path under `/admin` → 404. Path rules: ASCII only; refuse `..`,
 `%2e`, `%2f`, `%5c`, backslash, `//`, trailing dot segments, query on API
@@ -1084,7 +1064,7 @@ One checked-in Rust table in the admin module, compared with the reviewed
 
 | Column | Meaning |
 |---|---|
-| `operation` | Stable id, for example `service.stop`, `search.call`, `storage.purge` |
+| `operation` | Stable id, for example `service.stop`, `evidence.read`, `storage.purge` |
 | `method` | The `ControlMethod` variant or canonical read handler it calls (one handler; no browser copy) |
 | `plane` | `management` \| `evidence` (evidence never queues behind the metadata actor, plan §4.5) |
 | `surfaces` | Subset of `pipe`, `airk`, `session`, `admin` |
@@ -1112,17 +1092,15 @@ no `never_over_http` row has a route.
   `StoragePurge` and `LoginStartup.*` → `not_yet_served` (Phase 7: no service
   handler; login startup is offline in `airk`, U75). Every other admin
   row's `method` is a `ControlMethod` variant (checked by the same test).
-- **Keys.** For `Enqueue`, `ConfigureProject`, `Retry`, `PlanCreate`,
-  `CatalogPolicyResume` and `Lifecycle` the admin handler reads
+- **Keys.** For `Enqueue`, `PlanCreate` and `Lifecycle` the admin handler reads
   `RequestEpoch` and generates `caller` and `nonce`; a body naming `caller`
-  or `key` is 400 `admin_malformed_request`. `Enqueue` and
-  `ConfigureProject` go through M5 → M7 → M8 as `airk` sends them; the
+  or `key` is 400 `admin_malformed_request`. `Enqueue` goes through M5 →
+  M7 → M8 as `airk` sends it; the
   other keyed methods carry their key directly. A lost reply is resent once
   with the same key or nonce; a second loss is 503
   `service_request_outcome_unknown` (`retryable: false`).
 - **`request` in the success envelope** is present on every successful
-  mutation: the key's nonce for keyed methods, the named journal nonce for
-  `requests.submit`/`requests.forget`, and otherwise a server-generated nonce
+  mutation: the key's nonce for keyed methods, and otherwise a server-generated nonce
   that names the admin request only (no journal entry). `state` is
   `accepted` for a job without an outcome or `LifecycleAccepted`, else
   `completed`; a refusal carries no `request`.
@@ -1132,8 +1110,7 @@ no `never_over_http` row has a route.
   result carries no added note.
 - **Destructive rows** answered `not_yet_served` until U98 (§4.3b) defined
   the typed confirmation.
-- **Search** (`search.call`) accepts only the `unselected` (help) and `admin`
-  selections from the browser; any other is 400.
+- A signed-in browser uses `evidence.read` and `evidence.locations`. Each request names its own base.
 
 #### 4.3d Amendment (decision 124, 13 December 2026): watch state in Admin
 
@@ -1150,7 +1127,10 @@ no `never_over_http` row has a route.
 
 #### 4.3c Amendment (U103, 13 November 2026): the Explorer's status, usage and job actions
 
-- `session` is added to `catalog.policy_status`, `catalog.split_status`,
+At U103, the relay added the rows below. For current serving surfaces,
+use the [operation table](../../fixtures/split/i3/admin_operations.json).
+
+- `session` was added to `catalog.policy_status`, `catalog.split_status`,
   `usage.document`, `logs.recent`, `indexes.watch`, `indexes.pause`,
   `jobs.enqueue`, `jobs.retry` and `jobs.cancel`, and a read row
   `indexes.watch_state` (`Watch`; pipe, airk, session) is added. §4.3d
@@ -1162,6 +1142,9 @@ no `never_over_http` row has a route.
   `index_worker_unavailable`.
 
 #### 4.3b Amendment (U98, 12 November 2026): request identities and typed confirmation
+
+U98 introduced the columns and original row assignments below. For
+current serving surfaces, use the [operation table](../../fixtures/split/i3/admin_operations.json).
 
 Two optional columns, both in the reviewed fixture:
 
@@ -1222,97 +1205,36 @@ Two optional columns, both in the reviewed fixture:
 ### 4.4 Envelopes [P]
 
 - Success: `{"schema":"airk-admin/1","ok":true,"operation":…,"result":<complete native result>,"request"?:{nonce,state},"review"?:<token>}` (`review` per §4.3b).
-- Failure: `{"schema":"airk-admin/1","ok":false,"error":{"code","class","retryable","retry_after_ms"?,"native"?:<complete native response>},"review"?:<receipt-only recovery handle>}` (`review` only under §4.4.1).
+- Failure: `{"schema":"airk-admin/1","ok":false,"error":{"code","class","retryable","retry_after_ms"?,"native"?:<complete native response>},"review"?:<prepared mutation handle>}` (`review` only under §4.4.1).
 - HTTP status: 200 ok; 409 native refusal; 400 malformed; 401 no or expired
   session; 403 host/origin/fetch-site/anti-forgery; 404 unknown route or
   operation; 413 too large; 503 draining or `not_yet_served`; 500 internal.
   The body is always the envelope (no HTML error pages).
 
-R04 conformance target (handler repair pending): native catalog/source-change
-unknown outcomes are nonretryable `unavailable` failures (503), not completed
-mutations; source-change busy is a refusal (409). Keep complete native evidence
-except session-owned caller/key fields. Reviewed Make readable/setup applies
-retain their existing receipt token. Independent typed cases and accepted/
-completed controls are in `fixtures/split/i3/native_outcomes.json`.
+R04 classifies reviewed catalog and setup unknown outcomes as nonretryable
+`unavailable` failures (503). A native busy refusal keeps its refusal class.
+Keep complete native evidence except session-owned caller/key fields.
+Reviewed catalog and setup applies retain the original review for receipt
+lookup. Independent typed cases and accepted/completed controls are in
+`fixtures/split/i3/native_outcomes.json`.
 
-#### 4.4.1 Approved R04 receipt-only recovery handle
+#### 4.4.1 Handling a lost reply
 
-**Narrow D8 exception approved by the user, 13 November 2026.** This
-authorizes the optional I3 failure handle and capacity code below, with their
-receipt-only custody and existing capacity/lifetime. It changes no I1/MCP,
-digest input, persisted format, installer identity or other wire contract.
-The contract step lands before adapter/UI consumers; contract availability
-alone does not mean that the running handler has implemented recovery custody.
+An unknown outcome answers 503 with `class: "unavailable"` and
+`retryable: false`. It carries the complete observed native evidence with the
+original request identity redacted. A prepared mutation failure may carry its 32-hex preparation handle in `review`. A lost reply supplies no additional native evidence.
 
-Source review found a further required recovery boundary: `catalog.policy_resume`
-and `catalog.split_recover` generate their mutation identity before dispatch,
-while `catalog.policy_resume_receipt` and `catalog.split_recovery_receipt` require
-a session review token. A native unknown result or double-lost reply currently
-returns without that token. Redacting and discarding the identity prevents the
-supported receipt lookup. A generated-read preview returning an unexpected
-unknown response is defensive coverage, not evidence of this mutation route.
+Generated non-journaled mutations return a preparation result containing
+only `preparation`. Submit, recovery and acknowledgment use that identity at
+the original operation. Recovery returns a known cached response in full.
+When the service has no cached answer, it reports the uncertainty and never
+repeats the mutation.
 
-Approved boundary:
-
-- Add optional top-level `review` to `FailureEnvelope`, a canonical opaque
-  32-hex handle. Keep `ok:false`, 503/`unavailable`, `retryable:false`, complete
-  redacted native evidence when observed, and no completed `request` progress.
-  A lost reply invents no native answer. Existing failure fixtures stay valid
-  when the field is absent; the current browser parser already retains extra
-  envelope fields, but older UI does not gain receipt controls automatically.
-- Initially cover the two generated mutation/receipt pairs above. Pin their
-  applicability independently. Bind an unknown-result handle to its original
-  caller/key, session/service lifetime and the matching receipt operation only;
-  it cannot authorize apply, recovery mutation, a different receipt or replay.
-  Existing reviewed calls continue using their original token.
-- Reserve recovery custody before the mutation is sent, within the existing
-  review/session capacity and lifetime. Refuse before effects if custody cannot
-  be reserved; do not enlarge limits. Use a typed `admin_review_capacity`
-  refusal (409/`refused`, nonretryable) for this pre-dispatch condition. On normal success preserve the
-  existing success-token behavior; ordinary no-effect refusals and failed
-  generate/read drafts receive no recovery handle. Release unused reservations.
-- Preserve current keyed resend rules and exact identities. Receipt lookup is
-  read-only; the handle never creates a new key, replays a mutation, persists a
-  browser secret or survives the existing session/service lifetime. Session
-  end/expiry invalidates it; this is not a new durable recovery-state contract.
-- Land the Rust-owned I3 definition, code/applicability fixtures and generated
-  schema/TypeScript before adapter/UI consumers. Validate actual native handler
-  outcomes, both lost replies, capacity-before-effect refusal, redaction,
-  cross-operation/session rejection, expiry, and old/new envelope parsing.
-  UI reports unknown and offers the matching receipt read; it never advances
-  setup/Make readable or offers replay based on this handle.
-
-The owning Rust I3 definition validates the optional field, unknown-outcome
-class/retry semantics and capacity code. The independent applicability and
-code cases are `fixtures/split/i3/recovery_reviews.json`; envelope/schema cases
-extend the existing I3 pilot. Unsupported mutations receive no recovery handle.
-Native classification, pre-dispatch reservation and receipt-only custody are
-implemented in the following handler step, with actual Admin handler regression
-coverage. Receipt-only handles remain pinned for the existing session lifetime,
-including after a known receipt; earlier reclamation is a follow-up. UI receipt
-consumers preserve the original intent and use matching receipt reads. Existing installer/VSIX receipts retain their
-original source identities; this source checkpoint rebuilds neither artifact.
-
-The browser consumer retains pending admission and unresolved original intent
-in a surviving in-memory owner for the exact live session. Switching pages,
-closing index details or selecting another index must not discard custody or
-allow the same unresolved generated action to mint a new key. Remounting its
-workflow recovers the original method, receipt handle and complete observed
-result. Receipt reads use that original method even after form edits; only a
-matching native receipt can acknowledge the uncertainty. A late reply updates
-that owner without advancing an unmounted workflow's next mutation. Session
-replacement isolates custody. This navigation guarantee adds no durable state
-and does not establish recovery after document reload or browser reply loss.
-
-Browser transport observations do not establish that a mutation had no effect.
-Both API and session-exchange body readers settle read failures using the
-existing local transport result and retain the observed HTTP status. An
-observed 401 ends only the session that sent the request, before body decoding;
-a late response cannot clear a replacement session. Reviewed mutations retain
-their original review for receipt lookup. Generated mutations whose response
-is lost remain unresolved without inventing a recovery handle or another key;
-status/Activity guidance does not claim receipt-based acknowledgment. Bootstrap
-has a final visible error path instead of leaving the loading view indefinitely.
+Reviewed catalog and setup workflows retain the original review for
+`catalog.receipt` and `catalog.index_setup_receipt`. The browser preserves
+an observed HTTP status on a lost body. An observed 401 ends only the
+session that made the request. See the operation and envelope fixtures in
+`fixtures/split/i3`.
 
 ### 4.5 Launch-code exchange [P, for review]
 
@@ -1344,27 +1266,13 @@ has a final visible error path instead of leaving the loading view indefinitely.
    memory once (single use, 60 s). The review decides whether that is
    acceptable or `airk admin open` must open the browser itself.
 
-### 4.6 Session, anti-forgery and admin read grant [P]
+### 4.6 Session and evidence authority
 
-- Cookie `__Host-airk_admin=<256-bit random>; Secure; HttpOnly; SameSite=Strict; Path=/`,
-  no `Domain`, no `Max-Age`. Idle expiry 30 min, absolute 12 h, ≤ 16 sessions
-  (oldest evicted), bound to the service instance, in memory.
-- Anti-forgery token: returned in the session-exchange body, kept in page
-  memory, sent as `X-AIRK-CSRF` on every API POST, compared in constant time
-  with the session's value.
-- Planes stay separate: any `Authorization` header on `/admin` → 401
-  `admin_bearer_refused`; an admin cookie on `/mcp` or `/api/v1` →
-  `cookie_on_bearer_plane`; their existing `Origin` refusal and bearer rules
-  stay byte-for-byte [V `http_gateway.rs:358-394`]. Since U110 the bearer
-  plane takes no credential and strips `Authorization` (§2.11).
-- Admin read grant: the browser's index selection becomes a W4-style grant
-  bound to the session id and instance; never sent to the browser; revoked at
-  logout, expiry or restart. Q6 applies. Landed as A2 (§2.7 amendment):
-  the grant is checked and stored, and reads under it are served through the
-  in-memory selection admission (S2).
-- Review item: cookies are not port-scoped, so any other HTTPS server on
-  `127.0.0.1` the browser visits receives this cookie. The review decides
-  whether the anti-forgery token requirement on every API call is sufficient.
+Browser authentication follows the local-access contract. The native Admin
+transport has its own session permits. A signed-in browser names the base
+on each `evidence.read` or `evidence.locations` request. The service supplies
+owner authority and holds it through delivery. Native evidence uses the
+owner pipe.
 
 ### 4.7 Host, Origin and Fetch-Metadata rules [P]
 
@@ -1372,13 +1280,13 @@ has a final visible error path instead of leaving the loading view indefinitely.
 |---|---|---|---|---|---|---|
 | Static GET (`/admin/`, `/admin/launch`, assets) | exact `127.0.0.1:<port>` | absent or exact | `none` (top-level navigation launched by the OS opener) or `same-origin`; `same-site`/`cross-site` → 403 | not required | no | `Sec-Fetch-Site` missing → allowed (static, no data) |
 | Session exchange POST | exact | required, exact | `same-origin` | — | — (code is the proof) | 403 |
-| API and events POST | exact | required, exact | `same-origin` | required | required | 403 (fail closed) |
+| API POST | exact | required, exact | `same-origin` | required | required | 403 (fail closed) |
 
 No CORS headers are ever sent; preflights get 403. `Sec-Fetch-Mode`/`Dest`
 are recorded in fixtures but not required (`navigate`/`document` for pages,
 `cors`/`empty` for API) [P].
 
-### 4.8 Response headers and the event stream [P]
+### 4.8 Response headers [P]
 
 | Header | Value |
 |---|---|
@@ -1390,10 +1298,8 @@ are recorded in fixtures but not required (`navigate`/`document` for pages,
 | `Permissions-Policy` | All features disabled |
 
 Indexed evidence is rendered as text data, never as HTML (U25 review list).
-Events: ≤ 2 streams per session, ≤ 16 total; buffer 256 events / 1 MiB; the
-server closes each stream after 120 s (existing `STREAM_SECONDS` [V
-`http_gateway.rs:69`]); reconnect with the last cursor; `resync` semantics as
-§3.7, cursor scoped to the service instance and session.
+The former Admin events route answers 404. Native event observation remains
+available through the service pipe and I2 session.
 
 ### 4.9 Never over HTTP
 
@@ -1622,7 +1528,7 @@ not establish native transport parity.
 | Inventory | |
 |---|---|
 | Owner | `packages/ui` (shared view state, events, display components); editor-only types stay in `packages/vscode` |
-| Consumers | Extension webview shell (postMessage adapter + I2 host facade); admin shell (I3 adapter + event stream) |
+| Consumers | Extension webview shell (postMessage adapter + I2 host facade); admin shell (I3 adapter) |
 | Surfaces | TypeScript types and a message catalog; no transport |
 | Authorization | None in UI; adapters call native operations whose authorization is native |
 | Version / unknown fields | `MESSAGE_VERSION` (export #10 [V]) per message catalog; unknown message types refused by `parseWebviewMessage`-style parsers in each adapter |
@@ -2150,8 +2056,7 @@ behavior only. The actual Search component consumes all three Rust-emitted
 combined Answer cases and a Rust-emitted context packet, preserving unknown
 fields and disambiguating equal record hashes by original member position.
 The direct-packet case adds an explicitly synthetic I3 scope observation; it
-does not establish native grant or transport qualification. Actual A2/native
-transport, packaged browser/editor, viewport and source-verification
+does not establish native grant or transport qualification. Native transport, packaged browser/editor, viewport and source-verification
 qualification remain separate.
 
 The existing Explorer catalog generation adds `search/tools` to the accepted
@@ -2193,9 +2098,10 @@ failure is diagnostic data. Names never exclude a member or alter waiting,
 cleanup, the original five-second bound or qualification. This additive
 observer does not turn earlier forced cleanup into natural settlement.
 
-### Browser guided evidence workflows (current implementation)
+### Browser guided evidence workflows (historical)
 
-Search → Evidence tools offers nine guided browser routes. Browser routes share the existing management Search catalog and applied
+Trim t13n retired the A2 owner. The current browser evidence contract is §4.6.
+The earlier Search → Evidence tools design offered nine guided browser routes. Browser routes share the existing management Search catalog and applied
 A2 scope owner, not an editor-window selection or agent default. Switching tools
 keeps their form state and full receipts in that captured session. The visible
 scope is selected by names; scope/session replacement revokes any captured

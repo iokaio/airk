@@ -4,7 +4,7 @@ Core owns the request, response and pure read decisions. The service's
 Workbench records owner admits the caller, index, roots, session and
 disclosure. Store reads the Workbench database, validates row keys and
 digests, and supplies the bounded snapshot. Each operation has one
-canonical native handler at the service record boundary. CLI, I2, I3,
+canonical native handler at the service record boundary. CLI, I2,
 Workbench and MCP pass equivalent requests, scope and disclosure to that
 handler. [Persisted Core types](CONTRACT.md) · [Store](../../../airk-store/src/service/workbench_records/CONTRACT.md) · [Service admission](../../../airk-service/src/workbench_records/CONTRACT.md)
 
@@ -321,10 +321,9 @@ identity, member root and path predicates, disclosure, normalized
 filters and bounds. A continuation is authorized solely by the
 presenting caller's live grant. I2 owner sessions and the console also
 bind their cursors to the issuing grant nonce. A different live grant
-cannot continue one of those cursors even when the scope matches. I3
-and standalone `airk records` can continue a page in a later request or
-invocation under an equal scope and disclosure. Each page requires its
-own live grant, including when the previous request's grant has ended.
+cannot continue one of those cursors even when the scope matches.
+Standalone `airk records` can continue a page in a later invocation
+under an equal scope and disclosure. Each page requires a live grant.
 Missing or revoked grants receive the transport's typed scope refusal.
 Changed cursor bindings, including narrower scope or disclosure, return
 `cursor_expired`. A page may contain
@@ -334,9 +333,7 @@ cannot fit on an empty page yields `byte_limit`.
 The framed I2 owner channel, the console and `airk records list` use
 owner disclosure. A console whose Corpus Status read refuses a partial
 scope confirms the live window grant through the catalog. Publication
-coverage stays unverified. Project I3 uses `search.call` with titles and
-provenance only. A user can explicitly request details for one record
-through the separately fenced I3 detail action. MCP in 1.9 keeps the
+coverage stays unverified. MCP keeps the
 single-index `view: "list"` and `airk.workbench.read-work-list/1` under
 its existing disclosure policy. MCP has no cross-index listing. The
 single-index recipe picker also keeps `view: "list"`. Both views share
@@ -350,5 +347,5 @@ arguments and emits request and result schemas and semantic cases. Store query,
 cursor authentication, live capture and the transport adapters consume the
 reviewed contract. Compare complete results for identical request,
 admitted scope, disclosure and snapshot. Normalize only documented
-transport framing and timing. Exercise real CLI/session, Admin,
-Workbench and MCP paths before qualifying parity. [MCP catalog draft](../../../airk-mcp/src/workbench_reads/CONTRACT.md) · [Plan](../../../../docs/campaigns/workbench-v2/implementation-plan.md)
+transport framing and timing. Exercise real CLI/session, Workbench
+and MCP paths before qualifying parity. [MCP catalog draft](../../../airk-mcp/src/workbench_reads/CONTRACT.md) · [Plan](../../../../docs/campaigns/workbench-v2/implementation-plan.md)

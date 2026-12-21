@@ -30,21 +30,17 @@ the live selection. A
 withheld row contributes an anonymous typed omission. The continuation
 encrypts potentially withheld storage keys. The caller's live grant
 authorizes each page. I2 and console cursors additionally authenticate
-the issuing grant nonce. I3 and standalone CLI cursors can span
-requests or invocations with the same scope and disclosure. The I3
-HTTP route registers a fresh grant per request and keeps it through
-delivery. Evidence and record cursors carry position and consistency
-bindings only. I2, the CLI and the console use owner disclosure. Project I3 list responses carry titles and
-provenance, and the existing single-record detail action admits text.
-MCP 1.9 retains single-index list /1 under the loopback disclosure
-policy. Cross-index listing is available through the private owner and
-project browser routes.
+the issuing grant nonce. Standalone CLI cursors can span invocations
+with the same scope and disclosure. Evidence and record cursors carry
+position and consistency
+bindings only. I2, the CLI and the console use owner disclosure. MCP retains single-index
+list /1 under its loopback disclosure policy. Cross-index listing uses the
+private owner routes.
 
 The service runs trail_query and read_work in one Store snapshot against an
 admitted catalog index and enabled roots. The native scope and deadline stay
 with the request. Public loopback supplies structural trail capture and the
-current saved-work disclosure. Verified owner-pipe, window and native Admin calls
-supply owner authority. A Project-scoped trail read requires whole-root
+current saved-work disclosure. Verified owner-pipe and window calls supply owner authority. A Project-scoped trail read requires whole-root
 access to every enabled root of the selected index. Receipts and other
 unlocated observations have no reliable attribution to an individual
 root. Saved-work detail still admits whole roots from a narrower grant.
@@ -71,7 +67,7 @@ up to eight candidate locations under the original deadline. When it cannot
 establish exact provenance, the response discloses partial or unavailable
 coverage. An observed open of the same location removes that lead.
 
-Browser Records and editor Record settings expose an outline for an exact
+Editor Record settings expose an outline for an exact
 session and retain the original request, response, and continuation. The
 CLI uses the same owner through `tools call trail_query` with a named index.
 
@@ -100,20 +96,9 @@ and refuses an existing destination.
 | `save_report` | Native `scope`, `id`, `input` with only the report body |
 | `reopen_report` | Native `scope`, `id` |
 
-The browser's recipe route requires a retained same-user peer, one current
-Project/index selection, and membership covering every enabled root in that
-index. It shares native record writes and exact-snapshot removal. The route
-exports a selected recipe at its reviewed snapshot or explicitly selected
-recipe classes. The class export uses the owner export's manifest,
-capture counts, and omission receipts. Uploads
-take portable bytes within the existing browser request limit. Import review
-uses the same manifest and duplicate validators as owner transfer and binds
-the token to the local installation, Project and index. Browser callers have
-no file-path control. A mixed bundle can be reviewed for its selected
-recipe classes. Browser recipes have a 60 KiB bundle limit within the
-Admin request bounds. The native owner validates the exact retained /2 archive layout and admits
+The native owner validates the exact retained /2 archive layout and admits
 its /3 marker after a multi-index import commits. An older build refuses a
-/3 archive. The browser recipe paths keep their selected recipe classes.
+/3 archive.
 
 A native scope names `index_id` and lists enabled root IDs in `roots`.
 An empty list selects the index's enabled roots. An export source names
@@ -134,8 +119,7 @@ canonical root selection, catalog namespace and revision, and expires with
 the normal instance-local review window. An append, prior removal, changed
 scope, missing review or changed catalog refuses an apply. The Store checks
 the exact snapshot in an immediate transaction and keeps the sequence head.
-New appends retain normal Activity recording policy. The browser directs
-removal to the verified CLI or editor owner.
+New appends retain normal Activity recording policy.
 
 Decision 82 uses the owner request `project_transfer`. Its `scope` names
 the catalog `project`, the existing Workbench `selection`, and optionally
@@ -159,22 +143,17 @@ returns a scoped resolution for each retained citation. The unscoped
 owner import returns `destination_project_required` for a v3 file. The
 legacy single-index mapping also refuses to resolve a multi-index item.
 
-The browser accepts a live Admin index or project selection. It accepts
-`workbench_records_preview` with `class` and `scope_identity` and
-returns titles-first summaries. When a citation is withheld, the preview
-snapshot is the framed digest of the compact omission object under
-`airk.workbench.transfer-omission-preview/3`. The native digest of the
-hidden body stays within the repository. The user's per-record download action
-calls `workbench_record_export` with the same scope and the reviewed
-record fields. The service returns the compact bundle containing the
-record or its typed citation omissions. Linked targets keep their own
-detail requests. Conversation remains reserved to the owner. Browser
-bulk export and upload retain their recipe-only scope.
+A native project export preview returns titles-first summaries. When a
+citation is withheld, the preview snapshot is the framed digest of the
+compact omission object under `airk.workbench.transfer-omission-preview/3`.
+The native digest of the hidden body stays within the repository. An
+individual export presents the reviewed scope and record fields and writes
+the compact bundle with the record or its typed citation omissions.
 [Recorded transfer contract](../../../../docs/campaigns/workbench-v2/record-transfer-v3-proposal.md)
 
 ## Project disposition admission (decisions 57 and 58)
 
-The project browser route and the private record owner call the same service operation. The editor and console attach the current native window identity and lease. The service matches the request selection to that grant. A project browser request or private project request without a window obtains a scoped observation for the requested project. All paths check the owning index, current catalog revision, selected roots and project path predicates.
+The private record owner calls the project disposition operation. The editor and console attach the current native window identity and lease. The service matches the request selection to that grant. A private project request without a window obtains a scoped observation for the requested project. All paths check the owning index, current catalog revision, selected roots and project path predicates.
 
 The service checks each citation's index, root and path against the live project grant. Decision 69 saves the supplied locator, recorded publication and selected excerpt in one transaction. The current publication supplies a freshness observation. An out-of-scope citation or a mismatch within an identified publication refuses the whole save. The receipt includes the recording and retention outcome.
 
@@ -198,12 +177,9 @@ The unified read path checks cancellation and its deadline while scanning. It cl
 ## Project case acceptance (decisions 59 and 60)
 
 The resident Workbench record owner implements one project-case operation
-inside the decisions 57–58 disposition route. The browser uses the existing
-project path, retained peer, origin and CSRF fences. The route admits the
-current WindowScope to the same project and owning index. The native owner
-route, console, CLI and editor supply their live window identity and lease
-through the existing owner adapter. None of those routes can finish a run.
-The browser cannot submit a native lease or return raw document bytes.
+inside the decisions 57–58 disposition route. The owner adapter admits a
+supplied live window identity and lease to the same project and owning
+index. These actions qualify, accept and reopen a retained witness.
 [Witness qualification](../../../airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md#qualification-acceptance-and-reopen)
 
 The Rust contract extends the closed project request with these actions.
@@ -245,12 +221,10 @@ rules permit. A portable bundle carries no qualified local case witness.
 A skipped case-witness item is reported in the export result. The portable
 v2 bytes and import trust rules remain in force.
 
-Under decision 21, browser summary returns existence, status, kind, owner
-and admitted locators, with only the native qualification code. The user
-opens one Decision or linked receipt at a time to see its detail. CLI and
-editor may read the same complete single-record result on the private owner
-channel. CLI provides human text and JSON. Editor types and semantic cases
-come from the same Rust schema as browser and console. Equal scope, case,
+The user opens one Decision or linked receipt at a time to see its detail.
+CLI and editor read the complete single-record result on the private owner
+channel. CLI provides human text and JSON. Editor and console types and
+semantic cases come from the same Rust schema. Equal scope, case,
 run and disclosure requests return identical structured results, including
 the exact build, fixture, format, output, assertion outcomes and unavailable
 reasons.

@@ -51,7 +51,6 @@ COPY fixtures/vector-engine-predecessor/local.sqlite ./fixtures/vector-engine-pr
 COPY fixtures/split/i2/transport_budget.json ./fixtures/split/i2/transport_budget.json
 COPY packages/admin/src/dataRootDefault.ts ./packages/admin/src/dataRootDefault.ts
 COPY packages/admin/src/preparedMutations.ts ./packages/admin/src/preparedMutations.ts
-COPY fixtures/split/i3/events_and_rates.json ./fixtures/split/i3/events_and_rates.json
 COPY packages/ui/src/nativeSessionLifetime.ts ./packages/ui/src/nativeSessionLifetime.ts
 COPY packages/ui/src/apiPort.ts ./packages/ui/src/apiPort.ts
 COPY fixtures/split/i4/inno_handoff.json ./fixtures/split/i4/inno_handoff.json
@@ -82,7 +81,6 @@ COPY fixtures/split/i3/envelopes.json ./fixtures/split/i3/envelopes.json
 COPY fixtures/split/i3/headers.json ./fixtures/split/i3/headers.json
 COPY fixtures/split/i3/launch_exchange.json ./fixtures/split/i3/launch_exchange.json
 COPY fixtures/split/i3/native_outcomes.json ./fixtures/split/i3/native_outcomes.json
-COPY fixtures/split/i3/recovery_reviews.json ./fixtures/split/i3/recovery_reviews.json
 COPY fixtures/split/i4/i4_cases.json ./fixtures/split/i4/i4_cases.json
 COPY fixtures/split/i1/control_methods.json ./fixtures/split/i1/control_methods.json
 COPY fixtures/split/i1/tools_call_read_attempt.json ./fixtures/split/i1/tools_call_read_attempt.json
@@ -244,7 +242,6 @@ COPY fixtures/split/i3/browser_access_cases.json ./fixtures/split/i3/browser_acc
 COPY fixtures/split/i3/browser_feedback_owner_cases.json ./fixtures/split/i3/browser_feedback_owner_cases.json
 COPY fixtures/split/i3/local_trust_cases.json ./fixtures/split/i3/local_trust_cases.json
 COPY fixtures/split/i3/project_disposition_cases.json ./fixtures/split/i3/project_disposition_cases.json
-COPY fixtures/split/i3/scoped_logs.json ./fixtures/split/i3/scoped_logs.json
 COPY fixtures/split/i3/stale_review_answers.json ./fixtures/split/i3/stale_review_answers.json
 COPY fixtures/split/i4/i4_records_2.json ./fixtures/split/i4/i4_records_2.json
 COPY fixtures/split/i4/inno_handoff_2.json ./fixtures/split/i4/inno_handoff_2.json

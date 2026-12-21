@@ -1193,7 +1193,6 @@ fn the_control_relay_forwards_exactly_the_session_rows() {
         "Retry",
         "ToolsCall",
         "ToolsCatalog",
-        "UsageDocument",
         "Watch",
     ]
     .into_iter()

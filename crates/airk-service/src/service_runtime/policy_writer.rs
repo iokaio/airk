@@ -50,10 +50,7 @@ pub(super) enum Form {
     /// A Find or Read tool call: the channel's fixed refusal, and the typed
     /// error in the tool shape for its own passed deadline.
     EvidenceTool,
-    /// The first chunk of a native Admin Find or Read: the channel's fixed
-    /// refusal, and this whole reply for its own passed deadline.
-    AdminEvidence(airk_core::native_admin::NativeAdminChunk),
-    /// Any other read, and a later chunk of an Admin reply: the channel's fixed
+    /// Any other read, and a chunk of an Admin reply: the channel's fixed
     /// refusal. Its passed deadline closes the channel.
     Other,
 }
@@ -123,9 +120,6 @@ fn refusal(
             Form::Evidence => Some(typed(expired)),
             Form::EvidenceTool => Some(ControlResponse::ToolResult {
                 result: super::evidence_read::tool_failure(&expired.error()),
-            }),
-            Form::AdminEvidence(chunk) => Some(ControlResponse::AdminNativeChunk {
-                chunk: chunk.clone(),
             }),
             Form::Other => None,
         };

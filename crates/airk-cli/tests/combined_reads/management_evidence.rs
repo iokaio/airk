@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! WB-MGMT-EVIDENCE on a disposable I4 service, through the private Admin
-//! session, an MCP window and the terminal.
+//! Evidence through a window and the terminal on a disposable I4 service.
 use super::super::*;
 use airk_core::service::ToolResponseMode;
 use common::i4_fixture::{I4Fixture, I4Service};
@@ -45,15 +44,11 @@ const UNSUPPORTED_PDF: &[u8] =
 
 struct Comparison<'a> {
     service: &'a I4Service,
-    admin: pipe::NativeAdmin,
-    /// The selection that `admin` holds. A cursor lives as long as its grant.
-    granted: Value,
     native: pipe::Window,
-    selection: Value,
     project: QueryProjectId,
     indexes: Vec<IndexId>,
     receipts: Vec<Value>,
-    cursors: Option<[String; 2]>,
+    cursor: Option<String>,
 }
 
 impl<'a> Comparison<'a> {
@@ -70,17 +65,13 @@ impl<'a> Comparison<'a> {
             vec![project],
         )
         .await?;
-        let selection = serde_json::to_value(&native.selection)?;
         Ok(Self {
             service,
-            admin: pipe::NativeAdmin::open(control).await?,
-            granted: Value::Null,
             native,
-            selection,
             project,
             indexes,
             receipts: Vec::new(),
-            cursors: None,
+            cursor: None,
         })
     }
 
@@ -98,82 +89,41 @@ impl<'a> Comparison<'a> {
         pipe::renew(&self.service.installation().control, &self.native).await?;
         let canonical = format!("airk_{tool}");
         let tool = canonical.as_str();
-        let mut admin_scope = self.selection.clone();
         if tool != "airk_query_scope" && explicit_subset {
             args["project_ids"] = json!([self.project]);
             if args["index_ids"].is_null() {
                 args["index_ids"] = json!(self.indexes);
             }
             args["member_availability"] = json!("report");
-            admin_scope["index_ids"] = args["index_ids"].clone();
         }
-        let mut admin_args = args.clone();
         if args.get("cursor").is_some() {
-            let [native, admin] = self.cursors.take().context("no per-owner continuation")?;
-            args["cursor"] = json!(native);
-            admin_args["cursor"] = json!(admin);
+            args["cursor"] = json!(self.cursor.take().context("no window continuation")?);
         }
-        if self.granted != admin_scope {
-            let grant = self.admin.select(&admin_scope).await?;
-            ensure!(grant["ok"] == true, "{tool} native Admin scope: {grant}");
-            self.granted.clone_from(&admin_scope);
-        }
-        let method = json!({"tools_call":{"tool":tool,"arguments":admin_args,"selection":"admin",
-            "response_mode":"full","usage_client":"unknown"}});
-        // The service takes up the state of a folder while it runs, and that can
-        // happen between the two reads of a pair. Such a pair is read once more.
-        let mut again = args.get("cursor").is_none();
-        loop {
-            let envelope = self.admin.call("search.call", &method).await?;
-            ensure!(
-                envelope["result"]["status"] == "tool_result",
-                "{tool} native Admin refusal: {envelope}"
-            );
-            let admin = envelope["result"]["result"].clone();
-            let ControlResponse::ToolResult { result: native } =
-                self.service.request(ControlMethod::ToolsCall {
-                    tool: tool.into(),
-                    selection: self.native.tool_selection(),
-                    arguments: args.as_object().context("evidence arguments")?.clone(),
-                    usage_client: airk_core::usage::ClientFamily::Cli,
-                    response_mode: ToolResponseMode::Full,
-                    read_attempt: None,
-                })?
-            else {
-                anyhow::bail!("{tool} did not reach the native tool handler");
-            };
-            self.receipts.push(
-                json!({"tool":tool,"arguments":args,"admin_arguments":admin_args,"selection":admin_scope,
-                "admin":admin,"service":native}),
-            );
-            let native = body(&native)?;
-            let admin = body(&admin)?;
-            self.cursors = match (cursor(&native), cursor(&admin)) {
-                (Some(native), Some(admin)) => Some([native, admin].map(str::to_owned)),
-                (None, None) => None,
-                _ => {
-                    anyhow::bail!("{tool}: transports differed on native continuation availability")
-                }
-            };
-            let expected = owner_neutral(&native)?;
-            let observed = owner_neutral(&admin)?;
-            if let Some(difference) = first_difference(&expected, &observed, "") {
-                if std::mem::take(&mut again) && difference.contains("/freshness/") {
-                    continue;
-                }
-                anyhow::bail!("{tool} native Admin differs at {difference}");
-            }
-            ensure!(
-                native["error"]["code"] != "UNKNOWN_TOOL",
-                "{tool}: the canonical tool was refused as unknown"
-            );
-            return Ok(native);
-        }
+        let ControlResponse::ToolResult { result: native } =
+            self.service.request(ControlMethod::ToolsCall {
+                tool: tool.into(),
+                selection: self.native.tool_selection(),
+                arguments: args.as_object().context("evidence arguments")?.clone(),
+                usage_client: airk_core::usage::ClientFamily::Cli,
+                response_mode: ToolResponseMode::Full,
+                read_attempt: None,
+            })?
+        else {
+            anyhow::bail!("{tool} did not reach the native tool handler");
+        };
+        self.receipts.push(json!({"tool":tool,"arguments":args,
+            "selection":self.native.selection,"service":native}));
+        let native = body(&native)?;
+        self.cursor = cursor(&native).map(str::to_owned);
+        ensure!(
+            native["error"]["code"] != "UNKNOWN_TOOL",
+            "{tool}: the canonical tool was refused as unknown"
+        );
+        Ok(native)
     }
 
     async fn close(self) -> Result<()> {
-        let window = pipe::close_window(&self.service.installation().control, &self.native).await;
-        self.admin.close().await.and(window)
+        pipe::close_window(&self.service.installation().control, &self.native).await
     }
 
     fn retain(&self) -> Result<()> {
@@ -193,97 +143,6 @@ fn cursor(value: &Value) -> Option<&str> {
     value["cursor"]
         .as_str()
         .or_else(|| value["page"]["cursor"].as_str())
-}
-
-fn owner_digest(value: &mut Value, pointer: &str) -> Result<()> {
-    if let Some(field) = value.pointer_mut(pointer).filter(|field| !field.is_null()) {
-        serde_json::from_value::<Sha256Digest>(field.clone())
-            .context("owner digest is malformed")?;
-        *field = json!("<read-owner-identity>");
-    }
-    Ok(())
-}
-
-/// Tokens remain whole in receipts and resume on their issuing transport.
-/// Compare the typed position and publication after normalizing owner-bound digests.
-fn comparable_cursor(value: &mut Value, pointer: &str) -> Result<()> {
-    let discovery = value["schema"] == "airk.query-scope/1" && pointer == "/cursor";
-    let Some(field) = value.pointer_mut(pointer) else {
-        return Ok(());
-    };
-    let Some(token) = field.as_str() else {
-        return Ok(());
-    };
-    if let Some(body) = token.strip_prefix("airk-d1:") {
-        let mut body: Value = serde_json::from_str(body)?;
-        owner_digest(&mut body, "/binding")?;
-        owner_digest(&mut body, "/checksum")?;
-        *field = json!({"kind":"discovery_member","body":body});
-    } else if let Some(body) = token.strip_prefix("airk-cq1:") {
-        let mut body: Value = serde_json::from_str(body)?;
-        for field in ["/scope_identity", "/vector/authority", "/checksum"] {
-            owner_digest(&mut body, field)?;
-        }
-        if let Some(children) = body["children"].as_object_mut() {
-            for child in children.values_mut() {
-                comparable_cursor(child, "")?;
-            }
-        }
-        *field = json!({"kind":"combined","body":stable(body)?});
-    } else if discovery {
-        let mut body: Value = serde_json::from_str(token)?;
-        owner_digest(&mut body, "/identity")?;
-        *field = json!({"kind":"query_scope","body":body});
-    }
-    Ok(())
-}
-
-fn owner_neutral(raw: &Value) -> Result<Value> {
-    let mut value = parity_comparison_copy(raw)?;
-    comparable_cursor(&mut value, "/cursor")?;
-    owner_digest(&mut value, "/requested_scope/selection/scope_identity")?;
-    if value["schema"] == "airk.query-scope/1" {
-        owner_digest(&mut value, "/scope_identity")?;
-        owner_digest(&mut value, "/selection/scope_identity")?;
-        if let Some(owner) = value.pointer_mut("/selection/owner") {
-            *owner = json!("<read-owner>");
-        }
-    }
-    for pointer in [
-        "/selection/identity",
-        "/selection/selection/owner",
-        "/selection/selection/scope_identity",
-        "/publication_vector/authority",
-        "/delivery_observation/receipt/scope_identity",
-    ] {
-        if let Some(field) = value.pointer_mut(pointer) {
-            *field = json!("<read-owner-identity>");
-        }
-    }
-    if let Some(members) = value["members"].as_array_mut() {
-        for member in members {
-            for container in ["/result", "/result/structuredContent"] {
-                for field in ["scope_digest", "selection_digest"] {
-                    owner_digest(member, &format!("{container}/source_verification/{field}"))?;
-                }
-                comparable_cursor(member, &format!("{container}/cursor"))?;
-                comparable_cursor(member, &format!("{container}/page/cursor"))?;
-            }
-            for pointer in [
-                "/result/structuredContent/scope_observation/fingerprint",
-                "/result/structuredContent/scope_observation/selection/owner",
-                "/result/structuredContent/scope_observation/selection/scope_identity",
-                "/result/scope_observation/fingerprint",
-                "/result/scope_observation/selection/owner",
-                "/result/scope_observation/selection/scope_identity",
-            ] {
-                if let Some(field) = member.pointer_mut(pointer) {
-                    *field = json!("<read-owner-identity>");
-                }
-            }
-        }
-    }
-    Ok(value)
 }
 
 #[test]

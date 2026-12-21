@@ -34,8 +34,6 @@ export type AgentCatalogRow = {
     workbench_unavailable_reason?: string | null;
 };
 
-export type AgentCli = "claude" | "codex" | "copilot" | "grok" | "agy" | "gemini";
-
 /**
  * A presentation projection of the native writer outcome, never retry authority.
  */
@@ -47,8 +45,6 @@ export type AgentConfigRefusal = {
 };
 
 export type AgentConfigRefusalReason = "automatic_policy" | "recovery_copy_unavailable" | "conflict_retained" | "outcome_unknown";
-
-export type AgentDecisionChoice = "allow" | "deny";
 
 export type AgentId = "claude" | "copilot" | "grok" | "agy" | "codex" | "gemini" | "cursor" | "roo" | "junie";
 
@@ -63,95 +59,7 @@ export type AgentManualEntry = {
     text: string;
 };
 
-export type AgentPermissionPolicy = {
-    agent: AgentCli;
-    full_access_acknowledged: boolean;
-    saved_level?: PermissionLevel | null;
-    settings_revision: string;
-};
-
-export type AgentSkillInventory = {
-    agent: AgentCli;
-    executable?: string | null;
-    home: string;
-    readers: Array<AgentCli>;
-    skills: Array<SkillRow>;
-};
-
-export type AssertionOutcome = "passed" | "failed";
-
 export type Authorization = "owner_pipe" | "window_lease" | "admin_local" | "admin_local_read";
-
-export type Binding = {
-    arg: string;
-    from: string;
-    select: string;
-};
-
-export type Budgets = {
-    calls?: number;
-    fanout?: number;
-    max_bytes?: number;
-    seconds?: number;
-};
-
-export type Capture = "outline" | "full_text";
-
-export type CaseAssertion = {
-    check_id: Sha256Digest;
-    expect: CaseExpectation;
-    literal_sha256: Sha256Digest;
-    outcome: AssertionOutcome;
-};
-
-export type CaseAvailability = {
-    status: "qualified";
-} | {
-    reason: CaseRefusal;
-    status: "unavailable";
-};
-
-export type CaseBuild = {
-    artifact_sha256: Sha256Digest;
-    declared_revision: string | null;
-    relative_path: string;
-    source_root_id: SourceRootId;
-};
-
-export type CaseExpectation = "present" | "absent";
-
-export type CaseOutput = {
-    content_sha256: Sha256Digest;
-    locator: string;
-};
-
-export type CaseRefusal = "out_of_scope" | "stale" | "custody_unavailable" | "no_witnessed_run" | "build_mismatch" | "fixture_changed" | "format_mismatch" | "assertions_mismatch" | "output_not_from_run" | "assertion_failed";
-
-export type CaseRequiredCheck = {
-    expect: CaseExpectation;
-    literal_sha256: Sha256Digest;
-};
-
-export type CaseSelection = {
-    assertions: Array<CaseRequiredCheck>;
-    build: CaseBuild;
-    fixture: SourceLocator;
-    format: string;
-    project_id: string;
-};
-
-export type CaseWitness = {
-    assertions: Array<CaseAssertion>;
-    build: CaseBuild;
-    case_id: Sha256Digest;
-    exit_code: number;
-    fixture: SourceLocator;
-    format: string;
-    output: CaseOutput;
-    project_id: string;
-};
-
-export type CitationRefusal = "out_of_scope" | "invalid_snapshot" | "missing" | "expired";
 
 /**
  * How a destructive row's typed text is checked (U98). The service reads
@@ -165,59 +73,6 @@ export type Confirmation = "catalog_target" | "plan_id" | "storage_target";
 export type Conformance = "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8" | "P9";
 
 export type ConnectClient = "claude" | "codex" | "vscode";
-
-export type Disposition = "request_owner_approval" | "offer_patch" | "hold_sign_off" | "accept_wording";
-
-export type DispositionAction = {
-    action: "save";
-    author: string;
-    disposition: Disposition;
-    evidence: Array<DispositionEvidence>;
-    text: string;
-} | {
-    action: "reopen";
-} | {
-    action: "read_detail";
-    record_id: WorkbenchId;
-} | {
-    action: "qualify_case";
-    case: CaseSelection;
-    run_id: WorkbenchId;
-} | {
-    action: "accept_case";
-    author: string;
-    case: CaseSelection;
-    run_id: WorkbenchId;
-    text: string;
-} | {
-    action: "reopen_case";
-} | {
-    action: "read_case_detail";
-    record_id: WorkbenchId;
-} | {
-    action: "read_case_run";
-    run_id: WorkbenchId;
-};
-
-export type DispositionCitation = {
-    id: WorkbenchId;
-    locator: SourceLocator;
-    snapshot_status?: SnapshotStatus;
-    status: "available";
-} | {
-    id: WorkbenchId;
-    reason: CitationRefusal;
-    status: "unavailable";
-};
-
-export type DispositionEvidence = {
-    excerpt?: string | null;
-    /**
-     * Stable caller identity for an idempotent save.
-     */
-    id: WorkbenchId;
-    locator: SourceLocator;
-};
 
 export type EditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
@@ -244,45 +99,12 @@ export type ErrorBody = {
  */
 export type ErrorClass = "malformed" | "unauthenticated" | "forbidden" | "not_found" | "method_not_allowed" | "too_large" | "internal" | "unavailable" | "refused";
 
-export type EventStreamRequest = {
-    cursor?: string | null;
-};
-
-export type EvidenceDraft = {
-    edit: EvidenceEdit;
-    id: Incarnation;
-    lines: ExcerptLines | null;
-    origin: EvidenceOrigin;
-    original_text: string;
-    pinned: boolean;
-    removed: boolean;
-};
-
-export type EvidenceEdit = "original" | {
-    trim: {
-        end: number;
-        start: number;
-    };
-} | {
-    replace: string;
-};
-
-export type EvidenceOrigin = QualifiedOrigin | ScreenEvidenceOrigin;
-
-export type ExcerptLines = {
-    first: number;
-    last: number;
-};
-
-export type ExcerptState = "location_only" | "source_excerpt" | "edited_excerpt";
-
 export type FailureEnvelope = {
     error: ErrorBody;
     ok: false;
     /**
-     * Receipt-only recovery handle for an unknown generated mutation
-     * (§4.4.1). It holds the original identity in this admin session and
-     * never authorizes another mutation or a different receipt operation.
+     * The handle of a prepared mutation whose outcome is unknown (§4.4.1).
+     * It never authorizes another mutation.
      */
     review?: string | null;
     schema: "airk-admin/1";
@@ -295,8 +117,6 @@ export type FailureEnvelope = {
 export type HookClient = "claude-code" | "codex" | "copilot";
 
 export type Idempotency = "read" | "request_key" | "operation_digest" | "natural";
-
-export type Incarnation = string;
 
 export type IndexId = string;
 
@@ -314,41 +134,9 @@ export type IndexStatusRequest = {
  */
 export type IndexWatchState = "watching" | "paused" | "not_watching" | "unavailable";
 
-export type InventorySearch = {
-    folders: Array<string>;
-    skipped: Array<InventorySkip>;
-};
-
-export type InventorySkip = {
-    folder?: string | null;
-    reason: SearchSkipReason;
-};
-
 export type KeyMode = "generate" | "review";
 
 export type LogKind = "service_started" | "shutdown_requested" | "idle_exit" | "signal_exit" | "service_stopped" | "service_failed" | "previous_instance_ended_without_record" | "control_failed" | "control_capacity" | "peer_rejected" | "connection_failed" | "worker_failed" | "job_failed" | "worker_stopped" | "model_failed" | "model_recovery" | "model_stopped" | "source_worker_failed" | "source_traversal_unavailable" | "source_traversal_recovered" | "source_project_removed" | "project_removal_completed" | "project_removal_failed" | "metadata_unavailable" | "records_dropped";
-
-export type LogRecord = {
-    code?: string | null;
-    count: number;
-    instance: string;
-    job?: string | null;
-    kind: LogKind;
-    message?: string | null;
-    observed_unix_ms: number;
-    previous_exit?: PreviousServiceExit | null;
-    process?: ResidentProcess | null;
-    project?: string | null;
-    schema: number;
-};
-
-/**
- * Native refusal carrying a positive delay before repeating the same read.
- */
-export type ManagementRetry = {
-    code: string;
-    retry_after_ms: number;
-};
 
 export type ManualClient = "claude" | "codex" | "vscode";
 
@@ -363,11 +151,6 @@ export type ManualScope = "project" | "user";
  */
 export type MutationPreparation = {
     preparation: string;
-    /**
-     * The exact native receipt read available after uncertainty. Absence is
-     * honest lack of a canonical receipt, never permission to replay.
-     */
-    receipt_operation?: string | null;
 };
 
 /**
@@ -400,51 +183,6 @@ export type OperationRow = {
     surfaces: Array<Surface>;
 };
 
-export type Output = {
-    max_bytes?: number;
-    view?: string;
-};
-
-/**
- * The helper accepts a closed change and a reviewed settings revision. It cannot
- * turn a browser request into a generic owner-settings write.
- */
-export type PermissionChange = {
-    action: "save";
-    level: PermissionLevel;
-} | {
-    action: "clear";
-} | {
-    action: "acknowledge_full_access";
-} | {
-    action: "revoke_full_access";
-};
-
-export type PermissionLevel = "full_access" | "automatic" | "ask_before_editing";
-
-export type PermissionQuery = {
-    agent: AgentCli;
-    draft?: PermissionLevel | null;
-};
-
-export type PermissionReview = {
-    acknowledgement_required: boolean;
-    action_token?: Incarnation | null;
-    effective?: PermissionLevel | null;
-    policy: AgentPermissionPolicy;
-    requested: RequestedPermission;
-    warning: string;
-};
-
-export type PermissionSource = "factory" | "saved" | "draft";
-
-export type PermissionUpdate = {
-    action_token?: Incarnation | null;
-    agent: AgentCli;
-    change: PermissionChange;
-    expected_revision: string;
-};
-
 /**
  * Operation table (§4.3). Rows are compared with the reviewed
  * `fixtures/split/i3/admin_operations.json`.
@@ -469,136 +207,6 @@ export type PreviousServiceExit = {
      * Absent for a predecessor that did not record its process identity.
      */
     process_id?: number | null;
-};
-
-export type ProjectDispositionOutcome = {
-    case_id: Sha256Digest;
-    fixture_status?: SnapshotStatus | null;
-    run_id: WorkbenchId;
-    status: "case_qualified";
-} | {
-    reason: CaseRefusal;
-    status: "case_unavailable";
-} | {
-    case_id: Sha256Digest;
-    evidence: RecordReference;
-    fixture_status?: SnapshotStatus | null;
-    id: WorkbenchId;
-    retention: Retention;
-    run_id: WorkbenchId;
-    saved_at_ms: number;
-    status: "case_accepted";
-} | {
-    availability: CaseAvailability;
-    evidence_id: WorkbenchId;
-    fixture_status?: SnapshotStatus | null;
-    id: WorkbenchId;
-    recorded_by: string;
-    retention: Retention;
-    saved_at_ms: number;
-    status: "case_found";
-} | {
-    availability: CaseAvailability;
-    fixture_status?: SnapshotStatus | null;
-    receipt: CaseWitness;
-    run_id: WorkbenchId;
-    status: "case_run_detail";
-} | {
-    capture?: Capture | null;
-    evidence: Array<RecordReference>;
-    evidence_omitted: boolean;
-    id: WorkbenchId;
-    retention: Retention;
-    saved_at_ms: number;
-    status: "saved";
-} | {
-    status: "recording_off";
-} | {
-    status: "missing";
-} | {
-    status: "expired";
-} | {
-    author: string;
-    citations: Array<DispositionCitation>;
-    disposition: Disposition;
-    id: WorkbenchId;
-    retention: Retention;
-    saved_at_ms: number;
-    status: "found";
-} | {
-    id: WorkbenchId;
-    status: "note_detail";
-    text: string;
-} | {
-    excerpt?: string | null;
-    excerpt_state: ExcerptState;
-    id: WorkbenchId;
-    locator: SourceLocator;
-    snapshot_status?: SnapshotStatus;
-    status: "evidence_detail";
-};
-
-export type ProjectDispositionRequest = {
-    id: WorkbenchId;
-    index_id: IndexId;
-    request: DispositionAction;
-    selection: WindowScopeSelection;
-};
-
-export type QualifiedOrigin = {
-    index_id: IndexId;
-    project_ids: Array<string>;
-    publication: RevisionEnvelope;
-    source_relative_path: string;
-    source_root_id: string;
-};
-
-export type RecipeMutation = {
-    id: WorkbenchId;
-    operation: "save_query";
-    recipe: SavedQuery;
-} | {
-    id: WorkbenchId;
-    operation: "save_read_plan";
-    recipe: ReusableReadPlan;
-} | {
-    class: RecordClass;
-    id: WorkbenchId;
-    operation: "preview_removal";
-} | {
-    class: RecordClass;
-    expected_snapshot: Sha256Digest;
-    id: WorkbenchId;
-    operation: "remove";
-} | {
-    class: RecordClass;
-    expected_snapshot: Sha256Digest;
-    id: WorkbenchId;
-    operation: "export_record";
-} | {
-    classes: Array<RecordClass>;
-    operation: "export_classes";
-} | {
-    bundle: string;
-    classes: Array<RecordClass>;
-    operation: "preview_bundle";
-} | {
-    bundle: string;
-    operation: "apply_bundle";
-    review: Incarnation;
-};
-
-export type RecordClass = "conversation" | "brief" | "decision" | "selected_evidence" | "change_report" | "review_note" | "activity" | "saved_query" | "reusable_read_plan";
-
-export type RecordLineRange = {
-    first: number;
-    last: number;
-};
-
-export type RecordReference = {
-    class: RecordClass;
-    id: WorkbenchId;
-    locator: SourceLocator | null;
 };
 
 /**
@@ -632,63 +240,6 @@ export type RequestProgress = {
  */
 export type RequestState = "submitted" | "accepted" | "completed" | "refused" | "unknown";
 
-export type RequestedPermission = {
-    level: PermissionLevel;
-    source: PermissionSource;
-};
-
-/**
- * The process identity attached by the resident service's log writer.
- */
-export type ResidentProcess = {
-    process_id: number;
-    /**
-     * Windows creation FILETIME, high word first, kept exact in JSON.
-     */
-    windows_created?: WindowsCreationTime | null;
-};
-
-export type ResourceConfiguration = {
-    background_io_bytes_per_second?: number | null;
-    extraction_threads?: number | null;
-    inference_threads?: number | null;
-    memory_bytes?: number | null;
-    preset: ResourcePreset;
-    query_concurrency?: number;
-};
-
-export type ResourcePreset = "balanced" | "responsive" | "throughput";
-
-export type Retention = {
-    expires_at_ms: number | null;
-    mode: RetentionMode;
-};
-
-export type RetentionMode = "days_90" | "until_removed";
-
-export type ReusableReadPlan = {
-    capture: Capture;
-    inputs: ReusableReadPlanInputs | null;
-    title: string;
-};
-
-/**
- * The caller's inputs for fresh preparation of a bounded native plan.
- * Preparation adds the current publication and scope under the native owner.
- */
-export type ReusableReadPlanInputs = {
-    budgets: Budgets;
-    output: Output;
-    path_prefix: string;
-    steps: Array<Step>;
-    tier?: string | null;
-    verification?: VerificationMode | null;
-    verification_deadline_ms?: number | null;
-    verification_max_bytes?: number | null;
-    verification_max_sources?: number | null;
-    verification_scope?: VerificationScope | null;
-};
-
 /**
  * The body of a call to a row with a review-mode request key or a
  * confirmation (U98). Every other row's body is the bare method object.
@@ -704,72 +255,6 @@ export type ReviewedCall = {
     method: unknown;
     review?: string | null;
 };
-
-export type RevisionEnvelope = {
-    collection: string;
-    generation: number;
-    incarnation: Incarnation;
-    revision: Sha256Digest;
-    token: RevisionToken;
-};
-
-export type RevisionToken = string;
-
-export type SavedEvidenceKind = "code" | "document" | "configuration" | "unknown";
-
-export type SavedQuery = {
-    capture: Capture;
-    inputs: SavedQueryInputs | null;
-    title: string;
-};
-
-/**
- * The portable search form. Absence preserves native configured defaults.
- */
-export type SavedQueryInputs = {
-    evidence_kind?: SavedEvidenceKind | null;
-    exclude_path_prefix?: string | null;
-    full_chunks?: boolean | null;
-    language?: string | null;
-    limit?: number | null;
-    max_bytes?: number | null;
-    mode?: SavedSearchMode | null;
-    path_prefix?: string | null;
-    query: string;
-};
-
-export type SavedSearchMode = "lexical" | "vector" | "hybrid";
-
-/**
- * Project-only diagnostics. The owner-wide ring counters are deliberately absent.
- */
-export type ScopedLogPage = {
-    project: string;
-    records: Array<LogRecord>;
-    schema: number;
-    tail_truncated: boolean;
-};
-
-/**
- * One bounded read for the project binding already carried by diagnostic jobs.
- */
-export type ScopedLogRequest = {
-    limit: number;
-    project: string;
-};
-
-export type ScreenContextOrigin = {
-    operation: ScreenOperation;
-    read_scope_id: Sha256Digest;
-};
-
-export type ScreenEvidenceOrigin = {
-    screen_context: ScreenContextOrigin;
-};
-
-export type ScreenOperation = "review_changes" | "covering_tests" | "related_code";
-
-export type SearchSkipReason = "invalid_folder" | "current_directory" | "non_local_folder" | "folder_limit" | "lookup_timed_out" | "saved_user_path_unavailable" | "shell_unsupported" | "shell_not_trusted" | "shell_terminal_present" | "shell_timed_out" | "shell_failed" | "shell_output_not_usable";
 
 /**
  * One change: a key with its new value, or with none to restore its default.
@@ -885,79 +370,6 @@ export type SettingsSection = {
     values: Record<string, unknown>;
 };
 
-export type Sha256Digest = string;
-
-export type SkillAction = "install" | "update" | "remove" | "restore";
-
-export type SkillChange = {
-    action: SkillAction;
-    agent: AgentCli;
-    expected_revision: string;
-    skill: string;
-};
-
-export type SkillFailure = {
-    code: string;
-    detail: string;
-    recovery_locations: Array<string>;
-    uncertain: boolean;
-};
-
-export type SkillMutationResult = AgentSkillInventory | {
-    skill_error: SkillFailure;
-};
-
-export type SkillRow = {
-    actions: Array<SkillAction>;
-    activity: string;
-    detail?: string | null;
-    installed_release?: string | null;
-    release: string;
-    revision: string;
-    skill: string;
-    status: SkillStatus;
-    topic: string;
-};
-
-export type SkillStatus = "absent" | "current" | "outdated" | "locally_modified" | "unmanaged" | "removed" | "unavailable";
-
-export type SnapshotStatus = "current" | "changed" | "could_not_verify";
-
-export type SourceLocator = {
-    content_sha256: Sha256Digest | null;
-    index_id: IndexId;
-    lines: RecordLineRange | null;
-    publication: RevisionToken;
-    source_relative_path: string;
-    source_root_id: SourceRootId;
-};
-
-export type SourceRootId = string;
-
-export type Step = {
-    args?: Record<string, unknown>;
-    bind?: Array<Binding>;
-    id: string;
-    tool: string;
-};
-
-/**
- * One NDJSON line of `/admin/api/v1/events`. Cursors are opaque and scoped
- * to the service instance and the session.
- */
-export type StreamLine = {
-    cursor: string;
-    event: unknown;
-    kind: "event";
-} | {
-    kind: "resync";
-    reason: StreamResync;
-} | {
-    kind: "closing";
-};
-
-export type StreamResync = "overflow" | "native_gap" | "service_restarted" | "session_expired" | "session_ended";
-
 export type SuccessEnvelope = {
     ok: true;
     operation: string;
@@ -976,241 +388,6 @@ export type SuccessEnvelope = {
 };
 
 export type Surface = "pipe" | "airkctl" | "session" | "admin";
-
-export type VerificationMode = "off" | "report" | "require";
-
-export type VerificationScope = "response" | "steps";
-
-/**
- * What a W4 grant selects: existing indexes of the current catalog
- * (in memory, per U77; no catalog grant id).
- */
-export type WindowScopeSelection = {
-    expected_catalog_revision: number;
-    index_ids: Array<IndexId>;
-    namespace: Incarnation;
-    project_ids: Array<string>;
-};
-
-export type WindowsCreationTime = {
-    high: number;
-    low: number;
-};
-
-export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence" | "change_report" | "activity" | "saved_query" | "reusable_read_plan";
-
-export type WorkReadRef = {
-    class: WorkReadClass;
-    id: WorkbenchId;
-};
-
-export type WorkbenchAgentFailure = {
-    code?: string | null;
-    /**
-     * Display-only command for the first step. Workbench never runs it.
-     */
-    command?: string | null;
-    message: string;
-    reason: WorkbenchAgentFailureReason;
-    recovery: string;
-    /**
-     * Ordered recovery steps for the user, already screened for display.
-     * `recovery` carries the same steps as one line for older readers.
-     */
-    steps?: Array<string>;
-};
-
-export type WorkbenchAgentFailureReason = "folder_trust" | "permission" | "sign_in" | "usage_limit" | "configuration" | "agent_error" | "exit_without_diagnostic";
-
-export type WorkbenchChangeFiles = {
-    paths: Array<string>;
-    refusal?: string | null;
-};
-
-export type WorkbenchChangeLabel = "before" | "after" | "content" | "patch";
-
-export type WorkbenchChangeSection = {
-    /**
-     * Index into the live proposal's file list for a multi-file patch.
-     */
-    file_index?: number | null;
-    label: WorkbenchChangeLabel;
-    text: string;
-};
-
-export type WorkbenchChildSnapshot = {
-    adapter_id: string;
-    child_id: string;
-    child_request_id: string;
-    parent_click_id: string;
-    parent_process_owner_id: string;
-    phase: WorkbenchTurnPhase;
-    process_owner_id: string;
-    stop_status: WorkbenchStopStatus;
-    terminal_kind: WorkbenchTerminalKind | null;
-    uncertain_reason: WorkbenchUncertainReason | null;
-    vendor_session_id: string | null;
-    vendor_turn_id: string | null;
-};
-
-export type WorkbenchClientInstallation = {
-    adapter_id: string;
-    executable: string;
-};
-
-export type WorkbenchClientInventory = {
-    catalog?: Array<AgentCatalogRow> | null;
-    clients: Array<WorkbenchClientInstallation>;
-    searched?: InventorySearch | null;
-};
-
-export type WorkbenchEditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
-
-export type WorkbenchExportFormat = "json" | "markdown";
-
-export type WorkbenchExportKind = "evidence" | "records" | "catalog";
-
-export type WorkbenchExportPage = {
-    request: unknown;
-    response: unknown;
-};
-
-export type WorkbenchExportRequest = {
-    format: WorkbenchExportFormat;
-    kind: WorkbenchExportKind;
-    pages: Array<WorkbenchExportPage>;
-    schema: string;
-    selection: WorkbenchExportSelection;
-};
-
-export type WorkbenchExportSelection = {
-    mode: "complete";
-} | {
-    filter: string;
-    mode: "subset";
-    /**
-     * Null means all matching rows. An empty list means no selected rows.
-     */
-    rows?: Array<string> | null;
-};
-
-export type WorkbenchId = string;
-
-export type WorkbenchOwnerEvent = {
-    cursor: WorkbenchTurnCursor;
-    kind: "turn";
-    turn: WorkbenchTurnSnapshot;
-} | {
-    cursor: WorkbenchTurnCursor;
-    kind: "output";
-    text: string;
-} | {
-    action: string;
-    child_id: string | null;
-    cursor: WorkbenchTurnCursor;
-    kind: "permission_request";
-    options: Array<WorkbenchPermissionOption>;
-    outside_write_root: boolean | null;
-    permission_id: string;
-    review?: WorkbenchProposedChange | null;
-    target_path: string | null;
-    target_root: string | null;
-} | {
-    choice_id?: AgentDecisionChoice | null;
-    cursor: WorkbenchTurnCursor;
-    kind: "permission_resolved";
-    permission_id: string;
-    resolution: WorkbenchPermissionResolution;
-} | {
-    child: WorkbenchChildSnapshot;
-    cursor: WorkbenchTurnCursor;
-    kind: "child";
-};
-
-export type WorkbenchPermissionOption = {
-    choice_id: string;
-    label: string;
-};
-
-export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved";
-
-/**
- * Exact text offered by the agent for this live permission. It is never recorded.
- */
-export type WorkbenchProposedChange = {
-    files?: WorkbenchChangeFiles | null;
-    sections: Array<WorkbenchChangeSection>;
-    shown_bytes: number;
-    total_bytes: number;
-};
-
-export type WorkbenchRecordingAddress = {
-    index_id: IndexId;
-    session_id: WorkbenchId;
-    write_folder_outside_project?: boolean;
-};
-
-export type WorkbenchSnapshotWarning = {
-    index_id: IndexId;
-    status: SnapshotStatus;
-};
-
-export type WorkbenchStopStatus = "not_started" | "running" | "stopping" | "stopped" | "stop_unconfirmed";
-
-export type WorkbenchTerminalKind = "completed" | "failed" | "cancelled" | "refused";
-
-export type WorkbenchTurnCursor = {
-    click_id: string;
-    conversation_id: string;
-    owner_id: string;
-    sequence: number;
-};
-
-export type WorkbenchTurnHistory = {
-    kind: "fresh";
-} | {
-    kind: "resume";
-    vendor_session_id: string;
-};
-
-export type WorkbenchTurnKind = "work" | "read_only";
-
-export type WorkbenchTurnPhase = "admitted" | "acknowledged" | "streaming" | "waiting_for_approval" | "terminal" | "uncertain";
-
-export type WorkbenchTurnReceipt = {
-    adapter_id: string;
-    adapter_version: string;
-    allow_subagents: boolean;
-    child_limit: number;
-    click_id: string;
-    conversation_id: string;
-    destination: string;
-    effective_edit_mode: WorkbenchEditMode;
-    executable: string;
-    history: WorkbenchTurnHistory;
-    intended_write_folder: string | null;
-    owner_id: string;
-    packet_id: string;
-    packet_sha256: string;
-    process_owner_id: string;
-    read_scope_id: string;
-    turn_kind: WorkbenchTurnKind;
-};
-
-export type WorkbenchTurnSnapshot = {
-    agent_failure?: WorkbenchAgentFailure | null;
-    phase: WorkbenchTurnPhase;
-    receipt: WorkbenchTurnReceipt;
-    recording_address?: WorkbenchRecordingAddress | null;
-    snapshot_warnings?: Array<WorkbenchSnapshotWarning>;
-    stop_status: WorkbenchStopStatus;
-    terminal_kind: WorkbenchTerminalKind | null;
-    uncertain_reason: WorkbenchUncertainReason | null;
-    vendor_session_id: string | null;
-    vendor_turn_id: string | null;
-};
-
-export type WorkbenchUncertainReason = "vendor_ack_missing" | "vendor_completion_missing" | "owner_lost_after_fence" | "restart_outcome_unknown";
 
 /**
  * One folder's default scope.

@@ -42,7 +42,17 @@ cargo nextest run --profile ci -p airk-cli --no-default-features --features test
 node --test packages/vscode/out/test/airkctlSession.test.js packages/vscode/out/test/evidenceRelay.test.js packages/vscode/out/test/cliReply.test.js packages/vscode/src/test/adminUiContract.test.mjs
 ```
 
-For multi-index Workbench Search, run the shared Workbench checks and the browser page checks. Both preserve native order and qualify each location, including definitions, uses and tests in the same file. The model-free Windows transport check `model_free_full_reads_preserve_native_order_and_scope` compares complete Find Code and Passage Search envelopes across the owner pipe, CLI and authenticated Admin route with `airk-cli/test-i4-fixture`. It checks the Trim loopback refusal `scoped_read_unavailable` for `find_code` and the MCP catalog refusal `UNKNOWN_TOOL` for `search_passages`. For decision 88 and r5 together, select `workbench_transfer_v3_on_project_admin_and_owner_routes` in the provisioned I4 fixture. It reopens a stored file-change witness, compares its portable bytes across the native owner and Admin, and checks the narrowed index selection.
+For multi-index Workbench Search, run the shared Workbench and browser page
+checks. The model-free Windows check
+`model_free_full_reads_preserve_native_order_and_scope` compares Find Code
+and Passage Search under native open and window selection. It checks the
+loopback refusal `scoped_read_unavailable` for `find_code` and the MCP catalog
+refusal `UNKNOWN_TOOL` for `search_passages`. Select
+`browser_evidence_preserves_the_complete_native_reply` with
+`airk-cli/test-i4-fixture` to compare typed search and document reads through
+the owner pipe and signed-in browser. In the provisioned I4 fixture,
+`workbench_transfer_v3_on_the_owner_route` checks a reopened file-change
+witness, its portable bytes and the narrowed index selection.
 
 ```console
 node --test packages/ui/test/evidenceController.test.mjs packages/admin/test/workbenchPage.dom.test.mjs

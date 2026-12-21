@@ -9,8 +9,8 @@
 //! addresses are exported for browser navigation. Transport admission
 //! inputs and outcomes stay server-side.
 use super::{
-    AcknowledgedMutationCall, AdminCode, Envelope, EventStreamRequest, MutationPreparation,
-    OperationRow, PreparedMutationCall, RecoverMutationCall, ReviewedCall, StreamLine,
+    AcknowledgedMutationCall, AdminCode, Envelope, MutationPreparation, OperationRow,
+    PreparedMutationCall, RecoverMutationCall, ReviewedCall,
 };
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings, json_schema};
 
@@ -47,50 +47,13 @@ pub fn document() -> serde_json::Value {
     let mut roots = Vec::new();
     root::<Envelope>(&mut generator, &mut roots);
     root::<AdminCode>(&mut generator, &mut roots);
-    root::<StreamLine>(&mut generator, &mut roots);
-    root::<EventStreamRequest>(&mut generator, &mut roots);
     root::<super::local::OpeningRequest>(&mut generator, &mut roots);
-    root::<airk_core::workbench_export::ExportRequest>(&mut generator, &mut roots);
     root::<super::local::IndexStatusRequest>(&mut generator, &mut roots);
-    root::<airk_core::workbench_owner::inventory::WorkbenchClientInventory>(
-        &mut generator,
-        &mut roots,
-    );
-    use airk_core::agent_assist::settings::workbench_permissions::{
-        PermissionQuery, PermissionReview, PermissionUpdate,
-    };
-    root::<airk_core::workbench_skills::AgentSkillInventory>(&mut generator, &mut roots);
-    root::<airk_core::workbench_skills::SkillMutationResult>(&mut generator, &mut roots);
-    root::<airk_core::workbench_skills::SkillFailure>(&mut generator, &mut roots);
-    root::<airk_core::workbench_skills::SkillChange>(&mut generator, &mut roots);
-    root::<PermissionQuery>(&mut generator, &mut roots);
-    root::<PermissionReview>(&mut generator, &mut roots);
-    root::<PermissionUpdate>(&mut generator, &mut roots);
-    root::<airk_core::workbench_records::ProjectDispositionOutcome>(&mut generator, &mut roots);
-    root::<airk_core::workbench_records::ProjectDispositionRequest>(&mut generator, &mut roots);
-    root::<airk_core::workbench_records::RecipeMutation>(&mut generator, &mut roots);
-    // The editor's screens of 1.9 still name these types. They leave with those screens.
-    root::<airk_core::combined_reads::origins::QualifiedOrigin>(&mut generator, &mut roots);
-    root::<airk_core::service_events::workbench_lifecycle::WorkbenchAgentFailure>(
-        &mut generator,
-        &mut roots,
-    );
-    root::<airk_core::service_events::workbench_lifecycle::WorkbenchOwnerEvent>(
-        &mut generator,
-        &mut roots,
-    );
-    root::<airk_core::service_events::workbench_lifecycle::WorkbenchTurnSnapshot>(
-        &mut generator,
-        &mut roots,
-    );
-    root::<airk_core::workbench_packet::EvidenceDraft>(&mut generator, &mut roots);
-    root::<airk_core::workbench_packet::ScreenOperation>(&mut generator, &mut roots);
-    root::<airk_core::workbench_records::reads::WorkReadRef>(&mut generator, &mut roots);
     root::<OperationRow>(&mut generator, &mut roots);
-    root::<airk_core::service_logs::ScopedLogRequest>(&mut generator, &mut roots);
-    root::<airk_core::service_logs::ScopedLogPage>(&mut generator, &mut roots);
-    root::<airk_core::service::ManagementRetry>(&mut generator, &mut roots);
-    root::<airk_core::service_resources::ResourceConfiguration>(&mut generator, &mut roots);
+    root::<airk_core::service_logs::LogKind>(&mut generator, &mut roots);
+    root::<airk_core::service_logs::PreviousServiceExit>(&mut generator, &mut roots);
+    // The row of the `agent_catalog` values below.
+    root::<airk_core::workbench_owner::agent_catalog::AgentCatalogRow>(&mut generator, &mut roots);
     root::<ReviewedCall>(&mut generator, &mut roots);
     root::<MutationPreparation>(&mut generator, &mut roots);
     root::<PreparedMutationCall>(&mut generator, &mut roots);

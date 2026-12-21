@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 const bundled = await build({ entryPoints: [fileURLToPath(new URL('../src/preparedMutations.ts', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node' });
-const { createPreparedMutations, preparationOf, preparedUnresolved, recoverPreparedResult, preparesMutation } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
+const { createPreparedMutations, mutationPreparation, preparationOf, preparedUnresolved, recoverPreparedResult, preparesMutation } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 const fixture = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/mutation_preparation.json', import.meta.url)));
 const operation = 'recovery.plan_create', original = { recovery_plan: { index_id: 'idx_' + 'a'.repeat(32), operation_id: 'b'.repeat(32) } };
 const ok = result => ({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation, result } });
@@ -18,6 +18,18 @@ function host(script, extra = {}) { const calls = []; const owner = createPrepar
 test('R17 exactly three effectful operations of the pages use prepare-first admission', () => {
   for (const id of ['recovery.plan_create', 'service.stop', 'service.restart']) assert.equal(preparesMutation(id), true);
   for (const id of ['catalog.apply', 'catalog.index_setup_apply', 'jobs.enqueue', 'jobs.cancel', 'scope.default']) assert.equal(preparesMutation(id), false);
+});
+test('R17 malformed preparation replies reserve no custody and are never submitted', async () => {
+  assert.ok(fixture.invalid_preparations.length > 0);
+  for (const preparation of fixture.invalid_preparations) {
+    const reply = ok(preparation), journal = storage();
+    const held = host([reply], { storage: journal });
+    assert.equal(mutationPreparation(reply), null);
+    assert.equal(await held.owner.run(operation, original), reply);
+    assert.deepEqual(held.calls, [[operation, original]]);
+    assert.deepEqual(held.owner.list(), []);
+    assert.equal(journal.values.size, 0);
+  }
 });
 test('R17 full acknowledgment is retained synchronously before exact original submission; full final precedes ACK', async () => {
   const journal = storage();
@@ -112,7 +124,7 @@ test('R17 recovered known body cannot admit replacement during ACK; ACK400 keeps
   await held.owner.run(operation, { edited: true }); assert.equal(held.calls.length, 4);
 });
 test('R17 independent surviving UI scopes retain separate unknown intents while same-scope edits stay blocked', async () => {
-  const journal = storage(), scopeA = {}, scopeB = {}, second = ok({ preparation: '2'.repeat(32), receipt_operation: null });
+  const journal = storage(), scopeA = {}, scopeB = {}, second = ok({ preparation: '2'.repeat(32) });
   const held = host([ack, lost, second, lost], { storage: journal });
   await held.owner.run(operation, original, scopeA);
   await held.owner.run(operation, { edited: true }, scopeA); assert.equal(held.calls.length, 2);

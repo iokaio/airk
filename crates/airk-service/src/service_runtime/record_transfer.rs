@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer admission and file delivery for the direct I1 owner channel.
 
-mod browser;
 mod disposition;
 mod locator;
 mod project;
 mod recipe;
 
-pub(super) use browser::{BROWSER_DETAIL, BROWSER_PREVIEW, browser_read};
 use disposition::project_disposition;
 
 use super::{State, open_reads};

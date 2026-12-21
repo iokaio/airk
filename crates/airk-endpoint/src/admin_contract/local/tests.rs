@@ -37,7 +37,6 @@ fn addresses_name_a_page_a_call_or_nothing() {
                 Route::Retired => json!("retired"),
                 Route::Asset { .. } => json!("asset"),
                 Route::Call { .. } => json!("call"),
-                Route::Events => json!("events"),
                 Route::Opening => json!("opening"),
                 Route::Logout => json!("logout"),
             },

@@ -20,7 +20,7 @@ rebuild every index.
 
 ## Exact set selection
 
-W4 and A2 validate a nonempty roster of exact index IDs at the requested
+W4 validates a nonempty roster of exact index IDs at the requested
 namespace and catalog revision. Set-only pickers gather the readable
 members from revision-bound catalog pages before submitting the grant.
 A page or detail for a stale revision returns `catalog_revision_changed`
@@ -199,13 +199,9 @@ checks the modeled native drain and both waiters.
 The coordinator approved the additive row 57 contract on 3 December 2026
 (Orca question msg_6fe2f278f5ff, approval msg_385fb35aee89). The owner pipe
 accepts ScopedLogs with an explicit registered service project binding and a
-limit from 1 to 32. The Admin bridge calls the same native reader with the
-slot's in-memory scope reference on I2 or the project route's request-scoped
-reference on HTTP. The service authenticates the selection against the
-current catalog and requires a selected index whose backing binding matches
-the requested project. It retains the original issue and nonce before reading
-the ring. The HTTP and owner-pipe writers require that same issue and nonce
-to remain live at delivery, including after a page is buffered.
+limit from 1 to 32. `ScopedLogs` is owner-pipe only. Its request contains
+`project` and `limit`. Before and after reading the ring the service checks
+`registry.is_registered(request.project)`.
 
 Filter retained records by exact project binding before counting the response
 limit. The bounded scan excludes unbound records, other projects and aggregate
@@ -216,10 +212,7 @@ identities enter the operation body or the result.
 A registry lock that prevents the read produces the additive Retry response.
 The lock refusal carries the existing first registry-busy backoff of 100 ms.
 Existing Failure responses and their callers keep their contract. The read
-performs no mutation and a retry uses the original read inputs. The Rust-emitted
-[Admin cases](../../../../fixtures/split/i3/scoped_logs.json) exercise the
-full page and refusal envelopes, bad bounds and project identifiers, and
-zero-delay rejection.
+performs no mutation and a retry uses the original read inputs.
 
 ## Registry observations and maintenance
 
@@ -328,7 +321,7 @@ Each filtered run must select nonzero tests and report its selected count.
 
 ## Explicit narrowing on one-index read routes
 
-W4/A2 selection and Open reads retain their ordinary singleton native handler
+W4 selection and Open reads retain their ordinary singleton native handler
 when no Project/index subset controls are supplied. Presence of existing
 `project_ids`, `index_ids` or `member_availability` instead chooses the existing
 combined frontend even if the original admitted selection currently resolves
@@ -336,7 +329,7 @@ one index. Malformed/empty values reach that owner's validator rather than
 being dropped or silently treated as absent. `limit_per_index` alone retains
 the existing singleton conversion.
 
-The original W4/A2 grant, Open lease, exact catalog revision, source subset,
+The original W4 grant, Open lease, exact catalog revision, source subset,
 read-attempt deadline/cancellation and delivery fences remain the authority.
 The combined owner may only narrow its original member roster and validates
 all selectors before evidence work. A frozen one-index Catalog request uses
@@ -1064,7 +1057,8 @@ ceiling refuses with `invalid_arguments`.
   `source_delivery::tests::the_configured_deadline_ends_the_reply_through_the_real_writer`,
   and, in `airk-cli/tests/combined_reads/evidence_delivery.rs` with a real store,
   `reads_answer_from_the_publication_while_a_writer_holds_the_index`,
-  `started_replies_arrive_whole_while_a_scan_publishes` and
+  `a_waiting_answer_survives_a_new_publication_and_not_the_loss_of_access`,
+  `browser_evidence_preserves_the_complete_native_reply` and
   `a_folder_trees_refusal_describes_the_tree_that_it_examined`.
   The full journey through a running service, a real worker and the protected
   pipe is a phase-pair case, listed in the T06c r3 receipt.
