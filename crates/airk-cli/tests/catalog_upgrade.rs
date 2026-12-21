@@ -233,7 +233,10 @@ fn activated_format_serves_actual_control_and_post_start_writes_refuse_restore()
     }
     drop(service);
     let registry = ServiceRegistry::open_saved(&control)?;
-    assert!(registry.catalog_state()?.unwrap().accepted_new_writes);
+    assert!(
+        registry.catalog_state()?.unwrap().accepted_new_writes,
+        "shutdown lost the post-write restore barrier"
+    );
     drop(registry);
     assert_eq!(
         fs::read(source.join("sentinel.txt"))?,
@@ -375,19 +378,27 @@ fn in_place_upgrade_commands_are_refused_before_any_state_access() -> Result<()>
             service
                 .args(["__airk_role", "service-foreground", "--runtime-dir"])
                 .arg(root.path());
-            let output = run(&service).context("ordinary startup with a retired upgrade fence")?;
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            ensure!(
-                !output.status.success()
-                    && stderr.contains("catalog upgrade is pending")
-                    && stderr.contains("fresh setup and rebuild every index"),
-                "ordinary service started before catalog settlement: {output:?}"
-            );
-            assert_eq!(
-                files(root.path())?,
-                before,
-                "pending startup must not create endpoints or start source/helper supervisors"
-            );
+            for invalid_registry in [false, true] {
+                if invalid_registry {
+                    // The same refusal must win even when the registry header is unreadable.
+                    fs::write(root.path().join("service-1.4.sqlite3"), b"foreign registry")?;
+                }
+                let before = files(root.path())?;
+                let output =
+                    run(&service).context("ordinary startup with a retired upgrade fence")?;
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                ensure!(
+                    !output.status.success()
+                        && stderr.contains("catalog upgrade is pending")
+                        && stderr.contains("fresh setup and rebuild every index"),
+                    "ordinary startup must refuse the retired catalog fence: {output:?}"
+                );
+                assert_eq!(
+                    files(root.path())?,
+                    before,
+                    "pending startup must not create endpoints or start source/helper supervisors"
+                );
+            }
         }
     }
     let owner = tempfile::tempdir()?;
@@ -704,6 +715,51 @@ fn exercise_native_catalog_transports(
         expected_scope_revision: CatalogRevision::INITIAL,
         expected_defaults_revision: CatalogRevision::INITIAL,
     };
+    // A mismatched review must leave both the group and the fence roster intact.
+    let refusal = cli(&ControlMethod::CatalogApply {
+        request: revoke.clone(),
+        preview_digest: Sha256Digest::from_bytes([0; 32]),
+    })?;
+    ensure!(
+        matches!(&refusal, ControlResponse::Failure { code } if code == "catalog_revision_changed"),
+        "delete with a mismatched preview was not refused: {}",
+        serde_json::to_string(&refusal)?
+    );
+    let observed = direct(ControlMethod::CatalogReceipt {
+        caller: revoke.caller,
+        key: revoke.key.clone(),
+    })?;
+    let ControlResponse::CatalogReceiptUnprepared {
+        request: unprepared,
+        request_digest,
+        catalog_clock,
+    } = observed
+    else {
+        anyhow::bail!(
+            "refused deletion must report an unprepared fence: {}",
+            serde_json::to_string(&observed)?
+        );
+    };
+    assert_eq!(unprepared, revoke);
+    assert_eq!(request_digest, revoke.identity()?);
+    assert_eq!(catalog_clock.namespace, namespace);
+    assert_eq!(catalog_clock.revision, revision);
+    ensure!(
+        matches!(
+            direct(ControlMethod::CatalogDetail {
+                entity: CatalogEntity::Project { id },
+                expected_catalog_revision: Some(revision)
+            })?,
+            ControlResponse::CatalogDetail {
+                detail: CatalogDetail { item: Some(_), .. },
+                ..
+            }
+        ),
+        "refused deletion changed catalog"
+    );
+
+    // A new review needs a new request key after the confirmed refusal.
+    revoke.key.nonce = Incarnation::from_bytes([97; 16]);
     let ControlResponse::CatalogPreview {
         preview,
         preview_digest,
@@ -717,39 +773,46 @@ fn exercise_native_catalog_transports(
         preview.authority_fence_required,
         "delete omitted authority fence"
     );
-    let refusal = cli(&ControlMethod::CatalogApply {
+    let applied = cli(&ControlMethod::CatalogApply {
         request: revoke.clone(),
         preview_digest,
     })?;
-    ensure!(
-        matches!(refusal, ControlResponse::Failure { code } if code == "catalog_authority_fence_unavailable"),
-        "unfenced deletion was accepted"
-    );
-    ensure!(
-        matches!(
-            direct(ControlMethod::CatalogReceipt {
-                caller: revoke.caller,
-                key: revoke.key
-            })?,
-            ControlResponse::CatalogReceipt {
-                receipt: None,
-                fence: None
-            }
-        ),
-        "refused deletion committed a receipt"
-    );
-    ensure!(
-        matches!(
-            direct(ControlMethod::CatalogDetail {
-                entity: CatalogEntity::Project { id },
-                expected_catalog_revision: Some(revision)
-            })?,
-            ControlResponse::CatalogDetail {
-                detail: CatalogDetail { item: Some(_), .. },
-                ..
-            }
-        ),
-        "refused deletion changed catalog"
+    let ControlResponse::CatalogApplied {
+        receipt,
+        fenced_receipt: Some(fenced),
+    } = applied
+    else {
+        anyhow::bail!(
+            "delete must return a fenced receipt: {}",
+            serde_json::to_string(&applied)?
+        );
+    };
+    fenced.validate()?;
+    assert_eq!(fenced.request, revoke);
+    assert_eq!(fenced.preview_digest, preview_digest);
+    assert_eq!(fenced.metadata, receipt);
+    let ControlResponse::CatalogReceipt {
+        receipt: Some(saved),
+        fence: Some(airk_core::catalog_fences::FenceObservation::Applied(saved_fence)),
+    } = direct(ControlMethod::CatalogReceipt {
+        caller: revoke.caller,
+        key: revoke.key,
+    })?
+    else {
+        anyhow::bail!("delete did not save its applied fence")
+    };
+    assert_eq!(saved, receipt);
+    assert_eq!(saved_fence, fenced);
+    let ControlResponse::CatalogDetail { detail, .. } = direct(ControlMethod::CatalogDetail {
+        entity: CatalogEntity::Project { id },
+        expected_catalog_revision: Some(receipt.catalog_revision),
+    })?
+    else {
+        anyhow::bail!("deleted group detail unavailable at the fenced revision")
+    };
+    assert!(
+        detail.item.is_none(),
+        "fenced deletion left the group intact"
     );
     Ok(())
 }

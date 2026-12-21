@@ -139,6 +139,25 @@ pub fn require_managed_settled(root: &Path, origin: &ManagedGenesisOrigin) -> Re
     activation::validate_live_completed_genesis(root, &receipt)
 }
 
+/// Refuse a predecessor's pending in-place upgrade without opening its
+/// journal or registry. An unclaimed journal is inert, and current Genesis
+/// keeps its own admission and recovery path.
+pub fn refuse_retired_upgrade(root: &Path) -> Result<()> {
+    if !exists(&root.join("index-catalog-upgrade.json"))?
+        || exists(&root.join(INTENT))?
+        || !exists(&root.join("service-1.4.owner.json"))?
+    {
+        return Ok(());
+    }
+    let root = root.canonicalize()?;
+    let owner = super::super::owner_record(&root, true, Incarnation::from_bytes([0; 16]))?;
+    ensure!(
+        owner.catalog_upgrade.is_none(),
+        "index catalog upgrade is pending from an older AIRK installation. Run fresh setup and rebuild every index."
+    );
+    Ok(())
+}
+
 /// Read only the bounded saved intent. This neither acquires ownership nor
 /// opens/initializes SQLite; callers still need the owned genesis adapter.
 pub fn pending(root: &Path) -> Result<Option<GenesisReceipt>> {

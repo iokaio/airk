@@ -1532,6 +1532,7 @@ async fn serve_once(
     } else {
         crate::setup_role::start_gate(root)?
     };
+    airk_store::service::registry::catalog::genesis::refuse_retired_upgrade(root)?;
     airk_host::install_layout::validate_control_root(root)?;
     if portable_locations.is_none() {
         airk_installer::runtime_install::require_baseline_service(root)?;
