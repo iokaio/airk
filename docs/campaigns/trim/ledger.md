@@ -1953,3 +1953,13 @@ The packets and full rulings are in the private run folder, P202.
   - Until T12 and T13 land, the old agent pages of Admin and VS Code refuse actions on skills. The `rk` launcher of the ZIP refuses `skills`, which goes to T16c.
 - **T11, stage 1,** the native side of Map change, verify, references and outlines, is frozen, and two Sols read it. Ruled: when a new file stands at a cited place and the index does not hold it yet, `verify` says `unchecked`, because nobody has decided that this file may be read.
 - **Session map** (contract row 23): its removal is frozen and with Sol.
+
+### Session map removed (21 December, generation 14)
+
+- **T09a, second landing, as 61988f435** (tree 3bb2a2d4, 59 files): `airk_session_map`, `airk.agent.map/1`, their cache and 24 settings are gone. The overview replaces them. Contract row 23 is final, in "T09a definitions".
+  - Sol found the count of settings wrong (24, not 21), and two saved shapes that lose a value under the same version label. **Ruled under Decision 180:** `airk.workbench.attachment/1` and usage schema 1 keep their labels, because T03c's second stage deletes both shapes before the release. Row 23 says what an old record does until then.
+  - The coordinator checked the text corrections and rebuilt the Help and Admin files on the tree with `airk skills`. The workspace gate, 449 of 452 selected tests and 15 of 15 live tests pass on Windows on that tree. macOS and Linux are not compiled.
+  - The three failures are in airk-mcp and fail on 446e3f0aa too: `context_radius_100_reaches_workbench_and_native_handlers_without_clipping`, `every_workbench_operation_retains_the_full_mcp_result` and `explicit_reply_detail_is_independent_and_preserves_legacy_defaults`. Each compares two separate replies, and only `freshness.checked_unix_ms` differs. The writer of the registry tests corrects them.
+  - The old Admin and VS Code pages still show a map action that is refused, until T12 and T13 land.
+  - The live comparison of a whole folder with a window on it, for the overview, goes to the writer of the registry tests.
+- **T03c, stage 1,** the removal of the agent host, is reviewed. Sol asked for three corrections: a session must refuse the private commands that only the installer or recovery uses (this gap is older than the removal), a removed setting answers `settings_unknown_key` on every route, and the live check of a window across a publication returns. **Ruled:** Restore All and the removal of a section delete retired settings with the rest.
