@@ -81,7 +81,7 @@ Use stable T numbers and the slice suffixes below for dispatch and receipts. Fol
 
 ### Parallel assignments
 
-Use **two pairs by default**. Add a third pair for independent files within the active increment when capacity is verified and fewer than two completed handoffs await integration. At two pending handoffs, drain the review queue before assigning more implementation. Keep one integration owner and one Cargo writer per target. The 14 rows map dependencies across 28 assignments. Each assignment has a fresh Sol writer. Grok and Antigravity each review 14 assignments. Keep the pair through corrections. Start dependent work when its inputs are stable and close required checks by the installer boundary.
+Use **up to eight pairs** in which Opus writes and Sol reviews ([Decision 187](campaigns/workbench-v2/decisions.md#decision-187--one-heavy-test-round-after-all-the-code)). The Sol, Grok and Antigravity assignments in the table are superseded, while its file ownership and order still apply. A slice may start on a provisional copy of unlanded work that it needs and is rebased before it lands. At two pending handoffs, drain the review queue before assigning more implementation. Keep one integration owner and one Cargo writer per target. The 14 rows map dependencies across 28 assignments. Each assignment has a fresh Sol writer. Grok and Antigravity each review 14 assignments. Keep the pair through corrections. Start dependent work when its inputs are stable and close required checks by the installer boundary.
 
 | Build and row | Sol with Grok review | Sol with Antigravity review | Shared input and integration order |
 | --- | --- | --- | --- |
@@ -160,6 +160,8 @@ Use [Before a release PR](../CONTRIBUTING.md#before-a-release-pr) for the comple
 ## Integrate and deliver
 
 ### Test and repair checkpoints
+
+**One heavy round.** [Decision 187](campaigns/workbench-v2/decisions.md#decision-187--one-heavy-test-round-after-all-the-code) replaces the T11, T14 and T16 checkpoints and their installers with one test-and-repair round after T16. The scenarios listed below for those checkpoints all run in that round. Until then a slice needs the compile gate and an independent source review.
 
 **Choose checks by the behavior that changed.** A small correction gets a focused check. Collect broader regression work at the four checkpoints below. Reserve full workspace, platform and release qualification for T17 and the required pre-PR gates. Do not make each edit, reviewer message or handoff a new test cycle.
 

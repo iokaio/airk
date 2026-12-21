@@ -364,3 +364,14 @@ Today every automatic check reads and hashes every eligible file, after each cha
 - **Proof.** The phase pair runs the cases on Windows, on Linux in WSL and on the Mac. It also measures an automatic check of a large folder in which nothing changed, and one after a single edit.
 
 The work is slice T06d. It starts after T06a and T06w land. T08 changes the default for watching.
+
+## Decision 187 · One heavy test round, after all the code
+
+**Owner decision, 20 December 2026:** "Find ways to compress delivery by eliminating heavy testing with a final round of heavy testing at the end. Use Opus/Sol pairs, up to 8 at a time." This amends Decisions 181 and 183. The details below are the coordinator's.
+
+- **Until T16 lands.** No phase has a test-and-repair round, and no intermediate installer is built. Every slice still passes the compile gate of Decision 181 and an independent Sol source review before it lands. Writers write the tests with their code, and build them without running them.
+- **Final round.** After T16, all owed tests run on one integrated head, on Windows, Linux in WSL and the Mac at the same time. Failures form one list, which up to eight pairs repair by area. Then one private installer and all twelve packages are built and go through the installed, upgrade, browser, editor and agent journeys. T17 qualifies the same frozen candidate.
+- **Nothing is waived.** Every test a slice owes stays in its receipt until the final round runs it. The checks before a release pull request in CONTRIBUTING.md do not change.
+- **Pairs.** Opus writes and Sol reviews, with at most eight slices active at once. Each file has one writer, and each Cargo target one owner. At most two finished slices wait for review.
+- **Risk.** Faults in the shared read path, in Linux and macOS code, and in packaging appear later, and more of them appear at once. Several slices are also written on a base that is not final, so they need a rebase.
+- **Push.** The branch is pushed after the final round passes, because no earlier phase has a pass.

@@ -4,7 +4,7 @@
 
 ## Internal installer sequence
 
-Schedule four private installers at T05, T11, T14 and T16. Qualify the same frozen candidate at T17. The numbers below assume no repairs or earlier targeted builds. A corrective installer takes the next number and shifts later targets. Keep native, extension and package versions synchronized for each candidate. A private installer is a test artifact. Release, publication and deployment require separate authorization.
+[Decision 187](../campaigns/workbench-v2/decisions.md#decision-187--one-heavy-test-round-after-all-the-code) replaces the separate T11, T14 and T16 installers with one installer after T16. The checks listed for 1.9.202 to 1.9.204 all apply to it. T17 qualifies that same frozen candidate. The numbers below assume no repairs or earlier targeted builds. A corrective installer takes the next number and shifts later targets. Keep native, extension and package versions synchronized for each candidate. A private installer is a test artifact. Release, publication and deployment require separate authorization.
 
 **Release requirement.** Complete the [distribution matrix](installation-and-migration.md#required-packages) on every supported target. A self-contained VSIX, a standalone installer and a zero-install portable ZIP are all mandatory. Keep the three packages on the same version for each candidate. The milestones below stage the work. Only the complete, verified matrix qualifies for release.
 

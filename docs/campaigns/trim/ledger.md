@@ -1716,3 +1716,15 @@ Succession nonce 51952df5 is committed, early, at the owner's suggestion. Claude
 - **Later:** the unused `find.*` agent settings are removed in T11 part 2 (Decision 180).
 
 **Started:** two T07 correction writers, one for the native core (trim-t07-selection) and one for the service half and final assembly (trim-t07-service), and T08 part 2a on a provisional copy of T07 (trim-t08-cli2). T09a part 2 waits for the T07 landing, because it edits the same shared files.
+
+### Trim / Schedule · One heavy test round, up to eight pairs (Decision 187)
+
+The owner asked on 20 December, in the evening: "Find ways to compress delivery by eliminating heavy testing with a final round of heavy testing at the end. Use Opus/Sol pairs, up to 8 at a time." Decision 187 records it. The T06 to T11, T12 to T14 and T15 to T16 test rounds and their installers become one round after T16. The compile gate and the Sol source review stay for every slice.
+
+**Slices.** T08 part 2b now covers scripts and Rust tests only. T13 takes everything in packages/vscode, including the callers of retired commands. The hidden `airk editor` command family is therefore kept small, and whatever T13 does not use is deleted before the final build. T12 is split into T12a (shared Workbench and its browser pages) and T12b (Admin, Help, shell and routes). Moving an index with `folder edit --storage` goes from T14 to T12b. T16a (catalog and guides) starts when a slot is free, before T15.
+
+**Provisional bases.** T08, T09a, T12a and T12b are written on the uncorrected T07 packet and rebased onto the landed T07. Landing order stays T07, T08 with T09a, T09b, T11, T12, T13. T14 and T16a share no file with them and may land at any time after review.
+
+**T08 management map** (P202\T08\lead\management-map.md, 221ECEA4…89A9) is accepted with its four rulings. **Refresh proof:** T08 may change `EvidenceReadRequest.refresh`, after T07 lands, to a list of `{index_id, job_id, attempt, publication}`, one entry per whole folder in ascending index_id order and empty by default. Protocol 3 is unreleased, so its version stays. T08 supplies the text for contract rows 4 and 8.
+
+**Limit.** No test of T06 to T16 has run, and none will before the final round. Linux and macOS code stays uncompiled until then.

@@ -41,4 +41,6 @@ That is 11 code landings in about 28 hours. The slowest slice, T04c, took four c
 | Applications and distribution (T12 to T14) | pending | | | | | |
 | Agent access and guides (T15 to T16) | pending | | | | | |
 
+Decision 187 merges the last three rows into one test-and-repair round after T16. They are reported together, and the comparison states that the size of the round differs.
+
 The owner extended the approach to every remaining phase on 20 December ("do it all the rest of the way with this new approach"). The coordinator writes the comparison after each phase and a summary after T16.
