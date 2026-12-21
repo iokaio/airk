@@ -2008,3 +2008,16 @@ The packets and full rulings are in the private run folder, P202.
   - `management_evidence_reads_the_same_owned_i4_publication`, `retires_reviewed_setup_indexes_after_record_transfer_and_removal` and the four tests of `deleted_source_recovery` pass now and leave the list of known failures. Two tests of `test_service_runtime_build` still expect protocol 2. The writer of t13n corrects them.
   - Not tried: an installed AIRK, a screen reader, Linux and macOS.
 - **Decision 191** keeps the Usage page: calls by agent, tool and indexed folder. The eight mocks are in the design gallery (e3d8e2aa0). The page is built after T12 and T15 as slice U1.
+
+### New VS Code extension (21 December, generation 15)
+
+- **T13 landed as 04f9b37a9** (tree b955d2b2, 574 files, about 79,000 lines fewer): the extension shows the same Workbench, Admin and Help as the browser, a folder list in the side bar, and setup with the installer of its own package. The old views, the chat, the recorded sessions, the agent settings code and the download of an installer are gone. The commit has no Rust source.
+  - Sol read it twice, and the coordinator read the third form and every change beside the merge. The merge had brought one fault: a half-filled Admin form was emptied when the service stopped. An editor has no sign-in, so what a person typed stays now.
+  - The contract of the extension is in the CLI contract, "The VS Code extension".
+  - Results of the writer on this tree: type checks and both bundles; 408 tests of the extension; 445 of Admin and the shared pages; the live run against a private service three times with every step; the browser journey 19 of 19.
+  - Gate: format, Clippy for the workspace, the build of every test and the repository checks pass. All 2,275 selected unit tests in ten crates and all 140 live tests of the changed areas pass.
+  - The two tests of `test_service_runtime_build` expect protocol 3 now and pass. T07 had raised the number.
+  - **Open, and next: no VSIX can be built from this commit,** and 11 of 38 tests of `test_package_extension` fail, because the packaging lists name the old extension. T14 corrects them directly after this.
+  - `search.call`, `search.select_scope`, `usage.document` and `logs.project_recent` are still served and have no client. t13n removes them.
+  - Not tried: an installed extension, a screen reader, Linux and macOS.
+- **T11** has its last reviews. Six of the seven remaining points go into one small change, which the coordinator reads. **Ruled:** above 4,096 selected files a lookup may pass over entries of files outside the selection, within a limit that the contract names.
