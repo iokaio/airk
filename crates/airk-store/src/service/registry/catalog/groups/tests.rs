@@ -245,6 +245,7 @@ fn publish_scan(docs: &Folder, scan: Scan) -> Result<()> {
     use crate::{
         current::{
             CurrentScope,
+            file_checks::ObservedFiles,
             plain_tests::initialize,
             plain_writer::{PlainPublication, PlainResource},
             source_examination::{boundaries_key, encode_boundaries},
@@ -299,16 +300,17 @@ fn publish_scan(docs: &Folder, scan: Scan) -> Result<()> {
             publication("scan-work".into(), b"two roots".to_vec())
         }
     };
-    writer.publish_reconciled(
+    writer.publish_final(
         batch,
-        ReconciledScan {
+        Some(ReconciledScan {
             sources: Sha256Digest::from_bytes([9; 32]),
             roots: Some(scanned_roots_digest(roots)),
             watch: None,
             refresh: None,
             started_unix_ms: 1,
             completed_unix_ms: 2,
-        },
+        }),
+        &ObservedFiles::default(),
     )?;
     Ok(())
 }

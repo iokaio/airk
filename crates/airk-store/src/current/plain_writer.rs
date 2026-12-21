@@ -9,6 +9,7 @@
 use super::{
     CapturedInput, CurrentScope, CurrentToken,
     collection::{CollectionConfiguration, CollectionPlan, CollectionState},
+    file_checks::{ObservedFiles, StoredFiles},
     lexical, postings,
 };
 use crate::{
@@ -327,6 +328,15 @@ impl PlainRead {
     pub fn reconciliation(&self) -> Result<Option<Reconciliation>> {
         super::plain::stored_reconciliation(self.reader())
     }
+    /// The stored file check record, file values and refusals.
+    pub fn stored_files(&self) -> Result<StoredFiles> {
+        super::file_checks::stored_files(self.reader())
+    }
+    /// Whether every stored file was produced by this build's extractor, so
+    /// that a scan may reuse stored output for unchanged bytes.
+    pub fn produced_here(&self) -> Result<bool> {
+        super::file_checks::produced_here(self.reader())
+    }
     pub fn scope(&self) -> &CurrentScope {
         &self.scope
     }
@@ -413,12 +423,24 @@ impl FileStore {
         Ok(self.directory().join(index::DATABASE_FILE).try_exists()?)
     }
 
-    /// A collection directory holding the old current store and no plain index.
+    /// A collection directory whose index this build cannot read: the old
+    /// current store and no plain index, or a plain index of another schema
+    /// version or format.
     pub fn plain_old_format(&self) -> Result<bool> {
         Ok(
             self.directory().join("current.sqlite3").try_exists()?
                 && !self.plain_index_present()?,
         )
+    }
+
+    /// A plain index of the previous schema version, positively recognized
+    /// (Decision 186). Only an explicit rebuild discards it.
+    pub fn plain_previous_version(&self) -> Result<bool> {
+        let path = self.directory().join(index::DATABASE_FILE);
+        if !path.try_exists()? {
+            return Ok(false);
+        }
+        index::is_previous_version(&path)
     }
 
     /// Check the selected index format without opening its sources or a writer.
@@ -526,13 +548,15 @@ impl PlainStage {
     }
 
     /// Stage one batch. The returned token names the publication that
-    /// `commit` will make; no reader can select it before that.
+    /// `commit` will make; no reader can select it before that. `observed`
+    /// is written with it.
     pub fn publish(
         &mut self,
         publication: PlainPublication<'_>,
         scan: Option<ReconciledScan>,
+        observed: &ObservedFiles,
     ) -> Result<PlainCommit> {
-        let prepared = prepare(&self.read, publication, scan)?;
+        let prepared = prepare(&self.read, publication, scan, observed)?;
         check_space(&self.directory, prepared.growth, true)?;
         let ReadSource::Stage(stage) = &mut self.read.source else {
             anyhow::bail!("plain index stage has no open transaction");
@@ -573,29 +597,45 @@ impl PlainWriter {
 
     /// Publish one batch in one transaction.
     pub fn publish(&mut self, publication: PlainPublication<'_>) -> Result<PlainCommit> {
-        self.commit(publication, None)
+        self.commit(publication, None, &ObservedFiles::default())
     }
 
-    /// Publish the final batch of a complete scan. The record that the scan
-    /// accounted for every saved file commits with it, bound to it.
-    pub fn publish_reconciled(
+    /// Publish the final batch of a scan, with what it observed of its files.
+    /// For a complete scan, the record that it accounted for every saved file
+    /// commits with it, bound to it.
+    pub fn publish_final(
         &mut self,
         publication: PlainPublication<'_>,
-        scan: ReconciledScan,
+        scan: Option<ReconciledScan>,
+        observed: &ObservedFiles,
     ) -> Result<PlainCommit> {
-        self.commit(publication, Some(scan))
+        self.commit(publication, scan, observed)
     }
 
-    /// Record a complete scan that found nothing to publish. The publication
-    /// and its token stay as they are, so continuations remain valid.
-    pub fn record_reconciliation(&mut self, scan: ReconciledScan) -> Result<Reconciliation> {
+    /// Record a complete scan that found nothing to publish, with what it
+    /// observed of its files, in one transaction. The publication and its
+    /// token stay as they are, so continuations remain valid.
+    pub fn record_reconciliation(
+        &mut self,
+        scan: ReconciledScan,
+        observed: &ObservedFiles,
+    ) -> Result<Reconciliation> {
         let read = PlainRead::open(&self.directory)?;
         ensure!(read.scope == self.scope, "plain index scope changed");
         let token = read.token();
         drop(read);
         let proof = scan.bind(revision(token));
-        self.index
-            .annotate(token.sequence, RECONCILIATION_KEY, &proof.encode()?)?;
+        let mut meta = vec![(RECONCILIATION_KEY.to_owned(), proof.encode()?)];
+        meta.extend(observed.meta()?);
+        check_space(&self.directory, observed.growth()?, false)?;
+        self.index.record(
+            token.sequence,
+            &index::Recorded {
+                meta,
+                stats: observed.stats.clone(),
+                refusals: observed.refusals.clone(),
+            },
+        )?;
         Ok(proof)
     }
 
@@ -603,11 +643,12 @@ impl PlainWriter {
         &mut self,
         publication: PlainPublication<'_>,
         scan: Option<ReconciledScan>,
+        observed: &ObservedFiles,
     ) -> Result<PlainCommit> {
         let _stage = airk_core::stage_timing::scope("publish.plain");
         let read = PlainRead::open(&self.directory)?;
         ensure!(read.scope == self.scope, "plain index scope changed");
-        let prepared = prepare(&read, publication, scan)?;
+        let prepared = prepare(&read, publication, scan, observed)?;
         let next = read.sequence() + 1;
         drop(read);
         check_space(&self.directory, prepared.growth, false)?;
@@ -638,6 +679,7 @@ fn prepare(
     read: &PlainRead,
     publication: PlainPublication<'_>,
     scan: Option<ReconciledScan>,
+    observed: &ObservedFiles,
 ) -> Result<Prepared> {
     ensure!(
         publication
@@ -756,10 +798,13 @@ fn prepare(
             scan.bind(revision(token)).encode()?,
         ));
     }
+    meta.extend(observed.meta()?);
+    growth = growth.saturating_add(observed.growth()?);
     Ok(Prepared {
         batch: Batch {
             files,
-            stats: vec![],
+            stats: observed.stats.clone(),
+            refusals: observed.refusals.clone(),
             resources,
             meta,
         },

@@ -346,13 +346,51 @@ pub(crate) fn read(root: &Path, path: &Path, limit: usize, remaining: usize) -> 
     read_with_alias_policy(root, path, limit, remaining, false)
 }
 
-fn read_with_alias_policy(
+/// Read a source and its values from the opened file, before and after its
+/// content. The values are those to keep (`crate::file_checks::settle`);
+/// `started_ns` is the wall clock at the start of the check.
+pub(crate) fn read_observed(
     root: &Path,
     path: &Path,
     limit: usize,
     remaining: usize,
-    require_single_link: bool,
-) -> Result<Vec<u8>> {
+    values: &mut dyn crate::file_checks::ValueSource,
+    started_ns: i64,
+) -> Result<(Vec<u8>, Option<crate::file_checks::FileValues>)> {
+    let relative = source_relative(root, path)?;
+    let (bytes, readings) = read_opened(
+        open(root, relative)?,
+        path,
+        limit,
+        remaining,
+        false,
+        || open(root, relative),
+        Some(values),
+    )?;
+    Ok((
+        bytes,
+        readings.and_then(|(before, after)| crate::file_checks::settle(before, after, started_ns)),
+    ))
+}
+
+/// The values of a source now, without its content: the file is opened
+/// through the same protected traversal as a read, and the values and the
+/// verdict on its file system come from that handle. A file that cannot be
+/// opened so has no reliable values; the protected read then decides.
+pub(crate) fn probe(
+    root: &Path,
+    path: &Path,
+    values: &mut dyn crate::file_checks::ValueSource,
+) -> crate::file_checks::Observation {
+    let _stage = airk_core::stage_timing::scope("scan.probe");
+    crate::read_counts::probe();
+    match source_relative(root, path).and_then(|relative| open(root, relative)) {
+        Ok(held) => values.file(&held.file, path),
+        Err(_) => crate::file_checks::Observation::Unreliable,
+    }
+}
+
+fn source_relative<'a>(root: &Path, path: &'a Path) -> Result<&'a Path> {
     let relative = path
         .strip_prefix(root)
         .context("source escaped workspace")?;
@@ -362,16 +400,38 @@ fn read_with_alias_policy(
             .all(|part| matches!(part, Component::Normal(_))),
         "invalid source path"
     );
-    read_opened(
+    Ok(relative)
+}
+
+fn read_with_alias_policy(
+    root: &Path,
+    path: &Path,
+    limit: usize,
+    remaining: usize,
+    require_single_link: bool,
+) -> Result<Vec<u8>> {
+    let relative = source_relative(root, path)?;
+    Ok(read_opened(
         open(root, relative)?,
         path,
         limit,
         remaining,
         require_single_link,
         || open(root, relative),
-    )
+        None,
+    )?
+    .0)
 }
 
+type Readings = (
+    crate::file_checks::Observation,
+    crate::file_checks::Observation,
+);
+
+/// Read a held source. With `values`, also read its values from the open file
+/// before and after the content, and from the reopened path. Two reliable
+/// readings that differ, or a reliable reopened identity that differs, are a
+/// change during the read.
 fn read_opened(
     mut held: Opened,
     path: &Path,
@@ -379,36 +439,67 @@ fn read_opened(
     remaining: usize,
     require_single_link: bool,
     reopen: impl Fn() -> Result<Opened>,
-) -> Result<Vec<u8>> {
+    mut values: Option<&mut dyn crate::file_checks::ValueSource>,
+) -> Result<(Vec<u8>, Option<Readings>)> {
     require_nonarchive(path)?;
     let before = held.file.metadata()?;
     ensure!(before.is_file(), "source is not a regular file");
     if require_single_link {
         require_unaliased(&held.file)?;
     }
+    let first = values
+        .as_deref_mut()
+        .map(|values| values.file(&held.file, path));
     let mut bytes = Vec::new();
     held.file
         .by_ref()
         .take(limit.saturating_add(1).min(remaining) as u64)
         .read_to_end(&mut bytes)?;
     let after = held.file.metadata()?;
+    let second = values
+        .as_deref_mut()
+        .map(|values| values.file(&held.file, path));
+    if let (
+        Some(crate::file_checks::Observation::Reliable(first)),
+        Some(crate::file_checks::Observation::Reliable(second)),
+    ) = (first, second)
+    {
+        ensure!(
+            first == second,
+            "source changed during scan; retry indexing"
+        );
+    }
     ensure!(
         before.len() == after.len()
             && before.modified()? == after.modified()?
             && unchanged(&before, &after),
         "source changed during scan; retry indexing"
     );
-    // Check the pathname still names the held file, using the same protected traversal.
+    // Check the pathname still names the held file, using the same protected
+    // traversal. The full native identity decides where the file system
+    // supplies it reliably; the older identity query is the fallback, so its
+    // failure never blocks the full comparison.
     let current = reopen()?;
-    ensure!(
-        identity(&held.file)? == identity(&current.file)?,
-        "source replaced during scan; retry indexing"
-    );
+    let full = match (
+        second,
+        values.map(|values| values.file(&current.file, path)),
+    ) {
+        (
+            Some(crate::file_checks::Observation::Reliable(read)),
+            Some(crate::file_checks::Observation::Reliable(now)),
+        ) => Some(read.identity == now.identity),
+        _ => None,
+    };
+    let same = match full {
+        Some(same) => same,
+        None => identity(&held.file)? == identity(&current.file)?,
+    };
+    ensure!(same, "source replaced during scan; retry indexing");
     ensure!(
         bytes.len() as u64 == before.len() || bytes.len() > limit,
         "workspace raw source read budget exhausted; previous generation retained"
     );
-    Ok(bytes)
+    Ok((bytes, first.zip(second)))
 }
 
 /// Only the fixed control owner supplies this already-validated directory FD.
@@ -421,14 +512,16 @@ pub(crate) fn read_control_at(
     limit: usize,
     remaining: usize,
 ) -> Result<Vec<u8>> {
-    read_opened(
+    Ok(read_opened(
         open_control_at(directory, relative)?,
         original,
         limit,
         remaining,
         false,
         || open_control_at(directory, relative),
-    )
+        None,
+    )?
+    .0)
 }
 #[cfg(target_os = "macos")]
 fn open_control_at(directory: &File, relative: &Path) -> Result<Opened> {
@@ -1044,6 +1137,71 @@ mod tests {
         held.file.read_to_end(&mut bytes)?;
         assert_eq!(bytes, b"stable");
         assert!(open(&root, Path::new("source.txt")).is_err());
+        Ok(())
+    }
+
+    /// Answers every file it is shown with the same values, and counts them.
+    struct AnyValues(usize);
+
+    impl crate::file_checks::ValueSource for AnyValues {
+        fn file(&mut self, _file: &std::fs::File, _path: &Path) -> crate::file_checks::Observation {
+            self.0 += 1;
+            crate::file_checks::Observation::Reliable(crate::file_checks::FileValues {
+                size: 6,
+                modified_ns: 100,
+                changed_ns: 100,
+                identity: [1; crate::file_checks::IDENTITY_BYTES],
+            })
+        }
+        fn now_unix_ns(&mut self) -> i64 {
+            0
+        }
+        fn elapsed_ns(&mut self) -> i64 {
+            0
+        }
+    }
+
+    // Ruling 4 of T06d r1: a probe takes its values from a file opened through
+    // the protected traversal, so a folder replaced by a link to another
+    // folder yields no values, however equal they would be.
+    #[test]
+    fn a_probe_through_a_replaced_directory_reports_no_values() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let root = source.path().canonicalize()?;
+        std::fs::create_dir(root.join("nested"))?;
+        std::fs::write(root.join("nested/source.txt"), b"stable")?;
+        std::fs::write(outside.path().join("source.txt"), b"stable")?;
+        let mut values = AnyValues(0);
+        assert!(matches!(
+            probe(&root, &root.join("nested/source.txt"), &mut values),
+            crate::file_checks::Observation::Reliable(_)
+        ));
+        assert_eq!(values.0, 1);
+        std::fs::rename(root.join("nested"), root.join("moved"))?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), root.join("nested"))?;
+        #[cfg(windows)]
+        {
+            // Junctions need no symlink privilege. The command receives only fixture paths.
+            let status = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(root.join("nested"))
+                .arg(outside.path())
+                .output()?;
+            ensure!(status.status.success(), "junction fixture creation failed");
+        }
+        assert_eq!(
+            probe(&root, &root.join("nested/source.txt"), &mut values),
+            crate::file_checks::Observation::Unreliable
+        );
+        assert_eq!(values.0, 1, "no file was shown to the value source");
+        assert_eq!(
+            probe(&root, &outside.path().join("source.txt"), &mut values),
+            crate::file_checks::Observation::Unreliable,
+            "a path outside the root is not probed"
+        );
+        assert_eq!(values.0, 1);
         Ok(())
     }
 }

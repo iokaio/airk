@@ -14,7 +14,11 @@ impl Kernel {
         error: &anyhow::Error,
     ) -> Option<airk_core::service_resources::WaitReason> {
         use airk_core::service_resources::WaitReason;
-        if error.is::<crate::execution::CapacityBusy>() {
+        // A folder waiting for its startup delay waits for indexing capacity
+        // that the service holds back for it.
+        if error.is::<crate::execution::CapacityBusy>()
+            || error.is::<crate::execution::StartupWait>()
+        {
             Some(WaitReason::IndexCapacity)
         } else if matches!(
             error.downcast_ref::<crate::CurrentGateContention>(),

@@ -16,6 +16,22 @@ impl std::fmt::Display for CapacityBusy {
 }
 impl std::error::Error for CapacityBusy {}
 
+/// An automatic check of a recorded folder that waits for the folder's startup
+/// delay after the service started. It read and wrote nothing; the service
+/// keeps its job pending until `ready_unix_ms` and reports no failure.
+#[derive(Debug)]
+pub struct StartupWait {
+    pub ready_unix_ms: u64,
+}
+
+impl std::fmt::Display for StartupWait {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("waiting for this folder's first check after the service started")
+    }
+}
+
+impl std::error::Error for StartupWait {}
+
 pub(crate) struct ExecutionLease {
     pub plan: ExecutionPlan,
     _files: Vec<File>,

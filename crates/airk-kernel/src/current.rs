@@ -17,6 +17,8 @@ mod update;
 pub use update::{CurrentUpdateResult, CurrentUpdateStage, CurrentUpdater};
 mod conditional;
 pub(crate) mod examination;
+mod file_checks;
+pub use crate::execution::StartupWait;
 pub(crate) mod indexing;
 mod metadata;
 #[cfg(test)]

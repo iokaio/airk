@@ -2,7 +2,8 @@
 //! A reader is one SQLite read transaction: a stable snapshot of one
 //! publication, unaffected by later commits until it is dropped.
 use super::{
-    DATABASE_FILE, FileStat, Handle, Selector, decode_payload, match_all, schema, validate_path,
+    DATABASE_FILE, FileStat, Handle, MAX_REFUSALS, Refusal, Selector, decode_payload, match_all,
+    schema, validate_path,
 };
 use airk_core::identity::{ArtifactId, Sha256Digest};
 use anyhow::{Context, Result, ensure};
@@ -191,7 +192,7 @@ impl IndexReader {
         validate_path(path)?;
         self.connection
             .query_row(
-                "SELECT path,source_hash,language,record,metadata,payload,stat_size,stat_modified_ns,stat_file_id,changed_sequence FROM files WHERE path=?1",
+                "SELECT path,source_hash,language,record,metadata,payload,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules,changed_sequence FROM files WHERE path=?1",
                 [path],
                 |row| {
                     Ok((
@@ -201,15 +202,21 @@ impl IndexReader {
                         row.get::<_, Vec<u8>>(3)?,
                         row.get::<_, Vec<u8>>(4)?,
                         row.get::<_, Vec<u8>>(5)?,
-                        row.get::<_, Option<i64>>(6)?,
-                        row.get::<_, Option<i64>>(7)?,
-                        row.get::<_, Option<Vec<u8>>>(8)?,
-                        row.get::<_, i64>(9)?,
+                        [
+                            row.get::<_, Option<i64>>(6)?,
+                            row.get::<_, Option<i64>>(7)?,
+                            row.get::<_, Option<i64>>(8)?,
+                        ],
+                        [
+                            row.get::<_, Option<Vec<u8>>>(9)?,
+                            row.get::<_, Option<Vec<u8>>>(10)?,
+                        ],
+                        row.get::<_, i64>(11)?,
                     ))
                 },
             )
             .optional()?
-            .map(|(path, hash, language, record, metadata, payload, size, modified, id, changed)| {
+            .map(|(path, hash, language, record, metadata, payload, times, ids, changed)| {
                 Ok(FileRow {
                     path,
                     source_hash: digest(hash)?,
@@ -217,18 +224,63 @@ impl IndexReader {
                     record,
                     metadata,
                     payload: digest(payload)?,
-                    stat: match (size, modified, id) {
-                        (Some(size), Some(modified_ns), Some(file_id)) => Some(FileStat {
-                            size: u64::try_from(size)?,
-                            modified_ns,
-                            file_id,
-                        }),
-                        _ => None,
-                    },
+                    stat: file_stat(times, ids)?,
                     changed_sequence: u64::try_from(changed)?,
                 })
             })
             .transpose()
+    }
+
+    /// Every stored file's values, by path. A file without complete values is
+    /// left out.
+    pub fn file_stats(&self) -> Result<std::collections::BTreeMap<String, FileStat>> {
+        let mut statement = self.connection.prepare(
+            "SELECT path,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules FROM files
+             WHERE stat_size IS NOT NULL AND stat_modified_ns IS NOT NULL
+               AND stat_changed_ns IS NOT NULL AND stat_file_id IS NOT NULL
+               AND stat_rules IS NOT NULL",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut stats = std::collections::BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            let stat = file_stat(
+                [row.get(1)?, row.get(2)?, row.get(3)?],
+                [row.get(4)?, row.get(5)?],
+            )?
+            .context("stored file values are incomplete")?;
+            stats.insert(path, stat);
+        }
+        Ok(stats)
+    }
+
+    /// Every remembered refusal, by path.
+    pub fn refusals(&self) -> Result<std::collections::BTreeMap<String, Refusal>> {
+        let mut statement = self.connection.prepare(
+            "SELECT path,cause,reason,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules
+             FROM refusals ORDER BY path LIMIT ?1",
+        )?;
+        let mut rows = statement.query([i64::try_from(MAX_REFUSALS)? + 1])?;
+        let mut refusals = std::collections::BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            let refusal = Refusal {
+                cause: row.get(1)?,
+                reason: row.get(2)?,
+                stat: file_stat(
+                    [row.get(3)?, row.get(4)?, row.get(5)?],
+                    [row.get(6)?, row.get(7)?],
+                )?
+                .context("stored refusal values are incomplete")?,
+            };
+            refusal.validate()?;
+            refusals.insert(path, refusal);
+        }
+        ensure!(
+            refusals.len() <= MAX_REFUSALS,
+            "too many remembered refusals"
+        );
+        Ok(refusals)
     }
 
     /// Use an indexed two-row lookahead. Reject even an unauthorized sibling
@@ -680,4 +732,25 @@ impl IndexReader {
             )
             .optional()?)
     }
+}
+
+/// Stored values, only when all four and the rules are present.
+fn file_stat(
+    times: [Option<i64>; 3],
+    [file_id, rules]: [Option<Vec<u8>>; 2],
+) -> Result<Option<FileStat>> {
+    let ([Some(size), Some(modified_ns), Some(changed_ns)], Some(file_id), Some(rules)) =
+        (times, file_id, rules)
+    else {
+        return Ok(None);
+    };
+    let stat = FileStat {
+        size: u64::try_from(size)?,
+        modified_ns,
+        changed_ns,
+        file_id,
+        rules: digest(rules)?,
+    };
+    stat.validate()?;
+    Ok(Some(stat))
 }

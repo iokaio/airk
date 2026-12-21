@@ -330,9 +330,13 @@ impl SourceMatcher {
         }
         Ok(
             match policy.filter(|policy| crate::permanent_policy::restricts(policy)) {
-                Some(policy) => Self::Protected(Box::new(
-                    crate::policy_ignore::ProtectedIgnore::new(root, policy)?,
-                )),
+                Some(policy) => {
+                    Self::Protected(Box::new(crate::policy_ignore::ProtectedIgnore::new(
+                        root,
+                        Some(policy),
+                        &crate::file_checks::Environment::native(),
+                    )?))
+                }
                 None => Self::ordinary(root),
             },
         )

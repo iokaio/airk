@@ -8,6 +8,7 @@ pub mod client_owner;
 pub mod cpu_fit;
 pub mod detached;
 pub mod directory;
+pub mod file_values;
 pub mod monotonic;
 #[cfg(windows)]
 pub mod named_mutex;

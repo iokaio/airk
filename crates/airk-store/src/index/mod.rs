@@ -7,6 +7,7 @@
 //! compact file record, metadata, citations or payloads.
 mod reader;
 mod schema;
+pub(crate) use schema::{is_previous_version, previous_version_meta};
 #[cfg(test)]
 mod tests;
 mod writer;
@@ -17,7 +18,7 @@ pub use reader::{
 };
 pub use schema::IncompatibleIndex;
 pub(crate) use schema::is_legacy_database;
-pub use writer::{Batch, Commit, IndexStage, IndexWriter};
+pub use writer::{Batch, Commit, IndexStage, IndexWriter, Recorded};
 pub(crate) use writer::{FTS_RESTORE_MAX_BYTES, FtsPublication, FtsRestore, FtsWitness};
 
 use airk_core::identity::Sha256Digest;
@@ -63,12 +64,78 @@ pub struct Handle {
     pub value: Vec<u8>,
 }
 
-/// What the last scan observed of the source file, for change detection.
+/// What a scan observed of a source file without its content: the values an
+/// automatic check compares before it opens the file again, and the ignore
+/// rules that admitted it. A scan stores them only when the file did not
+/// change while it was read and its last change is older than the margin;
+/// otherwise it stores none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileStat {
     pub size: u64,
+    /// Nanoseconds since the Unix epoch.
     pub modified_ns: i64,
+    /// The native change time, in nanoseconds since the Unix epoch.
+    pub changed_ns: i64,
+    /// The native volume and file identity, at most [`MAX_FILE_ID_BYTES`].
     pub file_id: Vec<u8>,
+    /// The caller's digest of every ignore control that applied to the file.
+    pub rules: Sha256Digest,
+}
+
+pub const MAX_FILE_ID_BYTES: usize = 64;
+/// Files that indexing refused and whose refusal a scan remembers.
+pub const MAX_REFUSALS: usize = 1_000_000;
+pub const MAX_REFUSAL_CAUSE_BYTES: usize = 32;
+pub const MAX_REFUSAL_REASON_BYTES: usize = 1024;
+/// Bytes that one stored integer column is charged, in growth estimates.
+const INTEGER_BYTES: u64 = 8;
+
+/// A file that indexing refused for its content, format or an extraction
+/// limit, remembered with the values it had, so that an automatic check does
+/// not open it again while they stay the same. It has no `files` row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// The caller's short cause, such as `format`.
+    pub cause: String,
+    /// The caller's reason, as reported.
+    pub reason: String,
+    pub stat: FileStat,
+}
+
+impl FileStat {
+    pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.file_id.is_empty()
+                && self.file_id.len() <= MAX_FILE_ID_BYTES
+                && i64::try_from(self.size).is_ok(),
+            "invalid file values"
+        );
+        Ok(())
+    }
+
+    /// The bytes that storing these values may add, for the size and
+    /// free-space checks.
+    pub fn stored_bytes(&self) -> u64 {
+        3 * INTEGER_BYTES + self.file_id.len() as u64 + 32
+    }
+}
+
+impl Refusal {
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.stat.validate()?;
+        ensure!(
+            !self.cause.is_empty()
+                && self.cause.len() <= MAX_REFUSAL_CAUSE_BYTES
+                && self.reason.len() <= MAX_REFUSAL_REASON_BYTES,
+            "invalid file refusal"
+        );
+        Ok(())
+    }
+
+    /// The bytes that storing this refusal under `path` may add.
+    pub fn stored_bytes(&self, path: &str) -> u64 {
+        (path.len() + self.cause.len() + self.reason.len()) as u64 + self.stat.stored_bytes()
+    }
 }
 
 /// One file's extraction, compressed by the caller's worker before the

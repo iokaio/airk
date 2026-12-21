@@ -1259,12 +1259,13 @@ fn a_reconciliation_record_names_exactly_one_publication() -> Result<()> {
     writer.publish(batch(b"partial"))?;
     assert_eq!(dated()?, None, "an ordinary batch claims nothing");
 
-    let last = writer.publish_reconciled(batch(b"complete"), scan(1_000))?;
+    let none = super::file_checks::ObservedFiles::default();
+    let last = writer.publish_final(batch(b"complete"), Some(scan(1_000)), &none)?;
     assert_eq!(last.token.sequence, created.sequence + 2);
     assert_eq!(dated()?, Some((last.token.sequence, 1_050)));
 
     let open = store.current_read(&scope)?;
-    let unchanged = writer.record_reconciliation(scan(2_000))?;
+    let unchanged = writer.record_reconciliation(scan(2_000), &none)?;
     assert_eq!(
         (
             unchanged.publication.generation,
@@ -1328,13 +1329,14 @@ fn a_staged_publication_is_invisible_until_its_one_commit() -> Result<()> {
     let lock = store.lock()?;
     let first = store
         .plain_writer(&lock)?
-        .publish_reconciled(
+        .publish_final(
             // The fixture wrote its files without counting them.
             super::plain_writer::PlainPublication {
                 recount: true,
                 ..scan_work(b"first")
             },
-            complete_scan(1_000),
+            Some(complete_scan(1_000)),
+            &Default::default(),
         )?
         .token;
     // What a reader that opens now selects: publication, check and files.
@@ -1358,10 +1360,14 @@ fn a_staged_publication_is_invisible_until_its_one_commit() -> Result<()> {
     for (case, last) in [("after one batch", false), ("at the final batch", true)] {
         let mut stage = store.plain_stage(&lock)?;
         assert_eq!(selected()?, before);
-        stage.publish(remove(), None)?;
+        stage.publish(remove(), None, &Default::default())?;
         assert!(stage.read().input("a.md")?.is_none(), "{case}");
         if last {
-            stage.publish(scan_work(b"third"), Some(complete_scan(2_000)))?;
+            stage.publish(
+                scan_work(b"third"),
+                Some(complete_scan(2_000)),
+                &Default::default(),
+            )?;
         }
         assert_eq!(selected()?, before, "{case}");
         // A canceled, failed or killed refresh never reaches the commit.
@@ -1371,10 +1377,14 @@ fn a_staged_publication_is_invisible_until_its_one_commit() -> Result<()> {
 
     let held = store.plain_read()?;
     let mut stage = store.plain_stage(&lock)?;
-    let staged = stage.publish(remove(), None)?.token;
+    let staged = stage.publish(remove(), None, &Default::default())?.token;
     assert_eq!(
         stage
-            .publish(scan_work(b"third"), Some(complete_scan(2_000)))?
+            .publish(
+                scan_work(b"third"),
+                Some(complete_scan(2_000)),
+                &Default::default()
+            )?
             .token,
         staged
     );
@@ -1400,7 +1410,11 @@ fn an_oversized_mistyped_or_future_check_is_refused_by_the_public_reader() -> Re
     let current = fixture
         .store
         .plain_writer(&lock)?
-        .publish_reconciled(scan_work(b"first"), complete_scan(1_000))?
+        .publish_final(
+            scan_work(b"first"),
+            Some(complete_scan(1_000)),
+            &Default::default(),
+        )?
         .token;
     drop(lock);
     let open = || fixture.store.current_read(&fixture.scope);
@@ -1594,7 +1608,11 @@ fn only_a_complete_check_changes_source_examinations() -> Result<()> {
     ] {
         assert!(
             writer
-                .publish_reconciled(batch(key, Some(body)), check(1_000))
+                .publish_final(
+                    batch(key, Some(body)),
+                    Some(check(1_000)),
+                    &Default::default()
+                )
                 .is_err(),
             "{key} {body}"
         );
@@ -1610,7 +1628,7 @@ fn only_a_complete_check_changes_source_examinations() -> Result<()> {
         key: REPORT.into(),
         body: Some(NOTHING.as_bytes().to_vec()),
     });
-    writer.publish_reconciled(both, check(1_000))?;
+    writer.publish_final(both, Some(check(1_000)), &Default::default())?;
     assert_eq!(examined()?, (created + 1, vec![root], vec![root]));
     assert_eq!(
         store.plain_read()?.stored_examinations()?,
@@ -1623,7 +1641,7 @@ fn only_a_complete_check_changes_source_examinations() -> Result<()> {
     assert!(writer.publish(batch(ROSTER, None)).is_err());
     writer.publish(scan_work(b"a narrower pass"))?;
     assert_eq!(examined()?, (created + 2, vec![root], vec![root]));
-    writer.publish_reconciled(batch(ROSTER, None), check(2_000))?;
+    writer.publish_final(batch(ROSTER, None), Some(check(2_000)), &Default::default())?;
     assert_eq!(examined()?, (created + 3, vec![], vec![root]));
     Ok(())
 }
@@ -1660,7 +1678,11 @@ fn a_stored_examination_is_not_read_for_other_sources() -> Result<()> {
     };
     let roots = || -> Result<usize> { Ok(store.current_read(&scope)?.omitted_files()?.len()) };
     const ONE: &str = r#"{"formats":[{"extension":"pdf","files":1,"paths":["private/a.pdf"]}]}"#;
-    writer.publish_reconciled(publish(ONE, None), check(&configuration))?;
+    writer.publish_final(
+        publish(ONE, None),
+        Some(check(&configuration)),
+        &Default::default(),
+    )?;
     assert_eq!(roots()?, 1);
 
     // A policy that is applied without a scan.
@@ -1675,7 +1697,7 @@ fn a_stored_examination_is_not_read_for_other_sources() -> Result<()> {
         1,
         "the next complete scan sees it and replaces or deletes it"
     );
-    writer.record_reconciliation(check(&configuration))?;
+    writer.record_reconciliation(check(&configuration), &Default::default())?;
     assert_eq!(roots()?, 1, "a complete scan found it still true");
 
     // So can the folders themselves.
@@ -1687,7 +1709,7 @@ fn a_stored_examination_is_not_read_for_other_sources() -> Result<()> {
         ..scan_work(b"another folder")
     })?;
     assert_eq!(roots()?, 0);
-    writer.record_reconciliation(check(&configuration))?;
+    writer.record_reconciliation(check(&configuration), &Default::default())?;
     assert_eq!(roots()?, 1);
 
     // A check that cannot be read vouches for nothing, and is no error.

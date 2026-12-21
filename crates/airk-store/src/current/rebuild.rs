@@ -11,6 +11,10 @@ use std::{
     path::Path,
 };
 
+/// Bound of the stored scope read from a previous-version index: a root of
+/// 32,768 bytes, escaped in JSON, with the collection and incarnation.
+const MAX_STORED_SCOPE_BYTES: usize = 256 * 1024;
+
 pub(super) const MARKER: &str = "fts5-rebuild.json";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,6 +57,11 @@ fn derived(name: &str) -> bool {
         .strip_prefix("lexical-")
         .is_some_and(|n| n.parse::<u64>().is_ok_and(|value| value.to_string() == n))
         || name.starts_with(".current-lexical-")
+}
+/// The plain index database and SQLite's files beside it.
+fn plain_index_file(name: &str) -> bool {
+    name.strip_prefix(crate::index::DATABASE_FILE)
+        .is_some_and(|suffix| matches!(suffix, "" | "-wal" | "-shm" | "-journal"))
 }
 fn validate_tree(path: &Path, root: &Path, count: &mut usize, depth: usize) -> Result<()> {
     ensure!(depth <= 64, "FTS5 rebuild directory depth exceeded");
@@ -125,12 +134,74 @@ impl FileStore {
         Ok(true)
     }
 
+    /// Remove a plain index of the previous schema version (Decision 186) and
+    /// SQLite's files beside it, so the rebuild creates a new one. Only an
+    /// AIRX index of that version with this build's format marker, in a
+    /// directory this collection owns, whose own stored scope is the owner's
+    /// scope, incarnation included, is removed. Anything else stays: an index
+    /// of another version or program is left for the rebuild to refuse as
+    /// before, and one whose stored scope is missing, unreadable or another's
+    /// fails the rebuild.
+    fn discard_previous_plain_index(
+        &self,
+        writer: &WriterLock,
+        root: &str,
+        collection: &str,
+    ) -> Result<bool> {
+        let directory = gate::check_writer(self, writer)?;
+        if !self.plain_previous_version()? {
+            return Ok(false);
+        }
+        let scope = database::owned_scope(&directory)?;
+        ensure!(
+            scope.root == root
+                && scope.collection == collection
+                && directory.file_name().and_then(|v| v.to_str()) == Some(collection),
+            "foreign previous-version index disposal"
+        );
+        let stored = crate::index::previous_version_meta(
+            &directory.join(crate::index::DATABASE_FILE),
+            super::plain::SCOPE_KEY,
+            MAX_STORED_SCOPE_BYTES,
+        )
+        .and_then(|bytes| super::plain::decode_stored_scope(&bytes))
+        .context("previous-version index without a readable scope is kept")?;
+        ensure!(
+            stored == scope,
+            "previous-version index of another collection or incarnation is kept"
+        );
+        let _gate = gate::Gate::exclusive(self, writer)?;
+        super::release_lexical_cache();
+        writer.invalidate_census_before_mutation()?;
+        // SQLite's files beside the database go first, so that an interrupted
+        // removal never leaves a log beside a database created later.
+        let mut targets = Vec::new();
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_str().context("non-UTF-8 collection entry")?;
+            if plain_index_file(name) {
+                ensure!(
+                    fs::symlink_metadata(entry.path())?.is_file(),
+                    "previous-version index is not a file"
+                );
+                targets.push((name == crate::index::DATABASE_FILE, entry.path()));
+            }
+        }
+        targets.sort();
+        for (_, path) in targets {
+            fs::remove_file(path)?;
+        }
+        Ok(true)
+    }
+
     /// Classify legacy removal while the current writer owns the collection.
     /// An interrupted rebuild remains destructive even after its old database
     /// and owner header have been removed.
     pub fn obsolete_rebuild_pending(&self, writer: &WriterLock) -> Result<bool> {
         let directory = gate::check_writer(self, writer)?;
         Ok(self.plain_old_format()?
+            || self.plain_previous_version()?
             || directory.join(MARKER).try_exists()?
             || database::obsolete_lexical_scope(&directory)?.is_some())
     }
@@ -150,6 +221,9 @@ impl FileStore {
             return Ok(false);
         }
         if self.discard_old_format_index(writer, root, collection)? {
+            return Ok(true);
+        }
+        if self.discard_previous_plain_index(writer, root, collection)? {
             return Ok(true);
         }
         let marker_path = directory.join(MARKER);

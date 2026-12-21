@@ -21,6 +21,7 @@ pub mod continuity;
 mod detail;
 mod extraction_jobs;
 mod extraction_pool;
+pub mod file_checks;
 pub mod retention;
 pub use extraction_pool::ExtractionExecution;
 mod control_capture;
@@ -44,6 +45,7 @@ pub mod priority;
 mod project_build;
 mod project_schemas;
 mod razor;
+pub mod read_counts;
 mod repository_binding;
 pub mod repository_discovery;
 mod repository_syntax;
@@ -244,7 +246,7 @@ fn count_is_zero(value: &usize) -> bool {
     *value == 0
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkippedFile {
     pub path: String,
     pub reason: String,
@@ -650,6 +652,7 @@ pub fn scan_payloads_with_optional_control_snapshot(
     paths: Option<&std::collections::BTreeSet<String>>,
     source_policy: Option<&airk_core::source_policy::SourcePolicy>,
     controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
+    checks: Option<file_checks::FileChecks<'_>>,
     lookup: impl FnMut(observations::ReuseRequest<'_>) -> Result<Option<observations::VerifiedReuse>>,
     emit: impl FnMut(
         &airk_core::extraction::ExtractionProfile,
@@ -676,6 +679,7 @@ pub fn scan_payloads_with_optional_control_snapshot(
         paths,
         source_policy,
         controls,
+        checks,
         lookup,
         emit,
     )
@@ -713,11 +717,15 @@ fn scan_observed_profiled(
         paths,
         source_policy,
         None,
+        None,
         lookup,
         emit,
     )
 }
 
+/// The scan. With `checks`, it reads the values of every file it opens, and
+/// with stored values it leaves a file unopened whose values are unchanged
+/// (`file_checks`). Emitting an unopened file passes no source bytes.
 #[allow(clippy::too_many_arguments)]
 fn scan_observed_profiled_controlled(
     root: &Path,
@@ -731,6 +739,7 @@ fn scan_observed_profiled_controlled(
     paths: Option<&std::collections::BTreeSet<String>>,
     source_policy: Option<&airk_core::source_policy::SourcePolicy>,
     controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
+    checks: Option<file_checks::FileChecks<'_>>,
     mut lookup: impl FnMut(
         observations::ReuseRequest<'_>,
     ) -> Result<Option<observations::VerifiedReuse>>,
@@ -741,6 +750,7 @@ fn scan_observed_profiled_controlled(
         Option<&airk_core::extraction::ExtractionPayload>,
     ) -> Result<Artifact>,
 ) -> Result<(Snapshot, IndexReport, observations::ScanObservation)> {
+    let _counting = read_counts::start();
     if let Some(source_policy) = source_policy {
         source_policy.validate()?;
     }
@@ -792,44 +802,135 @@ fn scan_observed_profiled_controlled(
         &mut read_bytes,
         source_policy,
     )?;
-    let mut admitted = Vec::new();
-    for (prefix, source) in &sources {
-        if let Some(policy) = source_policy {
-            let root = source.to_str().context("non-UTF-8 source root")?;
-            // Only a definite exclusion leaves a root out. A root that cannot be
-            // compared with the policy ends the scan.
-            if !permanent_policy::allows_checked(policy, root, "", true)? {
-                continue;
-            }
+    // Stored values count only under the same inputs. The check starts here,
+    // with its clocks, before any walk.
+    let (mut values, mut stored, started, mut stamping) = match checks {
+        Some(checks) => {
+            let inputs = file_checks::inputs_digest(policy, &registry, &captured_sources)?;
+            observation.checked.inputs = Some(inputs);
+            observation.checked.limits = checks.limits;
+            let started = match checks.start {
+                Some(start) => file_checks::Started::at(start),
+                None => file_checks::Started::now(checks.values),
+            };
+            (
+                Some(checks.values),
+                checks.stored.filter(|stored| stored.inputs == inputs),
+                Some(started),
+                Some(checks.environment),
+            )
         }
-        // A path-scoped scan keeps no roster, so it reads no marker file.
-        let examiner = if paths.is_none() {
-            repository_discovery::Examiner::shared(source)
-        } else {
-            repository_discovery::Examiner::branches(source)
-        };
-        admitted.push((prefix, source, examiner));
-    }
-    let walker = admitted.iter().flat_map(|(prefix, source, examiner)| {
-        let selected = paths.map(|paths| {
+        None => (None, None, None, None),
+    };
+    let admit = || -> Result<Vec<_>> {
+        let mut admitted = Vec::new();
+        for (prefix, source) in &sources {
+            if let Some(policy) = source_policy {
+                let root = source.to_str().context("non-UTF-8 source root")?;
+                // Only a definite exclusion leaves a root out. A root that cannot
+                // be compared with the policy ends the scan.
+                if !permanent_policy::allows_checked(policy, root, "", true)? {
+                    continue;
+                }
+            }
+            // A path-scoped scan keeps no roster, so it reads no marker file.
+            let examiner = if paths.is_none() {
+                repository_discovery::Examiner::shared(source)
+            } else {
+                repository_discovery::Examiner::branches(source)
+            };
+            admitted.push((prefix, source, examiner));
+        }
+        Ok(admitted)
+    };
+    let selected_in = |prefix: &str| -> Option<Vec<String>> {
+        paths.map(|paths| {
             paths
                 .iter()
-                .filter_map(|path| path.strip_prefix(prefix.as_str()))
+                .filter_map(|path| path.strip_prefix(prefix))
                 .map(str::to_owned)
                 .collect()
-        });
-        discovery_selected_with_controls(
-            source,
-            &data_dir,
-            selected,
-            source_policy.cloned(),
-            controls.clone(),
-            Some(examiner.clone()),
-        )
-        .map(move |entry| (*prefix, *source, entry))
-    });
+        })
+    };
+    let mut admitted = admit()?;
+    // A scan with file checks takes each file's stamp from the protected walker
+    // that admitted it (`policy_ignore`). In a folder without permanent
+    // restrictions that walker must admit what the ordinary walk admits, so it
+    // walks every root before any document is read. If it withholds a branch
+    // or refuses, the walk is repeated as the ordinary one, which a refresh
+    // someone asked for also takes, and every file is read with no stamp kept.
+    let restricted = controls.is_some() || source_policy.is_some_and(permanent_policy::restricts);
+    let mut collected = None;
+    let mut walkers = Vec::new();
+    if let Some(environment) = stamping.as_ref().filter(|_| !restricted) {
+        let mut entries = Vec::new();
+        let mut repeat = false;
+        'roots: for (index, (prefix, source, examiner)) in admitted.iter().enumerate() {
+            let (walk, walker) = discovery_walk(
+                source,
+                &data_dir,
+                selected_in(prefix.as_str()),
+                source_policy.cloned(),
+                None,
+                Some(examiner.clone()),
+                Some(environment),
+            );
+            walkers.push(walker);
+            for entry in walk {
+                if entry
+                    .as_ref()
+                    .is_err_and(|error| error.is::<policy_ignore::WalkRepeated>())
+                {
+                    repeat = true;
+                    break 'roots;
+                }
+                ensure!(
+                    observation.usage.charged_entries() + entries.len() < limits.discovery_entries,
+                    "workspace discovery entry budget exhausted; previous generation retained"
+                );
+                let failed = entry.is_err();
+                entries.push((index, entry));
+                if failed {
+                    break 'roots;
+                }
+            }
+        }
+        if repeat {
+            observation.checked.walk_repeated = true;
+            stored = None;
+            stamping = None;
+            walkers.clear();
+            admitted = admit()?;
+        } else {
+            collected = Some(entries);
+        }
+    }
+    type Walked<'a> = (
+        &'a String,
+        &'a std::path::PathBuf,
+        Option<Walker>,
+        Result<ignore::DirEntry>,
+    );
+    let walker: Box<dyn Iterator<Item = Walked<'_>> + '_> = match collected {
+        Some(entries) => Box::new(entries.into_iter().map(|(index, entry)| {
+            let (prefix, source, _) = &admitted[index];
+            (*prefix, *source, walkers[index].clone(), entry)
+        })),
+        None => Box::new(admitted.iter().flat_map(|(prefix, source, examiner)| {
+            let (walk, walker) = discovery_walk(
+                source,
+                &data_dir,
+                selected_in(prefix.as_str()),
+                source_policy.cloned(),
+                controls.clone(),
+                Some(examiner.clone()),
+                stamping.as_ref(),
+            );
+            walk.map(move |entry| (*prefix, *source, walker.clone(), entry))
+        })),
+    };
     let scanned = (|| -> Result<()> {
-        for (prefix, source, entry) in walker {
+        for (prefix, source, walker, entry) in walker {
             ensure!(
                 observation.usage.charged_entries() < limits.discovery_entries,
                 "workspace discovery entry budget exhausted; previous generation retained"
@@ -895,18 +996,97 @@ fn scan_observed_profiled_controlled(
                 });
                 continue;
             }
+            // The ignore controls that apply to this file, for its stamp.
+            let controls = walker.filter(|_| stamping.is_some()).and_then(|walker| {
+                walker
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .rules_of(entry.path().parent()?)
+            });
+            if let (Some(values), Some(stored)) = (values.as_deref_mut(), stored.as_ref())
+                && !captured_sources.contains_key(&path)
+            {
+                let candidate = Candidate {
+                    previous,
+                    stored,
+                    controls: controls.as_ref(),
+                    source,
+                    path: &path,
+                    native: entry.path(),
+                };
+                match unopened(candidate, values, &mut observation.checked) {
+                    Unopened::Open => {}
+                    Unopened::Entry(artifact, profile) => {
+                        let captured = extraction_jobs::CapturedExtraction {
+                            prefix: prefix.clone(),
+                            hash: artifact.content_hash.parse()?,
+                            path,
+                            bytes: vec![],
+                            profile,
+                            kept: None,
+                        };
+                        while !pool.can_admit(0) {
+                            sink.finish_next(&mut pool, &mut report, &mut observation)?;
+                        }
+                        pool.push_ready(
+                            extraction_jobs::FreshExtraction {
+                                captured,
+                                prepared: extraction_jobs::PreparedExtraction::Unopened(artifact),
+                            },
+                            0,
+                        )?;
+                        continue;
+                    }
+                    Unopened::Refused(refusal) => {
+                        sink.drain(&mut pool, &mut report, &mut observation)?;
+                        if refusal.cause == file_checks::RefusalCause::Format {
+                            observation.omit(prefix, &path);
+                        }
+                        report.skip(SkippedFile {
+                            path: path.clone(),
+                            reason: refusal.reason.clone(),
+                            code: Some(refusal.cause.code().into()),
+                        });
+                        observation.checked.unopened_files += 1;
+                        observation.checked.remember(path, *refusal);
+                        continue;
+                    }
+                }
+            }
             let remaining = limits.read_bytes.saturating_sub(read_bytes);
             ensure!(
                 captured_sources.contains_key(&path) || source_size <= remaining as u64,
                 "workspace raw source read budget exhausted; previous generation retained"
             );
-            let bytes = if let Some(bytes) = captured_sources.get(&path) {
-                bytes.clone()
+            // With file checks, `kept` holds the values to store for this file.
+            let (bytes, kept) = if let Some(bytes) = captured_sources.get(&path) {
+                (bytes.clone(), values.as_ref().map(|_| None))
             } else {
                 let _stage = airk_core::stage_timing::scope("scan.read");
-                let bytes = read_source_with_budget(source, entry.path(), remaining)?;
+                let (bytes, kept) = match (values.as_deref_mut(), started) {
+                    (Some(values), Some(started)) => {
+                        observation.checked.opened_files += 1;
+                        let (bytes, kept) = source_read::read_observed(
+                            source,
+                            entry.path(),
+                            MAX_FILE_BYTES,
+                            remaining,
+                            values,
+                            started.unix_ns,
+                        )?;
+                        let stamp = kept
+                            .zip(controls)
+                            .map(|(values, rules)| file_checks::FileStamp { values, rules });
+                        (bytes, Some(stamp))
+                    }
+                    _ => (
+                        read_source_with_budget(source, entry.path(), remaining)?,
+                        None,
+                    ),
+                };
+                read_counts::read(read_counts::Kind::Document, bytes.len());
                 read_bytes += bytes.len();
-                bytes
+                (bytes, kept)
             };
             observation.usage.source_read_bytes = read_bytes;
             report.extraction_coordinator_source_peak_bytes = report
@@ -959,6 +1139,13 @@ fn scan_observed_profiled_controlled(
                 };
             }
             profile.identity()?;
+            // A file with selection diagnostics keeps no values, so that every
+            // check opens it and reports them again.
+            let kept = if selection.ambiguity.is_empty() {
+                kept
+            } else {
+                kept.map(|_| None)
+            };
             if !selection.ambiguity.is_empty() {
                 let mut reason = format!(
                     "Ambiguous selection; selected adapter {}: {}",
@@ -1004,6 +1191,7 @@ fn scan_observed_profiled_controlled(
                 hash,
                 bytes,
                 profile,
+                kept,
             };
             if let Some(reused) = cached {
                 let bytes = captured.bytes.len();
@@ -1068,6 +1256,16 @@ fn scan_observed_profiled_controlled(
         sink.drain(&mut pool, &mut report, &mut observation)?;
     }
     scanned?;
+    if let (Some(values), Some(started)) = (values, started)
+        && started.stepped_back(values)
+    {
+        // Files left unopened were judged by a clock now known to be wrong.
+        ensure!(
+            observation.checked.unopened_files == 0,
+            file_checks::ClockStepped
+        );
+        observation.checked.distrust();
+    }
     report.extraction_workers_spawned = pool.workers_spawned();
     report.extraction_source_peak_bytes = pool.source_peak_bytes as u64;
     report.extraction_wait_us = pool.wait_us;
@@ -1214,6 +1412,83 @@ fn scan_observed_profiled_controlled(
     Ok((next, report, observation))
 }
 
+/// What the stored values allow for one walked file.
+enum Unopened {
+    Open,
+    /// The stored entry stands, with its extraction profile.
+    Entry(Box<Artifact>, airk_core::extraction::ExtractionProfile),
+    /// The stored refusal stands.
+    Refused(Box<file_checks::Refusal>),
+}
+
+/// One walked file that stored values might leave unopened.
+struct Candidate<'a> {
+    previous: &'a Snapshot,
+    stored: &'a file_checks::Stored<'a>,
+    /// The digest of the ignore controls that apply to it now.
+    controls: Option<&'a airk_core::identity::Sha256Digest>,
+    source: &'a Path,
+    path: &'a str,
+    native: &'a Path,
+}
+
+/// A file with an index entry may stay unopened only by its entry's stamp,
+/// and a file without one only by its refusal's. Its values now are read
+/// through the protected traversal, only when a stamp could match.
+fn unopened(
+    candidate: Candidate<'_>,
+    values: &mut dyn file_checks::ValueSource,
+    checked: &mut file_checks::CheckedFiles,
+) -> Unopened {
+    let Candidate {
+        previous,
+        stored,
+        controls,
+        source,
+        path,
+        native,
+    } = candidate;
+    let Some(controls) = controls else {
+        return Unopened::Open;
+    };
+    let mut now = |stamp: &file_checks::FileStamp| {
+        if stamp.rules != *controls {
+            return file_checks::Observation::Unreliable;
+        }
+        checked.probes += 1;
+        source_read::probe(source, native, values)
+    };
+    match previous.artifacts.get(path) {
+        Some(artifact) => {
+            let Some(profile) = artifact
+                .retained
+                .as_ref()
+                .and_then(|retained| retained.profile.clone())
+            else {
+                return Unopened::Open;
+            };
+            match stored.entries.get(path) {
+                Some(stamp) if file_checks::unchanged(Some(stamp), now(stamp), Some(controls)) => {
+                    Unopened::Entry(Box::new(artifact.clone()), profile)
+                }
+                _ => Unopened::Open,
+            }
+        }
+        None => match stored.refused.get(path) {
+            Some(refusal)
+                if file_checks::unchanged(
+                    Some(&refusal.stamp),
+                    now(&refusal.stamp),
+                    Some(controls),
+                ) =>
+            {
+                Unopened::Refused(Box::new(refusal.clone()))
+            }
+            _ => Unopened::Open,
+        },
+    }
+}
+
 impl IndexReport {
     fn skip(&mut self, file: SkippedFile) {
         // Bound diagnostic payloads even when a tree contains many unsupported files.
@@ -1349,8 +1624,11 @@ fn capture_header_inputs(
                     size <= remaining as u64,
                     "header configuration read budget exhausted; previous generation retained"
                 );
-                let bytes =
-                    read_source_with_budget(root, entry.path(), remaining.min(maximum + 1))?;
+                let bytes = {
+                    let _stage = airk_core::stage_timing::scope("scan.control.headers");
+                    read_source_with_budget(root, entry.path(), remaining.min(maximum + 1))?
+                };
+                read_counts::read(read_counts::Kind::Header, bytes.len());
                 *read_bytes += bytes.len();
                 usage.source_read_bytes = *read_bytes;
                 if let Ok(context) = header_context::capture_configuration(&logical, &bytes) {
@@ -1383,6 +1661,29 @@ fn discovery_selected_with_controls(
     controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
     examiner: Option<repository_discovery::SharedExaminer>,
 ) -> impl Iterator<Item = Result<ignore::DirEntry>> {
+    discovery_walk(root, data_dir, selected, policy, controls, examiner, None).0
+}
+
+/// The protected walker of one root, which keeps what it captured.
+type Walker = std::sync::Arc<std::sync::Mutex<policy_ignore::ProtectedIgnore>>;
+
+/// One root's walk, and its protected walker if it has one. A folder with
+/// permanent restrictions or a control snapshot is walked by the protected
+/// walker. So is one without them when `stamping` is given, for file checks:
+/// that walk then ends with [`policy_ignore::WalkRepeated`] if it withholds a
+/// branch or refuses, and its caller repeats it as the ordinary walk.
+fn discovery_walk(
+    root: &Path,
+    data_dir: &Path,
+    selected: Option<Vec<String>>,
+    policy: Option<airk_core::source_policy::SourcePolicy>,
+    controls: Option<std::sync::Arc<control_snapshot::ControlSnapshot>>,
+    examiner: Option<repository_discovery::SharedExaminer>,
+    stamping: Option<&file_checks::Environment>,
+) -> (
+    impl Iterator<Item = Result<ignore::DirEntry>> + use<>,
+    Option<Walker>,
+) {
     let data_dir = data_dir.to_path_buf();
     let filter_examiner = examiner.clone();
     let ordering_root = root.to_path_buf();
@@ -1408,31 +1709,52 @@ fn discovery_selected_with_controls(
     let failure = std::sync::Arc::new(std::sync::Mutex::new(initial.err()));
     let filter_failure = failure.clone();
     let restricted = controls.is_some() || policy.as_ref().is_some_and(permanent_policy::restricts);
-    let protected = if restricted
+    // Without restrictions, the protected walker stands in for the ordinary
+    // walk only while it admits the same files: anything it withholds or
+    // refuses ends the walk for the caller to repeat it.
+    let stamped = !restricted && stamping.is_some();
+    let repeated = move |error: anyhow::Error| {
+        if stamped {
+            error.context(policy_ignore::WalkRepeated)
+        } else {
+            error
+        }
+    };
+    let protected = if (restricted || stamped)
         && !root_blocked
         && failure
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_none()
     {
+        let native;
+        let environment = match stamping {
+            Some(environment) => environment,
+            None => {
+                native = file_checks::Environment::native();
+                &native
+            }
+        };
         let captured = match controls {
             Some(controls) => {
                 policy_ignore::ProtectedIgnore::tracked(root, policy.as_ref(), controls)
             }
-            None => policy_ignore::ProtectedIgnore::new(root, policy.as_ref().unwrap()),
+            None => policy_ignore::ProtectedIgnore::new(root, policy.as_ref(), environment),
         };
         match captured {
-            Ok(matcher) => Some(std::sync::Mutex::new(matcher)),
+            Ok(matcher) => Some(std::sync::Arc::new(std::sync::Mutex::new(matcher))),
             Err(error) => {
                 *failure
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(repeated(error));
                 None
             }
         }
     } else {
         None
     };
+    let walker = protected.clone();
+    let restricted = restricted || stamped;
     let credentials = std::sync::Mutex::new(if restricted {
         source_scope::CredentialDefaults::guarded(root)
     } else {
@@ -1554,6 +1876,13 @@ fn discovery_selected_with_controls(
                                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                                 match protected.decision(relative, directory) {
                                     Ok(policy_ignore::Decision::Ignore) => false,
+                                    Ok(policy_ignore::Decision::Withheld) if stamped => {
+                                        *filter_failure
+                                            .lock()
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                            Some(policy_ignore::WalkRepeated.into());
+                                        false
+                                    }
                                     Ok(policy_ignore::Decision::Withheld) => {
                                         // The marker appeared after the directory was
                                         // admitted and before its rules were read.
@@ -1576,6 +1905,12 @@ fn discovery_selected_with_controls(
                                             && directory
                                             && protected.withholds(entry.path())
                                         {
+                                            if stamped {
+                                                *filter_failure.lock().unwrap_or_else(
+                                                    std::sync::PoisonError::into_inner,
+                                                ) = Some(policy_ignore::WalkRepeated.into());
+                                                return false;
+                                            }
                                             if let Some(examiner) = &filter_examiner {
                                                 repository_discovery::lock(examiner)
                                                     .withhold(entry.path());
@@ -1588,7 +1923,7 @@ fn discovery_selected_with_controls(
                                         *filter_failure
                                             .lock()
                                             .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                            Some(error);
+                                            Some(repeated(error));
                                         false
                                     }
                                 }
@@ -1600,7 +1935,7 @@ fn discovery_selected_with_controls(
     let mut walk = (!blocked).then(|| walk_builder.build());
     let mut stopped = root_blocked;
     let mut first = true;
-    std::iter::from_fn(move || {
+    let walk = std::iter::from_fn(move || {
         if stopped {
             return None;
         }
@@ -1630,7 +1965,8 @@ fn discovery_selected_with_controls(
             repository_discovery::lock(examiner).directory(entry.path());
         }
         next.map(|entry| entry.map_err(Into::into))
-    })
+    });
+    (walk, walker)
 }
 
 fn read_source(root: &Path, path: &Path) -> Result<Vec<u8>> {

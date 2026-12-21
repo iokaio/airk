@@ -829,6 +829,33 @@ fn admission_rejection_observed(
     Ok(reply)
 }
 
+/// Whether `attempted` is an automatic check that waits for its folder's
+/// startup delay after the service started. Its job is then left pending until
+/// the delay has passed, and nothing else may settle it: nothing ran and
+/// nothing failed, so the wait charges no failure or attempt and records no
+/// failure.
+fn defer_startup_wait(
+    registry: &mut ServiceRegistry,
+    lease: &ProjectLease,
+    job: airk_core::identity::Sha256Digest,
+    attempted: &Result<JobOutcome>,
+) -> Result<bool> {
+    let Some(ready_unix_ms) = attempted
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<airk_kernel::current::StartupWait>())
+        .map(|wait| wait.ready_unix_ms)
+    else {
+        return Ok(false);
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?;
+    registry.defer_startup_check(lease, job, ready_unix_ms, now_ms)?;
+    Ok(true)
+}
+
 fn execute(
     kernel: &Kernel,
     kind: JobKind,
@@ -1590,6 +1617,13 @@ pub(crate) async fn serve(
                 {
                     anyhow::bail!(airk_kernel::service_execution::Draining);
                 }
+                let attempted =
+                    if defer_startup_wait(&mut registry, &job_lease, job.id, &attempted)? {
+                        automatic_settled = true;
+                        Ok(JobOutcome::Canceled)
+                    } else {
+                        attempted
+                    };
                 let mut outcome = attempted.unwrap_or_else(|error| {
                     audit_drain =
                         airk_store::service::registry::AuditDrainProof::from_error(&error);

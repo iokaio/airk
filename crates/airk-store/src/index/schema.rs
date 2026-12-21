@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
-pub(super) const USER_VERSION: i64 = 3;
+pub(super) const USER_VERSION: i64 = 4;
 /// "AIRX" as a big-endian integer. The old store never sets an application id.
 pub(super) const APPLICATION_ID: i64 = 0x4149_5258;
 
@@ -22,7 +22,9 @@ CREATE TABLE files(
   payload BLOB NOT NULL CHECK(length(payload)=32),
   stat_size INTEGER,
   stat_modified_ns INTEGER,
+  stat_changed_ns INTEGER,
   stat_file_id BLOB,
+  stat_rules BLOB,
   changed_sequence INTEGER NOT NULL);
 CREATE INDEX files_language ON files(language, path);
 CREATE INDEX files_payload ON files(payload);
@@ -53,6 +55,15 @@ CREATE TABLE handles(
   PRIMARY KEY(kind, value)) WITHOUT ROWID;
 CREATE INDEX handles_file ON handles(file_id);
 CREATE TABLE resources(key TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
+CREATE TABLE refusals(
+  path TEXT PRIMARY KEY,
+  cause TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  stat_size INTEGER NOT NULL,
+  stat_modified_ns INTEGER NOT NULL,
+  stat_changed_ns INTEGER NOT NULL,
+  stat_file_id BLOB NOT NULL,
+  stat_rules BLOB NOT NULL) WITHOUT ROWID;
 ";
 
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -141,6 +152,43 @@ pub(crate) fn is_legacy_database(path: &Path) -> Result<bool> {
         APPLICATION_ID => Ok(false),
         _ => Err(IncompatibleIndex.into()),
     }
+}
+
+/// The schema version before Decision 186 added file checks.
+const PREVIOUS_USER_VERSION: i64 = 3;
+
+/// Whether the database is an AIRX plain index of the previous schema version
+/// with this build's format marker. Anything else, a future version or another
+/// program's database included, is not recognized.
+pub(crate) fn is_previous_version(path: &Path) -> Result<bool> {
+    let connection = open_read_only(path)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if application_id(&connection)? != APPLICATION_ID || version != PREVIOUS_USER_VERSION {
+        return Ok(false);
+    }
+    let marked: Option<bool> = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key='format' AND value=?1)",
+            [super::FORMAT],
+            |row| row.get(0),
+        )
+        .ok();
+    Ok(marked == Some(true))
+}
+
+/// One `meta` value of a plain index of the previous schema version, stored
+/// as bytes and at most `limit` bytes long (`require_meta_blob`). An error if
+/// the database is no such index, or the value is missing, of another type or
+/// larger.
+pub(crate) fn previous_version_meta(path: &Path, key: &str, limit: usize) -> Result<Vec<u8>> {
+    ensure!(
+        is_previous_version(path)?,
+        "not a plain index of the previous schema version"
+    );
+    let connection = open_read_only(path)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    require_meta_blob(&connection, key, limit)
 }
 
 pub(super) fn open_reader(path: &Path) -> Result<Connection> {

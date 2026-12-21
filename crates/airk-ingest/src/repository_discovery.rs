@@ -86,7 +86,14 @@ fn probe(directory: &Path) -> Marker {
     if !metadata.is_file() || metadata.len() > MAX_MARKER_BYTES as u64 {
         return Marker::Uncertain(BoundaryGapReason::MarkerInvalid);
     }
-    match crate::source_read::read_git_marker(directory, Path::new(".git")) {
+    let marker = {
+        let _stage = airk_core::stage_timing::scope("scan.control.repository");
+        crate::source_read::read_git_marker(directory, Path::new(".git"))
+    };
+    if let Ok(bytes) = &marker {
+        crate::read_counts::read(crate::read_counts::Kind::Repository, bytes.len());
+    }
+    match marker {
         Ok(bytes) if bytes.len() <= MAX_MARKER_BYTES && names_git_directory(&bytes) => {
             Marker::Repository(RepositoryEvidence::GitMarkerFile)
         }

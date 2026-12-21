@@ -63,6 +63,17 @@ reads the resulting count inside the same transaction. The increment
 becomes observable only after commit. A failed transaction leaves the
 previous durable count available for reconciliation.
 
+A folder's first automatic check after the service starts is not a failure.
+`defer_startup_check` (Decision 186) returns a running Index or Reconcile job
+of the current epoch to pending, without an outcome, gives back the attempt
+its claim charged, and adds a `startup_check` recovery row with a `Delay`
+condition that is ready at the folder's time. It charges no failure budget and
+writes no job failure. `check_recovery` releases the row once the time has
+passed, the next claim of the job deletes it, and `recovery_observations`
+leaves it out, so status reads the folder as pending. It uses the existing
+tables. Test: `recovery.rs`
+`status_reports_no_failure_while_a_check_waits_for_the_service_start`.
+
 ## Live registry journal
 
 [Decision 91](../../../../../docs/campaigns/workbench-v2/decisions.md) selects WAL

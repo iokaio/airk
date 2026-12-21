@@ -221,3 +221,61 @@ fn a_settled_scan_clears_its_own_failed_reads_and_no_other_failure() -> Result<(
     assert_eq!(folder.registry.recovery_budget(&work, engine)?.failures, 1);
     Ok(())
 }
+
+/// After a service start, a recorded folder's automatic check waits for the
+/// folder's startup delay. The worker leaves the job pending without an
+/// attempt or a failure, and the recovery check admits it again at the time
+/// the wait names, not at the next periodic scan.
+#[test]
+fn a_startup_wait_leaves_the_job_pending_until_its_time() -> Result<()> {
+    let mut folder = Folder::new()?;
+    let lease = folder.owner()?;
+    let (first, published) = folder.commit(&lease, 2)?;
+    folder.registry.complete_job(
+        &lease,
+        first,
+        JobOutcome::Succeeded {
+            revision: Some(published.publication),
+        },
+    )?;
+    let job =
+        folder
+            .registry
+            .enqueue_internal(folder.project, nonce(1), JobKind::Index, nonce(3))?;
+    let claimed = folder.registry.claim_job_id(&lease, job.id)?;
+    assert_eq!(claimed.context("the job cannot be claimed")?.attempts, 1);
+    // Far in the future, so that only this test releases the wait.
+    let ready = 4_000_000_000_000;
+    // As refresh_service_sources returns it, under its context.
+    let waited = Err(anyhow::Error::new(airk_kernel::current::StartupWait {
+        ready_unix_ms: ready,
+    })
+    .context("refresh the folder"));
+    assert!(defer_startup_wait(
+        &mut folder.registry,
+        &lease,
+        job.id,
+        &waited
+    )?);
+    let pending = folder.registry.job(job.id)?;
+    assert_eq!(pending.state, JobState::Pending);
+    assert_eq!(pending.attempts, 0, "the wait took no attempt");
+    assert!(pending.outcome.is_none());
+    assert!(folder.registry.claim_job(&lease)?.is_none(), "it waits");
+    assert!(folder.registry.waiting_recoveries(ready - 1)?.is_empty());
+    assert_eq!(folder.registry.waiting_recoveries(ready)?.len(), 1);
+    folder.registry.check_recovery(job.id, true, ready)?;
+    let again = folder
+        .registry
+        .claim_job(&lease)?
+        .context("the wait is over")?;
+    assert_eq!((again.id, again.attempts), (job.id, 1));
+    // Any other error is not a wait.
+    assert!(!defer_startup_wait(
+        &mut folder.registry,
+        &lease,
+        job.id,
+        &Err(anyhow::anyhow!("waiting for indexing capacity"))
+    )?);
+    Ok(())
+}

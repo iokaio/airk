@@ -96,6 +96,10 @@ An explicit refresh of a folder that already has a completed check or a complete
 - With watching off, a file saved during a scan after its directory was read cannot be told apart from one saved later.
 - A repair of the search tables without a scan ends a folder's `current` state until the next full scan.
 - A change inside a `.git` directory, such as a new `HEAD`, produces no notice. The folder can stay `current` while a stored repository label is out of date, until the next periodic full scan. A created, removed or renamed `.git` entry, or a changed `.git` file, is a change like any other.
+- An automatic check opens only files whose size, modified time, change time, file identity or ignore controls changed. A program that edits a file and restores all four values is noticed only by the folder's daily full read or a refresh someone asks for. Network, removable, FUSE, FAT and WSL-mounted file systems have no values AIRK trusts, so every check reads every file there.
+- After the service starts, each folder waits for its own delay, below two minutes, before its first automatic check; the folder reads as pending, not failed, while it waits. A refresh someone asks for does not wait. That first check, and a check after the clock stepped, read every file, because AIRK cannot show that the clock ran on since the values were stored. A clock set back during a check that left files unopened fails that check: it records no reconciliation, and the next check reads every file.
+- A folder that is a Git worktree or contains a submodule, or whose ignore files AIRK's protected walk cannot use (a file over 64 KiB, or not UTF-8), is walked a second time the ordinary way and every file is read at every check.
+- A refused file is skipped without opening only when it was refused for its format. Files over a budget, and files a parser could not read, are opened and reported again by every check.
 
 ## Notification scope
 

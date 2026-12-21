@@ -1366,6 +1366,11 @@ impl ServiceRegistry {
             "UPDATE service_background_audit SET parked=0 WHERE job=?1",
             [&id],
         )?;
+        // A startup wait ends when its job runs.
+        transaction.execute(
+            "DELETE FROM service_job_recovery WHERE job=?1 AND reason=?2",
+            params![&id, super::recovery::STARTUP_CHECK],
+        )?;
         let claimed = record(&transaction, id.parse()?)?;
         super::integrity_guard::claimed(&transaction, &claimed)?;
         if matches!(

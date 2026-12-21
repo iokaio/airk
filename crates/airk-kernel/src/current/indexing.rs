@@ -123,6 +123,52 @@ pub(crate) fn observing_steps<T>(
     work()
 }
 
+/// The source of file values and clocks for a check: the running system's,
+/// or in tests one installed for this thread.
+type SharedValues = std::rc::Rc<std::cell::RefCell<dyn airk_ingest::file_checks::ValueSource>>;
+#[cfg(not(test))]
+fn injected_values() -> Option<SharedValues> {
+    None
+}
+#[cfg(test)]
+thread_local! {
+    static VALUES: std::cell::RefCell<Option<SharedValues>> =
+        const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+fn injected_values() -> Option<SharedValues> {
+    VALUES.with(|values| values.borrow().clone())
+}
+/// Run `work` while every check on this thread takes its file values and its
+/// clocks from `values`.
+#[cfg(test)]
+pub(crate) fn with_file_values<T>(values: SharedValues, work: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            VALUES.with(|values| *values.borrow_mut() = None);
+        }
+    }
+    VALUES.with(|slot| *slot.borrow_mut() = Some(values));
+    let _reset = Reset;
+    work()
+}
+
+/// The start of a check: one reading of the wall clock and the monotonic
+/// clock, in nanoseconds, from the values the scan then uses. The kernel's
+/// continuity check ends at this reading and the scan's own starts at it.
+fn check_clock(values: &mut dyn airk_ingest::file_checks::ValueSource) -> (i64, i64) {
+    (values.now_unix_ns(), values.elapsed_ns())
+}
+
+/// A clock reading in milliseconds; one before the epoch counts as 0.
+fn millis(ns: i64) -> u64 {
+    u64::try_from(ns / 1_000_000).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod file_check_tests;
+
 fn incarnation() -> Result<Incarnation> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("allocate current identity: {e}"))?;
@@ -164,6 +210,7 @@ struct FinalBatch<'a> {
     moves: Option<&'a std::collections::BTreeMap<String, String>>,
     recount: bool,
     reconciled: Option<ReconciledScan>,
+    observed: Option<&'a airk_store::current::file_checks::ObservedFiles>,
 }
 
 /// The changed files of the scan, published in bounded batches as they come.
@@ -206,6 +253,9 @@ struct ProgressiveBase<'a> {
     maintenance_error: Option<String>,
     first_ready_us: Option<u64>,
     started: std::time::Instant,
+    /// Written with every batch when the scan started from files of this
+    /// build's extractor: it names that extractor as their producer.
+    produced: Option<airk_store::current::file_checks::ObservedFiles>,
 }
 
 impl ProgressiveBase<'_> {
@@ -320,6 +370,7 @@ impl ProgressiveBase<'_> {
                 moves: options.moves,
                 recount: options.recount,
                 reconciled: options.reconciled,
+                observed: options.observed.or(self.produced.as_ref()),
                 stage: self.stage.as_mut(),
             },
         )?;
@@ -698,6 +749,45 @@ impl Kernel {
         Ok(resources)
     }
 
+    /// After the service started, an automatic whole-folder check of a folder
+    /// with a stored record waits for the folder's own startup delay, so that
+    /// folders do not all read every file at once. An explicit refresh, a
+    /// rebuild, a path-scoped check and a first index never wait. A record that
+    /// cannot be read makes no wait; the check then reports its own error.
+    fn startup_wait(
+        &self,
+        full: bool,
+        paths: Option<&std::collections::BTreeSet<String>>,
+        request: &RefreshRequest,
+        start: (u64, u64),
+    ) -> Result<()> {
+        use super::file_checks::{Schedule, last_start, startup_wait};
+        use crate::execution::StartupWait;
+        if !self.is_service_collection() || request.explicit || full || paths.is_some() {
+            return Ok(());
+        }
+        let schedule = Schedule::of(&self.collection);
+        let last = last_start(self.store.directory());
+        if last.is_some() || start.1 >= schedule.startup_ms {
+            return Ok(());
+        }
+        let checks = self
+            .store
+            .plain_index_present()
+            .ok()
+            .filter(|present| *present)
+            .and_then(|_| self.store.plain_read().ok())
+            .and_then(|read| read.stored_files().ok())
+            .and_then(|stored| stored.checks);
+        if startup_wait(checks.as_ref(), last, start.1, schedule) {
+            return Err(StartupWait {
+                ready_unix_ms: start.0.saturating_add(schedule.startup_ms - start.1),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
     fn index_current_once(
         &self,
         full: bool,
@@ -712,6 +802,17 @@ impl Kernel {
         }
         self.require_service_sources()
             .context(Stage("source_access"))?;
+        let injected_values = injected_values();
+        // The monotonic clock counts from this process's origin, so that the
+        // start can be compared with the last check's.
+        let mut native_values =
+            airk_ingest::file_checks::NativeValues::since(super::file_checks::origin());
+        let start_ns = match injected_values.as_ref() {
+            Some(values) => check_clock(&mut *values.borrow_mut()),
+            None => check_clock(&mut native_values),
+        };
+        let check_start = (millis(start_ns.0), millis(start_ns.1));
+        self.startup_wait(full, paths, &request, check_start)?;
         let execution_lease =
             crate::execution::acquire(&self.data_root).context(Stage("execution_admission"))?;
         if full {
@@ -801,6 +902,20 @@ impl Kernel {
             .transpose()
             .context(Stage("read_snapshot"))?
             .unwrap_or_default();
+        // What lets an automatic check leave unchanged files unopened. Values
+        // that cannot be read are no values: every file is then opened.
+        let stored_files = match &read {
+            Some(read) if self.is_service_collection() => read.stored_files().unwrap_or_default(),
+            _ => Default::default(),
+        };
+        // Stored output is reused for unchanged bytes only if this build's
+        // extractor produced every stored file. A scan that starts so keeps
+        // saying so with each batch; any other says so only once complete,
+        // so an interrupted scan under a new extractor reuses nothing.
+        let qualified = previous.artifacts.is_empty()
+            || read
+                .as_ref()
+                .is_some_and(|read| read.produced_here().unwrap_or(false));
         drop(read);
         let configuration_changed = applied
             .as_ref()
@@ -841,6 +956,56 @@ impl Kernel {
                             .unwrap_or(false)
                 })
         });
+        // Only an automatic whole-folder check of an unchanged configuration
+        // may leave files unopened, and not when its daily full read is due or
+        // the clock cannot be shown to have run on since the last check.
+        let daily = super::file_checks::daily(
+            check_start.0,
+            stored_files.checks.as_ref(),
+            super::file_checks::Schedule::of(&self.collection),
+        );
+        let continuous = super::file_checks::continuous(
+            stored_files.checks.as_ref(),
+            super::file_checks::last_start(self.store.directory()),
+            check_start,
+        );
+        let skipping = self.is_service_collection()
+            && !request.explicit
+            && !full
+            && paths.is_none()
+            && !configuration_changed
+            && !daily.read_all
+            && continuous
+            && qualified
+            && stored_files.checks.is_some();
+        let (stored_entries, stored_refused) = if skipping {
+            super::file_checks::scan_values(&stored_files)
+        } else {
+            Default::default()
+        };
+        let mut injected_guard = injected_values.as_ref().map(|values| values.borrow_mut());
+        let values: &mut dyn airk_ingest::file_checks::ValueSource =
+            match injected_guard.as_deref_mut() {
+                Some(values) => values,
+                None => &mut native_values,
+            };
+        let file_checks = if self.is_service_collection() {
+            Some(airk_ingest::file_checks::FileChecks {
+                values,
+                environment: airk_ingest::file_checks::Environment::native(),
+                limits: Default::default(),
+                start: Some(start_ns),
+                stored: stored_files.checks.filter(|_| skipping).map(|checks| {
+                    airk_ingest::file_checks::Stored {
+                        inputs: checks.inputs,
+                        entries: &stored_entries,
+                        refused: &stored_refused,
+                    }
+                }),
+            })
+        } else {
+            None
+        };
         let scope = self
             .bootstrap_current(&writer, &configuration)
             .context("bootstrap current")?;
@@ -896,6 +1061,10 @@ impl Kernel {
             maintenance_error: None,
             first_ready_us: None,
             started: index_started,
+            produced: qualified.then(|| airk_store::current::file_checks::ObservedFiles {
+                produced: true,
+                ..Default::default()
+            }),
         };
         if publish_scan_start {
             let resources = [progressive.resources(&progressive.scan_work)?[0].clone()];
@@ -945,7 +1114,11 @@ impl Kernel {
             paths,
             permanent_policy.as_deref(),
             None,
+            file_checks,
             |request| {
+                if !qualified {
+                    return Ok(None);
+                }
                 let same = previous
                     .artifacts
                     .get(request.path)
@@ -1100,6 +1273,17 @@ impl Kernel {
             }
         }
         drop(changes_stage);
+        // The file values, refusals and check record that this scan stores.
+        let complete = paths.is_none() && observation.complete;
+        let observed_files = super::file_checks::observed(super::file_checks::Finished {
+            checked: &observation.checked,
+            stored: &stored_files,
+            complete,
+            skipping,
+            daily,
+            started_unix_ms: check_start.0,
+            produced: qualified || complete,
+        });
         // A path-scoped pass looked at its hinted paths only, so it never
         // vouches for the rest of the folder.
         let reconciled = (paths.is_none() && observation.complete).then(|| ReconciledScan {
@@ -1166,6 +1350,7 @@ impl Kernel {
                         moves: Some(&moves),
                         recount,
                         reconciled,
+                        observed: Some(&observed_files),
                     },
                 )
                 .context("publish final scanned current")?;
@@ -1200,11 +1385,19 @@ impl Kernel {
                 Some(scan) => {
                     reach(Step::Recording)?;
                     progressive.check_pause()?;
+                    // The record's file values and refusals are charged to the
+                    // collection's quota before they are written, and the
+                    // reservation holds until the write has settled.
+                    let reservation =
+                        self.publication_reservation_with_limit(MAX_INDEX_RESERVATION_BYTES)?;
+                    reservation.charge(observed_files.growth()?)?;
                     let recorded = self
                         .store
                         .plain_writer(&writer)?
-                        .record_reconciliation(scan)
-                        .context("record unchanged reconciliation")?;
+                        .record_reconciliation(scan, &observed_files)
+                        .context("record unchanged reconciliation");
+                    drop(reservation);
+                    let recorded = recorded?;
                     let generation = recorded.publication.generation;
                     proof = Some(recorded);
                     generation
@@ -1212,7 +1405,16 @@ impl Kernel {
                 None => self.store.plain_read()?.sequence(),
             };
         }
-        // The refresh is committed. What follows only describes it.
+        // The refresh is committed. What follows only describes it. Only a
+        // check whose record names its own start moves the anchor.
+        if observed_files
+            .checks
+            .as_ref()
+            .and_then(|checks| checks.checked_unix_ms)
+            == Some(check_start.0)
+        {
+            super::file_checks::record_start(self.store.directory(), check_start);
+        }
         report.current = Some(progressive.current.clone());
         report.first_ready_us = progressive.first_ready_us.or_else(|| {
             Some(u64::try_from(index_started.elapsed().as_micros()).unwrap_or(u64::MAX))

@@ -206,7 +206,8 @@ count for each extension and a bounded sample of relative paths. The bounds are
 
 - **A complete scan** counts every admitted PDF and never opens it, so its size and
   the read budget do not matter. It counts another file only when extraction
-  refused it because its contents are not text. A malformed Office file, an
+  refused it because its contents are not text, including such a refusal that
+  a file check left standing without opening the file. A malformed Office file, an
   oversized file and a file over a parser budget keep their own skip codes and are
   not format omissions.
 - **`repository_discovery::preview`** runs the same walk before indexing and opens
@@ -228,6 +229,138 @@ extensions have no named row. No path occurs in two rows. A file that the
 folder's rules exclude is never counted or named. Tests for both sections are in
 `repository_discovery/tests.rs`. The watch planner's is
 `withheld_watch.rs` in the kernel's integration tests.
+
+## Files a check leaves unopened (Decision 186)
+
+`file_checks.rs` owns the rule; the kernel decides which scans may use it.
+The rule is: when AIRK cannot prove a file is unchanged under the same inputs,
+it reads the file.
+
+With `FileChecks`, a scan reads four values of every file it opens from the
+opened handle (`airk_process::file_values`), before and after its content:
+size, modified time, change time and native identity (volume and the full
+128-bit file ID or inode). Then it reopens the path and reads the identity a
+third time.
+
+- **Change during the read.** Two reliable readings that differ fail the scan
+  with `source changed during scan; retry indexing`; a reliable reopened
+  identity that differs fails it with `source replaced during scan; retry
+  indexing`. Where a reading is unreliable, the protected read's own checks
+  apply unchanged.
+- **What is kept.** The values are kept only if both readings are reliable and
+  equal and the newest time is at least **3 seconds** (`MARGIN_NS`) before the
+  start of the check. Otherwise none are kept. A file whose selection produced
+  diagnostics keeps none either, so every check reads it and reports them again.
+- **Clock.** The check reads the wall clock and a monotonic clock at its start
+  and at its end. A caller that checked the clock's continuity itself passes
+  its own reading as the start (`FileChecks::start`), from the same values, so
+  no interval between the two checks goes unobserved. When the wall clock ran more than 1 s (`CLOCK_STEP_NS`) less
+  than the monotonic one, it was set back. A check that left any file unopened
+  then fails with `ClockStepped`, so that its result supports no `current`; a
+  check that opened every file keeps no values and no refusals
+  (`CheckedFiles::distrust`).
+- **Ignore controls.** Each kept value is stamped with the digest of the ignore
+  controls that applied to the file, taken from the captures of the protected
+  walker that admitted it (`ProtectedIgnore::rules_of`), never from a second
+  read. The digest chains the global digest (the environment fields that
+  locate the git configuration, each configuration file read and its bytes or
+  absence, and the excludes file and its bytes or absence) through every
+  directory from the volume root down to the file's directory, each with its
+  path and the digest of its `.git` state (absent or a directory) and of its
+  `.airkignore`, `.ignore`, `.gitignore` and `.git/info/exclude` as captured,
+  absence included. A control written after the walk is therefore not in any
+  stamp of that check; the next check captures it and opens every file below.
+- **One walk, or the ordinary one.** In a collection without permanent
+  restrictions, a scan with file checks walks every root with the protected
+  walker, before any document is read, and admits the files it admits; that
+  walker applies the same rule families and precedence as the ordinary walk
+  (AIRK rules, then `.ignore`, then Git rules, nearest directory first, then
+  the global excludes). It also reads each control as the pinned ordinary
+  reader does (`ignore` 0.4.33, `GitignoreBuilder::add` and
+  `parse_excludes_file`; `policy_ignore::control_lines` and `excludes_path`):
+  lines split after `\n` with that `\n` and one `\r` before it removed, a last
+  line without `\n` kept as it is, every leading byte-order mark of the first
+  line removed and none of a later line, and each line given to the same
+  `GitignoreBuilder::add_line`; `core.excludesFile` is the first match of the
+  same pattern in each configuration file in the same order (`$GIT_CONFIG_GLOBAL`,
+  `~/.gitconfig`, the XDG `git/config`, the system file, then the XDG
+  `git/ignore`), with `~` replaced by the home directory, and the global rules
+  are anchored at the working directory. Where the ordinary reader would keep
+  part of a control the protected one cannot reproduce (a line it cannot
+  parse, bytes that are not UTF-8, an excludes value that is not one plain
+  path or names `~` without a home directory), the protected walker refuses.
+  If it withholds a branch (a `.git` file or link, as in
+  a submodule or a worktree) or refuses (a control that cannot be read, is not
+  UTF-8 or is over 64 KiB, the directory or control budget, an excludes
+  setting that is not one plain path), the scan repeats the walk as the
+  ordinary one in the same job, opens every file and keeps no values
+  (`CheckedFiles::walk_repeated`). The protected walk holds at most
+  `ScanLimits::discovery_entries` entries before the reads start. A
+  collection with permanent restrictions streams through the protected walker
+  as before and takes the stamps from it.
+
+With stored values, the scan still walks every folder, applies every exclusion
+and ignore rule, probes for `.git`, captures declared header configurations
+and notices deleted files. A file stays unopened only if its stored stamp, of a
+retained entry with its extraction profile or of a stored refusal, has the
+controls digest of its directory now, and its values equal the values read now
+(`source_read::probe`). The probe opens the file through the same no-follow
+source boundary as a read and takes its values and file system from that
+handle, without reading content. Every other file is opened: a new or renamed
+file, a changed or missing value, an unreliable value or file system, a failed
+probe, changed controls, and every file when the inputs digest differs.
+
+- **Margin.** The coarsest timestamp of a trusted file system is one second
+  (HFS+, ext with 128-byte inodes), the kernel's coarse clock may trail the
+  clock AIRK reads by one tick (at most 16 ms), and the wall clock may step
+  back by less than the 1 s that the check notices. A save after the check
+  started therefore gets a time at most about 2 s older than the start, and
+  newer than any value kept under the 3 s margin, however late in the check
+  the file was read.
+- **Reliable values.** `file_values::reliable` decides per platform, with
+  portable tests. Windows: the handle's file system is NTFS or ReFS, the file is
+  not under the network redirector (`\Device\Mup`), and the mount root of its
+  final path is a `DRIVE_FIXED` volume with the handle's serial number
+  (`GetVolumePathNameW`, `GetDriveTypeW`). A failed query, a removable, remote,
+  optical or RAM drive, or an unresolved mount is unreliable. No change journal
+  is required: the four values come from the file, not from the journal.
+  Linux: ext2/3/4, XFS, Btrfs, tmpfs, F2FS and ZFS by `fstatfs` magic; NFS,
+  SMB/CIFS, FUSE, 9P (WSL mounts), overlay, FAT, exFAT and others are
+  unreliable. macOS: a local APFS or HFS volume. Other systems: unreliable. A
+  directory, a link or reparse point, and any value that cannot be read count
+  as unreliable.
+- **Equal values.** A program that changes a file and restores its size,
+  modified time, change time and identity is noticed only by the next full
+  read. On the trusted file systems a write sets the change time, which
+  ordinary programs cannot set back.
+- **Inputs digest.** `inputs_digest` frames the extractor version, the
+  extraction policy (profile, detail and rules), the adapter registry of the
+  build, and each captured header configuration's path and SHA-256. The kernel
+  also withholds stored entries for reuse when the stored producer differs from
+  the running extractor.
+- **Refusals.** Only a refusal of the format (`RefusalCause::Format`: the
+  contents are not text) is remembered, with its stamp and reason (1 KiB). An
+  unchanged one is not opened again; it keeps its skip report and its omitted
+  count. A budget refusal, a parser or content failure, a refusal by name or
+  size, and a read error are reported again by every check. One check remembers
+  at most 100,000 refusals and 32 MiB of their paths and reasons
+  (`RefusalLimits`); a refused file past either bound is reported as usual,
+  counted in `refusals_withheld`, and opened again next time.
+- **Measurement.** `read_counts` counts, per scan, the opens and bytes of
+  documents, of ignore controls the protected walker captures, of repository
+  markers and of header configurations, and the metadata probes
+  (`read_counts::last`). The `airk-core/stage-timing` feature times
+  `scan.read`, `scan.probe`, `scan.control.ignore`,
+  `scan.control.repository` and `scan.control.headers`. The ordinary walk's
+  own reads of ignore controls happen inside the `ignore` crate and are not
+  counted.
+
+Tests: `file_checks/tests.rs` (a scan with injected values and clocks over a
+temporary folder), `source_read.rs`
+`a_probe_through_a_replaced_directory_reports_no_values`, and `airk-process`
+`file_values/tests.rs`. `file_checks::Environment` holds the working
+directory, home directory and git configuration locations that the walk and
+the controls digest share.
 
 ## Turn change witness (decision 88)
 

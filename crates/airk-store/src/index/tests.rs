@@ -17,7 +17,9 @@ fn entry(path: &str, body: &str, language: &str, words: &[&str]) -> Result<FileE
         stat: Some(FileStat {
             size: body.len() as u64,
             modified_ns: 7,
+            changed_ns: 8,
             file_id: vec![1, 2],
+            rules: hash("rules"),
         }),
         payload: EncodedPayload::encode(body.as_bytes())?,
         chunks: words
@@ -541,11 +543,13 @@ fn stat_refreshes_do_not_publish_and_batches_must_be_sorted() -> Result<()> {
     let commit = writer.apply(Batch {
         stats: vec![(
             "src/a.rs".into(),
-            FileStat {
+            Some(FileStat {
                 size: 13,
                 modified_ns: 99,
+                changed_ns: 100,
                 file_id: vec![3],
-            },
+                rules: hash("rules"),
+            }),
         )],
         ..Default::default()
     })?;
@@ -706,20 +710,269 @@ fn an_annotation_changes_one_caller_value_beside_the_expected_publication() -> R
     let directory = tempfile::tempdir()?;
     let mut writer = two_files(directory.path())?;
     let before = IndexReader::open(directory.path())?;
-    writer.annotate(1, "note", b"first")?;
+    let note = |key: &str, value: &[u8]| Recorded {
+        meta: vec![(key.into(), value.to_vec())],
+        ..Default::default()
+    };
+    writer.record(1, &note("note", b"first"))?;
     assert_eq!(writer.sequence()?, 1, "an annotation never publishes");
     assert_eq!(before.meta("note")?, None);
     let after = IndexReader::open(directory.path())?;
     assert_eq!((after.sequence(), after.file_count()?), (1, 2));
     assert_eq!(after.meta("note")?.as_deref(), Some(b"first".as_slice()));
     assert!(
-        writer.annotate(2, "note", b"moved").is_err(),
+        writer.record(2, &note("note", b"moved")).is_err(),
         "the publication it describes is not the committed one"
     );
     for key in ["", "sequence", "format"] {
-        assert!(writer.annotate(1, key, b"1").is_err(), "key {key:?}");
+        assert!(writer.record(1, &note(key, b"1")).is_err(), "key {key:?}");
     }
     let last = IndexReader::open(directory.path())?;
     assert_eq!(last.meta("note")?.as_deref(), Some(b"first".as_slice()));
+    Ok(())
+}
+
+fn values(size: u64, changed_ns: i64) -> FileStat {
+    FileStat {
+        size,
+        modified_ns: 7,
+        changed_ns,
+        file_id: vec![9; 24],
+        rules: hash("rules"),
+    }
+}
+
+#[test]
+fn file_values_are_stored_cleared_and_listed_without_publishing() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut writer = two_files(directory.path())?;
+    let stored = IndexReader::open(directory.path())?.file_stats()?;
+    assert_eq!(
+        stored.get("src/a.rs").map(|stat| stat.changed_ns),
+        Some(8),
+        "the change time is a column of its own"
+    );
+    writer.record(
+        1,
+        &Recorded {
+            stats: vec![
+                ("src/a.rs".into(), Some(values(13, 50))),
+                ("src/b.py".into(), None),
+                ("src/never-stored.rs".into(), Some(values(1, 1))),
+            ],
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(writer.sequence()?, 1);
+    let reader = IndexReader::open(directory.path())?;
+    let stats = reader.file_stats()?;
+    assert_eq!(
+        stats.keys().collect::<Vec<_>>(),
+        ["src/a.rs"],
+        "a cleared file is left out, and a path without a row creates none"
+    );
+    assert_eq!(stats["src/a.rs"], values(13, 50));
+    assert_eq!(reader.file("src/b.py")?.and_then(|file| file.stat), None);
+    assert_eq!(reader.file_count()?, 2);
+    for invalid in [
+        FileStat {
+            file_id: vec![],
+            ..values(1, 1)
+        },
+        FileStat {
+            file_id: vec![0; MAX_FILE_ID_BYTES + 1],
+            ..values(1, 1)
+        },
+        values(u64::MAX, 1),
+    ] {
+        assert!(
+            writer
+                .apply(Batch {
+                    stats: vec![("src/a.rs".into(), Some(invalid))],
+                    ..Default::default()
+                })
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+fn refusal(cause: &str, reason: &str) -> Refusal {
+    Refusal {
+        cause: cause.into(),
+        reason: reason.into(),
+        stat: values(4, 4),
+    }
+}
+
+#[test]
+fn refusals_are_written_and_forgotten_one_by_one() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut writer = two_files(directory.path())?;
+    assert!(IndexReader::open(directory.path())?.refusals()?.is_empty());
+    let commit = writer.apply(Batch {
+        refusals: vec![
+            (
+                "art/logo.png".into(),
+                Some(refusal("format", "binary data")),
+            ),
+            ("deck.bin".into(), Some(refusal("format", "binary data"))),
+        ],
+        ..Default::default()
+    })?;
+    assert_eq!(commit.sequence, 1, "refusals alone do not publish");
+    let first = IndexReader::open(directory.path())?.refusals()?;
+    assert_eq!(first.len(), 2);
+    assert_eq!(first["deck.bin"], refusal("format", "binary data"));
+    writer.record(
+        1,
+        &Recorded {
+            refusals: vec![
+                ("art/logo.png".into(), None),
+                ("deck.bin".into(), Some(refusal("format", "NUL byte"))),
+                ("never-stored.bin".into(), None),
+            ],
+            ..Default::default()
+        },
+    )?;
+    let second = IndexReader::open(directory.path())?.refusals()?;
+    assert_eq!(second.keys().collect::<Vec<_>>(), ["deck.bin"]);
+    assert_eq!(second["deck.bin"].reason, "NUL byte");
+    writer.apply(Batch::default())?;
+    assert_eq!(
+        IndexReader::open(directory.path())?.refusals()?.len(),
+        1,
+        "a batch without refusals keeps them"
+    );
+    for invalid in [
+        vec![
+            ("b".to_owned(), Some(refusal("format", "x"))),
+            ("a".to_owned(), Some(refusal("format", "x"))),
+        ],
+        vec![("a".to_owned(), None), ("a".to_owned(), None)],
+        vec![("a".to_owned(), Some(refusal("", "x")))],
+        vec![("a".to_owned(), Some(refusal(&"c".repeat(33), "x")))],
+        vec![(
+            "a".to_owned(),
+            Some(refusal("format", &"r".repeat(MAX_REFUSAL_REASON_BYTES + 1))),
+        )],
+        vec![("a\\b".to_owned(), Some(refusal("format", "x")))],
+    ] {
+        assert!(
+            writer
+                .apply(Batch {
+                    refusals: invalid,
+                    ..Default::default()
+                })
+                .is_err()
+        );
+    }
+    assert_eq!(IndexReader::open(directory.path())?.refusals()?.len(), 1);
+    Ok(())
+}
+
+/// Rows written through a second connection's triggers, which count every
+/// row that the writer actually changes or that fail the transaction.
+fn audit(directory: &std::path::Path) -> Result<rusqlite::Connection> {
+    let connection = rusqlite::Connection::open(directory.join(DATABASE_FILE))?;
+    connection.execute_batch(
+        "CREATE TABLE audit(name TEXT NOT NULL);
+         CREATE TRIGGER audit_files AFTER UPDATE ON files BEGIN INSERT INTO audit VALUES('files'); END;
+         CREATE TRIGGER audit_refusals_insert AFTER INSERT ON refusals BEGIN INSERT INTO audit VALUES('refusals'); END;
+         CREATE TRIGGER audit_refusals_update AFTER UPDATE ON refusals BEGIN INSERT INTO audit VALUES('refusals'); END;
+         CREATE TRIGGER fail_meta BEFORE INSERT ON meta WHEN NEW.key='fail' BEGIN SELECT RAISE(ABORT,'injected failure'); END;",
+    )?;
+    Ok(connection)
+}
+
+fn audited(connection: &rusqlite::Connection) -> Result<Vec<String>> {
+    let mut statement = connection.prepare("SELECT name FROM audit ORDER BY rowid")?;
+    let names = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    connection.execute("DELETE FROM audit", [])?;
+    Ok(names)
+}
+
+#[test]
+fn only_values_and_refusals_that_differ_are_written() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut writer = two_files(directory.path())?;
+    let connection = audit(directory.path())?;
+    let stored = IndexReader::open(directory.path())?.file_stats()?["src/a.rs"].clone();
+    let observed = |stat: FileStat, reason: &str| Recorded {
+        stats: vec![("src/a.rs".into(), Some(stat))],
+        refusals: vec![("deck.bin".into(), Some(refusal("format", reason)))],
+        ..Default::default()
+    };
+    writer.record(1, &observed(stored.clone(), "binary data"))?;
+    assert_eq!(audited(&connection)?, ["refusals"], "a new refusal only");
+    writer.record(1, &observed(stored.clone(), "binary data"))?;
+    assert!(audited(&connection)?.is_empty(), "nothing differs");
+    let moved = FileStat {
+        rules: hash("other rules"),
+        ..stored
+    };
+    writer.record(1, &observed(moved.clone(), "NUL byte"))?;
+    assert_eq!(audited(&connection)?, ["files", "refusals"]);
+    assert_eq!(
+        IndexReader::open(directory.path())?.file_stats()?["src/a.rs"],
+        moved,
+        "the rules are part of the stored values"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_failed_final_write_keeps_the_stored_values_and_refusals() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut writer = two_files(directory.path())?;
+    writer.apply(Batch {
+        refusals: vec![("deck.bin".into(), Some(refusal("format", "binary data")))],
+        ..Default::default()
+    })?;
+    let _connection = audit(directory.path())?;
+    let before = IndexReader::open(directory.path())?;
+    let (stats, refusals) = (before.file_stats()?, before.refusals()?);
+    drop(before);
+    let stats_change = vec![
+        ("src/a.rs".to_owned(), Some(values(99, 99))),
+        ("src/b.py".to_owned(), None),
+    ];
+    let refusals_change = vec![
+        ("deck.bin".to_owned(), None),
+        ("new.bin".to_owned(), Some(refusal("format", "NUL byte"))),
+    ];
+    let failing = vec![("fail".to_owned(), b"1".to_vec())];
+    assert!(
+        writer
+            .apply(Batch {
+                files: vec![upsert(entry("src/c.rs", "fn c() {}", "rust", &["xc"])?)],
+                stats: stats_change.clone(),
+                refusals: refusals_change.clone(),
+                meta: failing.clone(),
+                ..Default::default()
+            })
+            .is_err(),
+        "the final batch failed after writing its values"
+    );
+    assert!(
+        writer
+            .record(
+                1,
+                &Recorded {
+                    meta: failing,
+                    stats: stats_change,
+                    refusals: refusals_change,
+                }
+            )
+            .is_err(),
+        "the record failed after writing its values"
+    );
+    let after = IndexReader::open(directory.path())?;
+    assert_eq!(after.sequence(), 1);
+    assert_eq!(after.file_count()?, 2);
+    assert_eq!(after.file_stats()?, stats);
+    assert_eq!(after.refusals()?, refusals);
     Ok(())
 }

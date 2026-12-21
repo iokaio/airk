@@ -36,6 +36,10 @@ pub(super) const ELIGIBLE: &str = "NOT EXISTS(
      OR (f.kind='repair' AND p2.phase='running' AND fm.phase IN('action_queued','running')))))
  AND NOT EXISTS(SELECT 1 FROM service_background_audit fa WHERE fa.job=f.id AND fa.manual=0))))";
 
+/// The reason of a source check that waits for its folder's startup delay.
+/// It is no recovery: status leaves it out, and the job's claim removes it.
+pub(super) const STARTUP_CHECK: &str = "startup_check";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RecoveryCondition {
@@ -133,6 +137,47 @@ mod tests {
                 .state,
             "recovered"
         );
+        Ok(())
+    }
+    /// While a folder waits for its startup delay, status shows its check as
+    /// pending and nothing as failed: no failed attempt, no recovery, no budget
+    /// charge. Once the check ran, no recovery is left behind either.
+    #[test]
+    fn status_reports_no_failure_while_a_check_waits_for_the_service_start() -> Result<()> {
+        use airk_core::index_freshness::AttemptOutcome;
+        let (_root, mut registry, lease, key) = fixture()?;
+        let project = lease.identity().0;
+        let before = registry.enqueue(project, nonce(3), &key, JobKind::Index)?;
+        registry.claim_job(&lease)?.unwrap();
+        registry.complete_job(&lease, before.id, JobOutcome::Succeeded { revision: None })?;
+        let waiting = registry.enqueue_internal(project, nonce(3), JobKind::Index, nonce(4))?;
+        registry.claim_job_id(&lease, waiting.id)?.unwrap();
+        registry.defer_startup_check(&lease, waiting.id, 50_000, 1_000)?;
+
+        let status = registry.source_freshness(project, 2_000, None)?;
+        assert!(status.pending, "the check is still to come");
+        let last = status.attempt.expect("the earlier check");
+        assert_eq!(last.job, Some(before.id));
+        assert_eq!(last.outcome, AttemptOutcome::Succeeded);
+        assert!(last.failure.is_none());
+        assert!(registry.recovery_observations(project)?.is_empty());
+        let charged: i64 = registry.connection.query_row(
+            "SELECT count(*) FROM service_recovery_budget",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(charged, 0);
+
+        registry.check_recovery(waiting.id, true, 50_000)?;
+        assert_eq!(registry.claim_job(&lease)?.unwrap().id, waiting.id);
+        registry.complete_job(&lease, waiting.id, JobOutcome::Succeeded { revision: None })?;
+        assert!(registry.recovery_observations(project)?.is_empty());
+        let rows: i64 = registry.connection.query_row(
+            "SELECT count(*) FROM service_job_recovery",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(rows, 0, "the claim removed the wait");
         Ok(())
     }
     #[test]
@@ -850,6 +895,45 @@ impl ServiceRegistry {
         tx.commit()?;
         Ok(Some(now.saturating_add(delay(&work, failures + 1))))
     }
+    /// Keep an automatic source check pending until `next_ms`, when its
+    /// folder's startup delay after a service start has passed. The wait is no
+    /// failure: it charges no failure budget, gives back the attempt its claim
+    /// took, and status reports no recovery for it. The supervisor's recovery
+    /// check makes the job eligible again at `next_ms`. A recovery row the job
+    /// already had keeps its reason and condition.
+    pub fn defer_startup_check(
+        &mut self,
+        lease: &crate::service::ProjectLease,
+        id: Sha256Digest,
+        next_ms: u64,
+        now: u64,
+    ) -> Result<()> {
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "defer_startup_check",
+        )?;
+        let epoch = super::jobs::worker_epoch(&tx, &self.root, lease)?;
+        let job = super::jobs::record(&tx, id)?;
+        ensure!(
+            job.project == lease.identity().0
+                && job.fencing_generation == epoch
+                && job.state == JobState::Running,
+            "stale startup check owner"
+        );
+        ensure!(
+            matches!(job.kind, JobKind::Index | JobKind::Reconcile),
+            "only a source check waits for the service start"
+        );
+        let condition = serde_json::to_vec(&RecoveryCondition::Delay)?;
+        tx.execute("INSERT INTO service_job_recovery VALUES(?1,?2,?3,1,?4,?5) ON CONFLICT(job) DO UPDATE SET waiting=1,next_ms=excluded.next_ms",
+            params![id.to_string(),STARTUP_CHECK,condition,i64::try_from(next_ms)?,i64::try_from(now)?])?;
+        tx.execute(
+            "UPDATE service_jobs SET state='pending',outcome=NULL,attempts=max(attempts-1,0) WHERE id=?1",
+            [id.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
     /// Keep the exact accepted job pending; a missing receipt is never recreated.
     pub fn defer_job_failure(
         &mut self,
@@ -993,8 +1077,8 @@ impl ServiceRegistry {
                 job,
             });
         }
-        let mut stmt=self.connection.prepare("SELECT r.reason,r.waiting,r.next_ms,r.started_ms,j.id FROM service_job_recovery r JOIN service_jobs j ON j.id=r.job WHERE j.project=?1 AND NOT EXISTS(SELECT 1 FROM service_jobs newer WHERE newer.project=j.project AND newer.seq>j.seq AND newer.state='succeeded' AND newer.kind IN('index','reconcile','recover','rebuild','repair') AND json_type(CAST(newer.outcome AS TEXT),'$.revision')<>'null') ORDER BY j.seq DESC LIMIT 1")?;
-        for row in stmt.query_map([project.to_string()], |r| {
+        let mut stmt=self.connection.prepare("SELECT r.reason,r.waiting,r.next_ms,r.started_ms,j.id FROM service_job_recovery r JOIN service_jobs j ON j.id=r.job WHERE j.project=?1 AND r.reason<>?2 AND NOT EXISTS(SELECT 1 FROM service_jobs newer WHERE newer.project=j.project AND newer.seq>j.seq AND newer.state='succeeded' AND newer.kind IN('index','reconcile','recover','rebuild','repair') AND json_type(CAST(newer.outcome AS TEXT),'$.revision')<>'null') ORDER BY j.seq DESC LIMIT 1")?;
+        for row in stmt.query_map(params![project.to_string(), STARTUP_CHECK], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, bool>(1)?,

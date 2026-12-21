@@ -128,6 +128,10 @@ pub struct ScanObservation {
     /// excludes completely has no entry.
     #[serde(default)]
     pub examined: BTreeMap<String, crate::repository_discovery::SourceExamination>,
+    /// File values and refusals that a scan with file checks observed, for its
+    /// caller to store. Never serialized.
+    #[serde(skip)]
+    pub checked: crate::file_checks::CheckedFiles,
 }
 
 impl ScanObservation {

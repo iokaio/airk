@@ -17,8 +17,14 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
   Readers are not refused while a batch commits.
 - **One writer.** The engine does not lock. The caller holds the existing
   collection writer lock around `IndexWriter` use.
-- **Format check.** The application id is AIRX, the SQLite user version is 3
-  and the format marker is `airk-index/2`. A different format returns
+- **Format check.** The application id is AIRX, the SQLite user version is 4
+  and the format marker is `airk-index/2`. Version 4 (Decision 186, T06d)
+  added `files.stat_changed_ns`, `files.stat_rules` and the `refusals`
+  table; an index of version 3 is incompatible, with no migration: ordinary
+  indexing refuses it, and only an explicit rebuild removes it after a
+  positive check that it is an owned AIRX index of version 3
+  (`schema::is_previous_version`) whose stored `meta.scope` equals the
+  directory owner's scope (`schema::previous_version_meta`). A different format returns
   `IncompatibleIndex` before reading publication data. `create` never
   overwrites a database. Decision 176 requires a fresh rebuild.- **Opaque records.** The file record, metadata, citations
   and resources are the caller's bytes, returned unchanged.
@@ -27,7 +33,7 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
 
 | File | Holds |
 |---|---|
-| `index.sqlite3` | `meta`, `files`, `payloads`, `chunks`, `fts` (contentless FTS5), `selectors`, `handles`, `resources` |
+| `index.sqlite3` | `meta`, `files`, `payloads`, `chunks`, `fts` (contentless FTS5), `selectors`, `handles`, `resources`, `refusals` |
 
 `meta` holds `format` and `sequence`. The retrieval engine is
 `fts5/airk-index-2/lexical/source-context-1/detail-projection-2`.
@@ -37,8 +43,18 @@ The engine writes SQLite index objects only.
 - `apply(Batch)`: paths strictly increasing and valid. Every changed path's
   rows are removed first, then upserts inserted, so a handle or payload can
   move to an earlier path in one batch. A payload no file references is
-  deleted. The sequence rises by one when files or resources change; stat
-  refreshes alone do not publish.
+  deleted. The sequence rises by one when files or resources change; file
+  values (`Batch::stats`) and refusals (`Batch::refusals`) alone do not
+  publish. Both are written after the batch's file rows, in its transaction,
+  by sorted unique path, and only where they differ from the stored row: a
+  value of `None` clears a file's values, a refusal of `Some` is stored and one
+  of `None` is forgotten. The table may then hold at most 1,000,000 rows, or
+  the transaction fails.
+- `IndexWriter::record(expected, &Recorded)`: one immediate transaction that
+  checks the sequence is still `expected`, then writes file values, refusals
+  and caller meta keys without publishing, with the same rules as a batch. It
+  replaced `annotate`. A failure in either leaves the stored values and
+  refusals as they were.
 - Lexical: chunk terms are the caller's normalized, prefixed terms. A query
   matches chunks containing every term; `ranked` orders by BM25 (lower is
   better), then indexed path, source chunk order and stable id. Unranked
@@ -55,7 +71,10 @@ Store cycle for these transaction-bound checks.
 
 Payload 64 MiB raw; file record 256 KiB; metadata 16 MiB;
 resource 64 MiB, path 8 KiB, 8,192 chunks, 65,536 selectors,
-pages of at most 4,096 paths; at most 10,000 lexical hits.
+pages of at most 4,096 paths; at most 10,000 lexical hits; file identity 64
+bytes; 1,000,000 refusals, each with a cause of 32 bytes and a reason of 1 KiB.
+`FileStat::stored_bytes` and `Refusal::stored_bytes` give what one row of file
+values or one refusal adds, so a caller can charge them to its size checks.
 
 ## Mapping of the current index (integration contract, 24 November 2026)
 
@@ -90,10 +109,10 @@ here first.
     watcher's report, if it had one), the job and attempt that ran it
     (`refresh`), and when the scan started and completed. Only a complete scan of every root
     writes it. `roots`, `watch` and `refresh` are absent where the system, the
-    service or the caller supplied none. `PlainWriter::publish_reconciled`
+    service or the caller supplied none. `PlainWriter::publish_final`
     commits the record in the final batch's transaction.
     `PlainWriter::record_reconciliation` replaces it through
-    `IndexWriter::annotate` after a scan that changed nothing: the sequence,
+    `IndexWriter::record` after a scan that changed nothing: the sequence,
     the token and every continuation stay as they are, and an open reader
     keeps the value of its snapshot. An ordinary batch leaves the key alone, so
     a later publication does not match the token it names. A missing key means
@@ -101,6 +120,23 @@ here first.
     index is rebuilt. A reader checks the stored type and length before it
     loads the value, and refuses a record that is larger, of another version
     or not canonical.
+  - `file_checks`: canonical JSON of `current::file_checks::FileChecks`,
+    version 1, at most 512 bytes: `inputs`, the digest of every input of an
+    entry other than the file's bytes (`airk_ingest::file_checks::inputs_digest`);
+    `full_read_unix_ms`, when the last scan that opened every eligible file
+    started; and `due_unix_ms`, when an automatic check first found the daily
+    full read due. The last two are absent when unknown. Only a complete scan
+    of a service collection writes it, in the same transaction as the file
+    values and refusals it took (`PlainStage::publish`,
+    `PlainWriter::publish_final` or `record_reconciliation`). A reader refuses
+    a record that is larger, of another version or not canonical; the kernel
+    then reads every file. `checked_unix_ms` is the start of the last complete
+    check, which the kernel compares with the start it saw in this process.
+  - `producer`: the extractor version that produced every stored file, at
+    most 256 bytes. A scan that started from that extractor's files writes it
+    with every batch; any other writes it only with the final batch of a
+    complete scan. While it differs from the running extractor, the kernel
+    reuses no stored entry.
 - **Stage.** `IndexStage` assembles one publication from several batches in one
   open write transaction. Readers on other connections keep the previous
   publication; `IndexStage::reader` includes the staged rows. `commit` makes all
@@ -127,6 +163,14 @@ here first.
   - `payload`: `retained.object` (the payload digest).
   - `source_hash`: `content_hash`.
   - `language`: `artifact.language`.
+  - `stat_size`, `stat_modified_ns`, `stat_changed_ns`, `stat_file_id`,
+    `stat_rules`: the file values that a file check kept (Decision 186) and
+    the SHA-256 of the ignore controls that applied to the file, all present
+    or all absent. Times are nanoseconds since the Unix epoch; `stat_file_id` is 1 to
+    64 bytes, 24 today: the volume or device number (8 bytes) and the file
+    ID or inode (16 bytes), big-endian. A row is inserted without values;
+    `Batch::stats` sets or clears them. `IndexReader::file_stats` lists the
+    complete ones.
 - **payloads.** The JSON `ExtractionPayload` bytes that today form the
   "artifacts" object, keyed by the same digest. No source copy is stored.
   The source bytes of a file whose `extraction_method` is `utf8` are the
@@ -162,6 +206,13 @@ here first.
   engine's 256-byte key bound it is `source-measurement/#<digest>` with the
   digest `framed_digest(b"airk-index/source-measurement/1", [path])`
   (`plain_writer::source_measurement_key`).
+- **refusals.** One row per file without an entry that indexing opened and
+  refused for its format: `path`, `cause` (`format` today, at most 32 bytes),
+  `reason` (at most 1 KiB), the same four values and `stat_rules`, all
+  required. Only a complete scan writes it, row by row. A budget refusal, a
+  content or parser failure, a refusal by name, size or path length, and a
+  read error are never stored. `IndexReader::refusals`
+  reads at most 1,000,000 rows and refuses a larger or invalid table.
 - **changes.** None. The index keeps no change history (format 2).
 - **Private projections and integrity.** `private_query_eligible` is false; every
   projection is `None`; lexical seals, Merkle proofs, grants, the journal and

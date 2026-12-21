@@ -69,6 +69,8 @@ pub(crate) struct PlainOptions<'a> {
     pub recount: bool,
     /// Set only for the final batch of a complete scan of every root.
     pub reconciled: Option<ReconciledScan>,
+    /// What the scan's final batch writes about its files.
+    pub observed: Option<&'a airk_store::current::file_checks::ObservedFiles>,
     /// Add the batch to this open publication instead of committing it. The
     /// stage's owner reports it as committed once the whole stage is.
     pub stage: Option<&'a mut PlainStage>,
@@ -156,11 +158,15 @@ impl CurrentUpdater<'_> {
             configuration: self.configuration,
             recount: options.recount,
         };
-        let committed = match (&mut stage, &mut writer, options.reconciled) {
-            (Some(stage), _, scan) => stage.publish(publication, scan),
-            (None, Some(writer), Some(scan)) => writer.publish_reconciled(publication, scan),
-            (None, Some(writer), None) => writer.publish(publication),
-            (None, None, _) => unreachable!("a batch has a stage or a writer"),
+        let none = Default::default();
+        let observed = options.observed.unwrap_or(&none);
+        // What the batch writes about its files is charged to the collection's
+        // quota before anything is written, at its admitted worst case.
+        self.reservation.charge(observed.growth()?)?;
+        let committed = match (&mut stage, &mut writer) {
+            (Some(stage), _) => stage.publish(publication, options.reconciled, observed),
+            (None, Some(writer)) => writer.publish_final(publication, options.reconciled, observed),
+            (None, None) => unreachable!("a batch has a stage or a writer"),
         }
         .context("publish current batch")?;
         if stage.is_none() {

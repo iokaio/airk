@@ -14,6 +14,9 @@ pub(crate) struct CapturedExtraction {
     pub hash: Sha256Digest,
     pub bytes: Vec<u8>,
     pub profile: ExtractionProfile,
+    /// With file checks, the stamp to store for this opened file; `None`
+    /// inside stores none. Outer `None` without file checks.
+    pub kept: Option<Option<crate::file_checks::FileStamp>>,
 }
 
 impl CapturedExtraction {
@@ -36,6 +39,9 @@ pub(crate) struct FreshExtraction {
 pub(crate) enum PreparedExtraction {
     Fresh(Box<std::result::Result<ExtractionPayload, ExtractionFailure>>),
     Reused(Box<crate::observations::VerifiedReuse>),
+    /// The stored entry of a file that a check left unopened; the captured
+    /// input has no bytes.
+    Unopened(Box<Artifact>),
 }
 
 pub(crate) fn extract(captured: CapturedExtraction) -> FreshExtraction {
@@ -111,6 +117,19 @@ pub(crate) fn bind(input: &CapturedExtraction, payload: &ExtractionPayload) -> R
     )
 }
 
+/// Record the values to store for an opened file that is indexed or reused.
+fn keep_opened(
+    captured: &CapturedExtraction,
+    observation: &mut crate::observations::ScanObservation,
+) {
+    if let Some(kept) = captured.kept {
+        observation
+            .checked
+            .opened
+            .insert(captured.path.clone(), kept);
+    }
+}
+
 pub(crate) struct ScanSink<'a, F> {
     previous: &'a airk_core::Snapshot,
     limits: crate::ScanLimits,
@@ -137,13 +156,16 @@ where
         }
     }
 
+    /// Keep one file's artifact. `source_bytes` is the size of its source,
+    /// which an unopened file does not carry in `input`.
     pub fn retain(
         &mut self,
         input: &CapturedExtraction,
         artifact: &Artifact,
         payload: Option<&ExtractionPayload>,
+        source_bytes: usize,
     ) -> Result<()> {
-        self.retain_inner(input, artifact, payload)
+        self.retain_inner(input, artifact, payload, source_bytes)
             .inspect_err(|_| self.failed = true)
     }
 
@@ -152,11 +174,12 @@ where
         input: &CapturedExtraction,
         artifact: &Artifact,
         payload: Option<&ExtractionPayload>,
+        source_bytes: usize,
     ) -> Result<()> {
         use anyhow::{Context, ensure};
         self.source_bytes = self
             .source_bytes
-            .checked_add(input.bytes.len())
+            .checked_add(source_bytes)
             .context("source corpus byte count overflow")?;
         self.extracted_bytes = self
             .extracted_bytes
@@ -215,6 +238,15 @@ where
         let FreshExtraction { captured, prepared } = completed.result?;
         let payload = match prepared {
             PreparedExtraction::Fresh(payload) => *payload,
+            PreparedExtraction::Unopened(old) => {
+                anyhow::ensure!(
+                    old.path == captured.path && captured.bytes.is_empty(),
+                    "unopened file binding differs"
+                );
+                report.reused += 1;
+                observation.checked.unopened_files += 1;
+                return self.retain(&captured, &old, None, old.bytes);
+            }
             PreparedExtraction::Reused(reused) => {
                 let old = reused.artifact;
                 anyhow::ensure!(
@@ -240,7 +272,8 @@ where
                         observation.usage.prior_content_hits += 1
                     }
                 }
-                return self.retain(&captured, &old, None);
+                keep_opened(&captured, observation);
+                return self.retain(&captured, &old, None, captured.bytes.len());
             }
         };
         let outcome = payload.and_then(|payload| {
@@ -260,7 +293,8 @@ where
         match outcome {
             Ok((payload, artifact)) => {
                 report.indexed += 1;
-                self.retain(&captured, &artifact, Some(&payload))
+                keep_opened(&captured, observation);
+                self.retain(&captured, &artifact, Some(&payload), captured.bytes.len())
             }
             Err(ExtractionFailure::Fatal(error)) => Err(error),
             Err(ExtractionFailure::Skip(error)) => {
@@ -283,9 +317,25 @@ where
                 } else {
                     "extraction_failed"
                 };
+                // Bounded as a remembered refusal is, so that both reports agree.
+                let reason = crate::file_checks::bounded_reason(&error.to_string());
+                // Only a refusal of its format is remembered, with the stamp of
+                // the opened bytes; every other one is reported again.
+                if unsupported && let Some(Some(stamp)) = captured.kept {
+                    let cause = crate::file_checks::RefusalCause::Format;
+                    debug_assert_eq!(cause.code(), code);
+                    observation.checked.remember(
+                        captured.path.clone(),
+                        crate::file_checks::Refusal {
+                            cause,
+                            reason: reason.clone(),
+                            stamp,
+                        },
+                    );
+                }
                 report.skip(crate::SkippedFile {
                     path: captured.path,
-                    reason: error.to_string(),
+                    reason,
                     code: Some(code.into()),
                 });
                 Ok(())
@@ -333,7 +383,7 @@ mod retained_profile_tests {
             let mut outputs=Vec::new();
             for target in [RetainedProfile::Lean,RetainedProfile::Rich] {
                 let crate::retention::Selection::Qualified{retained,..}=crate::retention::select_profile(path,&base,target)? else {anyhow::bail!("manifest not qualified");};
-                let input=CapturedExtraction{prefix:String::new(),path:path.into(),hash:Sha256Digest::from_bytes(Sha256::digest(bytes).into()),bytes:bytes.into(),profile:retained};
+                let input=CapturedExtraction{prefix:String::new(),path:path.into(),hash:Sha256Digest::from_bytes(Sha256::digest(bytes).into()),bytes:bytes.into(),profile:retained,kept:None};
                 let output = prepare(&input).map_err(|failure| match failure {
                     ExtractionFailure::Fatal(error) | ExtractionFailure::Skip(error) => error,
                 })?;

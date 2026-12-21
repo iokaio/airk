@@ -174,7 +174,7 @@ fn native_opened(directory: &fs::File) -> Result<Native> {
 /// Whether Windows says that the file system has no such query, rather than
 /// that it failed. FAT drivers answer "invalid parameter".
 #[cfg(windows)]
-fn unsupported_query(error: &std::io::Error) -> bool {
+pub(crate) fn unsupported_query(error: &std::io::Error) -> bool {
     use windows_sys::Win32::Foundation::{
         ERROR_INVALID_FUNCTION, ERROR_INVALID_LEVEL, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED,
     };

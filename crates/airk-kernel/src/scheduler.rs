@@ -294,6 +294,7 @@ impl Kernel {
             };
             if result.as_ref().is_err_and(|error| {
                 error.is::<crate::execution::CapacityBusy>()
+                    || error.is::<crate::execution::StartupWait>()
                     || matches!(
                         error.downcast_ref::<std::fs::TryLockError>(),
                         Some(std::fs::TryLockError::WouldBlock)
@@ -347,6 +348,7 @@ impl Kernel {
             }
             Err(error)
                 if error.is::<crate::execution::CapacityBusy>()
+                    || error.is::<crate::execution::StartupWait>()
                     || matches!(
                         error.downcast_ref::<std::fs::TryLockError>(),
                         Some(std::fs::TryLockError::WouldBlock)

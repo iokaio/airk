@@ -47,6 +47,14 @@ again after the first ordinary delay, two seconds, for as long as the lock is
 held, and charges no failed start. Nothing else in that folder could run
 without that lock. Every other error at that point keeps its charge.
 
+## A check that waits after the service starts
+
+An automatic check whose kernel call returns `StartupWait` ran nothing and
+failed nothing. `defer_startup_wait` returns its job to pending through the
+registry's `defer_startup_check` and settles it no other way (Decision 186).
+The [registry contract](../../../airk-store/src/service/registry/CONTRACT.md)
+defines the wait.
+
 ## Project startup and recovery accounting
 
 The supervisor reconciles each project's circuit with the durable recovery

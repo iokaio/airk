@@ -2,7 +2,7 @@
 //! The single writer of one plain index: one SQLite transaction per batch.
 use super::{
     DATABASE_FILE, FORMAT, FileChange, FileEntry, FileStat, MAX_METADATA_BYTES, MAX_RECORD_BYTES,
-    MAX_RESOURCE_BYTES, ResourceChange, schema, validate_path,
+    MAX_REFUSALS, MAX_RESOURCE_BYTES, Refusal, ResourceChange, schema, validate_path,
 };
 use airk_core::identity::Sha256Digest;
 use anyhow::{Context, Result, ensure};
@@ -17,8 +17,13 @@ pub const MAX_SELECTORS_PER_FILE: usize = 65_536;
 #[derive(Clone, Debug, Default)]
 pub struct Batch {
     pub files: Vec<FileChange>,
-    /// Unchanged files whose observed stat moved; no new sequence on their own.
-    pub stats: Vec<(String, FileStat)>,
+    /// Observed values of stored files, written after `files`; `None` clears
+    /// them. A path without a `files` row is ignored. No new sequence on their
+    /// own.
+    pub stats: Vec<(String, Option<FileStat>)>,
+    /// Remembered refusals to write (`Some`) or forget (`None`), by sorted
+    /// path. No new sequence on their own.
+    pub refusals: Vec<(String, Option<Refusal>)>,
     pub resources: Vec<ResourceChange>,
     /// Caller meta values (for example `scope` or `collection_state`), written
     /// in the same transaction. The engine's own keys are refused.
@@ -35,6 +40,15 @@ pub(super) const ENGINE_META_KEYS: [&str; 7] = [
     "vector_generation",
     "vector_rows",
 ];
+
+/// What a scan records beside the publication it confirmed, without creating
+/// another one: caller meta values, observed file values and refusals.
+#[derive(Clone, Debug, Default)]
+pub struct Recorded {
+    pub meta: Vec<(String, Vec<u8>)>,
+    pub stats: Vec<(String, Option<FileStat>)>,
+    pub refusals: Vec<(String, Option<Refusal>)>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
@@ -429,11 +443,14 @@ impl IndexWriter {
         Ok(commit)
     }
 
-    /// Replace one caller meta value beside the committed publication
-    /// `sequence`, without creating another publication. Open readers keep
-    /// the value of their snapshot.
-    pub fn annotate(&mut self, expected: u64, key: &str, value: &[u8]) -> Result<()> {
-        validate_meta(key, value)?;
+    /// Write caller meta values, file values and refusals beside the
+    /// committed publication `sequence`, in one transaction, without creating
+    /// another publication. Open readers keep the values of their snapshot.
+    pub fn record(&mut self, expected: u64, recorded: &Recorded) -> Result<()> {
+        for (key, value) in &recorded.meta {
+            validate_meta(key, value)?;
+        }
+        validate_observed(&recorded.stats, &recorded.refusals)?;
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -441,7 +458,10 @@ impl IndexWriter {
             sequence(&transaction)? == expected,
             "index publication moved before its annotation"
         );
-        schema::set_meta(&transaction, key, value)?;
+        write_observed(&transaction, &recorded.stats, &recorded.refusals)?;
+        for (key, value) in &recorded.meta {
+            schema::set_meta(&transaction, key, value.as_slice())?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -608,6 +628,104 @@ fn validate_batch(batch: &Batch) -> Result<()> {
     for (key, value) in &batch.meta {
         validate_meta(key, value)?;
     }
+    validate_observed(&batch.stats, &batch.refusals)
+}
+
+fn validate_observed(
+    stats: &[(String, Option<FileStat>)],
+    refusals: &[(String, Option<Refusal>)],
+) -> Result<()> {
+    for (path, stat) in stats {
+        validate_path(path)?;
+        if let Some(stat) = stat {
+            stat.validate()?;
+        }
+    }
+    ensure!(
+        refusals.len() <= MAX_REFUSALS,
+        "too many remembered refusals"
+    );
+    let mut previous: Option<&str> = None;
+    for (path, refusal) in refusals {
+        validate_path(path)?;
+        ensure!(
+            previous.is_none_or(|prior| prior < path.as_str()),
+            "refusal paths are unsorted or repeated"
+        );
+        previous = Some(path);
+        if let Some(refusal) = refusal {
+            refusal.validate()?;
+        }
+    }
+    Ok(())
+}
+
+/// Observed values update stored files, then refusals are written or
+/// forgotten. A row whose values are already stored is left untouched, so
+/// the transaction writes only what changed.
+fn write_observed(
+    transaction: &Connection,
+    stats: &[(String, Option<FileStat>)],
+    refusals: &[(String, Option<Refusal>)],
+) -> Result<()> {
+    let mut update = transaction.prepare_cached(
+        "UPDATE files SET stat_size=?2, stat_modified_ns=?3, stat_changed_ns=?4, stat_file_id=?5, stat_rules=?6
+         WHERE path=?1 AND (stat_size IS NOT ?2 OR stat_modified_ns IS NOT ?3
+           OR stat_changed_ns IS NOT ?4 OR stat_file_id IS NOT ?5 OR stat_rules IS NOT ?6)",
+    )?;
+    for (path, stat) in stats {
+        update.execute(params![
+            path,
+            stat.as_ref()
+                .map(|stat| i64::try_from(stat.size))
+                .transpose()?,
+            stat.as_ref().map(|stat| stat.modified_ns),
+            stat.as_ref().map(|stat| stat.changed_ns),
+            stat.as_ref().map(|stat| stat.file_id.as_slice()),
+            stat.as_ref().map(|stat| digest_bytes(&stat.rules)),
+        ])?;
+    }
+    if refusals.is_empty() {
+        return Ok(());
+    }
+    let mut forget = transaction.prepare_cached("DELETE FROM refusals WHERE path=?1")?;
+    let mut remember = transaction.prepare_cached(
+        "INSERT INTO refusals(path,cause,reason,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+         ON CONFLICT(path) DO UPDATE SET cause=excluded.cause, reason=excluded.reason,
+           stat_size=excluded.stat_size, stat_modified_ns=excluded.stat_modified_ns,
+           stat_changed_ns=excluded.stat_changed_ns, stat_file_id=excluded.stat_file_id,
+           stat_rules=excluded.stat_rules
+         WHERE cause IS NOT excluded.cause OR reason IS NOT excluded.reason
+           OR stat_size IS NOT excluded.stat_size OR stat_modified_ns IS NOT excluded.stat_modified_ns
+           OR stat_changed_ns IS NOT excluded.stat_changed_ns OR stat_file_id IS NOT excluded.stat_file_id
+           OR stat_rules IS NOT excluded.stat_rules",
+    )?;
+    for (path, refusal) in refusals {
+        match refusal {
+            None => {
+                forget.execute([path])?;
+            }
+            Some(refusal) => {
+                remember.execute(params![
+                    path,
+                    refusal.cause,
+                    refusal.reason,
+                    i64::try_from(refusal.stat.size)?,
+                    refusal.stat.modified_ns,
+                    refusal.stat.changed_ns,
+                    refusal.stat.file_id,
+                    digest_bytes(&refusal.stat.rules),
+                ])?;
+            }
+        }
+    }
+    let count: i64 =
+        transaction.query_row("SELECT count(*) FROM refusals", [], |row| row.get(0))?;
+    ensure!(
+        usize::try_from(count)? <= MAX_REFUSALS,
+        "too many remembered refusals"
+    );
     Ok(())
 }
 
@@ -638,18 +756,7 @@ fn write_batch(transaction: &Connection, batch: &Batch, next: u64) -> Result<Com
             [digest_bytes(&digest)],
         )?;
     }
-    for (path, stat) in &batch.stats {
-        validate_path(path)?;
-        transaction.execute(
-            "UPDATE files SET stat_size=?2, stat_modified_ns=?3, stat_file_id=?4 WHERE path=?1",
-            params![
-                path,
-                i64::try_from(stat.size)?,
-                stat.modified_ns,
-                stat.file_id
-            ],
-        )?;
-    }
+    write_observed(transaction, &batch.stats, &batch.refusals)?;
     for resource in &batch.resources {
         apply_resource(transaction, resource)?;
     }
@@ -703,9 +810,12 @@ fn insert_file(transaction: &Connection, entry: &FileEntry, sequence: u64) -> Re
         ],
     )? == 1;
     let stat = entry.stat.as_ref();
+    if let Some(stat) = stat {
+        stat.validate()?;
+    }
     transaction.execute(
-        "INSERT INTO files(path,source_hash,language,record,metadata,payload,stat_size,stat_modified_ns,stat_file_id,changed_sequence)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        "INSERT INTO files(path,source_hash,language,record,metadata,payload,stat_size,stat_modified_ns,stat_changed_ns,stat_file_id,stat_rules,changed_sequence)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![
             entry.path,
             digest_bytes(&entry.source_hash),
@@ -715,7 +825,9 @@ fn insert_file(transaction: &Connection, entry: &FileEntry, sequence: u64) -> Re
             digest_bytes(&entry.payload.digest),
             stat.map(|stat| i64::try_from(stat.size)).transpose()?,
             stat.map(|stat| stat.modified_ns),
+            stat.map(|stat| stat.changed_ns),
             stat.map(|stat| stat.file_id.as_slice()),
+            stat.map(|stat| digest_bytes(&stat.rules)),
             i64::try_from(sequence)?
         ],
     )?;

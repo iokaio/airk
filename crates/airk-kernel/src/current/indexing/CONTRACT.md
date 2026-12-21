@@ -164,6 +164,111 @@ status views omit the whole field, for example after a root is added or removed
 and before a scan publishes it, and the stored bodies stay for the next complete
 scan. Tests: `changes::tests::examinations`.
 
+## Automatic checks open only files that look changed (Decision 186)
+
+`index_current_once` gives the scan stored file values only for an automatic
+check: a service collection, no explicit refresh, no full or path-scoped
+request, an unchanged configuration (roots, source policy, extractor version,
+extraction policy, detail and retained profile), a readable `file_checks`
+record, a continuous clock, an index whose stored output this extractor
+produced (`producer`) and no daily full read due. The scan then leaves a
+file unopened when its four values (size, modified time, change time, native
+identity) are reliable and equal to the stored ones, and the ignore controls
+of its directory are unchanged; the rule, the margin and the controls are in
+the [source admission contract](../../../../airk-ingest/src/source_scope/CONTRACT.md#files-a-check-leaves-unopened-decision-186).
+Every other scan of a service collection reads every eligible file and still
+takes the values of each file it opens. A local collection takes none.
+
+These read every eligible file: a refresh someone asked for, a rebuild, the
+first index, a check after a configuration change, a check without a readable
+record, the first check after the service started, a check after the clock
+stepped, a check of an index another extractor produced, and one automatic
+check a day.
+
+- **Clock.** Stored values were kept against the wall clock. A check trusts
+  them only if this process recorded the anchor (wall and monotonic clock, by
+  store directory), the record's `checked_unix_ms` names that same anchor,
+  and the wall clock has since run as far as the monotonic clock within 1 s
+  either way (`continuous`). The anchor is the start of the last complete
+  check that opened every file (`anchor`); a check that left any file
+  unopened keeps the stored anchor, so a chain of such checks is measured
+  from one start that read everything. After a restart, or a clock that
+  stepped either way or has an unknown history, the check reads every file.
+  The kernel's continuity check ends at the check's start, one reading of
+  both clocks from the values the scan uses, and the scan measures its own
+  from that same reading (`FileChecks::start`), so the two leave no gap.
+  A clock set back during a check that left a file unopened fails the scan
+  with `ClockStepped`: it publishes nothing past the batches already
+  committed, writes no record and no reconciliation, and the index cannot
+  read `current` from it. A clock set back during a check that opened every
+  file keeps no values and no refusals and records no full read.
+- **Startup delay.** After the service starts, a folder whose index has a
+  `file_checks` record waits before its first automatic check for its own
+  delay, below 2 minutes (`Schedule::startup_ms`,
+  `framed_digest(b"airk/startup-check/1", [collection])` modulo 2 minutes),
+  measured on the monotonic clock of the process. That check then reads
+  every file. While it waits, `index_current_once` returns
+  `StartupWait { ready_unix_ms }` before taking any lease, and the kernel
+  scheduler and service enrichment treat it as the temporary capacity wait.
+  The project worker leaves the job pending for that time
+  (`ServiceRegistry::defer_startup_check`, a `startup_check` recovery row),
+  charges no attempt or failure budget, records no failure, and freshness
+  reads as pending. A refresh someone asked for, a full or path-scoped scan
+  and a first index never wait. The one-hour recovery spread of a missed
+  daily read is unchanged.
+- **Daily full read.** Each folder has its own time of day (`Schedule::of`,
+  `framed_digest(b"airk/full-read-time/1", [collection])` modulo one day), so
+  folders do not read together. The full read is due when the last one
+  (`full_read_unix_ms`) is older than the latest scheduled time. A check within
+  15 minutes after that time reads every file. A check that finds the time
+  missed by more, after the computer slept or the service stopped, stores when
+  it noticed (`due_unix_ms`) and the first check at least the folder's recovery
+  delay later (below one hour, from `airk/full-read-recovery/1`) reads every
+  file. After that one read the next is at the next scheduled time. Each check
+  decides from the stored record alone, so missed days never queue more than
+  one read. A record without a full read, or a clock earlier than the last
+  one, makes the read due at once.
+- **Stored output of another extractor.** The index stores the extractor
+  version that produced its files (`producer`). When it differs from the
+  running extractor, the scan reuses no stored entry, by path or by prior
+  content, takes no stored file values, and opens and extracts every file,
+  automatic checks included. Only a scan that started from
+  its own extractor's output writes the producer with each batch; any other
+  writes it only with the final batch of a complete scan, so an interrupted
+  progressive scan leaves the old producer and the next scan still reuses
+  nothing.
+- **What a scan stores.** A complete scan stores, in the transaction of its
+  final batch or of its unchanged record: the `file_checks` record, the values
+  it kept for every file it opened (none where it kept none), and the refusals
+  that differ from the stored ones. A refusal left standing stays; a refusal
+  not seen again is forgotten. Unopened files keep their row and values. A
+  path-scoped scan stores the values of the files it opened only under the
+  stored inputs, and clears them otherwise; it writes no record and no
+  refusals. Every write is charged to the index size and free-space checks.
+  The worst-case growth of what a scan writes about files
+  (`ObservedFiles::growth`) is charged to the store quota before the write,
+  on both the final publication and the unchanged record; a refusal leaves
+  the previous token, reconciliation and refusals as they were. A record that
+  cannot be read counts as absent.
+- **Freshness.** The reconciliation record of a check that left files unopened
+  says what it says after any complete scan: the check accounts for what was
+  saved before it began. An unopened file proves that, because its stored
+  values were taken at least three seconds after its last change, so any
+  later save gives it a newer time, or a new identity if it was replaced.
+
+Tests: `airk-ingest` `file_checks/tests.rs` (the scan with injected values and
+clocks), the kernel's `current/file_checks/tests.rs` (the schedule over days,
+continuity, the anchor, the startup delay and the stored record),
+`current/indexing/file_check_tests.rs` (whole checks through
+`index_current_once` with injected file values and clocks: a clock set back
+after a skip, the anchor, another producer on the automatic path including an
+interrupted scan, the quota charge on both paths, and the startup delay of two
+folders), `index_detail.rs` (`stored_output_of_another_extractor_is_not_reused`),
+`airk-store` `service/registry/recovery.rs`
+(`status_reports_no_failure_while_a_check_waits_for_the_service_start`) and
+`airk-supervisor` `project_worker/recovery_tests.rs`
+(`a_startup_wait_leaves_the_job_pending_until_its_time`).
+
 ## Rebuilding a predecessor index
 
 Ordinary reads and writes refuse old formats with `index_old_format`. A
@@ -173,3 +278,20 @@ A failed rebuild leaves the prior selection in place.
 
 Saved vector settings and model assets are reported as ignored inputs. The
 rebuild preserves them for explicit purge.
+
+A plain index of the previous schema version (version 3, before Decision 186)
+is no index this build reads. Ordinary indexing refuses it and leaves it as it
+is. Only the rebuild path removes it (`discard_previous_plain_index`), together
+with its WAL, shared-memory and journal files, and then indexes the folder
+again. It first proves the database is this collection's: an AIRX plain index
+of version 3 with the `airk-index/2` marker, in a directory whose owner header
+names this root and collection, and whose own stored `meta.scope`, read as
+bytes of at most 256 KiB and decoded canonically, equals the owner's scope,
+incarnation included. A scope that is missing, unreadable or another's fails
+the rebuild and keeps every file. A database of any other version or
+application ID, or one that cannot be identified, is never removed by
+ordinary indexing or by a rebuild. The legacy-store rebuild is unchanged.
+Tests: `current_fts.rs`
+`a_plain_index_of_the_previous_schema_is_rebuilt_only_on_request`,
+`a_previous_version_index_of_another_scope_is_kept` and
+`an_unknown_index_database_is_never_removed`.

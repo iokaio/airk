@@ -1,12 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ignore rules captured through the same protected source reader as documents.
 //! The ignore crate compiles/matches supplied lines, but opens no policy inputs.
-use crate::native_name_boundary::NativeNameBoundaryUnavailable;
-use airk_core::source_policy::SourcePolicy;
+//!
+//! The walker also keeps a digest of what it captured, for file checks
+//! (Decision 186): for each directory, the state of its `.git` and each of its
+//! four controls, present with its bytes or absent; for the walk, the
+//! locations of the global configuration and each global control it captured.
+//! A file's stamp is the chain from the global digest through every directory
+//! from the volume root down to the file's own ([`ProtectedIgnore::rules_of`]).
+//! These are the bytes that built the matcher that admitted the file, so no
+//! control is read twice.
+use crate::{file_checks::Environment, native_name_boundary::NativeNameBoundaryUnavailable};
+use airk_core::{
+    identity::{Sha256Digest, framed_digest},
+    source_policy::SourcePolicy,
+};
 use anyhow::{Context, Result, ensure};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
 };
@@ -17,6 +31,47 @@ pub(crate) const MAX_DIRECTORIES: usize = 32768;
 
 fn refused(reason: &'static str) -> anyhow::Error {
     NativeNameBoundaryUnavailable::new(reason).into()
+}
+
+/// A protected walk that stood in for the ordinary one withheld a branch or
+/// refused. Its caller repeats the walk as the ordinary one.
+#[derive(Debug)]
+pub(crate) struct WalkRepeated;
+
+impl std::fmt::Display for WalkRepeated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "the protected walk withheld a branch or refused; it is repeated as the ordinary walk",
+        )
+    }
+}
+
+impl std::error::Error for WalkRepeated {}
+
+/// One captured control as a digest field: its bytes, or its absence.
+fn captured_field(text: Option<&str>) -> Vec<u8> {
+    match text {
+        Some(text) => [b"present:".as_slice(), &Sha256::digest(text.as_bytes())].concat(),
+        None => b"absent".to_vec(),
+    }
+}
+
+fn path_field(path: &Path) -> Vec<u8> {
+    path.as_os_str().as_encoded_bytes().to_vec()
+}
+
+fn optional_field(value: Option<&OsStr>) -> Vec<u8> {
+    match value {
+        Some(value) => [b"some:".as_slice(), value.as_encoded_bytes()].concat(),
+        None => b"none".to_vec(),
+    }
+}
+
+fn digest(domain: &[u8], fields: &[Vec<u8>]) -> Sha256Digest {
+    framed_digest(
+        domain,
+        &fields.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,13 +163,26 @@ pub(crate) struct ProtectedIgnore {
     captures: crate::control_capture::Owner,
     root_blocked: bool,
     controls: Option<std::sync::Arc<crate::control_snapshot::ControlSnapshot>>,
+    /// The digest of each loaded directory's captured controls.
+    digests: BTreeMap<PathBuf, Sha256Digest>,
+    /// The digest of the global locations and controls captured.
+    global_digest: Option<Sha256Digest>,
+    /// Stamps by directory, from the global digest down.
+    chains: BTreeMap<PathBuf, Sha256Digest>,
 }
 
 impl ProtectedIgnore {
-    pub(crate) fn new(root: &Path, policy: &SourcePolicy) -> Result<Self> {
-        let mut selected = Self::local(root, policy)?;
+    /// The walker of a folder with permanent restrictions, or of a scan with
+    /// file checks; `policy`, if any, is checked for every control.
+    /// `environment` locates the global configuration.
+    pub(crate) fn new(
+        root: &Path,
+        policy: Option<&SourcePolicy>,
+        environment: &Environment,
+    ) -> Result<Self> {
+        let mut selected = Self::local_with_controls(root, policy, None)?;
         if !selected.root_blocked {
-            selected.global = selected.global_rules()?;
+            selected.global = selected.global_rules(environment)?;
         }
         Ok(selected)
     }
@@ -126,10 +194,11 @@ impl ProtectedIgnore {
     ) -> Result<Self> {
         let mut selected = Self::local_with_controls(root, policy, Some(controls))?;
         if !selected.root_blocked {
-            selected.global = selected.global_rules()?;
+            selected.global = selected.global_rules(&Environment::native())?;
         }
         Ok(selected)
     }
+    #[cfg(test)]
     fn local(root: &Path, policy: &SourcePolicy) -> Result<Self> {
         Self::local_with_controls(root, Some(policy), None)
     }
@@ -150,6 +219,9 @@ impl ProtectedIgnore {
             failure: None,
             root_blocked: false,
             controls,
+            digests: BTreeMap::new(),
+            global_digest: None,
+            chains: BTreeMap::new(),
         };
         if let Some(controls) = &selected.controls {
             controls.record_environment(&selected.root)?;
@@ -259,9 +331,13 @@ impl ProtectedIgnore {
         // A failed capture still consumes its allowance. The reader never follows
         // an input/ancestor link and verifies held identity and pathname afterward.
         self.charged += allowance;
-        let bytes = captured
-            .read(MAX_FILE_BYTES, allowance)
-            .map_err(|_| refused("ignore_control_unavailable"))?;
+        let bytes = {
+            let _stage = airk_core::stage_timing::scope("scan.control.ignore");
+            captured
+                .read(MAX_FILE_BYTES, allowance)
+                .map_err(|_| refused("ignore_control_unavailable"))?
+        };
+        crate::read_counts::read(crate::read_counts::Kind::Ignore, bytes.len());
         ensure!(
             bytes.len() <= MAX_FILE_BYTES,
             refused("ignore_control_budget")
@@ -274,23 +350,22 @@ impl ProtectedIgnore {
             .map_err(|_| refused("ignore_control_encoding"))
     }
 
-    fn compile(&mut self, base: &Path, path: &Path) -> Result<Gitignore> {
+    /// The matcher of one control, and the control as a digest field.
+    fn compile(&mut self, base: &Path, path: &Path) -> Result<(Gitignore, Vec<u8>)> {
         let mut builder = GitignoreBuilder::new(base);
-        if let Some(text) = self.capture(path)? {
-            for (number, line) in text.lines().enumerate() {
-                let line = if number == 0 {
-                    line.strip_prefix('\u{feff}').unwrap_or(line)
-                } else {
-                    line
-                };
+        let captured = self.capture(path)?;
+        let field = captured_field(captured.as_deref());
+        if let Some(text) = captured {
+            for line in control_lines(&text) {
                 builder
                     .add_line(Some(path.to_path_buf()), line)
                     .map_err(|_| refused("ignore_control_pattern"))?;
             }
         }
-        builder
+        let matcher = builder
             .build()
-            .map_err(|_| refused("ignore_control_pattern"))
+            .map_err(|_| refused("ignore_control_pattern"))?;
+        Ok((matcher, field))
     }
 
     /// Whether this nested directory must be withheld with everything below it.
@@ -372,7 +447,7 @@ impl ProtectedIgnore {
         if self.controls.is_some() {
             crate::control_snapshot::qualify_locator(&git, true)?;
         }
-        match git_control(&git)? {
+        let git_state = match git_control(&git)? {
             GitControl::Reference => {
                 return Err(refused("ignore_control_git_reference"));
             }
@@ -380,13 +455,15 @@ impl ProtectedIgnore {
                 if let Some(controls) = &self.controls {
                     controls.directory_qualified(&git)?;
                 }
+                b"git:directory".to_vec()
             }
             GitControl::Absent => {
                 if let Some(controls) = &self.controls {
                     controls.absent_qualified(&git)?;
                 }
+                b"git:absent".to_vec()
             }
-        }
+        };
         if let Some(controls) = self.controls.clone() {
             let commondir = git.join("commondir");
             crate::control_snapshot::qualify_locator(&commondir, false)?;
@@ -396,14 +473,62 @@ impl ProtectedIgnore {
             );
             controls.absent_qualified(&commondir)?;
         }
-        let rules = [
-            self.compile(path, &path.join(".airkignore"))?,
-            self.compile(path, &path.join(".ignore"))?,
-            self.compile(path, &path.join(".gitignore"))?,
-            self.compile(path, &git.join("info").join("exclude"))?,
+        let (airk, airk_field) = self.compile(path, &path.join(".airkignore"))?;
+        let (ignore, ignore_field) = self.compile(path, &path.join(".ignore"))?;
+        let (git_rules, git_field) = self.compile(path, &path.join(".gitignore"))?;
+        let (exclude, exclude_field) = self.compile(path, &git.join("info").join("exclude"))?;
+        let fields = [
+            git_state,
+            airk_field,
+            ignore_field,
+            git_field,
+            exclude_field,
         ];
-        self.directories.insert(path.to_path_buf(), rules);
+        self.digests.insert(
+            path.to_path_buf(),
+            digest(b"airk/ignore-rules/directory/2", &fields),
+        );
+        self.directories
+            .insert(path.to_path_buf(), [airk, ignore, git_rules, exclude]);
         Ok(())
+    }
+
+    /// The stamp of the controls that apply to the files directly in
+    /// `directory`: the global digest, then each directory from the volume
+    /// root down, with its name and the digest of its captured controls.
+    /// `None` if a directory on the way was not loaded, or the walker has
+    /// failed: such a file has no stamp and is opened. A withheld branch is
+    /// never walked, so no file below it asks.
+    pub(crate) fn rules_of(&mut self, directory: &Path) -> Option<Sha256Digest> {
+        if self.failure.is_some() {
+            return None;
+        }
+        let global = self.global_digest?;
+        let mut missing = Vec::new();
+        let mut current = Some(directory);
+        let mut chain = loop {
+            let Some(at) = current else {
+                break global;
+            };
+            if let Some(chain) = self.chains.get(at) {
+                break *chain;
+            }
+            missing.push(at.to_path_buf());
+            current = at.parent();
+        };
+        for directory in missing.into_iter().rev() {
+            let own = *self.digests.get(&directory)?;
+            chain = digest(
+                b"airk/ignore-rules/chain/2",
+                &[
+                    chain.as_bytes().to_vec(),
+                    path_field(&directory),
+                    own.as_bytes().to_vec(),
+                ],
+            );
+            self.chains.insert(directory, chain);
+        }
+        Some(chain)
     }
 
     pub(crate) fn decision(&mut self, relative: &Path, is_dir: bool) -> Result<Decision> {
@@ -451,20 +576,29 @@ impl ProtectedIgnore {
         })
     }
 
-    fn global_rules(&mut self) -> Result<Gitignore> {
+    fn global_rules(&mut self, environment: &Environment) -> Result<Gitignore> {
+        let located = [
+            optional_field(environment.current_dir.as_deref().map(Path::as_os_str)),
+            optional_field(environment.home.as_deref().map(Path::as_os_str)),
+            optional_field(environment.git_config_global.as_deref()),
+            optional_field(environment.git_config_system.as_deref()),
+            optional_field(environment.xdg_config_home.as_deref()),
+        ];
         // WalkBuilder anchors global rules to its current working directory,
         // independently of each selected source root. If CWD is unavailable,
         // the ordinary adapter skips global controls entirely.
-        let Ok(base) = std::env::current_dir() else {
+        let Some(base) = environment.current_dir.clone() else {
+            self.global_digest = Some(digest(b"airk/ignore-rules/global/2", &located));
             return Ok(Gitignore::empty());
         };
-        let home = home();
-        let xdg = std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
+        let home = environment.home.clone();
+        let xdg = environment
+            .xdg_config_home
+            .clone()
             .map(PathBuf::from)
             .or_else(|| home.as_ref().map(|p| p.join(".config")));
         let mut candidates = Vec::new();
-        if let Some(path) = std::env::var_os("GIT_CONFIG_GLOBAL").filter(|v| !v.is_empty()) {
+        if let Some(path) = &environment.git_config_global {
             candidates.push(PathBuf::from(path));
         }
         if let Some(home) = &home {
@@ -474,78 +608,127 @@ impl ProtectedIgnore {
             candidates.push(xdg.join("git").join("config"));
         }
         candidates.push(
-            std::env::var_os("GIT_CONFIG_SYSTEM")
-                .filter(|v| !v.is_empty())
+            environment
+                .git_config_system
+                .clone()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/etc/gitconfig")),
         );
         let fallback = xdg.map(|xdg| xdg.join("git").join("ignore"));
-        self.global_rules_from(&base, &candidates, fallback.as_deref(), home.as_deref())
+        let mut fields = located.to_vec();
+        let global = self.global_rules_from(
+            &base,
+            &candidates,
+            fallback.as_deref(),
+            home.as_deref(),
+            &mut fields,
+        )?;
+        self.global_digest = Some(digest(b"airk/ignore-rules/global/2", &fields));
+        Ok(global)
     }
 
+    /// The global matcher. `fields` receives each location captured and what
+    /// it held, in order.
     fn global_rules_from(
         &mut self,
         base: &Path,
         candidates: &[PathBuf],
         fallback: Option<&Path>,
         home: Option<&Path>,
+        fields: &mut Vec<Vec<u8>>,
     ) -> Result<Gitignore> {
         for config in candidates {
-            if let Some(text) = self.capture(config)?
+            let text = self.capture(config)?;
+            fields.push(path_field(config));
+            fields.push(captured_field(text.as_deref()));
+            if let Some(text) = text
                 && let Some(path) = excludes_path(&text, home)?
             {
-                return self.compile(base, &path);
+                return self.excludes(base, &path, fields);
             }
         }
         match fallback {
-            Some(path) => self.compile(base, path),
-            None => Ok(Gitignore::empty()),
+            Some(path) => self.excludes(base, path, fields),
+            None => {
+                fields.push(b"excludes:none".to_vec());
+                Ok(Gitignore::empty())
+            }
         }
+    }
+
+    fn excludes(
+        &mut self,
+        base: &Path,
+        path: &Path,
+        fields: &mut Vec<Vec<u8>>,
+    ) -> Result<Gitignore> {
+        let (matcher, field) = self.compile(base, path)?;
+        fields.push(path_field(path));
+        fields.push(field);
+        Ok(matcher)
     }
 }
 
-#[allow(deprecated)]
-fn home() -> Option<PathBuf> {
-    std::env::home_dir()
+/// The lines of a captured control as the pinned ordinary reader takes them
+/// (`ignore` 0.4.33, `GitignoreBuilder::add`, which reads with
+/// `BufRead::lines`): split after each `\n`, that `\n` and one `\r` before it
+/// removed, a last line without `\n` kept as it is, and every leading
+/// byte-order mark of the first line removed (`trim_start_matches`). Each line
+/// then goes to the same `GitignoreBuilder::add_line`.
+fn control_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split_inclusive('\n')
+        .enumerate()
+        .map(|(number, line)| {
+            let line = match line.strip_suffix('\n') {
+                Some(line) => line.strip_suffix('\r').unwrap_or(line),
+                None => line,
+            };
+            if number == 0 {
+                line.trim_start_matches('\u{feff}')
+            } else {
+                line
+            }
+        })
 }
 
-/// Qualify the dependency's ordinary single-token excludes-file convention.
-/// Complex/ambiguous values refuse instead of changing ignore semantics silently.
+/// `core.excludesFile` as the pinned ordinary reader finds it in one
+/// configuration file (`ignore` 0.4.33, `parse_excludes_file`): the first
+/// match of the same pattern anywhere in the file, `~` replaced by the home
+/// directory. A file without a match gives `None`, so the next candidate is
+/// read, as there. A value that is not one plain path, or a `~` without a
+/// home directory, refuses, so the walk is repeated as the ordinary one
+/// instead of reading another file.
 fn excludes_path(text: &str, home: Option<&Path>) -> Result<Option<PathBuf>> {
-    for line in text.lines() {
-        let Some((key, raw)) = line.trim().split_once('=') else {
-            continue;
-        };
-        if !key.trim().eq_ignore_ascii_case("excludesfile") {
-            continue;
-        }
-        let raw = raw.trim();
-        let value = match raw.strip_prefix('"') {
-            Some(value) => value
-                .strip_suffix('"')
-                .ok_or_else(|| refused("ignore_control_config"))?
-                .trim(),
-            None => raw,
-        };
-        ensure!(
-            !value.is_empty()
-                && value.len() <= 4096
-                && !value
-                    .chars()
-                    .any(|c| c.is_whitespace() || c.is_control() || c == '"'),
-            refused("ignore_control_config")
-        );
-        let value = if value.contains('~') {
-            let home = home
-                .and_then(Path::to_str)
-                .ok_or_else(|| refused("ignore_control_config"))?;
-            value.replace('~', home)
-        } else {
-            value.to_owned()
-        };
-        return Ok(Some(PathBuf::from(value)));
-    }
-    Ok(None)
+    static PATTERN: std::sync::OnceLock<regex::bytes::Regex> = std::sync::OnceLock::new();
+    let pattern = PATTERN.get_or_init(|| {
+        regex::bytes::Regex::new(r#"(?im-u)^\s*excludesfile\s*=\s*"?\s*(\S+?)\s*"?\s*$"#)
+            .expect("the excludes-file pattern compiles")
+    });
+    let Some(found) = pattern
+        .captures(text.as_bytes())
+        .and_then(|captures| captures.get(1))
+    else {
+        return Ok(None);
+    };
+    let Ok(value) = std::str::from_utf8(found.as_bytes()) else {
+        return Ok(None);
+    };
+    ensure!(
+        value.len() <= 4096
+            && !value
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c == '"'),
+        refused("ignore_control_config")
+    );
+    let value = if value.contains('~') {
+        let home = home
+            .and_then(Path::to_str)
+            .ok_or_else(|| refused("ignore_control_config"))?;
+        value.replace('~', home)
+    } else {
+        value.to_owned()
+    };
+    Ok(Some(PathBuf::from(value)))
 }
 
 #[cfg(test)]
@@ -556,6 +739,94 @@ mod tests {
         index_catalog::{CatalogRevision, DenyId, IndexId, PathScope, SourceRootId},
         source_policy::{DenyReason, DenyRule, POLICY_SCHEMA, SourceRoot},
     };
+
+    /// Each control is read by the pinned ordinary reader
+    /// (`GitignoreBuilder::add` on the file) and through `control_lines`; both
+    /// matchers decide every candidate alike. The expectations written by hand
+    /// show that the cases matter: two byte-order marks before a whitelist,
+    /// one before a later line (kept, so that line matches nothing), CRLF,
+    /// a lone `\r` at the end, an escaped `!` and a trailing escaped space.
+    #[test]
+    fn control_lines_are_the_ordinary_readers_lines() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let base = dir.path().canonicalize()?;
+        let control = base.join(".gitignore");
+        // Each name, and whether the control ignores it (`Some(true)`),
+        // whitelists it (`Some(false)`) or says nothing (`None`).
+        type Decisions<'a> = &'a [(&'a str, Option<bool>)];
+        let cases: [(&str, Decisions<'_>); 7] = [
+            (
+                "\u{feff}\u{feff}!keep.txt\r\n",
+                &[("keep.txt", Some(false)), ("a.txt", None)],
+            ),
+            (
+                "*.txt\r\n!keep.txt\n",
+                &[("keep.txt", Some(false)), ("a.txt", Some(true))],
+            ),
+            (
+                "*.md\n\u{feff}*.rs\n",
+                &[("a.md", Some(true)), ("a.rs", None)],
+            ),
+            ("*.log\r", &[("a.log", Some(true)), ("a.lo", None)]),
+            ("\\!bang\n#c\n", &[("!bang", Some(true)), ("#c", None)]),
+            ("space\\ \n", &[("space ", Some(true)), ("space", None)]),
+            ("", &[("a.txt", None)]),
+        ];
+        let decided = |matcher: &Gitignore, name: &str| {
+            let found = matcher.matched(base.join(name), false);
+            if found.is_ignore() {
+                Some(true)
+            } else if found.is_whitelist() {
+                Some(false)
+            } else {
+                None
+            }
+        };
+        for (text, expected) in cases {
+            fs::write(&control, text)?;
+            let mut ordinary = GitignoreBuilder::new(&base);
+            assert!(ordinary.add(&control).is_none(), "{text:?}");
+            let ordinary = ordinary.build()?;
+            let mut protected = GitignoreBuilder::new(&base);
+            for line in control_lines(text) {
+                protected.add_line(Some(control.clone()), line)?;
+            }
+            let protected = protected.build()?;
+            for (name, decision) in expected.iter().copied() {
+                assert_eq!(decided(&ordinary, name), decision, "{text:?} {name}");
+                assert_eq!(decided(&protected, name), decision, "{text:?} {name}");
+            }
+        }
+        Ok(())
+    }
+
+    /// `core.excludesFile` is found where the ordinary reader finds it, and a
+    /// value AIRK will not read as one plain path refuses.
+    #[test]
+    fn the_excludes_file_is_the_one_the_ordinary_reader_finds() {
+        let home = Path::new("/home/me");
+        let found = |text: &str| excludes_path(text, Some(home)).ok().flatten();
+        assert_eq!(
+            found("[core]\n\texcludesFile = /a/b\n"),
+            Some(PathBuf::from("/a/b"))
+        );
+        // A line that does not match the pattern is passed over.
+        assert_eq!(
+            found("\u{a0}excludesfile = /x\nexcludesfile = /y\n"),
+            Some(PathBuf::from("/y"))
+        );
+        assert_eq!(
+            found("excludesfile = /a # note\nexcludesfile = /b\n"),
+            Some(PathBuf::from("/b"))
+        );
+        assert_eq!(
+            found("excludesFile = \"~/g\"\r\n"),
+            Some(PathBuf::from("/home/me/g"))
+        );
+        assert_eq!(found("[core]\nexcludeFile = /a\n"), None);
+        assert!(excludes_path("excludesfile = ~/g", None).is_err());
+        assert!(excludes_path("excludesfile = a\"b", Some(home)).is_err());
+    }
 
     fn fixture() -> Result<(tempfile::TempDir, SourcePolicy)> {
         let owned = tempfile::tempdir()?;
@@ -688,7 +959,7 @@ mod tests {
         )?;
         let mut selected = ProtectedIgnore::local(root, &policy)?;
         let error = selected
-            .global_rules_from(root, &[config], None, None)
+            .global_rules_from(root, &[config], None, None, &mut Vec::new())
             .expect_err("denied global control must refuse");
         assert!(format!("{error:#}").contains("excluded_ignore_control"));
         Ok(())
@@ -731,9 +1002,21 @@ mod tests {
             for configured in [false, true] {
                 let mut protected = ProtectedIgnore::local(&root, &policy)?;
                 protected.global = if configured {
-                    protected.global_rules_from(&base, std::slice::from_ref(&config), None, None)?
+                    protected.global_rules_from(
+                        &base,
+                        std::slice::from_ref(&config),
+                        None,
+                        None,
+                        &mut Vec::new(),
+                    )?
                 } else {
-                    protected.global_rules_from(&base, &[], Some(&control), None)?
+                    protected.global_rules_from(
+                        &base,
+                        &[],
+                        Some(&control),
+                        None,
+                        &mut Vec::new(),
+                    )?
                 };
                 assert_eq!(
                     protected.decision(Path::new(relative), directory)? == Decision::Ignore,

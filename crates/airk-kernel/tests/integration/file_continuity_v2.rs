@@ -124,6 +124,7 @@ fn observation(
             .collect(),
         usage: Default::default(),
         examined: Default::default(),
+        checked: Default::default(),
     }
 }
 
