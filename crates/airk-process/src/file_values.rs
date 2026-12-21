@@ -225,7 +225,8 @@ mod platform {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: fstatfs filled the buffer.
-        Ok(Some(system(unsafe { &status.assume_init() })))
+        let status = unsafe { status.assume_init() };
+        Ok(Some(system(&status)))
     }
 
     /// Every magic number fits in 32 bits; the field's type varies by target.
