@@ -3,7 +3,7 @@
 //! failed write. The runner's own limits have their cases beside it.
 use super::super::{Attempts, Target, answer_lines};
 use super::native::{
-    Scripted, code_read, context, delivered, found, one_folder, refused, scripted,
+    Scripted, code_read, context, delivered, found, one_folder, overview, refused, scripted,
 };
 use super::*;
 use crate::contract::{
@@ -37,7 +37,7 @@ fn replies(bytes: &[u8]) -> Vec<Value> {
 }
 
 const FOUR_LINES: &str = r#"{"id":"a","command":"search","args":{"query":"x"}}
-{"id":"b","command":"overview"}
+{"id":"b","command":"map","args":{"target":"x"}}
 {"id":"c","command":"read","args":{"path":"src/csv.rs","lines":"9:40"}}
 {"id":"d","command":"search","args":{"query":"y"}}
 "#;
@@ -70,7 +70,7 @@ fn a_mixed_batch_answers_in_order_and_sends_its_context() {
         summary,
         [
             ("a", "search", None),
-            ("b", "overview", Some("not_yet_served")),
+            ("b", "map", Some("not_yet_served")),
             ("c", "read", None),
             ("d", "search", Some("location_not_found")),
         ]
@@ -87,6 +87,38 @@ fn a_mixed_batch_answers_in_order_and_sends_its_context() {
         assert_eq!(sent.limits.time_ms, None);
         assert!(sent.read_attempt.remaining_ns <= 60_000_000_000);
     }
+}
+
+/// An overview line has the options of the command under their field names and
+/// gets the same `data`, with the batch's context.
+#[test]
+fn an_overview_line_is_one_native_read() {
+    let mut service = scripted([
+        found(one_folder("current"), Vec::new(), None),
+        overview(&[("a.toml", "matched"), ("b.toml", "matched")]),
+    ]);
+    let mut out = Vec::new();
+    let lines = concat!(
+        r#"{"id":"a","command":"search","args":{"query":"x"}}"#,
+        "\n",
+        r#"{"id":"b","command":"overview","args":{"at":"Payments:src/csv.rs","focus":"components","brief":true,"strict":true}}"#,
+        "\n",
+    );
+    assert_eq!(answer(&mut service, lines, &mut out), 0);
+    let replies = replies(&out);
+    assert_eq!(replies[1]["command"], "overview");
+    assert_eq!(replies[1]["data"]["claims"][1]["subject"]["name"], "b.toml");
+    assert_eq!(
+        serde_json::to_value(&service.sent[1].operation).unwrap(),
+        json!({"op": "overview", "input": {
+            "active_path": {"folder": "Payments", "path": "src/csv.rs"},
+            "focus": "components", "brief": true, "limit": 8,
+        }})
+    );
+    assert_eq!(
+        serde_json::to_value(&service.sent[1].context).unwrap(),
+        context()
+    );
 }
 
 #[test]
@@ -241,4 +273,22 @@ fn a_reply_that_cannot_be_written_exits_8() {
     let mut service = scripted([found(one_folder("current"), Vec::new(), None)]);
     assert_eq!(answer(&mut service, FOUR_LINES, &mut Closed), 8);
     assert_eq!(service.sent.len(), 1, "the batch ends at the failed write");
+}
+
+/// The batch has the scope of every line, so the hint names the batch.
+#[test]
+fn a_line_without_a_scope_names_the_batch() {
+    let mut service = scripted([refused(
+        json!({"code": "scope_required", "message": "x", "retryable": false}),
+    )]);
+    let mut out = Vec::new();
+    let line = r#"{"id":"a","command":"search","args":{"query":"x"}}"#;
+    assert_eq!(answer(&mut service, line, &mut out), 1);
+    let hint = replies(&out)[0]["error"]["hint"].clone();
+    assert!(
+        hint.as_str()
+            .unwrap()
+            .starts_with("airk batch --input <file> --in <folder-or-group>, or save "),
+        "{hint}"
+    );
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `search` and `read` against scripted native replies. The replies are
+//! `search`, `read` and `overview` against scripted native replies. The replies are
 //! hand-written wire documents of `evidence_read.rs`; the expected output is
 //! written from read contract section 7 and docs/drastically-simplify/cli.md.
 use super::super::{
@@ -9,7 +9,12 @@ use super::super::{
     run_read_on, target,
 };
 use super::*;
-use crate::contract::{ErrorLine, reads::ScopeRequest};
+use crate::cli::printed::tests::{REASON, disclosed};
+use crate::contract::{
+    ErrorLine,
+    reads::ScopeRequest,
+    reply::{CliError, CliFailure},
+};
 use airk_core::{
     evidence_read::{EvidenceReadReply, EvidenceReadRequest},
     read_attempt::ReadClock,
@@ -79,11 +84,15 @@ pub(super) fn ask<P: Pipe>(service: P, arguments: &[&str]) -> (u8, String, Strin
     let (command, format, checked) = match cli.command {
         Command::Search(command) => ("search", command.output.format(), command.check()),
         Command::Read(command) => ("read", command.output.format(), command.check()),
+        Command::Overview(command) => ("overview", command.output.format(), command.check()),
         _ => panic!("not a served read: {arguments:?}"),
     };
     let code = run_read_on(
         &mut cx,
-        &selection(arguments),
+        &Selection {
+            control: cli.service_runtime_dir,
+            ..selection(arguments)
+        },
         command,
         checked,
         format,
@@ -403,7 +412,7 @@ fn search_markdown_numbers_the_page_and_select_discloses_its_subset() {
         "### AIRK search
 
 - Scope: `folder:Payments`
-- Revisions: Payments `{REVISION}`
+- Revisions: `Payments` `{REVISION}`
 - Coverage: complete
 - Index freshness: current
 - Total: 2
@@ -563,8 +572,7 @@ pub(in crate::cli) fn overview(checks: &[(&str, &str)]) -> Value {
     }})
 }
 
-/// No command asks for an overview yet, so its reply is judged directly. A
-/// cited file that the page does not state was not checked.
+/// A cited file that the page does not state was not checked.
 #[test]
 fn an_overview_reply_is_one_level_and_counts_each_citation() {
     let page = |checks: &[(&str, &str)]| -> EvidenceReadReply {
@@ -589,6 +597,203 @@ fn an_overview_reply_is_one_level_and_counts_each_citation() {
     assert_eq!(data["claims"][1]["subject"]["name"], "b.toml");
     assert_eq!(data["continuation"], "next-page");
     assert_eq!(data.get("context"), None);
+}
+
+#[test]
+fn an_overview_sends_its_request_and_refuses_what_no_service_would_take() {
+    let page = || scripted([overview(&[])]);
+    for (arguments, input) in [
+        (&["overview"][..], json!({"brief": false, "limit": 8})),
+        (
+            &["overview", "payout api", "--focus", "tests", "--detail"],
+            json!({"component": "payout api", "focus": "tests", "brief": false, "limit": 8}),
+        ),
+        (
+            &["overview", "--at", "Payments:src/csv.rs", "--brief"],
+            json!({"active_path": {"folder": "Payments", "path": "src/csv.rs"},
+                "brief": true, "limit": 8}),
+        ),
+    ] {
+        let mut service = page();
+        let (code, _, stderr) = ask(&mut service, arguments);
+        assert_eq!((code, stderr.as_str()), (0, ""), "{arguments:?}");
+        assert_eq!(
+            serde_json::to_value(&service.sent[0].operation).unwrap(),
+            json!({"op": "overview", "input": input}),
+            "{arguments:?}"
+        );
+    }
+    let mut service = page();
+    let (code, ..) = ask(
+        &mut service,
+        &[
+            "overview",
+            "--in",
+            "group:Payments",
+            "--path",
+            "Payments:src",
+            "--max-bytes",
+            "20000",
+            "--timeout",
+            "30s",
+            "--continue",
+            "p_1",
+        ],
+    );
+    assert_eq!(code, 0);
+    let sent = &service.sent[0];
+    assert_eq!(
+        serde_json::to_value(&sent.base).unwrap(),
+        json!({"kind": "named", "name": "group:Payments"})
+    );
+    assert_eq!(
+        serde_json::to_value(&sent.locations).unwrap()["include"][0]["at"],
+        json!({"folder": "Payments", "path": "src"})
+    );
+    assert_eq!(
+        (sent.limits.time_ms, sent.limits.max_bytes),
+        (Some(30_000), Some(20_000))
+    );
+    assert_eq!(sent.continuation.as_deref(), Some("p_1"));
+
+    // The longest name a component can have, and one byte more.
+    let (longest, longer) = ("n".repeat(1_024), "n".repeat(1_025));
+    assert_eq!(ask(&mut page(), &["overview", &longest]).0, 0);
+    let mut unasked = scripted([]);
+    let (code, stdout, stderr) = ask(&mut unasked, &["overview", &longer]);
+    assert_eq!((code, stdout.as_str()), (2, ""));
+    assert!(
+        stderr.starts_with("airk: component must be non-blank text of at most 1024 bytes."),
+        "{stderr}"
+    );
+    assert!(unasked.sent.is_empty());
+}
+
+/// One reply through the output path of every read: the same claims in text,
+/// Markdown and JSON, a briefing as well, and the printed follow-ups are taken
+/// by the parser that this command has.
+#[test]
+fn an_overview_prints_one_reply_in_every_format() {
+    let line = [
+        "--service-runtime-dir",
+        "D:/state",
+        "overview",
+        "--in",
+        "group:Payments",
+        "--focus",
+        "components",
+    ];
+    let shown = |option: &[&str]| {
+        let checks = [("a.toml", "matched"), ("b.toml", "mismatch")];
+        ask(
+            &mut scripted([overview(&checks)]),
+            &[&line[..], option].concat(),
+        )
+    };
+    let (code, stdout, stderr) = shown(&[]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let expected = format!(
+        "\
+AIRK overview
+Scope       folder:Payments
+Schema      airk.profile/1
+Folders     \"Payments\" {PAYMENTS} {REVISION}
+Members     1 on this page of exactly 1
+Roots       Payments {ROOT}
+Selection   Payments:. (subtree)
+Coverage    complete
+Freshness   current
+Focus       components
+
+Components (2 on this page)
+  1. a.toml (component at Payments:a.toml)
+     build target: cargo package
+     observed; rule cargo-manifest/1
+     cites Payments:a.toml:1
+  2. b.toml (component at Payments:b.toml)
+     build target: cargo package
+     observed; rule cargo-manifest/1
+     cites Payments:b.toml:1
+     disputed by Payments:b.toml:1
+
+Sections
+  Components    2 of exactly 2
+
+Source checks at delivery (separate from the claims)
+  Payments:a.toml  matched
+  Payments:b.toml  changed since indexing
+
+Cited files
+  Payments:a.toml  sha256 {HASH}
+  Payments:b.toml  sha256 {HASH}
+
+Back        airk --service-runtime-dir D:/state overview --in group:Payments
+More        airk --service-runtime-dir D:/state overview --focus components --in group:Payments --continue next-page
+"
+    );
+    assert_eq!(stdout, expected);
+    for label in ["Back", "More"] {
+        let command = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(label))
+            .unwrap();
+        let words: Vec<&str> = command.split_whitespace().skip(1).collect();
+        assert_eq!(ask(&mut scripted([overview(&[])]), &words).0, 0, "{label}");
+    }
+
+    let (code, stdout, stderr) = shown(&["--markdown"]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    assert!(
+        stdout.starts_with("### AIRK overview\n\n- Scope: `folder:Payments`\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "\n#### Components (2 on this page)\n\n**Claim 1.** `a.toml` (component at `Payments:a.toml`)\n\n- build target: `cargo package`\n"
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("No results"), "{stdout}");
+
+    let (code, stdout, stderr) = shown(&["--json"]);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let reply = envelope(&stdout);
+    assert_eq!(reply["command"], "overview");
+    let native = overview(&[("a.toml", "matched"), ("b.toml", "mismatch")]);
+    let mut data = with(one_folder("current"), &native["reply"]["result"]["output"]);
+    data["continuation"] = "next-page".into();
+    assert_eq!(reply["data"], data);
+
+    let (code, stdout, _) = shown(&["--brief"]);
+    assert_eq!(code, 0);
+    assert!(stdout.starts_with("AIRK briefing\nScope "), "{stdout}");
+
+    // One changed source is enough for --strict, and the page still stands.
+    let (code, stdout, stderr) = shown(&["--strict"]);
+    assert_eq!(code, 1);
+    assert!(
+        stdout.contains("\nComponents (2 on this page)\n"),
+        "{stdout}"
+    );
+    assert!(stderr.contains("verified citations"), "{stderr}");
+}
+
+/// The quoting that `search` and `overview` share. PowerShell cuts a bare
+/// `-a.b` at its dot and ends a string at a typographic quote.
+#[test]
+fn a_printed_word_is_quoted_for_its_shell() {
+    use super::super::super::printed::{Shell, word as quoted};
+    for (word, powershell, posix) in [
+        ("group:Payments", "group:Payments", "group:Payments"),
+        ("--in=Work", "--in=Work", "--in=Work"),
+        ("-a.b", "'-a.b'", "-a.b"),
+        ("it's", "'it''s'", r"'it'\''s'"),
+        ("it\u{2019}s", "'it\u{2019}\u{2019}s'", "'it\u{2019}s'"),
+        ("a b", "'a b'", "'a b'"),
+    ] {
+        assert_eq!(quoted(word, Shell::PowerShell), powershell);
+        assert_eq!(quoted(word, Shell::Posix), posix);
+    }
 }
 
 pub(in crate::cli) fn code_read(verification: &str) -> Value {
@@ -707,10 +912,10 @@ Note  Not available at slide 4: notes, image text.
     let (_, stdout, _) = read(&["--markdown"]);
     let expected = "\
 - Note: Hidden cells or a hidden header of this selection were left out.
-- Note: Not available at sheet Payouts, C18: formula.
+- Note: Not available at sheet `Payouts`, C18: formula.
 - Note: Not available at slide 4: notes, image text.
 
-**Position 1.** `Payments.xlsx`, sheet Payouts, D18; column \"Field\" from D1 (table header); formula =B2, showing its stored result; hidden in the workbook
+**Position 1.** `Payments.xlsx`, sheet `Payouts`, D18; column `Field` from D1 (table header); formula `=B2`, showing its stored result; hidden in the workbook
 
 ```text
 Settlement date
@@ -750,14 +955,14 @@ Payments.xlsx
 
 Note  More than one cell matches. Choose one range:
 
-Note  --sheet \"Payouts\" --range C18 (column \"Limit\" from C1)
+Note  --sheet Payouts --range C18 (column \"Limit\" from C1)
 
-Note  --sheet \"Payouts\" --range F18 (column \"Limit\" from F1)
+Note  --sheet Payouts --range F18 (column \"Limit\" from F1)
 ";
     assert_eq!(stdout, expected);
     let (_, stdout, _) = read(" --markdown");
     assert!(
-        stdout.contains("- Note: --sheet \"Payouts\" --range C18 (column \"Limit\" from C1)\n"),
+        stdout.contains("- Note: `--sheet Payouts --range C18` (column `Limit` from C1)\n"),
         "{stdout}"
     );
     let (_, stdout, _) = read(" --json");
@@ -836,16 +1041,177 @@ fn a_read_in_a_session_window_names_its_scope() {
         native_owner: true,
         io: &mut io,
     };
-    let failure = target(&cx, &ScopeRequest::default())
+    let failure = target(&cx, "overview", &ScopeRequest::default())
         .err()
         .expect("the working directory is not the window's grant");
     assert_eq!(
         (failure.class, failure.error.code.as_str()),
         (ExitClass::Refused, "scope_required")
     );
+    // A saved default does not count in a window.
+    assert_eq!(
+        failure.error.hint.as_deref(),
+        Some("airk overview --in <folder-or-group>")
+    );
     let named = ScopeRequest {
         base: Some(ReadBase::Group("Payments".into())),
         ..ScopeRequest::default()
     };
-    assert!(target(&cx, &named).is_ok());
+    assert!(target(&cx, "overview", &named).is_ok());
+}
+
+/// The hint of `scope_required` shows the command that was used.
+#[test]
+fn a_missing_scope_names_the_command_that_was_used() {
+    let error = json!({"code": "scope_required", "message": "name a folder", "retryable": false});
+    for (arguments, used) in [
+        (&["search", "x"][..], "airk search <query>"),
+        (&["read", "a.rs"], "airk read <path>"),
+        (&["overview", "--brief"], "airk overview"),
+    ] {
+        let (code, _, stderr) = ask(&mut scripted([refused(error.clone())]), arguments);
+        assert_eq!(code, 1);
+        assert_eq!(
+            stderr,
+            format!(
+                "airk: Name a folder.\nTry: {used} --in <folder-or-group>, or save a default with airk group default --workspace <path> --in <folder-or-group>\n"
+            )
+        );
+    }
+    for (command, used) in [
+        ("batch", "airk batch --input <file> --in <folder-or-group>"),
+        ("folder tree", "airk folder tree --in <folder-or-group>"),
+        ("map", "airk map <target> --in <folder-or-group>"),
+        ("verify", "airk verify <citation> --in <folder-or-group>"),
+    ] {
+        let failure = |code| {
+            let error = CliError::new(code, false, "Name a folder.");
+            super::super::scoped(CliFailure::new(ExitClass::Refused, error), command)
+        };
+        let hint = failure("scope_required").error.hint.unwrap();
+        assert!(hint.starts_with(&format!("{used}, or save ")), "{hint}");
+        assert_eq!(failure("registry_busy").error.hint, None);
+
+        // Without a working directory there is no default to save.
+        let unreadable = || Err(std::io::Error::other("gone"));
+        let failure =
+            super::super::native::base(command, &ScopeRequest::default(), unreadable).unwrap_err();
+        assert_eq!(failure.error.hint.as_deref(), Some(used));
+    }
+}
+
+/// A next page on this computer's own shell, through the whole command.
+#[test]
+fn a_search_with_double_quotes_prints_its_next_page() {
+    let reply = found(one_folder("current"), Vec::new(), Some("p_2"));
+    let (code, stdout, _) = ask(&mut scripted([reply]), &["search", "say \"hi\""]);
+    assert_eq!(code, 0);
+    let more = stdout
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("More  ")
+        .unwrap();
+    if cfg!(windows) {
+        assert_eq!(
+            disclosed(more, REASON),
+            json!({"arguments": ["search", "say \"hi\"", "--continue", "p_2"]})
+        );
+    } else {
+        assert_eq!(more, "airk search 'say \"hi\"' --continue p_2");
+    }
+}
+
+/// Search says about freshness what the overview says, in both forms.
+#[test]
+fn search_freshness_names_its_coverage_and_its_count() {
+    let shown = |status: Value, option: &[&str]| {
+        let reply = found(status, Vec::new(), None);
+        ask(&mut scripted([reply]), &[&["search", "x"], option].concat()).1
+    };
+    let mut part = one_folder("current");
+    part["folders"][0]["describes"] = "selection".into();
+    assert!(
+        shown(part.clone(), &[]).starts_with(
+            "folder:Payments   1 folder   Index current, for the selected part only   Coverage complete\n"
+        )
+    );
+    assert!(
+        shown(part, &["--markdown"])
+            .contains("\n- Index freshness: current, for the selected part only\n")
+    );
+    let mut group = one_folder("changes_detected");
+    group["members"] = json!([
+        {"index_id": PAYMENTS, "name": "Pay`ments`", "revision": REVISION},
+        {"index_id": EXPORTER, "name": "Exporter", "revision": REVISION},
+    ]);
+    group["folders"] = json!([
+        freshness(PAYMENTS, "changes_detected"),
+        freshness(EXPORTER, "current"),
+    ]);
+    group["folders"][0]["changes"] = 3.into();
+    assert!(shown(group.clone(), &[]).contains(
+        "   Index changes detected (Pay`ments` changes detected, 3 changed files; Exporter current)   "
+    ));
+    assert!(shown(group, &["--markdown"]).contains(
+        "\n- Index freshness: changes detected (`` Pay`ments` `` changes detected, 3 changed files; `Exporter` current)\n"
+    ));
+}
+
+/// Names and options in a Markdown page are literal: nothing in them becomes
+/// markup, and a copied choice names the same sheet.
+#[test]
+fn markdown_keeps_names_and_choices_literal() {
+    let mut reply = document(
+        "ambiguous",
+        json!({"candidates": [
+            {"sheet": "Q`Plan`", "range": "C18", "header": "*Limit*", "header_cell": "C1"},
+            {"sheet": "say \"hi\"", "range": "F18", "header": "Limit", "header_cell": "F1"},
+        ]}),
+    );
+    reply["unavailable"] = json!([{
+        "location": {"WorksheetRow": {"sheet": "_A_\u{202e}", "row": 18}},
+        "cell": "D18", "content": ["formula"],
+    }]);
+    let arguments = [
+        "read",
+        "Payments.xlsx",
+        "--sheet",
+        "Q`Plan`",
+        "--row",
+        "18",
+        "--column",
+        "Limit",
+    ];
+    let (_, text, _) = ask(&mut scripted([delivered(reply.clone())]), &arguments);
+    assert!(
+        text.contains("\nNote  --sheet 'Q`Plan`' --range C18 (column \"*Limit*\" from C1)\n"),
+        "{text}"
+    );
+    let arguments = [&arguments[..], &["--markdown"]].concat();
+    let (_, markdown, _) = ask(&mut scripted([delivered(reply)]), &arguments);
+    let quoted = if cfg!(windows) {
+        format!(
+            "- Note: no command can replay this request ({REASON}); the complete request is `{}` (column `Limit` from F1)\n",
+            r#"{"range":"F18","sheet":"say \"hi\""}"#
+        )
+    } else {
+        "- Note: `--sheet 'say \"hi\"' --range F18` (column `Limit` from F1)\n".to_owned()
+    };
+    for note in [
+        "- Note: ``--sheet 'Q`Plan`' --range C18`` (column `*Limit*` from C1)\n",
+        &quoted,
+        "- Note: Not available at sheet `\"_A_\\u{202e}\"`, D18: formula.\n",
+    ] {
+        assert!(markdown.contains(note), "{note} in\n{markdown}");
+    }
+    let cut = ask(
+        &mut scripted([delivered(code_read("matched"))]),
+        &["read", "src/csv.rs", "--lines", "9:40", "--markdown"],
+    );
+    assert!(
+        cut.1.contains("Continue with `--lines 11:<end>`.\n"),
+        "{}",
+        cut.1
+    );
 }

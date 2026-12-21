@@ -4,9 +4,9 @@
 //! adds the command-line-only options, applies the static refusals and
 //! writes `airk.cli/1`, Markdown or text.
 //!
-//! `search` and `read` go to the service's one evidence read ([`native`]).
-//! `overview`, `map` and `verify` exit 5 (`not_yet_served`) until their native
-//! owners land. That state never ships: the phase lands as a whole.
+//! `search`, `read` and `overview` go to the service's one evidence read
+//! ([`native`]). `map` and `verify` exit 5 (`not_yet_served`) until their
+//! native owners land. That state never ships: the phase lands as a whole.
 use super::{Context, Located, Selection, manage};
 use crate::{
     contract::{
@@ -14,7 +14,8 @@ use crate::{
         batch::{self, CheckedBatch},
         reads::{
             CheckedRead, MapArgs, OverviewArgs, ReadArgs, ReadRequest, ScopeOptions, ScopeRequest,
-            SearchArgs, VerifyArgs, parse_select, parse_timeout, refresh_allowed, select_on_page,
+            SearchArgs, TypedOptions, VerifyArgs, parse_select, parse_timeout, refresh_allowed,
+            select_on_page,
         },
         reply::{CliError, CliFailure, CliReply, Format},
     },
@@ -35,9 +36,11 @@ use std::{
 };
 
 mod native;
+mod overview;
 mod refresh;
 mod view;
-pub(super) use view::{header, next_command};
+pub(super) use native::scoped;
+pub(super) use view::header;
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -221,13 +224,13 @@ enum Refresh {
 
 fn checked(
     request: ReadRequest,
-    scope: &ScopeOptions,
+    options: &ScopeOptions,
     refresh: Refresh,
     select: Option<(&str, usize)>,
     output: &OutputOptions,
 ) -> Result<CheckedRead, CliFailure> {
     request.validate()?;
-    let scope = scope.parse()?;
+    let scope = options.parse()?;
     let refresh = match refresh {
         Refresh::NotOffered => false,
         Refresh::Allowed {
@@ -246,6 +249,10 @@ fn checked(
     let timeout = output.timeout.as_deref().map(parse_timeout).transpose()?;
     Ok(CheckedRead {
         request,
+        typed: TypedOptions {
+            scope: options.clone(),
+            timeout: output.timeout.clone(),
+        },
         scope,
         refresh,
         select,
@@ -307,8 +314,9 @@ fn run_read_on<P: Pipe>(
     let served = checked.and_then(|read| {
         // An operation without a native owner refuses before any service contact.
         native::operation(&read.request)?;
-        let target = target(cx, &read.scope)?;
-        let reply = serve(cx, &read, &target, &mut connect()?)?;
+        let target = target(cx, command, &read.scope)?;
+        let reply = serve(cx, &read, &target, &mut connect()?)
+            .map_err(|failure| scoped(failure, command))?;
         Ok((read, reply))
     });
     match served {
@@ -337,7 +345,16 @@ fn serve(
     };
     let refreshed = refresh::Refresh {
         base: read.scope.base.as_ref(),
-        tree: &|| tree_request(cx, &read.scope, row.clone(), None, None),
+        tree: &|| {
+            tree_request(
+                cx,
+                read.request.command(),
+                &read.scope,
+                row.clone(),
+                None,
+                None,
+            )
+        },
         until: refresh_ends(cx, read.timeout)?,
     }
     .run(pipe.native(), &mut std::thread::sleep)?;
@@ -359,9 +376,10 @@ fn refresh_ends(cx: &Context, timeout: Option<Duration>) -> Result<Option<Instan
     Ok(timeout.into_iter().chain(call).min().map(|left| now + left))
 }
 
-/// The scope's base and locations. A session window holds its own scope, so a
-/// read there names its scope instead of taking the working directory's.
-fn target(cx: &Context, scope: &ScopeRequest) -> Result<Target, CliFailure> {
+/// The scope's base and locations for `command`. A session window holds its own
+/// scope, so a read there names its scope instead of taking the working
+/// directory's.
+fn target(cx: &Context, command: &str, scope: &ScopeRequest) -> Result<Target, CliFailure> {
     if scope.base.is_none() && cx.io.window_scope {
         return Err(CliFailure::new(
             ExitClass::Refused,
@@ -370,10 +388,11 @@ fn target(cx: &Context, scope: &ScopeRequest) -> Result<Target, CliFailure> {
                 false,
                 "A read in this window names its folder or group with --in.",
             ),
-        ));
+        )
+        .with_hint(&native::with_scope(command)));
     }
     Ok(Target {
-        base: native::base(scope, std::env::current_dir)?,
+        base: native::base(command, scope, std::env::current_dir)?,
         locations: scope.locations.clone(),
     })
 }
@@ -383,15 +402,17 @@ pub(super) fn attempt(cx: &Context, tool: &str) -> Result<ReadAttemptBudget, Cli
     Attempts::new(cx.io.read_attempt.clone()).next(tool, None)
 }
 
-/// One page of `folder tree` over the scope a read would use.
+/// One page of `folder tree` over the scope a read would use. `command` is
+/// the one that asks for it.
 pub(super) fn tree_request(
     cx: &Context,
+    command: &str,
     scope: &ScopeRequest,
     input: LocationTreeInput,
     timeout: Option<Duration>,
     continuation: Option<String>,
 ) -> Result<LocationTreeRequest, CliFailure> {
-    let target = target(cx, scope)?;
+    let target = target(cx, command, scope)?;
     let time_ms = timeout.map(|timeout| {
         u64::try_from(timeout.as_millis())
             .unwrap_or(TREE_TIME_MS)
@@ -445,14 +466,8 @@ fn present(
                 Err(failure) => fail(cx, command, read.format, &failure),
             };
         }
-        Format::Markdown => view::markdown(&read.request, reply, read.select.as_deref()),
-        Format::Text => {
-            let next = reply
-                .continuation
-                .as_deref()
-                .and_then(|token| view::next_command(&selection.arguments, token));
-            view::text(reply, next.as_deref())
-        }
+        Format::Markdown => view::markdown(selection, read, reply),
+        Format::Text => view::text(selection, read, reply),
     };
     let written = cx.io.stdout.write_all(text.as_bytes());
     let code = super::written(cx, written);
@@ -466,7 +481,7 @@ fn present(
 /// in order. A reply that cannot be written ends the batch with exit 8.
 pub(super) fn run_batch(cx: &mut Context, selection: &Selection, command: BatchCommand) -> u8 {
     let prepared = check_batch(cx, &command).and_then(|batch| {
-        let target = target(cx, &batch.scope)?;
+        let target = target(cx, "batch", &batch.scope)?;
         let pipe = admitted(selection)?;
         Ok((batch, target, pipe))
     });

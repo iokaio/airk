@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `search` and `read` for people: plain text and the Markdown preview.
+//! `search`, `read` and `overview` for people: plain text and the Markdown
+//! preview. An overview has claims instead of passages, so [`super::overview`]
+//! writes its page.
 //!
 //! Both say what the reply says: the resolved scope, coverage and its gaps,
 //! index freshness, a source that no longer matches, matches that filters
 //! hid, cells that were withheld, content the index cannot supply and the
 //! ranges of an ambiguous column. Neither adds a fact.
+use super::{
+    super::{
+        Selection,
+        printed::{Shell, next_page, options},
+    },
+    overview,
+};
 use crate::contract::{
-    markdown::{MarkdownItem, MarkdownPage, code, freshness_text, gap_text, render, total_text},
-    reads::ReadRequest,
+    literal::Style,
+    markdown::{
+        MarkdownItem, MarkdownPage, freshness_text, gap_text, member_name, render, total_text,
+    },
+    reads::{CheckedRead, ReadRequest},
 };
 use airk_core::{
     DocumentLocation,
@@ -26,24 +38,52 @@ use airk_core::{
 };
 use std::fmt::Write;
 
+/// The page of an overview. [`super::native::ask`] took only the answer to
+/// the operation that it sent, so an overview reply has overview arguments.
+fn overview_page(
+    selection: &Selection,
+    read: &CheckedRead,
+    reply: &EvidenceReadReply,
+    style: Style,
+) -> Option<String> {
+    let (ReadRequest::Overview(args), EvidenceResult::Overview(profile)) =
+        (&read.request, &reply.result)
+    else {
+        return None;
+    };
+    let asked = overview::Asked {
+        args,
+        options: &read.typed,
+        control: selection.control.as_deref(),
+    };
+    let page = overview::OverviewPage {
+        status: &reply.status,
+        reply: profile,
+        continuation: reply.continuation.as_deref(),
+    };
+    Some(overview::render(&asked, &page, style))
+}
+
 /// The Markdown preview of one page.
 pub(super) fn markdown(
-    request: &ReadRequest,
+    selection: &Selection,
+    read: &CheckedRead,
     reply: &EvidenceReadReply,
-    selected: Option<&[usize]>,
 ) -> String {
+    if let Some(page) = overview_page(selection, read, reply, Style::Markdown) {
+        return page;
+    }
     let items = items(reply);
-    let notes = notes(reply);
+    let notes = notes(reply, Style::Markdown);
     render(&MarkdownPage {
-        command: request.command(),
+        command: read.request.command(),
         status: &reply.status,
-        freshness: reply.status.index_freshness,
         total: match &reply.result {
             EvidenceResult::Search(output) => Some(output.total),
             EvidenceResult::Read(_) | EvidenceResult::Overview(_) => None,
         },
         items: &items,
-        selected,
+        selected: read.select.as_deref(),
         more: reply.continuation.is_some(),
         notes: &notes,
     })
@@ -75,8 +115,9 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
             .iter()
             .enumerate()
             .map(|(position, result)| {
-                let mut title = code(&spelled(&reply.status, &result.at, &result.path));
-                if let Some(place) = result_place(result) {
+                let mut title =
+                    Style::Markdown.name(&spelled(&reply.status, &result.at, &result.path));
+                if let Some(place) = result_place(result, Style::Markdown) {
                     let _ = write!(title, " {place}");
                 }
                 if let Some(state) = result.verification.and_then(unmatched) {
@@ -89,7 +130,7 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
             ReadOutput::Code(read) => {
                 let mut title = format!(
                     "{} lines {} to {}",
-                    code(&spelled(&reply.status, &read.at, &read.path)),
+                    Style::Markdown.name(&spelled(&reply.status, &read.at, &read.path)),
                     read.lines.start,
                     read.lines.end
                 );
@@ -105,17 +146,17 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
                 .map(|(position, excerpt)| {
                     let mut title = format!(
                         "{}, {}",
-                        code(&document.path),
-                        place(&excerpt.location, excerpt.cell.as_deref())
+                        Style::Markdown.name(&document.path),
+                        place(&excerpt.location, excerpt.cell.as_deref(), Style::Markdown)
                     );
-                    for detail in excerpt_details(excerpt) {
+                    for detail in excerpt_details(excerpt, Style::Markdown) {
                         let _ = write!(title, "; {detail}");
                     }
                     item(position, title, excerpt.text.clone())
                 })
                 .collect(),
         },
-        // No command of this build asks for an overview.
+        // `overview_page` writes it.
         EvidenceResult::Overview(_) => Vec::new(),
     }
 }
@@ -128,8 +169,8 @@ pub(in crate::cli) fn header(status: &ReadStatus) -> String {
         count => format!("{count} folders"),
     };
     let _ = write!(out, "{}   {folders}", status.scope);
-    if let Some(freshness) = status.index_freshness {
-        let _ = write!(out, "   Index {}", freshness_text(freshness));
+    if let Some(freshness) = freshness_text(status, |index_id| member_name(status, index_id)) {
+        let _ = write!(out, "   Index {freshness}");
     }
     let _ = writeln!(
         out,
@@ -140,13 +181,16 @@ pub(in crate::cli) fn header(status: &ReadStatus) -> String {
         }
     );
     for gap in &status.coverage_gaps {
-        let _ = writeln!(out, "Gap   {}", gap_text(status, gap));
+        let _ = writeln!(out, "Gap   {}", gap_text(status, gap, Style::Text));
     }
     out
 }
 
-/// The text a person reads. `next` is the command of the following page.
-pub(super) fn text(reply: &EvidenceReadReply, next: Option<&str>) -> String {
+/// The text a person reads. It ends with the command of the following page.
+pub(super) fn text(selection: &Selection, read: &CheckedRead, reply: &EvidenceReadReply) -> String {
+    if let Some(page) = overview_page(selection, read, reply, Style::Text) {
+        return page;
+    }
     let status = &reply.status;
     let mut out = header(status);
     match &reply.result {
@@ -155,13 +199,14 @@ pub(super) fn text(reply: &EvidenceReadReply, next: Option<&str>) -> String {
             ReadOutput::Code(read) => code_text(&mut out, status, read),
             ReadOutput::Document(document) => document_text(&mut out, document),
         },
-        // No command of this build asks for an overview.
+        // `overview_page` writes it.
         EvidenceResult::Overview(_) => {}
     }
-    for note in notes(reply) {
+    for note in notes(reply, Style::Text) {
         let _ = writeln!(out, "\nNote  {note}");
     }
-    if let Some(next) = next {
+    if let Some(token) = &reply.continuation {
+        let next = next_page(&selection.arguments, token, Shell::host());
         let _ = writeln!(out, "\nMore  {next}");
     }
     out
@@ -178,7 +223,7 @@ fn search_text(out: &mut String, status: &ReadStatus, output: &SearchOutput) {
             position + 1,
             spelled(status, &result.at, &result.path)
         );
-        if let Some(place) = result_place(result) {
+        if let Some(place) = result_place(result, Style::Text) {
             let _ = write!(out, "  {place}");
         }
         let _ = write!(
@@ -233,9 +278,9 @@ fn document_text(out: &mut String, document: &DocumentReply) {
         let _ = write!(
             out,
             "\n  {}",
-            place(&excerpt.location, excerpt.cell.as_deref())
+            place(&excerpt.location, excerpt.cell.as_deref(), Style::Text)
         );
-        for detail in excerpt_details(excerpt) {
+        for detail in excerpt_details(excerpt, Style::Text) {
             let _ = write!(out, "; {detail}");
         }
         let _ = writeln!(out);
@@ -247,15 +292,18 @@ fn document_text(out: &mut String, document: &DocumentReply) {
 
 /// What qualifies one excerpt: its headings, column header, formula, Word
 /// paragraphs and whether the workbook hides it.
-fn excerpt_details(excerpt: &DocumentExcerpt) -> Vec<String> {
+fn excerpt_details(excerpt: &DocumentExcerpt, style: Style) -> Vec<String> {
     let mut details = Vec::new();
     if !excerpt.heading_path.is_empty() {
-        details.push(format!("under {}", excerpt.heading_path.join(" / ")));
+        let headings: Vec<String> = (excerpt.heading_path.iter())
+            .map(|heading| style.name(heading))
+            .collect();
+        details.push(format!("under {}", headings.join(" / ")));
     }
     if let Some(header) = &excerpt.header {
         details.push(format!(
-            "column {:?} from {} ({})",
-            header.text,
+            "column {} from {} ({})",
+            label(&header.text, style),
             header.cell,
             header.basis.replace('_', " ")
         ));
@@ -263,7 +311,7 @@ fn excerpt_details(excerpt: &DocumentExcerpt) -> Vec<String> {
     if let Some(formula) = &excerpt.formula {
         details.push(format!(
             "formula {}{}",
-            formula.text,
+            style.name(&formula.text),
             if formula.cached {
                 ", showing its stored result"
             } else {
@@ -285,7 +333,7 @@ fn excerpt_details(excerpt: &DocumentExcerpt) -> Vec<String> {
 }
 
 /// What the reply left out or asks the reader to choose.
-fn notes(reply: &EvidenceReadReply) -> Vec<String> {
+fn notes(reply: &EvidenceReadReply, style: Style) -> Vec<String> {
     let mut notes = Vec::new();
     match &reply.result {
         EvidenceResult::Search(output) => {
@@ -306,25 +354,31 @@ fn notes(reply: &EvidenceReadReply) -> Vec<String> {
             ReadOutput::Code(read) => {
                 if read.truncated {
                     notes.push(format!(
-                        "The reply reached its byte limit. Continue with --lines {}:<end>.",
-                        read.lines.end + 1
+                        "The reply reached its byte limit. Continue with {}.",
+                        style.exact(&format!("--lines {}:<end>", read.lines.end + 1))
                     ));
                 }
             }
-            ReadOutput::Document(document) => document_notes(document, &mut notes),
+            ReadOutput::Document(document) => document_notes(document, style, &mut notes),
         },
         EvidenceResult::Overview(_) => {}
     }
     notes
 }
 
-fn document_notes(document: &DocumentReply, notes: &mut Vec<String>) {
+fn document_notes(document: &DocumentReply, style: Style, notes: &mut Vec<String>) {
     if matches!(document.outcome, DocumentOutcome::Ambiguous) {
         notes.push("More than one cell matches. Choose one range:".into());
         for candidate in &document.candidates {
             notes.push(format!(
-                "--sheet {:?} --range {} (column {:?} from {})",
-                candidate.sheet, candidate.range, candidate.header, candidate.header_cell
+                "{} (column {} from {})",
+                options(
+                    &[("--sheet", &candidate.sheet), ("--range", &candidate.range)],
+                    Shell::host(),
+                    style,
+                ),
+                label(&candidate.header, style),
+                candidate.header_cell
             ));
         }
     }
@@ -338,7 +392,7 @@ fn document_notes(document: &DocumentReply, notes: &mut Vec<String>) {
         let content: Vec<&str> = entry.content.iter().copied().map(unavailable).collect();
         notes.push(format!(
             "Not available at {}: {}.",
-            place(&entry.location, entry.cell.as_deref()),
+            place(&entry.location, entry.cell.as_deref(), style),
             content.join(", ")
         ));
     }
@@ -370,27 +424,40 @@ fn spelled(status: &ReadStatus, at: &Location, path: &str) -> String {
     }
 }
 
-fn result_place(result: &SearchResult) -> Option<String> {
+fn result_place(result: &SearchResult, style: Style) -> Option<String> {
     result
         .citation
         .as_ref()
-        .map(|citation| place(&citation.location, citation.cells.as_deref()))
+        .map(|citation| place(&citation.location, citation.cells.as_deref(), style))
+}
+
+/// A column header, which stands in quotes in plain text.
+fn label(header: &str, style: Style) -> String {
+    match style {
+        Style::Text => format!("{header:?}"),
+        Style::Markdown => style.name(header),
+    }
 }
 
 /// One original locator in words.
-fn place(location: &DocumentLocation, cell: Option<&str>) -> String {
+fn place(location: &DocumentLocation, cell: Option<&str>, style: Style) -> String {
     match location {
         DocumentLocation::Lines { start, end } if start == end => format!("line {start}"),
         DocumentLocation::Lines { start, end } => format!("lines {start} to {end}"),
         DocumentLocation::Block { number } => format!("paragraph {number}"),
         DocumentLocation::Slide { number } => format!("slide {number}"),
         DocumentLocation::TableRow { table, row } => format!("table {table}, row {row}"),
-        DocumentLocation::WorksheetRow { sheet, row } => match cell {
-            Some(cell) => format!("sheet {sheet}, {cell}"),
-            None => format!("sheet {sheet}, row {row}"),
-        },
+        DocumentLocation::WorksheetRow { sheet, row } => {
+            let sheet = style.name(sheet);
+            match cell {
+                Some(cell) => format!("sheet {sheet}, {cell}"),
+                None => format!("sheet {sheet}, row {row}"),
+            }
+        }
         DocumentLocation::Mapped { region } => match region {
-            RegionLocation::Embedded { region_id, .. } => format!("embedded region {region_id}"),
+            RegionLocation::Embedded { region_id, .. } => {
+                format!("embedded region {}", style.name(region_id))
+            }
             RegionLocation::NotebookCell {
                 position,
                 local_start_line,
@@ -443,51 +510,5 @@ const fn unavailable(kind: UnavailableKind) -> &'static str {
         UnavailableKind::Header => "column header",
         UnavailableKind::Cells => "some cells of the row",
         UnavailableKind::Formula => "formula",
-    }
-}
-
-/// The command of the next page: the one that ran, with its page token
-/// replaced. `None` when an argument is not text.
-pub(in crate::cli) fn next_command(
-    arguments: &[std::ffi::OsString],
-    token: &str,
-) -> Option<String> {
-    let mut line = vec!["airk".to_owned()];
-    let mut rest = arguments.iter();
-    while let Some(argument) = rest.next() {
-        let argument = argument.to_str()?;
-        match argument {
-            "--" => {
-                line.extend(["--continue".into(), shell_word(token), "--".into()]);
-                for argument in rest {
-                    line.push(shell_word(argument.to_str()?));
-                }
-                return Some(line.join(" "));
-            }
-            // A refreshed first page continues the snapshot it read.
-            "--refresh" => {}
-            "--continue" => {
-                rest.next();
-            }
-            _ if argument.starts_with("--continue=") => {}
-            _ => line.push(shell_word(argument)),
-        }
-    }
-    line.extend(["--continue".into(), shell_word(token)]);
-    Some(line.join(" "))
-}
-
-/// Quote one word for PowerShell on Windows and for a POSIX shell elsewhere.
-fn shell_word(word: &str) -> String {
-    let plain = !word.is_empty()
-        && word.chars().all(|character| {
-            character.is_alphanumeric() || matches!(character, '-' | '_' | '.' | '/' | ':' | '=')
-        });
-    if plain {
-        word.to_owned()
-    } else if cfg!(windows) {
-        format!("'{}'", word.replace('\'', "''"))
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
     }
 }

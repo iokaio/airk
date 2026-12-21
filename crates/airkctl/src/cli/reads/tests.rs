@@ -4,6 +4,7 @@
 use super::super::{Cli, Command, Io, run};
 use crate::contract::{
     ExitClass,
+    literal::Style,
     markdown::{MarkdownItem, MarkdownPage, gap_text, render},
     reads::{CheckedRead, ReadBase, ReadRequest, parse_select, parse_timeout, select_on_page},
     reply::{CliReply, Format, NativeData},
@@ -91,11 +92,11 @@ fn refusal(arguments: &[&str]) -> (String, String) {
 
 #[test]
 fn a_read_without_a_native_owner_exits_5_before_any_service_contact() {
-    let (code, stdout, stderr) = airk(&["overview", "--brief", "--json"]);
+    let (code, stdout, stderr) = airk(&["map", "write_payout_row", "--json"]);
     assert_eq!(code, ExitClass::UnsupportedCapability.code());
     assert_eq!(
         stdout,
-        "{\"schema\":\"airk.cli/1\",\"ok\":false,\"command\":\"overview\",\"error\":{\"code\":\"not_yet_served\",\"retryable\":false,\"message\":\"airk overview is not served by this build: its native read has not landed.\"}}\n"
+        "{\"schema\":\"airk.cli/1\",\"ok\":false,\"command\":\"map\",\"error\":{\"code\":\"not_yet_served\",\"retryable\":false,\"message\":\"airk map is not served by this build: its native read has not landed.\"}}\n"
     );
     assert_eq!(stderr, "");
     for read in [
@@ -124,6 +125,7 @@ fn a_served_read_without_an_installation_reports_it_in_one_envelope() {
             "--json",
         ][..],
         &["read", "src/csv.rs", "--lines", "81:97", "--json"],
+        &["overview", "--brief", "--json"],
     ] {
         let (code, stdout, stderr) = airk(read);
         assert_eq!(code, ExitClass::ServiceMissing.code(), "{read:?}");
@@ -1490,7 +1492,10 @@ fn coverage_gaps_say_what_is_missing_in_plain_words() {
         let mut status: Value = serde_json::from_str(PARTIAL_STATUS).unwrap();
         status["coverage_gaps"] = json!([gap]);
         let status: ReadStatus = serde_json::from_value(status).unwrap();
-        assert_eq!(gap_text(&status, &status.coverage_gaps[0]), text);
+        assert_eq!(
+            gap_text(&status, &status.coverage_gaps[0], Style::Text),
+            text
+        );
     }
 }
 
@@ -1512,9 +1517,20 @@ fn markdown_states_scope_revisions_gaps_freshness_and_the_subset() {
         "coverage_gaps": [
             {"reason": "scan_incomplete", "index_id": "idx_02020202020202020202020202020202"},
             {"reason": "restricted"}
+        ],
+        "index_freshness": "current",
+        "folders": [
+            {"index_id": "idx_01010101010101010101010101010101", "describes": "folder",
+             "state": "current", "checked_unix_ms": 1},
+            {"index_id": "idx_02020202020202020202020202020202", "describes": "folder",
+             "state": "current", "checked_unix_ms": 1}
         ]
     }))
     .unwrap();
+    let unstated = ReadStatus {
+        index_freshness: None,
+        ..status.clone()
+    };
     let items = [
         MarkdownItem {
             position: 1,
@@ -1538,7 +1554,6 @@ fn markdown_states_scope_revisions_gaps_freshness_and_the_subset() {
     let page = MarkdownPage {
         command: "search",
         status: &status,
-        freshness: Some(IndexFreshness::Current),
         total: Some(ResultTotal::AtLeast { count: 40 }),
         items: &items,
         selected: Some(&[1, 3]),
@@ -1546,7 +1561,7 @@ fn markdown_states_scope_revisions_gaps_freshness_and_the_subset() {
         notes: &["The filters hid matches in tests.".to_owned()],
     };
     let expected = format!(
-        "### AIRK search\n\n- Scope: `group:Payments`\n- Revisions: Exporter `airk-r1:{}:3:{}`; Specs `airk-r1:{}:9:{}`\n- Coverage: partial; gaps: scan incomplete in Specs; restricted\n- Index freshness: current\n- Total: at least 40\n- Subset: positions 1, 3 of 3 on this page\n- More results: a further page exists\n- Note: The filters hid matches in tests.\n\n**Position 1.** `src/csv.rs` lines 81 to 97 (`ref_42`)\n\n````text\nfn write_payout_row() {{\n    let date = ```settlement```;\n\n}}\n````\n\n**Position 3.** Payments.xlsx, sheet Payouts, D18 (`ref_43`)\n\n```text\nSettlement date\n```\n",
+        "### AIRK search\n\n- Scope: `group:Payments`\n- Revisions: `Exporter` `airk-r1:{}:3:{}`; `Specs` `airk-r1:{}:9:{}`\n- Coverage: partial; gaps: scan incomplete in `Specs`; restricted\n- Index freshness: current\n- Total: at least 40\n- Subset: positions 1, 3 of 3 on this page\n- More results: a further page exists\n- Note: The filters hid matches in tests.\n\n**Position 1.** `src/csv.rs` lines 81 to 97 (`ref_42`)\n\n````text\nfn write_payout_row() {{\n    let date = ```settlement```;\n\n}}\n````\n\n**Position 3.** Payments.xlsx, sheet Payouts, D18 (`ref_43`)\n\n```text\nSettlement date\n```\n",
         "1a".repeat(16),
         "2b".repeat(32),
         "3c".repeat(16),
@@ -1555,10 +1570,10 @@ fn markdown_states_scope_revisions_gaps_freshness_and_the_subset() {
     assert_eq!(render(&page), expected);
 
     let empty = MarkdownPage {
+        status: &unstated,
         items: &[],
         selected: None,
         more: false,
-        freshness: None,
         total: None,
         notes: &[],
         ..page
@@ -1566,7 +1581,7 @@ fn markdown_states_scope_revisions_gaps_freshness_and_the_subset() {
     let rendered = render(&empty);
     assert!(
         rendered.ends_with(
-            "- Coverage: partial; gaps: scan incomplete in Specs; restricted\n\nNo results.\n"
+            "- Coverage: partial; gaps: scan incomplete in `Specs`; restricted\n\nNo results.\n"
         ),
         "{rendered}"
     );
@@ -1581,10 +1596,10 @@ fn markdown_states_scope_revisions_gaps_freshness_and_the_subset() {
         })
         .collect();
     let subset = MarkdownPage {
+        status: &status,
         items: &wide,
         selected: Some(&[4, 12]),
         more: false,
-        freshness: Some(IndexFreshness::Current),
         notes: &[],
         ..page
     };

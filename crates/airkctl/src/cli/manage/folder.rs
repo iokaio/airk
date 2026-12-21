@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `airk folder`: the folders in the library, their setup and their settings.
 use super::{
-    super::{Context, Selection, reads},
+    super::{
+        Context, Selection,
+        printed::{Shell, next_page},
+        reads,
+    },
     Answer, Catalog, JsonOutput, Native, Outcome, Pages, connect, finish, index, internal, refused,
     review::{self, Change, Edit, ReviewOptions, Terminal},
     shown_path, value,
@@ -600,6 +604,9 @@ fn remove(
     })
 }
 
+/// The command that [`tree`] runs.
+const TREE: &str = "folder tree";
+
 fn tree(cx: &mut Context, selection: &Selection, command: TreeCommand) -> Outcome {
     let scope = command.scope.parse()?;
     let timeout = command.timeout.as_deref().map(parse_timeout).transpose()?;
@@ -611,6 +618,7 @@ fn tree(cx: &mut Context, selection: &Selection, command: TreeCommand) -> Outcom
         .map_err(|error| CliFailure::usage("invalid_location", &format!("--parent: {error}.")))?;
     let request = reads::tree_request(
         cx,
+        TREE,
         &scope,
         LocationTreeInput {
             parent,
@@ -626,15 +634,15 @@ fn tree(cx: &mut Context, selection: &Selection, command: TreeCommand) -> Outcom
         request: Box::new(request),
     })?;
     let ControlResponse::LocationTree { reply } = response else {
-        return Err(super::refusal(&response));
+        return Err(reads::scoped(super::refusal(&response), TREE));
     };
     tree_answer(&reply, |token| {
-        reads::next_command(&selection.arguments, token)
+        next_page(&selection.arguments, token, Shell::host())
     })
 }
 
 /// The tree page as one document, and as indented rows.
-fn tree_answer(reply: &LocationTreeReply, next: impl Fn(&str) -> Option<String>) -> Outcome {
+fn tree_answer(reply: &LocationTreeReply, next: impl Fn(&str) -> String) -> Outcome {
     let data = NativeData::project(
         &reply.status,
         json!({"rows": value(&reply.rows)?, "total": value(&reply.total)?}),
@@ -670,7 +678,7 @@ fn tree_answer(reply: &LocationTreeReply, next: impl Fn(&str) -> Option<String>)
         reply.rows.len(),
         total_text(reply.total)
     ));
-    if let Some(next) = reply.continuation.as_deref().and_then(next) {
+    if let Some(next) = reply.continuation.as_deref().map(next) {
         text.push_str(&format!("Next page: {next}\n"));
     }
     Ok(Answer { data, text })

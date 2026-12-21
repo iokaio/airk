@@ -13,7 +13,7 @@ use airk_core::{
     evidence_read::{MAX_READ_LINES, MAX_REPLY_BYTES, MIN_REPLY_BYTES},
     index_catalog::{label, relative_path},
     location_selection::{LocationRequest, LocationSelector},
-    project_profile::{ProfileFocus, RelationshipFocus},
+    project_profile::{MAX_CLAIM_TEXT, ProfileFocus, RelationshipFocus},
     result_page::{
         HitKind, MAP_PAGE, MAX_PAGE, MatchMode, ResultCategory, ResultFilters, ResultOrder,
         SEARCH_PAGE,
@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
-/// Bytes in a target, change description or component. A query keeps the
-/// native limit, [`MAX_QUERY_BYTES`].
+/// Bytes in a target or change description. A query and a component keep their
+/// native limits, [`MAX_QUERY_BYTES`] and [`MAX_CLAIM_TEXT`].
 pub const MAX_READ_TEXT_BYTES: usize = 4_096;
 /// Bytes in an opaque continuation, citation reference or document path.
 pub const MAX_TOKEN_BYTES: usize = 4_096;
@@ -460,7 +460,7 @@ impl ReadRequest {
                     ));
                 }
                 if let Some(component) = &args.component {
-                    text("component", component, MAX_READ_TEXT_BYTES)?;
+                    text("component", component, MAX_CLAIM_TEXT)?;
                 }
                 if let Some(at) = &args.at {
                     document_path("--at", at)?;
@@ -895,10 +895,19 @@ pub fn map_target_required() -> CliFailure {
     .with_hint("airk overview")
 }
 
+/// The scope and time options as the caller wrote them, for a follow-up
+/// command that repeats them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TypedOptions {
+    pub scope: ScopeOptions,
+    pub timeout: Option<String>,
+}
+
 /// A checked single read, ready for its native method.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CheckedRead {
     pub request: ReadRequest,
+    pub typed: TypedOptions,
     pub scope: ScopeRequest,
     pub refresh: bool,
     pub select: Option<Vec<usize>>,

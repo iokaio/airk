@@ -250,9 +250,7 @@ fn a_tree_page_is_rows_and_a_next_command() {
     }))
     .unwrap();
     let answer = tree_answer(&reply, |token| {
-        Some(format!(
-            "airk folder tree --in Everything --continue {token}"
-        ))
+        format!("airk folder tree --in Everything --continue {token}")
     })
     .unwrap();
     assert_eq!(

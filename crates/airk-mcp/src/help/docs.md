@@ -421,7 +421,7 @@ The budget follows the index size: under 500 files 1,000 tokens; under 5,000 fil
 title: How do I see what a project contains?
 words: airk overview, airk map, show map, preview map, print map, map command, project summary, session map
 
-Run `airk overview --in FOLDER-OR-GROUP` for the stack, the components, the interfaces, the tests and the gaps, with citations. Add `--brief` for a short version, `--focus tests` for one part and `--json` for the complete result. To start from a known file, add `--at PATH`.
+Run `airk overview --in FOLDER-OR-GROUP` for the stack, the components, the dependencies, the tests, the guidance, the requirements and the gaps, with citations. Add `--brief` for a short version, `--focus tests` for one part and `--json` for the complete result. To start from a known file, add `--at PATH`.
 
 To see what a change to one name or file touches, use `airk map TARGET --in FOLDER-OR-GROUP`. The session map that an agent reads is controlled in Agent settings.
 

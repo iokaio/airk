@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The native side of `search` and `read` (read contract sections 5 and 7).
+//! The native side of `search`, `read` and `overview` (read contract sections
+//! 5, 7 and 8).
 //!
 //! A checked request becomes one [`EvidenceReadRequest`] on the protected
 //! pipe. The reply is projected once into `data`, observed for `--strict`,
-//! and shown by [`super::view`]. `overview`, `map`, `verify`, `read --ref`
-//! and `read --outline` have no native owner in this build and exit 5.
+//! and shown by [`super::view`]. `map`, `verify`, `read --ref` and
+//! `read --outline` have no native owner in this build and exit 5.
 use super::super::{VERSION, manage::Native, read_context::InvocationReadContext};
 use crate::contract::{
     ErrorLine, ExitClass,
     batch::{BatchReader, BatchRequest, LineOutcome},
     reads::{
-        ReadArgs, ReadBase, ReadRequest, ScopeRequest, SearchArgs, line_range, location_selector,
+        OverviewArgs, ReadArgs, ReadBase, ReadRequest, ScopeRequest, SearchArgs, line_range,
+        location_selector,
     },
     reply::{CliError, CliFailure, NativeData},
     strict::{self, StrictObservation},
@@ -23,6 +25,7 @@ use airk_core::{
     },
     identity::Incarnation,
     location_tree::RequestedLimits,
+    project_profile::{PROFILE_PAGE, ProfileRequest},
     read_attempt::{ReadAttemptBudget, ReadClock, read_budget_for_tool},
     read_scope::EvidenceBase,
     service::{ControlMethod, ControlResponse},
@@ -48,10 +51,31 @@ pub(super) fn operation(request: &ReadRequest) -> Result<EvidenceOperation, CliF
     match request {
         ReadRequest::Search(args) => search(args).map(EvidenceOperation::Search),
         ReadRequest::Read(args) => read(args).map(EvidenceOperation::Read),
-        ReadRequest::Overview(_) | ReadRequest::Map(_) | ReadRequest::Verify(_) => {
-            Err(not_yet_served(request.command()))
-        }
+        ReadRequest::Overview(args) => overview(args).map(EvidenceOperation::Overview),
+        ReadRequest::Map(_) | ReadRequest::Verify(_) => Err(not_yet_served(request.command())),
     }
+}
+
+/// `--detail` has no native field: an overview always has its rules and
+/// citations. The command line has no page size either.
+fn overview(args: &OverviewArgs) -> Result<ProfileRequest, CliFailure> {
+    let active_path = args
+        .at
+        .as_deref()
+        .map(location_selector)
+        .transpose()
+        .map_err(|error| CliFailure::usage("invalid_location", &format!("--at: {error}.")))?;
+    let request = ProfileRequest {
+        component: args.component.clone(),
+        active_path,
+        focus: args.focus,
+        brief: args.brief,
+        limit: PROFILE_PAGE,
+    };
+    request
+        .validate()
+        .map_err(|error| CliFailure::usage("invalid_argument", &sentence(&error.to_string())))?;
+    Ok(request)
 }
 
 fn search(args: &SearchArgs) -> Result<SearchInput, CliFailure> {
@@ -116,6 +140,7 @@ fn continuation(request: &ReadRequest) -> Option<&str> {
 /// The base a scope names. With none, the working directory: the service uses
 /// its saved default, then the only folder that covers it.
 pub(super) fn base(
+    command: &str,
     scope: &ScopeRequest,
     working: impl FnOnce() -> std::io::Result<std::path::PathBuf>,
 ) -> Result<EvidenceBase, CliFailure> {
@@ -140,7 +165,7 @@ pub(super) fn base(
                             "The working directory cannot be read, so this read needs a folder or group.",
                         ),
                     )
-                    .with_hint("airk search <query> --in <folder-or-group>")
+                    .with_hint(&with_scope(command))
                 })?;
             EvidenceBase::Workspace { path }
         }
@@ -367,13 +392,10 @@ fn refused(error: EvidenceReadError) -> Refused {
     }
     let hint = hint.or_else(|| {
         match EvidenceRefused::from_code(&error.code)? {
-            EvidenceRefused::ScopeRequired => Some(
-                "airk search <query> --in <folder-or-group>, or save a default with airk group default --workspace <path> --in <folder-or-group>",
-            ),
             EvidenceRefused::ScopeNameUnknown => Some("airk folder list"),
-            EvidenceRefused::ScopeNameAmbiguous => {
-                Some("Write folder:<name> or group:<name>, or use the stable ID from airk folder list.")
-            }
+            EvidenceRefused::ScopeNameAmbiguous => Some(
+                "Write folder:<name> or group:<name>, or use the stable ID from airk folder list.",
+            ),
             EvidenceRefused::RepositoryNotFound | EvidenceRefused::RepositoryUnresolved => {
                 Some("airk folder tree --in <folder> --repos-only")
             }
@@ -397,6 +419,31 @@ fn refused(error: EvidenceReadError) -> Refused {
         failure,
         context: error.context,
     }
+}
+
+/// `command` as it is written with its scope.
+pub(super) fn with_scope(command: &str) -> String {
+    let value = match command {
+        "search" => " <query>",
+        "read" => " <path>",
+        "map" => " <target>",
+        "verify" => " <citation>",
+        "batch" => " --input <file>",
+        _ => "",
+    };
+    format!("airk {command}{value} --in <folder-or-group>")
+}
+
+/// A failure of `command`: when the service asks for a scope, the hint shows
+/// how the command that was used names one.
+pub(in crate::cli) fn scoped(failure: CliFailure, command: &str) -> CliFailure {
+    if failure.error.code != EvidenceRefused::ScopeRequired.code() {
+        return failure;
+    }
+    failure.with_hint(&format!(
+        "{}, or save a default with airk group default --workspace <path> --in <folder-or-group>",
+        with_scope(command)
+    ))
 }
 
 /// A service message as one sentence: a capital first letter and a full stop.
@@ -539,7 +586,7 @@ impl BatchReader for Lines<'_> {
                 context: Some(reply.context),
             },
             Err(refused) => LineOutcome {
-                reply: Err(refused.failure),
+                reply: Err(scoped(refused.failure, "batch")),
                 context: refused.context,
             },
         }

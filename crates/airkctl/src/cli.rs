@@ -117,7 +117,7 @@ enum Command {
     Read(Box<reads::ReadCommand>),
     /// Map what a change to a target touches: edit sites, requirements, tests and consumers.
     Map(Box<reads::MapCommand>),
-    /// Summarize a project: stack, components, interfaces, tests, decisions and gaps, with citations.
+    /// Summarize a project: stack, components, dependencies, tests, guidance, requirements and gaps, with citations.
     Overview(Box<reads::OverviewCommand>),
     /// Recheck a citation's scope, revision and saved source bytes.
     Verify(Box<reads::VerifyCommand>),
@@ -1334,6 +1334,7 @@ mod manage;
 mod online_admission;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 mod portable_fixture;
+mod printed;
 mod private;
 mod reads;
 #[cfg(all(test, windows))]

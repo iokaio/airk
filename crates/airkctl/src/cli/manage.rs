@@ -393,19 +393,20 @@ impl Catalog {
                 Some(index) if whole(member, &pages.sources(member.index_id)?) => {
                     folders.push(self.entry(index));
                 }
-                _ => partial.push(self.name_of(member.index_id)),
+                _ => partial.push(member.index_id),
             }
         }
         if let Some(first) = partial.first() {
+            let names: Vec<_> = partial.iter().map(|id| self.name_of(*id)).collect();
             return Err(refused(
                 "partial_group",
                 &format!(
                     "The group {:?} holds only parts of {}. This command covers whole folders, so name each folder with --in.",
                     group.name,
-                    partial.join(", ")
+                    names.join(", ")
                 ),
             )
-            .with_hint(&format!("airk index status --in \"folder:{first}\"")));
+            .with_hint(&format!("airk index status --in {first}")));
         }
         if folders.is_empty() {
             return Err(refused(

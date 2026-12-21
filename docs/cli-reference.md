@@ -73,7 +73,7 @@ Commands:
   search      Search code and documents; results carry original locators, revisions and citations
   read        Read a bounded original passage of an indexed document, or reopen a citation
   map         Map what a change to a target touches: edit sites, requirements, tests and consumers
-  overview    Summarize a project: stack, components, interfaces, tests, decisions and gaps, with citations
+  overview    Summarize a project: stack, components, dependencies, tests, guidance, requirements and gaps, with citations
   verify      Recheck a citation's scope, revision and saved source bytes
   batch       Run read requests from newline-delimited JSON under one scope and deadline
   folder      Add, list and change the folders AIRK indexes
@@ -1134,7 +1134,7 @@ Options:
 ## airk overview
 
 ```text
-Summarize a project: stack, components, interfaces, tests, decisions and gaps, with citations
+Summarize a project: stack, components, dependencies, tests, guidance, requirements and gaps, with citations
 
 Usage: airk overview [OPTIONS] [COMPONENT]
 

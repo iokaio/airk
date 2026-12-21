@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! T09a: the overview through a running service, real workers and the
-//! protected pipe. Group 0 holds `api` of folders 0 and 1, so everything else
-//! in those folders is outside each selection here. Every expectation is
-//! written from the files that a test saves.
+//! T09a and T09b: the overview through a running service, real workers, the
+//! protected pipe and the public command. Group 0 holds `api` of folders 0
+//! and 1, so everything else in those folders is outside each selection here.
+//! Every expectation is written from the files that a test saves.
 use super::{
     super::*,
     evidence_delivery::{Gate, ask},
@@ -476,5 +476,87 @@ async fn an_overview_names_the_folder_that_has_no_index() -> Result<()> {
 
     alone["operation"]["input"] = json!({"active_path": {"path": "api/Cargo.toml"}});
     fixed(&refusal(&fixture, alone).await?);
+    Ok(())
+}
+
+/// The public `airk overview` prints one real reply as text, Markdown and
+/// JSON, and a briefing within its budget. Each has the native claims.
+#[tokio::test]
+async fn the_public_command_prints_a_real_overview_in_every_format() -> Result<()> {
+    let (fixture, _service) = payouts().await?;
+    let native = found(&fixture, overview(&fixture, json!({}))).await?;
+    let native = profile(&native)?;
+    let run = async |options: &[&str]| -> Result<String> {
+        let scope = ["overview", "--in", "group:Fictional Project 0"];
+        let output = public(&fixture, &[&scope[..], options].concat()).await?;
+        let stderr = String::from_utf8(output.stderr)?;
+        ensure!(output.status.success(), "{options:?}: {stderr}");
+        assert_eq!(stderr, "", "{options:?}");
+        let stdout = String::from_utf8(output.stdout)?;
+        for withheld in ["withheld", "impl", "7.7.7"] {
+            ensure!(!stdout.contains(withheld), "{withheld} is named: {stdout}");
+        }
+        Ok(stdout)
+    };
+    let data = |stdout: &str| -> Result<Value> {
+        let mut document: Value = serde_json::from_str(stdout)?;
+        assert_eq!(document["command"], "overview");
+        assert_eq!(document["ok"], true);
+        Ok(document["data"].take())
+    };
+
+    let printed = data(&run(&["--json"]).await?)?;
+    let expected = serde_json::to_value(native)?;
+    for (name, value) in expected.as_object().context("an object")? {
+        assert_eq!(printed.get(name), Some(value), "{name}");
+    }
+
+    let text = run(&[]).await?;
+    ensure!(
+        text.starts_with("AIRK overview\nScope       group:Fictional Project 0\n"),
+        "{text}"
+    );
+    let markdown = run(&["--markdown"]).await?;
+    ensure!(
+        markdown.starts_with("### AIRK overview\n\n- Scope: `group:Fictional Project 0`\n"),
+        "{markdown}"
+    );
+    assert_eq!(
+        markdown.matches("\n**Claim ").count(),
+        native.claims.len(),
+        "{markdown}"
+    );
+    let components = "Components (2 on this page)\n";
+    ensure!(text.contains(&format!("\n{components}")), "{text}");
+    ensure!(
+        markdown.contains(&format!("\n#### {components}")),
+        "{markdown}"
+    );
+    for name in ["payout-api", "export-api"] {
+        ensure!(text.contains(&format!(". {name} (component at ")), "{text}");
+        ensure!(
+            markdown.contains(&format!("** `{name}` (component at `")),
+            "{markdown}"
+        );
+    }
+    let outside = "depends on a target outside the selection (not named)\n";
+    ensure!(
+        text.contains(outside) && markdown.contains(outside),
+        "{text}"
+    );
+
+    // The follow-up names the service and the group as a shell reads them.
+    let focused = run(&["--focus", "components"]).await?;
+    let back = format!(
+        "\nBack        airk --service-runtime-dir '{}' overview --in 'group:Fictional Project 0'\n",
+        fixture.control.display()
+    );
+    ensure!(focused.contains(&back), "{back}\nin\n{focused}");
+
+    ensure!(run(&["--brief"]).await?.starts_with("AIRK briefing\n"));
+    let brief = data(&run(&["--brief", "--json"]).await?)?;
+    assert_eq!(brief["schema"], "airk.profile/1");
+    let length = serde_json::to_string(&brief)?.len();
+    ensure!(length <= 4_096, "the briefing prints {length} bytes");
     Ok(())
 }

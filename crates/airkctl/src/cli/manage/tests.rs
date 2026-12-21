@@ -911,6 +911,8 @@ fn a_group_expands_to_whole_folders_or_is_refused() {
     let partial = expand(&native, "Specs").unwrap_err();
     assert_eq!(partial.error.code, "partial_group");
     assert!(partial.error.message.contains("only parts of Docs"));
+    let check = format!("airk index status --in {DOCS}");
+    assert_eq!(partial.error.hint, Some(check), "an ID needs no quoting");
 
     // Each of these leaves a part of Docs out.
     let docs = |rules: Vec<GroupRule>| {

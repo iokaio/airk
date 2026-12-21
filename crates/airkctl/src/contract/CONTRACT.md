@@ -152,6 +152,45 @@ limits.
 **Markdown.** Each item is a bold `Position N.` label with its title and
 reference, then an unindented fenced block longer than any backtick run in
 the text. A subset keeps the selected source positions, such as 4 and 12.
+Every name, header, formula and copied option of a page stands in a code span,
+and a hidden character in it is a visible escape.
+
+**Overview.** `overview` sends one native `overview` with 8 claims for each
+section on a page; the command line has no other page size. A component has at
+most 1,024 bytes. `--detail` changes nothing, because each claim always has its
+rule and citations. JSON is the native output at one level. Text and Markdown
+come from one renderer, `cli/reads/overview.rs`, for the detail and for
+`--brief`:
+
+- Claims stand below the section that each one names, with their position in
+  the reply. A `requirement_location` that is `uninspected` stands below
+  "Office files to check" and has no citation.
+- A total is printed as `exactly N`, `at least N` or an unknown total. A page
+  with fewer candidates than the request has says both numbers.
+- `Next`, `Back` and `More` are commands that repeat this request with its
+  scope, time limit, controls and explicit service. Each is parsed again before
+  it is printed. A request that no command can repeat is printed whole, with
+  the reason.
+- Every value from the reply is printed literally. Hidden characters are
+  written as visible escapes.
+- The freshness line is the one of `search` and `read`: the least certain
+  state, the number of changed files when it was measured, and whether a state
+  describes only the selected part. With several folders it names each one,
+  unless all are current as a whole. Only the JSON has, for each folder, the
+  reason, the time of the check, the time of the last full comparison, the job
+  and the failure.
+
+**Printed commands.** Every command with a value of the user that AIRK prints
+to run again comes from `cli/printed.rs`: the next page of `search`, `read` and
+`folder tree`, the follow-ups of `overview`, `--confirm` after a preview and the
+`--sheet` choices of a read. It quotes for PowerShell on Windows and for a POSIX
+shell elsewhere. PowerShell can change an argument that is empty, holds a double
+quote, or has whitespace and ends with a backslash. Such a command is not
+printed: the reason and the complete request stand in its place. An argument
+that is not Unicode, such as a service folder, stays exact: a POSIX command
+writes its bytes as `$'…\xHH…'`, and on Windows the request shows each unpaired
+UTF-16 unit as `\uXXXX` and a literal backslash as `\\`. The hint of
+`scope_required` shows the command that was used, for a batch line `airk batch`.
 
 **Strict.** Search, map and overview need complete coverage, current index
 freshness and every returned citation verified. `read` and `verify` need
@@ -240,7 +279,7 @@ and `remove`, and `group create`, `edit` and `remove`, are reviewed:
 | Preview | `--preview` | The native preview and a `request_id`. Nothing changes |
 | Apply | the same command and arguments with `--apply <request_id>` | The service reviews the change again. It is applied only if the review digest is unchanged |
 | Confirm | `--confirm <current name>` with `--apply` | Required when the preview's `confirm` is not null: a removal, or an exclusion from a folder |
-| Terminal | the command alone | Shows the change and asks. Only `y` or `yes` applies it. A removal asks for the name |
+| Terminal | the command alone | Shows the change and asks. Only `y` or `yes` applies it. A removal asks for the name: the question shows a hidden character as an escape, and the answer must be the exact name, with only its line ending removed |
 | No terminal | the command alone | `review_required` (exit 1), before any service contact |
 
 `request_id` is `req_` and lower-case hexadecimal digits: the kind of

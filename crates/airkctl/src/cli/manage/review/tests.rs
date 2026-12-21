@@ -697,7 +697,7 @@ fn a_destructive_change_asks_for_the_name() {
     };
     let native = Library::new();
     let shown = remove(&native, Step::Preview, "").0.unwrap();
-    assert!(shown.text.ends_with(" --confirm \"Specs\"\n"));
+    assert!(shown.text.ends_with(" --confirm Specs\n"));
     let document = data(Ok(shown));
     assert_eq!(document["confirm"], "Specs");
     let id = document["request_id"].as_str().unwrap();
@@ -985,4 +985,92 @@ fn unknown_apply_replay_never_starts_or_runs_past_the_deadline() {
     )
     .err();
     assert_eq!(error, Some("fixture_service_unavailable"));
+}
+
+/// The name of a folder or group can hold what PowerShell changes. The command
+/// then says how to answer the question at the terminal, which takes any name.
+#[test]
+fn a_confirmation_carries_the_exact_name_or_shows_it() {
+    use crate::cli::printed::tests::{CHANGED, REASON, disclosed, words};
+    let id: RequestId = preview(&Library::new()).parse().unwrap();
+    for name in CHANGED.into_iter().chain(["it's Payments"]) {
+        let applied = ["--apply", &id.to_string(), "--confirm", name].map(str::to_owned);
+        for shell in [Shell::Posix, Shell::PowerShell] {
+            let shown = next(&id, Some(name), shell);
+            if shell == Shell::PowerShell && CHANGED.contains(&name) {
+                let request = shown
+                    .strip_prefix("Nothing was changed. To apply it, run the same command without --preview and type the name when it asks.\nWith --apply, ")
+                    .unwrap_or_else(|| panic!("{shown}"));
+                assert_eq!(
+                    disclosed(request, REASON),
+                    json!({"apply": id.to_string(), "confirm": name})
+                );
+            } else {
+                let line = shown
+                    .strip_prefix(
+                        "Nothing was changed. To apply it, run the same command with:\n  ",
+                    )
+                    .unwrap_or_else(|| panic!("{shown}"));
+                assert_eq!(words(line.trim_end(), shell), applied);
+            }
+        }
+    }
+    for shell in [Shell::Posix, Shell::PowerShell] {
+        assert_eq!(
+            unconfirmed("Specs", shell),
+            "To apply this change, add --confirm Specs."
+        );
+    }
+    assert_eq!(
+        unconfirmed(CHANGED[0], Shell::Posix),
+        "To apply this change, add --confirm 'say \"hi\"'."
+    );
+    let refused = unconfirmed(CHANGED[0], Shell::PowerShell);
+    let request = refused
+        .strip_prefix("To apply this change, run the command without --apply and type the name when it asks. With --apply, ")
+        .unwrap_or_else(|| panic!("{refused}"));
+    assert_eq!(disclosed(request, REASON), json!({"confirm": CHANGED[0]}));
+}
+
+/// The question shows every character of the name, and takes the name itself:
+/// only the line ending is no part of the answer.
+#[test]
+fn a_named_question_shows_escapes_and_takes_the_exact_name() {
+    let ask = |name: &str, answer: &str| {
+        let mut shown = Vec::new();
+        let agreed = Terminal {
+            input: &mut answer.as_bytes(),
+            output: &mut shown,
+        }
+        .agrees("", Some(name))
+        .is_ok();
+        (agreed, String::from_utf8(shown).unwrap())
+    };
+    let name = " say \"hi\"\u{202E}";
+    let question = "Type \" say \\\"hi\\\"\\u{202e}\", with the character itself for each escape, to apply this change: ";
+    for (answer, agreed) in [
+        (format!("{name}\n"), true),
+        (format!("{name}\r\n"), true),
+        (format!("{}\n", name.trim()), false),
+        (format!("{name} \n"), false),
+        (format!("{name}\r\r\n"), false),
+        (" say \\\"hi\\\"\\u{202e}\n".to_owned(), false),
+    ] {
+        assert_eq!(
+            ask(name, &answer),
+            (agreed, question.to_owned()),
+            "{answer:?}"
+        );
+    }
+    assert_eq!(
+        ask("Specs", "Specs\n"),
+        (true, "Type \"Specs\" to apply this change: ".to_owned())
+    );
+    // The answer to the plain question may have spaces around it.
+    let mut shown = Vec::new();
+    let mut terminal = Terminal {
+        input: &mut " Yes \r\n".as_bytes(),
+        output: &mut shown,
+    };
+    assert!(terminal.agrees("", None).is_ok());
 }

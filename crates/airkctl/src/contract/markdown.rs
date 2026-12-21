@@ -4,9 +4,11 @@
 //! The preview always states the scope, the revision of every folder it read,
 //! coverage and its gaps, and index freshness when the reply carries it. With
 //! `--select` it says that it shows a subset of the page and which positions.
+use super::literal::{Style, code, literal};
 use airk_core::{
     evidence_report::{CoverageGap, CoverageState, ReadStatus, UnavailableCause},
-    index_freshness::IndexFreshness,
+    index_catalog::IndexId,
+    index_freshness::{FolderFreshness, FreshnessCoverage, IndexFreshness},
     result_page::ResultTotal,
 };
 use std::fmt::Write;
@@ -29,7 +31,6 @@ pub struct MarkdownItem {
 pub struct MarkdownPage<'a> {
     pub command: &'a str,
     pub status: &'a ReadStatus,
-    pub freshness: Option<IndexFreshness>,
     /// How many results the whole question has. A read has no total.
     pub total: Option<ResultTotal>,
     pub items: &'a [MarkdownItem],
@@ -46,12 +47,18 @@ pub struct MarkdownPage<'a> {
 pub fn render(page: &MarkdownPage) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "### AIRK {}\n", page.command);
-    let _ = writeln!(out, "- Scope: {}", code(&page.status.scope));
+    let _ = writeln!(out, "- Scope: {}", Style::Markdown.name(&page.status.scope));
     let revisions: Vec<String> = page
         .status
         .members
         .iter()
-        .map(|member| format!("{} {}", member.name, code(&member.revision.to_string())))
+        .map(|member| {
+            format!(
+                "{} {}",
+                Style::Markdown.name(&member.name),
+                code(&member.revision.to_string())
+            )
+        })
         .collect();
     let _ = writeln!(
         out,
@@ -71,13 +78,15 @@ pub fn render(page: &MarkdownPage) -> String {
                 .status
                 .coverage_gaps
                 .iter()
-                .map(|gap| gap_text(page.status, gap))
+                .map(|gap| gap_text(page.status, gap, Style::Markdown))
                 .collect();
             let _ = writeln!(out, "- Coverage: partial; gaps: {}", gaps.join("; "));
         }
     }
-    if let Some(freshness) = page.freshness {
-        let _ = writeln!(out, "- Index freshness: {}", freshness_text(freshness));
+    if let Some(freshness) = freshness_text(page.status, |index_id| {
+        Style::Markdown.name(&member_name(page.status, index_id))
+    }) {
+        let _ = writeln!(out, "- Index freshness: {freshness}");
     }
     if let Some(total) = page.total {
         let _ = writeln!(out, "- Total: {}", total_text(total));
@@ -126,14 +135,17 @@ pub fn render(page: &MarkdownPage) -> String {
     out
 }
 
-pub fn gap_text(status: &ReadStatus, gap: &CoverageGap) -> String {
-    let member = |index| {
-        status
-            .members
-            .iter()
-            .find(|member| member.index_id == index)
-            .map_or_else(|| index.to_string(), |member| member.name.clone())
-    };
+/// The name of a folder of this reply, or its ID.
+pub fn member_name(status: &ReadStatus, index_id: IndexId) -> String {
+    status
+        .members
+        .iter()
+        .find(|member| member.index_id == index_id)
+        .map_or_else(|| index_id.to_string(), |member| member.name.clone())
+}
+
+pub fn gap_text(status: &ReadStatus, gap: &CoverageGap, style: Style) -> String {
+    let member = |index_id| style.name(&member_name(status, index_id));
     match gap {
         CoverageGap::MemberUnavailable { index_id, cause } => match cause {
             Some(UnavailableCause::NotIndexed) => format!(
@@ -145,7 +157,7 @@ pub fn gap_text(status: &ReadStatus, gap: &CoverageGap) -> String {
         CoverageGap::RepositoryUncertain { at } => {
             format!(
                 "uncertain repository boundary at {} in {}",
-                code(&at.path),
+                code(&literal(&at.path)),
                 member(at.index_id)
             )
         }
@@ -170,7 +182,55 @@ pub fn gap_text(status: &ReadStatus, gap: &CoverageGap) -> String {
     }
 }
 
-pub const fn freshness_text(freshness: IndexFreshness) -> &'static str {
+/// The freshness line of every read: the least certain state and, when any
+/// folder says more than that, each folder with its state. `name` shows a
+/// folder on this page. The dates, the reason, the job and the failure behind
+/// a state are in the JSON only.
+pub fn freshness_text(status: &ReadStatus, name: impl Fn(IndexId) -> String) -> Option<String> {
+    let least = status.index_freshness?;
+    let folders: &[FolderFreshness] = &status.folders;
+    if let [folder] = folders
+        && folder.state == least
+    {
+        return Some(folder_freshness(folder));
+    }
+    let state = state_text(least);
+    let plain = folders.iter().all(|folder| {
+        folder.state == IndexFreshness::Current
+            && folder.describes == FreshnessCoverage::Folder
+            && folder.changes.is_none()
+    });
+    if plain {
+        return Some(state.to_owned());
+    }
+    let folders: Vec<String> = folders
+        .iter()
+        .map(|folder| {
+            let name = folder.index_id.map_or_else(|| "a folder".to_owned(), &name);
+            format!("{name} {}", folder_freshness(folder))
+        })
+        .collect();
+    Some(format!("{state} ({})", folders.join("; ")))
+}
+
+/// One folder's state, how many files changed when that was measured, and
+/// whether it describes only the part of the folder that this read may see.
+fn folder_freshness(folder: &FolderFreshness) -> String {
+    let mut text = state_text(folder.state).to_owned();
+    match folder.changes {
+        Some(1) => text.push_str(", 1 changed file"),
+        Some(files) => {
+            let _ = write!(text, ", {files} changed files");
+        }
+        None => {}
+    }
+    if folder.describes == FreshnessCoverage::Selection {
+        text.push_str(", for the selected part only");
+    }
+    text
+}
+
+const fn state_text(freshness: IndexFreshness) -> &'static str {
     match freshness {
         IndexFreshness::Unknown => "unknown",
         IndexFreshness::ChangesDetected => "changes detected",
@@ -184,17 +244,6 @@ pub fn total_text(total: ResultTotal) -> String {
         ResultTotal::Exact { count } => count.to_string(),
         ResultTotal::AtLeast { count } => format!("at least {count}"),
         ResultTotal::Unknown {} => "unknown".into(),
-    }
-}
-
-/// Inline code that survives backticks in the value.
-pub fn code(value: &str) -> String {
-    let longest = longest_run(value);
-    let ticks = "`".repeat(longest + 1);
-    if longest == 0 {
-        format!("{ticks}{value}{ticks}")
-    } else {
-        format!("{ticks} {value} {ticks}")
     }
 }
 

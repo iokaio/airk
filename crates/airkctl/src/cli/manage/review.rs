@@ -20,11 +20,13 @@
 //! the present epoch without a receipt was not applied, and an older one may
 //! have been.
 use super::{
+    super::printed::{Shell, line, option, unrepeatable, visible_json},
     Answer, Catalog, Native, Outcome, Pages, internal, refusal, refused, shown_path, uncertain,
     value,
 };
 use crate::contract::{
     ExitClass,
+    literal::quoted,
     reply::{CliError, CliFailure},
 };
 use airk_core::{
@@ -363,15 +365,25 @@ impl Terminal<'_> {
         if line.len() > LIMIT {
             return Ok(None);
         }
-        Ok(String::from_utf8(line)
-            .ok()
-            .map(|line| line.trim().to_owned()))
+        // Only the line ending: a name may begin or end with a space.
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        Ok(String::from_utf8(line).ok())
     }
 
     /// Show `proposal` and ask. A destructive change asks for the name.
     fn agrees(&mut self, proposal: &str, name: Option<&str>) -> Result<(), CliFailure> {
         let question = match name {
-            Some(name) => format!("Type {name:?} to apply this change: "),
+            Some(name) => {
+                let shown = quoted(name);
+                let escapes = if shown == format!("\"{name}\"") {
+                    ""
+                } else {
+                    ", with the character itself for each escape,"
+                };
+                format!("Type {shown}{escapes} to apply this change: ")
+            }
             None => "Apply this change? [y/N] ".into(),
         };
         let answer = write!(self.output, "{proposal}{question}")
@@ -386,7 +398,7 @@ impl Terminal<'_> {
             })?;
         let agreed = match name {
             Some(name) => answer == name,
-            None => matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"),
+            None => matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes"),
         };
         agreed
             .then_some(())
@@ -437,7 +449,8 @@ pub(in crate::cli) fn catalog(
                     "preview_digest": reviewed.digest,
                     "confirm": name,
                 }),
-                proposal(native, &reviewed.preview, &library)? + &next(&id, name.as_deref()),
+                proposal(native, &reviewed.preview, &library)?
+                    + &next(&id, name.as_deref(), Shell::host()),
             );
         }
         Step::Apply { id: expected, .. } if *expected != id => return Err(review_changed()),
@@ -445,7 +458,7 @@ pub(in crate::cli) fn catalog(
             Some(name) if confirm.as_ref() != Some(name) => {
                 return Err(refused(
                     "confirmation_mismatch",
-                    &format!("To apply this change, add --confirm {name:?}."),
+                    &unconfirmed(name, Shell::host()),
                 ));
             }
             _ => {}
@@ -786,7 +799,10 @@ pub(in crate::cli) fn setup(
             if let Some(omitted) = likely_omitted {
                 document["likely_omitted"] = value(omitted)?;
             }
-            return Answer::new(document, setup_proposal(draft) + &next(&id, None));
+            return Answer::new(
+                document,
+                setup_proposal(draft) + &next(&id, None, Shell::host()),
+            );
         }
         Step::Apply { id: expected, .. } if *expected != id => return Err(review_changed()),
         Step::Apply { .. } => {}
@@ -798,11 +814,36 @@ pub(in crate::cli) fn setup(
     apply(native, &method, &id, APPLY_REPLAY_BUDGET)
 }
 
-fn next(id: &RequestId, confirm: Option<&str>) -> String {
-    let confirm = confirm.map_or_else(String::new, |name| format!(" --confirm {name:?}"));
-    format!(
-        "Nothing was changed. To apply it, run the same command with:\n  --apply {id}{confirm}\n"
-    )
+/// What an apply without the exact name says.
+fn unconfirmed(name: &str, shell: Shell) -> String {
+    match line(&option("--confirm", name), shell) {
+        Ok(words) => format!("To apply this change, add {words}."),
+        Err(reason) => format!(
+            "To apply this change, run the command without --apply and type the name when it asks. With --apply, {}",
+            unrepeatable(reason, &visible_json(&json!({"confirm": name}).to_string()))
+        ),
+    }
+}
+
+/// How to apply a previewed change. The question at the terminal takes a name
+/// that no command line can carry.
+fn next(id: &RequestId, confirm: Option<&str>, shell: Shell) -> String {
+    let id = id.to_string();
+    let mut words = option("--apply", &id);
+    let mut request = json!({"apply": id});
+    if let Some(name) = confirm {
+        words.extend(option("--confirm", name));
+        request["confirm"] = name.into();
+    }
+    match line(&words, shell) {
+        Ok(words) => {
+            format!("Nothing was changed. To apply it, run the same command with:\n  {words}\n")
+        }
+        Err(reason) => format!(
+            "Nothing was changed. To apply it, run the same command without --preview and type the name when it asks.\nWith --apply, {}\n",
+            unrepeatable(reason, &visible_json(&request.to_string()))
+        ),
+    }
 }
 
 fn setup_proposal(draft: &IndexSetupDraft) -> String {

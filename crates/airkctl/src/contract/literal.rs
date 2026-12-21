@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Names and commands shown to a person exactly as they are. Every printed
+//! page uses these rules, so a name cannot hide a character, steer a terminal
+//! or become Markdown.
+use std::fmt::Write;
+
+/// The two forms of a page for people.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    Text,
+    Markdown,
+}
+
+impl Style {
+    /// Text that already shows every character, such as a command: in a code
+    /// span for Markdown.
+    pub fn exact(self, text: &str) -> String {
+        match self {
+            Self::Text => text.to_owned(),
+            Self::Markdown => code(text),
+        }
+    }
+
+    /// A name of a search or read page: as it is in plain text, and literal in
+    /// a code span for Markdown.
+    pub fn name(self, text: &str) -> String {
+        match self {
+            Self::Text => text.to_owned(),
+            Self::Markdown => code(&literal(text)),
+        }
+    }
+}
+
+/// The value as printed: bare when it holds no hidden character, no `\` or
+/// `"`, and no surrounding whitespace; otherwise quoted.
+pub fn literal(text: &str) -> String {
+    let bare = !text.is_empty()
+        && text.trim() == text
+        && !text
+            .chars()
+            .any(|character| hidden(character) || character == '\\' || character == '"');
+    if bare { text.to_owned() } else { quoted(text) }
+}
+
+/// The value in double quotes, with `\\`, `\"` and `\u{…}` for every hidden
+/// character, so an escape can never be mistaken for a literal backslash.
+pub fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for character in text.chars() {
+        match character {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            character if hidden(character) => {
+                let _ = write!(out, "\\u{{{:x}}}", u32::from(character));
+            }
+            character => out.push(character),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A CommonMark code span that shows `text` exactly: the fence is longer than
+/// any backtick run inside, and a value that starts or ends with a space or
+/// backtick gets one padding space on each side, which CommonMark removes.
+pub fn code(text: &str) -> String {
+    let longest = text
+        .split(|character| character != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
+    let edge = |character: char| character == ' ' || character == '`';
+    let pad = text.chars().any(|character| character != ' ')
+        && (text.starts_with(edge) || text.ends_with(edge));
+    if pad {
+        format!("{fence} {text} {fence}")
+    } else {
+        format!("{fence}{text}{fence}")
+    }
+}
+
+/// A character that is invisible or changes how text around it displays:
+/// controls, line and paragraph separators, Unicode format characters
+/// (general category Cf, which includes the directional controls) and the
+/// other default-ignorable characters.
+pub fn hidden(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            u32::from(character),
+            0x00AD
+                | 0x034F
+                | 0x0600..=0x0605
+                | 0x061C
+                | 0x06DD
+                | 0x070F
+                | 0x0890..=0x0891
+                | 0x08E2
+                | 0x115F..=0x1160
+                | 0x17B4..=0x17B5
+                | 0x180B..=0x180F
+                | 0x200B..=0x200F
+                | 0x2028..=0x202E
+                | 0x2060..=0x206F
+                | 0x3164
+                | 0xFE00..=0xFE0F
+                | 0xFEFF
+                | 0xFFA0
+                | 0xFFF0..=0xFFFB
+                | 0x110BD
+                | 0x110CD
+                | 0x13430..=0x1343F
+                | 0x1BCA0..=0x1BCA3
+                | 0x1D173..=0x1D17A
+                | 0xE0000..=0xE0FFF
+        )
+}
