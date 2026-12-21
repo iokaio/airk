@@ -179,7 +179,7 @@ const fn known(state: SourceCheckState) -> bool {
 }
 
 /// The check state whose encoding is longest.
-pub(super) fn longest_state() -> Result<SourceCheckState> {
+pub fn longest_state() -> Result<SourceCheckState> {
     let mut longest = CHECK_STATES[0];
     let mut bytes = 0;
     for state in CHECK_STATES.into_iter().filter(|state| known(*state)) {

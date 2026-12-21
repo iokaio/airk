@@ -439,7 +439,7 @@ Optional file summaries count only returned-page records in the reported unit an
 
 ## changes
 
-Retired on 29 November 2026 with index change history ([back-to-rust.md step 7.5](../../history/campaigns/arbiter/back-to-rust.md#retiring-retained-change-history-75)). There is no `changes` operation. `related_code` reports cited files whose live bytes differ from the index in its `changed` field; exact conditional reads still return `not_modified` for an unchanged token.
+Retired on 29 November 2026 with index change history ([back-to-rust.md step 7.5](../../history/campaigns/arbiter/back-to-rust.md#retiring-retained-change-history-75)). There is no `changes` operation. `find_code` and `related_code` name each cited file once in `verification`, with the state of the live file; exact conditional reads still return `not_modified` for an unchanged token.
 
 ## parse
 

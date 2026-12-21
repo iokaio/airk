@@ -14,10 +14,10 @@ use super::{
 use crate::{
     Kernel,
     agent_assist::{
-        CodeDeadline,
         find::{Artifacts, enclosing, line_text, max_definition_files},
         identifiers,
     },
+    project_profile::longest_state,
 };
 use airk_core::{
     Artifact, Chunk, DocumentLocation, Fact,
@@ -26,11 +26,13 @@ use airk_core::{
         EvidenceMember, EvidenceRefused, FilterNotice, LocatorKey, MAX_MEMBER_PAYLOAD_BYTES,
         MemberHit, MemberSearch, OrderKey, SearchInput, SearchResult, locator_key, order_key,
     },
+    evidence_reference::reference_to,
     evidence_report::{EvidenceCitation, citable},
     identity::RevisionToken,
     lexical::terms,
     location_selection::Location,
     location_tree::{TreeRoot, split},
+    project_profile::CitedSource,
     result_page::{HitKind, MatchMode, ResultCategory, ResultTotal},
     scoped_reads::CompiledReadScope,
     verification::SourceCheckState,
@@ -44,8 +46,9 @@ use airk_store::current::{
 };
 use anyhow::{Result, ensure};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
+    time::Instant,
 };
 
 /// File-name matches one member collects, above the deepest page.
@@ -350,7 +353,7 @@ pub(super) struct Search<'a> {
     matcher: Matcher<'a>,
     bounds: Bounds,
     /// Bounds the live checks of the returned files.
-    deadline: CodeDeadline,
+    deadline: Instant,
     /// Asked before every step that may be one of many.
     stopped: Stopped,
     eligible: Eligible<'a>,
@@ -373,7 +376,7 @@ impl<'a> Search<'a> {
         narrowed: &'a CompiledReadScope,
         input: &'a SearchInput,
         bounds: Bounds,
-        deadline: CodeDeadline,
+        deadline: Instant,
         stopped: Stopped,
     ) -> Self {
         Self {
@@ -431,10 +434,11 @@ impl<'a> Search<'a> {
                 })
                 .collect(),
         });
-        let hits = self.build(revision, depth, reserved)?;
+        let (hits, verification) = self.build(revision, depth, reserved)?;
         let complete = !self.cut.any();
         Ok(MemberSearch {
             hits,
+            verification,
             total: if complete {
                 ResultTotal::Exact { count }
             } else {
@@ -861,7 +865,7 @@ impl<'a> Search<'a> {
         revision: RevisionToken,
         depth: usize,
         reserved: u64,
-    ) -> Result<Vec<MemberHit>> {
+    ) -> Result<(Vec<MemberHit>, Vec<CitedSource>)> {
         let (read, member, order) = (self.read, self.member, self.input.order);
         let rows = std::mem::take(&mut self.kept.rows);
         let mut ordered: Vec<((OrderKey, usize), Location, &Row)> = Vec::with_capacity(rows.len());
@@ -869,7 +873,7 @@ impl<'a> Search<'a> {
             // Without every key there is no order, so no row is a first one.
             if (self.stopped)() {
                 self.cut.time = true;
-                return Ok(Vec::new());
+                return Ok((Vec::new(), Vec::new()));
             }
             let Some((root, relative)) = split(&member.roots, &row.path) else {
                 continue;
@@ -888,7 +892,8 @@ impl<'a> Search<'a> {
         // Each returned file is checked live once, within a fixed budget; a
         // file past the budget says so instead of claiming a check.
         let mut budget = (MAX_CHECKED_FILES, MAX_CHECKED_BYTES);
-        let mut checked: HashMap<Arc<str>, SourceCheckState> = HashMap::new();
+        let mut checked: BTreeMap<Location, SourceCheckState> = BTreeMap::new();
+        let longest = longest_state()?;
         let mut left = self.bounds.payload_bytes.saturating_sub(reserved);
         let mut hits = Vec::with_capacity(depth.min(ordered.len()));
         for ((_, rank), at, row) in ordered.into_iter().take(depth) {
@@ -896,27 +901,38 @@ impl<'a> Search<'a> {
                 self.cut.time = true;
                 break;
             }
-            let mut result = self.result(revision, at, row)?;
-            let deadline = self.deadline;
-            result.verification = Some(
-                *checked
-                    .entry(row.path.clone())
-                    .or_insert_with(|| source_check(read, &row.path, deadline, &mut budget)),
-            );
             let hit = MemberHit {
                 rank: u32::try_from(rank).unwrap_or(u32::MAX),
-                result,
+                result: self.result(revision, at.clone(), row)?,
+            };
+            let mut size = json_bytes(&hit)? + 1;
+            let check = if checked.contains_key(&at) {
+                None
+            } else {
+                // What the file says now must not decide whether its row fits.
+                size += json_bytes(&CitedSource {
+                    at: at.clone(),
+                    check: longest,
+                })? + 1;
+                Some(at)
             };
             // A prefix that does not fit ends here and is not continued.
-            let size = json_bytes(&hit)? + 1;
             if size > left {
                 self.cut.size = true;
                 break;
             }
             left -= size;
             hits.push(hit);
+            if let Some(at) = check {
+                let state = source_check(read, &row.path, self.deadline, &mut budget);
+                checked.insert(at, state);
+            }
         }
-        Ok(hits)
+        let verification = checked
+            .into_iter()
+            .map(|(at, check)| CitedSource { at, check })
+            .collect();
+        Ok((hits, verification))
     }
 
     fn result(&self, revision: RevisionToken, at: Location, row: &Row) -> Result<SearchResult> {
@@ -976,7 +992,7 @@ impl<'a> Search<'a> {
             hit: row.hit,
             text,
             definition,
-            verification: None,
+            reference: citation.as_ref().and_then(reference_to),
             citation,
         })
     }

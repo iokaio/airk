@@ -485,15 +485,10 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
     Ok(())
 }
 
-/// Replay the same kernel publications through both public adapters. Each row changes
-/// only the second worker's observation. Cold startup, clocks and worker admission
-/// have their own integration cases.
+/// A `related_code` reply is the service's own. Both adapters hand it on
+/// unchanged, a refusal included, and neither delivers it after a cancellation.
 #[tokio::test]
-async fn frozen_related_observations_preserve_exact_results_through_native_and_framed_mcp()
--> anyhow::Result<()> {
-    use airk_core::combined_reads::agent_evidence::{AgentCodeMemberRead, AgentCodeOperation};
-    use airk_kernel::combined_reads::{AgentMemberInput, compose_agent};
-
+async fn a_related_reply_crosses_both_adapters_unchanged() -> anyhow::Result<()> {
     // Related locations are read on request only, once their setting is on.
     let settings = tempfile::tempdir()?;
     let file = settings
@@ -504,169 +499,15 @@ async fn frozen_related_observations_preserve_exact_results_through_native_and_f
         airk_core::agent_assist::settings::Store::new(file),
     ));
     let pair = publish_pair().await?;
-    let published = compose(&pair.request, pair.inputs.clone())?;
-    let mut reads = Vec::new();
-    for (offset, input) in pair.inputs.iter().enumerate() {
-        let proof = published.publication_vector.members[offset]
-            .current()
-            .unwrap();
-        let range = json!({"start":2, "end":2});
-        let reply = json!({"result":{"schema":"airk.agent.related/1","purpose":"change",
-            "revision":proof.token.to_string(),"outcome":"found","locations":[{
-                "path":"public/api/a.rs","range":range,"role":"definition","file_role":"source",
-                "why":"The definition.","basis":"fact","live":"current"}],
-            "more":0,"order":"rule","dropped":0},
-            "projection":{"publication":proof,"scope_fingerprint":pair.request.authority,
-                "sources":input.sources},"indexed_ranges":[range],"source_check_limited":false});
-        reads.push(serde_json::from_value::<AgentCodeMemberRead>(reply)?);
-    }
-    // Expected coverage, failure and cardinality follow the declared script,
-    // independently of the composer, the delivery formatter and the tool catalog.
-    for (script, coverage, reasons, second_outcome, ranks, outer_error) in [
-        ("published", "complete", vec![], "complete", 2, None),
-        (
-            "no_budget",
-            "unqueried",
-            vec!["shared_budget_exhausted"],
-            "unqueried",
-            1,
-            None,
-        ),
-        (
-            "deadline",
-            "unavailable",
-            vec!["deadline"],
-            "failed",
-            1,
-            None,
-        ),
-        (
-            "require_deadline",
-            "unavailable",
-            vec!["deadline"],
-            "failed",
-            1,
-            Some("member_unavailable"),
-        ),
-        (
-            "source_check_limit",
-            "partial",
-            vec!["source_check_limit"],
-            "complete",
-            2,
-            None,
-        ),
-        (
-            "scope_refused",
-            "unavailable",
-            vec!["member_unavailable"],
-            "failed",
-            1,
-            None,
-        ),
-        (
-            "origin_publication_expired",
-            "unavailable",
-            vec!["member_unavailable"],
-            "failed",
-            1,
-            None,
-        ),
-    ] {
-        let mut request = pair.request.clone();
-        request.budgets.max_bytes = 16_384;
-        let mut observations = reads.clone();
-        match script {
-            "no_budget" => {
-                request.budgets.limit = 1;
-                observations.pop();
-            }
-            "published" => {}
-            "source_check_limit" => observations[1].source_check_limited = true,
-            code => {
-                let code = if matches!(code, "deadline" | "require_deadline") {
-                    "member_deadline_exhausted"
-                } else {
-                    code
-                };
-                observations[1] = serde_json::from_value(json!({"result":{"error":{"code":code}},
-                    "projection":null,"indexed_ranges":[],"source_check_limited":false}))?;
-            }
-        }
-        if script == "require_deadline" {
-            request.selection.member_availability = MemberAvailability::Require;
-        }
-        let inputs = pair
-            .inputs
-            .iter()
-            .zip(observations)
-            .map(|(member, read)| AgentMemberInput {
-                index_id: member.index_id,
-                read,
-                elapsed_ms: None,
-            })
-            .collect();
-        let result = compose_agent(&request, AgentCodeOperation::RelatedCode, inputs)?;
-        let body = serde_json::to_value(&result)?;
-        assert_eq!(body["members"][0]["outcome"], "complete", "{script}");
-        assert_eq!(body["members"][1]["outcome"], second_outcome, "{script}");
-        assert_eq!(body["members"].as_array().unwrap().len(), 2);
-        assert_eq!(body["error"]["code"].as_str(), outer_error, "{script}");
-        assert_eq!(body["ranking"].as_array().unwrap().len(), ranks, "{script}");
-        assert_eq!(
-            body["partial"],
-            !matches!(script, "published" | "source_check_limit"),
-            "{script}"
-        );
-        if matches!(
-            script,
-            "deadline" | "require_deadline" | "scope_refused" | "origin_publication_expired"
-        ) {
-            let expected = if matches!(script, "deadline" | "require_deadline") {
-                "member_deadline_exhausted"
-            } else {
-                script
-            };
-            assert_eq!(
-                body["members"][1]["result"]["error"]["code"], expected,
-                "{script}"
-            );
-            assert_eq!(
-                body["publication_vector"]["members"][1]["state"], "unobserved",
-                "{script}"
-            );
-        }
-        for (i, member) in body["members"].as_array().unwrap().iter().enumerate() {
-            assert_eq!(
-                member["index_id"],
-                json!(IndexId::from_identity(id(3 + i as u8)))
-            );
-            if member["outcome"] == "complete" {
-                assert_eq!(
-                    body["publication_vector"]["members"][i]["publication"],
-                    json!(published.publication_vector.members[i].current().unwrap()),
-                    "{script}"
-                );
-                assert_eq!(member["result"]["locations"][0]["path"], "public/api/a.rs");
-            }
-        }
-        let evidence = &body["agent_evidence"];
-        assert_eq!(evidence["members"][1]["coverage"], coverage, "{script}");
-        assert_eq!(
-            evidence["members"][1]["reasons"],
-            json!(reasons),
-            "{script}"
-        );
-        assert_eq!(
-            evidence["continuation"]["state"],
-            if script == "published" {
-                "complete"
-            } else {
-                "unavailable"
-            }
-        );
-        let mut envelope = crate::unified::success(body);
-        envelope["isError"] = json!(outer_error.is_some());
+    let map = crate::unified::success(json!({
+        "schema": airk_core::change_map::RELATED_SCHEMA,
+        "result": {"op": "map", "output": {"relationships": [{"role": "consumer"}]}},
+    }));
+    let mut refused = crate::unified::success(json!({
+        "error": {"code": "scoped_read_unavailable", "retryable": false},
+    }));
+    refused["isError"] = json!(true);
+    for (script, envelope) in [("a map", &map), ("a refusal", &refused)] {
         let backend = Retained::new(&pair.selection, envelope.clone());
         let args = json!({"target":"MarkerApi","response_mode":"full"})
             .as_object()
@@ -674,7 +515,7 @@ async fn frozen_related_observations_preserve_exact_results_through_native_and_f
             .clone();
         let direct =
             call_observed(backend.as_ref(), "airk_related_code".into(), args.clone()).await?;
-        assert_eq!(direct, envelope, "{script} direct");
+        assert_eq!(direct, *envelope, "{script} direct");
         let bridge = ReadSessionFactory::default().session(
             backend.clone(),
             ReadSessionPreferences {
@@ -690,7 +531,7 @@ async fn frozen_related_observations_preserve_exact_results_through_native_and_f
         let reply = client
             .call_tool(CallToolRequestParams::new("related_code").with_arguments(args.clone()))
             .await?;
-        assert_eq!(serde_json::to_value(reply)?, envelope, "{script} MCP");
+        assert_eq!(serde_json::to_value(reply)?, *envelope, "{script} MCP");
         assert_eq!(
             *backend.arguments.lock().unwrap(),
             vec![
@@ -700,11 +541,8 @@ async fn frozen_related_observations_preserve_exact_results_through_native_and_f
         );
         client.close().await?;
         server.close().await?;
-        if script == "published" {
-            assert_cancellation_before_delivery(envelope).await?;
-        }
     }
-    Ok(())
+    assert_cancellation_before_delivery(map).await
 }
 
 async fn assert_cancellation_before_delivery(published: Value) -> anyhow::Result<()> {

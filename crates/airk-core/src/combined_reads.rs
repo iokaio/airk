@@ -31,7 +31,6 @@ pub fn member_requires_source_projection(body: &serde_json::Value, origin_reques
 
 pub const RANK_FUSION_POLICY: &str = "airk.rank-fusion.rrf-equal/1";
 pub const COMBINED_READ_SCHEMA: &str = "airk.combined-read/1";
-pub mod agent_evidence;
 pub mod header_templates;
 pub mod origins;
 pub mod query_scope;

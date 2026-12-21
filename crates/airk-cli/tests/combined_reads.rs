@@ -24,6 +24,8 @@ mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     pub(super) mod evidence_delivery;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod evidence_map;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod evidence_overview;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod evidence_scenarios;
@@ -576,7 +578,7 @@ async fn native_refusals_and_help_continuations_are_preserved() -> Result<()> {
             "airk_related_code",
             Some("related_code"),
             json!({"target":"   ","purpose":"trace"}),
-            "invalid_native_arguments",
+            "invalid_arguments",
         ),
     ] {
         let refused = mcp.pipe(&fixture, native, &args).await?;
@@ -656,11 +658,6 @@ async fn native_refusals_and_help_continuations_are_preserved() -> Result<()> {
 async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_members() -> Result<()>
 {
     let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    let _service = fixture
-        .start_with_env(&[(airk_kernel::agent_code_fixture_clock::ENV, "1".into())])
-        .await?;
-    #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
     let _service = fixture.start().await?;
     set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
     let ControlResponse::Health { observation } =
@@ -793,212 +790,130 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 )?;
             }
         }
-        for (id, operation, args) in [
-            (10, "related_code", json!({"target":"wb_probe"})),
-            (
-                11,
-                "related_code",
-                json!({"target":"wb_trace_entry","purpose":"change","limit":24,"max_bytes":16384}),
-            ),
-            (
-                12,
-                "related_code",
-                json!({"target":"wb_trace_entry","purpose":"trace","limit":24,"max_bytes":16384}),
-            ),
-        ] {
+        // A change gets the map; a trace gets the steps of the call path.
+        for (id, purpose) in [(10, "change"), (11, "trace")] {
+            let args = json!({"target":"wb_trace_entry","purpose":purpose,"max_bytes":16384});
             let mut full = args.clone();
             full["response_mode"] = json!("full");
-            let window_body = window_read(&fixture, &window, operation, &full).await?;
-            let repeated = window_read(&fixture, &window, operation, &args).await?;
-            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-            for result in [&window_body, &repeated] {
-                let members = result["members"]
-                    .as_array()
-                    .context("agent members missing")?;
-                ensure!(
-                    members.iter().all(|member| member["elapsed_ms"] == 0),
-                    "agent member clock was not frozen: {members:?}"
-                );
-            }
+            pipe::renew(&fixture.control, &window).await?;
+            let from_window = window_read(&fixture, &window, "related_code", &full).await?;
             assert_parity(
-                "complete window bodies with and without an explicit response mode",
-                &window_body,
-                &repeated,
+                "a window with and without an explicit response mode",
+                &from_window,
+                &window_read(&fixture, &window, "related_code", &args).await?,
             )?;
-            let admin = session.admin("search.call", json!({"tools_call":{
-                "tool":operation,"arguments":args,"selection":"admin","response_mode":"full","usage_client":"unknown",
-            }}))?;
-            ensure!(
-                admin["result"]["status"] == "tool_result",
-                "I3 read failed: {admin}"
+            let admin = session.admin(
+                "search.call",
+                json!({"tools_call":{
+                    "tool":"related_code","arguments":args,"selection":"admin",
+                    "response_mode":"full","usage_client":"unknown",
+                }}),
+            )?;
+            ensure!(admin["result"]["status"] == "tool_result", "{admin}");
+            let from_admin = body(&admin["result"]["result"])?;
+            assert_parity("a map in a window and in Admin", &from_window, &from_admin)?;
+            http::assert_open_read_refused(&mcp.call_mcp(id, "related_code", full.clone())?)?;
+            let from_open = body(&mcp.pipe(&fixture, "related_code", &full).await?)?;
+            assert_eq!(
+                from_open["result"]["output"]["relationships"],
+                from_window["result"]["output"]["relationships"]
             );
-            let mcp_result = mcp.call_mcp(id, operation, full.clone())?;
-            let open = mcp.pipe(&fixture, operation, &full).await?;
-            http::assert_open_read_refused(&mcp_result)?;
-            let open_body = body(&open)?;
-            let mut selected = stable(logical_comparison_copy(&window_body)?)?;
-            let mut admin = stable(logical_comparison_copy(&body(&admin["result"]["result"])?)?)?;
-            // Window and Admin admit the same Project memberships under their
-            // own owner-plane identities. Keep every scope/member ID and
-            // publication. The authenticated delivery digest was checked by body().
-            for value in [&mut selected, &mut admin] {
-                for member in value["members"].as_array_mut().context("members missing")? {
-                    for pointer in [
-                        "/result/structuredContent/scope_observation/fingerprint",
-                        "/result/structuredContent/scope_observation/selection/owner",
-                        "/result/structuredContent/scope_observation/selection/scope_identity",
-                    ] {
-                        if let Some(field) = member.pointer_mut(pointer) {
-                            *field = json!("<owner-plane-identity>");
-                        }
-                    }
-                }
-                for pointer in [
-                    "/selection/selection/owner",
-                    "/selection/selection/scope_identity",
-                    "/selection/identity",
-                    "/publication_vector/authority",
-                    "/delivery_observation/receipt/scope_identity",
-                ] {
-                    if let Some(field) = value.pointer_mut(pointer) {
-                        *field = json!("<owner-plane-identity>");
-                    }
-                }
-            }
-            if let Some(difference) = first_difference(&selected, &admin, "") {
-                anyhow::bail!(
-                    "window and Admin {operation} full native bodies differ at {difference}"
-                );
-            }
-            for result in [&window_body, &open_body] {
-                assert_eq!(result["schema"], "airk.combined-read/1");
-                assert_eq!(
-                    result["partial"], include_unpublished,
-                    "unexpected {operation} member dispositions: {}",
-                    result["members"],
-                );
-                assert_eq!(result["agent_evidence"]["operation"], operation);
-                let rows = result["ranking"].as_array().context("agent rank missing")?;
-                if args["target"] == "wb_trace_entry" {
-                    assert_related_fixture_evidence(
-                        result,
-                        &fixture,
-                        args["purpose"]
-                            .as_str()
-                            .context("fixture purpose missing")?,
-                    )?;
-                } else {
-                    assert_eq!(rows.len(), 2, "{result}");
-                    let origins = rows
-                        .iter()
-                        .map(|rank| {
-                            airk_core::combined_reads::materialize_ranked_origin(result, rank)
-                        })
-                        .collect::<Result<Vec<_>>>()?;
-                    for (position, origin) in [0usize, 2].into_iter().zip(origins.iter()) {
-                        assert_eq!(origin.index_id, fixture.indexes[position]);
-                        assert_eq!(
-                            origin.source_root_id,
-                            SourceRootId::from_identity(Incarnation::from_bytes(
-                                [50 + position as u8; 16]
-                            ))
-                        );
-                        assert_eq!(origin.source_relative_path, "api/probe.rs");
-                    }
-                    assert_ne!(origins[0].publication.token, origins[1].publication.token);
-                }
-                assert_eq!(
-                    result["agent_evidence"]["continuation"]["state"],
-                    if include_unpublished {
-                        "unavailable"
-                    } else {
-                        "complete"
-                    },
-                );
-                if include_unpublished {
-                    assert_eq!(
-                        result["agent_evidence"]["members"][1]["coverage"],
-                        "unavailable"
-                    );
-                    assert_eq!(
-                        result["members"][1]["result"]["error"]["code"],
-                        "index_unavailable"
-                    );
-                }
+            for (reply, arms, cause) in [
+                (&from_window, &arms, Some("not_indexed")),
+                (&from_open, &[(0, ""), (2, "")], None),
+            ] {
+                assert_traced(&fixture, reply, purpose, arms, &unavailable(cause))?;
             }
         }
     }
     Ok(())
 }
 
-fn assert_related_fixture_evidence(result: &Value, fixture: &Fixture, purpose: &str) -> Result<()> {
-    let ranked = result["ranking"].as_array().context("agent rank missing")?;
-    let origins = ranked
-        .iter()
-        .map(|row| airk_core::combined_reads::materialize_ranked_origin(result, row))
-        .collect::<Result<Vec<_>>>()?;
-    let members = result["members"]
-        .as_array()
-        .context("combined members missing")?;
-    for position in [0usize, 2] {
-        let index = fixture.indexes[position];
-        let member = members
-            .iter()
-            .find(|member| member["index_id"] == json!(index))
-            .context("published trace member missing")?;
-        let reply = member_body(result, member)?;
-        assert_eq!(reply["purpose"], purpose);
-        assert_eq!(reply["target"]["name"], "wb_trace_entry");
-        assert_eq!(reply["more"], 0, "{reply}");
-        assert_eq!(reply["dropped"], 0, "{reply}");
-        assert!(reply["limit_reached"].is_null(), "{reply}");
-        let locations = reply["locations"]
-            .as_array()
-            .context("related locations missing")?;
-        let member_origins = origins.iter().filter(|origin| origin.index_id == index);
-        assert_eq!(member_origins.clone().count(), locations.len());
-        for origin in member_origins {
-            assert_eq!(
-                origin.source_root_id,
-                SourceRootId::from_identity(Incarnation::from_bytes([50 + position as u8; 16]))
-            );
-            assert_eq!(reply["revision"], json!(origin.publication.token));
-            assert!(matches!(
-                origin.source_relative_path.as_str(),
-                "api/trace.rs" | "api/trace_alternate.rs"
-            ));
-        }
-        if purpose == "trace" {
-            assert_eq!(locations.len(), 2, "{reply}");
-            for (location, (name, line, reason)) in locations.iter().zip([
-                (
-                    "wb_trace_entry",
-                    1,
-                    "step 1: wb_trace_entry calls wb_trace_leaf",
-                ),
-                ("wb_trace_leaf", 2, "step 2: wb_trace_leaf"),
-            ]) {
-                assert_eq!(location["name"], name);
-                assert_eq!(location["role"], "step");
-                assert_eq!(location["basis"], "fact");
-                assert_eq!(location["path"], "api/trace.rs");
-                assert_eq!(location["range"], json!({"start":line,"end":line}));
-                assert_eq!(location["why"], reason);
-            }
-        } else {
-            let mut candidates = locations
-                .iter()
-                .filter(|location| location["basis"] == "candidate")
-                .map(|location| {
-                    assert_eq!(location["name"], "wb_trace_ambiguous");
-                    assert_eq!(location["role"], "callee");
-                    location["path"].as_str().context("candidate path missing")
-                })
-                .collect::<Result<Vec<_>>>()?;
-            candidates.sort_unstable();
-            assert_eq!(candidates, ["api/trace.rs", "api/trace_alternate.rs"]);
-        }
+/// The map of `wb_trace_entry`. Folders 0 and 2 hold the same `api/trace.rs`:
+/// line 1 defines the entry, which calls what lines 3 and 2 define. Each folder
+/// has its own entry, and neither is evidence for the other.
+fn assert_traced(
+    f: &Fixture,
+    body: &Value,
+    purpose: &str,
+    selected: &[(usize, &str)],
+    unavailable: &[(usize, Option<&str>)],
+) -> Result<()> {
+    assert_answered(f, body, "airk.agent.related/2", selected, unavailable)?;
+    assert_eq!(body["result"]["op"], "map", "{body}");
+    let output = &body["result"]["output"];
+    let entry = |folder: usize| {
+        json!({
+            "kind": "symbol", "name": "wb_trace_entry", "at": place(f, folder, "api/trace.rs"),
+            "location": {"Lines": {"start": 1, "end": 1}}
+        })
+    };
+    assert_eq!(output["targets"], json!([entry(0), entry(2)]), "{body}");
+    let ambiguous = json!({
+        "gap": "ambiguous", "evidence": "unique_definition", "check": "qualify_target"
+    });
+    let missing = output["missing"].as_array().context("missing evidence")?;
+    assert!(missing.contains(&ambiguous), "{body}");
+    let rows = output["relationships"].as_array().context("a map")?;
+    if purpose == "trace" {
+        // A path has one start, and two folders offer one.
+        assert!(rows.is_empty(), "{body}");
+        assert_eq!(output["total"], json!({"kind": "unknown"}), "{body}");
+        assert!(body.get("continuation").is_none(), "{body}");
+        return Ok(());
     }
+    let mut seen = Vec::new();
+    for row in rows {
+        // The entry is the subject of every row, and line 1 is cited for it.
+        let folder = [0, 2]
+            .into_iter()
+            .find(|folder| row["subject"] == entry(*folder))
+            .with_context(|| format!("another subject: {row}"))?;
+        for (end, line) in [("citations", Some(1)), ("target_citations", None)] {
+            let cited = row[end].as_array().context("citations")?;
+            assert_eq!(cited.len(), 1, "{row}");
+            assert_eq!(cited[0]["at"], place(f, folder, "api/trace.rs"), "{row}");
+            let lines = &cited[0]["location"]["Lines"];
+            assert_eq!(lines["start"], lines["end"], "{row}");
+            assert!(line.is_none_or(|line| lines["start"] == line), "{row}");
+        }
+        assert_eq!(row["role"], "edit_site", "{row}");
+        assert_eq!(row["basis"], "observed", "{row}");
+        assert!(row["condition"].is_null(), "{row}");
+        seen.push((
+            folder,
+            row["relation"].as_str().context("a relation")?,
+            row["target_citations"][0]["location"]["Lines"]["start"]
+                .as_u64()
+                .context("a line")?,
+        ));
+    }
+    // The first page of six: both definitions, then the calls of folder 0.
+    assert_eq!(
+        seen,
+        [
+            (0, "declares", 1),
+            (2, "declares", 1),
+            (0, "calls", 2),
+            (0, "calls", 3),
+        ],
+        "{body}"
+    );
+    // A folder that says nothing may hold more.
+    let kind = if unavailable.is_empty() {
+        "exact"
+    } else {
+        "at_least"
+    };
+    assert_eq!(output["total"], json!({"kind": kind, "count": 6}), "{body}");
+    assert_eq!(
+        output["verification"],
+        json!([
+            {"at": place(f, 0, "api/trace.rs"), "check": "matched"},
+            {"at": place(f, 2, "api/trace.rs"), "check": "matched"},
+        ]),
+        "{body}"
+    );
     Ok(())
 }
 
@@ -1868,7 +1783,9 @@ fn member_body(combined: &Value, member: &Value) -> Result<Value> {
 fn logical_comparison_copy(raw: &Value) -> Result<Value> {
     if raw["schema"] != "airk.combined-read/1" {
         let mut reply = raw.clone();
-        if raw["schema"] == "airk.agent.find/2" {
+        if raw["schema"] == "airk.agent.find/2"
+            || raw["schema"] == airk_core::change_map::RELATED_SCHEMA
+        {
             for freshness in reply["status"]["folders"]
                 .as_array_mut()
                 .context("missing folder freshness")?
@@ -2364,10 +2281,9 @@ fn workbench_comparison_copy(raw: &Value) -> Result<Value> {
 
 fn parity_comparison_copy(raw: &Value) -> Result<Value> {
     if raw["schema"] == airk_core::workbench::RESULT_SCHEMA {
-        workbench_comparison_copy(raw)
-    } else {
-        stable(logical_comparison_copy(raw)?)
+        return workbench_comparison_copy(raw);
     }
+    stable(logical_comparison_copy(raw)?)
 }
 
 // Independent small native-shaped bodies, with real delivery framing. These
@@ -5150,35 +5066,35 @@ async fn owner_read(
 /// the folder, the path, the line, what matched, and the enclosing definition.
 type FoundRow<'a> = (usize, &'a str, usize, &'a str, Option<&'a str>);
 
-/// Check one whole `airk.agent.find/2` answer against the fixture: the
-/// locations selected in the folders that answered, the folders that could not
-/// answer, and every row in order with its citation. The expected hashes come from the saved files.
-/// A folder that could not answer comes with the cause that the reply may
-/// name: the owner learns it, an agent does not.
-fn assert_found(
+/// `path` of one fixture folder, whose one source root holds its files.
+fn place(f: &Fixture, folder: usize, path: &str) -> Value {
+    json!({
+        "index_id": f.indexes[folder],
+        "source_root_id":
+            SourceRootId::from_identity(Incarnation::from_bytes([50 + folder as u8; 16])),
+        "path": path
+    })
+}
+
+/// The reply of an agent code tool in its complete typed form: what it
+/// selected, the folders that answered and those that could not.
+fn assert_answered(
     f: &Fixture,
     body: &Value,
+    schema: &str,
     selected: &[(usize, &str)],
     unavailable: &[(usize, Option<&str>)],
-    rows: &[FoundRow<'_>],
 ) -> Result<()> {
     let mut wire = body.clone();
-    let schema = wire
+    let named = wire
         .as_object_mut()
-        .context("find answer")?
+        .context("agent answer")?
         .remove("schema");
-    assert_eq!(schema, Some(json!("airk.agent.find/2")), "{body}");
+    assert_eq!(named, Some(json!(schema)), "{body}");
     // The typed reply refuses an unknown or a missing field.
     let _: airk_core::evidence_read::EvidenceReadReply =
-        serde_json::from_value(wire).with_context(|| format!("find answer: {body}"))?;
-    let at = |folder: usize, path: &str| {
-        json!({
-            "index_id": f.indexes[folder],
-            "source_root_id":
-                SourceRootId::from_identity(Incarnation::from_bytes([50 + folder as u8; 16])),
-            "path": path
-        })
-    };
+        serde_json::from_value(wire).with_context(|| format!("agent answer: {body}"))?;
+    let at = |folder: usize, path: &str| place(f, folder, path);
     let status = &body["status"];
     assert_eq!(
         status["selection"],
@@ -5229,7 +5145,25 @@ fn assert_found(
             "{body}"
         );
     }
+    Ok(())
+}
+
+/// Check one whole `airk.agent.find/2` answer against the fixture: the
+/// locations selected in the folders that answered, the folders that could not
+/// answer, and every row in order with its citation. The expected hashes come from the saved files.
+/// A folder that could not answer comes with the cause that the reply may
+/// name: the owner learns it, an agent does not.
+fn assert_found(
+    f: &Fixture,
+    body: &Value,
+    selected: &[(usize, &str)],
+    unavailable: &[(usize, Option<&str>)],
+    rows: &[FoundRow<'_>],
+) -> Result<()> {
+    assert_answered(f, body, "airk.agent.find/2", selected, unavailable)?;
     assert_eq!(body["result"]["op"], "search", "{body}");
+    let at = |folder: usize, path: &str| place(f, folder, path);
+    let status = &body["status"];
     let output = &body["result"]["output"];
     let found = output["results"].as_array().context("find rows")?;
     let order = found
@@ -6871,7 +6805,7 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
     let ControlResponse::AgentSettings { document } = response else {
         anyhow::bail!("owner apply failed: {}", serde_json::to_string(&response)?);
     };
-    assert_eq!(document.digest, "6941f3c5e4f156db");
+    assert_eq!(document.digest, "cbb62226a1c94783");
     let data: Value =
         serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;
     assert_eq!(data["tools.coveringTests.enabled"], true);
@@ -7909,11 +7843,7 @@ async fn management_workspace_defaults_cross_browser_cookie_native_and_cli() -> 
     use hyper_util::rt::TokioIo;
 
     let f = Fixture::new(false)?;
-    // Compare the stored selection across real transports at the same member
-    // clock. The outer service deadline still bounds each actual request.
-    let _service = f
-        .start_with_env(&[(airk_kernel::agent_code_fixture_clock::ENV, "1".into())])
-        .await?;
+    let _service = f.start().await?;
     let listener = http::HttpMcpSession::start(&f.control, http::Scope::none())?;
     let token = http_access::load(&f.control, &listener.endpoint)?;
     let port = listener.endpoint.url.port();
@@ -10177,10 +10107,8 @@ mod surface_closure {
                 "{native}: {refused}"
             );
             if matches!(advertised, "find_code" | "related_code") {
-                use airk_core::scoped_reads::{ScopeObservation, SelectionOwnerKind};
-
-                let mut admin = admin_read(&fixture, &selection, native, &input).await?;
-                let mut selected = window_read(&fixture, &window, native, &input).await?;
+                let admin = admin_read(&fixture, &selection, native, &input).await?;
+                let selected = window_read(&fixture, &window, native, &input).await?;
                 if advertised == "find_code" {
                     for found in [&admin, &selected] {
                         assert_found(
@@ -10191,28 +10119,6 @@ mod surface_closure {
                             &[(2, "api/probe.rs", 2, "definition", Some("wb_probe"))],
                         )?;
                     }
-                    assert_parity("Find Code in native Admin and a window", &admin, &selected)?;
-                    continue;
-                }
-                // Admin and Window admit this Project under different owners.
-                // Check the typed observations before normalizing their
-                // identities. Keep every membership and root in the comparison.
-                for (value, kind) in [
-                    (&mut admin, SelectionOwnerKind::Admin),
-                    (&mut selected, SelectionOwnerKind::Window),
-                ] {
-                    let scope: ScopeObservation =
-                        serde_json::from_value(value["scope_observation"].clone())?;
-                    scope.validate()?;
-                    assert_eq!(scope.selection.owner, kind);
-                    assert_eq!(scope.selection.catalog_revision, clock.revision);
-                    assert_eq!(scope.members.len(), 1);
-                    assert_eq!(scope.members[0].index_id, index);
-                    assert_eq!(scope.members[0].memberships[0].project_id, project);
-                    value["scope_observation"]["fingerprint"] = json!("<owner-scope>");
-                    value["scope_observation"]["selection"]["owner"] = json!("<owner-scope>");
-                    value["scope_observation"]["selection"]["scope_identity"] =
-                        json!("<owner-scope>");
                 }
                 assert_parity(
                     &format!("{native} native Admin and window"),

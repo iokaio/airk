@@ -1,21 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `find_code` input and the `related_code` (`airk.agent.related/1`) shapes,
-//! decisions A9 to A12 of `CONTRACT.md`. Find replies `airk.agent.find/2`
-//! from the service's evidence executor; the Related lookup is the kernel's
-//! (`airk-kernel/src/agent_assist/`).
-use super::{FileRole, LinkEvidence, TestCommand};
+//! The inputs of `find_code` and `related_code`, and the typed error of the
+//! document read (`CONTRACT.md`). Both tools reply from the service's one
+//! evidence executor: `airk.agent.find/2` and `airk.agent.related/2`.
 use serde::{Deserialize, Serialize};
 
-pub const RELATED_SCHEMA: &str = "airk.agent.related/1";
-
-/// Time limits (section 6.10, "Time limits"; decision A11).
-pub const RELATED_LIMIT_MS: u64 = 15_000;
-pub const RELATED_MAX_DEADLINE_MS: u64 = 30_000;
-
 pub const MAX_QUERY_BYTES: usize = 512;
-pub const MAX_CHANGE_BYTES: usize = 1_024;
-/// Concise and detailed reply caps in bytes of JSON (decision A10).
-pub const RELATED_CONCISE_BYTES: usize = 12 * 1024;
+/// Concise and detailed reply caps of a document read, in bytes of JSON.
+pub const CONCISE_BYTES: usize = 12 * 1024;
 pub const DETAIL_BYTES: usize = 32 * 1024;
 
 /// The typed error of both tools (decision A11).
@@ -97,27 +88,6 @@ pub enum FindKind {
     Text,
 }
 
-/// Whether a reply found anything; none of these is a failure.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    Found,
-    NothingFound,
-    NotIndexed,
-}
-
-/// Live confirmation of one location (capability 7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Live {
-    /// The working file is the indexed one.
-    Current,
-    /// The working file changed; the location was found again and its range shifted.
-    Moved,
-    /// Not confirmed against the working file (`tools.liveCheck` sampled or off; decision A14).
-    Unchecked,
-}
-
 /// Which bound stopped the work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -157,108 +127,6 @@ pub enum Purpose {
     #[default]
     Change,
     Trace,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RelatedRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub change: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub purpose: Option<Purpose>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deadline_ms: Option<u64>,
-    #[serde(default)]
-    pub detail: bool,
-}
-
-/// The role a related location plays, from the edge that reached it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RelatedRole {
-    Definition,
-    Caller,
-    Callee,
-    Configuration,
-    Document,
-    Step,
-}
-
-/// Whether an edge is a fact (the called name has one definition in scope) or a candidate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EdgeBasis {
-    Fact,
-    Candidate,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Order {
-    Rule,
-    Model,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RelatedTarget {
-    pub path: String,
-    pub range: LineRange,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RelatedLocation {
-    pub path: String,
-    pub range: LineRange,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    pub role: RelatedRole,
-    pub file_role: FileRole,
-    pub why: String,
-    pub basis: EdgeBasis,
-    pub live: Live,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RelatedTest {
-    pub path: String,
-    pub evidence: LinkEvidence,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tests: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RelatedReply {
-    pub schema: String,
-    pub purpose: Purpose,
-    pub revision: String,
-    pub outcome: Outcome,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<RelatedTarget>,
-    pub locations: Vec<RelatedLocation>,
-    pub more: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tests: Vec<RelatedTest>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub commands: Vec<TestCommand>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub changed: Vec<String>,
-    pub order: Order,
-    pub dropped: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit_reached: Option<LimitReached>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    /// The settings that produced the reply (decision A14).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settings: Option<super::settings::SettingsStamp>,
 }
 
 /// A query that is one name (`Widget`, `app.Widget`, `crate::Widget`): its last segment.

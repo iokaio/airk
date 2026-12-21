@@ -86,7 +86,15 @@ fn written_reply() -> Value {
                     "hit": "definition",
                     "text": PRIVATE
                 }],
-                "total": {"kind": "exact", "count": 1}
+                "total": {"kind": "exact", "count": 1},
+                "verification": [{
+                    "at": {
+                        "index_id": "idx_01010101010101010101010101010101",
+                        "source_root_id": "src_03030303030303030303030303030303",
+                        "path": "src/payout.rs"
+                    },
+                    "check": "matched"
+                }]
             }},
             "context": {"scope": "0d".repeat(32), "publications": []}
         }

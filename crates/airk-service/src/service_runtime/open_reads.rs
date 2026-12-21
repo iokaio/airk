@@ -580,9 +580,7 @@ async fn response_inner(
             caller,
             related: workbench_reads::RelatedScope::Open {
                 selection: selection_ref,
-                namespace: listing.namespace,
                 scope: &selected,
-                client: call.client,
             },
         };
         return match workbench_reads::call(state, admitted, call.tool, call.arguments, context)
@@ -657,6 +655,10 @@ async fn response_inner(
             Err(result) => return ControlResponse::ToolResult { result },
         };
     }
+    let open_base = airk_kernel::location_resolution::BaseChoice {
+        folders: selected.direct_index_ids.clone(),
+        groups: selected.project_ids.clone(),
+    };
     let backend = match index_ids.as_slice() {
         [index_id] if !explicit_subset => {
             tools_call::folder_backend(
@@ -681,6 +683,17 @@ async fn response_inner(
         }
     };
     let read = match backend {
+        Ok(backend)
+            if airk_core::tool_names::operation(&call.tool) == tools_call::REVIEW_OPERATION =>
+        {
+            let maps = super::evidence_read::Reads {
+                state: Arc::clone(state),
+                held: super::evidence_read::Held::new(open_base, None, selection_ref),
+                audience: airk_core::read_scope::ReadAudience::Agent,
+                client: call.client,
+            };
+            tools_call::review_through(backend, maps, arguments, context).await
+        }
         Ok(backend) => {
             tools_call::read_through(backend, call.tool, arguments, call.mode, context).await
         }

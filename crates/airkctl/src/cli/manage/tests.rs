@@ -867,6 +867,36 @@ fn each_answer_is_one_document_or_one_text() {
     );
 }
 
+/// A management text, a message and a proposal pass the same guard as a read.
+#[test]
+fn no_management_text_steers_the_terminal() {
+    let text = "Docs\u{1b}[2K\u{202e}  on\n\tnext\n";
+    let shown = "Docs\\u{1b}[2K\\u{202e}  on\n\tnext\n";
+    assert_eq!(
+        written(false, Answer::new(json!({"name": text}), text)),
+        (0, shown.into(), String::new())
+    );
+    let (_, stdout, _) = written(true, Answer::new(json!({"name": text}), text));
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap()["data"]["name"],
+        text
+    );
+    assert_eq!(
+        written(false, Err(refused("x", "No \u{1b}[2K."))),
+        (1, String::new(), "airk: No \\u{1b}[2K.\n".into())
+    );
+    let mut proposal = Vec::new();
+    let _ = review::Terminal {
+        input: &mut std::io::empty(),
+        output: &mut proposal,
+    }
+    .agrees(text, None);
+    assert_eq!(
+        String::from_utf8(proposal).unwrap(),
+        format!("{shown}Apply this change? [y/N] ")
+    );
+}
+
 #[test]
 fn a_name_means_one_folder_or_group() {
     let native = Library::new();

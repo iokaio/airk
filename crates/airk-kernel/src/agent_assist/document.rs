@@ -230,6 +230,12 @@ fn document_format(language: &str) -> bool {
     read_form(language) != ReadForm::Code
 }
 
+/// The error for a file that the index does not hold: a format it cannot read,
+/// or simply not indexed.
+pub(super) fn absent(path: &str) -> anyhow::Error {
+    document_error(missing_document(path)).into()
+}
+
 fn missing_document(path: &str) -> airk_core::agent_assist::tools::AgentToolErrorCode {
     if Path::new(path)
         .extension()

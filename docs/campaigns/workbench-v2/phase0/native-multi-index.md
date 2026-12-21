@@ -45,7 +45,7 @@ integration tests call single-index `find_code` and compare agent reads
 through MCP and the CLI. The generic combined MCP test checks the
 `find_code` catalog and combines other evidence. Those tests leave the two
 agent result projections unexercised.
-[Kernel agent tool tests](../../../../crates/airk-kernel/tests/agent_tools.rs) ·
+[Kernel agent tool tests](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-kernel/tests/agent_tools.rs) ·
 [Kernel combined unit tests](../../../../crates/airk-kernel/src/combined_reads/tests.rs) ·
 [CLI combined integration tests](../../../../crates/airk-cli/tests/combined_reads.rs) ·
 [CLI MCP tests](../../../../crates/airk-cli/tests/mcp.rs) ·

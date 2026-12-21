@@ -1,51 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The native side of `search`, `read` and `overview` (read contract sections
-//! 5, 7 and 8).
+//! The native side of the everyday reads (read contract sections 5, 7 and 8).
 //!
 //! A checked request becomes one [`EvidenceReadRequest`] on the protected
 //! pipe. The reply is projected once into `data`, observed for `--strict`,
-//! and shown by [`super::view`]. `map`, `verify`, `read --ref` and
-//! `read --outline` have no native owner in this build and exit 5.
+//! and shown by [`super::view`].
 use super::super::{VERSION, manage::Native, read_context::InvocationReadContext};
 use crate::contract::{
     ErrorLine, ExitClass,
     batch::{BatchReader, BatchRequest, LineOutcome},
     reads::{
-        OverviewArgs, ReadArgs, ReadBase, ReadRequest, ScopeRequest, SearchArgs, line_range,
-        location_selector,
+        MapArgs, OverviewArgs, REFERENCE_INVALID, ReadArgs, ReadBase, ReadRequest, ScopeRequest,
+        SearchArgs, line_range, location_selector, map_target_required, sentence,
     },
     reply::{CliError, CliFailure, NativeData},
     strict::{self, StrictObservation},
 };
 use crate::service::ServiceControl;
 use airk_core::{
+    change_map::{ChangeMapRequest, ChangeSubject},
     evidence_read::{
         ErrorDetails, EvidenceOperation, EvidenceReadError, EvidenceReadReply, EvidenceReadRequest,
         EvidenceRefused, EvidenceResult, LineSpan, ReadContext, ReadInput, ReadOutput, SearchInput,
     },
+    evidence_reference::{ReferenceOutcome, VerifyInput},
+    evidence_report::{CoverageState, EvidenceCitation},
     group_rules::RuleReviewReason,
     identity::Incarnation,
+    location_selection::Location,
     location_tree::RequestedLimits,
-    project_profile::{PROFILE_PAGE, ProfileRequest},
+    project_profile::{CitedSource, PROFILE_PAGE, ProfileRequest},
     read_attempt::{ReadAttemptBudget, ReadClock, read_budget_for_tool},
     read_scope::EvidenceBase,
+    result_page::ResultTotal,
     service::{ControlMethod, ControlResponse},
     usage::ClientFamily,
     verification::SourceCheckState,
 };
 use std::time::Duration;
-
-/// A read this build declares but cannot serve yet.
-pub(super) fn not_yet_served(command: &str) -> CliFailure {
-    CliFailure::new(
-        ExitClass::UnsupportedCapability,
-        CliError::new(
-            "not_yet_served",
-            false,
-            &format!("airk {command} is not served by this build: its native read has not landed."),
-        ),
-    )
-}
 
 /// The native operation of a request that [`ReadRequest::validate`] accepted.
 pub(super) fn operation(request: &ReadRequest) -> Result<EvidenceOperation, CliFailure> {
@@ -53,7 +44,10 @@ pub(super) fn operation(request: &ReadRequest) -> Result<EvidenceOperation, CliF
         ReadRequest::Search(args) => search(args).map(EvidenceOperation::Search),
         ReadRequest::Read(args) => read(args).map(EvidenceOperation::Read),
         ReadRequest::Overview(args) => overview(args).map(EvidenceOperation::Overview),
-        ReadRequest::Map(_) | ReadRequest::Verify(_) => Err(not_yet_served(request.command())),
+        ReadRequest::Map(args) => map(args).map(EvidenceOperation::Map),
+        ReadRequest::Verify(args) => Ok(EvidenceOperation::Verify(VerifyInput {
+            reference: args.citation.clone(),
+        })),
     }
 }
 
@@ -91,15 +85,36 @@ fn search(args: &SearchArgs) -> Result<SearchInput, CliFailure> {
     })
 }
 
-fn read(args: &ReadArgs) -> Result<ReadInput, CliFailure> {
-    let Some(path) = &args.path else {
-        return Err(not_yet_served("read --ref"));
+fn map(args: &MapArgs) -> Result<ChangeMapRequest, CliFailure> {
+    let subject = match (&args.target, &args.change) {
+        (Some(target), _) => ChangeSubject::Target {
+            target: target.clone(),
+        },
+        (None, Some(change)) => ChangeSubject::Change {
+            change: change.clone(),
+        },
+        (None, None) => return Err(map_target_required()),
     };
-    if args.outline {
-        return Err(not_yet_served("read --outline"));
-    }
-    let at = location_selector(path)
+    Ok(ChangeMapRequest {
+        subject,
+        focus: args.focus,
+        filters: args.results.filters()?,
+        order: args.results.sort.unwrap_or_default(),
+        limit: args.results.page_size("map") as u32,
+    })
+}
+
+fn read(args: &ReadArgs) -> Result<ReadInput, CliFailure> {
+    let at = args
+        .path
+        .as_deref()
+        .map(location_selector)
+        .transpose()
         .map_err(|error| CliFailure::usage("invalid_location", &format!("path: {error}.")))?;
+    let (folder, path) = match at {
+        Some(at) => (at.folder, Some(at.path)),
+        None => (None, None),
+    };
     let number = |value: Option<u32>| value.map(|value| value as usize);
     let lines = args
         .lines
@@ -111,8 +126,10 @@ fn read(args: &ReadArgs) -> Result<ReadInput, CliFailure> {
             end: end as usize,
         });
     Ok(ReadInput {
-        folder: at.folder,
-        path: at.path,
+        folder,
+        path,
+        reference: args.reference.clone(),
+        outline: args.outline,
         lines,
         section: args.section.clone(),
         slide: number(args.slide),
@@ -250,6 +267,8 @@ pub(super) fn request(
         EvidenceOperation::Search(_) => airk_core::evidence_read::SEARCH_TIME_MS,
         EvidenceOperation::Read(_) => airk_core::evidence_read::READ_TIME_MS,
         EvidenceOperation::Overview(_) => airk_core::evidence_read::OVERVIEW_TIME_MS,
+        EvidenceOperation::Map(_) => airk_core::evidence_read::MAP_TIME_MS,
+        EvidenceOperation::Verify(_) => airk_core::evidence_read::VERIFY_TIME_MS,
     };
     let time_ms = timeout.map(|timeout| {
         u64::try_from(timeout.as_millis())
@@ -325,6 +344,8 @@ pub(super) fn ask(
                 EvidenceResult::Search(_) => "search",
                 EvidenceResult::Read(_) => "read",
                 EvidenceResult::Overview(_) => "overview",
+                EvidenceResult::Map(_) => "map",
+                EvidenceResult::Verify(_) => "verify",
             };
             if answered != asked {
                 return Err(CliFailure::new(
@@ -365,6 +386,7 @@ fn refused(error: EvidenceReadError) -> Refused {
         Some(
             EvidenceRefused::LocationMalformed
             | EvidenceRefused::InvalidArguments
+            | EvidenceRefused::ReferenceInvalid
             | EvidenceRefused::RecipeFilterUnsupported,
         ) => ExitClass::Usage,
         _ if error.code == "invalid_input" => ExitClass::Usage,
@@ -414,6 +436,11 @@ fn refused(error: EvidenceReadError) -> Refused {
             }
             EvidenceRefused::StaleContinuation | EvidenceRefused::ContinuationInvalid => {
                 Some("Send the request again without --continue.")
+            }
+            EvidenceRefused::ReferenceInvalid => Some(REFERENCE_INVALID),
+            EvidenceRefused::ReferenceChanged => Some("airk verify <citation>"),
+            EvidenceRefused::ReferenceNotFound => {
+                Some("Name the folder or group that holds the cited file with --in.")
             }
             _ => None,
         }
@@ -473,19 +500,6 @@ pub(in crate::cli) fn scoped(failure: CliFailure, command: &str) -> CliFailure {
     ))
 }
 
-/// A service message as one sentence: a capital first letter and a full stop.
-fn sentence(message: &str) -> String {
-    let mut characters = message.chars();
-    let mut text: String = characters
-        .next()
-        .map(|first| first.to_uppercase().chain(characters).collect())
-        .unwrap_or_default();
-    if !text.ends_with(['.', '!', '?']) {
-        text.push('.');
-    }
-    text
-}
-
 /// The reply's `data`: the status, the operation's own output and the page
 /// token at one level. The read context is left out.
 pub(super) fn data(reply: &EvidenceReadReply) -> Result<NativeData, CliFailure> {
@@ -493,6 +507,8 @@ pub(super) fn data(reply: &EvidenceReadReply) -> Result<NativeData, CliFailure> 
         EvidenceResult::Search(output) => serde_json::to_value(output),
         EvidenceResult::Read(output) => serde_json::to_value(output),
         EvidenceResult::Overview(output) => serde_json::to_value(output),
+        EvidenceResult::Map(output) => serde_json::to_value(output),
+        EvidenceResult::Verify(output) => serde_json::to_value(output),
     }
     .map_err(|error| {
         CliFailure::new(
@@ -518,10 +534,9 @@ pub(super) fn observe(reply: &EvidenceReadReply) -> StrictObservation {
     match &reply.result {
         EvidenceResult::Search(output) => {
             for result in &output.results {
-                if result.citation.is_some() || result.verification.is_some() {
-                    observation.citations += 1;
-                    observation.verified_citations +=
-                        u64::from(result.verification == Some(SourceCheckState::Matched));
+                let checked = output.verification.iter().any(|file| file.at == result.at);
+                if result.citation.is_some() || checked {
+                    observation.cites(&result.at, &output.verification);
                 }
             }
         }
@@ -531,6 +546,7 @@ pub(super) fn observe(reply: &EvidenceReadReply) -> StrictObservation {
             observation.source_matches = Some(match output.as_ref() {
                 ReadOutput::Code(code) => code.verification == SourceCheckState::Matched,
                 ReadOutput::Document(_) => true,
+                ReadOutput::Outline(outline) => outline.verification == SourceCheckState::Matched,
             });
         }
         // The page states once for each cited file whether it matched. A
@@ -547,15 +563,36 @@ pub(super) fn observe(reply: &EvidenceReadReply) -> StrictObservation {
                         .map(|candidate| &candidate.citation),
                 );
             for citation in cited {
-                observation.citations += 1;
-                observation.verified_citations +=
-                    u64::from(output.verification.iter().any(|source| {
-                        source.at == citation.at && source.check == SourceCheckState::Matched
-                    }));
+                observation.cites(&citation.at, &output.verification);
             }
+        }
+        EvidenceResult::Map(output) => {
+            for EvidenceCitation { at, .. } in (output.relationships.iter())
+                .flat_map(|row| row.citations.iter().chain(&row.target_citations))
+            {
+                observation.cites(at, &output.verification);
+            }
+            // A map that abstained or was cut names no complete set, also when
+            // every folder answered.
+            if !matches!(output.total, ResultTotal::Exact { .. }) {
+                observation.coverage = Some(CoverageState::Partial);
+            }
+        }
+        EvidenceResult::Verify(output) => {
+            observation.source_matches = Some(output.outcome == ReferenceOutcome::Matched);
         }
     }
     observation
+}
+
+impl StrictObservation {
+    /// Count one citation of a file. A file without a check was not checked.
+    fn cites(&mut self, at: &Location, checks: &[CitedSource]) {
+        self.citations += 1;
+        self.verified_citations += u64::from(
+            (checks.iter()).any(|file| file.at == *at && file.check == SourceCheckState::Matched),
+        );
+    }
 }
 
 /// The reply's data after `--strict`.

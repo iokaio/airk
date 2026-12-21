@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `search`, `read` and `overview` against scripted native replies. The replies are
+//! The everyday reads against scripted native replies. The replies are
 //! hand-written wire documents of `evidence_read.rs`; the expected output is
 //! written from read contract section 7 and docs/drastically-simplify/cli.md.
 use super::super::{
@@ -85,6 +85,8 @@ pub(super) fn ask<P: Pipe>(service: P, arguments: &[&str]) -> (u8, String, Strin
         Command::Search(command) => ("search", command.output.format(), command.check()),
         Command::Read(command) => ("read", command.output.format(), command.check()),
         Command::Overview(command) => ("overview", command.output.format(), command.check()),
+        Command::Map(command) => ("map", command.output.format(), command.check()),
+        Command::Verify(command) => ("verify", command.output.format(), command.check()),
         _ => panic!("not a served read: {arguments:?}"),
     };
     let code = run_read_on(
@@ -105,11 +107,11 @@ pub(super) fn ask<P: Pipe>(service: P, arguments: &[&str]) -> (u8, String, Strin
     )
 }
 
-const PAYMENTS: &str = "idx_01010101010101010101010101010101";
+pub(super) const PAYMENTS: &str = "idx_01010101010101010101010101010101";
 const EXPORTER: &str = "idx_02020202020202020202020202020202";
-const ROOT: &str = "src_05050505050505050505050505050505";
-const REVISION: &str = "airk-r1:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a:3:2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b";
-const HASH: &str = "0404040404040404040404040404040404040404040404040404040404040404";
+pub(super) const ROOT: &str = "src_05050505050505050505050505050505";
+pub(super) const REVISION: &str = "airk-r1:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a:3:2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b";
+pub(super) const HASH: &str = "0404040404040404040404040404040404040404040404040404040404040404";
 const SCOPE: &str = "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d";
 
 fn freshness(index: &str, state: &str) -> Value {
@@ -147,6 +149,13 @@ pub(in crate::cli) fn context() -> Value {
     json!({"scope": SCOPE, "publications": [{"index_id": PAYMENTS, "revision": REVISION}]})
 }
 
+/// The reference that every citation in a reply carries. Its spelling is
+/// pinned by `scripts/dev/read_vectors.py`.
+pub(super) fn reference_of(citation: &Value) -> Value {
+    let citation = serde_json::from_value(citation.clone()).expect("a citation");
+    json!(airk_core::evidence_reference::reference_to(&citation))
+}
+
 pub(in crate::cli) fn hit(
     path: &str,
     start: u32,
@@ -155,24 +164,43 @@ pub(in crate::cli) fn hit(
     verification: &str,
 ) -> Value {
     let at = json!({"index_id": PAYMENTS, "source_root_id": ROOT, "path": path});
+    let citation = json!({"at": at, "revision": REVISION, "content_hash": HASH,
+        "location": {"Lines": {"start": start, "end": end}}});
     json!({
+        // `found` moves it beside the results.
+        "verification": verification,
         "at": at, "path": path, "revision": REVISION, "content_hash": HASH,
         "category": "code", "hit": "definition", "text": text,
         "verification": verification,
-        "citation": {"at": at, "revision": REVISION, "content_hash": HASH,
-            "location": {"Lines": {"start": start, "end": end}}},
+        "ref": reference_of(&citation), "citation": citation,
     })
+}
+
+/// The source checks of these results, one for each file in path order.
+fn checks_of(results: &mut [Value]) -> Vec<Value> {
+    let mut checks: Vec<Value> = Vec::new();
+    for result in results {
+        let check = result.as_object_mut().unwrap().remove("verification");
+        let check = json!({"at": result["at"], "check": check.unwrap()});
+        if !checks.contains(&check) {
+            checks.push(check);
+        }
+    }
+    checks.sort_by_key(|check| check["at"]["path"].to_string());
+    checks
 }
 
 pub(in crate::cli) fn found(
     status: Value,
-    results: Vec<Value>,
+    mut results: Vec<Value>,
     continuation: Option<&str>,
 ) -> Value {
+    let checks = checks_of(&mut results);
     let mut reply = json!({
         "status": status,
         "result": {"op": "search", "output": {
-            "total": {"kind": "exact", "count": results.len()}, "results": results}},
+            "total": {"kind": "exact", "count": results.len()}, "results": results,
+            "verification": checks}},
         "context": context(),
     });
     if let Some(token) = continuation {
@@ -194,7 +222,7 @@ pub(in crate::cli) fn refused(error: Value) -> Value {
 }
 
 /// `base` with the fields of `extra` at the same level.
-fn with(mut base: Value, extra: &Value) -> Value {
+pub(super) fn with(mut base: Value, extra: &Value) -> Value {
     for (name, value) in extra.as_object().unwrap() {
         base[name] = value.clone();
     }
@@ -203,15 +231,17 @@ fn with(mut base: Value, extra: &Value) -> Value {
 
 #[test]
 fn search_sends_every_option_and_prints_the_native_reply_once() {
-    let results = vec![hit("src/csv.rs", 81, 97, "fn write()", "matched")];
+    let mut results = vec![hit("src/csv.rs", 81, 97, "fn write()", "matched")];
     let mut service = scripted([found(one_folder("current"), results.clone(), Some("p_2"))]);
+    let checks = checks_of(&mut results);
     let arguments = "search payout --in folder:Payments --path src --match phrase --kind definition --type code --exclude-ext .md --sort code-first --limit 3 --detail --max-bytes 65536 --timeout 30s --json";
     let arguments: Vec<&str> = arguments.split(' ').collect();
     let (code, stdout, stderr) = ask(&mut service, &arguments);
     assert_eq!((code, stderr.as_str()), (0, ""));
     let data = with(
         one_folder("current"),
-        &json!({"results": results, "total": {"kind": "exact", "count": 1}, "continuation": "p_2"}),
+        &json!({"results": results, "total": {"kind": "exact", "count": 1},
+            "verification": checks, "continuation": "p_2"}),
     );
     assert_eq!(
         envelope(&stdout),
@@ -365,6 +395,8 @@ Total at least 40
 
 Note  The filters hid matches in tests and documents.
 
+Refs  --json and --markdown give each citation a reference for airk read --ref and airk verify.
+
 More  airk search 'payout row' --in Payments --continue 'p 2'
 ";
     assert_eq!(stdout, expected);
@@ -419,12 +451,15 @@ fn search_markdown_numbers_the_page_and_select_discloses_its_subset() {
 - Subset: positions 2 of 2 on this page
 - More results: a further page exists
 
-**Position 2.** `src/old.rs` line 3; source missing
+**Position 2.** `src/old.rs` line 3; source missing (`{}`)
 
 ```text
 payout
 ```
-"
+",
+        hit("src/old.rs", 3, 3, "payout", "missing")["ref"]
+            .as_str()
+            .unwrap()
     );
     assert_eq!(stdout, expected);
     // The page the service returned is shorter than the requested one.
@@ -798,12 +833,13 @@ fn a_printed_word_is_quoted_for_its_shell() {
 
 pub(in crate::cli) fn code_read(verification: &str) -> Value {
     let at = json!({"index_id": PAYMENTS, "source_root_id": ROOT, "path": "src/csv.rs"});
+    let citation = json!({"at": at, "revision": REVISION, "content_hash": HASH,
+        "location": {"Lines": {"start": 9, "end": 10}}});
     json!({
         "kind": "code", "at": at, "path": "src/csv.rs", "language": "rust",
         "lines": {"start": 9, "end": 10}, "total_lines": 120, "truncated": true,
         "text": "fn a() {\n}\n", "verification": verification,
-        "citation": {"at": at, "revision": REVISION, "content_hash": HASH,
-            "location": {"Lines": {"start": 9, "end": 10}}},
+        "ref": reference_of(&citation), "citation": citation,
     })
 }
 
@@ -825,7 +861,9 @@ src/csv.rs  lines 9 to 10 of 120
  9  fn a() {
 10  }
 
-Note  The reply reached its byte limit. Continue with --lines 11:<end>.
+Note  The passage was cut. Continue with: airk read src/csv.rs --lines 11:40 --in idx_01010101010101010101010101010101 --strict
+
+Refs  --json and --markdown give each citation a reference for airk read --ref and airk verify.
 ";
     assert_eq!(stdout, expected);
     let (code, stdout, stderr) = read("mismatch", &["--strict", "--json"]);
@@ -840,9 +878,10 @@ Note  The reply reached its byte limit. Continue with --lines 11:<end>.
     );
     let (_, stdout, _) = read("mismatch", &["--markdown"]);
     assert!(
-        stdout.contains(
-            "**Position 1.** `src/csv.rs` lines 9 to 10; source changed since indexing\n\n```text\nfn a() {\n}\n```\n"
-        ),
+        stdout.contains(&format!(
+            "**Position 1.** `src/csv.rs` lines 9 to 10; source changed since indexing (`{}`)\n\n```text\nfn a() {{\n}}\n```\n",
+            code_read("mismatch")["ref"].as_str().unwrap()
+        )),
         "{stdout}"
     );
 }
@@ -1220,8 +1259,138 @@ fn markdown_keeps_names_and_choices_literal() {
         &["read", "src/csv.rs", "--lines", "9:40", "--markdown"],
     );
     assert!(
-        cut.1.contains("Continue with `--lines 11:<end>`.\n"),
+        cut.1.contains(&format!(
+            "- Note: The passage was cut. Continue with: `airk read src/csv.rs --lines 11:40 --in {PAYMENTS}`\n"
+        )),
         "{}",
         cut.1
     );
+}
+
+/// The command after a cut asks for the rest of what was asked, in the same
+/// folder, and for no more lines than one read may show.
+#[test]
+fn a_cut_passage_names_the_command_for_the_rest() {
+    let cut = |path: &str, total: u32, arguments: &[&str]| {
+        let mut read = code_read("matched");
+        read["path"] = path.into();
+        read["total_lines"] = total.into();
+        let (code, stdout, _) = ask(&mut scripted([delivered(read)]), arguments);
+        assert_eq!(code, 0);
+        (stdout.lines())
+            .find_map(|line| line.strip_prefix("Note  The passage was cut."))
+            .unwrap_or_else(|| panic!("{stdout}"))
+            .trim_start_matches(" Continue with: ")
+            .to_owned()
+    };
+    let read = ["read", "src/csv.rs"];
+    let folder = format!("--in {PAYMENTS}");
+    assert_eq!(
+        cut("src/csv.rs", 120, &read),
+        format!("airk read src/csv.rs --lines 11:120 {folder}")
+    );
+    assert_eq!(
+        cut("src/csv.rs", 9_000, &read),
+        format!("airk read src/csv.rs --lines 11:200 {folder}"),
+        "a read without a range asked for 200 lines"
+    );
+    assert_eq!(
+        cut(
+            "src/csv.rs",
+            120,
+            &["read", "src/csv.rs", "--lines", "9:40", "--strict"]
+        ),
+        format!("airk read src/csv.rs --lines 11:40 {folder} --strict")
+    );
+    // The same service and the same limits. A path that looks like an option
+    // is none.
+    let arguments = "--service-runtime-dir run read src/csv.rs --lines 9:900 --in Other --max-bytes 65536 --timeout 30s";
+    assert_eq!(
+        cut("-x y.rs", 120, &arguments.split(' ').collect::<Vec<_>>()),
+        format!(
+            "airk --service-runtime-dir run read --lines 11:120 {folder} --max-bytes 65536 --timeout 30s -- '-x y.rs'"
+        )
+    );
+    // The rest of a citation ends where the citation ends.
+    let cited = airk_core::evidence_reference::EvidenceReference {
+        location: serde_json::from_value(json!({"Lines": {"start": 9, "end": 30}})).unwrap(),
+        ..airk_core::evidence_reference::EvidenceReference::parse(super::map::LINE).unwrap()
+    };
+    assert_eq!(
+        cut(
+            "src/csv.rs",
+            120,
+            &["read", "--ref", &cited.token().unwrap()]
+        ),
+        format!("airk read src/csv.rs --lines 11:30 {folder}")
+    );
+    // Where another kind of citation ends, no line number says.
+    let row = airk_core::evidence_reference::EvidenceReference {
+        location: serde_json::from_value(json!({"Slide": {"number": 2}})).unwrap(),
+        ..cited
+    };
+    let arguments = ["read", "--ref", &row.token().unwrap()];
+    assert_eq!(cut("src/csv.rs", 120, &arguments), "");
+}
+
+/// What a source or a name holds cannot steer the terminal or forge a line, in
+/// either form for people. JSON gives it unchanged.
+#[test]
+fn no_field_carries_an_escape_sequence_to_the_page() {
+    const RAW: &str = "a\u{1b}[2K\u{202e}\u{7}\rb\u{2028}c";
+    const SHOWN: &str = "a\\u{1b}[2K\\u{202e}\\u{7}\\u{d}b\\u{2028}c";
+    let sheet = json!({"WorksheetRow": {"sheet": RAW, "row": 18}});
+    let mut search = found(
+        one_folder("current"),
+        vec![hit("src/x.rs", 9, 9, RAW, "matched")],
+        None,
+    );
+    // The index refuses a control character in the name of a folder.
+    search["reply"]["status"]["scope"] = "folder:Pay\u{202e}ments".into();
+    let result = &mut search["reply"]["result"]["output"]["results"][0];
+    result["path"] = RAW.into();
+    result["definition"] = json!({"name": RAW, "start_line": 9, "end_line": 9});
+    let mut code = code_read("matched");
+    code["path"] = RAW.into();
+    code["text"] = format!("{RAW}\n\tb").into();
+    let page = document(
+        "found",
+        json!({
+            "path": RAW,
+            "locations": [{
+                "text": format!("{RAW}\n\u{2764}\u{fe0f} \u{0645}\u{200c}\u{0645}"),
+                "start_line": 40, "end_line": 40,
+                "location": sheet, "cell": "D18", "heading_path": [RAW],
+                "header": {"text": RAW, "cell": "D1", "basis": "table_header"},
+                "formula": {"text": RAW, "cached": true},
+            }],
+            "unavailable": [{"location": sheet, "content": ["formula"]}],
+        }),
+    );
+    // How often each form shows the value: every field is there once.
+    for (arguments, reply, text, markdown) in [
+        (&["search", "x"][..], search, 3, 2),
+        (&["read", "a", "--lines", "9:10"], delivered(code), 2, 2),
+        (&["read", "a"], delivered(page), 7, 7),
+    ] {
+        for (format, times) in [(&[][..], text), (&["--markdown"], markdown)] {
+            let line = [arguments, format].concat();
+            let (exit, stdout, _) = ask(&mut scripted([reply.clone()]), &line);
+            assert_eq!(exit, 0, "{line:?}");
+            let steering = |character: char| {
+                (character.is_control() && !matches!(character, '\n' | '\t'))
+                    || matches!(character, '\u{202e}' | '\u{2028}')
+            };
+            assert!(!stdout.contains(steering), "{line:?}: {stdout:?}");
+            assert_eq!(stdout.matches(SHOWN).count(), times, "{line:?}: {stdout}");
+        }
+        let line = [arguments, &["--json"]].concat();
+        let (_, stdout, _) = ask(&mut scripted([reply.clone()]), &line);
+        let data = &envelope(&stdout)["data"];
+        assert!(data.to_string().contains(&json!(RAW).to_string()));
+    }
+    // A tab, a joiner and a variation selector are ordinary text.
+    for text in ["\tb", "\u{2764}\u{fe0f} \u{0645}\u{200c}\u{0645}"] {
+        assert_eq!(crate::contract::literal::printable(text), text);
+    }
 }

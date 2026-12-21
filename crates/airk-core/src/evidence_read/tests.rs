@@ -159,7 +159,7 @@ fn a_document_read_names_its_folder_and_keeps_the_document_budget() -> anyhow::R
         panic!("a read");
     };
     assert_eq!(input.folder.as_deref(), Some("Payments"));
-    assert_eq!(input.path, "docs/settlement.md");
+    assert_eq!(input.path.as_deref(), Some("docs/settlement.md"));
     assert_eq!(input.section.as_deref(), Some("Cut-off"));
     assert_eq!(request.operation.tool(), "read_document");
     let limits = request.check().unwrap();
@@ -275,7 +275,8 @@ fn a_search_reply_decodes_with_its_status_page_and_context() -> anyhow::Result<(
                 "text": "pub fn settle_payout()"
             }],
             "total": {"kind": "exact", "count": 9},
-            "filtered": {"hid_every_match": false, "hidden": ["tests"]}
+            "filtered": {"hid_every_match": false, "hidden": ["tests"]},
+            "verification": []
         }},
         "continuation": "p_AAAA",
         "context": {"scope": "0d".repeat(32), "publications": [{"index_id": INDEX, "revision": REVISION}]}
@@ -328,6 +329,9 @@ fn every_refusal_has_its_written_code_and_agent_form() {
         ("brief_scope_too_large", "brief_scope_too_large", false),
         ("scoped_read_unavailable", "scoped_read_unavailable", false),
         ("read_attempt_expired", "read_attempt_expired", true),
+        ("reference_invalid", "reference_invalid", false),
+        ("reference_changed", "reference_changed", false),
+        ("reference_not_found", "scoped_read_unavailable", false),
     ];
     for (code, agent, retryable) in written {
         let refused = EvidenceRefused::from_code(code).unwrap_or_else(|| panic!("{code}"));
@@ -759,7 +763,7 @@ fn each_reply_kind_refuses_the_other_kinds_freshness() -> anyhow::Result<()> {
         decode::<EvidenceReadReply>(json!({
             "status": status,
             "result": {"op": "search", "output": {
-                "results": [], "total": {"kind": "exact", "count": 0}
+                "results": [], "total": {"kind": "exact", "count": 0}, "verification": []
             }},
             "context": context,
         }))
@@ -875,6 +879,8 @@ fn written(text: &str) -> String {
         .replace("{ROOT}", ROOT)
         .replace("{REVISION}", REVISION)
         .replace("{TOKEN}", TOKEN)
+        .replace("{SEARCH_REF}", SEARCH_REF)
+        .replace("{READ_REF}", READ_REF)
         .replace("{SCOPE}", &"0d".repeat(32))
         .replace("{HASH}", &"04".repeat(32))
         .replace(char::is_whitespace, "")
@@ -961,10 +967,11 @@ fn complete_protocol_3_frames_keep_their_written_bytes() -> anyhow::Result<()> {
                 "path":"src/payout.rs","revision":"{REVISION}","content_hash":"{HASH}",
                 "category":"code","hit":"definition","text":"pub~fn~settle_payout()",
                 "definition":{"name":"settle_payout","start_line":12,"end_line":30},
-                "verification":"matched",
                 "citation":{"at":{"index_id":"{INDEX}","source_root_id":"{ROOT}","path":"src/payout.rs"},
-                    "revision":"{REVISION}","content_hash":"{HASH}","location":{"Lines":{"start":12,"end":12}}}}],
-                "total":{"kind":"exact","count":9}}},
+                    "revision":"{REVISION}","content_hash":"{HASH}","location":{"Lines":{"start":12,"end":12}}},
+                "ref":"{SEARCH_REF}"}],
+                "total":{"kind":"exact","count":9},
+                "verification":[{"at":{"index_id":"{INDEX}","source_root_id":"{ROOT}","path":"src/payout.rs"},"check":"matched"}]}},
             "continuation":"{TOKEN}",
             "context":{"scope":"{SCOPE}","publications":[{"index_id":"{INDEX}","revision":"{REVISION}"}]}}}"#,
     ))?;
@@ -1012,6 +1019,7 @@ fn complete_protocol_3_frames_keep_their_written_bytes() -> anyhow::Result<()> {
             "base":{{"kind":"workspace","path":"/work/payments"}},
             "locations":{{}},
             "operation":{{"op":"read","input":{{"folder":"Payments","path":"src/payout.rs",
+                "ref":null,"outline":false,
                 "lines":{{"start":10,"end":30}},"section":null,"slide":null,"block":null,
                 "table":null,"row":null,"sheet":null,"range":null,"header":null,
                 "phrase":null,"detail":false}}}},
@@ -1038,7 +1046,8 @@ fn complete_protocol_3_frames_keep_their_written_bytes() -> anyhow::Result<()> {
                 "total_lines":12,"truncated":false,"text":"//~ten\n//~eleven\n}",
                 "verification":"matched",
                 "citation":{"at":{"index_id":"{INDEX}","source_root_id":"{ROOT}","path":"src/payout.rs"},
-                    "revision":"{REVISION}","content_hash":"{HASH}","location":{"Lines":{"start":10,"end":12}}}}},
+                    "revision":"{REVISION}","content_hash":"{HASH}","location":{"Lines":{"start":10,"end":12}}},
+                "ref":"{READ_REF}"}},
             "context":{"scope":"{SCOPE}","publications":[{"index_id":"{INDEX}","revision":"{REVISION}"}]}}}"#,
     ))?;
     let EvidenceResult::Read(output) = &code.result else {
@@ -1088,16 +1097,268 @@ fn complete_protocol_3_frames_keep_their_written_bytes() -> anyhow::Result<()> {
     ))?;
     assert_eq!(invalid, EvidenceRefused::InvalidArguments.error());
 
-    // Closed types: an operation not built yet and an unknown field never
-    // decode.
+    // Closed types: an unknown operation and an unknown field never decode.
     for refused in [
-        r#"{"protocol":3,"method":{"evidence_read":{"request":{"base":{"kind":"named","name":"group:Payouts"},"operation":{"op":"map","input":{}},"usage_client":"cli",ATTEMPT}}}}"#,
+        r#"{"protocol":3,"method":{"evidence_read":{"request":{"base":{"kind":"named","name":"group:Payouts"},"operation":{"op":"related","input":{}},"usage_client":"cli",ATTEMPT}}}}"#,
         r#"{"protocol":3,"method":{"evidence_read":{"request":{"base":{"kind":"named","name":"group:Payouts"},"operation":{"op":"search","input":{"query":"payout"}},"scope":"all","usage_client":"cli",ATTEMPT}}}}"#,
     ] {
         let text = refused.replace("ATTEMPT", ATTEMPT);
         assert!(serde_json::from_str::<crate::service::ControlRequest>(&text).is_err());
     }
     Ok(())
+}
+
+/// Lines 12 and 10–12 of `src/payout.rs`, as `scripts/dev/read_vectors.py`
+/// writes their references.
+const SEARCH_REF: &str = "ref_AQEBAQEBAQEBAQEBAQEBAQEDAwMDAwMDAwMDAwMDAwMDBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQNc3JjL3BheW91dC5ycwAMDABGRqQBgk5r8A";
+const READ_REF: &str = "ref_AQEBAQEBAQEBAQEBAQEBAQEDAwMDAwMDAwMDAwMDAwMDBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQNc3JjL3BheW91dC5ycwAKDAAuln_TzbkzRg";
+
+/// The requests that name a reference, an outline or a map, and the replies
+/// to them, byte for byte.
+#[test]
+fn map_verify_and_outline_frames_keep_their_written_bytes() -> anyhow::Result<()> {
+    let request = |operation: &str| {
+        request_frame(
+            &written(
+                r#"{"protocol":3,"method":{"evidence_read":{"request":{
+                    "base":{"kind":"named","name":"group:Payouts"},"locations":{},
+                    "operation":OPERATION,"limits":{"time_ms":null,"max_bytes":null},
+                    "usage_client":"cli",ATTEMPT}}}}"#,
+            )
+            .replace("OPERATION", &written(operation))
+            .replace("ATTEMPT", ATTEMPT),
+        )
+    };
+    let reply = |result: &str| {
+        reply_frame(
+            &written(
+                r#"{"status":"evidence_read","reply":{
+                    "status":{"scope":"group:Payouts",
+                        "members":[{"index_id":"{INDEX}","name":"Payments","revision":"{REVISION}"}],
+                        "selection":{"include":[{"mode":"subtree","at":{"index_id":"{INDEX}","source_root_id":"{ROOT}","path":""}}]},
+                        "coverage":"complete","index_freshness":"current",
+                        "folders":[{"index_id":"{INDEX}","describes":"selection","state":"current","checked_unix_ms":1766000000000}]},
+                    "result":RESULT,"context":CONTEXT}}"#,
+            )
+            .replace("RESULT", &written(result))
+            .replace("CONTEXT", &written(CONTEXT)),
+        )
+    };
+    let ceiling = |request: &EvidenceReadRequest| {
+        request
+            .check()
+            .map(|limits| limits.time_ms)
+            .map_err(anyhow::Error::from)
+    };
+
+    let map = request(
+        r#"{"op":"map","input":{"subject":{"kind":"target","target":"settle_payout"},
+            "focus":null,"filters":{},"order":"best","limit":4}}"#,
+    )?;
+    assert_eq!(ceiling(&map)?, 120_000);
+    let verify = request(r#"{"op":"verify","input":{"ref":"{SEARCH_REF}"}}"#)?;
+    assert_eq!(ceiling(&verify)?, 60_000);
+    let nothing = r#""lines":null,"section":null,"slide":null,"block":null,"table":null,"row":null,
+        "sheet":null,"range":null,"header":null,"phrase":null,"detail":false}}"#;
+    let cited = request(&format!(
+        r#"{{"op":"read","input":{{"folder":null,"path":null,"ref":"{{SEARCH_REF}}","outline":false,{nothing}"#
+    ))?;
+    assert_eq!(ceiling(&cited)?, 5_000);
+    let outline = request(&format!(
+        r#"{{"op":"read","input":{{"folder":null,"path":"src/payout.rs","ref":null,"outline":true,{nothing}"#
+    ))?;
+    // The page tokens, derived by hand in `scripts/dev/read_vectors.py`.
+    let context: ReadContext = serde_json::from_str(&written(CONTEXT))?;
+    for (request, versions, position, digest, state, token) in [
+        (
+            &map,
+            &[
+                "airk.map.document/1",
+                "airk.map.evidence/1",
+                "airk.map.order/1",
+                "airk.map.target/1",
+            ][..],
+            4,
+            "a849c1dc9879c75aafc067266afb87fdbc30e4e88e5cb2fbb0544e4569524a14",
+            "c032ede60881ee0ca3eedd9558a55b7d3dcbe0cb330b4a3c75a6d4a0f2de26b5",
+            "p_01a849c1dc9879c75aafc067266afb87fdc032ede60881ee0ca3eedd9558a55b7d00000004",
+        ),
+        (
+            &outline,
+            &[OUTLINE_VERSION],
+            128,
+            "7395b4c531eb733896f32ff6075ac36e93745b2bff2623ff9d5c01f02ec6bba4",
+            "3646e0b69942e4d78910362ee70ff9ad8eb4daf20970f3cd395a893c35516e5b",
+            "p_017395b4c531eb733896f32ff6075ac36e3646e0b69942e4d78910362ee70ff9ad00000080",
+        ),
+    ] {
+        let asked = request.digest(&request.check().map_err(anyhow::Error::from)?)?;
+        let answered = context.state(versions)?;
+        assert_eq!(
+            (asked.to_string(), answered.to_string()),
+            (digest.to_owned(), state.to_owned())
+        );
+        let issued = crate::read_continuation::issue(&asked, &answered, position)?;
+        assert_eq!(issued, token);
+    }
+
+    // An answer names the cited place beside the new one.
+    let place =
+        r#"{"at":{"index_id":"{INDEX}","source_root_id":"{ROOT}","path":"PATH"},"path":"PATH"}"#;
+    let (here, there) = (
+        place.replace("PATH", "src/payout.rs"),
+        place.replace("PATH", "lib/payout.rs"),
+    );
+    let answer = |reference: &str, outcome: &str, more: &str| {
+        // A cause stands beside the outcome, everything else at the end.
+        let (cause, more) = if more.contains("cause") {
+            (more, "")
+        } else {
+            ("", more)
+        };
+        reply(&format!(
+            r#"{{"op":"verify","output":{{"ref":"{reference}","outcome":"{outcome}"{cause},"cited":{here},
+                "content_hash":"{{HASH}}","location":{{"Lines":{{"start":12,"end":12}}}}{more}}}}}"#
+        ))
+    };
+    let moved = format!(r#","moved_to":{there}"#);
+    for (outcome, more) in [
+        ("matched", ""),
+        ("changed", ""),
+        ("unchecked", r#","cause":"not_indexed""#),
+        ("unchecked", r#","cause":"unreadable""#),
+        ("unchecked", r#","cause":"search_incomplete""#),
+        ("missing", ""),
+        ("missing", r#","copies":2"#),
+        ("moved", moved.as_str()),
+    ] {
+        answer("{SEARCH_REF}", outcome, more)?;
+    }
+    for (name, reference, outcome, more) in [
+        (
+            "a moved file without its place",
+            "{SEARCH_REF}",
+            "moved",
+            "",
+        ),
+        ("a place without a move", "{SEARCH_REF}", "missing", &moved),
+        (
+            "one copy is a move",
+            "{SEARCH_REF}",
+            "missing",
+            r#","copies":1"#,
+        ),
+        (
+            "copies of a file in place",
+            "{SEARCH_REF}",
+            "changed",
+            r#","copies":2"#,
+        ),
+        ("another reference", "{READ_REF}", "matched", ""),
+        (
+            "nothing settled for no reason",
+            "{SEARCH_REF}",
+            "unchecked",
+            "",
+        ),
+        (
+            "a reason beside a verdict",
+            "{SEARCH_REF}",
+            "missing",
+            r#","cause":"unreadable""#,
+        ),
+    ] {
+        assert!(answer(reference, outcome, more).is_err(), "{name}");
+    }
+
+    let outline = |reference: &str| {
+        reply(&format!(
+            r#"{{"op":"read","output":{{"kind":"outline",
+                "at":{{"index_id":"{{INDEX}}","source_root_id":"{{ROOT}}","path":"src/payout.rs"}},
+                "path":"src/payout.rs","language":"rust","revision":"{{REVISION}}","content_hash":"{{HASH}}",
+                "entries":[{{"level":0,"kind":"function","name":"settle_payout",
+                    "citation":{{"at":{{"index_id":"{{INDEX}}","source_root_id":"{{ROOT}}","path":"src/payout.rs"}},
+                        "revision":"{{REVISION}}","content_hash":"{{HASH}}","location":{{"Lines":{{"start":12,"end":12}}}}}}{reference}}}],
+                "total":{{"kind":"exact","count":9}},"verification":"matched"}}}}"#
+        ))
+    };
+    outline(r#","ref":"{SEARCH_REF}""#)?;
+    assert!(outline(r#","ref":"{READ_REF}""#).is_err());
+    assert!(outline("").is_err(), "a citation has its reference");
+    Ok(())
+}
+
+/// A reference stands alone, a path has one form of selection, and what a
+/// reference says is judged from its text.
+#[test]
+fn a_read_names_one_file_in_one_way() {
+    let check = |input: Value| {
+        decode::<EvidenceReadRequest>(json!({
+            "base": {"kind": "named", "name": "Payments"},
+            "operation": {"op": "read", "input": input},
+            "usage_client": "cli",
+            "read_attempt": attempt()
+        }))
+        .unwrap()
+        .check()
+        .map(|_| ())
+    };
+    for input in [
+        json!({"ref": SEARCH_REF}),
+        json!({"path": "a.rs"}),
+        json!({"path": "a.rs", "outline": true}),
+        json!({"folder": "Payments", "path": "a.rs", "lines": {"start": 1, "end": 2}}),
+    ] {
+        assert_eq!(check(input.clone()), Ok(()), "{input}");
+    }
+    for input in [
+        json!({}),
+        json!({"ref": SEARCH_REF, "path": "src/payout.rs"}),
+        json!({"ref": SEARCH_REF, "folder": "Payments"}),
+        json!({"ref": SEARCH_REF, "lines": {"start": 1, "end": 2}}),
+        json!({"ref": SEARCH_REF, "outline": true}),
+        json!({"outline": true}),
+        json!({"path": "a.rs", "outline": true, "lines": {"start": 1, "end": 2}}),
+        json!({"path": "a.md", "outline": true, "section": "One"}),
+        json!({"path": "a.md", "outline": true, "detail": true}),
+    ] {
+        assert_eq!(
+            check(input.clone()),
+            Err(EvidenceRefused::InvalidArguments),
+            "{input}"
+        );
+    }
+    for damaged in ["", "ref_", &SEARCH_REF[..100]] {
+        assert_eq!(
+            check(json!({"ref": damaged})),
+            Err(EvidenceRefused::ReferenceInvalid),
+            "{damaged}"
+        );
+    }
+    let verify = |more: Value| {
+        let mut request = json!({
+            "base": {"kind": "named", "name": "Payments"},
+            "operation": {"op": "verify", "input": {"ref": SEARCH_REF}},
+            "usage_client": "cli",
+            "read_attempt": attempt()
+        });
+        for (key, value) in more.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        decode::<EvidenceReadRequest>(request)
+            .unwrap()
+            .check()
+            .map(|_| ())
+    };
+    assert_eq!(verify(json!({})), Ok(()));
+    // One answer has no pages and takes no refresh.
+    for more in [
+        json!({"continuation": TOKEN}),
+        json!({"refresh": [refreshed(INDEX)]}),
+        json!({"operation": {"op": "verify", "input": {"ref": "src/payout.rs:12"}}}),
+    ] {
+        assert!(verify(more.clone()).is_err(), "{more}");
+    }
 }
 
 const EXPORTER: &str = "idx_02020202020202020202020202020202";

@@ -4,14 +4,13 @@
 //! adds the command-line-only options, applies the static refusals and
 //! writes `airk.cli/1`, Markdown or text.
 //!
-//! `search`, `read` and `overview` go to the service's one evidence read
-//! ([`native`]). `map` and `verify` exit 5 (`not_yet_served`) until their
-//! native owners land. That state never ships: the phase lands as a whole.
+//! Each read goes to the service's one evidence read ([`native`]).
 use super::{Context, Located, Selection, manage};
 use crate::{
     contract::{
         ExitClass,
         batch::{self, CheckedBatch},
+        literal::printable,
         reads::{
             CheckedRead, MapArgs, OverviewArgs, ReadArgs, ReadRequest, ScopeOptions, ScopeRequest,
             SearchArgs, TypedOptions, VerifyArgs, parse_select, parse_timeout, refresh_allowed,
@@ -35,6 +34,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod map;
 mod native;
 mod overview;
 mod refresh;
@@ -272,7 +272,7 @@ pub(super) fn fail(cx: &mut Context, command: &str, format: Format, failure: &Cl
             }
             cx.io
                 .stderr
-                .write_all(text.as_bytes())
+                .write_all(printable(&text).as_bytes())
                 .and_then(|()| cx.io.stderr.flush())
         }
     };
@@ -312,7 +312,7 @@ fn run_read_on<P: Pipe>(
     connect: impl FnOnce() -> Result<P, CliFailure>,
 ) -> u8 {
     let served = checked.and_then(|read| {
-        // An operation without a native owner refuses before any service contact.
+        // A request the native read would refuse stops before any service contact.
         native::operation(&read.request)?;
         let target = target(cx, command, &read.scope)?;
         let reply = serve(cx, &read, &target, &mut connect()?)
@@ -344,6 +344,7 @@ fn serve(
         ..LocationTreeInput::default()
     };
     let refreshed = refresh::Refresh {
+        command: read.request.command(),
         base: read.scope.base.as_ref(),
         tree: &|| {
             tree_request(

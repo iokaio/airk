@@ -794,6 +794,98 @@ bounds and when it abstains.
 - `verification` holds the live check of each cited file. It is outside the
   claims, so equal inputs give equal claims.
 
+### `map`, `verify`, references and the outline (T11)
+
+These answer inside the same executor and share its scope, custody, token,
+byte limit and delivery. The shapes, the reference token and the rules are in
+`crates/airk-core/src/change_map/CONTRACT.md`.
+
+**Map** (`evidence_read/map.rs`)
+
+- The rules run in the service over the whole selection. They ask for a lookup
+  when they need it. Each folder's worker answers its part of a round from one
+  publication, and the rules run again until nothing is open. A part longer than
+  32 KiB of encoded questions goes in several calls, so a call stays below the
+  limit of the worker's frame, which also holds the selection and the access. One
+  question of that length is never sent and counts as cut.
+  There are at most 16 rounds. One fifth of the time, at most 10 seconds, is kept
+  for the checks and the reply.
+- A folder that answers from two publications within one map ends the read with
+  `scoped_read_unavailable`, or with the refusal of the page or context that it
+  changed. No map describes two publications of one folder.
+- A lookup that the time, the bytes or the rounds cut is an open lookup. The map
+  then has a lower bound, no token and a `time_budget` or `size_budget` gap. It
+  never states a unique, a missing or an outside definition from it. For a
+  plain name, each definition that a folder did name stays.
+- A folder without an answer is a gap, as for a search, and no total is exact
+  beside it. Finished answers stay when the time for lookups ends, and lookups
+  that are open or did not start are cuts. A folder that was asked and never said
+  anything counts as one without an answer, so what another folder proved keeps
+  its rows. A map without any answer is `read_attempt_expired`.
+- A selected location that cannot be proved makes the map incomplete before
+  anything is called unique, exact or continued.
+- A page token binds the version of every rule that ran and
+  `airk.map.evidence/1`. A map whose order is not settled issues none.
+- After the page is cut, each folder looks at the live files that the page
+  cites. `verification` holds the result beside the relationships, as it does
+  for `search` and `overview`. The page is cut under the longest check, so its
+  rows do not depend on what a check says. The publications are compared after
+  the last check too.
+- A folder that was not `current` in one answer of a reply is not `current` in
+  that reply.
+- A path target is a published path, with the alias of an additional root.
+
+**Verify** (`evidence_read/verify.rs`)
+
+- The folder of the reference looks at the cited file as it is now, through the
+  guarded source read. The index alone never answers. The whole file is compared,
+  so a change outside the cited passage is `changed`.
+- The cited path decides first: with the cited content it is `matched`, with other
+  content `changed`, also when a copy with the old content lies elsewhere.
+- Only when the file is proved gone does every selected folder look for its
+  content among the files that its index lists with it, and checks each of them
+  live. It is `moved` when a complete lookup finds exactly one that still has the
+  content, and `missing` when it finds none or several. The number of several
+  copies is told to the owner only. No other file is read, so a file that got the
+  content after the last index run is not found.
+- A listed file that was changed or removed, the cited one included, lowers the
+  freshness of its folder in this reply.
+- `cause` says why a reference is `unchecked`. `unreadable`: the file cannot be
+  read, a link or an unfinished walk stands in the way, or the source root has no
+  complete scan record or is another directory now. `search_incomplete`: the file
+  is gone, and the lookup was cut or a folder did not answer. `not_indexed`: see
+  the next point.
+- No byte of a file that the index does not hold is ever read. For a place that
+  the index does not hold, an agent whose access covers the whole folder gets
+  `unchecked` with `not_indexed`, and AIRK does not look at the disk for it. That
+  is the same for an invented, a removed, a new and an ignored file. In any other
+  folder an agent gets `scoped_read_unavailable`. For an owner AIRK looks whether
+  something stands there: then `not_indexed`, otherwise the lookup for its content
+  decides between `moved` and `missing`.
+- Copies are looked for in pages with a fixed budget. Every gap of a folder keeps
+  the lookup incomplete.
+
+**Cited reads and outlines** (`evidence_read/passage.rs`)
+
+- `read` takes exactly one of a path and a reference. A reference is read only
+  while the index holds the cited content at the cited place. Otherwise the
+  refusal is `reference_changed`.
+- An outline lists the definitions of a code file or the headings of a document
+  in file order, up to 100 entries on a page, with common page tokens. A file without
+  either gives an exact total of zero.
+
+**References**
+
+| Code | When |
+|---|---|
+| `reference_invalid` | The token is too long, damaged, of another version or not in its one spelling. No folder is asked. An agent gets the same code |
+| `reference_changed` | The index holds other content at the cited place. The guidance names `airk verify` |
+| `reference_not_found` | The owner's selection has no such place |
+
+An agent gets `scoped_read_unavailable` for a reference outside its access and for
+one that never existed. Access is checked before anything is looked up and again
+at delivery, as for every read.
+
 `crates/airk-core/src/evidence_read/schema.rs` emits the schema of the evidence
 request, reply and error and of the folder tree's request and reply, as they
 serialize. `packages/contracts-gen/evidence.schema.json` pins it, and

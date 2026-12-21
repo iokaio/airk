@@ -454,6 +454,7 @@ fn read_operation(
     let mut request: DocumentRequest = serde_json::from_value(serde_json::json!({"path": path}))?;
     request.continuation = continuation;
     Ok(MemberOperation::Read {
+        cited: None,
         request,
         lines,
         binding: Sha256Digest::from_bytes([9; 32]),

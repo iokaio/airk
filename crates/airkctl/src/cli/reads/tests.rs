@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use std::ffi::OsString;
 
 mod batch;
+mod map;
 pub(in crate::cli) mod native;
 mod refresh;
 
@@ -90,27 +91,31 @@ fn refusal(arguments: &[&str]) -> (String, String) {
     (failure.error.code.clone(), failure.error.message.clone())
 }
 
+/// A damaged reference is refused before any service is looked for.
 #[test]
-fn a_read_without_a_native_owner_exits_5_before_any_service_contact() {
-    let (code, stdout, stderr) = airk(&["map", "write_payout_row", "--json"]);
-    assert_eq!(code, ExitClass::UnsupportedCapability.code());
-    assert_eq!(
-        stdout,
-        "{\"schema\":\"airk.cli/1\",\"ok\":false,\"command\":\"map\",\"error\":{\"code\":\"not_yet_served\",\"retryable\":false,\"message\":\"airk map is not served by this build: its native read has not landed.\"}}\n"
-    );
-    assert_eq!(stderr, "");
+fn a_damaged_reference_is_refused_before_any_service_contact() {
+    let damaged = [
+        format!("{}Z{}", &map::LINE[..40], &map::LINE[41..]),
+        map::LINE[..map::LINE.len() - 4].to_owned(),
+    ];
+    assert_ne!(damaged[0], map::LINE);
     for read in [
-        &["map", "write_payout_row", "--focus", "tests", "--json"][..],
-        &["verify", "ref_42", "--json"],
+        &["verify", "ref_42", "--json"][..],
         &["read", "--ref", "ref_42", "--json"],
-        &["read", "Plan.docx", "--outline", "--json"],
+        // Not only the shape: one changed character, and one cut off.
+        &["verify", damaged[0].as_str(), "--json"],
+        &["read", "--ref", damaged[1].as_str(), "--json"],
+        &["verify", "", "--json"],
     ] {
         let (code, stdout, stderr) = airk(read);
-        assert_eq!(code, 5, "{read:?}");
-        let reply = envelope(&stdout);
-        assert_eq!(reply["command"], read[0]);
-        assert_eq!(reply["error"]["code"], "not_yet_served");
-        assert_eq!(stderr, "", "{read:?}");
+        assert_eq!((code, stderr.as_str()), (2, ""), "{read:?}");
+        assert_eq!(
+            envelope(&stdout),
+            json!({"schema": "airk.cli/1", "ok": false, "command": read[0], "error": {
+                "code": "reference_invalid", "retryable": false,
+                "message": "The reference is damaged, incomplete or of another version.",
+                "hint": "Copy the complete ref of a citation from a --json or --markdown reply."}})
+        );
     }
 }
 
@@ -126,6 +131,10 @@ fn a_served_read_without_an_installation_reports_it_in_one_envelope() {
         ][..],
         &["read", "src/csv.rs", "--lines", "81:97", "--json"],
         &["overview", "--brief", "--json"],
+        &["read", "Plan.docx", "--outline", "--json"],
+        &["read", "--ref", map::LINE, "--json"],
+        &["map", "write_payout_row", "--focus", "tests", "--json"],
+        &["verify", map::LINE, "--json"],
     ] {
         let (code, stdout, stderr) = airk(read);
         assert_eq!(code, ExitClass::ServiceMissing.code(), "{read:?}");
@@ -249,7 +258,7 @@ fn quoted_paths_spaces_and_unicode_reach_the_request_unchanged() {
         ("folder:Ex porter", ReadBase::Folder("Ex porter".into())),
     ] {
         assert_eq!(
-            checked(&["verify", "ref_42", "--in", base.0])
+            checked(&["verify", map::LINE, "--in", base.0])
                 .unwrap()
                 .scope
                 .base,
@@ -430,7 +439,7 @@ fn strict_fails_with_its_data_and_an_empty_complete_success_stands() {
             .message
             .contains("a matching source")
     );
-    let verify = checked(&["verify", "ref_42", "--strict"]).unwrap().request;
+    let verify = checked(&["verify", map::LINE, "--strict"]).unwrap().request;
     assert!(
         check(
             &verify,
@@ -482,7 +491,7 @@ const RETIRED: &[(&str, Option<&str>)] = &[
     ("folder receipt", Some("airk doctor --request <request-id>")),
     ("folders", Some("airk folder tree --in <folder-or-group>")),
     ("imports", Some("airk overview --focus dependencies")),
-    ("info", Some("airk read <path> --outline --detail")),
+    ("info", Some("airk read <path> --outline")),
     ("init", Some("airk folder add <path> --name <name>")),
     (
         "index watch status",
@@ -1149,7 +1158,7 @@ fn read_selectors_follow_the_document_rules() {
             "--phrase",
             "PAY-1047",
         ],
-        &["read", "--ref", "ref_42"],
+        &["read", "--ref", map::LINE],
     ] {
         checked(valid).unwrap_or_else(|failure| panic!("{valid:?}: {}", failure.error.message));
     }
@@ -1170,7 +1179,11 @@ fn read_selectors_follow_the_document_rules() {
             "incompatible_selectors",
         ),
         (
-            &["read", "--ref", "ref_42", "--lines", "1:2"][..],
+            &["read", "a.md", "--outline", "--detail"][..],
+            "incompatible_selectors",
+        ),
+        (
+            &["read", "--ref", map::LINE, "--lines", "1:2"][..],
             "incompatible_selectors",
         ),
         (
@@ -1203,7 +1216,7 @@ fn read_selectors_follow_the_document_rules() {
             &["read", "a.xlsx", "--sheet", " ", "--range", "A1"][..],
             "invalid_argument",
         ),
-        (&["verify", "ref with space"][..], "invalid_argument"),
+        (&["verify", "ref with space"][..], "reference_invalid"),
         (&["search", " "][..], "invalid_argument"),
         (&["search", "two\nlines"][..], "invalid_argument"),
         (
@@ -1414,6 +1427,35 @@ fn batch_checks_its_whole_input_before_any_read() {
     );
     assert_eq!(airk(&["search", "x", "--max-bytes", "0"]).0, 2);
     assert_eq!(airk(&["search", "x", "--max-bytes", "1"]).0, 2);
+
+    // So does what a later line names wrongly.
+    for (line, code) in [
+        (
+            r#"{"id":"b","command":"verify","args":{"citation":"ref_42"}}"#,
+            "reference_invalid",
+        ),
+        (
+            r#"{"id":"b","command":"read","args":{"ref":"ref_42"}}"#,
+            "reference_invalid",
+        ),
+        (
+            r#"{"id":"b","command":"read","args":{"path":"a.rs","outline":true,"detail":true}}"#,
+            "incompatible_selectors",
+        ),
+    ] {
+        let input = format!("{{\"id\":\"a\",\"command\":\"overview\"}}\n{line}\n");
+        let (exit, stdout, stderr) = run_as("airk", &["batch", "--input", "-"], input.as_bytes());
+        assert_eq!((exit, stderr.as_str()), (2, ""), "{line}");
+        let reply = envelope(&stdout);
+        assert_eq!(
+            (&reply["error"]["code"], reply.get("id")),
+            (&code.into(), None)
+        );
+        assert!(
+            (reply["error"]["message"].as_str().unwrap()).starts_with("Line 2 (id \"b\"): "),
+            "{reply}"
+        );
+    }
 
     // Explicit Help is still Help, with the limits.
     let (exit, stdout, stderr) = airk(&["batch", "--help"]);

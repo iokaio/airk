@@ -28,7 +28,8 @@ moves or deletes them.
   language has none, or the catalog names a language the registry does not.
 - An entry either says `none` (no test convention of its own, with the
   reason) or gives: frameworks (literal markers and imports), test paths
-  (folder segments, file-stem suffixes and prefixes, test-only extensions),
+  (folder segments, whole file stems, file-stem suffixes and prefixes, and
+  test-only extensions),
   pairing templates over `{stem}`, the project file that marks a test project,
   command templates for all tests, a file, a class and one test, whether a
   test file's stem names its class, a verification level and a note.
@@ -142,76 +143,48 @@ empty result is a success. The version 1 fields `uses`, `first_uses`, `tests`,
 `live`, `dropped`, `changed` and `settings` have no successor. The query is not
 echoed.
 
-## Decision A10: the `related_code` reply, `airk.agent.related/1`
+## Decision A10: the `related_code` reply, `airk.agent.related/2`
 
-Input, `RelatedRequest`: exactly one of `target` (a path, a `path:line`, or a
-symbol name) or `change` (1 to 1,024 bytes saying what is to be changed);
-optional `purpose` (`change` or `trace`, default `change`); optional
-`deadline_ms` (1 to 30,000) and `detail`. There is no `since` (decision A15).
+Version 2 replaced version 1 in Trim T11 (contract row 24 of
+`docs/campaigns/trim/t06-t11-read-contract.md`). Nothing produces or reads
+version 1 in the service, the hooks or the CLI; only the Workbench views still
+decode it, until T12 and T13 replace them.
 
-Output, `RelatedReply`:
+Input, `RelatedCodeArgs`: exactly one of `target` (a path, a `path:line`, a
+symbol, a phrase or a requirement ID; 1 to 4,096 bytes) or `change` (1 to 1,024
+bytes saying what is to be changed); optional `purpose` (`change` or `trace`,
+default `change`), `limit` (1 to 32 relationships, default 4) and `deadline_ms`,
+which can only shorten the time limit. `detail` is accepted and changes nothing.
+A continuing call also sends `continuation` and may send `context`, both from
+the previous reply. `max_bytes` bounds the reply. There is no `since` (decision
+A15).
 
-| Field | Meaning |
-| --- | --- |
-| `schema`, `purpose`, `revision` | `airk.agent.related/1`, the purpose served, the index revision |
-| `target` | What the input resolved to (`path:start-end` and name), or absent with `outcome` `nothing_found` / `not_indexed` |
-| `locations` | For `change`: 5 to 10 locations, each with `path`, `range`, `name`, `role` (`definition`, `caller`, `callee`, `configuration`, `document`), the file's role, `why` (one line built from index structure, never copied prose), `basis` (`fact` or `candidate`) and `live`. For `trace`: the path in order, entry point to outcome, with role `step` |
-| `more` | Further locations found beyond the cut |
-| `tests`, `commands` | The covering test files (path, tests inside, evidence) and the commands that run only those, from `covering_tests` of the target |
-| `changed` | Cited files whose live bytes differ from the index, found by the freshness check (decision A15) |
-| `order` | `rule` for the related-location order |
-| `dropped`, `limit_reached`, `note` | As in A9; `note` says why nothing was found |
+Output: `schema` and one `EvidenceReadReply` of a map, produced by the service's
+one executor. `status`, `continuation` and `context` are those of A9.
+`result.output` is a `ChangeMapReply`. Its fields, rules and references are in
+[the map contract](../change_map/CONTRACT.md).
 
-Rules for both tools:
+- `trace` follows the call path and states only steps that are proved. A change
+  gets the roles of the map: edit site, requirement, test or check, consumer and
+  compatibility.
+- A relationship says what proves it. What is not proved is a candidate or is
+  named as missing.
+- The version 1 fields `target`, `locations`, `more`, `tests`, `commands`,
+  `changed`, `order`, `dropped` and `limit_reached` have no successor. A map
+  names no command. Covering tests are their own read (A2).
 
-- **A candidate edge is a fact only when the called name has exactly one
-  definition in scope.** Otherwise it is sent with `basis: candidate`, at most
-  two per name.
-- **Live confirmation (capability 7).** Before a location is sent, its file is
-  compared with the indexed bytes in the registered source root, read-only. An
-  unchanged file is `current`. A changed file is read (at most 4 MiB) and the
-  location is re-located by its first indexed line, else by its name, nearest
-  the indexed line: found is `moved` with the shifted range; not found, a
-  missing file, or a file that cannot be read is dropped and counted.
-- **Short by default.** A concise `related_code` reply is at most 12 KiB of
-  JSON; `detail` raises it to 32 KiB. A `find_code` reply is fitted to its
-  byte limit by the evidence executor.
-  Entries are cut from the end and the cut is stated.
-- Scope is the connection's; a path outside it is refused as for every read.
-  Built from index structure only: no passage text is returned.
-- Nothing runs a test, writes into a repository or reads outside registered
-  roots.
-
-### Workbench combined reads
-
-This section describes `related_code`, until T11 replaces it. Find runs on the
-evidence executor and has no combined composition. The A10 single-index reply
-schema retains its established fields.
-The combined agent-code path captures its additional provenance during the
-same native read. It uses the authenticated revision and source projection
-for that read and preserves the original indexed range before live
-relocation. A live range describes the working file. A source mismatch,
-missing file or incomplete check remains visible through the native
-`changed`, `dropped`, limit and error fields and combined member
-coverage. Supporting test and target references remain indexed
-unless they have their own live observation. The full native payload stays
-available in its own member result.
-
-[Combined agent evidence and scope](../combined_reads/CONTRACT.md#workbench-agent-code-evidence)
+Both tools: the scope is the connection's, and a path outside it is refused as
+for every read. Nothing runs a test, writes into a repository or reads outside
+registered roots.
 
 ## Decision A11: time limits and typed errors
 
-- `find_code` has the time limit of the evidence executor and refuses with its
-  typed error (`EvidenceReadError`); the rest of this decision is about
-  `related_code`. It works for at most 15 s, or the caller's
-  `deadline_ms` up to 30 s (section 6.10, "Time limits"). At the limit the
-  reply holds what was found, with `limit_reached: time`. A late reply is
-  never padded with unconfirmed locations.
-- Errors are typed, as `{"error": {"code", "message"}}` in an error tool
-  result: `invalid_input` (a field out of bounds, both or neither of `target`
-  and `change`), `scope_refused` (the existing scope
-  refusal) and `index_unavailable` (no current publication). "Not indexed" and
-  "nothing found" are outcomes of a successful reply, not errors.
+- `find_code` and `related_code` have the time limits of the evidence executor
+  and refuse with its typed error (`EvidenceReadError`). At the limit the reply
+  holds what was found, and its coverage names the cut. A late reply is never
+  padded.
+- A name that is not indexed and a map that relates nothing are successful
+  replies, not errors.
 
 ## Workbench decision 64 · The `read_document` reply, `airk.agent.document/2`
 
@@ -448,14 +421,6 @@ and value equality across MCP, CLI and native when they use the same
 publication and scope. The reply and cursor are transient and add no
 persisted state format.
 
-## Related-location order
-
-`find_code` and `related_code` use ordinary retrieval, rule order and role
-weights. Related locations list the definition first, followed by callers
-and callees, configuration and documents. Structural facts precede
-candidates, with paths and lines ordering equivalent locations. The reply
-identifies its rule order.
-
 ## Decision A13: the agent surface becomes the two tools
 
 The user's decision on question 22 (28 November 2026): the seven tools
@@ -497,13 +462,12 @@ comments. At most 256 KiB and 64 sections.
 section whose path is the longest prefix of the index root, then the profile
 that `profile.active` names. Keys
 marked global-only are refused in sections. A value outside its limit, an
-unknown key, a broken pair (`find.defaultLimit` ≤ `find.maxLimit`, `related.timeLimitMs` ≤ `related.maxDeadlineMs`) or an
-unknown profile is reported in `problems` and the default is used. The file
+unknown key or an unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
 **The catalog.** The `settings!` macro in `settings.rs` declares each key with a
-description, kind (`boolean`, `integer`, `number`, `choice`, `text`, `words`),
+description, kind (`boolean`, `integer`, `choice`, `text`, `words`),
 default and hard limit. An absent file means every default, and the defaults are
 pinned in the tests of `settings.rs`. Values that stay compiled: reply schemas,
 the security rules (maps from structure only, root isolation, read-only sources)
@@ -553,14 +517,15 @@ differs from the digest of AIRK 1.9 for the same file. Tests:
 `native_admin_settings_refuse_unknown_keys_before_owner_keys`.
 [Decision 177](../../../../docs/campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim)
 
-**Receipts.** Every `related_code` and `covering_tests` reply carries
-`settings` (`SettingsStamp`: the profile in force and the 16-hex digest of the
-values).
+**Receipts.** Every `covering_tests` reply carries `settings`
+(`SettingsStamp`: the profile in force and the 16-hex digest of the values).
 
 **Amendments to earlier decisions.**
-- A9, A10: `Live::Unchecked` when `tools.liveCheck` samples or is off. A custom
-  role weight can reorder text matches and related locations. Vector fallback
-  follows `find.vectorFallback`.
+- A9, A10: retired. `find_code` and `related_code` read through the service's one
+  evidence executor, whose bounds are fixed (`src/change_map/CONTRACT.md` and
+  the read contract). The settings `find.*` except `find.definitionFiles`,
+  `related.*`, `tools.liveCheck`, `tools.liveSampleEvery`, `tools.detailBytes` and
+  `tools.roleWeights.*` are gone.
 - No request names a profile. A read uses `profile.active` and the repository
   section.
 
@@ -611,7 +576,8 @@ and aliases that serve it. A disabled invocation returns `tool_disabled`
 in the existing error response for that transport. The service takes a
 settings snapshot at admission, together with the native scope.
 Covering tests is a native catalog operation. Public MCP
-advertises `related_code` and reports a disabled call explicitly.
+advertises `related_code` and reports a disabled call explicitly. Trail reads
+attach no related leads and report unavailable lead coverage.
 
 The service takes one current global settings observation for capture
 and retention at each record write. Apply both within the admitted write
@@ -671,24 +637,10 @@ It amends A9 and A10.
 - **History is retired.** AIRK keeps no record of past publications' changes.
   There is no `changes` operation, CLI change command.
 - **`related_code` loses `since`.** A request that carries it is refused as an
-  unknown field. `changed` lists cited files whose freshness check found the
-  live file different from the index.
-- **Freshness before authority.** Every location, test and fact that
-  `find_code` or `related_code` states as fact passes one
-  check of its file first:
-  1. Size, modification time in nanoseconds and file identity equal the
-     stored values, and the stored modification time is more than 2 seconds
-     older than the indexing moment: current.
-  2. Otherwise the live bytes, within the capability 7 bound, are hashed with
-     SHA-256 and compared with `source_hash`. Equal: current, and the stored
-     stat is refreshed without a publication.
-  3. Different: the reply is built from the live file. A location is
-     re-located as capability 7 does (`moved`) or dropped; a derived fact for
-     that file is sent with `basis: candidate`, never as fact from the
-     stored rows.
-  4. Missing, unreadable or over the bound: dropped and counted.
-- Each location reports `live` as `current`, `moved` or, for text read live,
-  `live`. The checker takes an injected clock and file observer, so its
-  decisions are tested without the filesystem's timing.
+  unknown field.
+- **The state of the live file.** `find_code` and `related_code` name each file
+  that a page cites once in `verification`, with the result of comparing the whole
+  live file with the indexed SHA-256: `matched`, `mismatch`, `missing` or why it
+  was not checked. The check changes no row and moves no location.
 - Saved evidence is checked the same way. Exact current conditional reads
   (`not_modified` for an unchanged token) are kept; they are not history.

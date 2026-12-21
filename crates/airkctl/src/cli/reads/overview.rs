@@ -29,7 +29,7 @@
 //! replay it.
 use super::super::printed::{Shell, command, option, unrepeatable, with_member};
 use crate::contract::{
-    literal::{Style, literal, quoted},
+    literal::{Style, literal, printable, quoted},
     markdown::freshness_text,
     reads::{OverviewArgs, TypedOptions, location_selector},
 };
@@ -88,7 +88,7 @@ fn render_in(asked: &Asked<'_>, page: &OverviewPage<'_>, style: Style, shell: Sh
     view.checks();
     view.files();
     view.reads();
-    view.out
+    printable(&view.out).into_owned()
 }
 
 struct View<'a> {
@@ -1109,7 +1109,7 @@ fn property_name(property: Property) -> &'static str {
     }
 }
 
-fn relation_name(relation: Relation) -> &'static str {
+pub(super) fn relation_name(relation: Relation) -> &'static str {
     match relation {
         Relation::Contains => "contains",
         Relation::DependsOn => "depends on",
@@ -1126,7 +1126,7 @@ fn relation_name(relation: Relation) -> &'static str {
     }
 }
 
-fn basis_name(basis: ClaimBasis) -> &'static str {
+pub(super) fn basis_name(basis: ClaimBasis) -> &'static str {
     match basis {
         ClaimBasis::Observed => "observed",
         ClaimBasis::Documented => "documented",

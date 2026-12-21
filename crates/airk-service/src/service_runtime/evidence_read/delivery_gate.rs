@@ -38,6 +38,10 @@ pub(in crate::service_runtime) enum Step {
     Setup,
     /// The selection is proved, and no member was opened for the operation.
     Members,
+    /// A map is about to ask the one folder that the hold file names.
+    Member,
+    /// A map has its rows, and nobody looked at the files that they cite.
+    Checks,
     /// A folder tree has every member's answer.
     Tree,
     /// A native Admin chunk is ready, and no byte of it is written.
@@ -50,10 +54,27 @@ impl Step {
             Self::Window => "window",
             Self::Setup => "setup",
             Self::Members => "members",
+            Self::Member => "member",
+            Self::Checks => "checks",
             Self::Tree => "tree",
             Self::Chunk => "chunk",
         }
     }
+}
+
+/// Hold a question for the folder whose ID the hold file of
+/// [`Step::Member`] holds. A question for another folder goes on.
+pub(super) async fn hold_member(
+    folder: airk_core::index_catalog::IndexId,
+    context: &ReadAttemptContext,
+) -> Result<(), Stopped> {
+    let named = GATE.get().and_then(|directory| {
+        std::fs::read_to_string(directory.join(format!("hold-{}", Step::Member.name()))).ok()
+    });
+    if named.is_some_and(|named| named == folder.to_string()) {
+        hold(Step::Member, context).await?;
+    }
+    Ok(())
 }
 
 /// Hold this read at `step` while the test's hold file exists.

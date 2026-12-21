@@ -36,7 +36,7 @@ pub fn reply_limit_for(
         })
 }
 
-pub(crate) const GUIDANCE: &str = "airk_find_code returns where a name or phrase is defined, used and tested, as ranges to read. airk_related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. airk_help answers how AIRK works: pass question in plain words. Typed retries are safe; never replay uncertain work.";
+pub(crate) const GUIDANCE: &str = "airk_find_code returns where a name or phrase is defined and used, as ranges to read. airk_related_code returns what belongs with a target or a described change: edit sites, requirements, tests, possible consumers and what is not proved; purpose=trace gives the call path. Both name the state of each cited file on disk. airk_help answers how AIRK works: pass question in plain words. Typed retries are safe; never replay uncertain work.";
 
 /// A refusal of the evidence executor in the tool shape, with every field of
 /// the typed error.

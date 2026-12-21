@@ -74,6 +74,9 @@ pub struct Framework {
 pub struct TestPaths {
     /// Folder names that hold tests anywhere in a path.
     pub segments: Vec<String>,
+    /// Whole file stems that mark a test file, such as Rust's `tests.rs`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
     /// File-stem endings and beginnings that mark a test file.
     pub name_suffixes: Vec<String>,
     pub name_prefixes: Vec<String>,
@@ -240,6 +243,7 @@ impl CatalogEntry {
             .extensions
             .iter()
             .any(|e| e.eq_ignore_ascii_case(extension))
+            || paths.names.iter().any(|name| name == stem)
             || paths
                 .name_suffixes
                 .iter()

@@ -112,8 +112,8 @@ fn settings_apply_restore_and_open_the_indexed_tools() -> Result<()> {
     let changed = settings(apply(
         &read.revision,
         vec![
-            ("find.vectorFallback", Some(true.into())),
-            ("find.textFallback", Some(false.into())),
+            ("covering.maxRead", Some(12.into())),
+            ("find.definitionFiles", Some(8.into())),
         ],
         false,
     ))?;
@@ -130,8 +130,8 @@ fn settings_apply_restore_and_open_the_indexed_tools() -> Result<()> {
     let cleared = settings(apply(
         &changed.revision,
         vec![
-            ("find.vectorFallback", None),
-            ("related.seeds", Some(2.into())),
+            ("covering.maxRead", None),
+            ("covering.maxExamined", Some(20.into())),
         ],
         false,
     ))?;
@@ -143,7 +143,7 @@ fn settings_apply_restore_and_open_the_indexed_tools() -> Result<()> {
             .map(|e| e.stored)
     };
     assert_eq!(
-        entry(&cleared, "find.vectorFallback"),
+        entry(&cleared, "covering.maxRead"),
         Some(false),
         "Restore Default removes the key"
     );
@@ -197,8 +197,9 @@ fn settings_apply_restore_and_open_the_indexed_tools() -> Result<()> {
     assert_eq!(first["hit"], "definition", "{found}");
     check_unscoped_mcp_calls(&service)?;
     let related = service.read_tool("airk_related_code", json!({"target":"WidgetBuilder"}))?;
-    let related = schema_of(&related, "airk.agent.related/1")?;
-    assert_eq!(related["target"]["path"], "src/App/Widget.cs", "{related}");
+    let related = schema_of(&related, "airk.agent.related/2")?;
+    let target = &related["result"]["output"]["targets"][0];
+    assert_eq!(target["at"]["path"], "src/App/Widget.cs", "{related}");
 
     // Nothing in this run may leave the records an older AIRK kept about an agent.
     for name in [

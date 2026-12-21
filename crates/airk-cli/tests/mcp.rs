@@ -1109,7 +1109,7 @@ fn find_code_and_related_code_are_gated_on_mcp_and_read_alike_natively() -> anyh
             "related_code",
             "airk_related_code",
             json!({"target":"apply_tariff"}),
-            "airk.agent.related/1",
+            "airk.agent.related/2",
         ),
     ] {
         assert!(airk_core::tool_names::on_mcp(public));

@@ -11,6 +11,7 @@ use super::{
     shown_path, value,
 };
 use crate::contract::{
+    literal::literal,
     markdown::total_text,
     reads::{ScopeOptions, location_selector, parse_timeout},
     reply::{CliFailure, NativeData},
@@ -789,9 +790,9 @@ fn tree_answer(reply: &LocationTreeReply, next: impl Fn(&str) -> String) -> Outc
             .find(|member| several && member.index_id == row.at.index_id)
             .map_or_else(String::new, |member| format!("{}:", member.name));
         text.push_str(&format!(
-            "{}{folder}{}{}{}\n",
+            "{}{}{}{}\n",
             "  ".repeat(row.level as usize),
-            row.path,
+            literal(&format!("{folder}{}", row.path)),
             match row.kind {
                 LocationKind::Repository => "  [repository]",
                 LocationKind::Root => "  [root]",

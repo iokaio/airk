@@ -190,6 +190,7 @@ test('missing evidence says why it is missing, and a relationship names its othe
   // A limit is not the absence of a definition.
   assert.equal(missing('budget', 'unique_definition', 'narrow_request'), 'The one definition was not settled. A limit ended the read first. Search fewer locations.');
   assert.equal(missing('outside_selection', 'consumer', 'widen_selection'), 'A consumer was not settled. It may be outside the selected locations. Search more locations.');
+  assert.equal(missing('budget', 'coverage', 'folder_status'), 'Part of the selection was not settled. A limit ended the read first. See which folder gave no evidence.');
   assert.equal(words.relationshipText(relationship()), 'x.py tests something outside the selected locations. Test not run.');
   const checks = [{ at: at('checks/x.py'), check: 'matched' }, { at: at('docs/spec.md'), check: 'mismatch' }], end = (path, line) => ({ at: at(path), revision: REVISION, content_hash: 'aa', location: { Lines: { start: line, end: line } } });
   const row = rows.mapRow(relationship({ citations: [end('checks/x.py', 3)], target_citations: [end('docs/spec.md', 9), end('src/far.rs', 1)] }), checks, status(), 0);

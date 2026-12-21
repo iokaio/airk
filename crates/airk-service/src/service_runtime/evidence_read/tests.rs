@@ -36,8 +36,8 @@ fn result(folder: u8, path: &str, category: ResultCategory, text: &str) -> Searc
         hit: HitKind::Text,
         text: Some(text.into()),
         definition: None,
-        verification: None,
         citation: None,
+        reference: None,
     }
 }
 
@@ -359,6 +359,7 @@ fn reply(total: ResultTotal) -> EvidenceReadReply {
                 .collect(),
             total,
             filtered: None,
+            verification: Vec::new(),
         }),
         continuation: None,
         context: ReadContext {
@@ -371,7 +372,7 @@ fn reply(total: ResultTotal) -> EvidenceReadReply {
 fn kept(reply: &EvidenceReadReply) -> usize {
     match &reply.result {
         EvidenceResult::Search(output) => output.results.len(),
-        EvidenceResult::Read(_) | EvidenceResult::Overview(_) => 0,
+        _ => 0,
     }
 }
 
@@ -393,7 +394,7 @@ fn bytes(reply: &EvidenceReadReply) -> u64 {
 fn total(reply: &EvidenceReadReply) -> ResultTotal {
     match &reply.result {
         EvidenceResult::Search(output) => output.total,
-        EvidenceResult::Overview(_) | EvidenceResult::Read(_) => panic!("a search"),
+        _ => panic!("a search"),
     }
 }
 
@@ -568,16 +569,22 @@ fn a_named_gap_gives_way_before_the_last_row_does() {
     assert_eq!(total(&fitted), count);
 }
 
-/// What the old Find shape adds is exactly what the byte limit reserves for it.
+/// What the old tool shapes add is exactly what the byte limit reserves.
 #[test]
-fn the_find_shape_adds_the_bytes_that_were_reserved() {
+fn a_tool_shape_adds_the_bytes_that_were_reserved() {
     let reply = reply(ResultTotal::Exact { count: 6 });
-    let mut body = serde_json::to_value(&reply).unwrap();
-    body["schema"] = Value::String(airk_core::evidence_read::SEARCH_VERSION.into());
-    assert_eq!(
-        serde_json::to_vec(&body).unwrap().len() as u64,
-        bytes(&reply) + FIND_SHAPE.len() as u64
-    );
+    for (tool, schema) in [
+        ("find_code", "airk.agent.find/2"),
+        ("airk_related_code", "airk.agent.related/2"),
+    ] {
+        let mut body = serde_json::to_value(&reply).unwrap();
+        body["schema"] = json!(schema);
+        assert_eq!(
+            serde_json::to_vec(&body).unwrap().len() as u64,
+            bytes(&reply) + LegacyTool::of(tool).unwrap().shape_bytes(),
+            "{tool}"
+        );
+    }
 }
 
 /// A resumed page shows rows only from a settled order, and a settled token
@@ -634,6 +641,7 @@ fn found(folder: u8, hits: u32, total: ResultTotal, stable: bool) -> EvidenceMem
             total,
             stable,
             filtered: None,
+            verification: Vec::new(),
         }),
     }
 }
@@ -816,19 +824,25 @@ fn a_token_is_judged_by_request_then_state_then_position() {
     let mut request = request();
     let digest = request.digest(&request.check().unwrap()).unwrap();
     let issued = answered(&[Some(Some(1))]);
-    let state = sequence_state(&request.operation, &issued.context(SCOPE)).unwrap();
+    let state = sequence_state(&request.operation, &issued.context(SCOPE), None).unwrap();
     let good = read_continuation::issue(&digest, &state, 8).unwrap();
     let past = read_continuation::issue(&digest, &state, MAX_DEPTH + 1).unwrap();
-    assert_eq!(start(&good, &digest), Ok(8));
-    assert_eq!(start(&past, &digest), Ok(0));
+    assert_eq!(start(&good, &digest, MAX_DEPTH), Ok(8));
+    assert_eq!(start(&past, &digest, MAX_DEPTH), Ok(0));
     let other = Sha256Digest::from_bytes([9; 32]);
-    assert_eq!(start(&past, &other), Err(ContinuationRefused::Mismatch));
-    assert_eq!(start("p_zz", &digest), Err(ContinuationRefused::Invalid));
+    assert_eq!(
+        start(&past, &other, MAX_DEPTH),
+        Err(ContinuationRefused::Mismatch)
+    );
+    assert_eq!(
+        start("p_zz", &digest, MAX_DEPTH),
+        Err(ContinuationRefused::Invalid)
+    );
 
     let owner = Reader { agent: false };
     let mut judged = |token: &str, now: &[Option<Option<u64>>]| {
         request.continuation = Some(token.into());
-        superseded(&request, &digest, SCOPE, &answered(now), &owner)
+        superseded(&request, &digest, SCOPE, &answered(now), &owner, None)
             .unwrap()
             .map(|refused| refused.code)
     };
@@ -854,7 +868,7 @@ fn a_member_without_an_answer_decides_nothing_about_a_token() {
     let mut request = request();
     let digest = request.digest(&request.check().unwrap()).unwrap();
     let issued = answered(&[Some(Some(1)), Some(Some(1))]).context(SCOPE);
-    let state = sequence_state(&request.operation, &issued).unwrap();
+    let state = sequence_state(&request.operation, &issued, None).unwrap();
     let owner = Reader { agent: false };
     for position in [8, MAX_DEPTH + 1] {
         let token = read_continuation::issue(&digest, &state, position).unwrap();
@@ -863,7 +877,7 @@ fn a_member_without_an_answer_decides_nothing_about_a_token() {
             let changed = named.is_some().then(|| "read_context_changed".to_owned());
             request.context = named;
             let judged = |now: &[Option<Option<u64>>]| {
-                superseded(&request, &digest, SCOPE, &answered(now), &owner)
+                superseded(&request, &digest, SCOPE, &answered(now), &owner, None)
                     .unwrap()
                     .map(|refused| refused.code)
             };
@@ -884,7 +898,7 @@ fn a_named_context_differs_by_what_the_members_answered_from() {
     let digest = request.digest(&request.check().unwrap()).unwrap();
     let mut changed = |sent: &[Option<Option<u64>>], now: &[Option<Option<u64>>]| {
         request.context = Some(answered(sent).context(SCOPE));
-        let refused = superseded(&request, &digest, SCOPE, &answered(now), &owner).unwrap();
+        let refused = superseded(&request, &digest, SCOPE, &answered(now), &owner, None).unwrap();
         refused.is_some_and(|refused| {
             assert_eq!(refused.code, "read_context_changed");
             let what = ChangedBinding::Publication;
@@ -928,7 +942,7 @@ fn a_document_read_is_compared_with_the_folder_that_it_reads() {
         request.context = Some(answered(sent).context(SCOPE));
         let own = answered(now).of(index(2));
         let judge = |agent| {
-            superseded(&request, &digest, SCOPE, &own, &Reader { agent })
+            superseded(&request, &digest, SCOPE, &own, &Reader { agent }, None)
                 .unwrap()
                 .map(|refused| refused.code)
         };
@@ -1003,6 +1017,126 @@ fn a_folder_that_answers_twice_answers_from_one_publication() {
     }
 }
 
+/// One look at a folder that contradicted the index stays the word on it for
+/// the whole reply: a later look, at other files, does not take it back.
+#[test]
+fn a_folder_that_was_not_current_once_stays_so_in_one_reply() {
+    let state = |state: &str, checked: u64| -> FolderFreshness {
+        serde_json::from_value(json!({
+            "index_id": index(1), "describes": "folder", "state": state, "checked_unix_ms": checked,
+        }))
+        .unwrap()
+    };
+    let mut evaluated = Evaluated::default();
+    let mut told = |folder: u8, mut found: FolderFreshness| {
+        evaluated.keep_contradiction(index(folder), &mut found);
+        found
+    };
+    assert_eq!(told(1, state("current", 1)), state("current", 1));
+    assert_eq!(
+        told(1, state("changes_detected", 2)),
+        state("changes_detected", 2)
+    );
+    assert_eq!(told(1, state("current", 3)), state("changes_detected", 2));
+    // Another state is news, and the first one is what a later `current` keeps.
+    assert_eq!(told(1, state("refreshing", 4)), state("refreshing", 4));
+    assert_eq!(told(1, state("current", 5)), state("changes_detected", 2));
+    // Another folder has its own word.
+    assert_eq!(told(2, state("current", 6)), state("current", 6));
+}
+
+/// The query of a worker with every field of its envelope at its longest.
+fn frame(member: EvidenceMember) -> std::io::Result<usize> {
+    let digest = Sha256Digest::from_bytes([0xab; 32]);
+    let query: airk_host::project_protocol::Query = serde_json::from_value(json!({
+        "read_attempt": {
+            "schema": u32::MAX,
+            "request_id": Incarnation::from_bytes([0xab; 16]),
+            "clock": ReadClock::WindowsPerformanceCounter,
+            "expires_monotonic_ns": u64::MAX,
+            "remaining_ns": u64::MAX,
+            "native_retry_expires_monotonic_ns": u64::MAX,
+        },
+        "frontend": null,
+        "tool": "",
+        "arguments": {},
+        "native": NativeRead::EvidenceRead(Box::new(member)),
+        "status_receipt": {
+            "schema": "airk.status.receipt/2", "read_scope": digest, "freshness": digest,
+            "discovery_readiness": digest, "discovery_observation": digest, "indexing": digest,
+        },
+    }))
+    .unwrap();
+    let mut sent = Vec::new();
+    airk_ipc::frame::write_frame(&mut sent, &query)?;
+    Ok(sent.len())
+}
+
+/// The room of a selection is what the real frame has left. A question list
+/// that `batches` admits goes through it, and a selection without any room is
+/// known before a session opens for it.
+#[test]
+fn every_batch_that_has_room_fits_into_the_real_frame() {
+    use airk_core::{
+        change_map::member::{MapLookup, MemberMapAsk, batches},
+        scoped_reads::ReadArm,
+    };
+    let place = |n: usize| Location {
+        index_id: index(1),
+        source_root_id: root(1),
+        path: format!("{n:04}/{}", "x".repeat(200)),
+    };
+    let member = |excluded: usize, lookups: Vec<MapLookup>| EvidenceMember {
+        audience: ReadAudience::Owner,
+        index_id: index(1),
+        roots: vec![airk_core::location_tree::TreeRoot {
+            source_root_id: root(1),
+            aliases: Vec::new(),
+        }],
+        selection: MemberSelection {
+            index_id: index(1),
+            arms: vec![ReadArm::below(Location {
+                path: String::new(),
+                ..place(0)
+            })],
+            exclude: (0..excluded).map(place).collect(),
+            withheld: Vec::new(),
+        },
+        included: Vec::new(),
+        excluded: Vec::new(),
+        repositories: Vec::new(),
+        refresh: None,
+        operation: MemberOperation::Map(Box::new(MemberMapAsk {
+            lookups,
+            checks: Vec::new(),
+        })),
+    };
+    let question = |bytes: usize| MapLookup::Path {
+        path: "y".repeat(bytes),
+        line: None,
+        max: u32::MAX,
+    };
+    let (mut small, mut refused) = (false, false);
+    for excluded in (0..=240).step_by(8) {
+        let Some(room) = room(member(excluded, Vec::new())) else {
+            refused = true;
+            continue;
+        };
+        assert!(!refused, "a longer selection has no more room");
+        small |= room < 4_096;
+        // Short questions, and one that alone is as long as the room.
+        let asked = [vec![question(300); 400], vec![question(room)]].concat();
+        let (sent, unsent) = batches(asked, usize::MAX, room).unwrap();
+        assert_eq!(unsent.len(), 1, "the longest question is a cut");
+        assert_eq!(sent.iter().map(Vec::len).sum::<usize>(), 400);
+        for lookups in sent {
+            let bytes = frame(member(excluded, lookups)).expect("the frame holds the batch");
+            assert!(bytes <= MAX_FRAME_BYTES + 4);
+        }
+    }
+    assert!(small && refused, "the selections reach the end of the room");
+}
+
 /// While a selection is being proved, only the folders asked so far can have
 /// moved away from what the caller names.
 #[test]
@@ -1038,6 +1172,7 @@ fn an_unresolved_read_is_compared_with_the_folder_that_it_is_about() {
             reader: &reader,
             max_bytes: 65_536,
             context: &context,
+            cited: None,
         };
         // Folder 2 moved.
         let mut now = answered(&[Some(Some(1)), Some(Some(2))]);
@@ -1354,8 +1489,8 @@ fn the_read_adapter_only_translates_its_arguments() {
         panic!("a read");
     };
     assert_eq!(
-        (input.folder.as_deref(), input.path.as_str()),
-        (Some("Payments"), "payments/requirements.xlsx")
+        (input.folder.as_deref(), input.path.as_deref()),
+        (Some("Payments"), Some("payments/requirements.xlsx"))
     );
     assert_eq!(
         (input.sheet.as_deref(), input.header.as_deref()),
@@ -1903,4 +2038,112 @@ async fn a_caller_that_leaves_ends_the_read_and_its_session_is_released() {
         EvidenceRefused::ReadAttemptExpired.code()
     );
     assert!(!opened);
+}
+
+/// A page of a map gives up its last rows before it breaks its byte limit. It
+/// is measured with the longest source check, which another look could find, and
+/// it keeps the checks of the files that it still cites.
+#[test]
+fn a_map_page_over_the_byte_limit_ends_early_with_the_checks_of_its_rows() {
+    use airk_core::verification::SourceCheckState;
+    let place = |n: usize| json!({"index_id": index(1), "source_root_id": root(1), "path": format!("src/{n}.rs")});
+    let row = |n: usize| {
+        let symbol = json!({"kind": "symbol", "at": place(n), "name": "payout_row",
+            "location": {"Lines": {"start": 3, "end": 9}}});
+        let cited: airk_core::evidence_report::EvidenceCitation = serde_json::from_value(json!({
+            "at": place(n), "revision": revision(7), "content_hash": "66".repeat(32),
+            "location": {"Lines": {"start": 3, "end": 9}}}))
+        .unwrap();
+        let token = EvidenceReference::of(&cited).token();
+        json!({
+            "role": "edit_site", "support": "definition", "basis": "observed",
+            "subject": symbol, "relation": "declares",
+            "target": {"state": "resolved", "subject": symbol}, "condition": null,
+            "rule": {"id": "map.definition", "version": 1},
+            "citations": [cited], "ref": token, "target_citations": [cited],
+            "target_ref": token, "missing": [],
+        })
+    };
+    let output: ChangeMapReply = serde_json::from_value(json!({
+        "schema": "airk.agent.related/2", "targets": [], "missing": [],
+        "total": {"kind": "exact", "count": 20}, "filtered": {"hidden": 0, "roles": []},
+        "rules": [{"id": "map.definition", "version": 1}],
+        "relationships": (0..6).map(row).collect::<Vec<_>>(),
+        "verification": (0..6)
+            .map(|n| json!({"at": place(n), "check": "matched"}))
+            .collect::<Vec<_>>(),
+    }))
+    .unwrap();
+    let page = |settled| {
+        let whole = EvidenceReadReply {
+            result: EvidenceResult::Map(Box::new(output.clone())),
+            ..reply(ResultTotal::Unknown {})
+        };
+        // As long as it is now. A file that changes before the next look is
+        // longer than this limit.
+        let limit = bytes(&whole);
+        let fitted = fit(whole, limit, Some(&sequence(settled))).unwrap();
+        assert!(bytes(&fitted) <= limit);
+        let EvidenceResult::Map(map) = &fitted.result else {
+            panic!("a map");
+        };
+        let rows = map.relationships.len();
+        assert!((1..6).contains(&rows), "{rows}");
+        assert_eq!(map.relationships[..], output.relationships[..rows]);
+        assert_eq!(map.verification[..], output.verification[..rows]);
+        assert!((map.verification.iter()).all(|file| file.check == SourceCheckState::Matched));
+        (
+            rows,
+            map.total,
+            fitted.continuation,
+            fitted.status.coverage_gaps,
+        )
+    };
+    let kept = sequence(true);
+    let (rows, total, token, gaps) = page(true);
+    assert_eq!(
+        read_continuation::resume(&token.unwrap(), kept.request, &kept.state, MAX_DEPTH),
+        Ok(4 + rows as u32)
+    );
+    assert_eq!((total, gaps), (ResultTotal::Exact { count: 20 }, vec![]));
+    let (_, total, token, gaps) = page(false);
+    assert_eq!(token, None);
+    assert_eq!(
+        (total, gaps),
+        (
+            ResultTotal::AtLeast { count: 20 },
+            vec![CoverageGap::SizeBudget {}]
+        )
+    );
+}
+
+/// The state of a map binds the rules that ran and the version of their
+/// evidence. The canonical list of versions is sorted, whatever their names.
+#[test]
+fn a_map_binds_its_rules_and_its_evidence_in_canonical_order() {
+    use airk_core::{change_map::ChangeMapRequest, evidence_read::ReadContext};
+    let input: ChangeMapRequest =
+        serde_json::from_value(json!({"subject": {"kind": "target", "target": "total"}})).unwrap();
+    let answer = airk_kernel::change_map::Mapping::new(&input, [])
+        .step(false)
+        .unwrap()
+        .expect("nobody is left to ask");
+    let context: ReadContext =
+        serde_json::from_value(json!({"scope": "0d".repeat(32), "publications": []})).unwrap();
+    let versions = [
+        "airk.map.evidence/1",
+        "airk.map.order/1",
+        "airk.map.target/1",
+    ];
+    assert_eq!(
+        sequence_state(
+            &EvidenceOperation::Map(input.clone()),
+            &context,
+            Some(&answer)
+        )
+        .unwrap(),
+        context.state(&versions).unwrap()
+    );
+    // Without an answer there is nothing to bind.
+    assert!(sequence_state(&EvidenceOperation::Map(input), &context, None).is_err());
 }

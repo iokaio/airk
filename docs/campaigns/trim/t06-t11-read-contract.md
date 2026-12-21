@@ -598,8 +598,8 @@ Every row follows from the approved design, Decisions 176 to 183 or the rulings 
 | 21 | Retired public commands and `--output json`. Private installer, setup, recovery and session interfaces stay | Wire | T08 | Landed with T08. Exact: `RETIRED_COMMANDS` and `RETIRED_OPTIONS` in `airkctl/src/contract/retired.rs`. A removed name or a removed form of a command exits 2 with `command_removed`, before parsing, before Help and before any service contact, also with `--help` or `-h` before, between or after its words. An option that every command had, such as `--root`, exits 2 with `usage` in the same place. The private interfaces are the table "Private interfaces" in `CONTRACT.md`. |
 | 22 | `overview` and `airk.profile/1` | Wire | T09a | Exact: landed with T09a, definition in "T09a definitions", row 22 |
 | 23 | `airk.agent.map/1` and `airk_session_map` removed | Wire | T09a | Exact: landed with T09a's second landing, definition in "T09a definitions", row 23 |
-| 24 | `map` and `airk.agent.related/2` with roles and basis | Wire | T11 | Pending. Freezes with T11's receipt |
-| 25 | `verify` and `ref_…` citation references, including how a reference is encoded or stored | Wire, perhaps persisted | T11 | Pending. Freezes with T11's receipt |
+| 24 | `map` and `airk.agent.related/2` with roles and basis | Wire | T11 | Exact: landed with T11, definition in "T11 definitions", row 24 |
+| 25 | `verify` and `ref_…` citation references, and the outline of a file | Wire. Nothing is stored | T11 | Exact: landed with T11, definition in "T11 definitions", row 25 |
 | 26 | Report of files that indexing omits by format. One index resource per root, `omitted-files/<source root ID>`, holding canonical JSON of `airk_core::omitted_files::OmittedFiles`: `{"formats":[{"extension":"pdf","files":3,"paths":["policies/travel.pdf"]}]}`. `extension` is lowercase with no dot, and `""` names the unnamed row. `files` is complete; `paths` is a sample relative to the root, left out when empty. Both lists ascend with no repeats. Each sampled path is in its extension's named row if that row exists. The unnamed row holds paths without a usable extension and, when all 64 named rows are occupied, paths whose extensions have no named row. No path occurs in two rows. Bounds per root: 64 extensions and the unnamed row, 64 paths in each, and 262,144 bytes of paths. Missing, empty and invalid bodies are treated as in row 10, and it is written with the roster | Persisted, index | T06b | Exact: landed with T06b part 1 |
 | 27 | Job kinds `ModelSetup` and `Vectors` removed | Persisted, catalog. Wire | T06c | Exact: landed with T06c, definition in "T06c definitions", row 27 |
 | 28 | Omitted files in index status and the setup draft. `airk.index.status/3` keeps its version and gains the optional `omissions` (`airk_core::index_omissions::IndexOmissions`), also in the diagnostics `Status`: `files` and `formats` are always present, including `0` and `[]`; `withheld_folders` is omitted when empty, `unexamined_roots` when zero and `truncated` when false; a format's `paths` is a sample of at most 3, omitted when empty, and its `files` exceeds the sample length whenever paths were cut. At most 8 formats, most files first, then by extension, and at most 8 withheld folders, spelled as the index spells paths, all within 2,048 bytes. Absent until a complete scan has examined a root, and absent unless the saved roots equal the published roots and a readable reconciliation record names exactly those roots under the current source policy. Only a caller who may read the whole folder receives it. `ControlResponse::CatalogIndexSetupDraft` gains the optional `likely_omitted` (`LikelyOmissions`): `state` `complete`, `partial` or `unavailable`, with `files`, at most 8 `formats` by extension and `truncated`; counts only, never a path; outside `review_digest` and `request_digest`; a folder whose draft path no longer resolves to itself, or whose identity changes during the walk, counts nothing | Wire | T06b | Exact: landed with T06b part 2 |
@@ -1087,6 +1087,128 @@ Removed, without a compatibility layer (Decision 180):
 
 - a saved attachment whose `screen_context.operation` is `session_map` is refused as undecodable
 - a usage database whose lifetime total for a folder counts `session_map` can neither report nor record usage for that folder, because both decode the whole total. Nothing converts it. Deleting the usage data ends the state, and reads do not depend on it
+
+## T11 definitions (rows 24 and 25)
+
+From T11's receipt, which froze these rows when T11 landed. The changes to row 16 are under row 25.
+
+### Row 24: `map` and `airk.agent.related/2`
+
+Code: `airk-core/src/change_map.rs`. The rules, their bounds and the closed lists of assertion forms are in `airk-core/src/change_map/CONTRACT.md`, which repeats the rule records of `change_map.rs`. The code of the rules is `airk-kernel/src/change_map/rules.rs`. Every type is closed. An absent value is written as `null` and an empty list as `[]`.
+
+**Input** (`ChangeMapRequest`), keys in order:
+
+| Key | Type | Rule |
+|---|---|---|
+| `subject` | `{"kind":"target","target"}` or `{"kind":"change","change"}` | A target is 1 to 4,096 bytes: a symbol, an indexed path, `path:line`, a phrase or a requirement ID. A change is 1 to 1,024 bytes |
+| `focus` | `RelationshipFocus` or `null` | default `null`, the diverse map |
+| `filters` | `ResultFilters` | as in row 16 |
+| `order` | as in row 16 | default `best` |
+| `limit` | integer | 1 to 32, default 4 |
+
+`time_ms` has the default and ceiling 120,000, and `max_bytes` is as for `search`. `refresh` is accepted as for `search`. The state digest binds `airk.map.evidence/1` and `airk.<rule id>/<version>` of every rule that ran, sorted, for example `airk.map.target/1`.
+
+**Output** (`ChangeMapReply`), keys in order: `schema`, always `airk.agent.related/2`; `targets`, at most 4 definitions; `relationships`; `total`; `missing`, at most 8; `filtered` (`hidden`, `roles`); `rules`; `verification`.
+
+**Relationship**, keys in order: `role`, `support`, `basis`, `subject`, `relation`, `target`, `condition`, `rule`, `citations`, `ref`, `target_citations`, `target_ref`, `missing`.
+
+| Key | Values and rule |
+|---|---|
+| `role` | `edit_site`, `requirement`, `test`, `possible_consumer`, `compatibility` |
+| `support` and its one `basis` | observed: `definition`, `assignment`, `call`, `read`, `import`, `reference`, `source_check`. documented: `documented_definition`. inferred: `candidate`, `shared_field`. unknown: `missing` |
+| `target` | `resolved` with its subject, `unresolved` with the written name and at most 4 candidates, or `outside_selection`, which names nothing. Only a resolved target has citations |
+| `condition` | The complete written condition, or `null`. A condition that cannot be shown in full withholds the row, and the map reports that |
+| `citations`, `target_citations` | At most 4 at one end: the use or the definition, then its guards. For a workbook link the comment that names the cell |
+| `ref`, `target_ref` | The reference of the first citation of the end, else `null`. Decoding refuses any other value |
+
+**What the map says**
+
+- A claim needs positive, cited evidence inside the selection. What the code cannot prove is a candidate, a mention or a cut.
+- `total` is `exact` only when every lookup of every selected folder was complete. A cut or a folder without an answer gives `at_least`, and a map that maps nothing gives `unknown`. `missing` then says why. `--strict` fails the last two.
+- While a selected folder gives no evidence, no definition is unique, no definition is reported as missing or outside, and a trace states nothing.
+- What an agent may not read and what the selection leaves out is left out before a name is matched, counted or charged to a bound. The lookup of a name in the index leaves it out too. It changes no row, total or gap, and it uses no bound. Only for a selection of more than 4,096 files does the lookup pass over entries of other files, at most as many as the selection has files. The list of the indexed files itself is read once.
+- Output filters are something else. They act on the finished rows: a row that a filter hides is counted in `filtered`, with its role, and not in `total`.
+- A target end is `outside_selection` only when the full written name matches exactly one place there, over all selected folders, and a complete lookup shows that. Otherwise the target is `unresolved`. The map does not say where the other place is.
+- A selected place that cannot be proved, and a folder that did not answer in time, make the map incomplete before anything is called unique, exact or continued. The answers that were finished stay, and so does the definition of a plain name that one of them gave.
+- A folder that answers one map from two publications ends the read. The refusal is `stale_continuation` or `read_context_changed` where the caller sent a token or a context, otherwise `scoped_read_unavailable`.
+- `verification` is `{at, check}` for each file that the page cites, once, in location order. `search` returns the same list, and its rows no longer have `verification`.
+- A suggested check in `missing` is a proposal, and AIRK did not run it. What AIRK did check is in `verification`: each cited file as it is now.
+
+**Pages.** At most 128 relationships are kept after ordering. One result per role comes first under `best` without a focus. A map whose order is not settled issues no token. After a refresh, a new publication ends old pages with `stale_continuation`.
+
+**Work bounds.** 16 rounds of lookups. In a round a folder gets its questions in calls. The encoded questions of one call take at most 32 KiB. The frame of the call has its own, larger limit, because it also holds the selection and the access. One fifth of the time, at most 10 seconds, is kept for the file checks and the reply. When the lookups use up the rest, the map returns what is finished as `at_least`. When no folder answered at all, the read ends with `read_attempt_expired`.
+
+**Tool shape.** `airk_related_code` answers `{"schema":"airk.agent.related/2","status","result","continuation","context"}`. It takes `target` or `change` and the arguments of `find_code` that also apply here. `purpose: "trace"` is the focus `trace`, `deadline_ms` becomes `time_ms`, and `detail` changes nothing. `review_changes` and Admin's impact read the same operation.
+
+**Removed, without a compatibility layer (Decision 180):** `airk.agent.related/1` and `airk.combined.agent-evidence/1` with their request, reply, cursor and error types; the related leads of trails and of the saved evidence read; and 28 agent settings: `find.{conciseBytes,defaultLimit,firstUses,maxLimit,testedDefinitions,textFallback,textHits,timeLimitMs,useChunks,vectorFallback}`, `related.{callees,callers,candidatesPerName,conciseBytes,locations,maxDeadlineMs,seeds,tests,timeLimitMs,traceDown,traceUp}`, `tools.{detailBytes,liveCheck,liveSampleEvery}` and `tools.roleWeights.{configuration,document,source,test}`. The registry goes from 65 settings to 37. A settings file that names one loads, as for the settings that T03c removed. Pairs of a minimum and a maximum no longer exist, because the last ones are gone. The digest rule does not change.
+
+**Digests**, derived by `scripts/dev/read_vectors.py`: request `a849c1dc9879c75aafc067266afb87fdbc30e4e88e5cb2fbb0544e4569524a14`; state `c032ede60881ee0ca3eedd9558a55b7d3dcbe0cb330b4a3c75a6d4a0f2de26b5`; token `p_01a849c1dc9879c75aafc067266afb87fdc032ede60881ee0ca3eedd9558a55b7d00000004`.
+
+### Row 25: `ref_…`, `verify`, `read --ref` and the outline
+
+Code: `airk-core/src/evidence_reference.rs` and `airk-core/src/evidence_read.rs`.
+
+**The token.** `ref_` and base64url without padding of these bytes:
+
+| Bytes | Content |
+|---|---|
+| 1 | Version, `01` |
+| 16, 16 | Index ID, source root ID |
+| 32 | SHA-256 of the whole indexed file |
+| text | Path, relative to its root |
+| 1 and numbers | Locator: `00` lines (start, end), `01` block, `02` slide, `03` table row (table, row), `04` worksheet row (row, then the sheet as text), `05` mapped region (its JSON as text) |
+| 1 or 1 and text | Cells: `00`, or `01` and the range |
+| 8 | The first 8 bytes of `framed_digest("airk/evidence-reference/1", <all bytes before>)` |
+
+A number has 7 bits in each byte, the lowest first. A text is its byte length and its UTF-8. One citation has one spelling, and any other spelling is refused. At most 8,192 characters; a citation that needs more has no reference.
+
+- The service stores nothing about a reference. It works after a restart and after a new index run, and it is the same for the same file in a later publication.
+- It is no signature, and it grants nothing. The check value finds copying damage. Length, characters, version, check value and form are judged in this order before any folder is asked. Each failure is `reference_invalid`, exit 2, also for an agent. The command line runs the same parser before it looks for a service, and a batch before its first request runs.
+- It says nothing about the past: anybody can build one for a place that never existed.
+- `ref` stands beside its citation in a search result, a code read, both ends of a relationship and an outline entry. **Document reads and overview claims have no `ref` in 1.10.0.**
+
+**`verify`.** Input `{"ref"}`. Output, keys in order: `ref`, `outcome`, `cause`, `cited` (`at`, `path`), `content_hash`, `location`, `cells`, `moved_to`, `copies`; the optional ones are omitted when absent. `time_ms` and `max_bytes` have their usual rules, and there is no page.
+
+`verify` looks at the file as it is now. **It compares the whole file**, so a change outside the cited lines is `changed` too. The answer always keeps the original place and locator.
+
+| Outcome | When |
+|---|---|
+| `matched` | The file is at its place with the cited content |
+| `changed` | It is there with other content, also when a copy with the old content lies elsewhere |
+| `moved` | It is proved gone, and a complete lookup finds that exactly one of the files that the index lists with this content still has it. `moved_to` names it |
+| `missing` | It is proved gone, and a complete lookup finds that none of the files that the index lists with this content still has it, or that several do. An owner then gets their number as `copies` |
+| `unchecked` | Nothing proves one of the others. `cause` is `not_indexed`, `unreadable` or `search_incomplete` |
+
+**What the lookup covers.** It covers the files that the index holds with the cited content, and each of them is checked live. `verify` does not read every indexed file. So a file that got this content after the last index run is not found. When the freshness of the reply is not `current`, the text forms say that files changed since the last index run were not searched. A listed file that was changed or removed is no copy, and its folder is no longer `current` in this reply.
+
+`unreadable` covers a file or folder that cannot be read, a link on the way, an unfinished walk, and a source root that has no complete scan record or is another directory now. `search_incomplete` covers a lookup that was cut and a folder without an answer. When the worker of the cited folder does not answer, the outcome is `unreadable`. When no worker can start at all, the read ends with the common refusal for that.
+
+**A place that the index does not hold.** AIRK reads no byte of a file there.
+
+| Who asks | Answer |
+|---|---|
+| An agent whose access covers the whole folder | `unchecked`, `not_indexed`, without a look at the disk. An invented path, a removed file, a new file and an ignored file get the same answer, so nobody can probe for `.env` |
+| An agent in any other folder | `scoped_read_unavailable` |
+| An owner, and something stands there | `unchecked`, `not_indexed` |
+| An owner, and nothing stands there | The lookup for the content decides: `moved` or `missing` after a complete lookup, else `unchecked` with `search_incomplete`. After a complete lookup an invented reference is `missing`, which is true |
+
+While the index still holds a file that is gone, everybody who may read it gets `moved` or `missing` after a complete lookup, else `unchecked` with `search_incomplete`.
+
+**Changes to row 16: `ReadInput`.** Keys in order: `folder`, `path`, `ref`, `outline`, `lines`, then as before. Exactly one of `path` and `ref` is present.
+
+- `ref` takes no `folder`, passage selector or `outline`. The cited passage is delivered while the index holds the cited content at the cited place. The original end line stays the end of the request, also for `truncated`.
+- `outline` takes no passage selector and no `detail`. Its output is `{"kind":"outline"}` with `at`, `path`, `language`, `revision`, `content_hash`, `entries`, `total` and `verification`. An entry has `level`, `kind`, `name`, `citation` and `ref`. A code file gives its definitions, nested by their spans, and a document its headings, slides, tables and sheets. A page has up to 100 entries and common `p_` tokens, whose state binds `airk.evidence.outline/1`. At most 8,192 entries. A file without any gives an exact total of zero.
+- A code read has `ref` after its citation, and a search result after its citation.
+
+| Code | When | An agent receives |
+|---|---|---|
+| `reference_invalid` | The text is no reference | the same code |
+| `reference_changed` | The index holds other content at the cited place. The guidance names `airk verify` | the same code |
+| `reference_not_found` | The selection has no such place | `scoped_read_unavailable` |
+
+Access is checked before anything is looked up and again at delivery, for `read` and `verify` alike.
+
+**Digests** of an outline page, derived by `scripts/dev/read_vectors.py`: request `7395b4c531eb733896f32ff6075ac36e93745b2bff2623ff9d5c01f02ec6bba4`; state `3646e0b69942e4d78910362ee70ff9ad8eb4daf20970f3cd395a893c35516e5b`; token `p_017395b4c531eb733896f32ff6075ac36e3646e0b69942e4d78910362ee70ff9ad00000080`. The same script derives the 12 references that the Rust tests compare.
 
 ## S0 as written
 

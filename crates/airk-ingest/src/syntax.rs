@@ -9,6 +9,7 @@ use airk_core::{CodeEvidence, CodeSpan, DocumentLocation, EvidenceBasis, Fact};
 use std::path::Path;
 use tree_sitter::{Language, Node, Parser};
 
+pub mod change_facts;
 pub mod rust_failure_link;
 
 pub struct Analysis {

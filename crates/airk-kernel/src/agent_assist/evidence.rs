@@ -8,13 +8,10 @@
 //! count, order, bound, gap or freshness. It may cost time. A member reports
 //! an exact total and a stable prefix only when its search (`search.rs`)
 //! finished; the service issues a page token only then.
-use super::{
-    CodeDeadline,
-    document::{ReadForm, read_form},
-};
+use super::document::{ReadForm, read_form};
 use crate::{
     Kernel,
-    project_profile::{ProfileSource, overview_member},
+    project_profile::{ProfileSource, longest_state, overview_member},
 };
 use airk_core::{
     Artifact, DocumentLocation, Fact,
@@ -23,17 +20,20 @@ use airk_core::{
         tools::{AgentToolError, AgentToolErrorCode},
     },
     evidence_read::{
-        CodeRead, DEFAULT_READ_LINES, EnclosingDefinition, EvidenceMember, EvidenceMemberPage,
-        EvidenceMemberReply, EvidenceRefused, LineSpan, MAX_MEMBER_PAYLOAD_BYTES, MemberOperation,
-        MemberOutput, ReadOutput,
+        CitedFileState, CodeRead, DEFAULT_READ_LINES, EnclosingDefinition, EvidenceMember,
+        EvidenceMemberPage, EvidenceMemberReply, EvidenceRefused, LineSpan,
+        MAX_MEMBER_PAYLOAD_BYTES, MAX_READ_LINES, MemberOperation, MemberOutput, OUTLINE_PAGE,
+        OutlineRead, ReadOutput,
     },
+    evidence_reference::reference_to,
     evidence_report::{CoverageGap, EvidenceCitation},
     identity::{RevisionToken, Sha256Digest},
     index_catalog::SourceRootId,
     index_freshness::FolderFreshness,
     location_selection::Location,
-    location_tree::{TreeRoot, split},
+    location_tree::{TreeRoot, indexed_spelling as own_spelling, split},
     omitted_files::OmittedFiles,
+    project_profile::CitedSource,
     read_scope::ReadAudience,
     repository_boundaries::SourceBoundaries,
     scoped_reads::{CompiledReadScope, ScopeReadRefused},
@@ -45,6 +45,11 @@ use anyhow::{Result, ensure};
 use search::{Bounds, Search};
 use std::{collections::BTreeSet, path::Path, sync::Arc, time::Instant};
 
+mod cited;
+#[cfg(test)]
+mod fixture;
+mod map;
+mod outline;
 mod search;
 
 /// A member's named gaps use at most this part of its payload, so its results
@@ -156,7 +161,7 @@ impl Kernel {
         if let MemberOperation::Search { input, .. } = &member.operation {
             input.check_terms()?;
         }
-        let clock = CodeDeadline::real(deadline);
+        let clock = deadline;
         let stopped = past(deadline);
         // The session names the admitted roots of this member, which may be
         // fewer than the folder has. Each must be registered with exactly the
@@ -202,10 +207,10 @@ impl Kernel {
         let mut gaps = permitted_gaps(&member.roots, uncertain, |directory| {
             read.accepts_directory(directory)
         });
-        // A search and an overview answer for the whole selection.
+        // These answer for the whole selection.
         let discovers = matches!(
             member.operation,
-            MemberOperation::Search { .. } | MemberOperation::Overview(_)
+            MemberOperation::Search { .. } | MemberOperation::Overview(_) | MemberOperation::Map(_)
         );
         let left_out = if discovers {
             unsupported(
@@ -220,7 +225,8 @@ impl Kernel {
         let omits = left_out.is_some();
         gaps.extend(left_out);
         let payload = match &member.operation {
-            MemberOperation::Read { payload_bytes, .. } => {
+            MemberOperation::Read { payload_bytes, .. }
+            | MemberOperation::Outline { payload_bytes, .. } => {
                 (*payload_bytes).min(MAX_MEMBER_PAYLOAD_BYTES)
             }
             _ => MAX_MEMBER_PAYLOAD_BYTES,
@@ -254,7 +260,7 @@ impl Kernel {
                     &narrowed,
                     input,
                     Bounds::service(),
-                    CodeDeadline::real(stop),
+                    stop,
                     past(stop),
                 );
                 let found = search.run(revision, *depth as usize, reserved)?;
@@ -270,6 +276,7 @@ impl Kernel {
                 lines,
                 binding,
                 payload_bytes: _,
+                cited,
             } => {
                 let bytes = usize::try_from(left)?;
                 let document = || {
@@ -282,6 +289,7 @@ impl Kernel {
                     EvidenceRefused::LocationNotFound
                 );
                 let Some(compact) = read.artifact(&request.path)? else {
+                    ensure!(cited.is_none(), EvidenceRefused::ReferenceNotFound);
                     // Inside the selection, T10 tells a format it cannot
                     // index from a path that is not indexed; both answers
                     // keep their typed codes.
@@ -290,6 +298,27 @@ impl Kernel {
                         Ok(_) => EvidenceRefused::LocationNotFound.into(),
                     });
                 };
+                let mut lines = *lines;
+                let mut passage = None;
+                if let Some(cited) = cited {
+                    ensure!(
+                        digest(&compact.content_hash)? == cited.content_hash,
+                        EvidenceRefused::ReferenceChanged
+                    );
+                    passage = match &cited.location {
+                        DocumentLocation::Lines { start, end } => Some((*start, *end)),
+                        DocumentLocation::Mapped { .. } => {
+                            Some(self.mapped_lines(read, &request.path, &cited.location)?)
+                        }
+                        _ => None,
+                    };
+                    if let Some((start, end)) = passage {
+                        lines = Some(LineSpan {
+                            start,
+                            end: end.min(start.saturating_add(MAX_READ_LINES - 1)),
+                        });
+                    }
+                }
                 let by_lines = match read_form(&compact.language) {
                     ReadForm::Code => true,
                     ReadForm::TextDocument => lines.is_some(),
@@ -308,7 +337,7 @@ impl Kernel {
                         revision,
                         member,
                         &request.path,
-                        *lines,
+                        (lines, passage.map(|(_, end)| end)),
                         left,
                         clock,
                         &stopped,
@@ -346,10 +375,71 @@ impl Kernel {
                     },
                     member,
                     ask,
-                    &mut |path| source_check(read, path, CodeDeadline::real(stop), &mut budget),
+                    &mut |path| source_check(read, path, stop, &mut budget),
                 )?;
                 gaps.extend(cuts);
                 MemberOutput::Overview(Box::new(profile))
+            }
+            MemberOperation::Map(ask) => {
+                // What was found by then still has time to reach the caller.
+                let stop = crate::location_tree::stop(Instant::now(), deadline);
+                let mut maps = map::Maps::new(
+                    self,
+                    read,
+                    member,
+                    &narrowed,
+                    revision,
+                    map::Bounds::service(),
+                    deadline,
+                    past(stop),
+                );
+                let answered = maps.run(ask, left)?;
+                if maps.cut.time {
+                    gaps.push(CoverageGap::TimeBudget {});
+                } else if maps.cut.size {
+                    gaps.push(CoverageGap::SizeBudget {});
+                }
+                MemberOutput::Map(Box::new(answered))
+            }
+            MemberOperation::Outline {
+                path,
+                start,
+                count,
+                payload_bytes: _,
+            } => {
+                ensure!(
+                    read.accepts_path(path) && narrowed.allows_path(path),
+                    EvidenceRefused::LocationNotFound
+                );
+                ensure!(
+                    read.artifact(path)?.is_some(),
+                    super::document::absent(path)
+                );
+                MemberOutput::Read(Box::new(ReadOutput::Outline(Box::new(self.outline_read(
+                    read,
+                    revision,
+                    member,
+                    path,
+                    (*start, *count),
+                    left,
+                    clock,
+                    &stopped,
+                )?))))
+            }
+            MemberOperation::CitedFile { at, content_hash } => MemberOutput::CitedFile(
+                cited::state(read, member, &narrowed, at, *content_hash, clock)?,
+            ),
+            MemberOperation::Copies { content_hash } => {
+                let stop = crate::location_tree::stop(Instant::now(), deadline);
+                MemberOutput::Copies(cited::copies(
+                    read,
+                    member,
+                    &narrowed,
+                    *content_hash,
+                    cited::Sought::service(),
+                    clock,
+                    &past(stop),
+                )?)
             }
         };
         // A narrowed read reports only what the selection may know of the
@@ -394,9 +484,98 @@ impl Kernel {
         })
     }
 
+    /// The lines of the passage that has this original locator.
+    fn mapped_lines(
+        &self,
+        read: &CurrentRead,
+        path: &str,
+        location: &DocumentLocation,
+    ) -> Result<(usize, usize)> {
+        let artifact = self.current_artifact(read, path, false)?;
+        let lines = |start: usize, end: usize| (start, end.max(start));
+        let chunk = artifact
+            .chunks
+            .iter()
+            .find(|chunk| chunk.location == *location)
+            .map(|chunk| lines(chunk.start_line, chunk.end_line));
+        let fact = || {
+            artifact
+                .facts
+                .iter()
+                .find(|fact| fact.location == *location)
+                .map(|fact| lines(fact.start_line, fact.end_line))
+        };
+        chunk
+            .or_else(fact)
+            .ok_or_else(|| EvidenceRefused::ReferenceNotFound.into())
+    }
+
+    /// One page of the outline of one indexed file, as many entries as fit
+    /// `max_bytes`, with the file's live check.
+    #[allow(clippy::too_many_arguments)]
+    fn outline_read(
+        &self,
+        read: &CurrentRead,
+        revision: RevisionToken,
+        member: &EvidenceMember,
+        path: &str,
+        (start, count): (u32, u32),
+        max_bytes: u64,
+        deadline: Instant,
+        stopped: &Stopped,
+    ) -> Result<OutlineRead> {
+        let (root, relative) =
+            split(&member.roots, path).ok_or(EvidenceRefused::LocationNotFound)?;
+        let at = Location {
+            index_id: member.index_id,
+            source_root_id: root.source_root_id,
+            path: relative.into(),
+        };
+        let artifact = self.current_artifact(read, path, false)?;
+        let (entries, total) = outline::outline(
+            &artifact,
+            read_form(&artifact.language) != ReadForm::Code,
+            &at,
+            revision,
+            start as usize,
+            count.min(OUTLINE_PAGE) as usize,
+            stopped,
+        )?;
+        let mut page = OutlineRead {
+            path: path.to_owned(),
+            language: artifact.language.clone(),
+            revision,
+            content_hash: digest(&artifact.content_hash)?,
+            entries: Vec::new(),
+            total,
+            verification: longest_state()?,
+            at,
+        };
+        let mut left = max_bytes
+            .checked_sub(json_bytes(&page)?)
+            .ok_or(EvidenceRefused::InvalidArguments)?;
+        let wanted = entries.len();
+        for entry in entries {
+            let size = json_bytes(&entry)? + 1;
+            if size > left {
+                break;
+            }
+            left -= size;
+            page.entries.push(entry);
+        }
+        page.verification = source_check(read, path, deadline, &mut (1, MAX_FILE_CHECK_BYTES));
+        // A page that shows nothing of what is there would never end.
+        ensure!(
+            !page.entries.is_empty() || wanted == 0,
+            EvidenceRefused::InvalidArguments
+        );
+        Ok(page)
+    }
+
     /// Complete lines of one indexed text file from the pinned publication,
     /// as many as fit `max_bytes` of serialized output, with the file's live
-    /// check. Without room for one line the read is refused.
+    /// check. Without room for one line the read is refused. `cited_end` is the
+    /// last line of a cited passage, which may be longer than one read.
     #[allow(clippy::too_many_arguments)]
     fn line_read(
         &self,
@@ -404,9 +583,9 @@ impl Kernel {
         revision: RevisionToken,
         member: &EvidenceMember,
         path: &str,
-        lines: Option<LineSpan>,
+        (lines, cited_end): (Option<LineSpan>, Option<usize>),
         max_bytes: u64,
-        deadline: CodeDeadline,
+        deadline: Instant,
         stopped: &Stopped,
     ) -> Result<CodeRead> {
         let (root, relative) =
@@ -418,6 +597,12 @@ impl Kernel {
         ensure!(asked.validate(), EvidenceRefused::InvalidArguments);
         let source = self.current_code_lines(read, path, asked.start..=asked.end, &|| stopped())?;
         let total_lines = source.total;
+        // The indexed content is the cited one, so a passage outside it was
+        // never cited.
+        ensure!(
+            cited_end.is_none_or(|end| end <= total_lines.max(1)),
+            EvidenceRefused::ReferenceNotFound
+        );
         ensure!(
             asked.start <= total_lines.max(1),
             EvidenceRefused::InvalidArguments
@@ -441,15 +626,16 @@ impl Kernel {
                 None,
             )
         };
-        let end = asked.end.min(total_lines).max(asked.start);
+        let end = (cited_end.unwrap_or(asked.end))
+            .min(total_lines)
+            .max(asked.start);
         let widest = LineSpan {
             start: asked.start,
             end,
         };
-        let mut budget = (1, MAX_FILE_CHECK_BYTES);
         let mut code = CodeRead {
             citation: cited(widest)?,
-            verification: source_check(read, path, deadline, &mut budget),
+            verification: longest_state()?,
             at: at.clone(),
             path: path.to_owned(),
             language: source.language.clone(),
@@ -457,9 +643,12 @@ impl Kernel {
             total_lines,
             truncated: false,
             text: String::new(),
+            reference: None,
         };
+        code.reference = reference_to(&code.citation);
         // Neither the numbers of a shorter span nor `true` is longer than what
-        // is measured here, and a reply without text has to fit as well.
+        // is measured here, nor is any state of the check, so what the file
+        // says now changes no line. A reply without text has to fit as well.
         let mut left = max_bytes
             .checked_sub(json_bytes(&code)?)
             .ok_or(EvidenceRefused::InvalidArguments)?;
@@ -488,6 +677,8 @@ impl Kernel {
         code.lines.end = asked.start + delivered.max(1) - 1;
         code.truncated = code.lines.end < end;
         code.citation = cited(code.lines)?;
+        code.reference = reference_to(&code.citation);
+        code.verification = source_check(read, path, deadline, &mut (1, MAX_FILE_CHECK_BYTES));
         Ok(code)
     }
 }
@@ -629,8 +820,14 @@ fn left_out(
     restricts: bool,
     roster: impl FnOnce(SourceRootId) -> Result<Option<OmittedFiles>>,
 ) -> Result<bool> {
-    let MemberOperation::Read { request, .. } = &member.operation else {
-        return Ok(false);
+    let path = match &member.operation {
+        MemberOperation::Read {
+            request,
+            cited: None,
+            ..
+        } => &request.path,
+        MemberOperation::Outline { path, .. } => path,
+        _ => return Ok(false),
     };
     if member.audience == ReadAudience::Agent {
         let roots: Vec<_> = member
@@ -642,7 +839,7 @@ fn left_out(
             return Ok(false);
         }
     }
-    let Some((root, relative)) = split(&member.roots, &request.path) else {
+    let Some((root, relative)) = split(&member.roots, path) else {
         return Ok(false);
     };
     Ok(roster(root.source_root_id)?.is_some_and(|files| {
@@ -697,31 +894,30 @@ fn worksheet_cells(
 
 /// Whether a live check in this output found an indexed file changed or gone.
 fn output_contradicts(output: &MemberOutput) -> bool {
-    let changed = |state: Option<SourceCheckState>| {
+    let changed = |state: SourceCheckState| {
         matches!(
             state,
-            Some(
-                SourceCheckState::Mismatch
-                    | SourceCheckState::Missing
-                    | SourceCheckState::ChangedDuringCheck
-            )
+            SourceCheckState::Mismatch
+                | SourceCheckState::Missing
+                | SourceCheckState::ChangedDuringCheck
         )
     };
+    let any = |sources: &[CitedSource]| sources.iter().any(|source| changed(source.check));
     match output {
-        MemberOutput::Search(found) => found
-            .hits
-            .iter()
-            .any(|hit| changed(hit.result.verification)),
+        MemberOutput::Search(found) => any(&found.verification),
+        MemberOutput::Map(answered) => any(&answered.verification),
         MemberOutput::Read(read) => match read.as_ref() {
-            ReadOutput::Code(code) => changed(Some(code.verification)),
+            ReadOutput::Code(code) => changed(code.verification),
             // A document whose saved source does not match is refused.
             ReadOutput::Document(_) => false,
+            ReadOutput::Outline(outline) => changed(outline.verification),
         },
         MemberOutput::Located(_) => false,
-        MemberOutput::Overview(profile) => profile
-            .verification
-            .iter()
-            .any(|source| changed(Some(source.check))),
+        MemberOutput::Overview(profile) => any(&profile.verification),
+        MemberOutput::CitedFile(state) => {
+            matches!(state, CitedFileState::Changed | CitedFileState::Gone)
+        }
+        MemberOutput::Copies(found) => found.contradicted,
     }
 }
 
@@ -730,10 +926,10 @@ fn output_contradicts(output: &MemberOutput) -> bool {
 fn source_check(
     read: &CurrentRead,
     path: &str,
-    deadline: CodeDeadline,
+    deadline: Instant,
     budget: &mut (usize, u64),
 ) -> SourceCheckState {
-    if budget.0 == 0 || budget.1 == 0 || deadline.expired() {
+    if budget.0 == 0 || budget.1 == 0 || Instant::now() >= deadline {
         return SourceCheckState::BudgetExhausted;
     }
     budget.0 -= 1;
@@ -753,8 +949,8 @@ fn source_check(
             Path::new(&location.relative_path),
             expected,
             budget.1.min(MAX_FILE_CHECK_BYTES),
-            deadline.wall,
-            &|| deadline.fixture_expired(),
+            deadline,
+            &|| false,
         );
         budget.1 = budget.1.saturating_sub(check.bytes_read);
         Ok(check.state)
@@ -762,23 +958,25 @@ fn source_check(
     attempt().unwrap_or(SourceCheckState::Unreadable)
 }
 
-/// The published spelling of one location: `@alias/…` below an extra root.
-/// None when the location is in none of these roots, or when its spelling
-/// names a place in another one, so a proof never answers for another root.
-fn own_spelling(roots: &[TreeRoot], at: &Location) -> Option<String> {
-    let root = roots
-        .iter()
-        .find(|root| root.source_root_id == at.source_root_id)?;
-    let spelled = match (root.aliases.first(), at.path.is_empty()) {
-        (None, _) => at.path.clone(),
-        (Some(alias), true) => format!("@{alias}"),
-        (Some(alias), false) => format!("@{alias}/{}", at.path),
-    };
-    in_root(roots, &spelled, at.source_root_id).then_some(spelled)
-}
-
 fn in_root(roots: &[TreeRoot], spelled: &str, id: SourceRootId) -> bool {
     split(roots, spelled).is_some_and(|(root, _)| root.source_root_id == id)
+}
+
+/// Whether one definition holds another. Their bytes say it, and where a
+/// producer gives none, their lines do unless both have the same.
+fn encloses(outer: &Fact, inner: &Fact) -> bool {
+    let bytes = |fact: &Fact| {
+        let span = fact.code.as_ref()?.span.as_ref()?;
+        Some((span.start_byte, span.end_byte))
+    };
+    let ((from, to), (start, end)) = match (bytes(outer), bytes(inner)) {
+        (Some(outer), Some(inner)) => (outer, inner),
+        _ => (
+            (outer.start_line, outer.end_line),
+            (inner.start_line, inner.end_line),
+        ),
+    };
+    from <= start && end <= to && (from, to) != (start, end)
 }
 
 /// A published file inside this session's authorized base and, when given, a

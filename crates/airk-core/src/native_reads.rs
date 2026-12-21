@@ -25,8 +25,6 @@ impl ReportFormat {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum NativeRead {
-    /// Internal agent-code member execution under the same frozen read authority.
-    AgentCode(crate::combined_reads::agent_evidence::AgentCodeMemberRequest),
     /// One page of the folder tree under the same frozen read authority.
     LocationTree(Box<crate::location_tree::LocationTreeMember>),
     /// One member of an evidence read under the same frozen read authority.

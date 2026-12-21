@@ -96,7 +96,7 @@ fn the_design_example_parses_into_typed_requests_in_order() {
 
 #[test]
 fn line_endings_are_lf_or_crlf_and_only_the_final_one_is_optional() {
-    let lines = "{\"id\":\"a\",\"command\":\"overview\"}\r\n{\"id\":\"b\",\"command\":\"verify\",\"args\":{\"citation\":\"ref_42\"}}";
+    let lines = "{\"id\":\"a\",\"command\":\"overview\"}\r\n{\"id\":\"b\",\"command\":\"map\",\"args\":{\"target\":\"x\"}}";
     assert_eq!(parse(lines.as_bytes()).unwrap().len(), 2);
     assert_refused(
         "{\"id\":\"a\",\"command\":\"overview\"}\n\n{\"id\":\"b\",\"command\":\"overview\"}\n",

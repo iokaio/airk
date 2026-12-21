@@ -2,6 +2,7 @@
 //! `batch` against scripted native replies: order, context, stops and a
 //! failed write. The runner's own limits have their cases beside it.
 use super::super::{Attempts, Target, answer_lines};
+use super::map::{answered, settled};
 use super::native::{
     Scripted, code_read, context, delivered, found, one_folder, overview, refused, scripted,
 };
@@ -46,6 +47,7 @@ const FOUR_LINES: &str = r#"{"id":"a","command":"search","args":{"query":"x"}}
 fn a_mixed_batch_answers_in_order_and_sends_its_context() {
     let mut service = scripted([
         found(one_folder("current"), Vec::new(), None),
+        answered("map", settled()),
         delivered(code_read("matched")),
         refused(json!({"code": "location_not_found", "message": "x", "retryable": false})),
     ]);
@@ -53,7 +55,7 @@ fn a_mixed_batch_answers_in_order_and_sends_its_context() {
     assert_eq!(
         answer(&mut service, FOUR_LINES, &mut out),
         1,
-        "two lines failed"
+        "one line failed"
     );
     let replies = replies(&out);
     let summary: Vec<_> = replies
@@ -70,18 +72,27 @@ fn a_mixed_batch_answers_in_order_and_sends_its_context() {
         summary,
         [
             ("a", "search", None),
-            ("b", "map", Some("not_yet_served")),
+            ("b", "map", None),
             ("c", "read", None),
             ("d", "search", Some("location_not_found")),
         ]
     );
+    // The line gets what `airk map` prints: the output beside the status.
+    let mut map = replies[1]["data"].clone();
+    for (field, value) in one_folder("current").as_object().unwrap() {
+        assert_eq!(
+            map.as_object_mut().unwrap().remove(field).as_ref(),
+            Some(value)
+        );
+    }
+    assert_eq!(map, settled());
     assert_eq!(replies[2]["data"]["text"], "fn a() {\n}\n");
     let contexts: Vec<Value> = service
         .sent
         .iter()
         .map(|request| serde_json::to_value(&request.context).unwrap())
         .collect();
-    assert_eq!(contexts, [Value::Null, context(), context()]);
+    assert_eq!(contexts, [Value::Null, context(), context(), context()]);
     // The deadline bounds only the attempt: a page token binds the limits.
     for sent in &service.sent {
         assert_eq!(sent.limits.time_ms, None);
@@ -139,17 +150,19 @@ fn a_batch_stops_when_its_context_changed_or_its_access_is_gone() {
         assert_eq!(service.sent.len(), 2, "nothing runs after the stop");
         let replies = replies(&out);
         assert_eq!(replies.len(), 4);
-        assert_eq!(replies[2]["error"]["code"], code);
+        assert_eq!(replies[1]["error"]["code"], code);
         assert_eq!(
-            replies[2].get("data"),
+            replies[1].get("data"),
             None,
             "no evidence and no context remain"
         );
-        assert_eq!(
-            replies[3]["error"]["code"], "batch_stopped",
-            "the unfinished request is closed"
-        );
-        assert_eq!(replies[3]["error"]["reason"], code);
+        for unfinished in &replies[2..] {
+            assert_eq!(
+                unfinished["error"]["code"], "batch_stopped",
+                "every unfinished request is closed"
+            );
+            assert_eq!(unfinished["error"]["reason"], code);
+        }
         assert_eq!(replies[3]["id"], "d");
     }
 }

@@ -177,12 +177,6 @@
       ],
       "type": "string"
     },
-    "AgentCodeOperation": {
-      "enum": [
-        "related_code"
-      ],
-      "type": "string"
-    },
     "AgentConfigRefusal": {
       "additionalProperties": false,
       "description": "A presentation projection of the native writer outcome, never retry authority.",
@@ -223,106 +217,12 @@
       ],
       "type": "string"
     },
-    "AgentContinuation": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "state": {
-              "const": "complete",
-              "type": "string"
-            }
-          },
-          "required": [
-            "state"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "reason": {
-              "$ref": "#/$defs/AgentContinuationReason"
-            },
-            "state": {
-              "const": "unavailable",
-              "type": "string"
-            }
-          },
-          "required": [
-            "state",
-            "reason"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "AgentContinuationReason": {
-      "enum": [
-        "incomplete_member_coverage"
-      ],
-      "type": "string"
-    },
-    "AgentCoverage": {
-      "enum": [
-        "complete",
-        "partial",
-        "unavailable",
-        "unqueried"
-      ],
-      "type": "string"
-    },
-    "AgentCoverageReason": {
-      "enum": [
-        "count_limit",
-        "byte_limit",
-        "deadline",
-        "source_check_limit",
-        "source_unconfirmed",
-        "root_unavailable",
-        "member_unavailable",
-        "shared_budget_exhausted",
-        "member_not_queried"
-      ],
-      "type": "string"
-    },
     "AgentDecisionChoice": {
       "enum": [
         "allow",
         "deny"
       ],
       "type": "string"
-    },
-    "AgentEvidence": {
-      "additionalProperties": false,
-      "properties": {
-        "continuation": {
-          "$ref": "#/$defs/AgentContinuation"
-        },
-        "effective_budget": {
-          "$ref": "#/$defs/SharedBudgets"
-        },
-        "members": {
-          "items": {
-            "$ref": "#/$defs/AgentMemberEvidence"
-          },
-          "type": "array"
-        },
-        "operation": {
-          "$ref": "#/$defs/AgentCodeOperation"
-        },
-        "schema": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "schema",
-        "operation",
-        "effective_budget",
-        "members",
-        "continuation"
-      ],
-      "type": "object"
     },
     "AgentId": {
       "enum": [
@@ -337,40 +237,6 @@
         "junie"
       ],
       "type": "string"
-    },
-    "AgentLocation": {
-      "additionalProperties": false,
-      "properties": {
-        "indexed_range": {
-          "$ref": "#/$defs/LineRange"
-        },
-        "live_range": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/LineRange"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "origin": {
-          "$ref": "#/$defs/RankedOrigin"
-        },
-        "result_pointer": {
-          "type": "string"
-        },
-        "source_state": {
-          "$ref": "#/$defs/AgentSourceState"
-        }
-      },
-      "required": [
-        "result_pointer",
-        "origin",
-        "indexed_range",
-        "source_state"
-      ],
-      "type": "object"
     },
     "AgentManualEntry": {
       "additionalProperties": false,
@@ -398,43 +264,6 @@
         "file",
         "format",
         "text"
-      ],
-      "type": "object"
-    },
-    "AgentMemberEvidence": {
-      "additionalProperties": false,
-      "properties": {
-        "admitted_source_root_ids": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "coverage": {
-          "$ref": "#/$defs/AgentCoverage"
-        },
-        "index_id": {
-          "type": "string"
-        },
-        "locations": {
-          "items": {
-            "$ref": "#/$defs/AgentLocation"
-          },
-          "type": "array"
-        },
-        "reasons": {
-          "items": {
-            "$ref": "#/$defs/AgentCoverageReason"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "index_id",
-        "admitted_source_root_ids",
-        "coverage",
-        "reasons",
-        "locations"
       ],
       "type": "object"
     },
@@ -503,15 +332,6 @@
         "skills"
       ],
       "type": "object"
-    },
-    "AgentSourceState": {
-      "enum": [
-        "current",
-        "moved",
-        "unchecked",
-        "indexed_only"
-      ],
-      "type": "string"
     },
     "AssertionOutcome": {
       "enum": [
@@ -1483,26 +1303,6 @@
         }
       ]
     },
-    "LineRange": {
-      "additionalProperties": false,
-      "properties": {
-        "end": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "start": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "start",
-        "end"
-      ],
-      "type": "object"
-    },
     "LogKind": {
       "enum": [
         "service_started",
@@ -2408,20 +2208,6 @@
       ],
       "type": "object"
     },
-    "PublicationMemberRef": {
-      "additionalProperties": false,
-      "properties": {
-        "member": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "member"
-      ],
-      "type": "object"
-    },
     "QualifiedOrigin": {
       "additionalProperties": false,
       "properties": {
@@ -2450,37 +2236,6 @@
         "project_ids",
         "source_relative_path",
         "publication"
-      ],
-      "type": "object"
-    },
-    "RankedOrigin": {
-      "additionalProperties": false,
-      "properties": {
-        "index_id": {
-          "type": "string"
-        },
-        "project_ids": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "publication_ref": {
-          "$ref": "#/$defs/PublicationMemberRef"
-        },
-        "source_relative_path": {
-          "type": "string"
-        },
-        "source_root_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "index_id",
-        "source_root_id",
-        "project_ids",
-        "source_relative_path",
-        "publication_ref"
       ],
       "type": "object"
     },
@@ -3346,7 +3101,7 @@
           "type": "string"
         },
         "kind": {
-          "description": "`boolean`, `integer`, `number`, `choice`, `text` or `words`.",
+          "description": "`boolean`, `integer`, `choice`, `text` or `words`.",
           "type": "string"
         },
         "max_items": {
@@ -3546,60 +3301,6 @@
     "Sha256Digest": {
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
-    },
-    "SharedBudgets": {
-      "additionalProperties": false,
-      "description": "One total budget, allocated without multiplying allowances by member count.\nZero allocations are explicit unqueried members, never successful zero hits.",
-      "properties": {
-        "deadline_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "limit": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "limit_per_index": {
-          "description": "U107: every member's count allocation, exactly (1..=100); `limit` is\nthen the overall cap. Absent, the encoding is the pre-U107 one and the\ncount budget is split evenly. Byte, deadline and verification budgets\nstay shared either way.",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "max_bytes": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "verification_deadline_ms": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "verification_max_bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "verification_max_sources": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "limit",
-        "max_bytes",
-        "deadline_ms",
-        "verification_max_sources",
-        "verification_max_bytes",
-        "verification_deadline_ms"
-      ],
-      "type": "object"
     },
     "SkillAction": {
       "enum": [
@@ -5613,7 +5314,6 @@
     "SettingsApply",
     "WorkspaceScopeDefaultRequest",
     "WorkspaceScopeDefaultsResult",
-    "AgentEvidence",
     "IndexWatchState"
   ],
   "title": "airk admin I3 contract"

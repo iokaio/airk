@@ -22,100 +22,9 @@ use airk_store::current::{CurrentRead, postings::Lookup};
 use std::collections::{BTreeMap, BTreeSet};
 
 // The two agent tools (Phase 4, decisions A9 to A12).
-mod combined;
 mod document;
 mod evidence;
 mod find;
-mod live;
-mod related;
-
-#[cfg(all(debug_assertions, feature = "test-support"))]
-pub mod fixture_clock {
-    use std::{sync::OnceLock, time::Instant};
-
-    pub const ENV: &str = "AIRK_TEST_FROZEN_AGENT_CODE_CLOCK";
-
-    static FROZEN: OnceLock<Instant> = OnceLock::new();
-
-    /// Called only by the foreground service after full I4 fixture admission.
-    #[cfg(windows)]
-    pub fn enable_for_admitted_i4() {
-        if std::env::var_os(ENV).as_deref() == Some(std::ffi::OsStr::new("1")) {
-            FROZEN.get_or_init(Instant::now);
-        }
-    }
-
-    /// The admitted service and its in-process workers share this time origin.
-    pub fn frozen_now() -> Option<Instant> {
-        FROZEN.get().copied()
-    }
-}
-
-#[derive(Clone, Copy)]
-struct CodeDeadline {
-    wall: std::time::Instant,
-    #[cfg(all(debug_assertions, feature = "test-support"))]
-    fixture: Option<(std::time::Instant, std::time::Instant)>,
-}
-
-impl CodeDeadline {
-    fn real(wall: std::time::Instant) -> Self {
-        Self {
-            wall,
-            #[cfg(all(debug_assertions, feature = "test-support"))]
-            fixture: None,
-        }
-    }
-
-    fn member(wall: std::time::Instant, allocation_ms: u64) -> Self {
-        #[cfg(all(debug_assertions, feature = "test-support"))]
-        if let Some(now) = fixture_clock::frozen_now() {
-            // On the fixture path the member request carries the narrowed
-            // logical allowance and the ordinary read context carries its watchdog.
-            return Self {
-                wall,
-                fixture: Some((now, now + std::time::Duration::from_millis(allocation_ms))),
-            };
-        }
-        Self::member_at(std::time::Instant::now(), wall, allocation_ms)
-    }
-
-    fn member_at(
-        ready: std::time::Instant,
-        parent: std::time::Instant,
-        allocation_ms: u64,
-    ) -> Self {
-        let cap = std::time::Duration::from_millis(allocation_ms);
-        Self::real(
-            ready
-                .checked_add(cap)
-                .map_or(parent, |deadline| parent.min(deadline)),
-        )
-    }
-
-    fn narrow(self, allowance: std::time::Duration) -> Self {
-        #[cfg(all(debug_assertions, feature = "test-support"))]
-        if let Some((now, until)) = self.fixture {
-            return Self {
-                fixture: Some((now, until.min(now + allowance))),
-                ..self
-            };
-        }
-        Self::real(self.wall.min(std::time::Instant::now() + allowance))
-    }
-
-    fn expired(self) -> bool {
-        std::time::Instant::now() >= self.wall || self.fixture_expired()
-    }
-
-    fn fixture_expired(self) -> bool {
-        #[cfg(all(debug_assertions, feature = "test-support"))]
-        if let Some((now, until)) = self.fixture {
-            return now >= until;
-        }
-        false
-    }
-}
 
 /// Bytes of one test file's extracted text that are scanned.
 const MAX_TEST_BYTES: usize = 512 * 1024;
@@ -615,30 +524,6 @@ fn all_paths(read: &CurrentRead, lookup: Lookup<'_>) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::{identifiers, package_name, usable_name};
-
-    #[test]
-    fn member_execution_starts_at_publication_readiness_and_keeps_the_parent_deadline() {
-        use std::time::{Duration, Instant};
-        let start = Instant::now();
-        let parent = start + Duration::from_millis(5000);
-        let at = |ms| start + Duration::from_millis(ms);
-        assert_eq!(
-            super::CodeDeadline::member_at(at(3000), parent, 100).wall,
-            at(3100)
-        );
-        assert_eq!(
-            super::CodeDeadline::member_at(at(3000), parent, 2500).wall,
-            parent
-        );
-        assert_eq!(
-            super::CodeDeadline::member_at(at(5001), parent, 100).wall,
-            parent
-        );
-        assert_eq!(
-            super::CodeDeadline::member_at(at(2500), parent, 0).wall,
-            at(2500)
-        );
-    }
 
     #[test]
     fn package_names_come_from_the_package_table_only() {

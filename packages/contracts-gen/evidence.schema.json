@@ -80,6 +80,183 @@
       ],
       "type": "object"
     },
+    "ChangeMapReply": {
+      "additionalProperties": false,
+      "description": "The `map` operation's output, `airk.agent.related/2`. It sits beside the\nreply's `ReadStatus` and reuses none of its field names.",
+      "properties": {
+        "filtered": {
+          "$ref": "#/$defs/FilterEffect"
+        },
+        "missing": {
+          "description": "Evidence the map as a whole lacks, such as no test, no requirement, an\nunproven consumer or a cut. An empty map never means that a change is\nsafe.",
+          "items": {
+            "$ref": "#/$defs/MissingEvidence"
+          },
+          "type": "array"
+        },
+        "relationships": {
+          "description": "This page, in the order of the whole bounded sequence.",
+          "items": {
+            "$ref": "#/$defs/Relationship"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "description": "Every rule that contributed to the answer, ascending, including rules\nwhose results were filtered out or that found nothing.",
+          "items": {
+            "$ref": "#/$defs/RuleRef"
+          },
+          "type": "array"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "targets": {
+          "description": "The definitions the map started from. Empty when nothing in the\nselection matched or the target was too broad; `missing` then says\nwhy.",
+          "items": {
+            "$ref": "#/$defs/Subject"
+          },
+          "type": "array"
+        },
+        "total": {
+          "$ref": "#/$defs/ResultTotal",
+          "description": "`exact` only when nothing was cut or withheld. A cut or a withheld\nrelationship gives `at_least`, and a map that abstained gives\n`unknown`."
+        },
+        "verification": {
+          "description": "The state of each file that this page cites, at delivery. It stands\nbeside the relationships, so equal evidence always gives equal rows.",
+          "items": {
+            "$ref": "#/$defs/CitedSource"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema",
+        "targets",
+        "relationships",
+        "total",
+        "missing",
+        "filtered",
+        "rules",
+        "verification"
+      ],
+      "type": "object"
+    },
+    "ChangeMapRequest": {
+      "additionalProperties": false,
+      "description": "The `map` operation's input. It holds everything that changes the answer.",
+      "properties": {
+        "filters": {
+          "$ref": "#/$defs/ResultFilters",
+          "default": {}
+        },
+        "focus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelationshipFocus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Follow one kind of relationship. Absent means the diverse map."
+        },
+        "limit": {
+          "default": 4,
+          "description": "Results per page, 1 to 32.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "order": {
+          "$ref": "#/$defs/ResultOrder",
+          "default": "best"
+        },
+        "subject": {
+          "$ref": "#/$defs/ChangeSubject"
+        }
+      },
+      "required": [
+        "subject",
+        "focus",
+        "filters",
+        "order",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "ChangeRole": {
+      "description": "Why a result belongs in the map. Declared in display order.",
+      "oneOf": [
+        {
+          "const": "edit_site",
+          "description": "Where the change is written: a definition, an assignment or a call\nthat the target makes.",
+          "type": "string"
+        },
+        {
+          "const": "requirement",
+          "description": "A document that defines or names the target.",
+          "type": "string"
+        },
+        {
+          "const": "test",
+          "description": "A test that reads or asserts the target. It has not run.",
+          "type": "string"
+        },
+        {
+          "const": "possible_consumer",
+          "description": "Code that may read what the edit site produces.",
+          "type": "string"
+        },
+        {
+          "const": "compatibility",
+          "description": "A configuration point, or a consumer whose acceptance is unproven.",
+          "type": "string"
+        }
+      ]
+    },
+    "ChangeSubject": {
+      "description": "What a map is about.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A symbol, indexed path, `path:line`, phrase or requirement ID.",
+          "properties": {
+            "kind": {
+              "const": "target",
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A change described in words. Its names select the definitions.",
+          "properties": {
+            "change": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "change",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "change"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ChangedBinding": {
       "enum": [
         "scope",
@@ -951,6 +1128,40 @@
             "input"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/ChangeMapRequest"
+            },
+            "op": {
+              "const": "map",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/VerifyInput"
+            },
+            "op": {
+              "const": "verify",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "input"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1073,7 +1284,7 @@
           "$ref": "#/$defs/ReadAttemptBudget"
         },
         "refresh": {
-          "description": "The refresh that finished just before this first page: one job for\neach folder of the base, in ascending `index_id` order. It dates the\nreply for 60 seconds after its last job ended.",
+          "description": "The refresh that finished just before this first page of a search or a\nmap: one job for\neach folder of the base, in ascending `index_id` order. It dates the\nreply for 60 seconds after its last job ended.",
           "items": {
             "$ref": "#/$defs/FolderRefresh"
           },
@@ -1146,6 +1357,40 @@
             "output"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "map",
+              "type": "string"
+            },
+            "output": {
+              "$ref": "#/$defs/ChangeMapReply"
+            }
+          },
+          "required": [
+            "op",
+            "output"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "verify",
+              "type": "string"
+            },
+            "output": {
+              "$ref": "#/$defs/VerifyOutput"
+            }
+          },
+          "required": [
+            "op",
+            "output"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1166,6 +1411,28 @@
         "refresh_failed"
       ],
       "type": "string"
+    },
+    "FilterEffect": {
+      "additionalProperties": false,
+      "description": "What the filters left out of the bounded sequence. `roles` lists the roles\nthat lost at least one result, so a hidden test or contract stays visible.",
+      "properties": {
+        "hidden": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/$defs/ChangeRole"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "hidden",
+        "roles"
+      ],
+      "type": "object"
     },
     "FilterNotice": {
       "additionalProperties": false,
@@ -1786,6 +2053,91 @@
       ],
       "type": "object"
     },
+    "MissingEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "$ref": "#/$defs/ResolvingCheck"
+        },
+        "evidence": {
+          "$ref": "#/$defs/MissingKind"
+        },
+        "gap": {
+          "$ref": "#/$defs/ClaimGap"
+        }
+      },
+      "required": [
+        "gap",
+        "evidence",
+        "check"
+      ],
+      "type": "object"
+    },
+    "MissingKind": {
+      "description": "What evidence a relationship or a map lacks.",
+      "oneOf": [
+        {
+          "const": "definition",
+          "description": "No definition of the target in the selection.",
+          "type": "string"
+        },
+        {
+          "const": "unique_definition",
+          "description": "Nothing establishes that the name or path has only one definition or\ncopy. More than one is shown only by the targets or the candidates.",
+          "type": "string"
+        },
+        {
+          "const": "target_end",
+          "description": "The far end of the relationship could not be examined.",
+          "type": "string"
+        },
+        {
+          "const": "consumer",
+          "description": "No consumer across the changed output boundary was found.",
+          "type": "string"
+        },
+        {
+          "const": "end_to_end_test",
+          "description": "No test exercises the producer and a consumer together.",
+          "type": "string"
+        },
+        {
+          "const": "test",
+          "description": "No test names the target.",
+          "type": "string"
+        },
+        {
+          "const": "assertion",
+          "description": "A test names the target but no assertion bound to it was read.",
+          "type": "string"
+        },
+        {
+          "const": "requirement",
+          "description": "No document defines or names the target.",
+          "type": "string"
+        },
+        {
+          "const": "binding",
+          "description": "The source names the target, but nothing binds that name to one\ndefinition.",
+          "type": "string"
+        },
+        {
+          "const": "condition",
+          "description": "A conditional relationship was withheld because its complete written\ncondition, or the citations of its guards, could not be represented.",
+          "type": "string"
+        },
+        {
+          "const": "trace_step",
+          "description": "A trace stopped before it reached the end of the path.",
+          "type": "string"
+        },
+        {
+          "const": "coverage",
+          "description": "A bound cut the evidence the map read, or a folder of the selection\ngave none. Results are a lower bound.",
+          "type": "string"
+        }
+      ]
+    },
     "NextRead": {
       "description": "A narrower read the caller can send next, tagged like the operation.",
       "oneOf": [
@@ -1807,6 +2159,42 @@
           "type": "object"
         }
       ]
+    },
+    "OutlineEntry": {
+      "additionalProperties": false,
+      "description": "One definition of a code file, or one heading, slide, table or worksheet\nof a document.",
+      "properties": {
+        "citation": {
+          "$ref": "#/$defs/EvidenceCitation"
+        },
+        "kind": {
+          "description": "The parser's kind of a definition, or `heading`, `slide`, `table` or\n`sheet`.",
+          "type": "string"
+        },
+        "level": {
+          "description": "How deep the entry lies in the outline, from 0.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The name as indexed. It is text of the file.",
+          "type": "string"
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "level",
+        "kind",
+        "name",
+        "citation"
+      ],
+      "type": "object"
     },
     "ProfileCandidate": {
       "additionalProperties": false,
@@ -1985,6 +2373,24 @@
         }
       ]
     },
+    "PublishedPlace": {
+      "additionalProperties": false,
+      "description": "A place that a caller can paste back, with the folder that holds it.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Location"
+        },
+        "path": {
+          "description": "The indexed spelling.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "path"
+      ],
+      "type": "object"
+    },
     "ReadAttemptBudget": {
       "additionalProperties": false,
       "description": "Worker Query budgets use their existing peer feature-version gate. M3\nToolsCall budgets instead require strict refusal by older closed readers,\nwith no missing-budget fallback after sending a supplied parent. Existing\nservice/grant identities still fence the same-machine, same-boot connection.",
@@ -2057,7 +2463,7 @@
     },
     "ReadInput": {
       "additionalProperties": false,
-      "description": "Read one indexed file: a text file by its lines, or a document with T10's\nselectors. `folder` qualifies the path when more than one member of the\nbase could hold it. A document's excerpt token travels in the request's\n`continuation`; a code read has none and asks for its next lines instead.",
+      "description": "Read one indexed file: a text file by its lines, or a document with T10's\nselectors. Exactly one of `path` and `ref` names it. A reference already\nnames its folder and its passage, so it stands without any other selector.\n`folder` qualifies a path when more than one member of the base could hold\nit. A document's excerpt token travels in the request's\n`continuation`; a code read has none and asks for its next lines instead.",
       "properties": {
         "block": {
           "default": null,
@@ -2098,8 +2504,17 @@
           "default": null,
           "description": "The lines of a code file, or of a document that is stored and cited by\nlines. Absent reads a code file from line 1. Refused together\nwith a document selector."
         },
+        "outline": {
+          "default": false,
+          "description": "The outline of the file: its definitions, or its headings, slides,\ntables and sheets. It has pages and stands without any other selector.",
+          "type": "boolean"
+        },
         "path": {
-          "type": "string"
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "phrase": {
           "default": null,
@@ -2110,6 +2525,14 @@
         },
         "range": {
           "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ref": {
+          "default": null,
+          "description": "A reference that an earlier reply gave beside a citation. The cited\npassage is read only while the indexed file has the cited content.",
           "type": [
             "string",
             "null"
@@ -2160,6 +2583,8 @@
       "required": [
         "folder",
         "path",
+        "ref",
+        "outline",
         "lines",
         "section",
         "slide",
@@ -2175,7 +2600,7 @@
       "type": "object"
     },
     "ReadOutput": {
-      "description": "The output of `read`: one code span or one T10 document reply.",
+      "description": "The output of `read`: one code span, one T10 document reply or one page of\nan outline.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -2202,6 +2627,13 @@
             },
             "path": {
               "type": "string"
+            },
+            "ref": {
+              "description": "The reference to `citation`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "text": {
               "type": "string"
@@ -2245,6 +2677,58 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "One page of the outline of an indexed file, in the order of the file. A\nfile without definitions, headings or other parts has an empty outline,\nwhich is a success.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Location"
+            },
+            "content_hash": {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            "entries": {
+              "items": {
+                "$ref": "#/$defs/OutlineEntry"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "outline",
+              "type": "string"
+            },
+            "language": {
+              "type": "string"
+            },
+            "path": {
+              "description": "The indexed spelling.",
+              "type": "string"
+            },
+            "revision": {
+              "$ref": "#/$defs/RevisionToken"
+            },
+            "total": {
+              "$ref": "#/$defs/ResultTotal",
+              "description": "Entries of the whole outline."
+            },
+            "verification": {
+              "$ref": "#/$defs/SourceCheckState",
+              "description": "The live source check of this file."
+            }
+          },
+          "required": [
+            "kind",
+            "at",
+            "path",
+            "language",
+            "revision",
+            "content_hash",
+            "entries",
+            "total",
+            "verification"
           ],
           "type": "object"
         }
@@ -2303,6 +2787,36 @@
         "coverage"
       ],
       "type": "object"
+    },
+    "ReferenceOutcome": {
+      "description": "Whether a cited file is still what its reference names. The whole file is\ncompared, so a change outside the cited passage is `changed` as well.",
+      "oneOf": [
+        {
+          "const": "matched",
+          "description": "The file is at its place and has the cited content.",
+          "type": "string"
+        },
+        {
+          "const": "moved",
+          "description": "The file is gone, and exactly one file that the index lists with this\ncontent still has it. Files that changed since the last index run were\nnot searched.",
+          "type": "string"
+        },
+        {
+          "const": "changed",
+          "description": "The file is at its place with other content.",
+          "type": "string"
+        },
+        {
+          "const": "missing",
+          "description": "The file is gone, and none or more than one of the files that the index\nlists with this content still has it. Files that changed since the last\nindex run were not searched.",
+          "type": "string"
+        },
+        {
+          "const": "unchecked",
+          "description": "Nothing says so. [`UncheckedCause`] says why.",
+          "type": "string"
+        }
+      ]
     },
     "RefreshJob": {
       "additionalProperties": false,
@@ -2487,6 +3001,101 @@
         }
       ]
     },
+    "Relationship": {
+      "additionalProperties": false,
+      "description": "One relationship of the map. `relation` is directed from `subject` to\n`target`. `subject` is always inside the selection, and `citations` are\nits end: the cited use, then the written guards its condition comes from.\n`target_citations` are the other end, present exactly when the target is\nresolved. A target outside the selection names nothing. An unknown\nrelationship may cite its known end and never cites the unproven one.",
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/ClaimBasis",
+          "description": "Always `support.basis()`, repeated for readers of the row."
+        },
+        "citations": {
+          "items": {
+            "$ref": "#/$defs/EvidenceCitation"
+          },
+          "type": "array"
+        },
+        "condition": {
+          "description": "The complete written condition on a conditional relationship. Every\nguard it composes is cited at the end it belongs to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing": {
+          "items": {
+            "$ref": "#/$defs/MissingEvidence"
+          },
+          "type": "array"
+        },
+        "ref": {
+          "description": "The reference to the first of `citations`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relation": {
+          "$ref": "#/$defs/Relation"
+        },
+        "role": {
+          "$ref": "#/$defs/ChangeRole"
+        },
+        "rule": {
+          "$ref": "#/$defs/RuleRef"
+        },
+        "subject": {
+          "$ref": "#/$defs/Subject"
+        },
+        "support": {
+          "$ref": "#/$defs/Support"
+        },
+        "target": {
+          "$ref": "#/$defs/RelationTarget"
+        },
+        "target_citations": {
+          "items": {
+            "$ref": "#/$defs/EvidenceCitation"
+          },
+          "type": "array"
+        },
+        "target_ref": {
+          "description": "The reference to the first of `target_citations`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "role",
+        "support",
+        "basis",
+        "subject",
+        "relation",
+        "target",
+        "condition",
+        "rule",
+        "citations",
+        "ref",
+        "target_citations",
+        "target_ref",
+        "missing"
+      ],
+      "type": "object"
+    },
+    "RelationshipFocus": {
+      "description": "One kind of relationship that a change map can follow.",
+      "enum": [
+        "callers",
+        "callees",
+        "tests",
+        "contracts",
+        "consumers",
+        "trace"
+      ],
+      "type": "string"
+    },
     "RequestedLimits": {
       "additionalProperties": false,
       "description": "Limits as a caller sends them. The service fills in an absent value and\nrefuses one above its ceiling.",
@@ -2515,6 +3124,61 @@
         "max_bytes"
       ],
       "type": "object"
+    },
+    "ResolvingCheck": {
+      "description": "A check that could settle missing evidence. AIRK suggests it and never\nruns it.",
+      "oneOf": [
+        {
+          "const": "qualify_target",
+          "description": "Name the target by path, `path:line` or a qualified name.",
+          "type": "string"
+        },
+        {
+          "const": "widen_selection",
+          "description": "Read again with the missing location in the selection.",
+          "type": "string"
+        },
+        {
+          "const": "consumer_check",
+          "description": "Confirm each consumer of the changed output.",
+          "type": "string"
+        },
+        {
+          "const": "end_to_end_test",
+          "description": "Feed the producer's output to the consumer in a test.",
+          "type": "string"
+        },
+        {
+          "const": "test_assertion",
+          "description": "Add or find an assertion that names the target.",
+          "type": "string"
+        },
+        {
+          "const": "requirement_review",
+          "description": "Find the document that governs the target.",
+          "type": "string"
+        },
+        {
+          "const": "read_test",
+          "description": "Read the test to see what it checks.",
+          "type": "string"
+        },
+        {
+          "const": "read_source",
+          "description": "Read the cited source to settle what the map could not.",
+          "type": "string"
+        },
+        {
+          "const": "narrow_request",
+          "description": "Ask about fewer names, a narrower selection or one relationship.",
+          "type": "string"
+        },
+        {
+          "const": "folder_status",
+          "description": "Look at the reply's status: it names the folder that gave no evidence.",
+          "type": "string"
+        }
+      ]
     },
     "ResultCategory": {
       "description": "One category per result, declared in display order. A test is `Tests`\nwhatever its language, and an unclassified file is `Misc`.",
@@ -2794,11 +3458,19 @@
         },
         "total": {
           "$ref": "#/$defs/ResultTotal"
+        },
+        "verification": {
+          "description": "The state of each file of these results at delivery, in location order.",
+          "items": {
+            "$ref": "#/$defs/CitedSource"
+          },
+          "type": "array"
         }
       },
       "required": [
         "results",
-        "total"
+        "total",
+        "verification"
       ],
       "type": "object"
     },
@@ -2843,6 +3515,13 @@
           "description": "The indexed spelling, which a caller can paste back.",
           "type": "string"
         },
+        "ref": {
+          "description": "The reference to `citation`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "revision": {
           "$ref": "#/$defs/RevisionToken"
         },
@@ -2852,17 +3531,6 @@
             "string",
             "null"
           ]
-        },
-        "verification": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SourceCheckState"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The live source check of this location, when it ran."
         }
       },
       "required": [
@@ -3049,6 +3717,66 @@
         }
       ]
     },
+    "Support": {
+      "description": "The kind of evidence behind one relationship. Each kind has one basis, so a\nnaming guess can never be shown as an observed fact.",
+      "oneOf": [
+        {
+          "const": "definition",
+          "description": "The target's own definition.",
+          "type": "string"
+        },
+        {
+          "const": "assignment",
+          "description": "An assignment that positive binding evidence ties to the target.",
+          "type": "string"
+        },
+        {
+          "const": "call",
+          "description": "A call whose callee positive binding evidence ties to one definition.",
+          "type": "string"
+        },
+        {
+          "const": "read",
+          "description": "A read that positive binding evidence ties to the target.",
+          "type": "string"
+        },
+        {
+          "const": "import",
+          "description": "An import that positive binding evidence ties to the target.",
+          "type": "string"
+        },
+        {
+          "const": "reference",
+          "description": "A bound reference that is neither a use nor an assertion: a test line\nwithout an assertion, a document mention or a configuration entry. It\nproves a mention only.",
+          "type": "string"
+        },
+        {
+          "const": "source_check",
+          "description": "An assertion whose cited expression is bound to the target was read.\nNo test ran.",
+          "type": "string"
+        },
+        {
+          "const": "documented_definition",
+          "description": "A document's definition text is bound to the target.",
+          "type": "string"
+        },
+        {
+          "const": "candidate",
+          "description": "The written name is not bound to one definition: binding is unproven,\nseveral definitions or writers could be meant, or positive evidence\nshows a definition outside the selection.",
+          "type": "string"
+        },
+        {
+          "const": "shared_field",
+          "description": "The same output field identity, cited at both ends, connects a reader\nto its one writer. Static reading cannot prove the dependency.",
+          "type": "string"
+        },
+        {
+          "const": "missing",
+          "description": "No evidence settles the relationship. Its missing evidence says why.",
+          "type": "string"
+        }
+      ]
+    },
     "UnavailableCause": {
       "description": "Why a folder gave no evidence. It describes the moment the folder answered,\nso a first index that is published later does not make the reply wrong.",
       "oneOf": [
@@ -3110,6 +3838,106 @@
           "type": "string"
         }
       ]
+    },
+    "UncheckedCause": {
+      "description": "Why a reference is `unchecked`.",
+      "oneOf": [
+        {
+          "const": "not_indexed",
+          "description": "The index does not hold the cited place, so nothing there was read. An\nagent is told no more than that: the place may be new, removed, left out\nor invented.",
+          "type": "string"
+        },
+        {
+          "const": "unreadable",
+          "description": "The file or its folder could not be read, or its source root is not\nproved to be the one that was indexed.",
+          "type": "string"
+        },
+        {
+          "const": "search_incomplete",
+          "description": "The file is gone, and the search among the files that the index lists\nwith this content was cut, or a folder did not answer.",
+          "type": "string"
+        }
+      ]
+    },
+    "VerifyInput": {
+      "additionalProperties": false,
+      "description": "`verify`: judge one reference against the files as they are now.",
+      "properties": {
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "type": "object"
+    },
+    "VerifyOutput": {
+      "additionalProperties": false,
+      "description": "The answer always names the original place and passage, also when the file\nis no longer there.",
+      "properties": {
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UncheckedCause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present exactly with `unchecked`."
+        },
+        "cells": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cited": {
+          "$ref": "#/$defs/PublishedPlace",
+          "description": "The cited file and its spelling when it was cited."
+        },
+        "content_hash": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "copies": {
+          "description": "How many files that the index lists with the content still have it, when\nseveral do.\nPresent only with `missing`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "location": {
+          "$ref": "#/$defs/DocumentLocation"
+        },
+        "moved_to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublishedPlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the content is now. Present only with `moved`."
+        },
+        "outcome": {
+          "$ref": "#/$defs/ReferenceOutcome"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "outcome",
+        "cited",
+        "content_hash",
+        "location"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

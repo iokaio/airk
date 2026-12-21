@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Request and response for the exact, scoped document reader.
-use super::tools::{
-    AgentToolError, AgentToolErrorCode, DETAIL_BYTES, LimitReached, RELATED_CONCISE_BYTES,
-};
+use super::tools::{AgentToolError, AgentToolErrorCode, CONCISE_BYTES, DETAIL_BYTES, LimitReached};
 use crate::{
     DocumentLocation,
     identity::{RevisionToken, Sha256Digest, framed_digest},
@@ -112,7 +110,7 @@ impl DocumentRequest {
         if self.detail {
             DETAIL_BYTES
         } else {
-            RELATED_CONCISE_BYTES
+            CONCISE_BYTES
         }
     }
 }

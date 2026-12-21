@@ -473,34 +473,12 @@ fn combined_rows(body: &Value, page: usize) -> Result<Vec<ExportRow>> {
     // the derived row view only.
     let logical = materialize_combined_read(body)?;
     let mut out = Vec::new();
-    if let Some(members) = body
-        .pointer("/agent_evidence/members")
-        .and_then(Value::as_array)
-    {
-        for (member, observation) in members.iter().enumerate() {
-            if let Some(locations) = observation["locations"].as_array() {
-                ensure!(
-                    out.len().saturating_add(locations.len()) <= MAX_ROWS,
-                    "export page row limit exceeded"
-                );
-                for (offset, location) in locations.iter().enumerate() {
-                    let address = format!("/agent_evidence/members/{member}/locations/{offset}");
-                    let rank =
-                        json!({"index_id":observation["index_id"],"origin":location["origin"]});
-                    out.push(combined_row(
-                        body, &logical, page, &address, &rank, location,
-                    )?);
-                }
-            }
-        }
-    } else {
-        let ranking = body["ranking"]
-            .as_array()
-            .context("native combined ranking is missing")?;
-        for (offset, rank) in ranking.iter().enumerate() {
-            let address = format!("/ranking/{offset}");
-            out.push(combined_row(body, &logical, page, &address, rank, rank)?);
-        }
+    let ranking = body["ranking"]
+        .as_array()
+        .context("native combined ranking is missing")?;
+    for (offset, rank) in ranking.iter().enumerate() {
+        let address = format!("/ranking/{offset}");
+        out.push(combined_row(body, &logical, page, &address, rank, rank)?);
     }
     Ok(out)
 }
@@ -697,16 +675,6 @@ fn observations(body: &Value, refusal: Option<Cow<'_, Value>>) -> Value {
             })
             .collect();
         data.insert("members".into(), json!(members));
-    }
-    if let Some(agent) = body.get("agent_evidence").filter(|value| value.is_object()) {
-        let mut evidence = fields(agent);
-        if let Some(members) = agent["members"].as_array() {
-            evidence.insert(
-                "members".into(),
-                json!(members.iter().map(fields).collect::<Vec<_>>()),
-            );
-        }
-        data.insert("agent_evidence".into(), Value::Object(evidence));
     }
     if let Some(error) = refusal {
         data.insert("refusal".into(), error.into_owned());

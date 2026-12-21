@@ -57,9 +57,7 @@ pub(super) async fn refusal(fixture: &Fixture, request: Value) -> Result<Evidenc
 fn search(reply: &EvidenceReadReply) -> Result<&SearchOutput> {
     match &reply.result {
         EvidenceResult::Search(output) => Ok(output),
-        EvidenceResult::Read(_) | EvidenceResult::Overview(_) => {
-            anyhow::bail!("a search returned another operation's output")
-        }
+        _ => anyhow::bail!("a search returned another operation's output"),
     }
 }
 

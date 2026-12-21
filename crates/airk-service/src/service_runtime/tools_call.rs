@@ -16,12 +16,14 @@ use airk_core::{
 use airk_frontend::tool_call::{
     call_with_context, is_local_help, local_help, project_backend, require_envelope,
 };
+use airk_kernel::location_resolution::BaseChoice;
 use airk_mcp::{read_attempt::ReadAttemptContext, remote::RemoteTools, response::ResponseMode};
 use anyhow::{Result, ensure};
 use serde_json::{Map, Value};
 use std::{path::Path, sync::Arc};
 
 mod impact;
+pub(super) use impact::OPERATION as REVIEW_OPERATION;
 
 /// Decode a supplied original parent before any scope/backend work. None is
 /// the current standalone default, minted once here rather than after selection.
@@ -231,6 +233,37 @@ pub(super) struct SelectionGrant {
     pub(super) selection_ref: airk_core::scoped_reads::SelectionScopeRef,
 }
 
+impl SelectionGrant {
+    /// This grant as the authority of an evidence read: its groups' rules
+    /// within the folders it names, or those folders whole.
+    fn held(&self) -> super::evidence_read::Held {
+        let selection = &self.selection;
+        let (base, within) = if selection.project_ids.is_empty() {
+            let folders = selection.index_ids.clone();
+            let groups = Vec::new();
+            (BaseChoice { folders, groups }, None)
+        } else {
+            let folders = Vec::new();
+            let groups = selection.project_ids.clone();
+            (
+                BaseChoice { folders, groups },
+                Some(selection.index_ids.clone()),
+            )
+        };
+        super::evidence_read::Held::new(base, within, self.selection_ref)
+    }
+
+    /// Who reads: a window and Admin are the owner's, an open lease is an
+    /// agent's.
+    fn audience(&self) -> airk_core::read_scope::ReadAudience {
+        use airk_core::{read_scope::ReadAudience, scoped_reads::SelectionOwnerKind};
+        match self.selection_ref.owner {
+            SelectionOwnerKind::Agent => ReadAudience::Agent,
+            _ => ReadAudience::Owner,
+        }
+    }
+}
+
 /// A selection or open backend that could not be set up before any query
 /// was submitted (change-log entry 67). A typed pre-query transient keeps
 /// its own retryable code; every other failure is the scope refusal, and no
@@ -303,7 +336,7 @@ pub(super) async fn selection_read(
             identity: grant.scope_identity,
             revision: grant.selection.expected_catalog_revision,
             caller,
-            related: super::workbench_reads::RelatedScope::Private { grant, client },
+            related: super::workbench_reads::RelatedScope::Private { grant },
         };
         return super::workbench_reads::call(state, admitted, tool, arguments, context).await;
     }
@@ -311,36 +344,15 @@ pub(super) async fn selection_read(
         super::source_delivery::retain_selection(state, &context, grant.selection_ref)
             .map_err(SelectionRead::Failed)?;
     }
-    // Find and Read run on the one executor as the owner, inside the grant
-    // and under its custody: its groups' rules within the folders it names,
-    // or those folders whole.
+    // The evidence tools run on the one executor, inside the grant and under
+    // its custody.
     if super::evidence_read::is_tool(&tool) {
         super::source_delivery::retain_selection(state, &context, grant.selection_ref)
             .map_err(SelectionRead::Failed)?;
-        let selection = &grant.selection;
-        let held = if selection.project_ids.is_empty() {
-            super::evidence_read::Held::new(
-                airk_kernel::location_resolution::BaseChoice {
-                    folders: selection.index_ids.clone(),
-                    groups: Vec::new(),
-                },
-                None,
-                grant.selection_ref,
-            )
-        } else {
-            super::evidence_read::Held::new(
-                airk_kernel::location_resolution::BaseChoice {
-                    folders: Vec::new(),
-                    groups: selection.project_ids.clone(),
-                },
-                Some(selection.index_ids.clone()),
-                grant.selection_ref,
-            )
-        };
         return Ok(super::evidence_read::tool(
             state,
-            held,
-            airk_core::read_scope::ReadAudience::Owner,
+            grant.held(),
+            grant.audience(),
             &tool,
             arguments,
             mode,
@@ -424,6 +436,15 @@ pub(super) async fn selection_read(
             arguments,
         ),
     };
+    if airk_core::tool_names::operation(&tool) == REVIEW_OPERATION {
+        let maps = super::evidence_read::Reads {
+            state: Arc::clone(state),
+            held: grant.held(),
+            audience: grant.audience(),
+            client,
+        };
+        return review_through(backend, maps, arguments, context).await;
+    }
     read_through(backend, tool, arguments, mode, context).await
 }
 
@@ -513,23 +534,37 @@ pub(super) async fn read_through(
     context: ReadAttemptContext,
 ) -> std::result::Result<Value, SelectionRead> {
     require_live(&context).map_err(SelectionRead::Failed)?;
-    let result = async {
-        let result = if airk_core::tool_names::operation(&tool) == impact::OPERATION {
-            impact::review(backend.as_ref(), arguments, context.clone()).await?
-        } else {
-            call_with_context(
-                backend.as_ref(),
-                tool,
-                arguments,
-                response_mode(mode),
-                context.clone(),
-            )
-            .await?
-        };
-        require_envelope(&result)?;
-        Ok(result)
-    }
+    let result = call_with_context(
+        backend.as_ref(),
+        tool,
+        arguments,
+        response_mode(mode),
+        context.clone(),
+    )
     .await;
+    finished(backend, result, context).await
+}
+
+/// One Workbench review through a selection or open backend. `maps` holds the
+/// same authority for the map of each changed file.
+pub(super) async fn review_through(
+    backend: Arc<dyn RemoteTools>,
+    maps: super::evidence_read::Reads,
+    arguments: Map<String, Value>,
+    context: ReadAttemptContext,
+) -> std::result::Result<Value, SelectionRead> {
+    require_live(&context).map_err(SelectionRead::Failed)?;
+    let result = impact::review(backend.as_ref(), &maps, arguments, context.clone()).await;
+    finished(backend, result, context).await
+}
+
+/// Check the reply of a finished call and release its backend.
+async fn finished(
+    backend: Arc<dyn RemoteTools>,
+    result: Result<Value>,
+    context: ReadAttemptContext,
+) -> std::result::Result<Value, SelectionRead> {
+    let result = result.and_then(|result| require_envelope(&result).map(|()| result));
     let result = released(backend.as_ref(), result)
         .await
         .map_err(SelectionRead::Failed);

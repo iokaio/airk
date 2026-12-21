@@ -787,7 +787,8 @@ function Require-Search($Body, [bool]$Empty) {
         Require ($cited.at.index_id -ceq $result.at.index_id -and $cited.at.path -ceq $result.at.path -and
             $cited.revision -ceq $result.revision -and $cited.content_hash -ceq $result.content_hash -and
             $cited.location.Count -eq 1) "A result has no citation of its own place: $($result.path)."
-        Require ($result.verification -ceq 'matched') "Saved-source verification did not match the cited result $($result.path)."
+        $checked = @($Body.verification | Where-Object { $_.at.index_id -ceq $result.at.index_id -and $_.at.path -ceq $result.at.path })
+        Require ($checked.Count -eq 1 -and $checked[0].check -ceq 'matched') "Saved-source verification did not match the cited result $($result.path)."
         $result
     })
     if (!$Empty) { Require ($exact.Count -gt 0) 'Expected a search result with a citation.' }

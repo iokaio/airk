@@ -1642,17 +1642,20 @@ class TokenlessHttpsTests(unittest.TestCase):
     def test_agent_parity_preserves_substantive_differences_and_refuses_scope_or_revision_drift(self):
         def result(body):
             return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body}
-        original = {"read_scope": {"source": "named", "index_ids": ["idx_fixture"]}, "revision": "airk-r1:a",
-                    "settings": {"digest": "a"}, "locations": ["fixture_0.py"], "request_id": "a"}
+        def read(index="idx_fixture", revision="airk-r1:a", **changes):
+            return {"context": {"publications": [{"index_id": index, "revision": revision}]},
+                    "result": {"op": "map", "output": {"relationships": ["fixture_0.py"]}},
+                    "request_id": "a", **changes}
+        original, elsewhere = read(), read(index="idx_other")
         with tempfile.TemporaryDirectory() as folder:
             owner = Path(folder)
             def check(left, right):
                 CLIENTS.assert_agent_pair(owner, "related_code", {"target":"f"}, "idx_fixture", result(left), result(right))
             check(original, {**original, "request_id": "b"})
-            for left, right in ((original, {**original, "revision": "airk-r1:b"}),
-                                (original, {**original, "settings": {"digest": "b"}}),
-                                (original, {**original, "locations": []}),
-                                ({**original, "read_scope": {}}, {**original, "read_scope": {}})):
+            for left, right in ((original, read(revision="airk-r1:b")),
+                                (original, read(result={"op": "map", "output": {"relationships": []}})),
+                                (elsewhere, elsewhere),
+                                (read(context={}), read(context={}))):
                 with self.assertRaises(AssertionError):
                     check(left, right)
             self.assertEqual(len(list(owner.glob("agent-parity-*.json"))), 4)

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Canonical Workbench review over an already admitted evidence backend.
+//! Canonical Workbench review over an already admitted evidence backend. Its
+//! map of each changed file is the native Map change, under the same authority.
 
-use super::{call_with_context, require_envelope, require_live};
-pub(super) use airk_core::changes::review::OPERATION;
+use super::{super::evidence_read::Reads, call_with_context, require_envelope, require_live};
+pub(in crate::service_runtime) use airk_core::changes::review::OPERATION;
 use airk_core::{
     changes::review::{RESULT_SCHEMA, Request, View, test_pattern},
     index_catalog::encoded_size,
@@ -17,10 +18,13 @@ use airk_mcp::{
 use anyhow::Result;
 use serde_json::{Map, Value, json};
 
+/// Relationships that a review shows for one file, as many as version 1 did.
+const MAP_ROWS: u32 = 10;
 const RESPONSE_BUDGET: usize = MAX_TOOLS_CALL_RESPONSE_BYTES - 256;
 
 pub(super) async fn review(
     backend: &dyn RemoteTools,
+    maps: &Reads,
     mut arguments: Map<String, Value>,
     context: ReadAttemptContext,
 ) -> Result<Value> {
@@ -50,17 +54,12 @@ pub(super) async fn review(
         for target in file.original_path.iter().chain(std::iter::once(path)) {
             reads.push(read(backend, &context, "file_info", json!({"path": target})).await?);
             if page.view == View::Impact {
-                reads.push(
-                    read(
-                        backend,
-                        &context,
-                        "related_code",
-                        json!({
-                            "target": target, "purpose": "change", "detail": true
-                        }),
-                    )
-                    .await?,
-                );
+                let arguments = json!({"target": target, "purpose": "change", "limit": MAP_ROWS});
+                require_live(&context)?;
+                let response = maps
+                    .call("related_code", object(&arguments), &context)
+                    .await;
+                reads.push(receipt("related_code", &arguments, response)?);
             }
             if page.view != View::Changes && !classifier.is_match(target) {
                 reads.push(
@@ -121,18 +120,26 @@ async fn read(
     arguments: Value,
 ) -> Result<Value> {
     require_live(context)?;
-    let arguments = arguments
-        .as_object()
-        .expect("review tool arguments")
-        .clone();
     let response = call_with_context(
         backend,
         tool.into(),
-        arguments.clone(),
+        object(&arguments),
         ResponseMode::Full,
         context.clone(),
     )
     .await?;
+    receipt(tool, &arguments, response)
+}
+
+fn object(arguments: &Value) -> Map<String, Value> {
+    arguments
+        .as_object()
+        .expect("review tool arguments")
+        .clone()
+}
+
+/// One retained native read: what was asked and the complete reply.
+fn receipt(tool: &str, arguments: &Value, response: Value) -> Result<Value> {
     require_envelope(&response)?;
     Ok(
         json!({"request": {"tool": tool, "arguments": arguments, "response_mode": "full"}, "response": response}),

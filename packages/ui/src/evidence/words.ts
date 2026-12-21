@@ -241,6 +241,7 @@ const RESOLVE: Record<ResolvingCheck, string> = {
   qualify_target: 'Name the folder or file of the target.', widen_selection: 'Search more locations.', consumer_check: 'Check the consumer.',
   end_to_end_test: 'Run an end-to-end test.', test_assertion: 'Read what the test asserts.', requirement_review: 'Review the requirement.',
   read_test: 'Read the test.', read_source: 'Read the source.', narrow_request: 'Search fewer locations.',
+  folder_status: 'See which folder gave no evidence.',
 };
 /** The gap says why the evidence is missing, and the same evidence can be missing for several reasons. */
 const UNREAD: Partial<Record<ClaimGap, string>> = {

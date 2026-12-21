@@ -352,9 +352,13 @@ pub struct RelatedCodeArgs {
     /// `change` (default) or `trace`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<airk_core::agent_assist::tools::Purpose>,
-    /// Time limit in milliseconds, 1..30000 (default 15000).
+    /// Relationships to return, 1..32 (default 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// Shorten the time limit, in milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline_ms: Option<u64>,
+    /// Accepted for older clients. Every map states its rules and citations.
     #[serde(default)]
     pub detail: bool,
 }
@@ -1217,26 +1221,15 @@ impl AirkServer {
 
     #[tool(
         name = "airk_related_code",
-        description = "What belongs with a target or a described change: its definition, callers, callees, the configuration and documents that name it, each a range with a role and a one-line reason, then the tests that cover it and the command that runs only those. purpose=trace gives the call path in order instead. Calls with more than one possible definition are marked candidate.",
+        description = "What belongs with a target or a described change: edit sites, requirements, tests, possible consumers and compatibility points. Each relationship names its rule, its basis (observed, documented, inferred or unknown), its original places and what is missing to settle it. purpose=trace follows the call path instead. It names no command and runs no test. A continuation gets the next page.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
             open_world_hint = false
         )
     )]
-    async fn related_code(&self, Parameters(args): Parameters<RelatedCodeArgs>) -> CallToolResult {
-        let request = airk_core::agent_assist::tools::RelatedRequest {
-            target: args.target,
-            change: args.change,
-            purpose: args.purpose,
-            deadline_ms: args.deadline_ms,
-            detail: args.detail,
-        };
-        self.execute_response(UsageOperation::RelatedCode, args.response, move |kernel| {
-            let resolved = assist_scope(&kernel);
-            airk_kernel::with_assist(resolved, || kernel.related_code(&request))
-        })
-        .await
+    async fn related_code(&self, _: Parameters<RelatedCodeArgs>) -> CallToolResult {
+        service_evidence_only()
     }
 
     #[tool(

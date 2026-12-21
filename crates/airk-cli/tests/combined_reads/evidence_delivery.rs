@@ -86,9 +86,18 @@ impl Gate {
     }
 
     /// Hold each read that starts now at `step`, until the guard goes.
-    fn hold(&self, step: &str) -> Result<Held> {
+    pub(super) fn hold(&self, step: &str) -> Result<Held> {
+        self.hold_what(step, "hold")
+    }
+
+    /// Hold each question of a map for this folder, until the guard goes.
+    pub(super) fn hold_folder(&self, folder: IndexId) -> Result<Held> {
+        self.hold_what("member", &folder.to_string())
+    }
+
+    fn hold_what(&self, step: &str, what: &str) -> Result<Held> {
         let hold = self.directory.join(format!("hold-{step}"));
-        fs::write(&hold, b"hold")?;
+        fs::write(&hold, what)?;
         Ok(Held {
             hold,
             reached: self.directory.join(step),
@@ -122,7 +131,7 @@ impl Gate {
     }
 }
 
-struct Held {
+pub(super) struct Held {
     hold: PathBuf,
     reached: PathBuf,
 }
@@ -135,7 +144,7 @@ impl Held {
     }
 
     /// Wait until a read is held, by its own deadline.
-    async fn wait(&self) -> Result<Duration> {
+    pub(super) async fn wait(&self) -> Result<Duration> {
         let until = Instant::now() + Duration::from_secs(60);
         loop {
             if let Some(left) = self.left() {

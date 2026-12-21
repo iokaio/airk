@@ -6,7 +6,6 @@ use airk_core::{
     index_catalog::{IndexDefinition, QueryProject, SourceImportState},
     scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
     service::{ProjectRegistration, WindowScopeSelection},
-    usage::ClientFamily,
     workbench_records::reads::WorkListView,
 };
 
@@ -114,9 +113,7 @@ fn open_read<'a>(listing: &'a CatalogListing, scope: &'a ResolvedOpenScope) -> A
         caller: Caller::Loopback,
         related: RelatedScope::Open {
             selection: scope_ref(SelectionOwnerKind::Agent),
-            namespace: NAMESPACE,
             scope,
-            client: ClientFamily::Cli,
         },
     }
 }
@@ -131,10 +128,7 @@ fn private_read<'a>(
         identity: IDENTITY,
         revision: CatalogRevision::INITIAL,
         caller: Caller::Owner,
-        related: RelatedScope::Private {
-            grant,
-            client: ClientFamily::Workbench,
-        },
+        related: RelatedScope::Private { grant },
     }
 }
 

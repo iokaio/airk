@@ -14,7 +14,7 @@ mod scoped_tests;
 mod context;
 pub mod service_starting;
 
-pub const GUIDANCE: &str = "find_code returns where a name or phrase is defined, used and tested, as ranges to read. related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. read_document returns indexed text from one current document with its original locations and revision. Typed retries are safe; never replay uncertain work.";
+pub const GUIDANCE: &str = "find_code returns where a name or phrase is defined and used, as ranges to read. related_code returns what belongs with a target or a described change: edit sites, requirements, tests, possible consumers and what is not proved; purpose=trace gives the call path. Both name the state of each cited file on disk. read_document returns indexed text from one current document with its original locations and revision. Typed retries are safe; never replay uncertain work.";
 
 /// Whether a call name selects this native tool: its native name or its
 /// public name. The old public name of a renamed tool selects nothing.

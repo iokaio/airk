@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { person } from '../../packages/admin/test/person.mjs';
@@ -196,10 +196,14 @@ async function journey(directory, skipped) {
       assert.ok(seen.preview.includes(WRITER.code) && seen.preview.includes(String(WRITER.line)), seen.preview);
       assert.ok(seen.citations.includes(WRITER.file), seen.citations);
       assert.match(seen.command, /^airk search "?settlement_date"? .*--in group:Payments/);
-      // The page and the command line agree about a read that this build does not serve yet.
-      const map = await command('map', 'write_payout_row', '--in', 'group:Payments', '--json'), said = map.stdout + map.stderr;
-      if (map.code === 5 && said.includes('not_yet_served')) assert.ok(seen.map.includes('Map change is not yet available'), seen.map);
-      else assert.ok(map.code === 0 && seen.map.includes(WRITER.file), `${said}\n${seen.map}`);
+      // The page and the command line both map the change to the writer.
+      const { relationships } = (await command('map', 'write_payout_row', '--in', 'group:Payments', '--json')).reply();
+      const writer = relationships.find(({ role, support, subject }) =>
+        role === 'edit_site' && support === 'definition' && subject.name === 'write_payout_row' && subject.at.path === WRITER.file);
+      const lines = writer?.citations.find(({ at }) => at.path === WRITER.file)?.location.Lines;
+      assert.ok(lines && lines.start <= WRITER.line && WRITER.line <= lines.end, 'The CLI does not cite the writer definition');
+      const place = `${basename(WRITER.file)}:${lines.start}–${lines.end}`;
+      assert.ok(seen.map.includes(`Edit site ${place} write_payout_row declares write_payout_row.`), seen.map);
       assert.ok(seen.returned.includes(WRITER.file), 'Help and back lost the results');
       await work.find('settlement date bank posts');
       await work.open('Payments.xlsx');
@@ -292,7 +296,11 @@ async function journey(directory, skipped) {
       await admin.press('Follow progress in Folders');
       await ready('Exporter');
       assert.ok(existsSync(indexIn(next, 'exporter')));
-      await workbench('folder:Exporter');
+      await admin.page('Workbench');
+      await work.see('The earlier evidence was removed from this page.');
+      assert.equal((await rows()).length, 0, 'Results from before the move are still visible');
+      await work.press('Load current results');
+      await user.see(`document.querySelector('.ev-where-name strong')?.innerText === 'Exporter'`);
       await work.find(PLANTED);
       assert.deepEqual((await rows()).map(row => row.includes('src/planted.rs')), [true]);
       await workbench('group:Payments');

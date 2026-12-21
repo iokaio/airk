@@ -110,6 +110,7 @@ pub fn evidence_limit(tool: &str) -> Option<Duration> {
     use airk_core::{evidence_read, tool_names};
     match tool_names::operation(tool) {
         "find_code" => Some(evidence_read::SEARCH_TIME_MS),
+        "related_code" => Some(evidence_read::MAP_TIME_MS),
         tool_names::READ_DOCUMENT => Some(evidence_read::READ_TIME_MS),
         _ => None,
     }

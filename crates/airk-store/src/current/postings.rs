@@ -463,7 +463,179 @@ pub struct PathPage {
     pub next_after: Option<String>,
 }
 
+/// Up to this many selected files are each asked for a name. A larger selection
+/// goes through the files that carry the name, and past as many of them as the
+/// selection has files it asks each file as well.
+const ASKED_ONE_BY_ONE: usize = 4096;
+
+/// The files that one read may use, decided once for the publication.
+#[derive(Default)]
+pub struct AdmittedFiles {
+    /// Row and path, in path order.
+    files: Vec<(i64, String)>,
+    /// The places in `files`, in row order.
+    by_row: Vec<usize>,
+}
+
+impl AdmittedFiles {
+    /// In path order.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(|(_, path)| path.as_str())
+    }
+
+    fn place(&self, row: i64) -> Option<usize> {
+        (self.by_row)
+            .binary_search_by_key(&row, |at| self.files[*at].0)
+            .ok()
+            .map(|at| self.by_row[at])
+    }
+}
+
+/// How a visit of the files that carry a name ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NamedVisit {
+    /// Whether the last one was reached.
+    pub finished: bool,
+    /// Entries of the index that were looked at. Files that are not admitted
+    /// never add more than there are admitted ones, and none to a selection of
+    /// up to [`ASKED_ONE_BY_ONE`] files.
+    pub looked_at: u64,
+}
+
+fn carried(lookup: Lookup<'_>) -> Result<crate::index::Selector> {
+    match lookup.engine() {
+        crate::index::PathLookup::Selector(selector) => Ok(selector),
+        _ => anyhow::bail!("only a name is carried by files"),
+    }
+}
+
 impl CurrentRead {
+    /// The files of this publication that this reader and `admits` both accept.
+    /// `admits` runs while the index is held and must not reenter this reader.
+    pub fn admitted_files(
+        &self,
+        admits: impl Fn(&str) -> bool,
+        stopped: impl Fn() -> bool + Clone + Send + 'static,
+    ) -> Result<AdmittedFiles> {
+        let mut files = Vec::new();
+        self.interruptible(stopped, |index| {
+            index.each_file(|row, path, _| {
+                if self.accepts_path(path) && admits(path) {
+                    files.push((row, path.to_owned()));
+                }
+                Ok(())
+            })
+        })?;
+        self.token()?;
+        files.sort_unstable_by(|one, two| one.1.cmp(&two.1));
+        let mut by_row: Vec<usize> = (0..files.len()).collect();
+        by_row.sort_unstable_by_key(|at| files[*at].0);
+        Ok(AdmittedFiles { files, by_row })
+    }
+
+    /// Visit the admitted files that carry the name of `lookup`, in path order,
+    /// until `visit` returns false. What the selection leaves out does not add
+    /// to the work, so it can neither end nor shorten the answer.
+    pub fn visit_named(
+        &self,
+        lookup: Lookup<'_>,
+        admitted: &AdmittedFiles,
+        stopped: impl Fn() -> bool + Clone + Send + 'static,
+        mut visit: impl FnMut(&str) -> Result<bool>,
+    ) -> Result<NamedVisit> {
+        let selector = carried(lookup)?;
+        let ended = self.interruptible(stopped.clone(), |index| {
+            let live = || -> Result<()> {
+                ensure!(!stopped(), "the visit of a name ran out of time");
+                Ok(())
+            };
+            let mut looked_at = 0u64;
+            let most = admitted.files.len();
+            let mut places = (most > ASKED_ONE_BY_ONE).then(Vec::new);
+            if places.is_some() {
+                index.carriers(&selector, |row| {
+                    if looked_at == most as u64 {
+                        places = None;
+                        return Ok(false);
+                    }
+                    live()?;
+                    looked_at += 1;
+                    if let Some(places) = &mut places {
+                        places.extend(admitted.place(row));
+                    }
+                    Ok(true)
+                })?;
+            }
+            if let Some(mut places) = places {
+                places.sort_unstable();
+                for at in places {
+                    live()?;
+                    if !visit(&admitted.files[at].1)? {
+                        return Ok(NamedVisit {
+                            finished: false,
+                            looked_at,
+                        });
+                    }
+                }
+                return Ok(NamedVisit {
+                    finished: true,
+                    looked_at,
+                });
+            }
+            for (row, path) in &admitted.files {
+                live()?;
+                looked_at += 1;
+                if index.carries(&selector, *row)? && !visit(path)? {
+                    return Ok(NamedVisit {
+                        finished: false,
+                        looked_at,
+                    });
+                }
+            }
+            Ok(NamedVisit {
+                finished: true,
+                looked_at,
+            })
+        })?;
+        self.token()?;
+        Ok(ended)
+    }
+
+    /// The files that carry the name of `lookup`, that this reader accepts and
+    /// that `admitted` does not hold, or nothing when there are more than
+    /// `most`.
+    pub fn named_elsewhere(
+        &self,
+        lookup: Lookup<'_>,
+        admitted: &AdmittedFiles,
+        most: usize,
+        stopped: impl Fn() -> bool + Clone + Send + 'static,
+    ) -> Result<Option<Vec<String>>> {
+        let selector = carried(lookup)?;
+        let mut found = Some(Vec::new());
+        self.interruptible(stopped, |index| {
+            index.carriers(&selector, |row| {
+                if admitted.place(row).is_some() {
+                    return Ok(true);
+                }
+                let path = index.path_of(row)?;
+                if !self.accepts_path(&path) {
+                    return Ok(true);
+                }
+                if let Some(paths) = &mut found {
+                    if paths.len() == most {
+                        found = None;
+                        return Ok(false);
+                    }
+                    paths.push(path);
+                }
+                Ok(true)
+            })
+        })?;
+        self.token()?;
+        Ok(found)
+    }
+
     /// The plain index always stores terminal-call selectors (index CONTRACT.md).
     pub fn terminal_call_postings_complete(&self) -> Result<bool> {
         self.live()?;

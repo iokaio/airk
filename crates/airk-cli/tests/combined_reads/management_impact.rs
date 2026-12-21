@@ -252,6 +252,11 @@ fn comparison(value: &Value, owner: SelectionOwnerKind) -> Result<Value> {
     if let Some(freshness) = logical.get_mut("freshness").and_then(Value::as_object_mut) {
         freshness.remove("checked_unix_ms");
     }
+    if let Some(folders) = logical.pointer_mut("/status/folders") {
+        for folder in folders.as_array_mut().context("status folders")? {
+            common::native::drop_freshness_time(folder)?;
+        }
+    }
     if let Some(verification) = logical
         .get_mut("source_verification")
         .filter(|value| value["schema"] == "airk.saved-source-verification/1")
@@ -352,6 +357,10 @@ async fn settings(control: &Path, key: &str, value: Value, refusal: Option<&str>
 
 async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Value>) -> Result<()> {
     assert_eq!(fixture.control, service.installation().control);
+    // Folder 1 stays without an index, so only these two have a freshness.
+    for folder in [0, 2] {
+        wait_at_rest(fixture, folder, "unwatched").await?;
+    }
     let mut read = Transports::new(fixture, fixture.projects[2], vec![fixture.indexes[2]]).await?;
     for (tool, key, args) in [
         (
@@ -541,20 +550,17 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
             .observe("related_code", request, false, receipts)
             .await?;
         let observed = body(&packet)?;
-        let members = observed["members"]
-            .as_array()
-            .context("related coverage across a missing index")?;
-        assert_eq!(members.len(), 2, "{observed}");
-        assert!(
-            members
-                .iter()
-                .any(|row| row["index_id"] == available && row["outcome"] == "complete"),
-            "{observed}"
-        );
-        assert!(
-            members
-                .iter()
-                .any(|row| row["index_id"] == missing && row["outcome"] != "complete"),
+        let status = &observed["status"];
+        let answered: Vec<_> = (status["members"].as_array())
+            .context("the folders of a map with a missing index")?
+            .iter()
+            .map(|member| &member["index_id"])
+            .collect();
+        assert_eq!(answered, [&available], "{observed}");
+        assert_eq!(status["coverage"], "partial", "{observed}");
+        assert_eq!(
+            status["coverage_gaps"],
+            json!([{"reason":"member_unavailable","index_id":missing,"cause":"not_indexed"}]),
             "{observed}"
         );
 

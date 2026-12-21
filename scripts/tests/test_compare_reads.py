@@ -85,7 +85,9 @@ def native_search(*, folders=1, rows=2, token="p_01"):
     reply = {
         "status": {"scope": "folder:Exporter" if folders == 1 else "group:Payments", "members": members,
                    "selection": {"kind": "whole"}, "coverage": "complete"},
-        "result": {"op": "search", "output": {"results": results, "total": {"kind": "exact", "count": 5}}},
+        "result": {"op": "search", "output": {
+            "results": results, "total": {"kind": "exact", "count": 5},
+            "verification": [{"at": dict(row["at"]), "check": "matched"} for row in results]}},
         "context": {"scope": "7" * 64, "publications": [
             {"index_id": member["index_id"], "revision": member["revision"]} for member in members]},
     }
@@ -194,6 +196,18 @@ class EvidenceTests(unittest.TestCase):
                 shorter = "\n".join(lines[:removed] + lines[removed + 1:])
                 with self.subTest(lines[removed]), self.assertRaises(ValueError):
                     COMPARE.check_evidence_text([self.saved("text.txt", shorter), machine])
+
+    def test_only_the_row_of_a_changed_file_may_say_so(self):
+        reply = native_search(folders=2)
+        changed = self.text(reply).replace("src/0.rs  line 4  [code, definition]", "src/0.rs  line 4  [code, definition]  source changed")
+        saved = self.saved("text.txt", changed)
+        with self.assertRaisesRegex(ValueError, "leaves out"):
+            COMPARE.check_evidence_text([saved, self.saved("machine.json", cli_document(reply))])
+        reply["result"]["output"]["verification"][1]["check"] = "mismatch"
+        with self.assertRaisesRegex(ValueError, "leaves out"):
+            COMPARE.check_evidence_text([saved, self.saved("machine.json", cli_document(reply))])
+        reply["result"]["output"]["verification"][0]["check"] = "mismatch"
+        COMPARE.check_evidence_text([saved, self.saved("machine.json", cli_document(reply))])
 
     def test_the_text_form_must_keep_the_reply_order_and_report_an_empty_result(self):
         machine = self.saved("machine.json", cli_document(native_search(folders=2)))

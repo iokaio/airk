@@ -34,7 +34,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-mod agent;
 mod cursor;
 mod delivery;
 mod execution;
@@ -80,8 +79,6 @@ struct ReadAdmission {
     remaining_deadline_ms: Option<u64>,
     capacity: usize,
     context: airk_mcp::read_attempt::ReadAttemptContext,
-    #[cfg(all(debug_assertions, feature = "test-support"))]
-    agent_fixture_time: Option<(Instant, Instant)>,
 }
 
 /// Recheck a finished canonical read envelope after an additive projection.

@@ -130,6 +130,14 @@ impl Relayed {
                             matches!(result, EvidenceResult::Overview(_))
                         })
                     },
+                    EvidenceOperation::Map(_) => |response| {
+                        evidence(response, |result| matches!(result, EvidenceResult::Map(_)))
+                    },
+                    EvidenceOperation::Verify(_) => |response| {
+                        evidence(response, |result| {
+                            matches!(result, EvidenceResult::Verify(_))
+                        })
+                    },
                 }
             }
             ControlMethod::LocationTree { request } => {

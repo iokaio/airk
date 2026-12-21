@@ -116,10 +116,11 @@ class Render(unittest.TestCase):
         self.assertLessEqual(set(document["roots"]), set(document["$defs"]))
         operations = [arm["properties"]["op"]["const"] for arm in document["$defs"]["EvidenceOperation"]["oneOf"]]
         results = [arm["properties"]["op"]["const"] for arm in document["$defs"]["EvidenceResult"]["oneOf"]]
-        self.assertEqual(operations, ["search", "read", "overview"])
+        self.assertEqual(operations, ["search", "read", "overview", "map", "verify"])
         self.assertEqual(results, operations)
         rendered = TYPES.generate("evidence")
-        self.assertIn('    kind: "document";\n} & DocumentReply;', rendered)
+        self.assertIn('    kind: "document";\n} & DocumentReply | {', rendered)
+        self.assertIn('    kind: "outline";', rendered)
         self.assertIn("    section: ProfileFocus;", rendered)
 
     def test_editor_declarations_are_exact_canonical_bytes_and_checked(self):

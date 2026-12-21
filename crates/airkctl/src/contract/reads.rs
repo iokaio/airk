@@ -10,7 +10,9 @@
 use super::reply::{CliFailure, Format};
 use airk_core::{
     agent_assist::{document::CellRange, tools::MAX_QUERY_BYTES},
-    evidence_read::{MAX_READ_LINES, MAX_REPLY_BYTES, MIN_REPLY_BYTES},
+    change_map::MAX_CHANGE_BYTES,
+    evidence_read::{EvidenceRefused, MAX_READ_LINES, MAX_REPLY_BYTES, MIN_REPLY_BYTES},
+    evidence_reference::EvidenceReference,
     index_catalog::{label, relative_path},
     location_selection::{LocationRequest, LocationSelector},
     project_profile::{MAX_CLAIM_TEXT, ProfileFocus, RelationshipFocus},
@@ -24,10 +26,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
-/// Bytes in a target or change description. A query and a component keep their
-/// native limits, [`MAX_QUERY_BYTES`] and [`MAX_CLAIM_TEXT`].
+/// Bytes in a target. A query and a component keep their native limits,
+/// [`MAX_QUERY_BYTES`] and [`MAX_CLAIM_TEXT`].
 pub const MAX_READ_TEXT_BYTES: usize = 4_096;
-/// Bytes in an opaque continuation, citation reference or document path.
+/// Bytes in an opaque continuation or document path.
 pub const MAX_TOKEN_BYTES: usize = 4_096;
 /// Bytes in a section, column header, phrase or worksheet name.
 pub const MAX_SELECTOR_TEXT_BYTES: usize = 512;
@@ -196,7 +198,7 @@ pub struct ReadArgs {
     #[arg(long, value_name = "START:END")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lines: Option<String>,
-    /// The document's structure instead of its text.
+    /// The definitions of a code file or the headings of a document instead of its text.
     #[arg(long)]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub outline: bool,
@@ -278,7 +280,7 @@ pub struct OverviewArgs {
 #[derive(Clone, Debug, Default, PartialEq, Eq, clap::Args, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VerifyArgs {
-    /// A citation reference returned by an earlier read.
+    /// The reference (ref_…) of a cited place in an earlier reply, given with --json and --markdown.
     #[arg(value_name = "CITATION")]
     pub citation: String,
     #[command(flatten)]
@@ -439,7 +441,7 @@ impl ReadRequest {
             Self::Map(args) => {
                 match (&args.target, &args.change) {
                     (Some(target), None) => text("target", target, MAX_READ_TEXT_BYTES)?,
-                    (None, Some(change)) => text("--change", change, MAX_READ_TEXT_BYTES)?,
+                    (None, Some(change)) => text("--change", change, MAX_CHANGE_BYTES)?,
                     (None, None) => return Err(map_target_required()),
                     (Some(_), Some(_)) => {
                         return Err(invalid_argument(
@@ -467,7 +469,7 @@ impl ReadRequest {
                 }
                 optional_token("--continue", args.continuation.as_deref())
             }
-            Self::Verify(args) => token("citation", &args.citation),
+            Self::Verify(args) => reference(&args.citation),
         }
     }
 }
@@ -570,7 +572,7 @@ impl ReadArgs {
                 ));
             }
             (None, Some(reference)) => {
-                token("--ref", reference)?;
+                self::reference(reference)?;
                 if let Some(first) = given.first() {
                     return Err(incompatible(&format!(
                         "--ref reopens the cited span; {first} cannot be added."
@@ -592,6 +594,9 @@ impl ReadArgs {
                     "{name} cannot be combined with {other}."
                 )));
             }
+        }
+        if self.outline && self.controls.detail {
+            return Err(incompatible("--outline cannot be combined with --detail."));
         }
         if let Some(lines) = &self.lines {
             let (start, end) = line_range(lines)?;
@@ -857,6 +862,33 @@ fn text(name: &str, value: &str, limit: usize) -> Result<(), CliFailure> {
         ));
     }
     Ok(())
+}
+
+/// A citation reference, by the same parser as the service. Every damage has
+/// the service's code, and is found before any request of a batch runs.
+fn reference(value: &str) -> Result<(), CliFailure> {
+    EvidenceReference::parse(value).map(drop).map_err(|_| {
+        let refused = EvidenceRefused::ReferenceInvalid;
+        CliFailure::usage(refused.code(), &sentence(&refused.to_string()))
+            .with_hint(REFERENCE_INVALID)
+    })
+}
+
+/// What to do about a damaged reference.
+pub const REFERENCE_INVALID: &str =
+    "Copy the complete ref of a citation from a --json or --markdown reply.";
+
+/// A native reason as a sentence of its own.
+pub fn sentence(message: &str) -> String {
+    let mut characters = message.chars();
+    let mut text: String = characters
+        .next()
+        .map(|first| first.to_uppercase().chain(characters).collect())
+        .unwrap_or_default();
+    if !text.ends_with(['.', '!', '?']) {
+        text.push('.');
+    }
+    text
 }
 
 fn token(name: &str, value: &str) -> Result<(), CliFailure> {

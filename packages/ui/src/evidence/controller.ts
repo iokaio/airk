@@ -278,9 +278,9 @@ export function createController(host: EvidenceHost, clock: () => number = Date.
     const pane = state.panes[tab], earlier = page === 'next' ? pane.rows : [];
     // Another folder's answer is not shown as the one of the folder where the user started. The page asks instead.
     const stray = result.op === 'map' && strayed(state.panes.map.origin, result.output.targets);
-    const reported = result.op === 'map' ? result.output.verification ?? null : null, marked = kept[tab]?.checked;
+    const reported = result.output.verification, marked = kept[tab]?.checked;
     // The service decides the order and which rows are distinct. None is dropped or joined here.
-    const added = result.op === 'search' ? result.output.results.map((row, index) => searchRow(row, status, earlier.length + index))
+    const added = result.op === 'search' ? result.output.results.map((row, index) => searchRow(row, reported, status, earlier.length + index))
       : stray ? [] : result.output.relationships.map((row, index) => mapRow(row, reported, status, earlier.length + index));
     const rows = [...earlier, ...added], selectable = rows.filter(row => row.source !== null);
     // The first page starts checked. Later pages leave the user's choice alone. A return marks what was marked before.

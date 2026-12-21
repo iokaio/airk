@@ -2,7 +2,7 @@
 //! Names and commands shown to a person exactly as they are. Every printed
 //! page uses these rules, so a name cannot hide a character, steer a terminal
 //! or become Markdown.
-use std::fmt::Write;
+use std::{borrow::Cow, fmt::Write};
 
 /// The two forms of a page for people.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,13 +21,10 @@ impl Style {
         }
     }
 
-    /// A name of a search or read page: as it is in plain text, and literal in
-    /// a code span for Markdown.
+    /// A name, path or heading of a source: literal, and in a code span for
+    /// Markdown.
     pub fn name(self, text: &str) -> String {
-        match self {
-            Self::Text => text.to_owned(),
-            Self::Markdown => code(&literal(text)),
-        }
+        self.exact(&literal(text))
     }
 }
 
@@ -74,6 +71,34 @@ pub fn visible(text: &str) -> String {
         }
     }
     out
+}
+
+/// A finished page, or written text of a source, as a person gets it. Every
+/// page of the program passes here once, so nothing that a source, a name or a
+/// message holds can steer the terminal. Line feeds and tabs stay. So do the
+/// joiners and variation selectors, because ordinary text of many languages
+/// needs them and they change nothing around it. Every other hidden character
+/// is `\u{…}`. A name that must stay on one line needs [`literal`] before.
+pub fn printable(text: &str) -> Cow<'_, str> {
+    let steers = |character: char| {
+        hidden(character)
+            && !matches!(
+                character,
+                '\n' | '\t' | '\u{200C}' | '\u{200D}' | '\u{FE00}'..='\u{FE0F}'
+            )
+    };
+    if !text.contains(steers) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    for character in text.chars() {
+        if steers(character) {
+            let _ = write!(out, "\\u{{{:x}}}", u32::from(character));
+        } else {
+            out.push(character);
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// A CommonMark code span that shows `text` exactly: the fence is longer than

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `search --refresh`: index the changes in every folder of the base, wait,
+//! `--refresh` of `search` and `map`: index the changes in every folder of the base, wait,
 //! and then read (read contract section 7).
 //!
 //! It runs the jobs of `airk index refresh --wait`. The complete request and
@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 
 /// What a refresh needs besides the service.
 pub(super) struct Refresh<'a> {
+    /// The read that follows, `search` or `map`.
+    pub command: &'static str,
     /// The folder or group of `--in`.
     pub base: Option<&'a ReadBase>,
     /// The first row of the base's folder tree. It resolves the base as the
@@ -56,7 +58,7 @@ impl Refresh<'_> {
             }
             None => {
                 let tree = self.look(native)?;
-                resolved = working_base(&tree)?;
+                resolved = working_base(self.command, &tree)?;
                 seen = Some(tree);
                 &resolved
             }
@@ -67,7 +69,7 @@ impl Refresh<'_> {
         let earlier = seen.or_else(|| self.look(native).ok());
         match index::refresh_jobs(native, &folders, Some(self.until), pause) {
             Ok(jobs) => finished(&jobs),
-            Err(unfinished) => Err(stopped(earlier.as_ref(), unfinished)),
+            Err(unfinished) => Err(stopped(self.command, earlier.as_ref(), unfinished)),
         }
     }
 
@@ -82,8 +84,12 @@ impl Refresh<'_> {
 
 /// A refresh that did not finish. Once a job exists, the reply keeps every job,
 /// and the status that the index had before the refresh is a separate member.
-/// It is no search result.
-fn stopped(earlier: Option<&LocationTreeReply>, unfinished: Unfinished<'_>) -> CliFailure {
+/// It is no result of the read.
+fn stopped(
+    command: &str,
+    earlier: Option<&LocationTreeReply>,
+    unfinished: Unfinished<'_>,
+) -> CliFailure {
     let Unfinished { mut failure, jobs } = unfinished;
     if jobs.is_empty() {
         return failure;
@@ -98,9 +104,14 @@ fn stopped(earlier: Option<&LocationTreeReply>, unfinished: Unfinished<'_>) -> C
     {
         data["earlier"] = status;
     }
-    (failure.error.message).push_str(
-        " Nothing was searched. To search the index as it is, run the command without --refresh.",
-    );
+    let done = if command == "map" {
+        "mapped"
+    } else {
+        "searched"
+    };
+    failure.error.message.push_str(&format!(
+        " Nothing was {done}. To {command} the index as it is, run the command without --refresh.",
+    ));
     keep(failure, data)
 }
 
@@ -124,7 +135,7 @@ fn keep(failure: CliFailure, data: Value) -> CliFailure {
 
 /// The one folder or group that a read from this working directory uses. A
 /// saved default of several has no name that a refresh could take.
-fn working_base(tree: &LocationTreeReply) -> Result<ReadBase, CliFailure> {
+fn working_base(command: &str, tree: &LocationTreeReply) -> Result<ReadBase, CliFailure> {
     let scope = &tree.status.scope;
     if scope.starts_with("folder:") || scope.starts_with("group:") {
         return read_base(scope);
@@ -133,7 +144,10 @@ fn working_base(tree: &LocationTreeReply) -> Result<ReadBase, CliFailure> {
         "refresh_refused",
         "The default scope of this directory combines several folders or groups. --refresh covers one folder or one group, so name it with --in.",
     )
-    .with_hint("airk search <query> --in <folder-or-group> --refresh"))
+    .with_hint(&format!(
+        "airk {command} <{}> --in <folder-or-group> --refresh",
+        if command == "map" { "target" } else { "query" }
+    )))
 }
 
 fn rows(jobs: &[Queued<'_>]) -> Result<Value, CliFailure> {

@@ -71,6 +71,13 @@ The engine writes SQLite index objects only.
   also ends at the caller's deadline. `current/lexical/selected.rs` counts and
   bounds with these only the chunks that the caller's rule admits, and
   `CurrentRead::walk_paths` visits only the files that the reader admits.
+- Names of a selection (`IndexReader::{carries, carriers}`): whether one file
+  has a name, and the files that have it. `CurrentRead::visit_named` gives
+  the selected ones. Up to 4,096 selected files are asked one by one, and no other
+  file is looked at. A larger selection reads the files that have the name, and
+  after as many of them as it has files it asks one by one too.
+  `CurrentRead::named_elsewhere` looks at a few files outside the selection, for
+  the one question whether a name has one place there.
 ### Store module dependency
 
 The `current` owner calls the plain `index` reader and writer. In the other

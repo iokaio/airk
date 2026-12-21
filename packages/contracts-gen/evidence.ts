@@ -38,6 +38,80 @@ export type CellHeader = {
     text: string;
 };
 
+/**
+ * The `map` operation's output, `airk.agent.related/2`. It sits beside the
+ * reply's `ReadStatus` and reuses none of its field names.
+ */
+export type ChangeMapReply = {
+    filtered: FilterEffect;
+    /**
+     * Evidence the map as a whole lacks, such as no test, no requirement, an
+     * unproven consumer or a cut. An empty map never means that a change is
+     * safe.
+     */
+    missing: Array<MissingEvidence>;
+    /**
+     * This page, in the order of the whole bounded sequence.
+     */
+    relationships: Array<Relationship>;
+    /**
+     * Every rule that contributed to the answer, ascending, including rules
+     * whose results were filtered out or that found nothing.
+     */
+    rules: Array<RuleRef>;
+    schema: string;
+    /**
+     * The definitions the map started from. Empty when nothing in the
+     * selection matched or the target was too broad; `missing` then says
+     * why.
+     */
+    targets: Array<Subject>;
+    /**
+     * `exact` only when nothing was cut or withheld. A cut or a withheld
+     * relationship gives `at_least`, and a map that abstained gives
+     * `unknown`.
+     */
+    total: ResultTotal;
+    /**
+     * The state of each file that this page cites, at delivery. It stands
+     * beside the relationships, so equal evidence always gives equal rows.
+     */
+    verification: Array<CitedSource>;
+};
+
+/**
+ * The `map` operation's input. It holds everything that changes the answer.
+ */
+export type ChangeMapRequest = {
+    filters: ResultFilters;
+    /**
+     * Follow one kind of relationship. Absent means the diverse map.
+     */
+    focus: RelationshipFocus | null;
+    /**
+     * Results per page, 1 to 32.
+     */
+    limit: number;
+    order: ResultOrder;
+    subject: ChangeSubject;
+};
+
+/**
+ * Why a result belongs in the map. Declared in display order.
+ */
+export type ChangeRole = "edit_site" | "requirement" | "test" | "possible_consumer" | "compatibility";
+
+/**
+ * What a map is about.
+ */
+export type ChangeSubject = {
+    kind: "target";
+    target: string;
+} | {
+    change: string;
+    kind: "change";
+};
+
 export type ChangedBinding = "scope" | "publication";
 
 /**
@@ -274,6 +348,12 @@ export type EvidenceOperation = {
 } | {
     input: ProfileRequest;
     op: "overview";
+} | {
+    input: ChangeMapRequest;
+    op: "map";
+} | {
+    input: VerifyInput;
+    op: "verify";
 };
 
 /**
@@ -317,7 +397,8 @@ export type EvidenceReadRequest = {
     operation: EvidenceOperation;
     read_attempt: ReadAttemptBudget;
     /**
-     * The refresh that finished just before this first page: one job for
+     * The refresh that finished just before this first page of a search or a
+     * map: one job for
      * each folder of the base, in ascending `index_id` order. It dates the
      * reply for 60 seconds after its last job ended.
      */
@@ -337,6 +418,12 @@ export type EvidenceResult = {
 } | {
     op: "overview";
     output: ProfileReply;
+} | {
+    op: "map";
+    output: ChangeMapReply;
+} | {
+    op: "verify";
+    output: VerifyOutput;
 };
 
 /**
@@ -344,6 +431,15 @@ export type EvidenceResult = {
  * error number, a path or anything else maps to `refresh_failed`.
  */
 export type FailureCode = "source_unavailable" | "source_changed" | "source_limit_exceeded" | "protected_source_boundary" | "storage_full" | "storage_quota_reached" | "index_old_format" | "index_damaged" | "index_busy" | "work_stalled" | "work_interrupted" | "refresh_failed";
+
+/**
+ * What the filters left out of the bounded sequence. `roles` lists the roles
+ * that lost at least one result, so a hidden test or contract stays visible.
+ */
+export type FilterEffect = {
+    hidden: number;
+    roles: Array<ChangeRole>;
+};
 
 /**
  * What the filters of this query left out of the selection's matches.
@@ -575,12 +671,45 @@ export type MemberPublication = {
     revision: RevisionToken | null;
 };
 
+export type MissingEvidence = {
+    check: ResolvingCheck;
+    evidence: MissingKind;
+    gap: ClaimGap;
+};
+
+/**
+ * What evidence a relationship or a map lacks.
+ */
+export type MissingKind = "definition" | "unique_definition" | "target_end" | "consumer" | "end_to_end_test" | "test" | "assertion" | "requirement" | "binding" | "condition" | "trace_step" | "coverage";
+
 /**
  * A narrower read the caller can send next, tagged like the operation.
  */
 export type NextRead = {
     input: ProfileRequest;
     op: "overview";
+};
+
+/**
+ * One definition of a code file, or one heading, slide, table or worksheet
+ * of a document.
+ */
+export type OutlineEntry = {
+    citation: EvidenceCitation;
+    /**
+     * The parser's kind of a definition, or `heading`, `slide`, `table` or
+     * `sheet`.
+     */
+    kind: string;
+    /**
+     * How deep the entry lies in the outline, from 0.
+     */
+    level: number;
+    /**
+     * The name as indexed. It is text of the file.
+     */
+    name: string;
+    ref?: string | null;
 };
 
 /**
@@ -673,6 +802,17 @@ export type ProfileRequest = {
 export type Property = "language" | "framework" | "sdk" | "declared_version" | "resolved_version" | "entry_point" | "build_target" | "test_command" | "prerequisite" | "guidance_status" | "requirement_id" | "requirement_location";
 
 /**
+ * A place that a caller can paste back, with the folder that holds it.
+ */
+export type PublishedPlace = {
+    at: Location;
+    /**
+     * The indexed spelling.
+     */
+    path: string;
+};
+
+/**
  * Worker Query budgets use their existing peer feature-version gate. M3
  * ToolsCall budgets instead require strict refusal by older closed readers,
  * with no missing-budget fallback after sending a supplied parent. Existing
@@ -700,8 +840,10 @@ export type ReadContext = {
 
 /**
  * Read one indexed file: a text file by its lines, or a document with T10's
- * selectors. `folder` qualifies the path when more than one member of the
- * base could hold it. A document's excerpt token travels in the request's
+ * selectors. Exactly one of `path` and `ref` names it. A reference already
+ * names its folder and its passage, so it stands without any other selector.
+ * `folder` qualifies a path when more than one member of the base could hold
+ * it. A document's excerpt token travels in the request's
  * `continuation`; a code read has none and asks for its next lines instead.
  */
 export type ReadInput = {
@@ -715,9 +857,19 @@ export type ReadInput = {
      * with a document selector.
      */
     lines: LineSpan | null;
-    path: string;
+    /**
+     * The outline of the file: its definitions, or its headings, slides,
+     * tables and sheets. It has pages and stands without any other selector.
+     */
+    outline: boolean;
+    path: string | null;
     phrase: string | null;
     range: string | null;
+    /**
+     * A reference that an earlier reply gave beside a citation. The cited
+     * passage is read only while the indexed file has the cited content.
+     */
+    ref: string | null;
     row: number | null;
     section: string | null;
     sheet: string | null;
@@ -726,7 +878,8 @@ export type ReadInput = {
 };
 
 /**
- * The output of `read`: one code span or one T10 document reply.
+ * The output of `read`: one code span, one T10 document reply or one page of
+ * an outline.
  */
 export type ReadOutput = {
     /**
@@ -745,6 +898,10 @@ export type ReadOutput = {
      */
     lines: LineSpan;
     path: string;
+    /**
+     * The reference to `citation`.
+     */
+    ref?: string | null;
     text: string;
     /**
      * Lines the indexed file has.
@@ -761,7 +918,26 @@ export type ReadOutput = {
     verification: SourceCheckState;
 } | {
     kind: "document";
-} & DocumentReply;
+} & DocumentReply | {
+    at: Location;
+    content_hash: Sha256Digest;
+    entries: Array<OutlineEntry>;
+    kind: "outline";
+    language: string;
+    /**
+     * The indexed spelling.
+     */
+    path: string;
+    revision: RevisionToken;
+    /**
+     * Entries of the whole outline.
+     */
+    total: ResultTotal;
+    /**
+     * The live source check of this file.
+     */
+    verification: SourceCheckState;
+};
 
 /**
  * The scope and coverage that accompany every evidence reply.
@@ -798,6 +974,12 @@ export type ReadStatus = {
     scope: string;
     selection: LocationSet;
 };
+
+/**
+ * Whether a cited file is still what its reference names. The whole file is
+ * compared, so a change outside the cited passage is `changed` as well.
+ */
+export type ReferenceOutcome = "matched" | "moved" | "changed" | "missing" | "unchecked";
 
 /**
  * The running reconciliation. Queued and paused work is job status only.
@@ -846,6 +1028,48 @@ export type RelationTarget = {
 };
 
 /**
+ * One relationship of the map. `relation` is directed from `subject` to
+ * `target`. `subject` is always inside the selection, and `citations` are
+ * its end: the cited use, then the written guards its condition comes from.
+ * `target_citations` are the other end, present exactly when the target is
+ * resolved. A target outside the selection names nothing. An unknown
+ * relationship may cite its known end and never cites the unproven one.
+ */
+export type Relationship = {
+    /**
+     * Always `support.basis()`, repeated for readers of the row.
+     */
+    basis: ClaimBasis;
+    citations: Array<EvidenceCitation>;
+    /**
+     * The complete written condition on a conditional relationship. Every
+     * guard it composes is cited at the end it belongs to.
+     */
+    condition: string | null;
+    missing: Array<MissingEvidence>;
+    /**
+     * The reference to the first of `citations`.
+     */
+    ref: string | null;
+    relation: Relation;
+    role: ChangeRole;
+    rule: RuleRef;
+    subject: Subject;
+    support: Support;
+    target: RelationTarget;
+    target_citations: Array<EvidenceCitation>;
+    /**
+     * The reference to the first of `target_citations`.
+     */
+    target_ref: string | null;
+};
+
+/**
+ * One kind of relationship that a change map can follow.
+ */
+export type RelationshipFocus = "callers" | "callees" | "tests" | "contracts" | "consumers" | "trace";
+
+/**
  * Limits as a caller sends them. The service fills in an absent value and
  * refuses one above its ceiling.
  */
@@ -853,6 +1077,12 @@ export type RequestedLimits = {
     max_bytes: number | null;
     time_ms: number | null;
 };
+
+/**
+ * A check that could settle missing evidence. AIRK suggests it and never
+ * runs it.
+ */
+export type ResolvingCheck = "qualify_target" | "widen_selection" | "consumer_check" | "end_to_end_test" | "test_assertion" | "requirement_review" | "read_test" | "read_source" | "narrow_request" | "folder_status";
 
 /**
  * One category per result, declared in display order. A test is `Tests`
@@ -941,6 +1171,10 @@ export type SearchOutput = {
     filtered?: FilterNotice | null;
     results: Array<SearchResult>;
     total: ResultTotal;
+    /**
+     * The state of each file of these results at delivery, in location order.
+     */
+    verification: Array<CitedSource>;
 };
 
 /**
@@ -961,15 +1195,15 @@ export type SearchResult = {
      * The indexed spelling, which a caller can paste back.
      */
     path: string;
+    /**
+     * The reference to `citation`.
+     */
+    ref?: string | null;
     revision: RevisionToken;
     /**
      * The matched line or name. Bounded, and never a whole passage.
      */
     text?: string | null;
-    /**
-     * The live source check of this location, when it ran.
-     */
-    verification?: SourceCheckState | null;
 };
 
 /**
@@ -1023,6 +1257,12 @@ export type Subject = {
 export type SubjectKind = "folder" | "repository" | "component" | "file" | "symbol" | "directory" | "document_part";
 
 /**
+ * The kind of evidence behind one relationship. Each kind has one basis, so a
+ * naming guess can never be shown as an observed fact.
+ */
+export type Support = "definition" | "assignment" | "call" | "read" | "import" | "reference" | "source_check" | "documented_definition" | "candidate" | "shared_field" | "missing";
+
+/**
  * Why a folder gave no evidence. It describes the moment the folder answered,
  * so a first index that is published later does not make the reply wrong.
  */
@@ -1039,3 +1279,45 @@ export type UnavailableContent = {
 };
 
 export type UnavailableKind = "notes" | "chart" | "image_text" | "header" | "cells" | "formula";
+
+/**
+ * Why a reference is `unchecked`.
+ */
+export type UncheckedCause = "not_indexed" | "unreadable" | "search_incomplete";
+
+/**
+ * `verify`: judge one reference against the files as they are now.
+ */
+export type VerifyInput = {
+    ref: string;
+};
+
+/**
+ * The answer always names the original place and passage, also when the file
+ * is no longer there.
+ */
+export type VerifyOutput = {
+    /**
+     * Present exactly with `unchecked`.
+     */
+    cause?: UncheckedCause | null;
+    cells?: string | null;
+    /**
+     * The cited file and its spelling when it was cited.
+     */
+    cited: PublishedPlace;
+    content_hash: Sha256Digest;
+    /**
+     * How many files that the index lists with the content still have it, when
+     * several do.
+     * Present only with `missing`.
+     */
+    copies?: number | null;
+    location: DocumentLocation;
+    /**
+     * Where the content is now. Present only with `moved`.
+     */
+    moved_to?: PublishedPlace | null;
+    outcome: ReferenceOutcome;
+    ref: string;
+};

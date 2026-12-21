@@ -4281,8 +4281,9 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
         assert_eq!((&body["status"]["coverage"],&body["status"]["index_freshness"]),(&serde_json::json!("complete"),&serde_json::json!("unknown")),"{result}");
         let rows = body["result"]["output"]["results"].as_array().context("find rows")?;
         let [row] = rows.as_slice() else { anyhow::bail!("one retained row expected: {result}") };
-        assert_eq!((&row["at"]["index_id"],&row["path"],&row["verification"]),
-            (&serde_json::json!(scope.index_id),&serde_json::json!("memo.txt"),&serde_json::json!("missing")),"{row}");
+        assert_eq!((&row["at"]["index_id"],&row["path"]),(&serde_json::json!(scope.index_id),&serde_json::json!("memo.txt")),"{row}");
+        // The check of the file stands beside the rows.
+        assert_eq!(body["result"]["output"]["verification"],serde_json::json!([{"at":row["at"],"check":"missing"}]),"{result}");
         assert_eq!(row["citation"]["location"],serde_json::json!({"Lines":{"start":1,"end":1}}),"{row}");
         assert_eq!(row["text"],"Copper beacon original restart fixture.","{row}");
         ensure!(fs::read(moved.join("memo.txt"))?==b"Copper beacon original restart fixture.\n","restart changed source bytes");

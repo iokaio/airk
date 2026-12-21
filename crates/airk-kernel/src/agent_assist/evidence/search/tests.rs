@@ -2,13 +2,8 @@
 //! The search of one member at and one past each of its bounds, over a small
 //! real index. Every expected row and count is written by hand.
 use super::*;
-use airk_core::{
-    evidence_read::MemberOperation,
-    identity::{Incarnation, Sha256Digest},
-    index_catalog::{IndexId, PathScope, SourceRootId},
-    result_page::{ResultFilters, ResultOrder},
-    scoped_reads::{CompiledPathAtom, MemberSelection, ReadArm},
-};
+use crate::agent_assist::evidence::fixture::{Indexed, indexed, member, without};
+use airk_core::result_page::{ResultFilters, ResultOrder};
 use std::{
     sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
@@ -16,12 +11,6 @@ use std::{
 
 const DEFINES: &str = "pub fn needle() {}\n";
 const USES: &str = "pub fn other() {\n    needle();\n}\n";
-
-struct Indexed {
-    _root: tempfile::TempDir,
-    _data: tempfile::TempDir,
-    kernel: Kernel,
-}
 
 /// What a search answered and which of its bounds ended it.
 struct Answer {
@@ -54,73 +43,6 @@ impl Answer {
     }
 }
 
-fn indexed(files: &[(&str, &str)]) -> Result<Indexed> {
-    let (root, data) = (tempfile::tempdir()?, tempfile::tempdir()?);
-    for (path, text) in files {
-        let file = root.path().join(path);
-        std::fs::create_dir_all(file.parent().expect("a parent"))?;
-        std::fs::write(file, text)?;
-    }
-    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
-    kernel.configure_vectors(false)?;
-    kernel.index()?;
-    Ok(Indexed {
-        _root: root,
-        _data: data,
-        kernel,
-    })
-}
-
-fn member() -> EvidenceMember {
-    let index_id = IndexId::from_identity(Incarnation::from_bytes([2; 16]));
-    let source_root_id = SourceRootId::from_identity(Incarnation::from_bytes([3; 16]));
-    let root = Location {
-        index_id,
-        source_root_id,
-        path: String::new(),
-    };
-    EvidenceMember {
-        audience: airk_core::read_scope::ReadAudience::Owner,
-        index_id,
-        roots: vec![TreeRoot {
-            source_root_id,
-            aliases: Vec::new(),
-        }],
-        selection: MemberSelection {
-            index_id,
-            arms: vec![ReadArm::below(root)],
-            exclude: Vec::new(),
-            withheld: Vec::new(),
-        },
-        included: Vec::new(),
-        excluded: Vec::new(),
-        repositories: Vec::new(),
-        refresh: None,
-        operation: MemberOperation::Locate {
-            at: Vec::new(),
-            files: false,
-        },
-    }
-}
-
-/// The whole root without what a shared rule withholds.
-fn without(withheld: &[&str]) -> CompiledReadScope {
-    CompiledReadScope {
-        fingerprint: Sha256Digest::from_bytes([8; 32]),
-        atoms: vec![CompiledPathAtom {
-            kind: PathScope::Subtree,
-            path: String::new(),
-            stops: Vec::new(),
-        }],
-        source_atoms: Vec::new(),
-        external_aliases: Vec::new(),
-        exclude: Vec::new(),
-        source_exclude: Vec::new(),
-        withheld: withheld.iter().map(|path| (*path).to_owned()).collect(),
-        source_withheld: Vec::new(),
-    }
-}
-
 impl Indexed {
     fn search(
         &self,
@@ -142,7 +64,7 @@ impl Indexed {
         let read = self.kernel.current_reader()?;
         let revision = crate::current::runtime::envelope(&read)?.token;
         let member = member();
-        let deadline = CodeDeadline::real(Instant::now() + Duration::from_secs(120));
+        let deadline = Instant::now() + Duration::from_secs(120);
         let asked = Arc::new(AtomicUsize::new(0));
         let seen = asked.clone();
         let mut search = Search::new(
@@ -162,13 +84,6 @@ impl Indexed {
             time: search.cut.time,
             looks: asked.load(Ordering::Relaxed),
         })
-    }
-
-    /// The bytes that retaining `path` reserves.
-    fn stored(&self, path: &str) -> Result<u64> {
-        let artifact = self.kernel.current_reader()?.artifact(path)?;
-        let retained = artifact.and_then(|artifact| artifact.retained);
-        Ok(retained.expect("a retained extraction").object_bytes as u64)
     }
 }
 
@@ -266,13 +181,19 @@ fn rows_that_do_not_fit_the_frame_are_cut_without_a_stable_prefix() -> Result<()
     let ask = input("needle", MatchMode::Terms, HitKind::Reference);
     let whole = folder.search(&without(&[]), &ask, Bounds::service())?;
     whole.exact(3);
-    // Each row and the comma after it.
-    let bytes: usize = whole
-        .found
-        .hits
-        .iter()
-        .map(|hit| serde_json::to_vec(hit).map(|hit| hit.len() + 1))
+    // Each row, the check of its file, and the comma after each. A check
+    // takes the room of the longest one, whatever it says.
+    let rows = whole.found.hits.iter().map(serde_json::to_vec);
+    let checks = whole.found.verification.iter().map(serde_json::to_vec);
+    let written: usize = rows
+        .chain(checks)
+        .map(|part| part.map(|part| part.len() + 1))
         .sum::<serde_json::Result<_>>()?;
+    assert_eq!(whole.found.verification.len(), 3);
+    for found in &whole.found.verification {
+        assert_eq!(found.check, SourceCheckState::Matched);
+    }
+    let bytes = written + 3 * ("changed_during_check".len() - "matched".len());
     let mut bounds = Bounds::service();
     bounds.payload_bytes = bytes as u64;
     folder.search(&without(&[]), &ask, bounds)?.exact(3);

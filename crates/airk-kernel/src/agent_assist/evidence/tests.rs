@@ -6,7 +6,7 @@ use super::{
 use airk_core::{
     Artifact, DocumentEvidence, DocumentLocation, Fact, TableCellEvidence, TableEvidence,
     evidence_read::{
-        CodeRead, EvidenceMember, LineSpan, MemberOperation, MemberOutput, ReadOutput,
+        CodeRead, EvidenceMember, LineSpan, MemberCopies, MemberOperation, MemberOutput, ReadOutput,
     },
     evidence_report::{CoverageGap, EvidenceCitation},
     identity::{Incarnation, RevisionToken, Sha256Digest},
@@ -171,6 +171,7 @@ fn a_format_refusal_opens_no_roster_that_withheld_files_share() -> anyhow::Resul
                 lines: None,
                 binding: Sha256Digest::from_bytes([9; 32]),
                 payload_bytes: 16 * 1024,
+                cited: None,
             },
         };
         let mut opened = Vec::new();
@@ -227,8 +228,16 @@ fn a_change_seen_by_the_live_check_contradicts_current() -> anyhow::Result<()> {
                 DocumentLocation::Lines { start: 1, end: 1 },
                 None,
             )?,
+            reference: None,
         }))));
         assert_eq!(output_contradicts(&output), changed, "{verification:?}");
+    }
+    for contradicted in [false, true] {
+        let copies = MemberOutput::Copies(MemberCopies {
+            contradicted,
+            ..MemberCopies::default()
+        });
+        assert_eq!(output_contradicts(&copies), contradicted);
     }
     assert!(!output_contradicts(&MemberOutput::Located(vec![false])));
     Ok(())

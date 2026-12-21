@@ -39,6 +39,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod map_member;
 mod office_package;
 use office_package::package;
 
@@ -688,11 +689,8 @@ fn a_spent_budget_between_pages_is_a_time_gap_never_an_exact_total() -> Result<(
     assert!(!spent.search.stable);
     assert!(matches!(spent.search.total, ResultTotal::AtLeast { .. }));
     assert_eq!(spent.gaps, vec![CoverageGap::TimeBudget {}]);
-    for hit in &spent.search.hits {
-        assert_eq!(
-            hit.result.verification,
-            Some(SourceCheckState::BudgetExhausted)
-        );
+    for source in &spent.search.verification {
+        assert_eq!(source.check, SourceCheckState::BudgetExhausted);
     }
     Ok(())
 }
@@ -755,6 +753,7 @@ fn one_root_of_a_multi_root_folder_is_read_alone() -> Result<()> {
 
 fn code(path: &str, span: Option<LineSpan>) -> Result<MemberOperation> {
     Ok(MemberOperation::Read {
+        cited: None,
         request: serde_json::from_value(serde_json::json!({ "path": path }))?,
         lines: span,
         binding: Sha256Digest::from_bytes([9; 32]),
@@ -805,6 +804,7 @@ fn a_code_range_is_read_from_the_publication_and_checked_live() -> Result<()> {
     for operation in [
         code("src/lib.rs", Some(LineSpan { start: 9, end: 9 }))?,
         MemberOperation::Read {
+            cited: None,
             request: serde_json::from_value(
                 serde_json::json!({ "path": "src/lib.rs", "section": "Intro" }),
             )?,
@@ -1043,6 +1043,7 @@ fn a_direct_read_reports_the_freshness_of_its_own_selection() -> Result<()> {
 
 fn code_page(folder: &Folder, path: &str, span: LineSpan, bytes: u64) -> Result<CodeRead> {
     let operation = MemberOperation::Read {
+        cited: None,
         request: serde_json::from_value(serde_json::json!({ "path": path }))?,
         lines: Some(span),
         binding: Sha256Digest::from_bytes([9; 32]),
@@ -1129,6 +1130,7 @@ fn a_clipped_read_ends_at_a_complete_line_and_joins() -> Result<()> {
     let refused = folder.reply(
         &folder.grant("", &[]),
         MemberOperation::Read {
+            cited: None,
             request: serde_json::from_value(serde_json::json!({ "path": "quoted.rs" }))?,
             lines: None,
             binding: Sha256Digest::from_bytes([9; 32]),
@@ -1182,6 +1184,7 @@ fn a_document_pages_within_its_payload_and_its_token_binds_the_request() -> Resu
         folder.reply(
             &whole,
             MemberOperation::Read {
+                cited: None,
                 request: serde_json::from_value(request)?,
                 lines: None,
                 binding: Sha256Digest::from_bytes([binding; 32]),
@@ -1360,6 +1363,7 @@ fn lines_are_refused_beside_a_selector_and_for_packaged_documents() -> Result<()
         let reply = folder.reply(
             &whole,
             MemberOperation::Read {
+                cited: None,
                 request: serde_json::from_value(request.clone())?,
                 lines: Some(LineSpan { start: 1, end: 1 }),
                 binding: Sha256Digest::from_bytes([9; 32]),
@@ -1408,6 +1412,7 @@ fn a_worksheet_row_is_one_result_at_its_own_row() -> Result<()> {
 
 fn read_of(path: &str, payload_bytes: u64) -> Result<MemberOperation> {
     Ok(MemberOperation::Read {
+        cited: None,
         request: serde_json::from_value(serde_json::json!({ "path": path }))?,
         lines: None,
         binding: Sha256Digest::from_bytes([9; 32]),

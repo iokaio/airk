@@ -11,6 +11,7 @@ use super::{Context, Located, Selection, VERSION, reads};
 use crate::{
     contract::{
         ErrorLine, ExitClass,
+        literal::printable,
         reads::ReadBase,
         reply::{CliError, CliFailure, CliReply, Format, NativeData},
     },
@@ -112,7 +113,7 @@ pub(super) fn finish(cx: &mut Context, command: &str, output: JsonOutput, outcom
                     } else {
                         "\n"
                     };
-                    write!(cx.io.stdout, "{}{end}", answer.text)
+                    write!(cx.io.stdout, "{}{end}", printable(&answer.text))
                 }
             };
             super::written(cx, written)

@@ -24,7 +24,9 @@ mod scan;
 mod tests;
 
 pub(crate) use member::{ProfileSource, overview_member};
-pub use page::{ProfileOutcome, ProfilePage, ProfileParts, profile_page, reserved_checks};
+pub use page::{
+    ProfileOutcome, ProfilePage, ProfileParts, longest_state, profile_page, reserved_checks,
+};
 pub use rules::{RULES, RuleSupport, rule_versions};
 
 use airk_core::project_profile::ProfileFocus;

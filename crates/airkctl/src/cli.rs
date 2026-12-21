@@ -12,6 +12,7 @@
 use crate::contract::{
     ErrorLine, ExitClass, I2_CONTRACT, I2_CONTRACTS_SUPPORTED, Installation, InstallationState,
     PRODUCT, VERSION_SCHEMA, VersionDocument,
+    literal::printable,
     reply::{CliError, CliFailure, Format},
 };
 use crate::{install::Recorded, own_digest, service::ServiceControl};
@@ -119,7 +120,7 @@ enum Command {
     Map(Box<reads::MapCommand>),
     /// Summarize a project: stack, components, dependencies, tests, guidance, requirements and gaps, with citations.
     Overview(Box<reads::OverviewCommand>),
-    /// Recheck a citation's scope, revision and saved source bytes.
+    /// Check whether a cited file still has its place and its whole content.
     Verify(Box<reads::VerifyCommand>),
     /// Run read requests from newline-delimited JSON under one scope and deadline.
     #[command(after_long_help = reads::BATCH_LIMITS)]
@@ -300,7 +301,7 @@ fn fail(cx: &mut Context, line: &ErrorLine) -> u8 {
             "{}",
             serde_json::to_string(line).unwrap_or_else(|_| "{}".into())
         ),
-        Output::Text => writeln!(cx.io.stderr, "{CLI_NAME}: {}", line.message),
+        Output::Text => writeln!(cx.io.stderr, "{CLI_NAME}: {}", printable(&line.message)),
     };
     line.class.code()
 }
@@ -660,7 +661,7 @@ fn finish_agent_result(cx: &mut Context, (report, failure): (Value, Option<Error
             .chain(rows)
             .filter_map(|row| row.pointer("/recovery/message").and_then(Value::as_str));
         for message in messages {
-            let _ = writeln!(cx.io.stderr, "{message}");
+            let _ = writeln!(cx.io.stderr, "{}", printable(message));
         }
     }
     if let Some(error) = failure {

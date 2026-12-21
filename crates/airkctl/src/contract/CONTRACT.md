@@ -72,7 +72,8 @@ before any discovery. The portable launcher prints its own usage line.
 | `invalid_native_reply` (exit 8) | A native reply that cannot be projected into `data`, such as an output reusing a status field |
 | `strict_unmet` (exit 1) | `--strict` needs were not met; the permitted data is kept |
 | `batch_stopped` (closing line) | A request the batch did not run |
-| `not_yet_served` (exit 5) | A checked read whose native method has not landed. Never ships |
+| `reference_invalid` | A reference that is too long, damaged or of another version. The shared check runs the parser of the service, so it is refused before a service is looked for, and in a batch before the first request runs |
+| `reference_not_found`, `reference_changed` (exit 1) | The service has no such place in the selection, or the index holds other content there. The hint names `airk verify` |
 
 **Options.** `search <QUERY>`: `--match terms|phrase|exact`, one
 `--kind definition|reference|file|text`, the result options, `--refresh`,
@@ -98,9 +99,27 @@ the folder and `@alias/…` below an additional root, as S0's
 `--timeout` is a whole number of `ms`, `s` or `m`, at most 120 s.
 
 **Read selectors.** Exactly one of a path or `--ref`. `--ref` takes no other
-selector. `--lines` and `--outline` stand alone. At most one of `--section`,
+selector. `--lines` and `--outline` stand alone; `--outline` also takes
+`--continue`, and no `--detail`. At most one of `--section`,
 `--slide`, `--block`, `--table` and `--sheet`. `--row` needs `--table` or
 `--sheet` and excludes `--range`. `--range` and `--column` need `--sheet`.
+
+**References.** A `ref` stands beside each citation in the JSON of `search`, of
+a code read, of an outline and at both ends of a relationship. Markdown
+prints it with the citation that it copies. Text does not print it and says once
+where to get it. `verify` answers `outcome`: `matched`, `moved`, `changed`,
+`missing` or `unchecked`. Each is a successful answer; with `--strict` only
+`matched` is. AIRK compares the whole file, so a change outside the cited
+passage is `changed`. `moved` and `missing` cover the files that the index lists
+with the cited content. When the index may be behind, the text says that files
+changed since the last index run were not searched.
+
+**Text and Markdown.** A name, path, heading, sheet or region stands on one line
+and shows every hidden character as `\u{…}` (`literal`). A finished page, a
+management answer and an error pass `printable` once before they are written, so
+no line, excerpt, name or message can steer the terminal. Line feeds, tabs,
+joiners and variation selectors stay. JSON carries every value unchanged.
+A cut passage names the command that reads the rest.
 
 **Batch.** `airk batch --input <FILE-OR-DASH>` with `--in`, the location
 options and `--timeout`. Each line is
@@ -187,7 +206,10 @@ UTF-16 unit as `\uXXXX` and a literal backslash as `\\`. The hint of
 
 **Strict.** Search, map and overview need complete coverage, current index
 freshness and every returned citation verified. `read` and `verify` need
-their own source to match. A further page is not a failure.
+their own source to match. A further page is not a failure. The citations of a
+search and of a map are judged by the `verification` list beside the rows; with
+`--select` only the files that the chosen rows cite count. A map with a total of
+`unknown` has no complete coverage.
 
 **Refresh.** Only `search` and `map` take `--refresh`. It is refused with
 `--continue` and with any location, and batches and MCP have no refresh. The

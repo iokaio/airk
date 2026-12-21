@@ -737,7 +737,8 @@ async fn an_evidence_reply_needs_the_grant_that_backs_its_reader() -> Result<()>
                     "index_id": "idx_29292929292929292929292929292929"}],
                 "index_freshness": "unknown"
             },
-            "result": {"op": "search", "output": {"results": [], "total": {"kind": "at_least", "count": 0}}},
+            "result": {"op": "search", "output": {"results": [], "total": {"kind": "at_least", "count": 0},
+                "verification": []}},
             "context": {"scope": "0d".repeat(32), "publications": []}
         }),
     )?;

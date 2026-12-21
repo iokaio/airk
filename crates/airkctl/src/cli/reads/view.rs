@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `search`, `read` and `overview` for people: plain text and the Markdown
-//! preview. An overview has claims instead of passages, so [`super::overview`]
-//! writes its page.
+//! The everyday reads for people: plain text and the Markdown preview. An
+//! overview has claims instead of passages, so [`super::overview`] writes its
+//! page.
 //!
 //! Both say what the reply says: the resolved scope, coverage and its gaps,
 //! index freshness, a source that no longer matches, matches that filters
 //! hid, cells that were withheld, content the index cannot supply and the
-//! ranges of an ambiguous column. Neither adds a fact.
+//! ranges of an ambiguous column. Neither adds a fact. Markdown and JSON carry
+//! the reference of each citation. Text says once how to get it.
 use super::{
     super::{
         Selection,
-        printed::{Shell, next_page, options},
+        printed::{Shell, command, next_page, option, options, unrepeatable, with_member},
     },
-    overview,
+    map, overview,
 };
 use crate::contract::{
-    literal::Style,
+    literal::{Style, literal, printable, quoted, visible},
     markdown::{
         MarkdownItem, MarkdownPage, freshness_text, gap_text, member_name, render, total_text,
     },
-    reads::{CheckedRead, ReadRequest},
+    reads::{CheckedRead, ReadRequest, line_range},
 };
 use airk_core::{
     DocumentLocation,
@@ -27,15 +28,21 @@ use airk_core::{
         document::{DocumentExcerpt, DocumentOutcome, DocumentReply, UnavailableKind},
         tools::LimitReached,
     },
+    change_map::ChangeMapReply,
     evidence_read::{
-        CodeRead, EvidenceReadReply, EvidenceResult, ReadOutput, SearchOutput, SearchResult,
+        CodeRead, DEFAULT_READ_LINES, EvidenceReadReply, EvidenceResult, MAX_READ_LINES,
+        OutlineRead, ReadOutput, SearchOutput, SearchResult,
     },
+    evidence_reference::{EvidenceReference, ReferenceOutcome, UncheckedCause, VerifyOutput},
     evidence_report::{CoverageState, ReadStatus},
+    index_freshness::IndexFreshness,
     location::RegionLocation,
     location_selection::Location,
+    project_profile::CitedSource,
     result_page::{HitKind, ResultCategory},
     verification::SourceCheckState,
 };
+use serde_json::json;
 use std::fmt::Write;
 
 /// The page of an overview. [`super::native::ask`] took only the answer to
@@ -74,13 +81,18 @@ pub(super) fn markdown(
         return page;
     }
     let items = items(reply);
-    let notes = notes(reply, Style::Markdown);
+    let notes = notes(selection, read, reply, Style::Markdown);
     render(&MarkdownPage {
         command: read.request.command(),
         status: &reply.status,
         total: match &reply.result {
             EvidenceResult::Search(output) => Some(output.total),
-            EvidenceResult::Read(_) | EvidenceResult::Overview(_) => None,
+            EvidenceResult::Map(output) => Some(output.total),
+            EvidenceResult::Read(output) => match output.as_ref() {
+                ReadOutput::Outline(outline) => Some(outline.total),
+                ReadOutput::Code(_) | ReadOutput::Document(_) => None,
+            },
+            EvidenceResult::Overview(_) | EvidenceResult::Verify(_) => None,
         },
         items: &items,
         selected: read.select.as_deref(),
@@ -96,19 +108,22 @@ pub(super) fn returned(reply: &EvidenceReadReply) -> usize {
         EvidenceResult::Read(output) => match output.as_ref() {
             ReadOutput::Code(_) => 1,
             ReadOutput::Document(document) => document.locations.len(),
+            ReadOutput::Outline(outline) => outline.entries.len(),
         },
         EvidenceResult::Overview(output) => output.claims.len(),
+        EvidenceResult::Map(output) => output.relationships.len(),
+        EvidenceResult::Verify(_) => 1,
     }
 }
 
 fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
-    let item = |position: usize, title: String, text: String| MarkdownItem {
-        position: position + 1,
-        title,
-        // References arrive with the citation tokens of T11.
-        reference: None,
-        text,
-    };
+    let item =
+        |position: usize, title: String, reference: &Option<String>, text: String| MarkdownItem {
+            position: position + 1,
+            title,
+            reference: reference.clone(),
+            text,
+        };
     match &reply.result {
         EvidenceResult::Search(output) => output
             .results
@@ -120,10 +135,15 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
                 if let Some(place) = result_place(result, Style::Markdown) {
                     let _ = write!(title, " {place}");
                 }
-                if let Some(state) = result.verification.and_then(unmatched) {
+                if let Some(state) = checked(&output.verification, &result.at) {
                     let _ = write!(title, "; {state}");
                 }
-                item(position, title, result.text.clone().unwrap_or_default())
+                item(
+                    position,
+                    title,
+                    &result.reference,
+                    result.text.clone().unwrap_or_default(),
+                )
             })
             .collect(),
         EvidenceResult::Read(output) => match output.as_ref() {
@@ -137,7 +157,7 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
                 if let Some(state) = unmatched(read.verification) {
                     let _ = write!(title, "; {state}");
                 }
-                vec![item(0, title, read.text.clone())]
+                vec![item(0, title, &read.reference, read.text.clone())]
             }
             ReadOutput::Document(document) => document
                 .locations
@@ -152,10 +172,74 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
                     for detail in excerpt_details(excerpt, Style::Markdown) {
                         let _ = write!(title, "; {detail}");
                     }
-                    item(position, title, excerpt.text.clone())
+                    item(position, title, &None, excerpt.text.clone())
+                })
+                .collect(),
+            ReadOutput::Outline(outline) => outline
+                .entries
+                .iter()
+                .enumerate()
+                .map(|(position, entry)| {
+                    let mut title = format!(
+                        "{} {}",
+                        Style::Markdown.name(&spelled(&reply.status, &outline.at, &outline.path)),
+                        place(
+                            &entry.citation.location,
+                            entry.citation.cells.as_deref(),
+                            Style::Markdown
+                        )
+                    );
+                    if let Some(state) = unmatched(outline.verification) {
+                        let _ = write!(title, "; {state}");
+                    }
+                    let text = format!(
+                        "{} [{}, level {}]",
+                        literal(&entry.name),
+                        entry.kind,
+                        entry.level
+                    );
+                    item(position, title, &entry.reference, text)
                 })
                 .collect(),
         },
+        EvidenceResult::Map(output) => output
+            .relationships
+            .iter()
+            .enumerate()
+            .map(|(position, row)| {
+                let (path, spot) = map::near(&reply.status, row, Style::Markdown);
+                let mut title = path;
+                if let Some(spot) = spot {
+                    let _ = write!(title, " {spot}");
+                }
+                let _ = write!(title, "; {}", map::label(row));
+                if let Some(citation) = row.citations.first()
+                    && let Some(state) = state_of(&output.verification, &citation.at)
+                {
+                    let _ = write!(title, "; {state}");
+                }
+                let mut lines = map::lines(&reply.status, output, row);
+                if let Some(reference) = &row.target_reference {
+                    lines.push(format!("Reference of the other end: {reference}"));
+                }
+                item(position, title, &row.reference, lines.join("\n"))
+            })
+            .collect(),
+        EvidenceResult::Verify(output) => vec![item(
+            0,
+            format!(
+                "{} {}; {}",
+                Style::Markdown.name(&spelled(
+                    &reply.status,
+                    &output.cited.at,
+                    &output.cited.path
+                )),
+                place(&output.location, output.cells.as_deref(), Style::Markdown),
+                outcome(output.outcome)
+            ),
+            &Some(output.reference.clone()),
+            verdict(&reply.status, output),
+        )],
         // `overview_page` writes it.
         EvidenceResult::Overview(_) => Vec::new(),
     }
@@ -168,8 +252,10 @@ pub(in crate::cli) fn header(status: &ReadStatus) -> String {
         1 => "1 folder".to_owned(),
         count => format!("{count} folders"),
     };
-    let _ = write!(out, "{}   {folders}", status.scope);
-    if let Some(freshness) = freshness_text(status, |index_id| member_name(status, index_id)) {
+    let _ = write!(out, "{}   {folders}", visible(&status.scope));
+    if let Some(freshness) = freshness_text(status, |index_id| {
+        Style::Text.name(&member_name(status, index_id))
+    }) {
         let _ = write!(out, "   Index {freshness}");
     }
     let _ = writeln!(
@@ -198,18 +284,172 @@ pub(super) fn text(selection: &Selection, read: &CheckedRead, reply: &EvidenceRe
         EvidenceResult::Read(output) => match output.as_ref() {
             ReadOutput::Code(read) => code_text(&mut out, status, read),
             ReadOutput::Document(document) => document_text(&mut out, document),
+            ReadOutput::Outline(outline) => outline_text(&mut out, status, outline),
         },
+        EvidenceResult::Map(output) => map_text(&mut out, status, output),
+        EvidenceResult::Verify(output) => {
+            let _ = writeln!(
+                out,
+                "\n{}  {}  {}\n     {}",
+                literal(&spelled(status, &output.cited.at, &output.cited.path)),
+                place(&output.location, output.cells.as_deref(), Style::Text),
+                outcome(output.outcome),
+                verdict(status, output)
+            );
+        }
         // `overview_page` writes it.
         EvidenceResult::Overview(_) => {}
     }
-    for note in notes(reply, Style::Text) {
+    for note in notes(selection, read, reply, Style::Text) {
         let _ = writeln!(out, "\nNote  {note}");
+    }
+    if refers(&reply.result) {
+        let _ = writeln!(
+            out,
+            "\nRefs  --json and --markdown give each citation a reference for airk read --ref and airk verify."
+        );
     }
     if let Some(token) = &reply.continuation {
         let next = next_page(&selection.arguments, token, Shell::host());
         let _ = writeln!(out, "\nMore  {next}");
     }
-    out
+    printable(&out).into_owned()
+}
+
+/// Whether the reply holds a reference that this text leaves out.
+fn refers(result: &EvidenceResult) -> bool {
+    match result {
+        EvidenceResult::Search(output) => {
+            (output.results.iter()).any(|result| result.reference.is_some())
+        }
+        EvidenceResult::Read(output) => match output.as_ref() {
+            ReadOutput::Code(read) => read.reference.is_some(),
+            ReadOutput::Document(_) => false,
+            ReadOutput::Outline(outline) => {
+                (outline.entries.iter()).any(|entry| entry.reference.is_some())
+            }
+        },
+        EvidenceResult::Map(output) => (output.relationships.iter())
+            .any(|row| row.reference.is_some() || row.target_reference.is_some()),
+        EvidenceResult::Overview(_) | EvidenceResult::Verify(_) => false,
+    }
+}
+
+fn map_text(out: &mut String, status: &ReadStatus, output: &ChangeMapReply) {
+    for target in map::targets(status, output) {
+        let _ = writeln!(out, "Target   {target}");
+    }
+    if output.relationships.is_empty() {
+        let _ = writeln!(out, "\nNo results.");
+    }
+    for (position, row) in output.relationships.iter().enumerate() {
+        let (path, spot) = map::near(status, row, Style::Text);
+        let _ = write!(out, "\n{:>3}  {path}", position + 1);
+        if let Some(spot) = spot {
+            let _ = write!(out, "  {spot}");
+        }
+        let _ = write!(out, "  [{}]", map::label(row));
+        if let Some(citation) = row.citations.first()
+            && let Some(state) = state_of(&output.verification, &citation.at)
+        {
+            let _ = write!(out, "  {state}");
+        }
+        let _ = writeln!(out);
+        for line in map::lines(status, output, row) {
+            let _ = writeln!(out, "     {line}");
+        }
+    }
+    let _ = writeln!(out, "\nTotal {}", total_text(output.total));
+}
+
+fn outline_text(out: &mut String, status: &ReadStatus, outline: &OutlineRead) {
+    let _ = write!(
+        out,
+        "\n{}  outline",
+        literal(&spelled(status, &outline.at, &outline.path))
+    );
+    if let Some(state) = unmatched(outline.verification) {
+        let _ = write!(out, "  {state}");
+    }
+    let _ = writeln!(out);
+    if outline.entries.is_empty() {
+        let _ = writeln!(out, "\nNo results.");
+    }
+    for entry in &outline.entries {
+        let _ = writeln!(
+            out,
+            "  {:indent$}{}  {}  [{}]",
+            "",
+            literal(&entry.name),
+            place(
+                &entry.citation.location,
+                entry.citation.cells.as_deref(),
+                Style::Text
+            ),
+            entry.kind,
+            indent = 2 * entry.level as usize
+        );
+    }
+    let _ = writeln!(out, "\nTotal {}", total_text(outline.total));
+}
+
+/// The outcome of a verification in one word.
+const fn outcome(outcome: ReferenceOutcome) -> &'static str {
+    match outcome {
+        ReferenceOutcome::Matched => "matched",
+        ReferenceOutcome::Moved => "moved",
+        ReferenceOutcome::Changed => "changed",
+        ReferenceOutcome::Missing => "missing",
+        ReferenceOutcome::Unchecked => "unchecked",
+    }
+}
+
+/// Why nothing was settled.
+const fn cause(cause: UncheckedCause) -> &'static str {
+    match cause {
+        UncheckedCause::NotIndexed => {
+            "The index does not hold a file at this place, so none was read."
+        }
+        UncheckedCause::Unreadable => {
+            "The file could not be read, or not proved to be the one of this folder."
+        }
+        UncheckedCause::SearchIncomplete => {
+            "The file is gone, and the search among the files that the index lists with this content was not complete."
+        }
+    }
+}
+
+/// What the outcome means. A lookup for a file that is gone covers what the
+/// index lists with the cited content, and the text claims no more.
+fn verdict(status: &ReadStatus, output: &VerifyOutput) -> String {
+    let mut text = match (output.outcome, output.copies) {
+        (ReferenceOutcome::Matched, _) => {
+            "The file is at its place and has the cited content.".to_owned()
+        }
+        (ReferenceOutcome::Changed, _) => "The file is at its place with other content. The whole file is compared, so the change can lie outside the cited passage.".to_owned(),
+        (ReferenceOutcome::Moved, _) => "The file is gone. One file that the index lists with this content still has it.".to_owned(),
+        (ReferenceOutcome::Missing, None) => "The file is gone, and no file that the index lists with this content still has it.".to_owned(),
+        (ReferenceOutcome::Missing, Some(copies)) => format!("The file is gone, and {copies} files that the index lists with this content still have it."),
+        (ReferenceOutcome::Unchecked, _) => "Nothing was settled.".to_owned(),
+    };
+    if let Some(unsettled) = output.cause {
+        let _ = write!(text, " {}", cause(unsettled));
+    }
+    if let Some(moved) = &output.moved_to {
+        let _ = write!(
+            text,
+            " It is at {}.",
+            literal(&spelled(status, &moved.at, &moved.path))
+        );
+    }
+    let searched = matches!(
+        output.outcome,
+        ReferenceOutcome::Moved | ReferenceOutcome::Missing
+    ) || output.cause == Some(UncheckedCause::SearchIncomplete);
+    if searched && status.index_freshness != Some(IndexFreshness::Current) {
+        text.push_str(" Files that changed since the last index run were not searched.");
+    }
+    text
 }
 
 fn search_text(out: &mut String, status: &ReadStatus, output: &SearchOutput) {
@@ -221,7 +461,7 @@ fn search_text(out: &mut String, status: &ReadStatus, output: &SearchOutput) {
             out,
             "\n{:>3}  {}",
             position + 1,
-            spelled(status, &result.at, &result.path)
+            Style::Text.name(&spelled(status, &result.at, &result.path))
         );
         if let Some(place) = result_place(result, Style::Text) {
             let _ = write!(out, "  {place}");
@@ -232,7 +472,7 @@ fn search_text(out: &mut String, status: &ReadStatus, output: &SearchOutput) {
             category(result.category),
             hit(result.hit)
         );
-        if let Some(state) = result.verification.and_then(unmatched) {
+        if let Some(state) = checked(&output.verification, &result.at) {
             let _ = write!(out, "  {state}");
         }
         let _ = writeln!(out);
@@ -243,7 +483,9 @@ fn search_text(out: &mut String, status: &ReadStatus, output: &SearchOutput) {
             let _ = writeln!(
                 out,
                 "     in {}, lines {} to {}",
-                definition.name, definition.start_line, definition.end_line
+                literal(&definition.name),
+                definition.start_line,
+                definition.end_line
             );
         }
     }
@@ -254,7 +496,7 @@ fn code_text(out: &mut String, status: &ReadStatus, read: &CodeRead) {
     let _ = write!(
         out,
         "\n{}  lines {} to {} of {}",
-        spelled(status, &read.at, &read.path),
+        Style::Text.name(&spelled(status, &read.at, &read.path)),
         read.lines.start,
         read.lines.end,
         read.total_lines
@@ -270,7 +512,7 @@ fn code_text(out: &mut String, status: &ReadStatus, read: &CodeRead) {
 }
 
 fn document_text(out: &mut String, document: &DocumentReply) {
-    let _ = writeln!(out, "\n{}", document.path);
+    let _ = writeln!(out, "\n{}", Style::Text.name(&document.path));
     if document.locations.is_empty() && matches!(document.outcome, DocumentOutcome::NothingFound) {
         let _ = writeln!(out, "\nNo results.");
     }
@@ -311,7 +553,11 @@ fn excerpt_details(excerpt: &DocumentExcerpt, style: Style) -> Vec<String> {
     if let Some(formula) = &excerpt.formula {
         details.push(format!(
             "formula {}{}",
-            style.name(&formula.text),
+            // A formula often holds quotes, which are not worth an escape.
+            match style {
+                Style::Text => visible(&formula.text),
+                Style::Markdown => style.name(&formula.text),
+            },
             if formula.cached {
                 ", showing its stored result"
             } else {
@@ -333,7 +579,12 @@ fn excerpt_details(excerpt: &DocumentExcerpt, style: Style) -> Vec<String> {
 }
 
 /// What the reply left out or asks the reader to choose.
-fn notes(reply: &EvidenceReadReply, style: Style) -> Vec<String> {
+fn notes(
+    selection: &Selection,
+    read: &CheckedRead,
+    reply: &EvidenceReadReply,
+    style: Style,
+) -> Vec<String> {
     let mut notes = Vec::new();
     match &reply.result {
         EvidenceResult::Search(output) => {
@@ -351,19 +602,90 @@ fn notes(reply: &EvidenceReadReply, style: Style) -> Vec<String> {
             }
         }
         EvidenceResult::Read(output) => match output.as_ref() {
-            ReadOutput::Code(read) => {
-                if read.truncated {
-                    notes.push(format!(
-                        "The reply reached its byte limit. Continue with {}.",
-                        style.exact(&format!("--lines {}:<end>", read.lines.end + 1))
-                    ));
+            ReadOutput::Code(code) => {
+                if code.truncated {
+                    notes.push(match rest_of(selection, read, code, style) {
+                        Some(rest) => format!("The passage was cut. Continue with: {rest}"),
+                        None => "The passage was cut.".into(),
+                    });
                 }
             }
             ReadOutput::Document(document) => document_notes(document, style, &mut notes),
+            ReadOutput::Outline(_) => {}
         },
-        EvidenceResult::Overview(_) => {}
+        EvidenceResult::Map(output) => notes = map::notes(output),
+        EvidenceResult::Overview(_) | EvidenceResult::Verify(_) => {}
     }
     notes
+}
+
+/// The command that reads on from the line where a passage was cut, up to the
+/// line that was asked for. It names the folder by its ID, so it means the same
+/// file in every scope. There is none when the reply does not say where the
+/// asked passage ends.
+fn rest_of(
+    selection: &Selection,
+    read: &CheckedRead,
+    code: &CodeRead,
+    style: Style,
+) -> Option<String> {
+    let args = match &read.request {
+        ReadRequest::Read(args) => Some(args),
+        _ => None,
+    };
+    let args = args?;
+    let asked = match (args.lines.as_deref(), args.reference.as_deref()) {
+        (Some(lines), _) => usize::try_from(line_range(lines).ok()?.1).ok()?,
+        (None, Some(reference)) => match EvidenceReference::parse(reference).ok()?.location {
+            DocumentLocation::Lines { end, .. } => end,
+            _ => return None,
+        },
+        (None, None) => DEFAULT_READ_LINES,
+    };
+    let start = code.lines.end + 1;
+    let end = (asked.min(code.total_lines)).min(start + MAX_READ_LINES - 1);
+    if end < start {
+        return None;
+    }
+    let strict = read.request.controls().strict;
+    let mut words = Vec::new();
+    if let Some(control) = &selection.control {
+        words.extend(option("--service-runtime-dir", control));
+    }
+    words.push("read".into());
+    // The parser would take such a path for an option.
+    let trailing = code.path.starts_with('-');
+    if !trailing {
+        words.push(code.path.clone().into());
+    }
+    words.extend(option("--lines", format!("{start}:{end}")));
+    words.extend(option("--in", code.at.index_id.to_string()));
+    if strict {
+        words.push("--strict".into());
+    }
+    if let Some(bytes) = read.request.controls().max_bytes {
+        words.extend(option("--max-bytes", bytes.to_string()));
+    }
+    if let Some(timeout) = &read.typed.timeout {
+        words.extend(option("--timeout", timeout));
+    }
+    if trailing {
+        words.extend(["--".into(), code.path.clone().into()]);
+    }
+    Some(match command(&words, Shell::host()) {
+        Ok(line) => style.exact(&line),
+        Err(reason) => {
+            let mut request = json!({
+                "in": code.at.index_id,
+                "path": code.path,
+                "lines": format!("{start}:{end}"),
+            });
+            if strict {
+                request["strict"] = true.into();
+            }
+            unrepeatable(reason, &style.exact(&with_member(&request, None)))
+        }
+    })
 }
 
 fn document_notes(document: &DocumentReply, style: Style, notes: &mut Vec<String>) {
@@ -413,7 +735,7 @@ fn document_notes(document: &DocumentReply, style: Style, notes: &mut Vec<String
 
 /// The path as the caller can paste it back: qualified by its folder when the
 /// reply covers more than one.
-fn spelled(status: &ReadStatus, at: &Location, path: &str) -> String {
+pub(super) fn spelled(status: &ReadStatus, at: &Location, path: &str) -> String {
     match status
         .members
         .iter()
@@ -434,13 +756,13 @@ fn result_place(result: &SearchResult, style: Style) -> Option<String> {
 /// A column header, which stands in quotes in plain text.
 fn label(header: &str, style: Style) -> String {
     match style {
-        Style::Text => format!("{header:?}"),
+        Style::Text => quoted(header),
         Style::Markdown => style.name(header),
     }
 }
 
 /// One original locator in words.
-fn place(location: &DocumentLocation, cell: Option<&str>, style: Style) -> String {
+pub(super) fn place(location: &DocumentLocation, cell: Option<&str>, style: Style) -> String {
     match location {
         DocumentLocation::Lines { start, end } if start == end => format!("line {start}"),
         DocumentLocation::Lines { start, end } => format!("lines {start} to {end}"),
@@ -466,6 +788,20 @@ fn place(location: &DocumentLocation, cell: Option<&str>, style: Style) -> Strin
             } => format!("notebook cell {position}, lines {local_start_line} to {local_end_line}"),
         },
     }
+}
+
+/// Why the cited file at `at` does not support its row. A file that the page
+/// does not state was not checked.
+pub(super) fn state_of(checks: &[CitedSource], at: &Location) -> Option<&'static str> {
+    match checks.iter().find(|file| file.at == *at) {
+        Some(file) => unmatched(file.check),
+        None => Some("source not checked"),
+    }
+}
+
+/// The same for a search result, which can name a file that nothing cites.
+fn checked(checks: &[CitedSource], at: &Location) -> Option<&'static str> {
+    (checks.iter().find(|file| file.at == *at)).and_then(|file| unmatched(file.check))
 }
 
 /// Why a source no longer supports its result; `None` when it matched.

@@ -514,6 +514,15 @@ test('a group made from part of another group cannot bring back what that group 
   assert.deepEqual(selection.groupRules({ base: named('folder:Specs'), entire: true, choices: [], unresolved: [] }, list), { rules: [{ at: at('Specs', ''), mode: 'subtree' }] });
 });
 
+test('a match takes the check of its own file from the list beside the results', async () => {
+  const page = await asked();
+  const results = [match('src/a.rs', 'date'), match('src/b.rs', 'date'), match('src/b.rs', 'date again'), match('src/a.rs', 'date', 'h1', 'Specs')];
+  const verification = [{ at: at('Exporter', 'src/a.rs'), check: 'matched' }, { at: at('Exporter', 'src/b.rs'), check: 'mismatch' }];
+  await page.last('search').answer(found(results, {}, { verification }));
+  // The same path in another folder is another file, and nothing was reported about it.
+  assert.deepEqual(page.c.state.panes.find.rows.map(row => row.check), ['matched', 'mismatch', 'mismatch', null]);
+});
+
 // Map change and the overview
 test('two opposite guards of one line stay two rows, also on two pages', async () => {
   const page = await workbench();

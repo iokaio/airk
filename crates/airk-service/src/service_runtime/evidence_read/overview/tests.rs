@@ -364,7 +364,7 @@ fn a_changed_rule_is_a_stale_token_and_a_changed_folder_a_changed_context() {
     let mut resumed = request(json!({"focus": "components"}));
     let digest = resumed.digest(&resumed.check().unwrap()).unwrap();
     let issued = answered(Ok(Some(1))).context(scope);
-    let state = sequence_state(&resumed.operation, &issued).unwrap();
+    let state = sequence_state(&resumed.operation, &issued, None).unwrap();
     // The state of the same evidence under other rules, and with a search's.
     let other = issued.state(&["airk.profile/0"]).unwrap();
     let ranked = issued.state(SEARCH_VERSIONS).unwrap();
@@ -373,7 +373,7 @@ fn a_changed_rule_is_a_stale_token_and_a_changed_folder_a_changed_context() {
     let mut judged = |token: String, context: Option<&ReadContext>, now: &Evaluated| {
         resumed.continuation = Some(token);
         resumed.context = context.cloned();
-        superseded(&resumed, &digest, scope, now, &owner)
+        superseded(&resumed, &digest, scope, now, &owner, None)
             .unwrap()
             .map(|refused| (refused.code, refused.details))
     };
@@ -419,7 +419,8 @@ fn a_token_is_undecided_only_while_its_state_cannot_be_compared() {
     let digest = resumed.digest(&resumed.check().unwrap()).unwrap();
     let silent = answered(Err(Silence::Lost));
     let read = answered(Ok(Some(1)));
-    let state = |of: &Evaluated| sequence_state(&resumed.operation, &of.context(scope)).unwrap();
+    let state =
+        |of: &Evaluated| sequence_state(&resumed.operation, &of.context(scope), None).unwrap();
     let (unread, published) = (state(&silent), state(&read));
     assert!(!undecided(&resumed, &digest, &silent, &unread));
     let mut with = |issued: &Sha256Digest, now: &Evaluated, state: &Sha256Digest| {
@@ -506,7 +507,7 @@ fn a_page_token_binds_the_version_of_every_rule() {
     }))
     .unwrap();
     let operation = request(json!({"focus": "components"})).operation;
-    let state = |context| sequence_state(&operation, context).unwrap();
+    let state = |context| sequence_state(&operation, context, None).unwrap();
     assert_eq!(
         state(&context).to_string(),
         "25daf331786cf696f10676962015aaa768e0ab57599ab21664178ddce1b89ff1"

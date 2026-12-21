@@ -50,7 +50,7 @@ pub const RETIRED_COMMANDS: &[(&str, Option<&str>)] = &[
     ("folder receipt", Some("airk doctor --request <request-id>")),
     ("folders", Some("airk folder tree --in <folder-or-group>")),
     ("imports", Some("airk overview --focus dependencies")),
-    ("info", Some("airk read <path> --outline --detail")),
+    ("info", Some("airk read <path> --outline")),
     ("init", Some("airk folder add <path> --name <name>")),
     (
         "index watch status",

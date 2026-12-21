@@ -217,7 +217,7 @@ and membership. A directory timestamp by itself cannot prove either.
 Start with a ceiling of 256 files, 4,096 visited entries, 4 MiB per file,
 16 MiB of live bytes and 250 ms per snapshot within the original hook
 budget. Apply the same limits to the later recheck.
-[Live verification owner](../../../../crates/airk-kernel/src/agent_assist/live.rs)
+[Live verification owner](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-kernel/src/agent_assist/live.rs)
 
 Domain-separate the new SHA-256 as `airk.cargo.completion-worktree/1`.
 Hash the typed effective build selection first, then the entry count and

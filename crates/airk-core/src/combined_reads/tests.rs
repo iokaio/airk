@@ -8,54 +8,6 @@ use crate::{
 };
 use serde_json::json;
 
-#[test]
-fn exhausted_worker_refusal_has_only_public_restart_guidance() {
-    let private = json!({
-        "code": "worker_start_exhausted",
-        "message": "Private worker message",
-        "retryable": true,
-        "query_submitted": true
-    });
-    assert_eq!(
-        super::agent_evidence::sanitize_agent_member_error(&private, &scope(Vec::new())),
-        json!({"error": {
-            "code": "worker_start_exhausted",
-            "message": "Review the project worker startup log, then use Restart project to retry.",
-            "retryable": false,
-            "query_submitted": false
-        }})
-    );
-}
-
-#[test]
-fn member_error_detail_requires_a_canonical_path_in_the_admitted_source_scope() {
-    use super::agent_evidence::sanitize_agent_member_error;
-
-    let scope = scope(vec![arm("api")]);
-    let private = |root, path| {
-        json!({
-            "code": "scope_refused",
-            "detail": {"source_root_id": root, "source_relative_path": path},
-        })
-    };
-    let valid = private(root(1), "api/probe.rs");
-    assert_eq!(
-        sanitize_agent_member_error(&valid, &scope)["error"]["detail"],
-        valid["detail"],
-    );
-    for input in [
-        private(root(2), "api/probe.rs"),
-        private(root(1), "api-other/probe.rs"),
-        private(root(1), "api/../private.txt"),
-        private(root(1), "/api/probe.rs"),
-        private(root(1), "api/line\nbreak"),
-    ] {
-        let error = sanitize_agent_member_error(&input, &scope);
-        assert_eq!(error["error"]["code"], "scope_refused");
-        assert!(error["error"].get("detail").is_none(), "{input}");
-    }
-}
-
 fn project(n: u8) -> QueryProjectId {
     QueryProjectId::from_identity(Incarnation::from_bytes([n; 16]))
 }
@@ -78,14 +30,7 @@ fn arm(path: &str) -> ReadArm {
         },
     }
 }
-fn scope(arms: Vec<ReadArm>) -> MemberSelection {
-    MemberSelection {
-        index_id: index(1),
-        arms,
-        exclude: Vec::new(),
-        withheld: Vec::new(),
-    }
-}
+
 fn member(p: u8, i: u8, path: &str) -> GrantedArms {
     let mut arm = arm(path);
     arm.include.at.index_id = index(i);

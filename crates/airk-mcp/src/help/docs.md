@@ -488,7 +488,27 @@ airk verify ref_42 --in group:Payments
 airk search PAY-1047 --in group:Payments --markdown
 ```
 
-A verified citation does not show that the whole index is current. See `airk help index-watching`.
+`--json` gives the reference of each place, and `--markdown` gives it where you copy a citation. It holds no permission: opening it needs the same access as the file. Passages of a document that you read and statements of an overview have no reference.
+
+`airk help verify-outcomes` explains the answers of `airk verify`. A verified citation does not show that the whole index is current. See `airk help index-watching`.
+
+## verify-outcomes
+title: What does the check of a reference say?
+words: airk verify, verify, reference, matched, moved, changed, missing, unchecked, stale citation, outcome, open a reference
+
+`airk verify` compares the whole file as it is now with the file that the reference cites. An edit outside the cited lines counts as changed too.
+
+- **matched.** The file is in its place and has the same content.
+- **changed.** It is in its place with other content.
+- **moved.** It is gone. One file that the index lists with this content still has it. The answer names that place.
+- **missing.** It is gone, and the index does not list exactly one file that still has this content. When several have it, you see their number. An agent does not.
+- **unchecked.** AIRK could not tell. The answer gives the reason.
+
+Moved and missing cover the files that the index lists with the cited content, and AIRK checks each of them as it is now. Files that changed since the last index run were not searched. Refresh the folder and check again if that matters.
+
+AIRK reads no file that the index does not hold. An agent learns only that the index does not hold such a place. You see unchecked when something lies there. When nothing does, and AIRK could check every file with this content, you see moved or missing.
+
+`airk read --ref` opens the passage. It is refused when the content changed.
 
 ## architecture
 action: See how a project fits together
@@ -533,9 +553,26 @@ The map starts with up to four different kinds of location: the place to edit, a
 - **Inferred** means that names or values match. Check it yourself.
 - **Unknown** means that AIRK found no evidence.
 
-Follow one kind only with `--focus callers`, `callees`, `tests`, `contracts`, `consumers` or `trace`.
+Follow one kind only with `--focus callers`, `callees`, `tests`, `contracts`, `consumers` or `trace`. Add `--strict` when a script must fail on an incomplete map. `airk help map-rules` lists the rules that put a place in the map.
 
 AIRK runs no tests. A test in the map was found, not passed. A short map does not prove that a change is safe.
+
+## map-rules
+title: Why is a place in the map of a change?
+words: map rules, rule, basis, observed, documented, inferred, candidate, relationship, map.target, map.binding, map.definition, map.assignment, map.call, map.reader, map.shared-field, map.test-assertion, map.document, map.configuration, map.unproven-consumer, map.trace, map.order
+
+A map starts from the definitions that your target names. If it names several, the map lists them. If AIRK cannot establish that there is only one, the map says that too. One rule puts each place in the map:
+
+- **Definition, assignment and call.** Where to edit. The code ties the place to exactly that definition. Otherwise it is a candidate.
+- **Reader.** Code that reads or imports the target.
+- **Shared field.** One file writes a named field and another reads the same field in the same format, CSV or JSON.
+- **Test assertion.** An assertion of the language or of a known test library names the target. Any other use in a test is a mention.
+- **Document.** A passage defines or mentions the target or the requirement. A workbook cell counts as its definition only when a comment at the code names the file, the sheet and the cell.
+- **Configuration.** A build or configuration file names it.
+- **Unproven consumer.** Something is written, and no reader is proved.
+- **Trace.** Each step has exactly one proved caller or callee.
+
+AIRK shows a condition that is written around the code and does not evaluate it. A lookup that stopped early never proves that something is absent or the only one. The map says what is missing and which check would settle it. That check is yours to do.
 
 ## requirements
 action: Find a requirement

@@ -23,7 +23,7 @@ export const FOUND = {
     status: STATUS, context: CONTEXT, continuation: 'airk-page3.next',
     result: { op: 'search', output: { total: { kind: 'at_least', count: 41 }, filtered: { hid_every_match: false, hidden: ['tests'] }, results: [{
         at: AT, path: 'src/csv.rs', revision: REVISION, content_hash: HASH, category: 'code', hit: 'definition', text: 'let settlement_date = payout.submitted_at.date();',
-        definition: { name: 'settlement_date', start_line: 87, end_line: 89 }, verification: 'matched', citation: cite() }] } },
+        definition: { name: 'settlement_date', start_line: 87, end_line: 89 }, citation: cite() }], verification: [{ at: AT, check: 'matched' }] } },
 };
 export const TREE = { base: SHOWN.base, locations: {}, input: { parent: { path: 'src' }, depth: 1, repositories_only: false, limit: 100 }, continuation: 'airk-tree1.next' };
 export const PLACES = {

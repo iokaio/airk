@@ -4,7 +4,7 @@
 //! The preview always states the scope, the revision of every folder it read,
 //! coverage and its gaps, and index freshness when the reply carries it. With
 //! `--select` it says that it shows a subset of the page and which positions.
-use super::literal::{Style, code, literal};
+use super::literal::{Style, code, literal, printable};
 use airk_core::{
     evidence_report::{CoverageGap, CoverageState, ReadStatus, UnavailableCause},
     index_catalog::IndexId,
@@ -22,7 +22,7 @@ pub struct MarkdownItem {
     pub title: String,
     /// The citation reference, when the read issued one.
     pub reference: Option<String>,
-    /// The cited text.
+    /// The cited text as it is. [`render`] shows its hidden characters.
     pub text: String,
 }
 
@@ -31,7 +31,7 @@ pub struct MarkdownItem {
 pub struct MarkdownPage<'a> {
     pub command: &'a str,
     pub status: &'a ReadStatus,
-    /// How many results the whole question has. A read has no total.
+    /// How many results the whole question has. A passage has no total.
     pub total: Option<ResultTotal>,
     pub items: &'a [MarkdownItem],
     /// Ascending positions chosen with `--select`.
@@ -132,7 +132,7 @@ pub fn render(page: &MarkdownPage) -> String {
         }
         let _ = writeln!(out, "{fence}");
     }
-    out
+    printable(&out).into_owned()
 }
 
 /// The name of a folder of this reply, or its ID.

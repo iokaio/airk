@@ -53,7 +53,7 @@ export const context = (folders, { base = wholeGroup, locations = {} } = {}) =>
   ({ scope: hash(JSON.stringify([base, locations])), publications: folders.map(name => ({ index_id: ids[name], revision: revisions[name] })) });
 
 const found = (citation, category, hit, text, more = {}) => ({
-  at: citation.at, path: citation.at.path, revision: citation.revision, content_hash: citation.content_hash, category, hit, text, verification: 'matched', citation, ...more,
+  at: citation.at, path: citation.at.path, revision: citation.revision, content_hash: citation.content_hash, category, hit, text, citation, ...more,
 });
 export const matches = [
   found(writer, 'code', 'definition', 'let settlement_date = payout.submitted_at.date();', { definition: { name: 'settlement_date', start_line: 87, end_line: 89 } }),
@@ -114,6 +114,8 @@ function checksOf(rows) {
   const cited = rows.flatMap(row => [...row.citations, ...row.target_citations ?? []]);
   return cited.filter((source, index) => cited.findIndex(other => other.content_hash === source.content_hash) === index).map(source => ({ at: source.at, check: 'matched' }));
 }
+/** The same for the results of a search. */
+export const checksOfResults = results => checksOf(results.filter(row => row.citation).map(row => ({ citations: [row.citation] })));
 export const overview = {
   schema: 'airk.profile/1', member_total: exact(3), claims,
   sections: [['stack', 2, exact(2)], ['components', 1, exact(1)], ['interfaces', 1, exact(1)], ['dependencies', 1, { kind: 'at_least', count: 1 }], ['deployment', 0, { kind: 'unknown' }],
@@ -368,7 +370,8 @@ export function evidence(body, state) {
   }
   const rows = matches.filter(row => has(row.at) && (input.kind == null || row.hit === input.kind) && matching(row, input));
   const kept = rows.filter(row => passes(row.at.path, row.category, input.filters)), hidden = CATEGORY.filter(name => rows.some(row => row.category === name && !kept.includes(row)));
-  return reply({ results: ordered(kept, input.order).slice(start, end), total: exact(kept.length), filtered: { hid_every_match: rows.length > 0 && kept.length === 0, ...(hidden.length ? { hidden } : {}) } }, after(kept));
+  const results = ordered(kept, input.order).slice(start, end);
+  return reply({ results, verification: checksOfResults(results), total: exact(kept.length), filtered: { hid_every_match: rows.length > 0 && kept.length === 0, ...(hidden.length ? { hidden } : {}) } }, after(kept));
 }
 /** The reply to a request that the service answers. */
 export const read = (body, state) => evidence(body, state).reply;
@@ -405,7 +408,7 @@ export function without(key, body, gap = {}, others = []) {
   const { reply } = usual, own = item => (item.at ?? item).index_id !== ids[key], { result } = reply, { limit, focus = null } = result.op === 'overview' ? body.operation.input : { limit: body.operation.input.limit };
   // The rows are made again for the folders that answered, so that none names the missing one at either end.
   const rows = result.op === 'search' ? result.output.results.filter(own) : result.op === 'map' ? mapped(own).filter(row => result.output.relationships.some(was => was.subject === row.subject)) : claimed(own).filter(claim => focus === null || claim.section === focus).slice(0, limit);
-  const output = result.op === 'search' ? { results: rows } : result.op === 'map' ? { relationships: rows, verification: checksOf(rows) } : profile(rows, rows, reply.status.members.length - 1, focus);
+  const output = result.op === 'search' ? { results: rows, verification: checksOfResults(rows) } : result.op === 'map' ? { relationships: rows, verification: checksOf(rows) } : profile(rows, rows, reply.status.members.length - 1, focus);
   return { ...usual, reply: { ...reply,
     status: { ...reply.status, members: reply.status.members.filter(own), selection: { include: reply.status.selection.include.filter(own) }, folders: reply.status.folders.filter(own), index_freshness: 'unknown',
       coverage: 'partial', coverage_gaps: [{ reason: 'member_unavailable', index_id: ids[key], ...gap }, ...others] },

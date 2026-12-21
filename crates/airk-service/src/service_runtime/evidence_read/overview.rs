@@ -24,10 +24,9 @@ pub(super) async fn overview(
         reader,
         max_bytes,
         context,
+        ..
     } = call;
-    let position = page_token(request)
-        .map_or(Ok(0), |token| start(token, request_digest))
-        .map_err(|refused| reader.refuse(refused.into()))?;
+    let position = call.start()?;
     let members = &resolved.resolution.members;
     // The working location lies in exactly one member of this read. Its worker
     // proves that something is published there.
@@ -39,28 +38,18 @@ pub(super) async fn overview(
     let mut pages: Vec<(&ResolvedRead, Option<EvidenceMemberPage>)> = Vec::new();
     let mut refused = None;
     for read in members {
-        let member = EvidenceMember {
-            audience: resolved.resolution.scope.audience,
-            index_id: read.index.id,
-            roots: read.roots.clone(),
-            selection: read.member.clone(),
-            included: read.included.clone(),
-            excluded: read.excluded.clone(),
-            repositories: read.repositories.clone(),
-            refresh: None,
-            operation: MemberOperation::Overview(Box::new(MemberOverview {
-                input: input.clone(),
-                folder: read.index.name.clone(),
-                active: active.clone(),
-                skip: ask.skip,
-                depth: ask.depth,
-                work,
-            })),
-        };
-        let authority = (read.base.clone(), resolved.scope);
-        let client = request.usage_client;
-        let answer = member_call(state, resolved.worker, authority, member, client, context);
-        let page = match evaluated.answer(read.index.id, answer.await?) {
+        let operation = MemberOperation::Overview(Box::new(MemberOverview {
+            input: input.clone(),
+            folder: read.index.name.clone(),
+            active: active.clone(),
+            skip: ask.skip,
+            depth: ask.depth,
+            work,
+        }));
+        let page = match call
+            .ask(state, resolved, read, operation, evaluated)
+            .await?
+        {
             Some(EvidenceMemberReply::Page(page)) => {
                 work = work.less(part(&page)?.spent);
                 Some(*page)
@@ -78,7 +67,7 @@ pub(super) async fn overview(
     }
     // Every answer is compared with what the caller names before the refusal of
     // any member is chosen.
-    if let Some(changed) = call.superseded(resolved.scope, evaluated)? {
+    if let Some(changed) = call.superseded(resolved.scope, evaluated, None)? {
         return Err(changed);
     }
     if let Some(code) = refused {
@@ -99,7 +88,7 @@ pub(super) async fn overview(
             .unwrap_or_else(|| stop(EvidenceRefused::ScopedReadUnavailable)));
     }
     let read_context = evaluated.context(resolved.scope);
-    let state_digest = sequence_state(&request.operation, &read_context)?;
+    let state_digest = sequence_state(&request.operation, &read_context, None)?;
 
     let mut gaps: BTreeSet<CoverageGap> =
         resolved.unproved(evaluated, reader).into_iter().collect();

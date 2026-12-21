@@ -32,7 +32,6 @@ const MAX_CHANGES: usize = 512;
 pub enum Limit {
     Flag,
     Int(u64, u64),
-    Float(f64, f64),
     OneOf(&'static [&'static str]),
     Text(usize),
     ReviewPattern,
@@ -73,22 +72,6 @@ impl SettingValue for u64 {
         let number = value
             .as_u64()
             .ok_or_else(|| "expected a whole number".to_owned())?;
-        if number < min || number > max {
-            return Err(format!("must be from {min} to {max}"));
-        }
-        Ok(number)
-    }
-}
-
-impl SettingValue for f64 {
-    fn parse(value: &Value, limit: &Limit) -> Result<Self, String> {
-        let Limit::Float(min, max) = *limit else {
-            return Err("internal limit".into());
-        };
-        let number = value
-            .as_f64()
-            .filter(|n| n.is_finite())
-            .ok_or_else(|| "expected a number".to_owned())?;
         if number < min || number > max {
             return Err(format!("must be from {min} to {max}"));
         }
@@ -233,8 +216,6 @@ fn is_workbench_key(key: &str) -> bool {
         || matches!(key, "tools.coveringTests.enabled" | "tools.related.enabled")
 }
 
-const LIVE_CHECKS: &[&str] = &["on", "sampled", "off"];
-
 settings! {
     profile_active: String = String::new(), "profile.active", "Settings", Limit::Text(64), true,
         "The profile applied when a session names none. Empty: no profile.";
@@ -249,37 +230,7 @@ settings! {
     covering_min_name: u64 = 3, "covering.minName", "Covering tests", Limit::Int(1, 32), false, "Shortest name looked up.";
     covering_common_names: Vec<String> = words(&["new", "default", "from", "into", "main", "test", "tests", "run", "get", "set", "init", "Main", "Program", "Options", "Settings", "Result", "Error", "Value", "Config", "Default", "Self", "self", "None", "__init__"]), "covering.commonNames", "Covering tests", Limit::Words(512, 64), false, "Names too common to link a test.";
 
-    find_default_limit: u64 = 8, "find.defaultLimit", "find_code", Limit::Int(1, 64), false, "Results when the call gives no limit.";
-    find_max_limit: u64 = 32, "find.maxLimit", "find_code", Limit::Int(1, 64), false, "The largest limit a call may ask for.";
     find_definition_files: u64 = 64, "find.definitionFiles", "find_code", Limit::Int(1, 1_024), false, "Files searched for definitions.";
-    find_use_chunks: u64 = 100, "find.useChunks", "find_code", Limit::Int(1, 2_000), false, "Lexical chunks searched for uses.";
-    find_tested_definitions: u64 = 3, "find.testedDefinitions", "find_code", Limit::Int(0, 64), false, "Definitions whose tests are looked up.";
-    find_first_uses: u64 = 3, "find.firstUses", "find_code", Limit::Int(0, 32), false, "Uses shown for a definition.";
-    find_text_hits: u64 = 16, "find.textHits", "find_code", Limit::Int(0, 256), false, "Text matches considered.";
-    find_text_fallback: bool = true, "find.textFallback", "find_code", Limit::Flag, false, "Fall back to text matches when no definition or use is found.";
-    find_vector_fallback: bool = false, "find.vectorFallback", "find_code", Limit::Flag, false, "Add vector-search matches to the text fallback.";
-    find_concise_bytes: u64 = 8 * 1024, "find.conciseBytes", "find_code", Limit::Int(1_024, 65_536), false, "Reply size without detail.";
-    detail_bytes: u64 = 32 * 1024, "tools.detailBytes", "Tools", Limit::Int(1_024, 262_144), false, "Reply size of find_code and related_code with detail.";
-    find_time_limit_ms: u64 = 5_000, "find.timeLimitMs", "find_code", Limit::Int(100, 60_000), false, "Time limit for one call.";
-
-    related_locations: u64 = 10, "related.locations", "related_code", Limit::Int(1, 64), false, "Most locations returned.";
-    related_seeds: u64 = 3, "related.seeds", "related_code", Limit::Int(1, 16), false, "Definitions a change or trace starts from.";
-    related_callees: u64 = 12, "related.callees", "related_code", Limit::Int(0, 128), false, "Called names followed from a start.";
-    related_callers: u64 = 6, "related.callers", "related_code", Limit::Int(0, 128), false, "Callers followed to a start.";
-    related_candidates_per_name: u64 = 2, "related.candidatesPerName", "related_code", Limit::Int(1, 16), false, "Definitions considered for one called name.";
-    related_tests: u64 = 4, "related.tests", "related_code", Limit::Int(0, 32), false, "Tests returned.";
-    related_trace_up: u64 = 3, "related.traceUp", "related_code", Limit::Int(0, 32), false, "Caller steps in a trace.";
-    related_trace_down: u64 = 5, "related.traceDown", "related_code", Limit::Int(0, 32), false, "Callee steps in a trace.";
-    related_concise_bytes: u64 = 12 * 1024, "related.conciseBytes", "related_code", Limit::Int(1_024, 65_536), false, "Reply size without detail.";
-    related_time_limit_ms: u64 = 15_000, "related.timeLimitMs", "related_code", Limit::Int(100, 120_000), false, "Time limit when the caller gives no deadline.";
-    related_max_deadline_ms: u64 = 30_000, "related.maxDeadlineMs", "related_code", Limit::Int(100, 120_000), false, "The longest deadline a caller may ask for.";
-
-    live_check: String = "on".to_owned(), "tools.liveCheck", "Tools", Limit::OneOf(LIVE_CHECKS), false, "Confirm results against current file bytes: on; sampled (every tools.liveSampleEvery-th result); off (experiments only).";
-    live_sample_every: u64 = 4, "tools.liveSampleEvery", "Tools", Limit::Int(1, 100), false, "When tools.liveCheck is sampled, confirm one result in this many.";
-    weight_source: f64 = 1.0, "tools.roleWeights.source", "Tools", Limit::Float(0.0, 4.0), false, "Ranking weight of source files among text matches and related locations.";
-    weight_test: f64 = 0.8, "tools.roleWeights.test", "Tools", Limit::Float(0.0, 4.0), false, "Ranking weight of test files.";
-    weight_configuration: f64 = 0.7, "tools.roleWeights.configuration", "Tools", Limit::Float(0.0, 4.0), false, "Ranking weight of configuration and build files.";
-    weight_document: f64 = 0.35, "tools.roleWeights.document", "Tools", Limit::Float(0.0, 4.0), false, "Ranking weight of documents.";
 
     help_documents: u64 = 3, "help.documents", "Help", Limit::Int(1, 10), true, "Help documents returned for one question (airk_help, Phase 5 step 5.3).";
     help_max_bytes: u64 = 8_192, "help.maxBytes", "Help", Limit::Int(4_096, 32_768), true, "Reply size of one airk_help call (Phase 5 step 5.3).";
@@ -321,73 +272,11 @@ settings! {
     workbench_read_work_loopback_full_text: bool = false, "workbench.readWork.loopbackFullText", "Workbench", Limit::Flag, true, "Allow full saved-work text to local programs on the loopback MCP endpoint.";
 }
 
-/// Pairs that must hold together; a broken pair falls back to both defaults.
-const PAIRS: &[(&str, &str)] = &[
-    ("model.minCandidates", "model.maxCandidates"),
-    ("find.defaultLimit", "find.maxLimit"),
-    ("related.timeLimitMs", "related.maxDeadlineMs"),
-];
-
 impl AssistSettings {
     /// Sixteen hex digits naming these exact values, for receipts.
     pub fn digest(&self) -> String {
         let text = serde_json::to_string(self).unwrap_or_default();
         hex(&Sha256::digest(text.as_bytes()))[..16].to_owned()
-    }
-
-    fn check_pairs(&mut self, section: &str, problems: &mut Vec<SettingsProblem>) {
-        let defaults = Self::default();
-        for (low, high) in PAIRS {
-            let (Some(a), Some(b)) = (self.get(low), self.get(high)) else {
-                continue;
-            };
-            if a.as_f64() > b.as_f64() {
-                problems.push(SettingsProblem {
-                    section: section.to_owned(),
-                    key: format!("{low}, {high}"),
-                    code: "pair_out_of_order".into(),
-                    detail: format!("{low} must not exceed {high}; both defaults used"),
-                });
-                let _ = self.set(low, &defaults.get(low).unwrap_or(Value::Null));
-                let _ = self.set(high, &defaults.get(high).unwrap_or(Value::Null));
-            }
-        }
-    }
-
-    /// Whether any role weight differs from its default (defaults keep the rule order).
-    pub fn weights_changed(&self) -> bool {
-        let d = Self::default();
-        (
-            self.weight_source,
-            self.weight_test,
-            self.weight_configuration,
-            self.weight_document,
-        ) != (
-            d.weight_source,
-            d.weight_test,
-            d.weight_configuration,
-            d.weight_document,
-        )
-    }
-
-    /// The ranking weight of a file role.
-    pub fn role_weight(&self, role: super::FileRole) -> f64 {
-        use super::FileRole::*;
-        match role {
-            Source => self.weight_source,
-            Test => self.weight_test,
-            Document => self.weight_document,
-            _ => self.weight_configuration,
-        }
-    }
-
-    /// Whether the `index`-th result (0-based) is confirmed against live bytes.
-    pub fn live_check_at(&self, index: usize) -> bool {
-        match self.live_check.as_str() {
-            "off" => false,
-            "sampled" => index.is_multiple_of(self.live_sample_every.max(1) as usize),
-            _ => true,
-        }
     }
 }
 
@@ -417,7 +306,7 @@ pub struct SettingEntry {
     pub key: String,
     pub group: String,
     pub description: String,
-    /// `boolean`, `integer`, `number`, `choice`, `text` or `words`.
+    /// `boolean`, `integer`, `choice`, `text` or `words`.
     pub kind: String,
     pub default: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -758,7 +647,6 @@ impl Parsed {
                 }),
             }
         }
-        settings.check_pairs("", &mut problems);
         (settings, problems)
     }
 
@@ -793,9 +681,6 @@ impl Parsed {
                         None,
                         None,
                     ),
-                    Limit::Float(min, max) => {
-                        ("number", Some(min), Some(max), Vec::new(), None, None)
-                    }
                     Limit::OneOf(choices) => (
                         "choice",
                         None,
@@ -1290,8 +1175,8 @@ pub fn current() -> Arc<AssistSettings> {
 mod tests {
     use super::*;
 
-    // Independently hashed compact JSON of the 74 serialized settings, in catalog order.
-    const DEFAULT_SETTINGS_DIGEST: &str = "44bb419678755e51";
+    // Independently hashed compact JSON of the 28 serialized settings, in catalog order.
+    const DEFAULT_SETTINGS_DIGEST: &str = "c9589cb131c8af54";
 
     #[test]
     fn workbench_settings_impact_pattern_refusal_preserves_revision_and_retrieval_digest() {
@@ -1604,8 +1489,8 @@ mod tests {
         assert_eq!(store.document("").revision, loaded.revision);
     }
 
-    /// AIRK 1.9 wrote these keys for the agent hooks, their sessions and the
-    /// Workbench children. AIRK 1.10 reads none of them and leaves them in the file.
+    /// AIRK 1.9 wrote these keys for the agent hooks, their sessions, the Workbench
+    /// children and version 1 of the code reads. AIRK 1.10 reads none of them and leaves them in the file.
     /// An ordinary change keeps their values. Restore All and the removal of a
     /// section delete them with the rest.
     #[test]
@@ -1614,9 +1499,9 @@ mod tests {
         let old: Map<String, Value> = serde_json::from_str(text).unwrap();
         let retired: Vec<&String> = old
             .keys()
-            .filter(|key| *key != "find.defaultLimit" && !key.starts_with('['))
+            .filter(|key| *key != "find.definitionFiles" && !key.starts_with('['))
             .collect();
-        assert_eq!(retired.len(), 116);
+        assert_eq!(retired.len(), 144);
         let (store, dir) = temp_store("retired-1-9", Some(text));
 
         let loaded = store.document("");
@@ -1634,11 +1519,14 @@ mod tests {
             !loaded
                 .entries
                 .iter()
-                .any(|e| old.contains_key(&e.key) && e.key != "find.defaultLimit")
+                .any(|e| old.contains_key(&e.key) && e.key != "find.definitionFiles")
         );
-        assert_eq!(store.resolve(Some(""), None).settings.find_default_limit, 5);
+        assert_eq!(
+            store.resolve(Some(""), None).settings.find_definition_files,
+            5
+        );
         let profile = store.resolve(Some("hooks-quiet"), None).settings;
-        assert_eq!(profile.weight_source, 0.5);
+        assert_eq!(profile.covering_max_read, 12);
         assert_eq!(std::fs::read_to_string(store.path()).unwrap(), text);
 
         let change = |key: &str| SettingsApply {
@@ -1659,10 +1547,10 @@ mod tests {
         let written = || -> Map<String, Value> {
             serde_json::from_str(&std::fs::read_to_string(store.path()).unwrap()).unwrap()
         };
-        let mut request = change("find.defaultLimit");
+        let mut request = change("find.definitionFiles");
         request.expected_revision = store.apply(&request).unwrap().revision;
         let mut expected = old.clone();
-        expected.insert("find.defaultLimit".into(), Value::from(6));
+        expected.insert("find.definitionFiles".into(), Value::from(6));
         assert_eq!(written(), expected);
 
         let section = "[profile:hooks-quiet]";
@@ -1702,7 +1590,7 @@ mod tests {
         store.set_loopback_full_text(true).unwrap();
         assert!(store.loopback_full_text());
         let doc = store.document("");
-        assert_eq!(doc.digest, "d12629835e23bd81");
+        assert_eq!(doc.digest, "ebbd54c184980de7");
         assert!(
             doc.entries
                 .iter()
@@ -1733,8 +1621,8 @@ mod tests {
     #[test]
     fn defaults_are_the_built_values_and_every_default_meets_its_limit() {
         let settings = AssistSettings::default();
-        assert_eq!(settings.find_default_limit, 8);
-        assert_eq!(settings.related_time_limit_ms, 15_000);
+        assert_eq!(settings.find_definition_files, 64);
+        assert_eq!(settings.covering_max_read, 40);
         assert_eq!(settings.map_entry_names.len(), 10);
         for spec in specs() {
             let mut probe = AssistSettings::default();
@@ -1754,30 +1642,30 @@ mod tests {
             Some(
                 r#"{
   // VS Code style
-  "find.defaultLimit": 4, /* inline */
-  "tools.roleWeights.source": 9.0,
+  "find.definitionFiles": 4, /* inline */
+  "covering.maxRead": 9000,
   "no.such": 1,
   "profile.active": "small",
-  "[profile:small]": { "tools.roleWeights.source": 0.5, "help.documents": 7, },
-  "[repository:D:\\Work\\Repo]": { "find.defaultLimit": 6 },
+  "[profile:small]": { "covering.maxRead": 12, "help.documents": 7, },
+  "[repository:D:\\Work\\Repo]": { "find.definitionFiles": 6 },
 }"#,
             ),
         );
         let global = store.resolve(Some(""), None).settings;
-        assert_eq!(global.find_default_limit, 4);
-        assert_eq!(global.weight_source, 1.0, "out of range falls back");
+        assert_eq!(global.find_definition_files, 4);
+        assert_eq!(global.covering_max_read, 40, "out of range falls back");
         let active = store.resolve(None, None);
         assert_eq!(active.profile, "small");
-        assert_eq!(active.settings.weight_source, 0.5);
+        assert_eq!(active.settings.covering_max_read, 12);
         assert_eq!(
             active.settings.help_documents, 3,
             "global only in a section is ignored"
         );
         let repo = store.resolve(Some(""), Some("D:/Work/Repo/sub")).settings;
-        assert_eq!(repo.find_default_limit, 6);
+        assert_eq!(repo.find_definition_files, 6);
         let different_case = store.resolve(Some(""), Some("D:/work/Repo/sub")).settings;
         assert_eq!(
-            different_case.find_default_limit,
+            different_case.find_definition_files,
             if cfg!(windows) { 6 } else { 4 }
         );
         let codes: Vec<_> = store
@@ -1801,12 +1689,12 @@ mod tests {
             section: String::new(),
             changes: vec![
                 SettingChange {
-                    key: "find.defaultLimit".into(),
+                    key: "find.definitionFiles".into(),
                     value: Some(Value::from(5)),
                 },
                 SettingChange {
-                    key: "find.vectorFallback".into(),
-                    value: Some(Value::from(true)),
+                    key: "covering.minName".into(),
+                    value: Some(Value::from(5)),
                 },
             ],
             restore_all: false,
@@ -1814,7 +1702,10 @@ mod tests {
         };
         let after = store.apply(&set).unwrap();
         assert!(after.exists);
-        assert_eq!(store.resolve(Some(""), None).settings.find_default_limit, 5);
+        assert_eq!(
+            store.resolve(Some(""), None).settings.find_definition_files,
+            5
+        );
         assert_eq!(
             store.apply(&set).unwrap_err().0,
             "settings_revision_changed"
@@ -1823,7 +1714,7 @@ mod tests {
             .apply(&SettingsApply {
                 expected_revision: after.revision.clone(),
                 changes: vec![SettingChange {
-                    key: "find.defaultLimit".into(),
+                    key: "find.definitionFiles".into(),
                     value: None,
                 }],
                 ..set.clone()
@@ -1832,8 +1723,8 @@ mod tests {
         let entry = |doc: &SettingsDocument, key: &str| {
             doc.entries.iter().find(|e| e.key == key).unwrap().clone()
         };
-        assert!(!entry(&one, "find.defaultLimit").stored);
-        assert!(entry(&one, "find.vectorFallback").stored);
+        assert!(!entry(&one, "find.definitionFiles").stored);
+        assert!(entry(&one, "covering.minName").stored);
         let all = store
             .apply(&SettingsApply {
                 expected_revision: one.revision.clone(),
@@ -1850,26 +1741,12 @@ mod tests {
         let bad = store.apply(&SettingsApply {
             expected_revision: all.revision.clone(),
             changes: vec![SettingChange {
-                key: "find.defaultLimit".into(),
-                value: Some(Value::from(500)),
+                key: "find.definitionFiles".into(),
+                value: Some(Value::from(5_000)),
             }],
             ..set
         });
         assert_eq!(bad.unwrap_err().0, "settings_invalid_value");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_broken_pair_falls_back_to_both_defaults() {
-        let (store, dir) = temp_store(
-            "pair",
-            Some(r#"{"find.defaultLimit": 40, "find.maxLimit": 10}"#),
-        );
-        let settings = store.resolve(Some(""), None).settings;
-        assert_eq!(
-            (settings.find_default_limit, settings.find_max_limit),
-            (8, 32)
-        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

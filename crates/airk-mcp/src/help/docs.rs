@@ -172,6 +172,20 @@ mod tests {
         assert!(docs().len() >= 20, "only {} help documents", docs().len());
     }
 
+    /// A reply names the rule of each row, and Help explains that name.
+    #[test]
+    fn every_rule_of_a_map_leads_to_its_guide() {
+        for rule in airk_core::change_map::RULES {
+            let ranked = search(rule.id);
+            assert_eq!(
+                ranked.first().map(|(doc, _)| doc.topic.id),
+                Some("map-rules"),
+                "{}",
+                rule.id
+            );
+        }
+    }
+
     #[test]
     fn help_search_ranks_everyday_questions() {
         // Each expected guide explains the action or setting named in the question.
@@ -188,6 +202,7 @@ mod tests {
             ("uninstall AIRK", "uninstall-airk"),
             ("what does this change touch", "map-change"),
             ("old command names in my scripts", "moving-to-1-10"),
+            ("why is this reference unchecked", "verify-outcomes"),
         ] {
             let ranked: Vec<_> = search(question)
                 .iter()

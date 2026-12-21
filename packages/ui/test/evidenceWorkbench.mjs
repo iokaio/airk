@@ -18,16 +18,18 @@ export const STATUS = { scope: 'group:Payments', coverage: 'complete', members: 
 export const PARTIAL = { ...STATUS, coverage: 'partial', coverage_gaps: [{ reason: 'time_budget' }] };
 export const context = (revision = 'r1') => ({ scope: 'c4', publications: NAMES.map(name => ({ index_id: id(name), revision })) });
 export const cited = (name, path, line, hash = 'h1') => ({ at: at(name, path), revision: 'r1', content_hash: hash, location: { Lines: { start: line, end: line } } });
-export const match = (path, text, hash = 'h1', name = 'Exporter') => ({ at: at(name, path), path, revision: 'r1', content_hash: hash, category: 'code', hit: 'text', text, verification: 'matched', citation: cited(name, path, 3, hash) });
+export const match = (path, text, hash = 'h1', name = 'Exporter') => ({ at: at(name, path), path, revision: 'r1', content_hash: hash, category: 'code', hit: 'text', text, citation: cited(name, path, 3, hash) });
 const reply = (op, output, more) => ({ kind: 'ok', value: { status: STATUS, result: { op, output }, context: context(), ...more } });
-export const found = (results, more = {}, output = {}) => reply('search', { results, total: { kind: 'at_least', count: 40 }, ...output }, more);
+/** Every cited file once, as the service reports it beside the rows. */
+const checked = results => [...new Map(results.map(row => [JSON.stringify(row.at), { at: row.at, check: 'matched' }])).values()];
+export const found = (results, more = {}, output = {}) => reply('search', { results, total: { kind: 'at_least', count: 40 }, verification: checked(results), ...output }, more);
 export const symbol = (name, path, text) => ({ kind: 'symbol', at: at(name, path), location: { Lines: { start: 3, end: 3 } }, name: text });
 export const related = (more = {}) => ({
   role: 'edit_site', support: 'candidate', basis: 'inferred', subject: symbol('Exporter', 'a.rs', 'date'), relation: 'produces', target: { state: 'unresolved', written: 'x' }, condition: null,
   rule: { id: 'map.binding', version: 1 }, citations: [cited('Exporter', 'a.rs', 3)], target_citations: [], missing: [{ gap: 'ambiguous', evidence: 'binding', check: 'read_source' }], ...more,
 });
 export const mapped = (relationships, output = {}, more = {}) =>
-  reply('map', { schema: 'airk.agent.related/2', targets: [], relationships, total: { kind: 'exact', count: relationships.length }, missing: [], filtered: { hidden: 0, roles: [] }, rules: [], ...output }, more);
+  reply('map', { schema: 'airk.agent.related/2', targets: [], relationships, total: { kind: 'exact', count: relationships.length }, missing: [], filtered: { hidden: 0, roles: [] }, rules: [], verification: [], ...output }, more);
 export const overview = (claims = [], more = {}) => reply('overview', { schema: 'airk.profile/1', member_total: { kind: 'exact', count: 3 }, claims, sections: [] }, more);
 /** One file as the service answers it: its context names the folder that holds the file, and no other. */
 export const file = (path, text, name = 'Exporter', output = {}, more = {}) => reply('read', {

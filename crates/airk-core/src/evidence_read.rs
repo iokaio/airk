@@ -15,6 +15,13 @@ use crate::{
         document::{DocumentReply, DocumentRequest},
         tools::MAX_QUERY_BYTES,
     },
+    change_map::{
+        ChangeMapReply, ChangeMapRequest,
+        member::{MemberMap, MemberMapAsk},
+    },
+    evidence_reference::{
+        EvidenceReference, InvalidReference, PublishedPlace, VerifyInput, VerifyOutput, belongs,
+    },
     evidence_report::{CoverageGap, EvidenceCitation, ReadStatus},
     group_review::RuleReview,
     identity::{RevisionToken, Sha256Digest, framed_digest},
@@ -22,7 +29,7 @@ use crate::{
     index_freshness::{FolderFreshness, RefreshAttempt},
     location_selection::{Location, LocationRequest},
     location_tree::{RequestedLimits, TreeRoot},
-    project_profile::{MemberOverview, MemberProfile, ProfileReply, ProfileRequest},
+    project_profile::{CitedSource, MemberOverview, MemberProfile, ProfileReply, ProfileRequest},
     read_attempt::ReadAttemptBudget,
     read_continuation::{self, ReadLimits},
     read_scope::{EvidenceBase, MemberPublication, ReadAudience},
@@ -56,12 +63,16 @@ pub const MAX_DEPTH: u32 = 512;
 pub const SEARCH_ALLOWANCE: Duration = Duration::from_secs(125);
 pub const READ_ALLOWANCE: Duration = Duration::from_secs(5);
 pub const OVERVIEW_ALLOWANCE: Duration = Duration::from_secs(125);
+pub const MAP_ALLOWANCE: Duration = Duration::from_secs(125);
+pub const VERIFY_ALLOWANCE: Duration = Duration::from_secs(65);
 pub const DELIVERY_ALLOWANCE: Duration = Duration::from_secs(10);
 
 /// Defaults and ceilings of `limits`, per operation.
 pub const SEARCH_TIME_MS: u64 = 120_000;
 pub const READ_TIME_MS: u64 = 5_000;
 pub const OVERVIEW_TIME_MS: u64 = 120_000;
+pub const MAP_TIME_MS: u64 = 120_000;
+pub const VERIFY_TIME_MS: u64 = 60_000;
 pub const DEFAULT_REPLY_BYTES: u64 = 256 * 1024;
 pub const MIN_REPLY_BYTES: u64 = 16 * 1024;
 pub const MAX_REPLY_BYTES: u64 = 1024 * 1024;
@@ -83,7 +94,8 @@ pub struct EvidenceReadRequest {
     pub continuation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ReadContext>,
-    /// The refresh that finished just before this first page: one job for
+    /// The refresh that finished just before this first page of a search or a
+    /// map: one job for
     /// each folder of the base, in ascending `index_id` order. It dates the
     /// reply for 60 seconds after its last job ended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -116,6 +128,8 @@ pub enum EvidenceOperation {
     Search(SearchInput),
     Read(ReadInput),
     Overview(ProfileRequest),
+    Map(ChangeMapRequest),
+    Verify(VerifyInput),
 }
 
 impl EvidenceOperation {
@@ -124,6 +138,8 @@ impl EvidenceOperation {
             Self::Search(_) => "search",
             Self::Read(_) => "read",
             Self::Overview(_) => "overview",
+            Self::Map(_) => "map",
+            Self::Verify(_) => "verify",
         }
     }
 
@@ -134,6 +150,8 @@ impl EvidenceOperation {
             Self::Search(_) => "search",
             Self::Read(_) => crate::tool_names::READ_DOCUMENT,
             Self::Overview(_) => "overview",
+            Self::Map(_) => "map",
+            Self::Verify(_) => "verify",
         }
     }
 
@@ -142,6 +160,8 @@ impl EvidenceOperation {
             Self::Search(_) => SEARCH_ALLOWANCE,
             Self::Read(_) => READ_ALLOWANCE,
             Self::Overview(_) => OVERVIEW_ALLOWANCE,
+            Self::Map(_) => MAP_ALLOWANCE,
+            Self::Verify(_) => VERIFY_ALLOWANCE,
         }
     }
 
@@ -152,6 +172,8 @@ impl EvidenceOperation {
             Self::Search(_) => SEARCH_TIME_MS,
             Self::Read(_) => READ_TIME_MS,
             Self::Overview(_) => OVERVIEW_TIME_MS,
+            Self::Map(_) => MAP_TIME_MS,
+            Self::Verify(_) => VERIFY_TIME_MS,
         };
         let limits = ReadLimits {
             time_ms: limits.time_ms.unwrap_or(ceiling),
@@ -224,15 +246,26 @@ fn page<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
 }
 
 /// Read one indexed file: a text file by its lines, or a document with T10's
-/// selectors. `folder` qualifies the path when more than one member of the
-/// base could hold it. A document's excerpt token travels in the request's
+/// selectors. Exactly one of `path` and `ref` names it. A reference already
+/// names its folder and its passage, so it stands without any other selector.
+/// `folder` qualifies a path when more than one member of the base could hold
+/// it. A document's excerpt token travels in the request's
 /// `continuation`; a code read has none and asks for its next lines instead.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadInput {
     #[serde(default, deserialize_with = "folder")]
     pub folder: Option<String>,
-    pub path: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    /// A reference that an earlier reply gave beside a citation. The cited
+    /// passage is read only while the indexed file has the cited content.
+    #[serde(default, rename = "ref")]
+    pub reference: Option<String>,
+    /// The outline of the file: its definitions, or its headings, slides,
+    /// tables and sheets. It has pages and stands without any other selector.
+    #[serde(default)]
+    pub outline: bool,
     /// The lines of a code file, or of a document that is stored and cited by
     /// lines. Absent reads a code file from line 1. Refused together
     /// with a document selector.
@@ -303,14 +336,29 @@ impl ReadInput {
     }
 
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.path != ".", EvidenceRefused::InvalidArguments);
+        let passage = self.lines.is_some() || self.selects_document();
+        ensure!(
+            self.path.is_some() != self.reference.is_some()
+                && !(self.outline && (passage || self.detail)),
+            EvidenceRefused::InvalidArguments
+        );
+        if let Some(reference) = &self.reference {
+            ensure!(
+                self.folder.is_none() && !passage && !self.outline,
+                EvidenceRefused::InvalidArguments
+            );
+            EvidenceReference::parse(reference).map_err(EvidenceRefused::from)?;
+            return Ok(());
+        }
+        let path = self.path.clone().unwrap_or_default();
+        ensure!(path != ".", EvidenceRefused::InvalidArguments);
         if let Some(lines) = &self.lines {
             ensure!(
                 !self.selects_document() && lines.validate(),
                 EvidenceRefused::InvalidArguments
             );
         }
-        self.document(self.path.clone(), None).validate()
+        self.document(path, None).validate()
     }
 }
 
@@ -333,12 +381,14 @@ impl LineSpan {
     }
 }
 
-/// The output of `read`: one code span or one T10 document reply.
+/// The output of `read`: one code span, one T10 document reply or one page of
+/// an outline.
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReadOutput {
     Code(Box<CodeRead>),
     Document(#[serde(deserialize_with = "closed_document")] Box<DocumentReply>),
+    Outline(Box<OutlineRead>),
 }
 
 /// A document reply with nothing this version does not know, at any depth.
@@ -376,6 +426,52 @@ pub struct CodeRead {
     pub verification: SourceCheckState,
     /// The delivered span as one citation.
     pub citation: EvidenceCitation,
+    /// The reference to `citation`.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+}
+
+/// The producer of an outline's entries and their order. A page token binds it.
+pub const OUTLINE_VERSION: &str = "airk.evidence.outline/1";
+/// Entries of one outline page.
+pub const OUTLINE_PAGE: u32 = 100;
+/// The longest outline that the pages reach. A longer one is cut there.
+pub const MAX_OUTLINE_ENTRIES: u32 = 8_192;
+
+/// One page of the outline of an indexed file, in the order of the file. A
+/// file without definitions, headings or other parts has an empty outline,
+/// which is a success.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineRead {
+    pub at: Location,
+    /// The indexed spelling.
+    pub path: String,
+    pub language: String,
+    pub revision: RevisionToken,
+    pub content_hash: Sha256Digest,
+    pub entries: Vec<OutlineEntry>,
+    /// Entries of the whole outline.
+    pub total: ResultTotal,
+    /// The live source check of this file.
+    pub verification: SourceCheckState,
+}
+
+/// One definition of a code file, or one heading, slide, table or worksheet
+/// of a document.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineEntry {
+    /// How deep the entry lies in the outline, from 0.
+    pub level: u32,
+    /// The parser's kind of a definition, or `heading`, `slide`, `table` or
+    /// `sheet`.
+    pub kind: String,
+    /// The name as indexed. It is text of the file.
+    pub name: String,
+    pub citation: EvidenceCitation,
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
 }
 
 /// The bindings a later page or batch line sends back unchanged. It grants
@@ -415,6 +511,7 @@ impl ReadContext {
 pub struct EvidenceReadReply {
     #[serde(deserialize_with = "crate::evidence_report::evidence_status")]
     pub status: ReadStatus,
+    #[serde(deserialize_with = "referenced")]
     pub result: EvidenceResult,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuation: Option<String>,
@@ -433,6 +530,33 @@ pub enum EvidenceResult {
     Search(SearchOutput),
     Read(Box<ReadOutput>),
     Overview(Box<ProfileReply>),
+    Map(Box<ChangeMapReply>),
+    Verify(Box<VerifyOutput>),
+}
+
+/// Every reference in a reply belongs to the citation beside it. A map and an
+/// answer to `verify` check their own.
+fn referenced<'de, D: Deserializer<'de>>(deserializer: D) -> Result<EvidenceResult, D::Error> {
+    let result = EvidenceResult::deserialize(deserializer)?;
+    let holds = match &result {
+        EvidenceResult::Search(found) => found
+            .results
+            .iter()
+            .all(|row| belongs(row.reference.as_deref(), row.citation.as_ref())),
+        EvidenceResult::Read(read) => match read.as_ref() {
+            ReadOutput::Code(code) => belongs(code.reference.as_deref(), Some(&code.citation)),
+            ReadOutput::Document(_) => true,
+            ReadOutput::Outline(outline) => outline
+                .entries
+                .iter()
+                .all(|entry| belongs(entry.reference.as_deref(), Some(&entry.citation))),
+        },
+        EvidenceResult::Overview(_) | EvidenceResult::Map(_) => true,
+        EvidenceResult::Verify(answer) => answer.validate().is_ok(),
+    };
+    holds
+        .then_some(result)
+        .ok_or_else(|| D::Error::custom("a reference does not belong to its citation"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -443,6 +567,8 @@ pub struct SearchOutput {
     /// Present when the filters hid matches that the selection holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filtered: Option<FilterNotice>,
+    /// The state of each file of these results at delivery, in location order.
+    pub verification: Vec<CitedSource>,
 }
 
 /// What the filters of this query left out of the selection's matches.
@@ -490,11 +616,11 @@ pub struct SearchResult {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<EnclosingDefinition>,
-    /// The live source check of this location, when it ran.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verification: Option<SourceCheckState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub citation: Option<EvidenceCitation>,
+    /// The reference to `citation`.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
 }
 
 /// One original locator as an order: the kind of locator, then its ordinals
@@ -652,6 +778,19 @@ pub enum EvidenceRefused {
     /// start or deliver. The same request may be sent again with a new
     /// attempt.
     ReadAttemptExpired,
+    /// The reference is too long, damaged, incomplete or of another version.
+    /// Its text alone decides that.
+    ReferenceInvalid,
+    /// The indexed file no longer has the content that the reference names.
+    ReferenceChanged,
+    /// The reference names nothing inside this selection.
+    ReferenceNotFound,
+}
+
+impl From<InvalidReference> for EvidenceRefused {
+    fn from(_: InvalidReference) -> Self {
+        Self::ReferenceInvalid
+    }
 }
 
 impl EvidenceRefused {
@@ -678,6 +817,9 @@ impl EvidenceRefused {
             Self::BriefScopeTooLarge => "brief_scope_too_large",
             Self::ScopedReadUnavailable => "scoped_read_unavailable",
             Self::ReadAttemptExpired => "read_attempt_expired",
+            Self::ReferenceInvalid => "reference_invalid",
+            Self::ReferenceChanged => "reference_changed",
+            Self::ReferenceNotFound => "reference_not_found",
         }
     }
 
@@ -694,6 +836,8 @@ impl EvidenceRefused {
             // The size of what the agent asked for, which it may know.
             Self::BriefScopeTooLarge => self,
             Self::ReadContextChanged | Self::ReadAttemptExpired => self,
+            // The text the agent sent, and a file that it may read.
+            Self::ReferenceInvalid | Self::ReferenceChanged => self,
             _ => Self::ScopedReadUnavailable,
         }
     }
@@ -720,7 +864,7 @@ impl EvidenceRefused {
     }
 }
 
-const ALL: [EvidenceRefused; 20] = [
+const ALL: [EvidenceRefused; 23] = [
     EvidenceRefused::LocationMalformed,
     EvidenceRefused::InvalidArguments,
     EvidenceRefused::ScopeRequired,
@@ -741,6 +885,9 @@ const ALL: [EvidenceRefused; 20] = [
     EvidenceRefused::BriefScopeTooLarge,
     EvidenceRefused::ScopedReadUnavailable,
     EvidenceRefused::ReadAttemptExpired,
+    EvidenceRefused::ReferenceInvalid,
+    EvidenceRefused::ReferenceChanged,
+    EvidenceRefused::ReferenceNotFound,
 ];
 
 impl fmt::Display for EvidenceRefused {
@@ -778,6 +925,11 @@ impl fmt::Display for EvidenceRefused {
             Self::ReadAttemptExpired => {
                 "the call's time ran out before the read. Send it again with a new attempt"
             }
+            Self::ReferenceInvalid => "the reference is damaged, incomplete or of another version",
+            Self::ReferenceChanged => {
+                "the indexed file no longer has the cited content. Verify the reference to see its state"
+            }
+            Self::ReferenceNotFound => "the reference names nothing in this selection",
         })
     }
 }
@@ -851,12 +1003,25 @@ impl EvidenceReadRequest {
         let limits = self.operation.settle(self.limits)?;
         match &self.operation {
             EvidenceOperation::Search(input) => input.check_terms()?,
-            EvidenceOperation::Read(input) => input
-                .validate()
-                .map_err(|_| EvidenceRefused::InvalidArguments)?,
+            EvidenceOperation::Read(input) => {
+                input.validate().map_err(|error| {
+                    error
+                        .downcast::<EvidenceRefused>()
+                        .unwrap_or(EvidenceRefused::InvalidArguments)
+                })?;
+            }
             EvidenceOperation::Overview(input) => input
                 .validate()
                 .map_err(|_| EvidenceRefused::InvalidArguments)?,
+            // Decoding checked the form of a map.
+            EvidenceOperation::Map(_) => {}
+            EvidenceOperation::Verify(input) => {
+                EvidenceReference::parse(&input.reference)?;
+                // One answer has no pages.
+                if self.continuation.is_some() {
+                    return Err(EvidenceRefused::InvalidArguments);
+                }
+            }
         }
         if let Some(context) = &self.context {
             context
@@ -866,14 +1031,17 @@ impl EvidenceReadRequest {
         if !self.refresh.is_empty()
             && (self.continuation.is_some()
                 || self.context.is_some()
-                || !matches!(self.operation, EvidenceOperation::Search(_))
+                || !matches!(
+                    self.operation,
+                    EvidenceOperation::Search(_) | EvidenceOperation::Map(_)
+                )
                 || self.locations != LocationRequest::default()
                 || !self
                     .refresh
                     .is_sorted_by(|one, next| one.index_id < next.index_id))
         {
-            // A refresh is only for a whole base, on a first search page,
-            // and names each folder once.
+            // A refresh is only for a whole base, on the first page of a
+            // search or a map, and names each folder once.
             return Err(EvidenceRefused::InvalidArguments);
         }
         Ok(limits)
@@ -957,6 +1125,16 @@ pub enum MemberOperation {
         /// shape. The output is paged or cut at it, never refused for size
         /// while one line or one excerpt byte fits.
         payload_bytes: u64,
+        /// What a reference names. The read is refused once the indexed file
+        /// has other content, and the passage is the cited one.
+        cited: Option<Box<CitedPassage>>,
+    },
+    /// One page of the outline of one file by its published spelling.
+    Outline {
+        path: String,
+        start: u32,
+        count: u32,
+        payload_bytes: u64,
     },
     /// Whether `selection` holds a published file at each of these places, in
     /// the same order. The resolver asks this when more than one folder or
@@ -971,6 +1149,23 @@ pub enum MemberOperation {
     },
     /// The member's claims, no further than the page needs.
     Overview(Box<MemberOverview>),
+    /// One batch of the lookups that a map asks for.
+    Map(Box<MemberMapAsk>),
+    /// The state of one cited file at its place.
+    CitedFile {
+        at: Location,
+        content_hash: Sha256Digest,
+    },
+    /// The files of the selection that have this content.
+    Copies { content_hash: Sha256Digest },
+}
+
+/// The passage that a reference names, with the content it was cited in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CitedPassage {
+    pub content_hash: Sha256Digest,
+    pub location: crate::DocumentLocation,
 }
 
 /// What a document excerpt token is bound to beside the publication and the
@@ -1014,6 +1209,46 @@ pub struct MemberSearch {
     /// may continue from it.
     pub stable: bool,
     pub filtered: Option<FilterNotice>,
+    /// The live check of each file of `hits`, in location order.
+    pub verification: Vec<CitedSource>,
+}
+
+/// Files that share one content, at most this many named.
+pub const MAX_NAMED_COPIES: usize = 2;
+
+/// What one member knows of a cited file at its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CitedFileState {
+    /// The live file has the cited content.
+    Matched,
+    Changed,
+    /// The index holds the file, and nothing lies at its place now.
+    Gone,
+    /// The index does not hold the place, and nothing lies there.
+    Absent,
+    /// The index does not hold the place, so nothing there was read. What lies
+    /// there, if anything, is not told.
+    NotIndexed,
+    /// Nothing proves its state.
+    Unchecked,
+}
+
+/// The files of one member that have the asked content.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemberCopies {
+    /// The first [`MAX_NAMED_COPIES`] files, in location order, that hold the
+    /// content now.
+    pub places: Vec<PublishedPlace>,
+    pub count: u32,
+    /// Every file of the selection was compared, and every one that the index
+    /// names was checked live.
+    pub complete: bool,
+    /// The live check found a file that the index lists with the content
+    /// changed or gone, so the index of this folder is not current.
+    #[serde(default)]
+    pub contradicted: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1024,6 +1259,9 @@ pub enum MemberOutput {
     /// One answer per place of [`MemberOperation::Locate`].
     Located(Vec<bool>),
     Overview(Box<MemberProfile>),
+    Map(Box<MemberMap>),
+    CitedFile(CitedFileState),
+    Copies(MemberCopies),
 }
 
 /// What one worker read, from exactly one publication.

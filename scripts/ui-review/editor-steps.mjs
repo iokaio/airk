@@ -46,15 +46,8 @@ const REVISIONS = `[...document.querySelectorAll('.ev dialog[open] dt')].flatMap
 /**
  * `cli(...args)` gives the `data` of one public command. `journey` names what the service holds:
  * `scope` (`group:Payments`), `question`, `target`, and for Map change `folder`, `source`, `line` and `symbol`.
- * `unserved` holds `map` when this service does not answer Map change yet. Then the page has to say so.
  */
 export function editorSteps(cli, journey) {
-  const unserved = new Set(journey.unserved);
-  /** The page says that the service does not serve this view, and the CLI is refused too. */
-  async function notServed({ user, browser }, name, ...command) {
-    await workbenchSteps(user, browser).see(`${name} is not yet available`);
-    await assert.rejects(cli(...command), `The CLI answers ${command[0]}, so it is no longer unserved`);
-  }
   const names = async () => (await cli('folder', 'list')).folders.map(({ index }) => index.name);
   /** A narrow page shows the preview in the place of the list. */
   async function backToList({ user, browser }) {
@@ -90,7 +83,6 @@ export function editorSteps(cli, journey) {
   }
   /** The map on the page is a map with evidence, and the same one as the CLI's. */
   async function mapped(page, target, scope) {
-    if (unserved.has('map')) return notServed(page, 'Map change', 'map', target, '--in', scope);
     const answer = await cli('map', target, '--in', scope), { relationships } = answer;
     assert.ok(relationships.length, `The CLI maps nothing for ${target}. Choose another symbol.`);
     assert.deepEqual(await page.browser.evaluate(ROWS), relationships.map(related(answer)), 'Map change and the CLI show the same roles and places in the same order');

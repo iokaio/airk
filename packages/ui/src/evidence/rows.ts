@@ -40,7 +40,7 @@ export const sourceIcon = ({ at, location }: Pick<Source, 'at' | 'location'>): I
   : 'Slide' in location ? 'slide' : 'WorksheetRow' in location ? 'sheet' : 'document';
 const iconFor = (icon: IconName, path: string): IconName => icon === 'document' && SHEET.test(path) ? 'sheet' : icon;
 
-export function searchRow(result: SearchResult, status: ReadStatus, key: number): EvidenceRow {
+export function searchRow(result: SearchResult, checks: readonly CitedSource[], status: ReadStatus, key: number): EvidenceRow {
   const cited = result.citation ?? { at: result.at, revision: result.revision, content_hash: result.content_hash, location: null };
   // `path` is how a request names this file. It is taken from the reply, never put together here.
   const source: Source = { ...cited, spelled: result.path };
@@ -49,11 +49,11 @@ export function searchRow(result: SearchResult, status: ReadStatus, key: number)
     key, identity: JSON.stringify([citationKey(source), result.hit, result.text ?? null, result.definition ?? null]), source, others: [], otherChecks: [], category: result.category, role: null,
     label: fileName(result.at.path), tone, icon: iconFor(icon, result.at.path),
     text: result.text ?? result.path, quoted: result.category !== 'documents', folder: folderName(status, result.at.index_id), reason: matchReason(result),
-    check: result.verification ?? null,
+    check: checkOf(checks, result.at),
   };
 }
 
-export function mapRow(row: Relationship, checks: readonly CitedSource[] | null, status: ReadStatus, key: number): EvidenceRow {
+export function mapRow(row: Relationship, checks: readonly CitedSource[], status: ReadStatus, key: number): EvidenceRow {
   const [source = null, ...more] = row.citations as Source[], others: Source[] = [...more, ...row.target_citations];
   const [tone, icon] = ROLE_LOOK[row.role] ?? ROLE_LOOK.compatibility;
   const at: Location = source?.at ?? row.subject.at;

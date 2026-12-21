@@ -1675,8 +1675,8 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
         expected_revision: "1111111111111111".into(),
         section: section.into(),
         changes: vec![SettingChange {
-            key: "find.vectorFallback".into(),
-            value: Some(json!(false)),
+            key: "covering.maxRead".into(),
+            value: Some(json!(40)),
         }],
         restore_all: false,
         remove_section: false,
@@ -1696,9 +1696,9 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
             "section": section,
             "digest": "3333333333333333",
             "entries": [{
-                "key": "find.vectorFallback", "group": "find_code",
-                "description": "Vector fallback", "kind": "boolean",
-                "default": false, "value": true, "stored": false, "global_only": false
+                "key": "covering.maxRead", "group": "Covering tests",
+                "description": "Candidate test files read.", "kind": "integer",
+                "default": 40, "value": 12, "stored": false, "global_only": false
             }],
             "sections": [{"name": section, "kind": "profile", "values": {}}],
             "problems": []

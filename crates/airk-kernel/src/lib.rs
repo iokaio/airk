@@ -9,12 +9,11 @@ use airk_ingest::IndexReport;
 pub use airk_store::current::CurrentGateContention;
 
 mod agent_assist;
-#[cfg(all(debug_assertions, feature = "test-support"))]
-pub use agent_assist::fixture_clock as agent_code_fixture_clock;
 /// Agent settings for one read (decision A14): `with_assist(resolved, || ...)`.
 pub use agent_assist::with_assist;
 pub use airk_ingest::syntax::rust_failure_link;
 pub mod analysis;
+pub mod change_map;
 pub mod changes;
 pub mod combined_reads;
 pub mod compression;

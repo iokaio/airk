@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The native identity of one source root: which directory object a path names,
-//! not only which path. [`RootIdentity::of`] reads it for a path. On Windows
-//! `RootIdentity::of_opened` reads the same values from a directory that the
+//! not only which path. [`RootIdentity::of`] reads it for a path, and
+//! [`RootIdentity::of_opened`] reads the same values from a directory that the
 //! caller holds open. [`RootIdentity::same`] is the only comparison.
 //!
 //! Limits by system:
@@ -57,10 +57,9 @@ impl RootIdentity {
     }
 
     /// The identity of a directory that the caller holds open, whatever its
-    /// earlier path names by now. `canonical` is the path that Windows gives for
-    /// this handle, spelled as `canonicalize` does. The handle needs the right to
-    /// read attributes.
-    #[cfg(windows)]
+    /// earlier path names by now. `canonical` is the path that the system gives
+    /// for this handle, spelled as `canonicalize` does. On Windows the handle
+    /// needs the right to read attributes.
     pub fn of_opened(directory: &fs::File, canonical: &Path) -> Result<Self> {
         Self::new(canonical, native_opened(directory)?)
     }
@@ -121,9 +120,18 @@ type Native = (u64, u128, fs::Metadata);
 /// This does not open the directory.
 #[cfg(unix)]
 fn native(path: &Path) -> Result<Native> {
+    Ok(numbered(fs::symlink_metadata(path)?))
+}
+
+#[cfg(unix)]
+fn native_opened(directory: &fs::File) -> Result<Native> {
+    Ok(numbered(directory.metadata()?))
+}
+
+#[cfg(unix)]
+fn numbered(metadata: fs::Metadata) -> Native {
     use std::os::unix::fs::MetadataExt;
-    let metadata = fs::symlink_metadata(path)?;
-    Ok((metadata.dev(), metadata.ino().into(), metadata))
+    (metadata.dev(), metadata.ino().into(), metadata)
 }
 
 #[cfg(windows)]

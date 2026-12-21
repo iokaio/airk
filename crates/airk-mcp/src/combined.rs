@@ -107,16 +107,6 @@ impl std::fmt::Display for InvalidAgentCodeArguments {
 
 impl std::error::Error for InvalidAgentCodeArguments {}
 
-/// Parse and validate agent inputs before selecting any worker. Combined
-/// controls are handled by the combined frontend and never reach this parser.
-pub fn agent_code_arguments(
-    tool: &str,
-    args: &serde_json::Map<String, Value>,
-) -> Result<airk_core::combined_reads::agent_evidence::AgentCodeRequest, InvalidAgentCodeArguments>
-{
-    parse_agent_code_arguments(tool, args).map_err(|_| InvalidAgentCodeArguments)
-}
-
 /// 1 to `max` bytes of text once trimmed, with no NUL.
 fn present(text: &str, max: usize) -> bool {
     let trimmed = text.trim();
@@ -134,14 +124,7 @@ pub fn find_code_arguments(
     use airk_core::agent_assist::tools::{FindRequest, MAX_QUERY_BYTES};
     let parsed: crate::FindCodeArgs = serde_json::from_value(Value::Object(args.clone()))
         .map_err(|_| InvalidAgentCodeArguments)?;
-    let full_reply = matches!(
-        parsed.response.response_mode,
-        None | Some(crate::response::ResponseMode::Full)
-    ) && matches!(
-        parsed.response.reply_detail,
-        None | Some(airk_core::reply::ReplyDetail::Rich)
-    ) && args.get("include_status") != Some(&Value::Bool(false));
-    let accepted = full_reply
+    let accepted = full_reply(&parsed.response, args)
         && present(&parsed.query, MAX_QUERY_BYTES)
         && parsed.path.as_deref().is_none_or(|path| {
             path.is_empty() || airk_core::index_catalog::relative_path(path, false).is_ok()
@@ -159,41 +142,51 @@ pub fn find_code_arguments(
     })
 }
 
-fn parse_agent_code_arguments(
-    tool: &str,
+/// The closed `related_code` arguments, which the service's evidence executor
+/// runs as one map, and the time that they allow it. The response controls
+/// follow the rule of [`find_code_arguments`].
+pub fn related_code_arguments(
     args: &serde_json::Map<String, Value>,
-) -> anyhow::Result<airk_core::combined_reads::agent_evidence::AgentCodeRequest> {
+) -> Result<(airk_core::change_map::ChangeMapRequest, Option<u64>), InvalidAgentCodeArguments> {
     use airk_core::{
-        agent_assist::tools::{MAX_CHANGE_BYTES, RelatedRequest},
-        combined_reads::agent_evidence::{AgentCodeOperation, AgentCodeRequest},
+        agent_assist::tools::Purpose,
+        change_map::{ChangeMapRequest, ChangeSubject},
+        project_profile::RelationshipFocus,
+        result_page::{MAP_PAGE, ResultFilters, ResultOrder},
     };
-    use anyhow::{Context, ensure};
-    let arguments = Value::Object(args.clone());
-    match AgentCodeOperation::from_tool(tool).context("unknown agent code operation")? {
-        AgentCodeOperation::RelatedCode => {
-            let parsed: crate::RelatedCodeArgs = serde_json::from_value(arguments)?;
-            ensure!(
-                matches!((&parsed.target, &parsed.change),
-                (Some(target), None) if present(target, 4096))
-                    || matches!((&parsed.target, &parsed.change),
-                (None, Some(change)) if present(change, MAX_CHANGE_BYTES)),
-                "invalid related target or change"
-            );
-            ensure!(
-                parsed
-                    .deadline_ms
-                    .is_none_or(|ms| (1..=30_000).contains(&ms)),
-                "invalid related deadline"
-            );
-            Ok(AgentCodeRequest::RelatedCode(RelatedRequest {
-                target: parsed.target,
-                change: parsed.change,
-                purpose: parsed.purpose,
-                deadline_ms: parsed.deadline_ms,
-                detail: parsed.detail,
-            }))
-        }
+    let parsed: crate::RelatedCodeArgs = serde_json::from_value(Value::Object(args.clone()))
+        .map_err(|_| InvalidAgentCodeArguments)?;
+    let subject = match (parsed.target, parsed.change) {
+        (Some(target), None) => ChangeSubject::Target { target },
+        (None, Some(change)) => ChangeSubject::Change { change },
+        _ => return Err(InvalidAgentCodeArguments),
+    };
+    if !full_reply(&parsed.response, args) || parsed.deadline_ms == Some(0) {
+        return Err(InvalidAgentCodeArguments);
     }
+    let request = ChangeMapRequest {
+        subject,
+        focus: (parsed.purpose == Some(Purpose::Trace)).then_some(RelationshipFocus::Trace),
+        filters: ResultFilters::default(),
+        order: ResultOrder::default(),
+        limit: parsed.limit.unwrap_or(MAP_PAGE as u32),
+    };
+    // Decoding checks the form of a map, so the request goes through it.
+    let request = serde_json::to_value(request)
+        .and_then(serde_json::from_value)
+        .map_err(|_| InvalidAgentCodeArguments)?;
+    Ok((request, parsed.deadline_ms))
+}
+
+/// Whether the one full reply already satisfies the response controls.
+fn full_reply(response: &crate::ResponseArgs, args: &serde_json::Map<String, Value>) -> bool {
+    matches!(
+        response.response_mode,
+        None | Some(crate::response::ResponseMode::Full)
+    ) && matches!(
+        response.reply_detail,
+        None | Some(airk_core::reply::ReplyDetail::Rich)
+    ) && args.get("include_status") != Some(&Value::Bool(false))
 }
 
 /// Parse the same closed native handler inputs before admitting any member.
@@ -347,7 +340,7 @@ fn validate_arguments(
             find_code_arguments(args)?;
         }
         "related_code" => {
-            agent_code_arguments(tool, args)?;
+            related_code_arguments(args)?;
         }
         "covering_tests" if window => {
             typed!(crate::CoveringTestsArgs);
@@ -381,24 +374,46 @@ fn validate_arguments(
 mod tests {
     use super::*;
 
+    /// The old Related arguments become one map. A subject that is missing,
+    /// doubled or blank, a cursor of version 1 and every private or weaker
+    /// control are refused with one code.
     #[test]
-    fn retained_agent_cursor_is_refused_with_the_native_argument_code() {
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../../fixtures/wire/workbench_scope_evidence_cases.json"
-        ))
+    fn related_arguments_become_one_map_or_are_refused() {
+        let map = |args: Value| related_code_arguments(args.as_object().unwrap());
+        let (request, time_ms) = map(json!({"target":"src/csv.rs:12"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            json!({"subject":{"kind":"target","target":"src/csv.rs:12"}, "focus":null,
+                "filters":{}, "order":"best", "limit":4})
+        );
+        assert_eq!(time_ms, None);
+        let (request, time_ms) = map(json!({"change":"rename it", "purpose":"trace", "limit":9,
+            "deadline_ms":250, "detail":true, "response_mode":"full"}))
         .unwrap();
-        let case = fixture["cases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|case| case["name"] == "cursor_input_is_refused")
-            .unwrap();
-        let tool = case["input"]["operation"].as_str().unwrap();
-        let mut args = case["input"]["request"].as_object().unwrap().clone();
-        let refusal = agent_code_arguments(tool, &args).unwrap_err();
-        assert_eq!(refusal.to_string(), case["expected"]["error"]);
-        assert!(args.remove("cursor").is_some());
-        agent_code_arguments(tool, &args).unwrap();
+        assert_eq!(
+            serde_json::to_value(&request).unwrap()["subject"],
+            json!({"kind":"change","change":"rename it"})
+        );
+        assert_eq!(
+            serde_json::to_value(&request).unwrap()["focus"],
+            json!("trace")
+        );
+        assert_eq!((request.limit, time_ms), (9, Some(250)));
+        for refused in [
+            json!({}),
+            json!({"target":"a","change":"b"}),
+            json!({"target":" "}),
+            json!({"target":"a","cursor":"c"}),
+            json!({"target":"a","limit":0}),
+            json!({"target":"a","limit":33}),
+            json!({"target":"a","deadline_ms":0}),
+            json!({"target":"a","response_mode":"compact"}),
+            json!({"target":"a","include_status":false}),
+            json!({"target":"a","assist_hook":true}),
+        ] {
+            let refusal = map(refused.clone()).expect_err(&refused.to_string());
+            assert_eq!(refusal.to_string(), "invalid_native_arguments");
+        }
     }
 
     /// The old Find arguments pass only when the one full reply already

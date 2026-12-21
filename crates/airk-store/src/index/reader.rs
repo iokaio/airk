@@ -758,6 +758,41 @@ impl IndexReader {
         Ok(())
     }
 
+    /// Whether the file of this row carries the selector.
+    pub(crate) fn carries(&self, selector: &Selector, file: i64) -> Result<bool> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT 1 FROM selectors WHERE kind=?1 AND value=?2 AND file_id=?3")?;
+        Ok(statement.exists(params![selector.kind as u8, selector.value, file])?)
+    }
+
+    /// The rows of the files that carry the selector, in row order and with
+    /// nothing joined or sorted, until `visit` returns false.
+    pub(crate) fn carriers(
+        &self,
+        selector: &Selector,
+        mut visit: impl FnMut(i64) -> Result<bool>,
+    ) -> Result<()> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT file_id FROM selectors WHERE kind=?1 AND value=?2 ORDER BY file_id",
+        )?;
+        let mut rows = statement.query(params![selector.kind as u8, selector.value])?;
+        while let Some(row) = rows.next()? {
+            if !visit(row.get(0)?)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// The path of one file row.
+    pub(crate) fn path_of(&self, file: i64) -> Result<String> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT path FROM files WHERE id=?1")?;
+        Ok(statement.query_row([file], |row| row.get(0))?)
+    }
+
     /// The citation units of one file, as each unit's row and length: the
     /// distinct terms that the lexical index holds for it.
     pub(crate) fn file_units(

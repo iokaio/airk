@@ -315,11 +315,12 @@ impl<S: Session> Backend<S> {
         before: Snapshot<S::Authority, S::Child>,
         admission: ReadAdmission,
     ) -> Result<Value> {
-        // Find and the document read run only on the service's one executor
-        // (`EvidenceRead`). No member of a combined session reads on its own.
+        // Find, the map and the document read run only on the service's one
+        // executor (`EvidenceRead`). No member of a combined session reads on
+        // its own.
         if matches!(
             airk_core::tool_names::operation(tool),
-            "find_code" | airk_core::agent_assist::document::TOOL
+            "find_code" | "related_code" | airk_core::agent_assist::document::TOOL
         ) {
             return Ok(failure(
                 airk_core::evidence_read::EvidenceRefused::ScopedReadUnavailable.code(),
@@ -327,15 +328,10 @@ impl<S: Session> Backend<S> {
                 &self.selection.requested(),
             ));
         }
-        if airk_core::combined_reads::agent_evidence::AgentCodeOperation::from_tool(tool).is_some()
-        {
-            return self.execute_agent_code(tool, args, before, admission).await;
-        }
         let ReadAdmission {
             remaining_deadline_ms,
             capacity,
             context,
-            ..
         } = admission;
         use airk_kernel::combined_reads::{CompositionRequest, compose, compose_capabilities};
         let origin = match args

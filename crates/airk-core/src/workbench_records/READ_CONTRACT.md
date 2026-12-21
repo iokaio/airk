@@ -136,13 +136,10 @@ process result. An empty output check list leaves behavior open. An
 agent claim stays asserted even when a transport observed the statement.
 All comparisons describe the bounded slice and carry its gaps.
 
-related_leads are {locator,basis} with basis related_open_not_witnessed.
-They derive from canonical 1A related-code results with their exact
-source publication. Filter each against witnessed reads of the exact
-index, root, relative path and revision in the comparison scope.
-A lead is an investigation target. Missing open witnesses do not prove
-no open occurred. lead_coverage is complete, partial or unavailable
-for the slice. Never rebind a captured source to the latest publication.
+related_leads are {locator,basis} with basis related_open_not_witnessed. A
+trail read produces none: the array is empty and lead_coverage is unavailable.
+Missing open witnesses do not prove that no open occurred. Never rebind a
+captured source to the latest publication.
 
 A foreground case witness uses the exact project case route. The generic
 Activity trail and Workbench notices withhold its complete receipt. An

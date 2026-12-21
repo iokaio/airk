@@ -39,9 +39,9 @@ async fn explicit_response_modes_answer_natively_and_stay_refused_on_mcp() -> Re
             let mut explicit = args.clone();
             explicit["response_mode"] = json!(mode);
             let label = format!("{tool} {mode}");
-            // Find has one reply, the full one, so a shorter one is refused by
-            // every route instead of being ignored.
-            let served = tool != "find_code" || mode == "full";
+            // Find and Related have one reply, the full one, so a shorter one
+            // is refused by every route instead of being ignored.
+            let served = mode == "full";
             let overridden = override_session.request(
                 id,
                 "tools/call",

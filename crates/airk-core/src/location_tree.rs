@@ -289,6 +289,24 @@ impl TreeRoot {
     }
 }
 
+/// The indexed spelling of one location: its path below the primary root, or
+/// `@alias/…` below an extra one. None when the location is in none of these
+/// roots, or when its spelling names a place in another one, so an answer never
+/// speaks for another root.
+pub fn indexed_spelling(roots: &[TreeRoot], at: &Location) -> Option<String> {
+    let root = roots
+        .iter()
+        .find(|root| root.source_root_id == at.source_root_id)?;
+    let spelled = match (root.aliases.first(), at.path.is_empty()) {
+        (None, _) => at.path.clone(),
+        (Some(alias), true) => format!("@{alias}"),
+        (Some(alias), false) => format!("@{alias}/{}", at.path),
+    };
+    split(roots, &spelled)
+        .is_some_and(|(found, _)| found.source_root_id == at.source_root_id)
+        .then_some(spelled)
+}
+
 /// The root and root-relative path of one indexed spelling. A primary path
 /// that starts with a registered alias cannot exist, because the alias form is
 /// reserved.

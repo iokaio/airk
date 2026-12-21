@@ -19,8 +19,8 @@ use airk_core::{
         CatalogRevision, IndexId, Membership, PathScope, QueryProjectId, ScopeAtom, SourceRootId,
     },
     workbench_records::reads::{
-        ProjectWorkList, ProjectWorkListResult, READ_WORK_TOOL, ReadRefusal, TrailQuery,
-        TrailQueryResult, WorkList, WorkListProject, WorkListResult,
+        ProjectWorkList, ProjectWorkListResult, READ_WORK_TOOL, ReadRefusal, TrailQuery, WorkList,
+        WorkListProject, WorkListResult,
     },
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
@@ -288,15 +288,12 @@ pub(super) async fn call(
         },
     };
     let caller = admission.caller;
-    let roots = scope.roots.clone();
-    let bounds = query
-        .map(|query| query.validate())
-        .transpose()
-        .map_err(SelectionRead::Failed)?
-        .filter(|_| context.tool_availability_refusal("related_code").is_none());
+    if let Some(query) = query {
+        query.validate().map_err(SelectionRead::Failed)?;
+    }
     let owner = Arc::clone(state);
     let read_context = context.clone();
-    let mut result = tokio::task::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || {
         owner.workbench_reads.read(
             &owner.control_root,
             &scope,
@@ -309,21 +306,6 @@ pub(super) async fn call(
     .await
     .map_err(|error| SelectionRead::Failed(error.into()))?
     .map_err(SelectionRead::Failed)?;
-    if let Some(bounds) = bounds {
-        let mut trail: TrailQueryResult =
-            serde_json::from_value(result).map_err(|error| SelectionRead::Failed(error.into()))?;
-        related::attach(
-            state,
-            admission.related,
-            &roots,
-            &context,
-            bounds,
-            &mut trail,
-        )
-        .await;
-        result =
-            serde_json::to_value(trail).map_err(|error| SelectionRead::Failed(error.into()))?;
-    }
     tools_call::require_live(&context).map_err(SelectionRead::Failed)?;
     gate.with_live_selection(issue, &selection, || airk_mcp::unified::success(result))
         .map_err(SelectionRead::Failed)

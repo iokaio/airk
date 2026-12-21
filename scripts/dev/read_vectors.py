@@ -9,18 +9,24 @@ encoders against text they did not produce.
 
 Run `python -I scripts/dev/read_vectors.py` to print, one per line:
 
-- `search` and `overview`: the request digest, the state digest and the page
-  token of `crates/airk-core/src/evidence_read/tests.rs`;
+- `search`, `overview`, `map` and `outline`: the request digest, the state
+  digest and the page token of `crates/airk-core/src/evidence_read/tests.rs`;
 - `scope`: the scope digests of `crates/airk-core/tests/read_scope_vectors.rs`;
 - `authority`: the fingerprints of `fixtures/split/i1/selection_authority.json`
   and `fixtures/split/agents/open_access.json`, and the same authorities with
   an agent's denial, which `crates/airk-kernel/src/scoped_reads.rs` pins;
 - `combined`: the selection identity of
-  `crates/airk-core/src/combined_reads/tests.rs`.
+  `crates/airk-core/src/combined_reads/tests.rs`;
+- `reference`: the `ref_` tokens of `crates/airk-core/src/evidence_read/tests.rs`,
+  `crates/airk-core/src/evidence_reference/tests.rs`,
+  `crates/airk-core/tests/change_map_vectors.rs`,
+  `crates/airk-kernel/src/change_map/rules_tests.rs` and
+  `crates/airkctl/src/cli/reads/tests/map.rs`.
 
 Nothing is read or written.
 """
 
+import base64
 import hashlib
 import struct
 
@@ -54,14 +60,20 @@ def arm(at: str, repository: str = "null") -> str:
     return f'{{"at":{at},"repository":{repository}}}'
 
 
-def token(name: str, operation: str, versions: list[str], position: int) -> None:
+def token(
+    name: str,
+    operation: str,
+    versions: list[str],
+    position: int,
+    time_ms: int = 120_000,
+) -> None:
     """The digests and the page token of one worked sequence."""
     request = framed(
         "airk/read-request/1",
         '{"kind":"named","name":"group:Payouts"}',
         "{}",
         operation,
-        '{"time_ms":120000,"max_bytes":262144}',
+        f'{{"time_ms":{time_ms},"max_bytes":262144}}',
     )
     publications = f'[{{"index_id":"{INDEX}","revision":"{REVISION}"}}]'
     listed = "[" + ",".join(f'"{version}"' for version in versions) + "]"
@@ -70,6 +82,58 @@ def token(name: str, operation: str, versions: list[str], position: int) -> None
     show(f"{name} request", request)
     show(f"{name} state", state)
     print(f"{name} token", "p_" + page.hex())
+
+
+def number(value: int) -> bytes:
+    """Seven bits in each byte, the lowest first; the high bit says more."""
+    out = bytearray()
+    while value >= 0x80:
+        out.append(value & 0x7F | 0x80)
+        value >>= 7
+    return bytes([*out, value])
+
+
+def text(value: str) -> bytes:
+    return number(len(value.encode())) + value.encode()
+
+
+def reference(
+    name: str,
+    ids: tuple[int, int, int],
+    path: str,
+    locator: bytes,
+    cells: str | None = None,
+) -> None:
+    """One reference; `ids` repeat a byte for folder, source root and hash."""
+    index, source, content = ids
+    body = b"\x01" + bytes([index]) * 16 + bytes([source]) * 16
+    body += bytes([content]) * 32 + text(path) + locator
+    body += b"\0" if cells is None else b"\x01" + text(cells)
+    body += framed("airk/evidence-reference/1", body)[:8]
+    print(f"reference {name}", "ref_" + base64.urlsafe_b64encode(body).decode().rstrip("="))
+
+
+def lines(start: int, end: int) -> bytes:
+    return b"\0" + number(start) + number(end)
+
+
+def references() -> None:
+    wire = (0x01, 0x03, 0x04)
+    reference("search", wire, "src/payout.rs", lines(12, 12))
+    reference("read", wire, "src/payout.rs", lines(10, 12))
+    reference("long lines", wire, "src/payout.rs", lines(127, 100_000))
+    reference("block", wire, "a.docx", b"\x01" + number(300))
+    reference("slide", wire, "a.pptx", b"\x02" + number(3))
+    reference("table row", wire, "a.docx", b"\x03" + number(2) + number(200))
+    sheet = b"\x04" + number(18) + text("Payouts")
+    reference("cells", wire, "Payments.xlsx", sheet, "D18")
+    vectors = (0x11, 0x33, 0x66)
+    reference("map writer", vectors, "src/csv.rs", lines(6, 6))
+    reference("map model", vectors, "src/model.rs", lines(3, 3))
+    reference("map caller", vectors, "src/caller.rs", lines(3, 3))
+    command = (0x01, 0x05, 0x04)
+    reference("command line", command, "src/csv.rs", lines(87, 89))
+    reference("command cell", command, "Payments.xlsx", sheet, "D18")
 
 
 def scope(
@@ -244,6 +308,29 @@ def main() -> None:
         ],
         1,
     )
+    # A map's sequence depends on the rules that ran and on the shape of its rows.
+    token(
+        "map",
+        '{"op":"map","input":{"subject":{"kind":"target","target":"settle_payout"},'
+        '"focus":null,"filters":{},"order":"best","limit":4}}',
+        [
+            "airk.map.document/1",
+            "airk.map.evidence/1",
+            "airk.map.order/1",
+            "airk.map.target/1",
+        ],
+        4,
+    )
+    token(
+        "outline",
+        '{"op":"read","input":{"folder":null,"path":"src/payout.rs","ref":null,'
+        '"outline":true,"lines":null,"section":null,"slide":null,"block":null,'
+        '"table":null,"row":null,"sheet":null,"range":null,"header":null,'
+        '"phrase":null,"detail":false}}',
+        ["airk.evidence.outline/1"],
+        128,
+        time_ms=5_000,
+    )
     show("scope baseline", scope())
     show("scope source-revision", scope(source_revision=4))
     show("scope policy-epoch", scope(policy_epoch=3))
@@ -254,6 +341,7 @@ def main() -> None:
     show("combined window", combined("window", ""))
     denied = location("01" * 16, "01" * 16, "api/private")
     show("combined agent denied", combined("agent", f',"withheld":[{denied}]'))
+    references()
 
 
 if __name__ == "__main__":

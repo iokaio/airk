@@ -1338,6 +1338,53 @@ fn a_file_read_is_about_one_folder_or_none() {
     assert_eq!(first(Some("Ledger"), "docs/plan.md"), None);
 }
 
+/// A cited place is refused before any folder is asked when its path is how the
+/// folder spells a place of another root, when it lies outside the base, or
+/// when its root is unknown.
+#[test]
+fn a_cited_place_is_in_the_root_that_it_names() {
+    let listing = listing();
+    let request = LocationRequest::default();
+    let located = |base: &BaseChoice, index_id, root, path: &str| {
+        let cited = at(index_id, root, path);
+        let selection = ReadSelection {
+            listing: &listing,
+            base,
+            within: Within::default(),
+            audience: ReadAudience::Owner,
+            availability: None,
+            request: &request,
+            target: Target::Place {
+                at: &cited,
+                everywhere: false,
+            },
+        };
+        match selection.step(&Proofs::default()) {
+            Ok(Step::Done(resolution)) => Ok(resolution.target == Some(cited)),
+            Ok(Step::Prove { .. }) => panic!("a cited place is not looked for"),
+            Err(refused) => Err(refused.code),
+        }
+    };
+    let (alone, team) = (payments(), team());
+    let missing = Err(EvidenceRefused::ReferenceNotFound);
+    let own = located(&alone, PAYMENTS, PAYMENTS_ROOT, "notes/plan.md");
+    assert_eq!(own, Ok(true));
+    let shared = located(&alone, PAYMENTS, SHARED_ROOT, "notes/plan.md");
+    assert_eq!(shared, Ok(true));
+    // `@shared/notes/plan.md` is how Payments spells the file above.
+    let other = located(&alone, PAYMENTS, PAYMENTS_ROOT, "@shared/notes/plan.md");
+    assert_eq!(other, missing);
+    // No root has this alias, so it is a folder's own name.
+    let named = located(&alone, PAYMENTS, PAYMENTS_ROOT, "@types/plan.md");
+    assert_eq!(named, Ok(true));
+    let unknown = located(&alone, PAYMENTS, EXPORTER_ROOT, "src/plan.md");
+    assert_eq!(unknown, missing);
+    let outside = located(&team, PAYMENTS, PAYMENTS_ROOT, "docs/plan.md");
+    assert_eq!(outside, missing);
+    let excluded = located(&team, PAYMENTS, PAYMENTS_ROOT, "src/vendor/plan.md");
+    assert_eq!(excluded, missing);
+}
+
 /// The proofs of a read keep the publications they rest on, and one folder
 /// never answers from two of them.
 #[test]
@@ -1997,7 +2044,23 @@ fn a_read_uses_the_rules_that_its_reader_may_see_and_asked_for() {
         assert_eq!(used(selection), expected, "{request:?}");
     }
     let (folder, path) = (Some("Payments"), "src/vendor/lib.rs");
+    let place = at(PAYMENTS, PAYMENTS_ROOT, "src/api/pay.rs");
     for (target, expected) in [
+        // A reference names one place. Its check looks for the content everywhere.
+        (
+            Target::Place {
+                at: &place,
+                everywhere: false,
+            },
+            &[SRC][..],
+        ),
+        (
+            Target::Place {
+                at: &place,
+                everywhere: true,
+            },
+            &[SRC, VENDOR, EXPORTED][..],
+        ),
         (Target::File { folder, path }, &[SRC, VENDOR][..]),
         (Target::Directory { folder, path: "" }, &[SRC, VENDOR][..]),
         // Every member is read around a center.

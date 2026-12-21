@@ -733,13 +733,15 @@ fn a_folder_kept_from_agents_answers_its_owner_during_an_exclusion() -> Result<(
     let both = ["src/csv.rs", "src/deep/more.rs"].map(str::to_owned).into();
     assert_eq!(paths(&service.ask(&search)?)?, both);
 
-    // A new index has no sample of the service yet, and its status says so.
+    // A new index has no sample of the service yet, and a check of the folder
+    // may still run. Its status says so until both are done.
     let until =
         std::time::Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(60));
     let shown = loop {
         let shown = service.ask(&["index", "status", "--in", &folder])?;
-        let reason = &shown["folders"][0]["index_status"]["freshness"]["reason"];
-        if reason != "evidence_unavailable" || std::time::Instant::now() >= until {
+        let freshness = &shown["folders"][0]["index_status"]["freshness"];
+        let settled = freshness["state"] == "unknown" && freshness["reason"] == "unwatched";
+        if settled || std::time::Instant::now() >= until {
             break shown;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -1070,4 +1072,249 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     }
     service.shutdown_reviewed()?;
     Ok(())
+}
+
+const EXPORTER: &str = r#"use serde::Serialize;
+
+#[derive(Serialize)]
+pub struct Row {
+    /// Defined at Payments.xlsx cell Payouts!D18.
+    pub settlement_date: String,
+}
+
+pub fn export(out: &mut csv::Writer<Vec<u8>>, day: &str) {
+    let row = Row { settlement_date: day.to_string() };
+    out.serialize(row);
+}
+"#;
+const EXPORTER_TEST: &str = r#"import pathlib
+
+SOURCE = (pathlib.Path(__file__).resolve().parents[1] / "src" / "lib.rs").read_text()
+
+
+def test_the_field_is_exported():
+    assert "pub settlement_date: String" in SOURCE
+"#;
+const IMPORTER: &str = r#"import csv
+
+
+def load(path):
+    for row in csv.DictReader(open(path)):
+        yield row["settlement_date"]
+"#;
+
+/// The Payments journey as a person runs it: map a field, read what a row
+/// cites, verify it after the file changed, moved and vanished, look at an
+/// outline, and ask the same in a batch and after a refresh.
+#[test]
+fn a_change_is_mapped_read_and_verified_from_the_command_line() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let source = owner.path().join("source");
+    let data = owner.path().join("data");
+    fs::create_dir_all(&data)?;
+    for (path, text) in [
+        (
+            "exporter/Cargo.toml",
+            "[package]\nname = \"exporter\"\nversion = \"1.0.0\"\n",
+        ),
+        ("exporter/src/lib.rs", EXPORTER),
+        ("exporter/tests/test_export.py", EXPORTER_TEST),
+        (
+            "importer/pyproject.toml",
+            "[project]\nname = \"importer\"\nversion = \"1.0.0\"\n",
+        ),
+        ("importer/load.py", IMPORTER),
+        ("notes.md", "# Payouts\n\ntext\n\n## Dates\n\ntext\n"),
+        ("empty.py", "# nothing is defined here\n"),
+    ] {
+        let path = source.join(path);
+        fs::create_dir_all(path.parent().context("a parent")?)?;
+        fs::write(path, text)?;
+    }
+    fs::write(
+        source.join("Payments.xlsx"),
+        include_bytes!("../../../fixtures/workbench-v2/workspace/payments/Payments.xlsx"),
+    )?;
+    let service = common::Service::reviewed(&source, &data, "payments");
+    let folder = service.folder();
+    service.run(&["index", "refresh", "--in", &folder, "--wait"])?;
+    let map = ["map", "Row.settlement_date", "--in", &folder];
+    let whole = service.ask(&[&map[..], &["--limit", "32"]].concat())?;
+    // The writer's cell, its line, the assertion and the possible reader.
+    let line = |path: &str, line: u32| json!([path, {"Lines": {"start": line, "end": line}}]);
+    let rows: Vec<Value> = (whole["relationships"].as_array().context("rows")?.iter())
+        .map(|row| {
+            let cited = &row["citations"][0];
+            json!([
+                row["role"],
+                row["support"],
+                row["basis"],
+                [cited["at"]["path"], cited["location"]]
+            ])
+        })
+        .collect();
+    let cell = json!(["Payments.xlsx", {"WorksheetRow": {"sheet": "Payouts", "row": 18}}]);
+    assert_eq!(
+        rows,
+        [
+            json!([
+                "edit_site",
+                "definition",
+                "observed",
+                line("exporter/src/lib.rs", 6)
+            ]),
+            json!(["requirement", "documented_definition", "documented", cell]),
+            json!([
+                "test",
+                "source_check",
+                "observed",
+                line("exporter/tests/test_export.py", 7)
+            ]),
+            json!([
+                "possible_consumer",
+                "shared_field",
+                "inferred",
+                line("importer/load.py", 6)
+            ]),
+            json!([
+                "edit_site",
+                "assignment",
+                "observed",
+                line("exporter/src/lib.rs", 10)
+            ]),
+            json!([
+                "compatibility",
+                "missing",
+                "unknown",
+                line("exporter/src/lib.rs", 10)
+            ]),
+        ],
+        "{whole}"
+    );
+    assert_eq!(whole["total"], json!({"kind": "exact", "count": 6}));
+    assert_eq!(whole["relationships"][1]["citations"][0]["cells"], "D18");
+    assert_eq!(
+        whole["verification"].as_array().map(Vec::len),
+        Some(4),
+        "each cited file once: {whole}"
+    );
+    ensure!(
+        (whole["verification"].as_array().into_iter().flatten())
+            .all(|file| file["check"] == "matched"),
+        "{whole}"
+    );
+
+    // A reference reopens the cited cell, and a verification finds it as it was.
+    let reference = |row: usize| -> Result<String> {
+        Ok(whole["relationships"][row]["ref"]
+            .as_str()
+            .context("a reference")?
+            .to_owned())
+    };
+    let (cell, reader) = (reference(1)?, reference(3)?);
+    let passage = service.ask(&["read", "--ref", &cell, "--in", &folder])?;
+    assert_eq!(passage["locations"][0]["cell"], "D18", "{passage}");
+    let judge = |token: &str| -> Result<Value> {
+        service.ask(&["verify", token, "--strict", "--in", &folder])
+    };
+    assert_eq!(judge(&cell)?["outcome"], "matched");
+    assert_eq!(judge(&reader)?["outcome"], "matched");
+
+    // The same question in a batch has the same answer.
+    let requests = format!(
+        "{}\n{}\n{}\n",
+        json!({"id": "map", "command": "map",
+            "args": {"target": "Row.settlement_date", "limit": 32}}),
+        json!({"id": "cell", "command": "read", "args": {"ref": cell}}),
+        json!({"id": "judge", "command": "verify", "args": {"citation": reader}}),
+    );
+    let batch = service
+        .cli()
+        .args(["batch", "--input", "-", "--in", &folder])
+        .input(requests)
+        .output()?;
+    ensure!(batch.status.success(), "{batch:?}");
+    let answers: Vec<Value> = String::from_utf8(batch.stdout)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    // Freshness is judged at each delivery and carries the time of its check.
+    let timeless = |mut data: Value| {
+        let fields = data.as_object_mut().into_iter();
+        fields.for_each(|fields| {
+            fields.remove("folders");
+        });
+        data
+    };
+    for (answer, single) in answers
+        .iter()
+        .zip([whole.clone(), passage.clone(), judge(&reader)?])
+    {
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(timeless(answer["data"].clone()), timeless(single));
+    }
+    assert_eq!(answers.len(), 3);
+
+    // Outlines of a document with nested headings and of a file with none.
+    let outline = |path: &str| service.ask(&["read", path, "--outline", "--in", &folder]);
+    let notes = outline("notes.md")?;
+    let headings: Vec<_> = (notes["entries"].as_array().context("entries")?.iter())
+        .map(|entry| (entry["level"].clone(), entry["name"].clone()))
+        .collect();
+    assert_eq!(
+        headings,
+        [(json!(0), json!("Payouts")), (json!(1), json!("Dates"))],
+        "{notes}"
+    );
+    assert_eq!(outline("empty.py")?["entries"], json!([]));
+
+    // Page two of a map ends when the folder is indexed again.
+    let first = service.ask(&[&map[..], &["--limit", "2"]].concat())?;
+    let token = first["continuation"].as_str().context("a second page")?;
+    let next = [&map[..], &["--limit", "2", "--continue", token]].concat();
+    let second = service.ask(&next)?;
+    assert_eq!(second["relationships"][0], whole["relationships"][2]);
+    // The reader moves, and the refresh that the map asks for finds it.
+    fs::create_dir_all(source.join("legacy"))?;
+    fs::rename(
+        source.join("importer/load.py"),
+        source.join("legacy/load.py"),
+    )?;
+    // A read that refreshes is no plain read, so it runs once.
+    let refreshed = service.run(&[&map[..], &["--limit", "32", "--refresh"]].concat())?;
+    ensure!(
+        refreshed.to_string().contains("legacy/load.py")
+            && !refreshed.to_string().contains("importer/load.py"),
+        "{refreshed}"
+    );
+    let stale = service.cli().args(&next).arg("--json").output()?;
+    let (exit, error, _) = common::ctl::error(&stale)?;
+    assert_eq!((exit, &error["code"]), (1, &json!("stale_continuation")));
+
+    // Moved, changed, missing: each is an answer, and `--strict` fails it.
+    let outcome =
+        |token: &str| -> Result<Value> { service.ask(&["verify", token, "--in", &folder]) };
+    let moved = outcome(&reader)?;
+    assert_eq!(moved["outcome"], "moved", "{moved}");
+    assert_eq!(moved["moved_to"]["path"], "legacy/load.py");
+    fs::write(
+        source.join("importer/load.py"),
+        "def load(path):\n    pass\n",
+    )?;
+    // Another file now has the old place. Until it is indexed, nobody has
+    // decided that it may be read, so its content is not judged.
+    assert_eq!(outcome(&reader)?["outcome"], "unchecked");
+    service.run(&["index", "refresh", "--in", &folder, "--wait"])?;
+    assert_eq!(outcome(&reader)?["outcome"], "changed");
+    fs::remove_file(source.join("importer/load.py"))?;
+    fs::remove_file(source.join("legacy/load.py"))?;
+    service.run(&["index", "refresh", "--in", &folder, "--wait"])?;
+    let gone = service
+        .cli()
+        .args(["verify", &reader, "--strict", "--in", &folder, "--json"])
+        .output()?;
+    let (exit, error, data) = common::ctl::error(&gone)?;
+    assert_eq!((exit, &error["code"]), (1, &json!("strict_unmet")));
+    assert_eq!(data["outcome"], "missing", "{data}");
+    service.shutdown_reviewed()
 }

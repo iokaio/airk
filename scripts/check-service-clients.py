@@ -303,8 +303,8 @@ def assert_agent_pair(owner, tool, arguments, index_id, mcp, api):
     transport = http_transport()
     left, right = (transport.parity_value(tool_value(reply)) for reply in (mcp, api))
     expected_scope = {"source": "named", "index_ids": [index_id]}
-    if tool == "find_code":
-        # find/2 names each folder it read, and its publication, in `context`.
+    if tool in ("find_code", "related_code"):
+        # find/2 and related/2 name each folder read, and its publication, in `context`.
         publications = [body.get("context", {}).get("publications") for body in (left, right)]
         same_inputs = (publications[0] == publications[1] and isinstance(publications[0], list)
                        and [row.get("index_id") for row in publications[0]] == [index_id]

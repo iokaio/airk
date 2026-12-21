@@ -26,7 +26,7 @@ use super::{
 };
 use crate::contract::{
     ExitClass,
-    literal::quoted,
+    literal::{printable, quoted},
     reply::{CliError, CliFailure},
 };
 use airk_core::{
@@ -390,7 +390,7 @@ impl Terminal<'_> {
             }
             None => "Apply this change? [y/N] ".into(),
         };
-        let answer = write!(self.output, "{proposal}{question}")
+        let answer = write!(self.output, "{}{question}", printable(proposal))
             .and_then(|()| self.output.flush())
             .and_then(|()| self.line())
             .map_err(|error| internal(&format!("terminal: {error}")))?

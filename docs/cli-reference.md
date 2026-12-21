@@ -80,7 +80,7 @@ Commands:
   read        Read a bounded original passage of an indexed document, or reopen a citation
   map         Map what a change to a target touches: edit sites, requirements, tests and consumers
   overview    Summarize a project: stack, components, dependencies, tests, guidance, requirements and gaps, with citations
-  verify      Recheck a citation's scope, revision and saved source bytes
+  verify      Check whether a cited file still has its place and its whole content
   batch       Run read requests from newline-delimited JSON under one scope and deadline
   folder      Add, list and change the folders AIRK indexes
   group       Define named scopes over folders, directories and repositories
@@ -1265,7 +1265,7 @@ Options:
           Inclusive one-based line range, such as 81:97
 
       --outline
-          The document's structure instead of its text
+          The definitions of a code file or the headings of a document instead of its text
 
       --section <HEADING>
           Exact heading, or heading path joined with " / "
@@ -1804,13 +1804,13 @@ Options:
 ## airk verify
 
 ```text
-Recheck a citation's scope, revision and saved source bytes
+Check whether a cited file still has its place and its whole content
 
 Usage: airk verify [OPTIONS] <CITATION>
 
 Arguments:
   <CITATION>
-          A citation reference returned by an earlier read
+          The reference (ref_…) of a cited place in an earlier reply, given with --json and --markdown
 
 Options:
       --strict

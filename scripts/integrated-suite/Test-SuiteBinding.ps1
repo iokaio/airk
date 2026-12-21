@@ -86,11 +86,19 @@ Write-Host 'Service health controls passed (9 cases).'
 $version = @{installation=@{pair='exact';install_id=$id}}
 Assert-DisposableVersion $version $id
 Refuses { Assert-DisposableVersion $version ('c' * 32) } 'disposable_install_id_mismatch'
-foreach ($name in 'Integrated','Extension','KeepData') {
+foreach ($name in 'Integrated','KeepData') {
     $params = (Get-Command (Join-Path $PSScriptRoot "Invoke-${name}Suite.ps1")).Parameters
     foreach ($key in 'Airk','DisposableInstallId') {
         if (!$params[$key].Attributes.Mandatory) { throw "Missing mandatory $key in $name" }
     }
+}
+$extension = Join-Path $PSScriptRoot 'Invoke-ExtensionSuite.ps1'
+$vsix = @{ Vsix='unused.vsix'; VsixSha256=('a' * 64) }
+foreach ($case in 'views','investigation','service','removal','map-change','upgrade') {
+    Refuses { & $extension @vsix -Case $case -WhatIf } 'extension_suite_input_required'
+}
+foreach ($case in 'setup','update','review') {
+    & $extension @vsix -Case $case -WhatIf
 }
 Write-Host 'Disposable binding controls passed.'
 
@@ -491,8 +499,9 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
         $at = @{ index_id='idx'; source_root_id='src'; path='a.py' }
         @{ scope='folder:munarium'; coverage='complete'; total=@{ kind='exact'; count=1 }
             members=@(@{ index_id='idx'; name='munarium'; revision='r3' })
-            results=@(@{ at=$at; path='a.py'; revision='r3'; content_hash='h'; category='code'; hit='text'; verification='matched'
-                citation=@{ at=$at.Clone(); revision='r3'; content_hash='h'; location=@{ Lines=@{ start=4; end=4 } } } }) }
+            results=@(@{ at=$at; path='a.py'; revision='r3'; content_hash='h'; category='code'; hit='text'
+                citation=@{ at=$at.Clone(); revision='r3'; content_hash='h'; location=@{ Lines=@{ start=4; end=4 } } } })
+            verification=@(@{ at=$at.Clone(); check='matched' }) }
     }
     if (@(Require-Search (New-Search) $false).Count -ne 1) { throw 'A cited result was lost' }
     foreach ($case in @(
@@ -500,8 +509,9 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
         @{ code='bound to the published revision'; change={ $args[0].results[0].at = @{ index_id='another'; path='a.py' } } }
         @{ code='no citation of its own place'; change={ $args[0].results[0].Remove('citation') } }
         @{ code='no citation of its own place'; change={ $args[0].results[0].citation.at.path = 'b.py' } }
-        @{ code='did not match the cited result'; change={ $args[0].results[0].verification = 'mismatch' } }
-        @{ code='did not match the cited result'; change={ $args[0].results[0].Remove('verification') } }
+        @{ code='did not match the cited result'; change={ $args[0].verification[0].check = 'mismatch' } }
+        @{ code='did not match the cited result'; change={ $args[0].verification = @() } }
+        @{ code='did not match the cited result'; change={ $args[0].verification[0].at.path = 'b.py' } }
         @{ code='whole selection'; change={ $args[0].coverage = 'partial' } }
         @{ code='search result with a citation'; change={ $args[0].results = @() } }
         @{ code='search result with a citation'; change={ $args[0].results[0].hit = 'file'; $args[0].results[0].Remove('citation') } }
@@ -526,7 +536,7 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
         $found[0].citation.location = @{ Page=@{ number=1 } }
         Refuses { Assert-CitedText $found 'a.py' 'needle' } 'covers a line'
     } finally { Remove-Item -LiteralPath $repo -Recurse }
-    Write-Host 'Search evidence controls passed (17 cases).'
+    Write-Host 'Search evidence controls passed (18 cases).'
 }
 
 # A cited line is read where the search found it, and the read must return the same citation.
@@ -546,7 +556,8 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
     function Set-Replies([int]$start = 2) {
         $citation = Cited $start
         $found = @{ coverage='complete'; total=@{ kind='exact'; count=1 }; members=@(@{ index_id='idx'; revision='r3' })
-            results=@(@{ at=$citation.at; path='smoke.md'; revision='r3'; content_hash='h'; hit='text'; verification='matched'; citation=$citation }) }
+            results=@(@{ at=$citation.at; path='smoke.md'; revision='r3'; content_hash='h'; hit='text'; citation=$citation })
+            verification=@(@{ at=$citation.at; check='matched' }) }
         $read = @{ path='smoke.md'; verification='matched'; members=@(@{ index_id='idx'; revision='r3' }); citation=(Cited $start)
             text=(($smokeText[($start - 1)..1] -join "`r`n") + "`r`n") }
         Set-Variable found $found -Scope 1; Set-Variable read $read -Scope 1

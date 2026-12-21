@@ -36,7 +36,7 @@ use airk_core::{
         Location, LocationArm, LocationMode, LocationRequest, LocationSelector, LocationSet,
         MAX_SET_LOCATIONS,
     },
-    location_tree::{TreeRoot, split},
+    location_tree::{TreeRoot, indexed_spelling, split},
     read_scope::{
         EffectiveArm, EffectiveMember, EffectiveScope, GroupRevision, MemberPublication,
         ReadAudience, ResolvedBase,
@@ -534,6 +534,11 @@ pub enum Target<'a> {
         folder: Option<&'a str>,
         path: &'a str,
     },
+    /// The file that a reference names, by its own position. Nothing is asked
+    /// about it here: a position outside the selection refuses, and it does not
+    /// matter whether something was ever published there. `everywhere` reads
+    /// every member all the same.
+    Place { at: &'a Location, everywhere: bool },
     /// A file or a directory inside the selection that the answer centers on.
     /// Every member is read all the same.
     Center {
@@ -546,7 +551,15 @@ impl Target<'_> {
     /// Whether the operation reads every member of the selection, and not
     /// only the one that holds the target.
     const fn reads_all(&self) -> bool {
-        matches!(self, Self::Selection | Self::Center { .. })
+        matches!(
+            self,
+            Self::Selection
+                | Self::Center { .. }
+                | Self::Place {
+                    everywhere: true,
+                    ..
+                }
+        )
     }
 }
 
@@ -792,10 +805,12 @@ impl<'a> ReadSelection<'a> {
                 && typed(row.folder.as_deref(), &row.path).is_some_and(|gone| contains(&gone, at))
         });
         let targeted = match self.target {
-            Target::Selection | Target::Center { .. } => true,
+            target if target.reads_all() => true,
             Target::File { folder, path } | Target::Directory { folder, path } => {
                 near(folder, path)
             }
+            Target::Place { at: place, .. } => contains(place, at) || contains(at, place),
+            Target::Selection | Target::Center { .. } => true,
         };
         included && !excluded && targeted
     }
@@ -1089,6 +1104,25 @@ impl<'a> ReadSelection<'a> {
                 locate(&places, &selector, true, covers, proofs, &mut asked)
                     .map_err(ResolveRefused::of_target)?
             }
+            Target::Place { at, .. } => Some(
+                places
+                    .iter()
+                    .any(|member| {
+                        member.index.id == at.index_id
+                            && member
+                                .roots
+                                .iter()
+                                .any(|root| root.source_root_id == at.source_root_id)
+                            // A path that the folder spells as a place of
+                            // another root names nothing in this one.
+                            && indexed_spelling(member.roots, at).is_some()
+                            && covers(*member, at)
+                    })
+                    .then(|| at.clone())
+                    .ok_or_else(|| {
+                        ResolveRefused::from(EvidenceRefused::ReferenceNotFound).of_target()
+                    })?,
+            ),
             Target::Directory { folder, path } => {
                 let selector = selector(folder, path);
                 locate(&places, &selector, true, reaches, proofs, &mut asked)

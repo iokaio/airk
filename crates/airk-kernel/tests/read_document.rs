@@ -1879,6 +1879,7 @@ fn member_read(
         repositories: Vec::new(),
         refresh: None,
         operation: MemberOperation::Read {
+            cited: None,
             request: serde_json::from_value(selectors)?,
             lines,
             binding: BOUND,
@@ -1917,11 +1918,9 @@ fn the_worker_read_keeps_t10s_typed_outcomes_and_its_next_page() -> Result<()> {
             EvidenceMemberReply::Page(page) => match page.output {
                 MemberOutput::Read(output) => match *output {
                     ReadOutput::Document(reply) => Ok(serde_json::to_value(*reply)?),
-                    ReadOutput::Code(_) => anyhow::bail!("a document is never read as code"),
+                    _ => anyhow::bail!("a document is never read as code"),
                 },
-                MemberOutput::Search(_) | MemberOutput::Overview(_) | MemberOutput::Located(_) => {
-                    anyhow::bail!("a read returns read output")
-                }
+                _ => anyhow::bail!("a read returns read output"),
             },
             other => anyhow::bail!("expected a page, got {other:?}"),
         }

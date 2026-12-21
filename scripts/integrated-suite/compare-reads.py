@@ -230,12 +230,14 @@ def printed_rows(data):
     rows = []
     if "results" in data:
         names = {member["index_id"]: member["name"] for member in data["members"]}
+        checks = {(file["at"]["index_id"], file["at"]["path"]): file["check"] for file in data["verification"]}
         for position, row in enumerate(data["results"], 1):
             path = row["path"] if len(names) == 1 else f"{names[row['at']['index_id']]}:{row['path']}"
             citation = row.get("citation")
             place = printed_place(citation["location"], citation.get("cells")) if citation else None
             parts = [f"{position}  {path}", *([place] if place else []), f"[{row['category']}, {row['hit']}]"]
-            known = (place or not citation) and row.get("verification", "matched") == "matched"
+            known = (place or not citation) and checks.get(
+                (row["at"]["index_id"], row["at"]["path"]), "matched") == "matched"
             rows.append("  ".join(parts) if known else parts)
             rows += [line.strip() for line in (row.get("text") or "").splitlines() if line.strip()]
             if inside := row.get("definition"):

@@ -57,7 +57,8 @@ mod scss;
 mod semantic_projection;
 mod source_read;
 pub use source_read::{
-    capture_input, read_git_marker, read_live_source, read_protected_path, verify_saved_source,
+    capture_input, read_git_marker, read_live_source, read_protected_path, verify_admitted_source,
+    verify_saved_source,
 };
 mod shader_and_kernel_sources;
 pub mod source_scope;
