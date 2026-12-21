@@ -44,6 +44,7 @@ mod read_delivery;
 mod record_transfer;
 mod registration;
 mod resolve;
+mod root_probes;
 mod scope_grant;
 mod scoped_logs;
 mod setup_preview;
@@ -126,6 +127,8 @@ struct State {
     workbench_reads: crate::workbench_records::reads::Owner,
     browser_workbench: browser_workbench::Registry,
     record_transfer_reviews: record_transfer::Reviews,
+    /// Looks at registered roots, whose drives may not answer.
+    root_probes: root_probes::RootProbes,
 }
 
 /// The system clock in Unix milliseconds, as the planes read it.
@@ -1900,6 +1903,7 @@ async fn run_resident(
         workbench_reads: crate::workbench_records::reads::Owner::new()?,
         browser_workbench: browser_workbench::Registry::default(),
         record_transfer_reviews: record_transfer::Reviews::default(),
+        root_probes: root_probes::RootProbes::default(),
     });
     agent_settings::install_settings(&state.control_root);
     let _ = reader_state.set(Arc::downgrade(&state));

@@ -64,13 +64,52 @@ pub(super) fn located(root: &Path, path: &str) -> Option<(String, RootWitness)> 
 /// Whether `path` below `root` is a directory that the scanner can reach. A
 /// link is another location, so it does not count.
 pub(super) fn directory(root: &Path, path: &str) -> bool {
+    directory_while(root, path, &|| true) == Some(true)
+}
+
+/// [`directory`], for a caller that may leave: `None` once it no longer `waits`.
+fn directory_while(root: &Path, path: &str, waits: &dyn Fn() -> bool) -> Option<bool> {
     let mut at = root.to_path_buf();
-    std::iter::once(None)
-        .chain(path.split('/').filter(|part| !part.is_empty()).map(Some))
-        .all(|part| {
-            at.extend(part);
-            std::fs::symlink_metadata(&at).is_ok_and(|metadata| metadata.is_dir())
-        })
+    let parts = path.split('/').filter(|part| !part.is_empty()).map(Some);
+    for part in std::iter::once(None).chain(parts) {
+        if !waits() {
+            return None;
+        }
+        at.extend(part);
+        if !std::fs::symlink_metadata(&at).is_ok_and(|metadata| metadata.is_dir()) {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// What one look at a registered root found.
+pub struct RootLook {
+    /// `None` when the root cannot be identified now.
+    pub witness: Option<RootWitness>,
+    /// For each path asked, whether it is a directory that the scanner can reach.
+    pub directories: Vec<bool>,
+}
+
+/// Look at a root and at directories below it, without the registry. Each call
+/// into the file system can hang with its drive, so the caller runs this where
+/// nothing else waits. `None` once the caller no longer `waits`, which is asked
+/// before the first call and before each later one.
+pub fn look_at(root: &Path, paths: &[String], waits: &dyn Fn() -> bool) -> Option<RootLook> {
+    if !waits() {
+        return None;
+    }
+    let witness = witness(root);
+    let directories = match witness {
+        Some(_) => (paths.iter())
+            .map(|path| directory_while(root, path, waits))
+            .collect::<Option<_>>()?,
+        None => vec![false; paths.len()],
+    };
+    Some(RootLook {
+        witness,
+        directories,
+    })
 }
 
 /// The publication of a folder could not be read, so nothing is known about its

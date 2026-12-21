@@ -137,6 +137,7 @@ mod descriptions;
 pub(super) mod fixture;
 mod groups;
 mod root_witness;
+pub use root_witness::{RootLook, look_at};
 
 /// Save the rules of a fixture group through the product writer, outside a
 /// catalog request.

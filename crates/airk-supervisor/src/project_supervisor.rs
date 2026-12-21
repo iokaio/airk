@@ -2985,7 +2985,11 @@ mod tests {
             );
             let left = saved.job(job)?;
             assert_eq!((left.state, left.attempts), (JobState::Running, 1));
-            next_stop_events(&mut drains)?;
+            // The owner leaves by itself. If it already had when its exit was
+            // asked for, it was reaped at once and nothing is left to observe.
+            if !stopping_is_empty() {
+                next_stop_events(&mut drains)?;
+            }
             poll_worker_exits(&mut drains, &mut resources, &policy, context())?;
             // The next start waits, and this test does not.
             let (until, failures) = backoff[&project];

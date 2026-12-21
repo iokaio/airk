@@ -9,19 +9,26 @@
 //! stored default of its workspace folder. A resolved scope is leased
 //! through the agent plane. Set scopes use the canonical membership-backed
 //! reader and direct indexes retain whole-index admission.
-use super::{State, agent_plane, revoke_agent_dropped, tools_call, workbench_reads};
+use super::{
+    State, agent_plane, revoke_agent_dropped, root_probes::RootProbes, tools_call, workbench_reads,
+};
 use crate::workbench_records::reads::{self, Caller};
 use airk_core::{
     agent_scope::{self, CatalogListing},
     agent_workspace::{self, WorkspaceDefaults},
     catalog_management::{CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
+    group_rules::{RootObservation, RuleMode, RuleReview, review},
     identity::Incarnation,
-    index_catalog::MAX_SELECTION,
+    index_catalog::{MAX_SELECTION, SourceImportState},
     service::{ControlResponse, ToolResponseMode, ToolSelection},
 };
+use airk_kernel::location_resolution::ReadSelection;
+use airk_mcp::read_attempt::ReadAttemptContext;
+use airk_store::service::registry::catalog::{RootLook, look_at};
 use serde_json::{Map, Value, json};
 use std::{
-    path::Path,
+    collections::BTreeMap,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -193,6 +200,106 @@ pub(super) async fn listing_before_query(
         })
 }
 
+/// The listing with every reason that holds now for the rules this read uses,
+/// or nothing when no reason is new. The stored reasons come from the last full
+/// scan, and a folder that is gone gets no scan, so a read of a group looks at
+/// its reviewed places itself. It stores nothing.
+///
+/// The listing already has everything that says where to look, so nothing holds
+/// the registry meanwhile. If the catalog changes, the issue and the selection
+/// that the read holds since the listing end, and nothing is delivered.
+///
+/// A place on a drive that does not answer keeps this waiting until the read of
+/// `context` ends. Nothing is opened for a read that has ended. The caller then
+/// gives its own refusal for that (`evidence_read::while_awaited`), whatever this
+/// returns.
+pub(super) async fn review_places(
+    probes: &RootProbes,
+    selection: &ReadSelection<'_>,
+    context: &ReadAttemptContext,
+) -> Result<Option<CatalogListing>, tools_call::SelectionRead> {
+    review_places_with(probes, selection, context, look_at).await
+}
+
+/// [`review_places`] with the look itself given, so that a test can hold it.
+async fn review_places_with(
+    probes: &RootProbes,
+    selection: &ReadSelection<'_>,
+    context: &ReadAttemptContext,
+    look: impl Fn(&Path, &[String], &dyn Fn() -> bool) -> Option<RootLook> + Clone + Send + 'static,
+) -> Result<Option<CatalogListing>, tools_call::SelectionRead> {
+    let listing = selection.listing;
+    let mut places: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (group, rule) in selection.rules_in_use() {
+        places
+            .entry((rule.at.index_id, rule.at.source_root_id))
+            .or_default()
+            .push((group, rule));
+    }
+    let mut found = Vec::new();
+    for ((index_id, source), rules) in places {
+        let index = (listing.indexes.iter()).find(|index| index.id == index_id && !index.tombstone);
+        // While the sources change, the folder itself is not ready to read.
+        if index.is_some_and(|index| index.source_import != SourceImportState::Complete) {
+            continue;
+        }
+        let root = (listing.sources.iter())
+            .find(|root| root.id == source && root.index_id == index_id && root.enabled)
+            .filter(|_| index.is_some());
+        let (root, directories) = match root {
+            None => (RootObservation::Removed, vec![false; rules.len()]),
+            Some(root) => {
+                let root = PathBuf::from(&root.canonical_path);
+                let paths: Vec<_> = rules.iter().map(|(_, rule)| rule.at.path.clone()).collect();
+                let (at, look) = (root.clone(), look.clone());
+                let seen = probes
+                    .run(&root, context, move |waits| look(&at, &paths, waits))
+                    .await
+                    .flatten()
+                    .ok_or(tools_call::SelectionRead::Refused(
+                        agent_scope::SCOPE_UNAVAILABLE,
+                    ))?;
+                let root = seen.witness.map_or(RootObservation::Unproven, |witness| {
+                    RootObservation::Present {
+                        witness,
+                        boundaries: None,
+                    }
+                });
+                (root, seen.directories)
+            }
+        };
+        for ((group, rule), exists) in rules.into_iter().zip(directories) {
+            // The read proves a repository from the publication that it uses.
+            let mode = match rule.mode {
+                RuleMode::Repository => RuleMode::Subtree,
+                mode => mode,
+            };
+            let reviewed = Some(rule.reviewed_root);
+            if let Some(reason) = review(mode, &rule.at.path, reviewed, &root, exists) {
+                found.push((group, rule.id, reason));
+            }
+        }
+    }
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let mut listing = listing.clone();
+    for (group, id, review) in found {
+        let rules = listing
+            .memberships
+            .iter_mut()
+            .filter(|member| member.project_id == group)
+            .flat_map(|member| &mut member.rules);
+        for rule in rules.filter(|rule| rule.id == id) {
+            rule.review = Some(review);
+        }
+        for project in listing.projects.iter_mut().filter(|at| at.id == group) {
+            project.group.review.push(RuleReview { id, review });
+        }
+    }
+    Ok(Some(listing))
+}
+
 pub(super) async fn listing_for_logs(
     control: std::path::PathBuf,
 ) -> Result<CatalogListing, &'static str> {
@@ -209,10 +316,7 @@ pub(super) async fn response(state: &Arc<State>, call: OpenCall) -> ControlRespo
     }
 }
 
-pub(super) fn response_loopback(
-    call: OpenCall,
-    context: airk_mcp::read_attempt::ReadAttemptContext,
-) -> ControlResponse {
+pub(super) fn response_loopback(call: OpenCall, context: ReadAttemptContext) -> ControlResponse {
     if let Err(error) = tools_call::require_live(&context) {
         return tools_call::failed(&error);
     }
@@ -229,7 +333,7 @@ pub(super) fn response_loopback(
 pub(super) async fn response_with_context(
     state: &Arc<State>,
     call: OpenCall,
-    context: airk_mcp::read_attempt::ReadAttemptContext,
+    context: ReadAttemptContext,
 ) -> ControlResponse {
     if let Err(error) = tools_call::require_live(&context) {
         return tools_call::failed(&error);
@@ -310,7 +414,7 @@ async fn evidence(
     listing: &CatalogListing,
     named: Result<agent_scope::NamedScope, &'static str>,
     call: OpenCall,
-    context: airk_mcp::read_attempt::ReadAttemptContext,
+    context: ReadAttemptContext,
 ) -> ControlResponse {
     use super::evidence_read;
     let refuse = |code| ControlResponse::ToolResult {
@@ -368,7 +472,7 @@ async fn evidence(
 async fn response_inner(
     state: &Arc<State>,
     call: OpenCall,
-    context: airk_mcp::read_attempt::ReadAttemptContext,
+    context: ReadAttemptContext,
 ) -> ControlResponse {
     let caller = Caller::Owner;
     let selection = ToolSelection::Open {

@@ -58,6 +58,39 @@ fn a_used_root_without_a_catalog_is_refused_without_writing() -> Result<()> {
     Ok(())
 }
 
+/// Rows of an earlier service refuse like its history. No later start can
+/// change them, so the reason must not promise one.
+#[test]
+fn a_registry_with_old_jobs_and_no_history_is_refused_without_writing() -> Result<()> {
+    let root = airk_host::test_support::tempdir()?;
+    let lease = ServiceLease::acquire(root.path())?;
+    let control = lease.root().to_path_buf();
+    let instance = airk_kernel::service_broker::new_instance_id()?;
+    drop(ServiceRegistry::open(&control, instance)?);
+    let database = rusqlite::Connection::open(control.join(REGISTRY))?;
+    database.pragma_update(None, "foreign_keys", false)?;
+    database.execute(
+        "INSERT INTO service_jobs(id,project,kind,state,epoch,attempts) \
+         VALUES(?1,?2,'index','complete',0,1)",
+        ["11".repeat(32), "22".repeat(32)],
+    )?;
+    drop(database);
+    let before = registry_bytes(&control)?;
+    let Err(error) = ensure_catalog(lease) else {
+        panic!("a used root must be refused");
+    };
+    assert!(error.is::<GenesisRefused>(), "{error:#}");
+    assert_eq!(
+        error.to_string(),
+        "catalog_genesis_refused: this AIRK Service state has no index catalog and cannot be \
+         given one; it was used or left half-prepared by another build. Uninstall AIRK Service, \
+         choose to delete its data, and install it again"
+    );
+    assert_eq!(registry_bytes(&control)?, before);
+    assert!(genesis::pending(&control)?.is_none());
+    Ok(())
+}
+
 #[test]
 fn an_interrupted_first_start_genesis_completes_on_the_next_start() -> Result<()> {
     let root = airk_host::test_support::tempdir()?;

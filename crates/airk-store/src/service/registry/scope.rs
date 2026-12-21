@@ -543,14 +543,7 @@ impl std::fmt::Display for SavedScopeExpired {
 impl std::error::Error for SavedScopeExpired {}
 /// Only pre-query metadata admission failures, never uncertain query outcomes.
 pub fn source_scope_retryable(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<SavedScopeExpired>().is_some()
-        || error
-            .downcast_ref::<rusqlite::Error>()
-            .is_some_and(|error| {
-                matches!(error,
-            rusqlite::Error::SqliteFailure(failure, _) if matches!(failure.code,
-                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
-            })
+    error.is::<SavedScopeExpired>() || super::is_read_contention(error)
 }
 /// The time left before `deadline` (two seconds without one); an expired deadline refuses.
 /// It checks expiry between statements. Busy waits are decided by [`busy`], not by this value.

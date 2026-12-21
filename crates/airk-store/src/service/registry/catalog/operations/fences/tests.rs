@@ -52,9 +52,10 @@ fn prepare(
     };
     Ok((intent, digest))
 }
+/// Receipts of catalog changes. The setup of a fixture's folder left its own.
 fn receipt_count(registry: &ServiceRegistry) -> Result<i64> {
     Ok(registry.connection.query_row(
-        "SELECT count(*) FROM index_operation_receipts",
+        "SELECT count(*) FROM index_operation_receipts WHERE kind<>'catalog_index_setup'",
         [],
         |row| row.get(0),
     )?)
@@ -78,9 +79,10 @@ fn retirement_fixture(
         base.join("data").to_str().unwrap().into(),
         "retire-fence".into(),
     )?;
-    registry.register(&registration)?;
-    let index = IndexId::from_identity(Incarnation::from_bytes([70; 16]));
-    registry.connection.execute("INSERT INTO index_definitions VALUES(?1,?2,?2,?3,?4,'collections-1.4',?5,'Retire fixture',1,1,0,NULL,0,'pending_metadata')",params![index.to_string(),registration.binding.to_string(),registration.root,registration.data_root,registration.collection])?;
+    let reserved =
+        super::super::super::fixture::reserve(&mut registry, &registration, "Retire fixture", 70)?;
+    let index = reserved.index_id;
+    request.expected_catalog_revision = reserved.catalog_revision;
     registry.connection.execute(
         "UPDATE index_catalog_meta SET authority_contract=1 WHERE id=1",
         [],
@@ -841,9 +843,18 @@ fn independent_reserved_setup_does_not_block_exact_absence_after_known_rejection
         registry.index_setup_receipt(setup.caller, &setup.key)?,
         Some(reserved.clone())
     );
+    // The setup's own receipt is the only one, before and after.
+    let receipts = |registry: &ServiceRegistry| -> Result<(i64, i64)> {
+        let all = registry.connection.query_row(
+            "SELECT count(*) FROM index_operation_receipts",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok((receipt_count(registry)?, all))
+    };
     assert_eq!(
-        receipt_count(&registry)?,
-        1,
+        receipts(&registry)?,
+        (0, 1),
         "absence must not mutate or evict the independent setup"
     );
     let CatalogOperation::DeleteProject { id: project_id, .. } = &request.operation else {
@@ -871,6 +882,6 @@ fn independent_reserved_setup_does_not_block_exact_absence_after_known_rejection
             .contains("index source metadata unavailable"),
         "a pending index must still reject for readiness: {refusal:#}"
     );
-    assert_eq!(receipt_count(&registry)?, 1);
+    assert_eq!(receipts(&registry)?, (0, 1));
     Ok(())
 }

@@ -220,6 +220,64 @@ async fn an_overview_joins_two_folders_and_names_nothing_outside_the_group() -> 
     Ok(())
 }
 
+/// One folder at one publication: named, it is shown whole; through the group,
+/// only the part that the group includes.
+#[tokio::test]
+async fn a_folder_named_whole_shows_what_its_group_leaves_out() -> Result<()> {
+    let (fixture, _service) = payouts().await?;
+    let mut whole = overview(&fixture, json!({"focus": "components"}));
+    whole["base"]["name"] = json!(format!("folder:{}", fixture.indexes[0]));
+    let whole = found(&fixture, whole).await?;
+    let group = found(&fixture, overview(&fixture, json!({"focus": "components"}))).await?;
+
+    let members = |reply: &EvidenceReadReply| -> Vec<IndexId> {
+        reply.status.members.iter().map(|at| at.index_id).collect()
+    };
+    let mut both = fixture.indexes[..2].to_vec();
+    both.sort_unstable();
+    assert_eq!(members(&whole), [fixture.indexes[0]]);
+    assert_eq!(members(&group), both);
+    let publication = |reply: &EvidenceReadReply| {
+        reply
+            .context
+            .publications
+            .iter()
+            .find(|at| at.index_id == fixture.indexes[0])
+            .and_then(|at| at.revision)
+            .context("the folder was not read")
+    };
+    assert_eq!(publication(&whole)?, publication(&group)?);
+
+    let folder = |path: &str, name: &str| {
+        (
+            fixture.indexes[0],
+            path.to_owned(),
+            name.to_owned(),
+            "cargo package".to_owned(),
+        )
+    };
+    let mut shown = components(&profile(&whole)?.claims);
+    // The fixture's own source directories are components as well.
+    shown.retain(|(.., kind)| kind == "cargo package");
+    shown.sort();
+    assert_eq!(
+        shown,
+        [
+            folder("api", "payout-api"),
+            folder("impl/ledger", "withheld-ledger")
+        ]
+    );
+    assert_eq!(
+        components(&profile(&group)?.claims),
+        expected_components(&fixture)
+    );
+    ensure!(
+        !serde_json::to_string(&group)?.contains("impl"),
+        "{group:?}"
+    );
+    Ok(())
+}
+
 /// What an overview refuses, and what ends its pages.
 #[tokio::test]
 async fn an_overview_refuses_what_it_cannot_place_and_ends_old_pages() -> Result<()> {

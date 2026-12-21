@@ -170,17 +170,19 @@ pub(super) async fn bounded<T>(
 }
 
 /// Run `step` while the read's deadline is ahead and its caller waits. `None`
-/// is a step that did not start or did not finish.
+/// is a step that did not start, or that did not finish before the read ended.
 pub(super) async fn while_awaited<T>(
     context: &ReadAttemptContext,
     step: impl std::future::Future<Output = T>,
 ) -> Option<T> {
     live(context).ok()?;
-    tokio::select! {
+    let finished = tokio::select! {
         biased;
         () = context.cancellation().cancelled() => None,
         finished = until_deadline(context, step) => finished,
-    }
+    }?;
+    // A step can finish in the same moment as the read ends.
+    live(context).ok().map(|()| finished)
 }
 
 async fn until_deadline<T>(
@@ -844,7 +846,7 @@ async fn read(
         ReadAudience::Owner => None,
     };
     // A held subset narrows the base before any selector is resolved.
-    let selection = ReadSelection {
+    let mut selection = ReadSelection {
         listing: &listing,
         base: &base,
         within: location_resolution::Within {
@@ -869,6 +871,17 @@ async fn read(
             },
         },
     };
+    // The selection says which places this reader uses, so nothing else is
+    // opened for it, and a drive that hangs elsewhere holds up nobody here.
+    let reviewed = bounded(context, async {
+        open_reads::review_places(&state.root_probes, &selection, context)
+            .await
+            .map_err(from_selection)
+    })
+    .await?;
+    if let Some(reviewed) = &reviewed {
+        selection.listing = reviewed;
+    }
     let call = Call {
         request,
         request_digest: &request_digest,

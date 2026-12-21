@@ -194,7 +194,7 @@ async fn read(
         Ok(base) => base,
         Err(code) => return Err(located(code)),
     };
-    let selection = ReadSelection {
+    let mut selection = ReadSelection {
         listing: &listing,
         base: &base,
         within: Within::default(),
@@ -209,6 +209,15 @@ async fn read(
             },
         },
     };
+    let reviewed = within(context, async {
+        open_reads::review_places(&state.root_probes, &selection, context)
+            .await
+            .map_err(stopped)
+    })
+    .await?;
+    if let Some(reviewed) = &reviewed {
+        selection.listing = reviewed;
+    }
     let mut evaluated = evidence_read::Evaluated::default();
     let proved = evidence_read::prove(
         state,

@@ -122,6 +122,7 @@ mod tests {
                 ] {
                     fields.remove(key);
                 }
+                crate::optimization_tests::take_check_time(fields);
                 fields.values_mut().for_each(stable);
             }
             Value::Array(items) => items.iter_mut().for_each(stable),

@@ -27,6 +27,41 @@ fn the_witness_names_one_directory_at_one_path() -> Result<()> {
     Ok(())
 }
 
+/// A read looks at a place that no scan examines again.
+#[test]
+fn a_look_says_what_is_there_now_and_ends_with_its_reader() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let base = temp.path().canonicalize()?;
+    let root = base.join("docs");
+    fs::create_dir_all(root.join("guide"))?;
+    let paths = ["", "guide", "missing"].map(String::from);
+    let seen = |root: &Path| {
+        let look = look_at(root, &paths, &|| true).unwrap();
+        (look.witness, look.directories)
+    };
+    let reviewed = witness(&root);
+    assert!(reviewed.is_some());
+    assert_eq!(seen(&root), (reviewed, vec![true, true, false]));
+    fs::remove_dir(root.join("guide"))?;
+    assert_eq!(seen(&root), (reviewed, vec![true, false, false]));
+    fs::rename(&root, base.join("moved"))?;
+    assert_eq!(seen(&root), (None, vec![false; 3]));
+    // The reader leaves before the first call, or before any later one. It is
+    // asked once before each: the root, `""`, then `guide` in two steps.
+    fs::create_dir_all(root.join("guide"))?;
+    for steps in 0..=5 {
+        let asked = std::cell::Cell::new(0);
+        let waits = || {
+            asked.set(asked.get() + 1);
+            asked.get() <= steps
+        };
+        let look = look_at(&root, &paths[..2], &waits);
+        assert_eq!(look.is_some(), steps >= 4, "{steps}");
+        assert_eq!(asked.get(), (steps + 1).min(4), "{steps}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_location_is_a_directory_that_no_link_leads_to() -> Result<()> {
     let temp = tempfile::tempdir()?;

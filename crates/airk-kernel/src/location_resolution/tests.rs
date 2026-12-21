@@ -1902,3 +1902,122 @@ fn a_refresh_covers_exactly_the_whole_folders_of_a_base() {
         assert!(!group.refreshed_by(&refresh(wrong)), "{wrong:?}");
     }
 }
+
+/// The places whose directories a read looks at are the ones that it uses:
+/// those that its reader may see, inside what the caller asked for.
+#[test]
+fn a_read_uses_the_rules_that_its_reader_may_see_and_asked_for() {
+    let mut listing = listing();
+    let base = team();
+    let shared = availability();
+    let whole = LocationRequest::default();
+    let owner = ReadSelection {
+        listing: &listing,
+        base: &base,
+        within: Within::default(),
+        audience: ReadAudience::Owner,
+        availability: None,
+        request: &whole,
+        target: Target::Selection,
+    };
+    let used = |selection: ReadSelection<'_>| -> Vec<String> {
+        let rules = selection.rules_in_use();
+        assert!(rules.iter().all(|(group, _)| *group == TEAM));
+        rules
+            .into_iter()
+            .map(|(_, rule)| match rule.at.index_id {
+                PAYMENTS => format!("payments:{}", rule.at.path),
+                _ => format!("exporter:{}", rule.at.path),
+            })
+            .collect()
+    };
+    const SRC: &str = "payments:src";
+    const VENDOR: &str = "payments:src/vendor";
+    const EXPORTED: &str = "exporter:";
+    assert_eq!(used(owner), [SRC, VENDOR, EXPORTED]);
+    // Exporter is off for agents. A saved exclusion of a folder that is on stays.
+    assert_eq!(
+        used(ReadSelection {
+            audience: ReadAudience::Agent,
+            availability: Some(&shared),
+            ..owner
+        }),
+        [SRC, VENDOR]
+    );
+    for (held, requested, expected) in [
+        (Some(&[PAYMENTS][..]), None, &[SRC, VENDOR][..]),
+        (None, Some(&[EXPORTER][..]), &[EXPORTED][..]),
+        (Some(&[PAYMENTS][..]), Some(&[EXPORTER][..]), &[][..]),
+    ] {
+        let within = Within { held, requested };
+        assert_eq!(used(ReadSelection { within, ..owner }), expected);
+    }
+    let ask = |include: Option<(Option<&str>, &str)>, exclude: &[(Option<&str>, &str)]| {
+        let selector = |(folder, path): (Option<&str>, &str)| LocationSelector {
+            folder: folder.map(Into::into),
+            path: path.into(),
+        };
+        LocationRequest {
+            include: include.map(|at| {
+                vec![LocationInclude {
+                    mode: LocationMode::Subtree,
+                    at: selector(at),
+                }]
+            }),
+            exclude: exclude.iter().copied().map(selector).collect(),
+        }
+    };
+    let id = PAYMENTS.to_string();
+    for (request, expected) in [
+        (
+            ask(Some((Some("payments"), "src")), &[]),
+            &[SRC, VENDOR][..],
+        ),
+        (ask(Some((Some(&id), "src/api")), &[]), &[SRC][..]),
+        (
+            ask(Some((Some("folder:Exporter"), "lib")), &[]),
+            &[EXPORTED][..],
+        ),
+        // Without a folder the path can lie in either.
+        (ask(Some((None, "src/api")), &[]), &[SRC, EXPORTED][..]),
+        (ask(Some((None, "shared/notes")), &[]), &[EXPORTED][..]),
+        (ask(None, &[(Some("Exporter"), "")]), &[SRC, VENDOR][..]),
+        (
+            ask(None, &[(Some("Payments"), "src/vendor")]),
+            &[SRC, EXPORTED][..],
+        ),
+        // This exclusion may be about the other folder.
+        (ask(None, &[(None, "src")]), &[SRC, VENDOR, EXPORTED][..]),
+    ] {
+        let selection = ReadSelection {
+            request: &request,
+            ..owner
+        };
+        assert_eq!(used(selection), expected, "{request:?}");
+    }
+    let (folder, path) = (Some("Payments"), "src/vendor/lib.rs");
+    for (target, expected) in [
+        (Target::File { folder, path }, &[SRC, VENDOR][..]),
+        (Target::Directory { folder, path: "" }, &[SRC, VENDOR][..]),
+        // Every member is read around a center.
+        (
+            Target::Center { folder, path },
+            &[SRC, VENDOR, EXPORTED][..],
+        ),
+    ] {
+        assert_eq!(used(ReadSelection { target, ..owner }), expected);
+    }
+    // A stored reason needs no look, and it refuses whoever uses the rule.
+    listing.memberships[0].rules[0].review =
+        Some(airk_core::group_rules::RuleReviewReason::LocationMissing);
+    let again = ReadSelection {
+        listing: &listing,
+        base: &base,
+        within: Within::default(),
+        audience: ReadAudience::Owner,
+        availability: None,
+        request: &whole,
+        target: Target::Selection,
+    };
+    assert_eq!(used(again), [VENDOR, EXPORTED]);
+}

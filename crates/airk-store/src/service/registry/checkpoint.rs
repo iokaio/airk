@@ -850,6 +850,11 @@ mod tests {
             None,
         ));
         assert!(is_read_contention(&sqlite));
+        // A group whose rule needs a folder's publication waits for that folder.
+        let folder = anyhow::Error::new(crate::service::collection::SelectionContention)
+            .context("the roster of a group");
+        assert!(is_read_contention(&folder));
+        assert!(super::super::source_scope_retryable(&folder));
         assert!(!is_read_contention(&anyhow::anyhow!("busy current writer")));
         assert!(!is_read_contention(&anyhow::Error::new(CheckpointLimit(
             "observation deadline"

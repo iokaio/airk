@@ -57,6 +57,28 @@ pub struct GenesisReceipt {
     pub authority_v1: Option<activation::AuthorityV1ActivationRecord>,
 }
 
+/// Why no start can ever give this state its catalog. Every other failure of
+/// genesis is an attempt that a later start can take up again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GenesisRefused {
+    /// The registry has rows or a history. An earlier service used it.
+    Used,
+    /// The saved intent has another form or names another directory.
+    ForeignIntent,
+    /// The saved intent is that of another operation or installer.
+    AnotherOperation,
+}
+impl std::fmt::Display for GenesisRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Used => "genesis requires a registry that no service has used",
+            Self::ForeignIntent => "foreign catalog genesis intent",
+            Self::AnotherOperation => "genesis belongs to another operation or installer",
+        })
+    }
+}
+impl std::error::Error for GenesisRefused {}
+
 impl GenesisReceipt {
     fn validate(&self, root: &Path) -> Result<()> {
         if let Some(origin) = &self.coordinator_origin {
@@ -69,7 +91,7 @@ impl GenesisReceipt {
         }
         ensure!(
             self.schema == RECEIPT_SCHEMA && self.root == root && root.is_absolute(),
-            "foreign catalog genesis intent"
+            GenesisRefused::ForeignIntent
         );
         encoded_size(self, MAX_RECEIPT_BYTES)?;
         if let Some(record) = &self.authority_v1 {
@@ -154,7 +176,7 @@ pub fn pending(root: &Path) -> Result<Option<GenesisReceipt>> {
     }
     ensure!(
         serde_json::from_slice::<Schema>(&bytes)?.schema == RECEIPT_SCHEMA,
-        "foreign catalog genesis intent"
+        GenesisRefused::ForeignIntent
     );
     let receipt: GenesisReceipt = serde_json::from_slice(&bytes)?;
     receipt.validate(&root)?;
@@ -274,7 +296,7 @@ fn require_empty(connection: &Connection, namespace: Incarnation) -> Result<()> 
             [],
             |row| row.get(0),
         )?;
-        ensure!(empty, "genesis requires an empty registry");
+        ensure!(empty, GenesisRefused::Used);
     }
     let meta: (i64, String, i64, i64) = connection.query_row(
         "SELECT id,incarnation,revision,request_epoch FROM service_meta",
@@ -304,7 +326,7 @@ fn require_empty(connection: &Connection, namespace: Incarnation) -> Result<()> 
             && singleton_counts == (1, 1)
             && fence == (1, 1)
             && sequences == 0,
-        "genesis requires a registry with no history"
+        GenesisRefused::Used
     );
     Ok(())
 }
@@ -380,7 +402,7 @@ impl CatalogGenesis {
         let intent = if let Some(receipt) = saved {
             ensure!(
                 receipt.operation == operation && receipt.installer_identity == installer,
-                "genesis belongs to another operation or installer"
+                GenesisRefused::AnotherOperation
             );
             ensure!(
                 receipt.coordinator_origin == coordinator_origin,

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Test rows only. They claim no native admission and no reviewed directory.
-use super::*;
+use super::{
+    setup::{
+        IndexSetupReceipt, IndexSetupRequest, NativeIndexPreparation, SetupCompletion,
+        SetupPreparationReview, SetupSource,
+    },
+    *,
+};
 use airk_core::{
     catalog_management::{CatalogOperation, CatalogReceipt, CatalogRequest},
     group_rules::{RuleId, RuleMode},
@@ -48,6 +54,69 @@ pub(in crate::service::registry) fn rule(
         ],
     )?;
     Ok(())
+}
+
+/// Reserve a folder as the product does. A folder enters an admitted catalog
+/// only through its setup, which creates its registration and its index.
+pub(super) fn reserve(
+    registry: &mut ServiceRegistry,
+    registration: &ProjectRegistration,
+    name: &str,
+    n: u8,
+) -> Result<IndexSetupReceipt> {
+    let (namespace, epoch) = registry.saved_request_epoch()?;
+    registry.reserve_index_setup(&IndexSetupRequest {
+        caller: Incarnation::from_bytes([73; 16]),
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([n; 16]),
+        },
+        expected_catalog_revision: state(&registry.connection)?.revision,
+        name: name.into(),
+        registration: registration.clone(),
+        sources: vec![SetupSource {
+            canonical_path: registration.root.clone(),
+            aliases: vec![],
+            owner: true,
+        }],
+        setup_watch: false,
+    })
+}
+
+/// The rest of the setup. It stands in for the native owner that prepares the
+/// storage, so these tests say nothing about files.
+pub(super) fn complete(
+    registry: &mut ServiceRegistry,
+    reserved: &IndexSetupReceipt,
+) -> Result<IndexSetupReceipt> {
+    let request = &reserved.request;
+    let prepared = registry.record_index_preparation(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &NativeIndexPreparation::from_validated_native_review(
+            request.registration.clone(),
+            request.sources.clone(),
+            Sha256Digest::from_bytes([75; 32]),
+            Sha256Digest::from_bytes([76; 32]),
+            SetupPreparationReview {
+                expected_catalog_revision: reserved.catalog_revision,
+                expected_source_revision: reserved.source_revision,
+            },
+        )?,
+    )?;
+    registry.complete_index_setup(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &SetupCompletion {
+            legacy_adoption: None,
+            prepared_digest: prepared.preparation.context("preparation")?.digest,
+            expected_catalog_revision: prepared.catalog_revision,
+            expected_source_revision: prepared.source_revision,
+        },
+    )
 }
 
 /// One registered folder with a single source root at a real directory.
@@ -106,23 +175,14 @@ pub(super) fn add(
             .into(),
         format!("folder-{n}"),
     )?;
-    registry.register(&registration)?;
-    let folder = Folder {
-        index: IndexId::from_identity(Incarnation::from_bytes([n; 16])),
-        source: SourceRootId::from_identity(Incarnation::from_bytes([100 + n; 16])),
+    let reserved = reserve(registry, &registration, &format!("Folder {n}"), n)?;
+    let ready = complete(registry, &reserved)?;
+    Ok(Folder {
+        index: ready.index_id,
+        source: ready.source_ids[0],
         binding: registration.binding,
         root: path,
-    };
-    registry.connection.execute("INSERT INTO index_definitions VALUES(?1,?2,?2,?3,?4,'collections-1.4',?5,?6,1,1,0,NULL,0,'complete')",params![folder.index.to_string(),registration.binding.to_string(),registration.root,registration.data_root,registration.collection,format!("Folder {n}")])?;
-    registry.connection.execute(
-        "INSERT INTO index_sources VALUES(?1,?2,?3,1,1)",
-        params![
-            folder.source.to_string(),
-            folder.index.to_string(),
-            registration.root
-        ],
-    )?;
-    Ok(folder)
+    })
 }
 
 pub(super) fn request(

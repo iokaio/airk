@@ -240,17 +240,20 @@ pub(super) fn show(native: &dyn Native, name: &str) -> Outcome {
     let availability = pages.availability()?;
     let access = availability.get(&index.id);
     let mut text = format!(
-        "{} ({})\n  Path: {}\n  Storage: {}\n",
+        "{} ({})\n  Path: {}{}\n  Storage: {}{}\n",
         index.name,
         index.id,
         shown_path(&index.backing.root),
-        shown_path(&index.backing.data_root)
+        gone(&index.backing.root),
+        shown_path(&index.backing.data_root),
+        gone(&index.backing.data_root)
     );
     for source in sources.iter().filter(|source| !source.owner) {
         text.push_str(&format!(
-            "  Also: @{} {}{}\n",
+            "  Also: @{} {}{}{}\n",
             source.aliases.first().map_or("", String::as_str),
             shown_path(&source.canonical_path),
+            gone(&source.canonical_path),
             if source.enabled { "" } else { " (off)" }
         ));
     }
@@ -262,6 +265,19 @@ pub(super) fn show(native: &dyn Native, name: &str) -> Outcome {
         }),
         text,
     )
+}
+
+/// Says that a registered directory is not there now. The folder keeps its
+/// place in the library until its owner removes it or brings it back.
+fn gone(path: &str) -> &'static str {
+    if std::path::Path::new(path)
+        .try_exists()
+        .is_ok_and(|exists| !exists)
+    {
+        " (not found)"
+    } else {
+        ""
+    }
 }
 
 /// What MCP clients may read, in words.

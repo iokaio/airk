@@ -301,6 +301,22 @@ including a journal, log or shared index beside it, keeps its bytes. Tests:
 and, in airk-service,
 `first_start::tests::startup_refuses_an_older_registry_and_leaves_its_files_unchanged`.
 
+Genesis has three typed refusals (`GenesisRefused`) that no later start can
+settle: the registry has rows or a history, the saved intent has another form or
+directory, and the intent is that of another operation or installer. First start
+reports exactly these as `catalog_genesis_refused`. It reports another schema
+unchanged and every other failure as `catalog_genesis_failed`. Test, in
+airk-service:
+`first_start::tests::a_registry_with_old_jobs_and_no_history_is_refused_without_writing`.
+
+A registry without the row of its saved stop policy is damaged. Every opening for
+writing refuses it before its action runs, that of the stopped-service lifecycle
+too, and never writes the row again. A change of the policy that reaches no row
+is an error, so a Stop that could not be saved leaves no receipt. Tests:
+`lifecycle::tests::missing_lifecycle_table_or_policy_row_is_not_recreated`,
+`lifecycle::tests::a_policy_change_that_reaches_no_row_is_an_error` and
+`lifecycle::existing_tests::a_stop_on_a_registry_without_its_stop_policy_leaves_no_receipt`.
+
 Owned recovery accepts a rollback journal only while the stage is `Admitted` or
 `Activating`, the two transactions of setup, under the exact fence and after the
 version check. SQLite rolls the journal back; integrity, the namespace and the
@@ -351,6 +367,21 @@ advances `scope_revision` and the catalog revision. A read computes the same
 table against the live directories and refuses with `group_review_required`. It
 writes nothing. A rule with a reason is never skipped, because dropping an
 exclusion would widen the group and dropping an inclusion would hide a gap.
+
+A folder that is gone gets no full scan, so a stored reason alone would leave its
+groups readable. A read that takes its groups from catalog pages, which carry only
+stored reasons, therefore looks at the places of the rules that it uses.
+`catalog::look_at` is that look at one root. It takes nothing from the registry,
+so no transaction and no lock waits for a drive. It asks whether its reader still
+waits before its first call and before each later one, and stops when not. The
+service decides what is looked at, when, and for how long
+(`crates/airk-service/src/service_runtime/CONTRACT.md`).
+Tests: `root_witness::tests::a_look_says_what_is_there_now_and_ends_with_its_reader`
+and, in the `airk-cli` tests, `combined_reads::deleted_source_recovery`.
+
+A repository rule reads the roster of its folder's publication. When that
+folder's own lock is held, the failure is `SelectionContention`, and
+`is_read_contention` counts it like a busy registry: the caller may read again.
 
 ## Agent availability
 

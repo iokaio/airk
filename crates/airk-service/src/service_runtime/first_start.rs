@@ -5,14 +5,13 @@
 //! Before the split, the staged installer ran fresh Genesis before the first
 //! service probe. The split setup role places files and starts the service, so
 //! the installed service owns it: an admitted start on a control root without a
-//! catalog runs the store's own `CatalogGenesis` (backup, migrate, authority-1
-//! promotion, qualification, settlement) before any supervisor, log writer or
+//! catalog runs the store's own `CatalogGenesis` (admission, the catalog rows,
+//! qualification, activation, settlement) before any supervisor, log writer or
 //! registry actor starts. Without it the catalog never exists, every catalog request
 //! fails and no HTTPS listener (and so no AIRK Admin) starts.
 //!
-//! The store keeps its rules unchanged: Genesis admits only an empty schema-11
-//! registry with no history. A control root that already ran a service without
-//! a catalog (split builds 1.8.24–1.8.31) is refused with
+//! Genesis admits only an empty registry of the current schema with no history. A
+//! control root that already ran a service without a catalog is refused with
 //! `catalog_genesis_refused`, and the start fails with that reason instead of
 //! serving without a catalog.
 use airk_core::identity::{Incarnation, Sha256Digest};
@@ -20,11 +19,14 @@ use airk_store::service::{
     ServiceLease,
     registry::{
         ServiceRegistry,
-        catalog::genesis::{
-            self, CatalogGenesis, GenesisStage,
-            activation::{
-                AuthorityV1CandidateObservation, AuthorityV1NativeQualification,
-                AuthorityV1ReadinessProducer, observe_authority_v1,
+        catalog::{
+            RegistrySchemaUnsupported,
+            genesis::{
+                self, CatalogGenesis, GenesisRefused, GenesisStage,
+                activation::{
+                    AuthorityV1CandidateObservation, AuthorityV1NativeQualification,
+                    AuthorityV1ReadinessProducer, observe_authority_v1,
+                },
             },
         },
     },
@@ -76,21 +78,18 @@ pub(super) fn ensure_catalog(lease: ServiceLease) -> Result<ServiceLease> {
     run_genesis(lease, saved.map(|receipt| receipt.operation)).map_err(classify)
 }
 
-/// The leading code of a Genesis failure: only the store's "this registry
-/// was already used" refusals (and a receipt left by another build) need a
-/// reinstall; anything else is a failed attempt the next start resumes.
+/// The leading code of a Genesis failure. Only the store's typed refusals need
+/// a reinstall: this state was already used, or another build half-prepared it.
+/// A registry of another version says so itself. Anything else is a failed
+/// attempt that the next start resumes.
 fn classify(error: anyhow::Error) -> anyhow::Error {
-    let text = format!("{error:#}");
-    if text.starts_with(REFUSED) || text.starts_with(FAILED) {
-        return error;
-    }
-    if text.contains("requires the real catalog upgrade")
-        || text.contains("refuses an existing catalog or earlier registry format")
-        || text.contains("genesis belongs to another operation or installer")
-        || text.contains("foreign catalog genesis intent")
-    {
+    if error.is::<RegistrySchemaUnsupported>() {
+        error
+    } else if error.is::<GenesisRefused>() {
         error.context(format!(
-            "{REFUSED}: this AIRK Service state has no index catalog and cannot be given one;              it was used or left half-prepared by another build. Uninstall AIRK Service, choose              to delete its data, and install it again"
+            "{REFUSED}: this AIRK Service state has no index catalog and cannot be given one; \
+             it was used or left half-prepared by another build. Uninstall AIRK Service, choose \
+             to delete its data, and install it again"
         ))
     } else {
         error.context(format!(

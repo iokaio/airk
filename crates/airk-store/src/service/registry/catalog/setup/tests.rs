@@ -1313,7 +1313,7 @@ fn retained_publication_starting_states() -> Result<()> {
     for (state, previously_opened, expected_message) in [
         ("storage absent", true, ""),
         ("index added but never opened", false, ""),
-        ("storage damaged", true, "retire --index"),
+        ("storage damaged", true, "run airk folder remove idx_"),
     ] {
         let (_temp, registry, ready) = publication_index(previously_opened)?;
         let backing = &ready.request.registration;

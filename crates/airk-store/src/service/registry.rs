@@ -77,16 +77,20 @@ pub fn validate_stopped_registry_files(database: &Path) -> Result<()> {
 
 /// Only callers that have established a read-only operation may retry this failure.
 /// Corruption, I/O, validation and missing records remain ordinary failures.
+///
+/// The rules of a group can need the publication of a folder, so the folder's
+/// own lock counts as well as the registry's.
 pub fn is_read_contention(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<rusqlite::Error>()
-        .and_then(rusqlite::Error::sqlite_error)
-        .is_some_and(|error| {
-            matches!(
-                error.code,
-                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
-            )
-        })
+    error.is::<super::collection::SelectionContention>()
+        || error
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error)
+            .is_some_and(|error| {
+                matches!(
+                    error.code,
+                    rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                )
+            })
 }
 
 mod integrity_guard;
@@ -656,6 +660,9 @@ impl ServiceRegistry {
         catalog::require_schema(&connection)?;
         scope::scope_remaining(deadline)?;
         catalog::validate_format(&connection)?;
+        if writable.is_some() {
+            lifecycle::require_policy(&connection)?;
+        }
         let admitted = catalog::admitted(&connection)?;
         ensure!(
             admitted || !matches!(writable, Some(ExistingWrite::Maintenance(_))),
@@ -767,6 +774,7 @@ impl ServiceRegistry {
                 initialize = true;
             } else {
                 catalog::validate_format(&connection)?;
+                lifecycle::require_policy(&connection)?;
                 if catalog::admitted(&connection)? {
                     ensure!(
                         catalog::state(&connection)?.activated,

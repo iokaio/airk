@@ -29,7 +29,7 @@ use airk_core::{
         ErrorDetails, EvidenceMember, EvidenceMemberReply, EvidenceRefused, FolderRefresh,
         MAX_CANDIDATES, MemberOperation, MemberOutput,
     },
-    group_rules::contains,
+    group_rules::{GroupRule, contains},
     identity::{RevisionToken, Sha256Digest},
     index_catalog::{IndexDefinition, IndexId, QueryProjectId},
     location_selection::{
@@ -392,6 +392,11 @@ fn roots(listing: &CatalogListing, index: IndexId) -> Vec<TreeRoot> {
     roots
 }
 
+/// Whether the reader may see this place. The owner sees every place.
+fn permitted(availability: Option<&AvailabilitySnapshot>, at: &Location) -> bool {
+    availability.is_none_or(|snapshot| snapshot.permits(at))
+}
+
 /// The rules of a group inside what this read holds and its audience may
 /// reach. A rule outside, in review or not, is left out; for an agent it makes
 /// the answer `restricted` when only the shared policy put it outside.
@@ -402,7 +407,7 @@ fn group_set(
     availability: Option<&AvailabilitySnapshot>,
     restricted: &mut bool,
 ) -> Resolved<LocationSet> {
-    let permits = |at: &Location| availability.is_none_or(|snapshot| snapshot.permits(at));
+    let permits = |at: &Location| permitted(availability, at);
     *restricted |= rows
         .iter()
         .flat_map(|row| &row.rules)
@@ -726,7 +731,75 @@ impl Proofs {
 /// The places still to ask, by folder.
 type Asked = BTreeMap<IndexId, BTreeSet<Location>>;
 
-impl ReadSelection<'_> {
+impl<'a> ReadSelection<'a> {
+    /// Whether the caller's grant and the folders that it named hold this one.
+    fn holds(&self, index_id: IndexId) -> bool {
+        [self.within.held, self.within.requested]
+            .iter()
+            .flatten()
+            .all(|folders| folders.contains(&index_id))
+    }
+
+    /// The group rules whose places this read uses and nobody has found wanting
+    /// yet, each with its group. The caller looks at those places before it asks
+    /// for a step. A rule counts exactly if the reader may see it: inside the
+    /// grant, the folders that the caller named and, for an agent, the shared
+    /// limit. A saved exclusion counts like an inclusion, because it shapes what
+    /// is read. A rule that the typed locations or the target leave out does not
+    /// count, so a folder that nobody asked for is never opened.
+    pub fn rules_in_use(&self) -> Vec<(QueryProjectId, &'a GroupRule)> {
+        let listing = self.listing;
+        listing
+            .memberships
+            .iter()
+            .filter(|member| self.base.groups.contains(&member.project_id))
+            .flat_map(|member| member.rules.iter().map(|rule| (member.project_id, rule)))
+            .filter(|(_, rule)| {
+                rule.review.is_none()
+                    && self.holds(rule.at.index_id)
+                    && permitted(self.availability, &rule.at)
+                    && self.asks_for(&rule.at)
+            })
+            .collect()
+    }
+
+    /// Whether the typed locations and the target can reach a place. A path that
+    /// names no folder can lie in any of them.
+    fn asks_for(&self, at: &Location) -> bool {
+        let roots = roots(self.listing, at.index_id);
+        let index = (self.listing.indexes.iter()).find(|index| index.id == at.index_id);
+        let typed = |folder: Option<&str>, path: &str| -> Option<Location> {
+            if !folder.is_none_or(|name| index.is_some_and(|index| is_named(index, name))) {
+                return None;
+            }
+            let (root, path) = split(&roots, path)?;
+            Some(Location {
+                index_id: at.index_id,
+                source_root_id: root.source_root_id,
+                path: path.into(),
+            })
+        };
+        let near = |folder: Option<&str>, path: &str| {
+            typed(folder, path).is_some_and(|typed| contains(&typed, at) || contains(at, &typed))
+        };
+        let included = self.request.include.as_ref().is_none_or(|rows| {
+            rows.iter()
+                .any(|row| near(row.at.folder.as_deref(), &row.at.path))
+        });
+        // An exclusion without a folder may be about another one.
+        let excluded = self.request.exclude.iter().any(|row| {
+            row.folder.is_some()
+                && typed(row.folder.as_deref(), &row.path).is_some_and(|gone| contains(&gone, at))
+        });
+        let targeted = match self.target {
+            Target::Selection | Target::Center { .. } => true,
+            Target::File { folder, path } | Target::Directory { folder, path } => {
+                near(folder, path)
+            }
+        };
+        included && !excluded && targeted
+    }
+
     /// Resolve as far as `proofs` allows.
     pub fn step(&self, proofs: &Proofs) -> Resolved<Step> {
         let Self {
@@ -764,12 +837,7 @@ impl ReadSelection<'_> {
                 return Err(EvidenceRefused::InvalidArguments.into());
             }
         }
-        let held = |index_id: IndexId| {
-            within.held.is_none_or(|held| held.contains(&index_id))
-                && within
-                    .requested
-                    .is_none_or(|requested| requested.contains(&index_id))
-        };
+        let held = |index_id: IndexId| self.holds(index_id);
         let mut restricted = false;
         let mut members = base_members(listing, base, &held, availability, &mut restricted)?;
         // Step 3: an agent never sees what the shared policy withholds. Every
@@ -1193,6 +1261,13 @@ fn selector(folder: Option<&str>, path: &str) -> LocationSelector {
     }
 }
 
+/// Whether a folder qualifier names this folder: by its name or its ID, or by
+/// either after `folder:`.
+fn is_named(index: &IndexDefinition, qualifier: &str) -> bool {
+    let name = qualifier.strip_prefix("folder:").unwrap_or(qualifier);
+    index.id.to_string() == name || index.name.to_lowercase() == name.to_lowercase()
+}
+
 /// The members a folder qualifier names, among `members` only. A qualifier
 /// is a member's name, its ID, or either after `folder:`. No qualifier keeps
 /// every member.
@@ -1200,14 +1275,10 @@ fn qualified<'m>(members: &[Candidate<'m>], folder: Option<&str>) -> Resolved<Ve
     let Some(name) = folder else {
         return Ok(members.to_vec());
     };
-    let name = name.strip_prefix("folder:").unwrap_or(name);
-    let folded = name.to_lowercase();
     let found: Vec<Candidate<'m>> = members
         .iter()
         .copied()
-        .filter(|member| {
-            member.index.id.to_string() == name || member.index.name.to_lowercase() == folded
-        })
+        .filter(|member| is_named(member.index, name))
         .collect();
     match found.len() {
         0 => Err(EvidenceRefused::ScopeNameUnknown.into()),

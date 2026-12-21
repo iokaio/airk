@@ -130,3 +130,42 @@ fn existing_lifecycle_write_does_not_create_a_missing_registry() -> Result<()> {
     assert!(!missing.exists());
     Ok(())
 }
+
+/// A Stop that nobody can save must not look saved: neither the write nor the
+/// receipt of the request may exist after it.
+#[test]
+fn a_stop_on_a_registry_without_its_stop_policy_leaves_no_receipt() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let namespace = Incarnation::from_bytes([80; 16]);
+    let (_, epoch) = ServiceRegistry::open(root.path(), namespace)?.saved_request_epoch()?;
+    let database = root.path().join("service-1.4.sqlite3");
+    rusqlite::Connection::open(&database)?.execute("DELETE FROM service_lifecycle_state", [])?;
+    let before = fs::read(&database)?;
+    let request = LifecycleRequest {
+        caller: Incarnation::from_bytes([81; 16]),
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([82; 16]),
+        },
+        action: LifecycleAction::Stop,
+        expected_instance: Incarnation::from_bytes([83; 16]),
+        runtime: Sha256Digest::from_bytes([84; 32]),
+        manager: false,
+    };
+    let mut ran = false;
+    let stopped = ServiceRegistry::with_existing_lifecycle(root.path(), namespace, |ledger| {
+        ran = true;
+        ledger.begin_lifecycle(&request)
+    });
+    assert!(stopped.is_err());
+    assert!(!ran);
+    assert_eq!(fs::read(&database)?, before);
+    let receipts: i64 = rusqlite::Connection::open(&database)?.query_row(
+        "SELECT count(*) FROM service_lifecycle",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(receipts, 0);
+    Ok(())
+}

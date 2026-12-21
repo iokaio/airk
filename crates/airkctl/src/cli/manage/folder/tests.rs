@@ -44,10 +44,11 @@ fn list_and_show_keep_the_native_rows() {
         data(show(&native, "payments")),
         json!({"catalog_revision": 9, "folder": payments_row()})
     );
+    // None of these directories exists here.
     assert_eq!(
         show(&native, "Docs").unwrap().text,
         format!(
-            "Docs ({DOCS})\n  Path: /work/Docs\n  Storage: /airk/Docs\n  Also: @shared /source/{SHARED_ROOT}\n  MCP access: on\n"
+            "Docs ({DOCS})\n  Path: /work/Docs (not found)\n  Storage: /airk/Docs (not found)\n  Also: @shared /source/{SHARED_ROOT} (not found)\n  MCP access: on\n"
         )
     );
     assert_eq!(
@@ -55,6 +56,17 @@ fn list_and_show_keep_the_native_rows() {
         (ExitClass::Refused, "scope_name_unknown".into())
     );
     assert!(native.changes.borrow().is_empty());
+}
+
+/// A folder that was deleted keeps its row and says so.
+#[test]
+fn show_marks_only_a_directory_that_is_not_there() {
+    let place = tempfile::tempdir().unwrap();
+    let path = place.path().join("Docs");
+    let text = path.to_str().unwrap();
+    assert_eq!(gone(text), " (not found)");
+    std::fs::create_dir(&path).unwrap();
+    assert_eq!(gone(text), "");
 }
 
 #[test]

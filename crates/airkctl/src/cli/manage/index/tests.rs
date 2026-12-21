@@ -25,7 +25,8 @@ fn attempt() -> ReadAttemptBudget {
 /// What the service reports for one folder, cut to the fields the text uses.
 fn index_document(files: u64) -> Value {
     json!({"schema": "airk.index.status/3", "files": files,
-        "freshness": {"state": "source_change_pending"},
+        "freshness": {"index_id": DOCS, "describes": "folder", "state": "changes_detected",
+            "reason": "unwatched", "checked_unix_ms": 5, "changes": files},
         "discovery_readiness": {"state": "ready"}})
 }
 
@@ -72,8 +73,8 @@ fn status_keeps_the_native_documents_of_each_folder() {
     let shown = status(&native, &folders, &attempt()).unwrap();
     assert_eq!(
         shown.text,
-        "Payments\n  Files: 12\n  Freshness: source change pending\n  Index: ready\n  Watching: on\n  Waiting jobs: 1\n\
-         Docs\n  Files: 3\n  Freshness: source change pending\n  Index: ready\n  Watching: off\n  Indexing: paused\n"
+        "Payments\n  Files: 12\n  Freshness: changes detected, 12 changed files\n  Index: ready\n  Watching: on\n  Waiting jobs: 1\n\
+         Docs\n  Files: 3\n  Freshness: changes detected, 3 changed files\n  Index: ready\n  Watching: off\n  Indexing: paused\n"
     );
     let shown = data(Ok(shown));
     let row = &shown["folders"][1];
@@ -115,6 +116,29 @@ fn a_status_failure_keeps_the_rows_before_it() {
     let kept = failure.data.unwrap().into_value();
     assert_eq!(kept["folders"].as_array().unwrap().len(), 1);
     assert_eq!(kept["folders"][0]["name"], "Payments");
+}
+
+/// A busy index answers with its own retry hint, which the command keeps.
+#[test]
+fn a_busy_index_status_can_be_tried_again() {
+    let hint = json!({"status": "retry", "retryable": true, "code": "selection_busy",
+        "retry_after_ms": 25, "action": "repeat_same_request"});
+    // The worker's own envelope, and the same body with a structured copy.
+    for result in [
+        json!({"isError": true, "content": [{"type": "text", "text": hint.to_string()}]}),
+        json!({"isError": true, "content": [], "structuredContent": hint}),
+    ] {
+        let native =
+            Library::new().script("tools_call", [Ok(ControlResponse::ToolResult { result })]);
+        let folders = folders_of(&native, "Docs");
+        let failure = status(&native, &folders, &attempt()).err().unwrap();
+        assert_eq!(failure.class, ExitClass::Refused);
+        assert_eq!(
+            serde_json::to_value(&failure.error).unwrap(),
+            json!({"code": "selection_busy", "retryable": true, "retry_after_ms": 25,
+                "message": "The index of Docs is busy. Try again."})
+        );
+    }
 }
 
 fn prepared(byte: u8, index: &str) -> Reply {

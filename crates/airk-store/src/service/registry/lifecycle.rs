@@ -82,6 +82,32 @@ fn decode(id: Sha256Digest, bytes: Vec<u8>, phase: String) -> Result<LifecycleRe
     Ok(LifecycleRecord { id, request, phase })
 }
 
+/// A registry without its saved stop policy is damaged. Opened anyway, a Stop
+/// would change no row, and nobody would learn that it was not saved.
+pub(super) fn require_policy(connection: &rusqlite::Connection) -> Result<()> {
+    let saved: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM service_lifecycle_state WHERE id=1)",
+        [],
+        |row| row.get(0),
+    )?;
+    ensure!(saved, "the service registry lost its saved stop policy");
+    Ok(())
+}
+
+/// Change the saved stop policy. Changing no row would report as saved what
+/// nobody saved, so that is an error.
+fn update_policy(
+    connection: &rusqlite::Connection,
+    sql: &str,
+    values: impl rusqlite::Params,
+) -> Result<()> {
+    ensure!(
+        connection.execute(sql, values)? == 1,
+        "the service registry lost its saved stop policy"
+    );
+    Ok(())
+}
+
 /// Upgrade admission must not bypass a saved Stop or interrupted lifecycle.
 /// Keep this predicate beside the canonical lifecycle schema and transitions.
 pub(super) fn require_catalog_admission(connection: &rusqlite::Connection) -> Result<()> {
@@ -135,11 +161,11 @@ impl ServiceRegistry {
             !self.service_explicitly_stopped()?,
             "service_explicitly_stopped"
         );
-        self.connection.execute(
+        update_policy(
+            &self.connection,
             "UPDATE service_lifecycle_state SET instance=?1 WHERE id=1",
             [instance.to_string()],
-        )?;
-        Ok(())
+        )
     }
     pub fn recorded_service_instance(&self) -> Result<Option<airk_core::identity::Incarnation>> {
         let value: Option<String> = self.connection.query_row(
@@ -231,7 +257,8 @@ impl ServiceRegistry {
             "INSERT INTO service_lifecycle(id,request,phase) VALUES(?1,?2,'draining')",
             params![identity.to_string(), bytes],
         )?;
-        transaction.execute(
+        update_policy(
+            &transaction,
             "UPDATE service_lifecycle_state SET stopped=1 WHERE id=1",
             [],
         )?;
@@ -296,12 +323,14 @@ impl ServiceRegistry {
             params![phase, record.id.to_string()],
         )?;
         if abandon {
-            transaction.execute(
+            update_policy(
+                &transaction,
                 "UPDATE service_lifecycle_state SET stopped=1 WHERE id=1",
                 [],
             )?;
         } else if current.request.action == LifecycleAction::Restart {
-            transaction.execute(
+            update_policy(
+                &transaction,
                 "UPDATE service_lifecycle_state SET stopped=0 WHERE id=1",
                 [],
             )?;
@@ -329,7 +358,8 @@ impl ServiceRegistry {
             |row| row.get(0),
         )?;
         ensure!(!active, "resume pending lifecycle before explicit start");
-        transaction.execute(
+        update_policy(
+            &transaction,
             "UPDATE service_lifecycle_state SET stopped=0 WHERE id=1",
             [],
         )?;
@@ -498,6 +528,29 @@ mod tests {
             drop(registry);
             assert!(ServiceRegistry::open(directory.path(), instance).is_err());
         }
+        Ok(())
+    }
+    /// The row can also vanish while the registry is open. No change of the stop
+    /// policy may then report success, and the request leaves no receipt.
+    #[test]
+    fn a_policy_change_that_reaches_no_row_is_an_error() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let instance = Incarnation::from_bytes([1; 16]);
+        let mut registry = ServiceRegistry::open(directory.path(), instance)?;
+        let stop = request(&mut registry, 1, LifecycleAction::Stop)?;
+        let restart = request(&mut registry, 2, LifecycleAction::Restart)?;
+        registry
+            .connection
+            .execute("DELETE FROM service_lifecycle_state", [])?;
+        assert!(registry.begin_lifecycle(&stop).is_err());
+        assert!(registry.begin_lifecycle(&restart).is_err());
+        assert!(registry.clear_service_stop().is_err());
+        let receipts: i64 = (registry.connection).query_row(
+            "SELECT count(*) FROM service_lifecycle",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(receipts, 0);
         Ok(())
     }
     #[test]

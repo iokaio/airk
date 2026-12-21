@@ -990,6 +990,16 @@ fn refusals_keep_the_native_code_and_name_the_next_step() {
                 "hint": "Qualify the path as Exporter:<path>."}),
         ),
         (
+            json!({"code": "group_review_required", "message": "review the group before using it", "retryable": false,
+                "details": {"kind": "rules", "rules": [
+                    {"id": format!("rule_{}", "1".repeat(32)), "review": "root_replaced"},
+                    {"id": format!("rule_{}", "2".repeat(32)), "review": "location_missing"}]}}),
+            1,
+            json!({"code": "group_review_required", "retryable": false, "message": format!(
+                "Review the group before using it. To review: rule_{} (the folder was deleted, moved or replaced, or cannot be reached), rule_{} (the directory no longer exists).",
+                "1".repeat(32), "2".repeat(32)), "hint": "airk group show <group>"}),
+        ),
+        (
             json!({"code": "invalid_arguments", "message": "the operation input or its limits are invalid", "retryable": false}),
             2,
             json!({"code": "invalid_arguments", "message": "The operation input or its limits are invalid.", "retryable": false}),

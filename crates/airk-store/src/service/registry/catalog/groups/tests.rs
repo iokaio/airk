@@ -68,6 +68,7 @@ fn revisions(registry: &ServiceRegistry) -> Result<(u64, u64, u64)> {
 #[test]
 fn a_group_mixes_folders_and_subtrees_and_an_edit_replaces_the_whole_set() -> Result<()> {
     let (_temp, mut registry, [docs, code]) = library(["docs", "code"])?;
+    let start = state(&registry.connection)?.revision.get();
     fs::create_dir_all(docs.root.join("guide/old"))?;
     apply(
         &mut registry,
@@ -78,7 +79,7 @@ fn a_group_mixes_folders_and_subtrees_and_an_edit_replaces_the_whole_set() -> Re
             rule(&code, RuleMode::Subtree, ""),
         ]),
     )?;
-    assert_eq!(revisions(&registry)?, (2, 1, 1));
+    assert_eq!(revisions(&registry)?, (start + 1, 1, 1));
     let (project, members) = registry.catalog_group(group(), None)?;
     assert!(project.require_ready().is_ok());
     assert_eq!(
@@ -94,7 +95,7 @@ fn a_group_mixes_folders_and_subtrees_and_an_edit_replaces_the_whole_set() -> Re
         set(1, vec![rule(&docs, RuleMode::Subtree, "")])?,
     )?;
     assert_eq!(seen(&registry)?, [(RuleMode::Subtree, String::new(), None)]);
-    assert_eq!(revisions(&registry)?, (3, 2, 1));
+    assert_eq!(revisions(&registry)?, (start + 2, 2, 1));
     assert!(
         registry
             .catalog_group(group(), Some(2.try_into()?))
@@ -106,6 +107,7 @@ fn a_group_mixes_folders_and_subtrees_and_an_edit_replaces_the_whole_set() -> Re
 #[test]
 fn an_edit_refuses_a_rule_that_needs_review_and_changes_nothing() -> Result<()> {
     let (_temp, mut registry, [docs]) = library(["docs"])?;
+    let start = state(&registry.connection)?.revision.get();
     fs::write(docs.root.join("file.md"), "# File\n")?;
     let unknown = Folder {
         index: IndexId::from_identity(Incarnation::from_bytes([80; 16])),
@@ -144,7 +146,7 @@ fn an_edit_refuses_a_rule_that_needs_review_and_changes_nothing() -> Result<()> 
         );
     }
     assert!(registry.catalog_group(group(), None).is_err());
-    assert_eq!(state(&registry.connection)?.revision.get(), 1);
+    assert_eq!(state(&registry.connection)?.revision.get(), start);
     Ok(())
 }
 
@@ -252,10 +254,7 @@ fn publish_scan(docs: &Folder, scan: Scan) -> Result<()> {
         },
         service::collection::Collection,
     };
-    use airk_core::{
-        identity::Sha256Digest,
-        index_freshness::{ReconciledScan, scanned_roots_digest},
-    };
+    use airk_core::index_freshness::{ReconciledScan, scanned_roots_digest};
     let data = docs.root.with_file_name("data-1");
     let root = docs.root.to_str().context("fixture root")?;
     let collection = if data.try_exists()? {
@@ -275,14 +274,20 @@ fn publish_scan(docs: &Folder, scan: Scan) -> Result<()> {
         collection
     };
     let store = collection.selected_store()?;
+    // A scan covers the sources of the configuration that is published.
+    let sources = {
+        let scope = store.current_owned_scope()?.context("fixture scope")?;
+        let state = store.current_read(&scope)?.collection_state()?;
+        state
+            .context("fixture state")?
+            .configuration
+            .source_identity()
+    };
     let lock = store.lock()?;
     let mut writer = store.plain_writer(&lock)?;
-    let publication = |key: String, body: Vec<u8>| PlainPublication {
+    let publication = |key: String, body: Option<Vec<u8>>| PlainPublication {
         changes: vec![],
-        resources: vec![PlainResource {
-            key,
-            body: Some(body),
-        }],
+        resources: vec![PlainResource { key, body }],
         configuration: None,
         recount: false,
     };
@@ -290,20 +295,27 @@ fn publish_scan(docs: &Folder, scan: Scan) -> Result<()> {
         vec![airk_process::root_identity::RootIdentity::of(&docs.root)?.canonical_bytes()];
     let batch = match scan {
         Scan::Unscanned => {
-            writer.publish(publication("scan-work".into(), b"other work".to_vec()))?;
+            writer.publish(publication(
+                "scan-work".into(),
+                Some(b"other work".to_vec()),
+            ))?;
             return Ok(());
         }
-        Scan::Found(found) => publication(boundaries_key(docs.source), encode_boundaries(&found)?),
-        Scan::NoRoster => publication("scan-work".into(), b"no roster".to_vec()),
+        Scan::Found(found) => publication(
+            boundaries_key(docs.source),
+            Some(encode_boundaries(&found)?),
+        ),
+        // A scan deletes the roster of a root that it did not examine.
+        Scan::NoRoster => publication(boundaries_key(docs.source), None),
         Scan::OtherRoots => {
             roots.push(b"another root".to_vec());
-            publication("scan-work".into(), b"two roots".to_vec())
+            publication("scan-work".into(), Some(b"two roots".to_vec()))
         }
     };
     writer.publish_final(
         batch,
         Some(ReconciledScan {
-            sources: Sha256Digest::from_bytes([9; 32]),
+            sources,
             roots: Some(scanned_roots_digest(roots)),
             watch: None,
             refresh: None,
@@ -623,6 +635,7 @@ fn a_folder_whose_sources_are_changing_is_neither_edited_nor_reviewed() -> Resul
 #[test]
 fn a_root_replaced_after_the_preview_makes_the_group_edit_stale() -> Result<()> {
     let (_temp, mut registry, [docs]) = library(["docs"])?;
+    let start = state(&registry.connection)?.revision.get();
     let request = request(
         &registry,
         1,
@@ -638,6 +651,6 @@ fn a_root_replaced_after_the_preview_makes_the_group_edit_stale() -> Result<()> 
     );
     assert!(registry.catalog_group(group(), None).is_err());
     assert_eq!(stored(&registry)?, Vec::<Option<String>>::new());
-    assert_eq!(state(&registry.connection)?.revision.get(), 1);
+    assert_eq!(state(&registry.connection)?.revision.get(), start);
     Ok(())
 }

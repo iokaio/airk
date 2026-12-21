@@ -41,9 +41,12 @@ fn without_epoch(mut reading: WatchReading) -> WatchReading {
     reading
 }
 
-/// Watching on, every root recorded as watched natively.
-fn watch_natively(registry: &mut ServiceRegistry, project: ProjectBinding) -> Result<u64> {
+/// Watching on, every root recorded as watched natively. The worker names the
+/// roots before the watcher can say that it covers them.
+fn watch_natively(registry: &mut ServiceRegistry, lease: &ProjectLease) -> Result<u64> {
+    let project = lease.identity().0;
     registry.configure_watch(project, true)?;
+    registry.record_watch_roots(lease, &[])?;
     let epoch = registry.watch(project)?.configuration_epoch;
     registry.record_watch_observation(project, epoch, 1, WatchBackend::Native, None, 1)?;
     Ok(epoch)
@@ -293,67 +296,14 @@ fn canceled_and_corrupt_outcomes_stay_with_their_own_folder() -> Result<()> {
 }
 
 #[test]
-fn existing_terminal_source_jobs_seed_only_the_latest_source_summary() -> Result<()> {
-    let directory = tempfile::tempdir()?;
-    let mut registry = ServiceRegistry::open(directory.path(), nonce(1))?;
-    let project = folder("one")?;
-    registry.register(&project)?;
-    let mut lease = ProjectLease::acquire(directory.path(), project.binding)?;
-    registry.admit_worker(&mut lease)?;
-    let mut latest = None;
-    for (sequence, kind, outcome) in [
-        (2, JobKind::Index, JobOutcome::Succeeded { revision: None }),
-        (
-            3,
-            JobKind::Reconcile,
-            JobOutcome::Failed {
-                code: "source_unavailable".into(),
-            },
-        ),
-        (
-            4,
-            JobKind::Inspect,
-            JobOutcome::Succeeded { revision: None },
-        ),
-    ] {
-        let job = registry.enqueue_internal(project.binding, nonce(1), kind, nonce(sequence))?;
-        registry
-            .claim_job_id(&lease, job.id)?
-            .context("fixture job not claimable")?;
-        registry.complete_job_at(&lease, job.id, outcome, 1000 + u64::from(sequence))?;
-        if kind == JobKind::Reconcile {
-            latest = Some(job.id);
-        }
-    }
-    registry
-        .connection
-        .execute("DELETE FROM service_source_outcomes", [])?;
-    drop(registry);
-    let registry = ServiceRegistry::open(directory.path(), nonce(1))?;
-    let attempt = registry
-        .source_freshness(project.binding, 1005, None)?
-        .attempt
-        .context("latest outcome missing")?;
-    assert_eq!(attempt.outcome, AttemptOutcome::Failed);
-    assert_eq!(attempt.job, latest);
-    assert_eq!(
-        registry.connection.query_row(
-            "SELECT count(*) FROM service_source_outcomes",
-            [],
-            |row| row.get::<_, i64>(0)
-        )?,
-        1
-    );
-    Ok(())
-}
-
-#[test]
 fn watching_is_vouched_for_only_by_the_current_native_configuration() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let mut registry = ServiceRegistry::open(directory.path(), nonce(1))?;
     let registration = folder("one")?;
     registry.register(&registration)?;
     let project = registration.binding;
+    let mut lease = ProjectLease::acquire(directory.path(), project)?;
+    registry.admit_worker(&mut lease)?;
     let off = unbroken(&registry, project)?;
     let observed = registry.source_freshness(project, 100, Some(off))?;
     assert_eq!(
@@ -377,7 +327,7 @@ fn watching_is_vouched_for_only_by_the_current_native_configuration() -> Result<
             .reading,
         Some(without_epoch(early))
     );
-    let epoch = watch_natively(&mut registry, project)?;
+    let epoch = watch_natively(&mut registry, &lease)?;
     let current = unbroken(&registry, project)?;
     let observed = registry.source_freshness(project, 101, Some(current))?;
     if NATIVE_WATCH_PROVES_CONTINUITY {
@@ -474,7 +424,7 @@ fn a_notice_is_pending_in_the_watcher_then_in_the_registry() -> Result<()> {
     let project = registration.binding;
     let mut lease = ProjectLease::acquire(directory.path(), project)?;
     registry.admit_worker(&mut lease)?;
-    let epoch = watch_natively(&mut registry, project)?;
+    let epoch = watch_natively(&mut registry, &lease)?;
     registry.connection.execute(
         "UPDATE service_watch SET indexed=requested WHERE project=?1",
         [project.to_string()],

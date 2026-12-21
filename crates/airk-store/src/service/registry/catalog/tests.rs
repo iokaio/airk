@@ -468,6 +468,15 @@ fn ordinary_opens_refuse_pending_or_unknown_catalogs_without_mutating_them() -> 
 fn root_snapshot(
     root: &std::path::Path,
 ) -> Result<std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>> {
+    snapshot(root, |_| true)
+}
+
+/// A file that is left out is not opened: Windows refuses to read a lock file
+/// while its owner holds it.
+fn snapshot(
+    root: &std::path::Path,
+    wanted: impl Fn(&std::path::Path) -> bool,
+) -> Result<std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>> {
     let mut files = std::collections::BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(directory) = pending.pop() {
@@ -475,7 +484,7 @@ fn root_snapshot(
             let path = entry?.path();
             if path.is_dir() {
                 pending.push(path);
-            } else {
+            } else if wanted(&path) {
                 files.insert(path.clone(), std::fs::read(&path)?);
             }
         }
@@ -522,18 +531,15 @@ fn another_schema_is_refused_with_the_recovery_and_left_unchanged() -> Result<()
 fn registry_files(
     root: &std::path::Path,
 ) -> Result<std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>> {
-    Ok(root_snapshot(root)?
-        .into_iter()
-        .filter(|(path, _)| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    name.starts_with("service-1.4.sqlite3")
-                        || name == "service-1.4.owner.json"
-                        || name == "index-catalog-genesis.json"
-                })
-        })
-        .collect())
+    snapshot(root, |path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.starts_with("service-1.4.sqlite3")
+                    || name == "service-1.4.owner.json"
+                    || name == "index-catalog-genesis.json"
+            })
+    })
 }
 
 /// An older registry, alone or with the files that an interrupted writer

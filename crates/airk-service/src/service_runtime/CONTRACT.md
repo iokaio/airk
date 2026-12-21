@@ -556,6 +556,49 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
 - A worker that finds its storage busy before it reads any evidence keeps its
   retry on every route: `publication_busy` or `selection_busy`, retryable, with
   the worker's delay. It is never the scope refusal.
+- A read of a group looks at the reviewed places before it answers
+  (`open_reads::review_places`). A folder that is gone gets no scan that could
+  store a reason, so without this look the read would answer from its last
+  publication as if nothing had happened. The refusal is `group_review_required`
+  with the rules and their reasons. An agent learns only that the selection is
+  not available. The read stores nothing.
+- That look uses only the rules that the read uses
+  (`ReadSelection::rules_in_use`): of its groups, inside the grant and the folders
+  that the caller named, visible to an agent, and inside the typed locations and
+  the target. A folder that the caller may not read or did not select is never
+  opened, so it changes neither the answer nor its time. A saved exclusion of a
+  visible place counts, because it shapes what is read.
+- The look holds no registry connection and no transaction. What it needs is in
+  the catalog listing of the read. A catalog that changes meanwhile ends the issue
+  and the selection that the read holds since that listing, and the check before
+  delivery refuses.
+- A call on a drive that does not answer cannot be stopped. Each root has at most
+  one (`root_probes`), on a thread of its own. The service has at most 32 of them
+  at once, and at most 8 on one drive or one server of shares, which the path
+  names. A call keeps its place until its thread has ended, also when its read is
+  over or its folder has left the library. A read that finds no place waits for
+  one within its own time, and nothing is kept for it.
+- The deadline and the cancellation of the read end the wait: the answer is
+  `read_attempt_expired`, retryable, and never a reason for a review, because
+  nothing was proved. A read that has ended opens nothing more. That is asked
+  before a thread is started, on the thread before the first call and before each
+  later one, and before an answer is used.
+- What remains: four drives that hang at once, with eight folders each, take all
+  32 places. Every read that needs a look then expires until one of them answers.
+  A path without a drive letter or a server is counted by its first two
+  directories (`/mnt/share`), so a drive that is mounted deeper shares its number
+  with its neighbours.
+- Tests: `root_probes::tests::a_hanging_root_holds_one_probe_and_no_other_root`,
+  `a_thread_that_starts_after_its_read_ended_opens_nothing`,
+  `calls_that_hang_fill_a_fixed_number_of_places` and
+  `one_drive_that_hangs_leaves_room_for_the_others`, and
+  `open_reads::tests::a_member_that_a_read_does_not_use_is_never_looked_at`,
+  `an_answer_that_comes_as_the_read_ends_opens_no_further_folder` and
+  `a_folder_that_left_the_library_keeps_the_place_of_its_call`.
+- One step before the look is not bounded yet. The availability snapshot of an
+  agent read opens every registered root inside a registry read transaction
+  (`ServiceRegistry::agent_availability_snapshot`), and so does the connection of
+  an agent. While one registered drive does not answer, agent reads expire.
 - The caller's `context` binds the scope and the publications that it names. A
   search or an overview is compared with every folder that the context names: one
   that moved, or that the read does not use, is `read_context_changed`. A document
@@ -774,7 +817,9 @@ ceiling refuses with `invalid_arguments`.
 - The base, its locations and the custody are those of the evidence executor (`evidence_read`), so a folder, a group, or a stored
   default that combines several resolves as it does for Find and Read. Every
   rule of a group applies, and a group in review refuses with
-  `group_review_required`. The refusal `selection_unavailable` no longer
+  `group_review_required`. The reviewed places that the tree uses are looked at
+  when the read starts, as for Find and Read, and a look without an answer ends as
+  an expired tree read ends. The refusal `selection_unavailable` no longer
   answers this method.
 - The rows come from the published files of one publication for each
   selected folder. No source directory is opened. Deleted, excluded and never

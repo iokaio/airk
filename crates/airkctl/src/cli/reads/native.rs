@@ -23,6 +23,7 @@ use airk_core::{
         ErrorDetails, EvidenceOperation, EvidenceReadError, EvidenceReadReply, EvidenceReadRequest,
         EvidenceRefused, EvidenceResult, LineSpan, ReadContext, ReadInput, ReadOutput, SearchInput,
     },
+    group_rules::RuleReviewReason,
     identity::Incarnation,
     location_tree::RequestedLimits,
     project_profile::{PROFILE_PAGE, ProfileRequest},
@@ -377,7 +378,15 @@ fn refused(error: EvidenceReadError) -> Refused {
             hint = Some(format!("Qualify the path as {}:<path>.", names[0]));
         }
         Some(ErrorDetails::Rules { rules }) => {
-            message.push_str(&format!(" {} of its rules need review.", rules.len()));
+            let mut needs: Vec<_> = rules
+                .iter()
+                .take(SHOWN_REVIEWS)
+                .map(|rule| format!("{} ({})", rule.id, review_text(rule.review)))
+                .collect();
+            if rules.len() > SHOWN_REVIEWS {
+                needs.push(format!("and {} more", rules.len() - SHOWN_REVIEWS));
+            }
+            message.push_str(&format!(" To review: {}.", needs.join(", ")));
             hint = Some("airk group show <group>".to_owned());
         }
         Some(ErrorDetails::Changed { what }) => {
@@ -418,6 +427,24 @@ fn refused(error: EvidenceReadError) -> Refused {
     Refused {
         failure,
         context: error.context,
+    }
+}
+
+/// The rules that a refusal names. `airk group show` lists all of them.
+const SHOWN_REVIEWS: usize = 5;
+
+/// Why a rule of a group needs its owner.
+const fn review_text(reason: RuleReviewReason) -> &'static str {
+    match reason {
+        RuleReviewReason::LocationMissing => "the directory no longer exists",
+        RuleReviewReason::RootReplaced => {
+            "the folder was deleted, moved or replaced, or cannot be reached"
+        }
+        RuleReviewReason::BoundaryLost => "the directory is no longer a repository",
+        RuleReviewReason::BoundaryUncertain => {
+            "AIRK does not know yet whether the directory is a repository"
+        }
+        RuleReviewReason::FolderRemoved => "the folder was removed from AIRK",
     }
 }
 

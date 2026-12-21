@@ -9,11 +9,13 @@ use super::{
     uncertain, value,
 };
 use crate::contract::{
+    markdown::folder_freshness_text,
     reads::ReadBase,
     reply::{CliFailure, NativeData},
 };
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
+    index_freshness::FolderFreshness,
     read_attempt::ReadAttemptBudget,
     service::{
         ControlMethod, ControlResponse, JobKind, JobRecord, ManagementRetry, RequestKey,
@@ -217,10 +219,17 @@ fn index_status(
             .filter(|error| error.is_object())
             .unwrap_or(&body);
         let code = error["code"].as_str().unwrap_or("index_status_unavailable");
-        return Err(refused(
+        let mut failure = refused(
             &code.to_ascii_lowercase(),
             &format!("The index status of {} is not available.", folder.name),
-        ));
+        );
+        // A busy index says so itself, with the time to wait.
+        if error["retryable"] == true {
+            failure.error.retryable = true;
+            failure.error.retry_after_ms = error["retry_after_ms"].as_u64();
+            failure.error.message = format!("The index of {} is busy. Try again.", folder.name);
+        }
+        return Err(failure);
     }
     if !body.is_object() {
         return Err(internal(
@@ -292,13 +301,19 @@ fn status_row(
             .unwrap_or("unknown")
             .replace('_', " ")
     };
+    // The same words as in the replies to reads, with the changed files.
+    let freshness = serde_json::from_value::<FolderFreshness>(status["freshness"].clone())
+        .map_or_else(
+            |_| word("/freshness/state"),
+            |folder| folder_freshness_text(&folder),
+        );
     let mut line = format!(
         "{}\n  Files: {}\n  Freshness: {}\n  Index: {}\n  Watching: {}\n",
         folder.name,
         status["files"]
             .as_u64()
             .map_or_else(|| "unknown".into(), |files| files.to_string()),
-        word("/freshness/state"),
+        freshness,
         word("/discovery_readiness/state"),
         if watch.enabled { "on" } else { "off" },
     );

@@ -192,7 +192,7 @@ pub fn freshness_text(status: &ReadStatus, name: impl Fn(IndexId) -> String) -> 
     if let [folder] = folders
         && folder.state == least
     {
-        return Some(folder_freshness(folder));
+        return Some(folder_freshness_text(folder));
     }
     let state = state_text(least);
     let plain = folders.iter().all(|folder| {
@@ -207,7 +207,7 @@ pub fn freshness_text(status: &ReadStatus, name: impl Fn(IndexId) -> String) -> 
         .iter()
         .map(|folder| {
             let name = folder.index_id.map_or_else(|| "a folder".to_owned(), &name);
-            format!("{name} {}", folder_freshness(folder))
+            format!("{name} {}", folder_freshness_text(folder))
         })
         .collect();
     Some(format!("{state} ({})", folders.join("; ")))
@@ -215,7 +215,7 @@ pub fn freshness_text(status: &ReadStatus, name: impl Fn(IndexId) -> String) -> 
 
 /// One folder's state, how many files changed when that was measured, and
 /// whether it describes only the part of the folder that this read may see.
-fn folder_freshness(folder: &FolderFreshness) -> String {
+pub fn folder_freshness_text(folder: &FolderFreshness) -> String {
     let mut text = state_text(folder.state).to_owned();
     match folder.changes {
         Some(1) => text.push_str(", 1 changed file"),

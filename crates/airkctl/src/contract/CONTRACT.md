@@ -316,7 +316,12 @@ declined.
 `--in`. A group must hold whole folders only. Otherwise the command is refused
 with `partial_group` and names the folders, before the first job. A group that
 is being reviewed is refused as well. `index status` reads as the owner, so it
-also answers for a folder that agents may not read. `index refresh` saves one keyed request
+also answers for a folder that agents may not read. An index that another
+program holds is waited for a short time; if it stays busy, the refusal is
+`retryable` and has `retry_after_ms`. The text gives the freshness of the folder
+in the words of the reads, with the number of changed files, and `folder show`
+marks a directory that is not there with `(not found)`. The JSON of both keeps its
+shape. `index refresh` saves one keyed request
 for each folder before it submits the first one. `index rebuild` and `index
 watch` take one folder. `index rebuild --preview` creates the service's plan,
 answers with `plan` and `items` (with the disk space in

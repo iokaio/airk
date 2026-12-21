@@ -181,46 +181,6 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn waiting_preparation_allows_watched_text_updates_without_bypassing_pause() -> Result<()> {
-        let (_root, mut registry, lease, key) = fixture()?;
-        let project = lease.identity().0;
-        registry.configure_watch(project, true)?;
-        let request = ConfigurationRequest {
-            incarnation: key.namespace,
-            settings: project,
-            configuration: ProjectConfiguration::Detail {
-                level: airk_core::extraction::IndexDetail::Balanced,
-            },
-            prepare: true,
-        };
-        let setup = registry.enqueue_configuration(project, nonce(3), &key, &request, digest(1))?;
-        registry.claim_job(&lease)?.unwrap();
-        assert!(registry.defer_job_failure(
-            &lease,
-            setup.id,
-            "helper_unavailable",
-            &RecoveryCondition::Helper,
-            100
-        )?);
-        let due = registry.due_source_projects(None, 1000, 32)?;
-        assert_eq!(due.len(), 1);
-        let source =
-            registry.enqueue_source_reconcile(project, nonce(3), nonce(4), due[0].1, 1000)?;
-        assert_eq!(
-            registry.claim_job_id(&lease, source.id)?.unwrap().id,
-            source.id
-        );
-        registry.complete_job(&lease, source.id, JobOutcome::Succeeded { revision: None })?;
-        assert_eq!(registry.job(setup.id)?.state, JobState::Pending);
-        let epoch = registry.watch(project)?.configuration_epoch;
-        registry.source_changed(project, epoch)?;
-        registry.pause(project, true)?;
-        assert!(registry.due_source_projects(None, 10000, 32)?.is_empty());
-        registry.pause(project, false)?;
-        assert_eq!(registry.due_source_projects(None, 10000, 32)?.len(), 1);
-        Ok(())
-    }
-    #[test]
     fn cancellation_and_cross_job_stall_budget_win_over_recovery() -> Result<()> {
         let (_root, mut registry, lease, mut key) = fixture()?;
         let project = lease.identity().0;

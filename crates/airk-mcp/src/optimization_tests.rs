@@ -10,6 +10,24 @@ fn response_body(result: CallToolResult) -> anyhow::Result<Value> {
     )?)
 }
 
+/// Take the time of its freshness check out of one reply, or one part of it.
+/// Every read checks again, so two replies differ in this field and no other
+/// field of `freshness`. A reply without the time, or with one that is not of
+/// this run, fails here.
+pub(crate) fn take_check_time(fields: &mut serde_json::Map<String, Value>) {
+    let Some(freshness) = fields.get_mut("freshness").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let checked = freshness
+        .remove("checked_unix_ms")
+        .and_then(|at| at.as_u64());
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    assert!(
+        checked.is_some_and(|at| (now - 600_000..=now).contains(&at)),
+        "the check has no plausible time: {checked:?} at {now}, {freshness:?}"
+    );
+}
+
 #[test]
 fn optional_selectors_preserve_old_requests_and_reject_unknown_modes() {
     let search: SearchArgs = serde_json::from_value(json!({"query":"Session"})).unwrap();
@@ -425,6 +443,7 @@ async fn context_radius_100_reaches_workbench_and_native_handlers_without_clippi
                 // Native transport identities and observation time are not evidence.
                 fields.remove("request_id");
                 fields.remove("observed_unix_ms");
+                take_check_time(fields);
                 for value in fields.values_mut() {
                     stable(value);
                 }
