@@ -2111,3 +2111,12 @@ The packets and full rulings are in the private run folder, P202.
   - The writer ran 46 Admin and 67 VS Code tests in Chromium, all 20 scenes of the journey against a real service, and the folder tests on Ubuntu.
   - The gate ran on T16b, S2 and T03c part 2 together: formatting, Clippy, the builds and all script checks pass. Library tests: 4,807 run, 3 failed. Live tests: 279 run, 3 failed. Five of these six pass when run alone. The sixth belongs to T03c part 2 and is corrected there.
   - Noted, not a fault: the skills code and the MCP connection code each know the folders of the agent programs. One shared list is possible later.
+
+### An explicit endpoint starts nothing, and three live tests (21 December, generation 17)
+
+- **S2, landed as d3f1b35a4** (tree 430b4499). The three live tests that failed on the head pass again.
+  - One was a fault of the product: with `--service-runtime-dir`, `airk folder add … --preview` started the installed service against the named folder and created files there. A command with an explicit endpoint now only asks that endpoint. Without one, a preview starts the installed service as every other preview does.
+  - The health test expected protocol 2 (T07 raised it to 3). The test of the document over the budget waited 90 seconds for an automatic check that Decision 186 had put at 101 seconds; it now uses a folder name whose check comes at 9 seconds.
+  - Antigravity found no blocker. The coordinator read the corrections.
+  - The gate ran on T16b, S2 and T03c part 2 together: formatting, Clippy, the builds and all script checks pass. Library tests: 4,807 run, 3 failed. Live tests: 279 run, 3 failed. Five of these six pass when run alone. The sixth belongs to T03c part 2 and is corrected there.
+  - For the final round: the Unix test `existing_endpoint_requires_the_existing_namespace_receipt` on Linux and macOS.
