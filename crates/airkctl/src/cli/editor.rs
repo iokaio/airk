@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `airk editor`: the editor extension's use of shared access. The family is
-//! hidden, and T16 replaces it with the public `mcp` and `skills` commands.
+//! hidden, and T16 replaces it with the public `mcp` commands.
 use super::{
     Context, Selection, VERSION,
     manage::{Answer, JsonOutput, Outcome, finish, service::installed_control},
     project_folders,
 };
 use crate::{
-    agents::{Client, config, manage, skills},
+    agents::{Client, config, manage},
     contract::{ErrorLine, reply::CliFailure},
 };
 use airk_core::identity::Incarnation;
@@ -18,20 +18,11 @@ use std::path::PathBuf;
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 pub(super) enum EditorCommand {
-    /// Agent client files and personal skills.
+    /// Agent client files.
     Agents {
         #[command(subcommand)]
         command: AgentsCommand,
     },
-}
-
-impl EditorCommand {
-    /// Personal skills need a process that the editor started itself. A
-    /// session cannot relay them.
-    pub(super) fn needs_owner(&self) -> bool {
-        let Self::Agents { command } = self;
-        matches!(command, AgentsCommand::Skills { .. })
-    }
 }
 
 /// The service a command asks, when it is not the installed one.
@@ -70,13 +61,6 @@ pub(super) struct Files {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 pub(super) enum AgentsCommand {
-    /// Inspect, install, update, remove or restore personal agent skills.
-    Skills {
-        #[command(flatten)]
-        command: skills::Command,
-        #[command(flatten)]
-        output: JsonOutput,
-    },
     /// Read the local endpoint agents use.
     Endpoint {
         #[command(flatten)]
@@ -156,17 +140,6 @@ fn parse_agent_entry(value: &str) -> Result<config::Entry, String> {
 pub(super) fn run(cx: &mut Context, selection: &Selection, command: EditorCommand) -> u8 {
     let EditorCommand::Agents { command } = command;
     let (name, output, outcome) = match command {
-        AgentsCommand::Skills { command, output } => (
-            "editor agents skills",
-            output,
-            control(selection, None).and_then(|control| {
-                report(
-                    command
-                        .run(&control, crate::workbench::skill_executable)
-                        .map_err(|error| skills::error_line(skills::failure(error))),
-                )
-            }),
-        ),
         AgentsCommand::Endpoint { service, output } => (
             "editor agents endpoint",
             output,

@@ -209,7 +209,7 @@ instructions and retired tools are outside the released skill catalog.
 Review standalone install and repair callers before removing the
 template and preserve user-authored vendor configuration. The evaluation
 harness's separate skill is outside the Workbench release.
-[Bundled template](../../../crates/airkctl/skills/airk-tools/SKILL.md)
+[Bundled template](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/skills/airk-tools/SKILL.md)
 
 ## Release packaging and static Help
 

@@ -222,7 +222,7 @@ rk skills list --client codex
 | Command | Contract |
 | --- | --- |
 | `skills list [--client <client>]` | List shipped names, purposes, versions and recommended status. With a client, inspect the local destination and show installed, missing, older, modified and conflicting entries. Keep discovery and a verified retrieval separate. |
-| `skills show <name> [--guide]` | Show a release package's purpose, contents and verification details, or print its [on-demand procedure](skills.md#how-a-guide-works). |
+| `skills show <name> [--guide \| --files]` | Show a release package's purpose, contents and verification details, or print its [on-demand procedure](skills.md#how-a-guide-works) or the text of its files. |
 | `skills guide <client> [name]` | Show the client's setup, manual copy, reload, invocation and removal instructions. Output only. |
 | `skills install <client> <selection>` | Choose `--all`, `--recommended` or one or more exact names, for example `rk skills install codex airk-plan airk-review`. Require one selection form. Add missing copies only. |
 | `skills update <client> <selection>` | Preview a version change for previously installed, unchanged AIRK copies. `--all` selects managed installations. Never add newly published names in an update. |

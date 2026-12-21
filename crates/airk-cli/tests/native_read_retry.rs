@@ -594,9 +594,9 @@ fn a_public_reply_must_name_the_command_that_was_sent() {
     assert!(!answers(&list, &success("")));
     assert!(answers(&["search", "folder", "--json"], &success("search")));
     assert!(!answers(&["search", "folder"], &success("search folder")));
-    let skills = ["editor", "agents", "skills", "--json"];
-    assert!(answers(&skills, &success("editor agents skills")));
-    assert!(!answers(&skills, &success("editor agents")));
+    let list = ["editor", "agents", "list", "--json"];
+    assert!(answers(&list, &success("editor agents list")));
+    assert!(!answers(&list, &success("editor agents")));
     // Only a usage refusal may come from `airk` itself, and only a removed
     // command may answer with the words that were removed.
     assert!(answers(&["storage", "--json"], &refused("airk", "usage")));

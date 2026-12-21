@@ -11,7 +11,6 @@ use crate::{
 
 pub(crate) mod config;
 pub(crate) mod manage;
-pub(crate) mod skills;
 use airk_core::service::{ControlMethod, ControlResponse};
 use serde_json::Value;
 use std::path::Path;

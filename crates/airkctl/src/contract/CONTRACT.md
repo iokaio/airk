@@ -345,6 +345,39 @@ settings` reads or changes login startup of the running service and does not
 start it. `service logs --in <folder>` reads one folder's native log.
 `--export` copies the retained log.
 
+**Skills.** `skills list`, `show` and `guide` read the catalog that is built
+into this `airk`. They need no service. Only `list --client`, `install`,
+`update` and `remove` look into a client's personal folder, through
+`airk_ipc::personal_skills`; the rules of a change are in the section
+"Personal skills" of the [`airk-ipc` contract](../../../airk-ipc/CONTRACT.md).
+`guide` names the folder and does not look into it. No option takes a path.
+`data` is the native catalog, inventory, review or result. `show` answers with
+`{release, skill}`, `--guide` with `{release, name, requirements, guide}` and
+`--files` with `{release, name, files}`, where each file has its exact `text`.
+`guide` answers with `{release, client, shared, path, chosen_by, name,
+instructions}`; `path` and `chosen_by` are null for the client `other`.
+
+The review options are those of the other reviewed changes, and its identity
+is a different one: `skl_…`, not `req_…`. No service keeps a receipt for it.
+After a lost reply, the same line with the same identity is safe: it changes
+nothing that is already done. At a terminal a removal asks for the client's
+name, and a request with nothing to change asks nothing. An editor session can
+relay these commands; it never gets the question, so it needs `--apply`.
+
+A result in which a selected skill does not have the requested state is
+`skills_incomplete`, exit 1, with the complete result in `data`. Text output
+shows the outcomes on stdout as well. It has a line for each selected skill
+with its outcome and error, below the exact folder, and each folder that the
+run left behind. Paths, names and messages follow `contract/literal.rs`, and a
+Windows path keeps its separators. JSON keeps the exact values and writes
+hidden characters as `\u` escapes. The other codes are those of the
+operation: exit 2 for `skill_name_invalid`, `skill_name_unknown`,
+`skill_selection_invalid` (a name given twice), `skill_shared_unsupported` and
+`invalid_request_id`, otherwise exit 1. The parser refuses an unknown client
+and anything but one form of selection. `list`, `install`, `update` and
+`remove` refuse `--service-runtime-dir` before they open anything: only the
+records of the installed AIRK prove which copies are its own.
+
 **Browser.** `airk open` and its page names open the Admin and Workbench
 pages with a sign-in proof in the address, which only the operating system's
 URL handler receives. `data` holds the page and its path, never the proof.
@@ -387,7 +420,7 @@ output can change with their one consumer.
 
 | Interface | Form | Consumer |
 |---|---|---|
-| `airk editor agents list`, `connect`, `repair`, `remove`, `manual`, `endpoint`, `skills …` | `--json`, `airk.cli/1` | The VS Code extension, until T16 |
+| `airk editor agents list`, `connect`, `repair`, `remove`, `manual`, `endpoint` | `--json`, `airk.cli/1` | The VS Code extension, until T16 |
 | `airk agents hooks remove-all --output json` | Own documents, `airkctl_error:1` | The installers; see [Installer hook removal](#installer-hook-removal) |
 | `airk session` | Protocol 2 | The VS Code extension |
 | `airk hook <client> [event]` | Silent, exit 0 | Client files that still name it |
@@ -618,13 +651,14 @@ client" means that this `airk` must be the client that the record names.
 | `open`, `open <page>`, `help … --web` | Full. Then recorded, this client, to start a stopped service | Started |
 | `open … --url` | Full | Refused |
 | `mcp status`, `mcp config`, `mcp connect`, `mcp disconnect`, `editor agents …` | Recorded, this client, then full. They read or write client files that name the installed `airk` | As each command defines. None starts it |
+| `skills list --client`, `skills install`, `skills update`, `skills remove` | Recorded, this client, then full. The receipts are in the state folder of the installation | Not asked |
 | `service start`, `service stop`, `service restart` | Full | As each command defines |
 | `service status`, `doctor`, `version` | Full | Reported |
 | `service repair` | None before the review. A damaged installation does not pass one, and the review names what is wrong | Not asked. With `--installer`, setup stops and starts the service |
 | `session`, `workbench owner-stdio` | Full | As each command defines |
 | `service uninstall`, `setup-receipt`, `record-error`, `abandon-lifecycle` | Full | As each command defines |
 | `service health`, `shutdown`, `register`, `prepare-…`, `requests …`, `rpc` | None. They need an explicit endpoint | Refused |
-| `help` without `--web`, `completion`, `skills list`, `agents hooks remove-all`, `hook`, `--version`, parser help | None | Not applicable |
+| `help` without `--web`, `completion`, `skills list` without `--client`, `skills show`, `skills guide`, `agents hooks remove-all`, `hook`, `--version`, parser help | None | Not applicable |
 
 A damaged installation gives `installation_unverified` (exit 7), or the failed
 check's own code. A command that resolves only a control folder, such as a read,

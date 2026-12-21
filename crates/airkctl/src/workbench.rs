@@ -129,16 +129,6 @@ pub(crate) enum Command {
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-pub(crate) fn skill_executable(agent: &str) -> Option<std::path::PathBuf> {
-    claude::configured_executable(agent)
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub(crate) fn skill_executable(_: &str) -> Option<std::path::PathBuf> {
-    None
-}
-
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn open() -> u8 {
     host::open()
 }

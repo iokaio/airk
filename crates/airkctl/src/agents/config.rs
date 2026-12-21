@@ -28,7 +28,6 @@ mod jsonc;
 mod locations;
 mod recognize;
 mod retention;
-pub(in crate::agents) use retention::exchange_retaining_original;
 #[cfg(test)]
 mod tests;
 mod toml;

@@ -474,9 +474,6 @@ struct Host<'a> {
     permission_writer:
         fn(&Path, Option<Incarnation>, PermissionUpdate) -> Result<PermissionReview, Refusal>,
     reviewed_permissions: BTreeMap<String, (String, Incarnation)>,
-    reviewed_skills: BTreeMap<(String, String), String>,
-    #[cfg(all(windows, test))]
-    isolated_profiles: Option<crate::agents::skills::Profiles>,
     recording_claims:
         BTreeMap<TurnKey, Result<airk_ipc::workbench_recording::Claim, RecordingRefusal>>,
     turns: BTreeMap<TurnKey, Turn>,
@@ -517,9 +514,6 @@ impl<'a> Host<'a> {
                 super::permissions::update(root, instance, update)
             },
             reviewed_permissions: BTreeMap::new(),
-            reviewed_skills: BTreeMap::new(),
-            #[cfg(all(windows, test))]
-            isolated_profiles: None,
             channel,
             bound_kind: None,
             lease: Instant::now() + Duration::from_millis(OWNER_LEASE_MS),
@@ -561,60 +555,6 @@ impl<'a> Host<'a> {
             }
             None => Err("workbench_owner_unverified"),
         }
-    }
-
-    fn skills(
-        &mut self,
-        agent: AgentCli,
-        change: Option<airk_core::workbench_skills::SkillChange>,
-    ) -> Result<Value, Refusal> {
-        use crate::agents::skills;
-        use airk_core::workbench_skills::SkillAction;
-        let state = self.permission_root()?;
-        #[cfg(all(windows, test))]
-        let profile = self
-            .isolated_profiles
-            .clone()
-            .map(Ok)
-            .unwrap_or_else(skills::Profiles::current);
-        #[cfg(not(all(windows, test)))]
-        let profile = skills::Profiles::current();
-        let refused = |skill_error| outcome(WorkbenchOwnerOutcome::SkillRefused { skill_error });
-        let profiles = match profile {
-            Ok(profiles) => profiles,
-            Err(error) => return refused(skills::failure(error)),
-        };
-        let inventory = if let Some(change) = change {
-            if self.bound_kind == Some(OwnerKind::BrowserPage)
-                && change.action == SkillAction::Restore
-            {
-                return Err("workbench_skill_restore_requires_native_owner");
-            }
-            if self
-                .reviewed_skills
-                .remove(&(agent.id().into(), change.skill.clone()))
-                .as_deref()
-                != Some(&change.expected_revision)
-            {
-                return refused(airk_core::workbench_skills::SkillFailure::refused(
-                    "workbench_skill_revision_changed",
-                    "Skill revision changed. Review the target again.",
-                ));
-            }
-            skills::apply(&profiles, &state, &change, super::skill_executable)
-        } else {
-            skills::inventory(&profiles, &state, agent, super::skill_executable)
-        };
-        let inventory = match inventory {
-            Ok(inventory) => inventory,
-            Err(error) => return refused(skills::failure(error)),
-        };
-        self.reviewed_skills.retain(|(id, _), _| id != agent.id());
-        for row in &inventory.skills {
-            self.reviewed_skills
-                .insert((agent.id().into(), row.skill.clone()), row.revision.clone());
-        }
-        outcome(WorkbenchOwnerOutcome::SkillsReviewed { inventory })
     }
 
     fn permission_root(&self) -> Result<PathBuf, Refusal> {
@@ -828,8 +768,10 @@ impl<'a> Host<'a> {
                 }
                 outcome(WorkbenchOwnerOutcome::Capabilities { clients })
             }
-            Request::ReviewSkills { agent } => self.skills(agent, None),
-            Request::ChangeSkill(change) => self.skills(change.agent, Some(change)),
+            // `airk skills` replaced this. The frames go with this host.
+            Request::ReviewSkills { .. } | Request::ChangeSkill(_) => {
+                Err("workbench_skill_unavailable")
+            }
             Request::ReviewPermission(query) => self.review_permission(query).and_then(|review| {
                 let review = self.offer_permission(review)?;
                 outcome(WorkbenchOwnerOutcome::PermissionReviewed { review })

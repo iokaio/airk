@@ -45,6 +45,7 @@ pub(super) mod mcp;
 pub(super) mod open;
 pub(super) mod review;
 pub(super) mod service;
+pub(super) mod skills;
 
 #[cfg(test)]
 pub(super) mod tests;

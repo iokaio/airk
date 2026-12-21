@@ -58,19 +58,6 @@ fn a_failed_edit_is_a_failure_with_the_report() {
 }
 
 #[test]
-fn skills_are_listed_for_each_agent() {
-    assert_eq!(
-        skills_text(&json!([
-            {"agent": "claude", "skills": [
-                {"skill": "airk-search", "status": "installed"},
-                {"skill": "airk-review", "status": "not_installed"}]},
-            {"agent": "codex", "skills": []},
-        ])),
-        "claude\n  airk-search  installed\n  airk-review  not installed\ncodex\n"
-    );
-}
-
-#[test]
 fn a_connection_names_a_client_and_a_scope() {
     let line = |arguments: &[&str]| {
         super::super::super::Cli::try_parse_from(["airk", "mcp"].iter().chain(arguments)).is_ok()

@@ -15,7 +15,6 @@ mod platform;
 mod project_windows;
 #[cfg(windows)]
 mod shared;
-pub(in crate::agents) use platform::publish as exchange_retaining_original;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditFailureKind {

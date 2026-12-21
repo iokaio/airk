@@ -252,7 +252,7 @@ pub(super) fn available_bytes(directory: &OpenedDirectory, path: &Path) -> io::R
     }
 }
 
-pub(in crate::agents) fn publish(
+pub(super) fn publish(
     parent: &OpenedDirectory,
     transaction: &OpenedDirectory,
     target_name: &OsStr,

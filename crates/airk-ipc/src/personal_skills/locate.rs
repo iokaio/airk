@@ -19,14 +19,19 @@ pub(super) struct Located {
     pub missing: Vec<String>,
 }
 
-pub(super) fn locate(path: &Path) -> Result<Located, SkillRefusal> {
+/// Refuses a path that no operation accepts. Reads nothing.
+pub(super) fn require_plain(path: &Path) -> Result<(), SkillRefusal> {
     if !is_plain(path) {
         return Err(refused(
             "skill_folder_invalid",
             "The client's folder must be an absolute path on a local drive, without '..' or a reserved name. Check CLAUDE_CONFIG_DIR and COPILOT_HOME.",
         ));
     }
-    outside_staging(path)?;
+    outside_staging(path)
+}
+
+pub(super) fn locate(path: &Path) -> Result<Located, SkillRefusal> {
+    require_plain(path)?;
     // From the top down, so that nothing is looked at through a link.
     let (above, names): (Vec<_>, Vec<_>) = path
         .components()

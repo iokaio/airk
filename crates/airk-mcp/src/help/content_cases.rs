@@ -154,6 +154,7 @@ const CLI_REFERENCE_GUIDES: &[&str] = &[
     "ts-agent-no-tools",
     "workbench-cli",
     "workbench-start",
+    "workbench-manage-agents",
     "workbench-manage-indexes",
     "workbench-code",
     "workbench-read-worksheet",

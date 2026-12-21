@@ -1324,7 +1324,7 @@ Open “How do I discover the active Workbench MCP catalog?” to learn about th
 
 ### Manage AIRK skills for an agent
 
-In VS Code Management, open **Agents**, then choose **Check skills and permissions** in the agent's settings. Review changes before installing, updating, removing or restoring a skill. Check locally modified or unmanaged skills. AIRK stubs open the guide for your installed version. In the browser, use the offered command.
+`airk skills list` shows the skills of this release. `airk skills show NAME --guide` prints one to use once. In a terminal, `airk skills install CLIENT --recommended` shows the changes and asks first. A script uses `--preview`, then `--apply`. `airk skills update` and `airk skills remove` change only unedited copies that AIRK installed.
 
 ### Activity instruction
 

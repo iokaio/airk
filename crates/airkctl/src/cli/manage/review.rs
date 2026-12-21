@@ -99,11 +99,15 @@ impl ReviewOptions {
         if can_ask {
             return Ok(Step::Ask);
         }
-        Err(refused(
-            "review_required",
-            "This change needs a review. Run the command with --preview, then again with --apply and the request ID.",
-        ))
+        Err(review_required())
     }
+}
+
+pub(super) fn review_required() -> CliFailure {
+    refused(
+        "review_required",
+        "This change needs a review. Run the command with --preview, then again with --apply and the request ID.",
+    )
 }
 
 /// Which saved receipt an ID reads.
@@ -373,7 +377,7 @@ impl Terminal<'_> {
     }
 
     /// Show `proposal` and ask. A destructive change asks for the name.
-    fn agrees(&mut self, proposal: &str, name: Option<&str>) -> Result<(), CliFailure> {
+    pub fn agrees(&mut self, proposal: &str, name: Option<&str>) -> Result<(), CliFailure> {
         let question = match name {
             Some(name) => {
                 let shown = quoted(name);

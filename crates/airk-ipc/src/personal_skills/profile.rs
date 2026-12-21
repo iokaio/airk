@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The known personal skill folders, from one profile folder that the caller
 //! passes in. This is the only place that names a client's folder.
-use super::refused;
-use airk_core::personal_skills::{SkillClient, SkillFolderSource, SkillPrecedence, SkillRefusal};
+use super::{locate::require_plain, plan::shown, refused};
+use airk_core::personal_skills::{
+    SkillClient, SkillFolder, SkillFolderSource, SkillPrecedence, SkillRefusal,
+};
 use std::path::PathBuf;
 
 /// The account's profile folder and the variables by which a client moves its
@@ -106,6 +108,14 @@ impl Profile {
                 SkillFolderSource::Default,
             ),
         }
+    }
+
+    /// The path of a known folder for instructions, and what chose it. Reads
+    /// nothing, so the path can differ from the one that a review shows.
+    pub fn named(&self, folder: SkillFolder) -> Result<(String, SkillFolderSource), SkillRefusal> {
+        let (path, chosen_by) = self.folder(folder.client, folder.shared)?;
+        require_plain(&path)?;
+        Ok((shown(&path), chosen_by))
     }
 
     /// The folder of a request, and what chose it.

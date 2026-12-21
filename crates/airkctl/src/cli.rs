@@ -158,10 +158,10 @@ enum Command {
         #[command(subcommand)]
         command: manage::mcp::McpCommand,
     },
-    /// List the AIRK skills for coding agents.
+    /// Read, install, update and remove the AIRK skills for coding agents.
     Skills {
         #[command(subcommand)]
-        command: manage::mcp::SkillsCommand,
+        command: manage::skills::SkillsCommand,
     },
     /// Show Help for a command or topic. Needs no service.
     Help(manage::help::HelpCommand),
@@ -894,7 +894,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
         Command::Open(command) => manage::open::run(cx, &selection, &command),
         Command::Doctor(command) => manage::doctor::run(cx, &selection, command, None),
         Command::Mcp { command } => manage::mcp::run(cx, &selection, command),
-        Command::Skills { command } => manage::mcp::run_skills(cx, &selection, command),
+        Command::Skills { command } => manage::skills::run(cx, &selection, command),
         Command::Help(command) => manage::help::run(cx, &selection, &command),
         Command::Completion(command) => manage::completion::run(cx, &command),
         Command::Version { output } => version(cx, output),
@@ -1243,7 +1243,6 @@ fn needs_owner(command: &Command) -> bool {
     match command {
         Command::Open(_) => true,
         Command::Help(command) => command.web,
-        Command::Editor { command } => command.needs_owner(),
         Command::Workbench { .. } => true,
         _ => false,
     }

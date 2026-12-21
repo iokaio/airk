@@ -203,7 +203,6 @@ KEEP = (
     (rb'\b(?:client Cargo package remains|airkctl dependency proof)\s+[\x60]?airkctl\b', "identity: unchanged"),
     (rb'\b(?:Cargo package remains)\s+[\x60]airkctl[\x60]', "identity: unchanged"),
     (rb'"surfaces"\s*:\s*\[\s*"pipe",\s*"airkctl"\s*\]', "identity: unchanged"),
-    (rb'[\x22\x27]airkctl[\x22\x27],\s*[\x22\x27]skills[\x22\x27],\s*[\x22\x27]airk-tools[\x22\x27]', "identity: unchanged"),
     (rb'(?m)^\s*for retired in \["airkctl", "airksvc"\] \{', "predecessor: fixture intentionally rejects the old name"),
     (rb'"airk"\s*\|\s*"airkctl"\s*\|\s*"airksvc"\s*\|\s*"con"', "predecessor: reserved aliases"),
     (rb'--replace airk=airkctl\]', "predecessor: CLI parity normalization example"),

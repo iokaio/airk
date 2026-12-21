@@ -58,7 +58,12 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk service status`](#airk-service-status)
 - [`airk service stop`](#airk-service-stop)
 - [`airk skills`](#airk-skills)
+- [`airk skills guide`](#airk-skills-guide)
+- [`airk skills install`](#airk-skills-install)
 - [`airk skills list`](#airk-skills-list)
+- [`airk skills remove`](#airk-skills-remove)
+- [`airk skills show`](#airk-skills-show)
+- [`airk skills update`](#airk-skills-update)
 - [`airk verify`](#airk-verify)
 - [`airk version`](#airk-version)
 
@@ -84,7 +89,7 @@ Commands:
   open        Open AIRK in the browser
   doctor      Check the installation, the service, storage and indexes. Changes nothing
   mcp         Connect other programs to AIRK and see what they may read
-  skills      List the AIRK skills for coding agents
+  skills      Read, install, update and remove the AIRK skills for coding agents
   help        Show Help for a command or topic. Needs no service
   completion  Print a completion script for your shell
   version     Show the version of airk, its contracts and the installation
@@ -1528,14 +1533,88 @@ Options:
 ## airk skills
 
 ```text
-List the AIRK skills for coding agents
+Read, install, update and remove the AIRK skills for coding agents
 
 Usage: airk skills <COMMAND>
 
 Commands:
-  list  List the AIRK skills and where each is installed. Installs nothing
+  list     List the skills of this release, or their state in a client's personal folder. Changes nothing
+  show     Show what a skill does, its complete guide or its files. Changes nothing
+  guide    Print how to add, check and remove a client's skills by hand. Changes nothing
+  install  Add skills that the client's personal folder does not have yet
+  update   Replace unchanged copies that an earlier AIRK installed
+  remove   Remove unchanged copies that AIRK installed
 
 Options:
+  -h, --help
+          Print help
+```
+
+## airk skills guide
+
+```text
+Print how to add, check and remove a client's skills by hand. Changes nothing
+
+Usage: airk skills guide [OPTIONS] <CLIENT> [NAME]
+
+Arguments:
+  <CLIENT>
+          The client, or other for one that AIRK does not know
+
+          [possible values: codex, claude, vscode, copilot, grok, antigravity, other]
+
+  [NAME]
+          Print the steps for this skill
+
+Options:
+      --shared
+          Use ~/.agents/skills, which several clients read
+
+      --json
+          Write one airk.cli/1 JSON document to stdout
+
+  -h, --help
+          Print help
+```
+
+## airk skills install
+
+```text
+Add skills that the client's personal folder does not have yet
+
+Usage: airk skills install <CLIENT> <--all|--recommended|NAME...> [OPTIONS]
+
+Arguments:
+  <CLIENT>
+          The client whose personal folder changes
+
+          [possible values: codex, claude, vscode, copilot, grok, antigravity]
+
+  [NAME]...
+          Exact names, such as airk-plan airk-review
+
+Options:
+      --all
+          Every skill. An update or removal covers only those that AIRK installed
+
+      --recommended
+          The recommended skills. An update or removal covers only those that AIRK installed
+
+      --shared
+          Use ~/.agents/skills, which several clients read
+
+      --preview
+          Print the proposal and its request ID. Changes nothing
+
+      --apply <REQUEST-ID>
+          Apply the proposal with this request ID, if it is still the same
+
+      --confirm <NAME>
+          The current name, when the proposal asks for it
+
+      --json
+          Write one airk.cli/1 JSON document to stdout
+
   -h, --help
           Print help
 ```
@@ -1543,11 +1622,128 @@ Options:
 ## airk skills list
 
 ```text
-List the AIRK skills and where each is installed. Installs nothing
+List the skills of this release, or their state in a client's personal folder. Changes nothing
 
 Usage: airk skills list [OPTIONS]
 
 Options:
+      --client <CLIENT>
+          Look into this client's personal folder
+
+          [possible values: codex, claude, vscode, copilot, grok, antigravity]
+
+      --shared
+          Look into ~/.agents/skills, which several clients read
+
+      --json
+          Write one airk.cli/1 JSON document to stdout
+
+  -h, --help
+          Print help
+```
+
+## airk skills remove
+
+```text
+Remove unchanged copies that AIRK installed
+
+Usage: airk skills remove <CLIENT> <--all|--recommended|NAME...> [OPTIONS]
+
+Arguments:
+  <CLIENT>
+          The client whose personal folder changes
+
+          [possible values: codex, claude, vscode, copilot, grok, antigravity]
+
+  [NAME]...
+          Exact names, such as airk-plan airk-review
+
+Options:
+      --all
+          Every skill. An update or removal covers only those that AIRK installed
+
+      --recommended
+          The recommended skills. An update or removal covers only those that AIRK installed
+
+      --shared
+          Use ~/.agents/skills, which several clients read
+
+      --preview
+          Print the proposal and its request ID. Changes nothing
+
+      --apply <REQUEST-ID>
+          Apply the proposal with this request ID, if it is still the same
+
+      --confirm <NAME>
+          The current name, when the proposal asks for it
+
+      --json
+          Write one airk.cli/1 JSON document to stdout
+
+  -h, --help
+          Print help
+```
+
+## airk skills show
+
+```text
+Show what a skill does, its complete guide or its files. Changes nothing
+
+Usage: airk skills show [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The exact name, such as airk-review
+
+Options:
+      --guide
+          Print the complete procedure, to use once without installing it
+
+      --files
+          Print the text of every file of the skill
+
+      --json
+          Write one airk.cli/1 JSON document to stdout
+
+  -h, --help
+          Print help
+```
+
+## airk skills update
+
+```text
+Replace unchanged copies that an earlier AIRK installed
+
+Usage: airk skills update <CLIENT> <--all|--recommended|NAME...> [OPTIONS]
+
+Arguments:
+  <CLIENT>
+          The client whose personal folder changes
+
+          [possible values: codex, claude, vscode, copilot, grok, antigravity]
+
+  [NAME]...
+          Exact names, such as airk-plan airk-review
+
+Options:
+      --all
+          Every skill. An update or removal covers only those that AIRK installed
+
+      --recommended
+          The recommended skills. An update or removal covers only those that AIRK installed
+
+      --shared
+          Use ~/.agents/skills, which several clients read
+
+      --preview
+          Print the proposal and its request ID. Changes nothing
+
+      --apply <REQUEST-ID>
+          Apply the proposal with this request ID, if it is still the same
+
+      --confirm <NAME>
+          The current name, when the proposal asks for it
+
       --json
           Write one airk.cli/1 JSON document to stdout
 

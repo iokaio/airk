@@ -61,6 +61,21 @@ pub fn quoted(text: &str) -> String {
     out
 }
 
+/// A sentence that may name something of the user, such as the message of an
+/// error. Every hidden character is `\u{…}`, so it stays one line. Nothing else
+/// changes: a value that must be told apart from an escape needs [`literal`].
+pub fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        if hidden(character) {
+            let _ = write!(out, "\\u{{{:x}}}", u32::from(character));
+        } else {
+            out.push(character);
+        }
+    }
+    out
+}
+
 /// A CommonMark code span that shows `text` exactly: the fence is longer than
 /// any backtick run inside, and a value that starts or ends with a space or
 /// backtick gets one padding space on each side, which CommonMark removes.

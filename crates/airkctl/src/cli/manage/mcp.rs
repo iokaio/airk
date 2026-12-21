@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airk mcp` and `airk skills`: what other programs may read, and how they
-//! are connected.
+//! `airk mcp`: what other programs may read, and how they are connected.
 use super::{
     super::{Context, Selection, VERSION, project_folders},
     Answer, Catalog, JsonOutput, Native, Outcome, Pages, Scope, connect as connect_service, finish,
@@ -10,7 +9,7 @@ use super::{
     value,
 };
 use crate::{
-    agents::{Client, config, manage, skills},
+    agents::{Client, config, manage},
     contract::{
         ErrorLine,
         reads::read_base,
@@ -85,16 +84,6 @@ pub(in crate::cli) enum AccessCommand {
     },
 }
 
-#[derive(Subcommand)]
-#[command(disable_help_subcommand = true)]
-pub(in crate::cli) enum SkillsCommand {
-    /// List the AIRK skills and where each is installed. Installs nothing.
-    List {
-        #[command(flatten)]
-        output: JsonOutput,
-    },
-}
-
 pub(in crate::cli) fn run(cx: &mut Context, selection: &Selection, command: McpCommand) -> u8 {
     match command {
         McpCommand::Status { projects, output } => {
@@ -145,37 +134,6 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: &Selection, command: McpC
             finish(cx, "mcp access list", output, outcome)
         }
     }
-}
-
-pub(in crate::cli) fn run_skills(
-    cx: &mut Context,
-    selection: &Selection,
-    command: SkillsCommand,
-) -> u8 {
-    let SkillsCommand::List { output } = command;
-    let outcome = installed_control(selection).and_then(|control| {
-        let skills = skills::list(&control, crate::workbench::skill_executable)
-            .map_err(|error| skills::error_line(skills::failure(error)))?;
-        let text = skills_text(&skills);
-        Answer::new(json!({"skills": skills}), text)
-    });
-    finish(cx, "skills list", output, outcome)
-}
-
-fn skills_text(agents: &Value) -> String {
-    let mut text = String::new();
-    for agent in agents.as_array().into_iter().flatten() {
-        let name = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-        text.push_str(&format!("{}\n", name(&agent["agent"])));
-        for skill in agent["skills"].as_array().into_iter().flatten() {
-            text.push_str(&format!(
-                "  {}  {}\n",
-                name(&skill["skill"]),
-                name(&skill["status"]).replace('_', " ")
-            ));
-        }
-    }
-    text
 }
 
 /// The key of AIRK's entry in a client's settings.

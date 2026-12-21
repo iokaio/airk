@@ -41,7 +41,7 @@ fn an_entry_is_one_complete_bounded_row() {
 /// The complete family. Everything else that the extension once called is
 /// gone, so it is refused here too.
 #[test]
-fn only_agent_files_and_skills_are_served() {
+fn only_agent_files_are_served() {
     for kept in [
         &["list"][..],
         &["endpoint"],
@@ -49,12 +49,12 @@ fn only_agent_files_and_skills_are_served() {
         &["remove"],
         &["manual", "--client", "codex"],
         &["connect", "--client", "claude", "--scope", "Docs", "--user"],
-        &["skills", "list"],
     ] {
         assert!(parsed(kept).is_some(), "{kept:?}");
     }
     for removed in [
         &["sessions"][..],
+        &["skills", "list"],
         &["hooks", "status"],
         &["approve"],
         &["set-scope"],
@@ -101,13 +101,4 @@ fn manual_setup_covers_every_client_and_file() {
         ])
         .is_none()
     );
-}
-
-/// Personal skills need a process that the editor started itself.
-#[test]
-fn only_skills_need_the_owner() {
-    assert!(parsed(&["skills", "list"]).unwrap().needs_owner());
-    for other in [&["list"][..], &["endpoint"], &["repair"], &["remove"]] {
-        assert!(!parsed(other).unwrap().needs_owner(), "{other:?}");
-    }
 }
