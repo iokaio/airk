@@ -353,9 +353,6 @@ fn validate_arguments(
         "related_code" => {
             agent_code_arguments(tool, args)?;
         }
-        "session_map" if window => {
-            typed!(crate::SessionMapArgs);
-        }
         "covering_tests" if window => {
             typed!(crate::CoveringTestsArgs);
         }
@@ -443,14 +440,10 @@ mod tests {
 
     #[test]
     fn local_agent_read_admission_preserves_the_open_read_contract() {
-        for (tool, args) in [
-            ("airk_session_map", json!({"focus":"components"})),
-            ("airk_covering_tests", json!({"path":"src/lib.rs"})),
-        ] {
-            let args = args.as_object().unwrap();
-            validate_window_arguments(tool, args).unwrap();
-            assert!(validate_native_arguments(tool, args).is_err());
-        }
+        let (tool, args) = ("airk_covering_tests", json!({"path":"src/lib.rs"}));
+        let args = args.as_object().unwrap();
+        validate_window_arguments(tool, args).unwrap();
+        assert!(validate_native_arguments(tool, args).is_err());
     }
 
     #[test]

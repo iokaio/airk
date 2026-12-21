@@ -77,7 +77,7 @@ test('excerpt editing, trimming, pinning and restore stay local to Context', opt
 test('Remove, Restore and Forget preserve Context filters and active items', options, async () => {
    await withEditor(async ({ browser, user, workbench, scope }) => {
     await addPassages(user, query, ['Exporter', 'Importer']);
-    await workbench.addScreenEvidence({ operation: 'session_map', read_scope_id: scope.retryScope().scope_identity }, 'map', 'Session map');
+    await workbench.addScreenEvidence({ operation: 'covering_tests', read_scope_id: scope.retryScope().scope_identity }, 'map', 'Session map');
     await openContext(user);
     await user.see(WORK_SAYS('2 from search · 1 from a screen'));
     assert.deepEqual(await browser.evaluate(`(${ENTRIES}).map(el => el.querySelector('.wb-locator').innerText.split('From this screen').length - 1)`), [0, 0, 1], 'a screen is named once');
@@ -114,7 +114,7 @@ test('Remove, Restore and Forget preserve Context filters and active items', opt
 
 test('128 active and 32 removed items: an add and a restore are refused, and one removal makes room', options, async () => {
   await withEditor(async ({ browser, user, workbench, scope }) => {
-    const screen = label => workbench.addScreenEvidence({ operation: 'session_map', read_scope_id: scope.retryScope().scope_identity }, label, label);
+    const screen = label => workbench.addScreenEvidence({ operation: 'covering_tests', read_scope_id: scope.retryScope().scope_identity }, label, label);
     const name = n => 'Screen ' + String(n).padStart(3, '0');
     for (let n = 1; n <= 33; n++) await screen(name(n));
     await openContext(user);

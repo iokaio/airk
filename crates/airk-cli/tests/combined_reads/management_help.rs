@@ -596,7 +596,7 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
             json!({"tool":"read_work","max_bytes":32768}),
             json!({"question":"how do I curate the next turn?"}),
             json!({"question":"how do I find covering tests?"}),
-            json!({"question":"session map"}),
+            json!({"question":"project overview"}),
             json!({"question":"retention settings"}),
             json!({"question":"wbhelpcanarynovalidtoken"}),
             json!({"topic":"wb-help-no-such-guide"}),

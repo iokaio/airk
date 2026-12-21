@@ -20,7 +20,7 @@ Keep the recognition rules in the existing Rust owners. Each rule identifies its
 
 ### Start with the existing repository map
 
-AIRK already has a [bounded session map](../../crates/airk-core/src/agent_assist/map.rs). The [kernel implementation](../../crates/airk-kernel/src/agent_assist/map.rs) summarizes languages, test projects, command templates, folders and likely entry points. Its [tests](../../crates/airk-kernel/tests/session_map.rs) cover deterministic output, size limits and exclusion of planted instructions. The [existing contract](../../crates/airk-core/src/agent_assist/CONTRACT.md#decision-a8-the-session-map-airkagentmap1) describes a text map for hooks and CLI use. It is outside the current public MCP catalog.
+AIRK 1.9 had a bounded session map. It summarized languages, test projects, command templates, folders and likely entry points as a text map for hooks and CLI use, outside the public MCP catalog. Slice T09a of the 1.10 work replaced it with the `overview` read and then removed it (row 23 of the [read contract](../campaigns/trim/t06-t11-read-contract.md)).
 
 Reuse the structural rules and bounded reads. Replace automatic delivery with an explicit request. Build structured claims once in Rust and render them as a Workbench overview, CLI text, Markdown, JSON or an MCP result. Do not parse the old human-readable summary to recover facts. Keep the legacy representation separate until dependencies have migrated.
 
@@ -69,7 +69,7 @@ For the first overview, try a **4 KiB target for the structured payload**, inclu
 | `guidance` | Applicable instruction paths, contracts, ADR headings, explicit status and supersession links. | Point to originals for the client to interpret under its own instruction hierarchy. Keep draft, accepted, superseded and unknown status distinct. |
 | `requirements` | IDs, heading paths, slides, table headings, worksheet addresses and explicit references. | Connect a requirement to possible implementations and checks. A matching ID proves a mention. Compliance requires independent evidence. |
 
-**Architecture is a view across these sections.** This table sets evidence boundaries for each focus. Use the staged scope above to decide which recognizers belong in the release. Show the observed boundaries and dependency directions first. For example, the [existing .NET test fixture](../../crates/airk-kernel/tests/session_map.rs) declares the .NET SDK, contains C# source and uses xUnit syntax in a test. Those signals support a C# component and a test candidate. They leave the application's deployment model, architectural style and production framework open. A decision record can document a layered design. A cross-layer reference can then be shown beside that decision for review. Avoid an unsupported architectural verdict.
+**Architecture is a view across these sections.** This table sets evidence boundaries for each focus. Use the staged scope above to decide which recognizers belong in the release. Show the observed boundaries and dependency directions first. For example, the .NET fixture of that map declared the .NET SDK, contained C# source and used xUnit syntax in a test. Those signals support a C# component and a test candidate. They leave the application's deployment model, architectural style and production framework open. A decision record can document a layered design. A cross-layer reference can then be shown beside that decision for review. Avoid an unsupported architectural verdict.
 
 ### Evidence, freshness and cost
 

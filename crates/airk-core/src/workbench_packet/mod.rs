@@ -124,7 +124,6 @@ pub enum ScreenOperation {
     ReviewChanges,
     CoveringTests,
     RelatedCode,
-    SessionMap,
 }
 
 impl ScreenOperation {
@@ -133,7 +132,6 @@ impl ScreenOperation {
             Self::ReviewChanges => crate::changes::review::OPERATION,
             Self::CoveringTests => "covering_tests",
             Self::RelatedCode => "related_code",
-            Self::SessionMap => "session_map",
         }
     }
 }

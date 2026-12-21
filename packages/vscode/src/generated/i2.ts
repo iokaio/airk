@@ -669,7 +669,7 @@ export type ScreenEvidenceOrigin = {
     screen_context: ScreenContextOrigin;
 };
 
-export type ScreenOperation = "review_changes" | "covering_tests" | "related_code" | "session_map";
+export type ScreenOperation = "review_changes" | "covering_tests" | "related_code";
 
 export type SecretRule = "sensitive_path" | "private_key_marker" | "credential_key" | "credential_prefix";
 

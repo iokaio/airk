@@ -36,7 +36,7 @@ words: agent tools, what does the agent get, agent context, tools, evidence on d
 
 AIRK offers six MCP reads: `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. Open the guide about the agent tool list for their individual capabilities. Findings keep their original locations and indexed revisions. Current-source observations are reported separately when the operation checks them.
 
-AIRK installs no hooks and adds nothing to an agent's context by itself. For a map, covering-test links or related locations, use the applicable on-demand read and check its Agent settings first.
+AIRK installs no hooks and adds nothing to an agent's context by itself. For covering-test links or related locations, use the applicable on-demand read and check its Agent settings first.
 
 ## three-agent-tools
 title: Which tools does AIRK offer an agent over MCP?
@@ -403,27 +403,13 @@ Agents connect to http://127.0.0.1:PORT/mcp. It is plain HTTP on the loopback ad
 
 It takes no token. Any Authorization header is ignored, and any local process that can reach 127.0.0.1 can read every folder that MCP clients may read. `airk mcp access list` shows those folders, and `airk folder edit FOLDER --mcp off` withholds one. Host and Origin checks guard the address against web pages. An agent needs the service running; a saved entry does not start it.
 
-## map-session
-title: What is the session map?
-words: session map, repository map, map, session start, orientation, startup context, project map, what does the agent see at start
-
-Enable Session map in Agent settings to request the map. It summarizes the indexed repository's languages, file counts, test projects and commands, main components, and entry points.
-
-The map uses index structure such as paths, roles and project files. The same index revision gives the same bytes. Choose components or testing for a narrower view.
-
-## map-size
-title: How big is the session map, and why were parts left out?
-words: map size, map budget, map tokens, map cut, map too long, large repository, map truncated
-
-The budget follows the index size: under 500 files 1,000 tokens; under 5,000 files 2,500; under 50,000 files 4,000; otherwise 6,000. Tokens are counted as bytes divided by four. Parts that did not fit are cut and named in the map text. Change the sizes and parts in Agent settings.
-
 ## map-cli
 title: How do I see what a project contains?
-words: airk overview, airk map, show map, preview map, print map, map command, project summary, session map
+words: airk overview, airk map, show map, preview map, print map, map command, project summary, what does this project contain
 
 Run `airk overview --in FOLDER-OR-GROUP` for the stack, the components, the dependencies, the tests, the guidance, the requirements and the gaps, with citations. Add `--brief` for a short version, `--focus tests` for one part and `--json` for the complete result. To start from a known file, add `--at PATH`.
 
-To see what a change to one name or file touches, use `airk map TARGET --in FOLDER-OR-GROUP`. The session map that an agent reads is controlled in Agent settings.
+To see what a change to one name or file touches, use `airk map TARGET --in FOLDER-OR-GROUP`.
 
 ## tests-after-edit
 title: What does my agent get after it edits a file?
@@ -570,7 +556,7 @@ No. Earlier versions added activity recording hooks to the user settings of Clau
 
 Removing AIRK with the Windows uninstaller also removes the hook entries that AIRK owns. If an entry from an earlier version remains, open the client's settings file and delete the entry whose command names AIRK. A leftover entry runs a command that ends at once and adds nothing to the agent's context.
 
-The session map, covering tests and related locations are available on request when their individual Agent settings are enabled.
+Covering tests and related locations are available on request when their individual Agent settings are enabled.
 
 ## sessions-list
 title: How do I inspect recorded session evidence?
@@ -582,13 +568,13 @@ Open **Tool activity** in the Workbench conversation for the current turn. To re
 title: Why does the agent not get the same fact twice?
 words: repeat, duplicate, same fact twice, already supplied, once per session, budget per prompt, compaction, already_supplied
 
-A fact, such as the map or the tests for a file, is added once. After conversation compaction, AIRK may repeat a fact the client could have forgotten. The default budget is 6 facts between prompts, 60 in a session and 8,000 bytes between prompts. Check the trail to see whether AIRK already supplied a fact or reached the budget.
+A fact, such as the tests for a file, is added once. After conversation compaction, AIRK may repeat a fact the client could have forgotten. The default budget is 6 facts between prompts, 60 in a session and 8,000 bytes between prompts. Check the trail to see whether AIRK already supplied a fact or reached the budget.
 
 ## settings-where
 title: Where are the agent settings kept?
 words: agent settings, settings file, agent-settings.json, where are settings, settings location, tuning, configuration file
 
-Open **Agent settings** in AIRK Management to review and change settings for hooks, the session map and the agent’s indexed searches. AIRK stores only the values that differ from the defaults.
+Open **Agent settings** in AIRK Management to review and change settings for hooks and the agent’s indexed searches. AIRK stores only the values that differ from the defaults.
 
 Use Workbench Management to inspect record policies. The Composer shows the settings that apply to a turn.
 
@@ -635,14 +621,6 @@ words: disable hook event, hook events, hooks.events, hook timeout, timeoutsecon
 In **Agent settings**, select the event to pause. The events start enabled and cover session start and end, prompts, tools, sub-agents and compaction.
 
 Claude Code waits 5 seconds at session or sub-agent start, 10 seconds for tool completion, and 3 seconds for a prompt, tool start or compaction. Change these waits in installation-wide settings, then review a repair of the recording hooks. The service stops waiting for a start observation after 5 seconds and a tool completion observation after 3 seconds.
-
-## settings-map
-title: How do I change the session map?
-words: map settings, map budget, map.budget, map parts, map components, large repository map, map center, map entry names, subagent map
-
-In **Agent settings**, choose how much of the repository the session map can show. The default budgets are 1,000 tokens below 500 files, 2,500 below 5,000, 4,000 below 50,000 and 6,000 for larger indexes. You can scale those budgets, cap individual clients and select the repository overview, test commands, test folders, components and entry points.
-
-The component list defaults to 24. For a large index, the working folder can receive more detail while other parts stay at the top level. Choose when AIRK adds the map after a conversation is compacted or resumed.
 
 ## settings-shadow
 title: What is shadow mode?

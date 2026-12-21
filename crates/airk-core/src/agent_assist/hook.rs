@@ -74,14 +74,6 @@ impl HookClient {
             Self::Copilot => "copilot",
         }
     }
-    /// The client's name in the settings' `map.clientCap.*`.
-    pub fn family(self) -> &'static str {
-        match self {
-            Self::ClaudeCode => "claude",
-            Self::Codex => "codex",
-            Self::Copilot => "copilot",
-        }
-    }
 }
 
 /// Why a session (re)started; `Compact` means the conversation was just summarized.

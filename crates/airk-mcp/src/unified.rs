@@ -1037,7 +1037,6 @@ mod tests {
             "related_code",
             "relationships",
             "search_passages",
-            "session_map",
         ];
         assert_eq!(catalog.len(), expected.len());
         let names: std::collections::BTreeSet<_> =

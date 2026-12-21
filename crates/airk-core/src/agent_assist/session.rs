@@ -166,7 +166,7 @@ pub struct Record {
     pub supplied: Vec<Supplied>,
     pub request_additions: u32,
     pub session_additions: u32,
-    /// Bytes added since the last prompt, the map excluded.
+    /// Bytes added since the last prompt.
     pub request_bytes: usize,
     /// The working state expired (or did not survive a restart) since the session began.
     pub expired: bool,

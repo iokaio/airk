@@ -1009,7 +1009,7 @@ export type ScreenEvidenceOrigin = {
     screen_context: ScreenContextOrigin;
 };
 
-export type ScreenOperation = "review_changes" | "covering_tests" | "related_code" | "session_map";
+export type ScreenOperation = "review_changes" | "covering_tests" | "related_code";
 
 export type SearchSkipReason = "invalid_folder" | "current_directory" | "non_local_folder" | "folder_limit" | "lookup_timed_out" | "saved_user_path_unavailable" | "shell_unsupported" | "shell_not_trusted" | "shell_terminal_present" | "shell_timed_out" | "shell_failed" | "shell_output_not_usable";
 

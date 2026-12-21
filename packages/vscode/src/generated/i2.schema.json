@@ -2614,8 +2614,7 @@
       "enum": [
         "review_changes",
         "covering_tests",
-        "related_code",
-        "session_map"
+        "related_code"
       ],
       "type": "string"
     },

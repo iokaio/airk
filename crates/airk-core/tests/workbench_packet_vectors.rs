@@ -562,7 +562,7 @@ fn screen_context_uses_the_existing_wire_budget_redaction_and_scope() {
     let mut draft = empty_draft();
     let scope = draft.read_scope_id;
     let valid = json!({
-        "id":id(2), "origin":{"screen_context":{"operation":"session_map","read_scope_id":scope}},
+        "id":id(2), "origin":{"screen_context":{"operation":"covering_tests","read_scope_id":scope}},
         "lines":null, "original_text":"é\r\nsession structure", "edit":{"trim":{"start":4,"end":21}},
         "pinned":false, "removed":false,
     });

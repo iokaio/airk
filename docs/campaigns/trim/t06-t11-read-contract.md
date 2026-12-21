@@ -597,7 +597,7 @@ Every row follows from the approved design, Decisions 176 to 183 or the rulings 
 | 20 | `airk.cli/1`, batch lines with `id`, and the optional error fields in section 7 | Wire | T08 | Landed with T08. Exact: `airkctl/src/contract/CONTRACT.md`, "Public reads and batches" and "Management commands". Owner of the bytes: `contract/reply.rs`, with `contract::reply::tests` as the hand-written cases. |
 | 21 | Retired public commands and `--output json`. Private installer, setup, recovery and session interfaces stay | Wire | T08 | Landed with T08. Exact: `RETIRED_COMMANDS` and `RETIRED_OPTIONS` in `airkctl/src/contract/retired.rs`. A removed name or a removed form of a command exits 2 with `command_removed`, before parsing, before Help and before any service contact, also with `--help` or `-h` before, between or after its words. An option that every command had, such as `--root`, exits 2 with `usage` in the same place. The private interfaces are the table "Private interfaces" in `CONTRACT.md`. |
 | 22 | `overview` and `airk.profile/1` | Wire | T09a | Exact: landed with T09a, definition in "T09a definitions", row 22 |
-| 23 | `airk.agent.map/1` and `airk_session_map` removed | Wire | T09a | Nothing to freeze |
+| 23 | `airk.agent.map/1` and `airk_session_map` removed | Wire | T09a | Exact: landed with T09a's second landing, definition in "T09a definitions", row 23 |
 | 24 | `map` and `airk.agent.related/2` with roles and basis | Wire | T11 | Pending. Freezes with T11's receipt |
 | 25 | `verify` and `ref_…` citation references, including how a reference is encoded or stored | Wire, perhaps persisted | T11 | Pending. Freezes with T11's receipt |
 | 26 | Report of files that indexing omits by format. One index resource per root, `omitted-files/<source root ID>`, holding canonical JSON of `airk_core::omitted_files::OmittedFiles`: `{"formats":[{"extension":"pdf","files":3,"paths":["policies/travel.pdf"]}]}`. `extension` is lowercase with no dot, and `""` names the unnamed row. `files` is complete; `paths` is a sample relative to the root, left out when empty. Both lists ascend with no repeats. Each sampled path is in its extension's named row if that row exists. The unnamed row holds paths without a usable extension and, when all 64 named rows are occupied, paths whose extensions have no named row. No path occurs in two rows. Bounds per root: 64 extensions and the unnamed row, 64 paths in each, and 262,144 bytes of paths. Missing, empty and invalid bodies are treated as in row 10, and it is written with the roster | Persisted, index | T06b | Exact: landed with T06b part 1 |
@@ -1039,7 +1039,7 @@ Row 2 gains these vectors: an agent's scope over two folders and two groups, and
 
 Nothing to freeze. The ranking version is `airk.rank.selected-evidence/1`, and row 16 holds its rules.
 
-## T09a definitions (row 22)
+## T09a definitions (rows 22 and 23)
 
 ### Row 22: `overview` and `airk.profile/1`
 
@@ -1070,6 +1070,23 @@ While a folder is silent, nobody can compare the state of a resumed page, unless
 **Order.** Section, then owning component (fixtures last, more source files first), then member order, then the member's own order: owner, cited file, line and encoding.
 
 **Digests**, derived by `scripts/dev/read_vectors.py` without the Rust code: request `9c403eccb5330b3a5fb8d5a8f462736b5c98ef826832dac3caedf1a5a4195153`; state `25daf331786cf696f10676962015aaa768e0ab57599ab21664178ddce1b89ff1`; token at position 1 `p_019c403eccb5330b3a5fb8d5a8f462736b25daf331786cf696f10676962015aaa700000001`.
+
+### Row 23: `airk.agent.map/1` and `airk_session_map` removed
+
+`overview` with `brief` says what a folder or a group holds at the start of a session. The map has no other successor, and no caller needed a part of it that the overview lacks.
+
+Removed, without a compatibility layer (Decision 180):
+
+- the native operation and tool `airk_session_map`, with the operator name `session_map` in the CLI and HTTPS tool catalogs, and its reply `airk.agent.map/1`
+- the value `session_map` of `ScreenOperation` (saved screen evidence, I2 and I3) and of `UsageOperation`
+- the 24 settings `tools.map.enabled`, `hooks.facts.map`, `hooks.facts.subagentMap`, `hooks.repeat.mapAfterCompact`, `hooks.repeat.mapOnResume`, `map.budget.{under500,under5000,under50000,over,scale}`, `map.parts.{repository,testCommands,testFolders,components,entryPoints}`, `map.components`, `map.projectReads`, `map.center.{enabled,minFiles}`, `map.subagent.exploreWords`, `map.clientCap.{claude,codex,copilot}` and `map.cache`
+
+`map.entryNames` stays with its key, default and limits, because the overview reads it. A settings file that names a removed key loads. Such a key is ignored, and it is reported as `unknown_key` in the global part and in each section that is being resolved; an inactive profile reports its keys when it is resolved. A change that names a removed key is refused with `settings_unknown_key`. The registry goes from 181 settings to 157. The digest still hashes the serialized resolved values with the same exclusions, so the digest of every profile changes and its rule does not.
+
+**Saved data.** Two stored shapes lose a value and keep their labels, `airk.workbench.attachment/1` and usage schema 1. T03c's second stage deletes both shapes and their readers before the release, so a new version would name a format that never ships (Decision 180). Until then:
+
+- a saved attachment whose `screen_context.operation` is `session_map` is refused as undecodable
+- a usage database whose lifetime total for a folder counts `session_map` can neither report nor record usage for that folder, because both decode the whole total. Nothing converts it. Deleting the usage data ends the state, and reads do not depend on it
 
 ## S0 as written
 

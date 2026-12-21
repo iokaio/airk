@@ -237,7 +237,7 @@ DEFAULT_OFF_AGENT_TOOLS = {"related_code": "tools.related.enabled"}
 # The 1.9 operator API: `changes` retired with the old journal store, and
 # `read_document` joined it (decision 64).
 SPLIT_API_READ_NAMES = (HTTPS_API_READ_NAMES - {"changes"}) | {
-    "covering_tests", "find_code", "read_document", "related_code", "session_map"}
+    "covering_tests", "find_code", "read_document", "related_code"}
 RETIRED_AGENT_TOOLS = ("search_passages", "find_definition", "find_identifier_occurrences",
                        "read_indexed_range", "read_around", "outline_file", "list_indexed_files",
                        "gather_context", "index_status", "parse", "list_scopes")

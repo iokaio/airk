@@ -92,7 +92,6 @@ pub fn allows_implicit_cli_catalog(name: &str) -> bool {
             | "airk_related_code"
             | "airk_relationships"
             | "airk_search"
-            | "airk_session_map"
             | "airk_symbols"
     )
 }

@@ -390,11 +390,6 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
     .await?;
     for (tool, key, args) in [
         (
-            "session_map",
-            "tools.map.enabled",
-            json!({"focus":"components","response_mode":"full"}),
-        ),
-        (
             "covering_tests",
             "tools.coveringTests.enabled",
             json!({"path":"api/probe.rs","symbol":"wb_probe","response_mode":"full"}),
@@ -424,39 +419,25 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
             );
         }
     }
-    settings(&fixture.control, "map.budget.under500", json!(123), None).await?;
-    settings(&fixture.control, "map.parts.repository", json!(false), None).await?;
-    let map = read
+    let covering = read
         .observe(
-            "session_map",
-            json!({"focus":"full","response_mode":"full"}),
+            "covering_tests",
+            json!({"path":"api/probe.rs","symbol":"wb_probe","response_mode":"full"}),
             false,
             receipts,
         )
         .await?;
-    let map = body(&map)?;
-    verify_screen_context(fixture, &read, &map, receipts).await?;
-    assert_eq!(map["budget_tokens"], 123);
-    assert!(
-        map["approximate_tokens"]
-            .as_u64()
-            .is_some_and(|tokens| tokens <= 123)
-    );
-    assert!(
-        !map["text"]
-            .as_str()
-            .context("session map text")?
-            .contains("What it is")
-    );
+    verify_screen_context(fixture, &read, &body(&covering)?, receipts).await?;
 
     let mut public = McpSession::start_scope(fixture, http::Scope::indexes([fixture.indexes[2]]))?;
     let catalog = public.request(71, "tools/list", json!({}))?;
     let tools = listed_tools(&catalog)?;
     assert!(tools.iter().any(|tool| tool == "related_code"));
-    assert!(!tools.iter().any(|tool| matches!(
-        tool.as_str(),
-        "session_map" | "covering_tests" | "review_changes"
-    )));
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| matches!(tool.as_str(), "covering_tests" | "review_changes"))
+    );
     let related_args =
         json!({"target":"wb_probe","purpose":"trace","detail":true,"response_mode":"full"});
     let public_result = public.call_mcp(72, "related_code", related_args.clone())?;
@@ -644,7 +625,7 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
 async fn verify_screen_context(
     fixture: &Fixture,
     read: &Transports<'_>,
-    map: &Value,
+    screen: &Value,
     receipts: &mut Vec<Value>,
 ) -> Result<()> {
     use airk_core::workbench_packet::{
@@ -659,9 +640,9 @@ async fn verify_screen_context(
         .await?;
     let browser_scope: Sha256Digest =
         serde_json::from_value(browser["selection"]["scope_identity"].clone())?;
-    let browser_map = receipts.last().context("live map comparison receipt")?;
+    let browser_read = receipts.last().context("live comparison receipt")?;
     assert_eq!(
-        browser_map.pointer(
+        browser_read.pointer(
             "/browser/result/structuredContent/scope_observation/selection/scope_identity"
         ),
         Some(&json!(browser_scope))
@@ -669,19 +650,19 @@ async fn verify_screen_context(
     let editor_scope = read.window.scope_identity;
     assert_eq!(browser_scope, editor_scope);
     let item_id = Incarnation::from_bytes([41; 16]);
-    let text = serde_json::to_string_pretty(map)?;
+    let text = serde_json::to_string_pretty(screen)?;
     let mut draft = TurnDraft {
         revision: Incarnation::from_bytes([42; 16]),
         read_scope_id: browser_scope,
         destination: "I4 preparation only".into(),
-        prompt: "Inspect the session map.".into(),
+        prompt: "Inspect the covering tests.".into(),
         history: vec![],
         skill: None,
         context_enabled: true,
         attachment_budget_bytes: None,
         evidence: vec![EvidenceDraft::screen(
             item_id,
-            ScreenOperation::SessionMap,
+            ScreenOperation::CoveringTests,
             browser_scope,
             text.clone(),
         )?],
@@ -716,7 +697,7 @@ async fn verify_screen_context(
     draft.read_scope_id = editor_scope;
     draft.evidence = vec![EvidenceDraft::screen(
         item_id,
-        ScreenOperation::SessionMap,
+        ScreenOperation::CoveringTests,
         editor_scope,
         text,
     )?];

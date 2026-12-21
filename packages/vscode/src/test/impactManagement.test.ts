@@ -126,19 +126,18 @@ function fixture(action: string) {
 }
 
 test('Impact uses the current WindowScope and attaches the exact native read', async t => {
-    const f = fixture('Read session map');
+    const f = fixture('Read covering tests');
+    f.choices.splice(1, 1);
+    const testsBody = { schema: 'airk.agent.tests/1', path: 'wb_probe', files: [] };
+    f.state.toolResult = tool => tool === 'airk_covering_tests' ? testsBody : undefined;
     await f.command();
-    assert.deepEqual(f.reads, [{ name: 'airk_session_map', arguments: { focus: 'components', response_mode: 'full' } }]);
+    assert.deepEqual(f.reads, [{ name: 'airk_covering_tests', arguments: { path: 'wb_probe', response_mode: 'full' } }]);
     assert.equal(f.opened.length, 1);
-    const opened = f.opened[0];
-    assert.equal(opened.phase, 'success');
-    assert.match(JSON.stringify(opened.summary), /Fictional folder connects the API to the queue/);
-    assert.deepEqual(f.prompts[1].options.map(item => typeof item === 'string' ? item : item.label),
-        ['All observed relationships', 'Component relationships', 'Test relationships']);
+    assert.equal(f.opened[0].phase, 'success');
     assert.equal(f.errors.length, 0);
     const [origin, text] = f.attached[0] as [object, string];
-    assert.deepEqual(origin, { operation: 'session_map', read_scope_id: identity });
-    assert.deepEqual(JSON.parse(text), { arguments: { focus: 'components', response_mode: 'full' }, result: mapBody });
+    assert.deepEqual(origin, { operation: 'covering_tests', read_scope_id: identity });
+    assert.deepEqual(JSON.parse(text), { arguments: { path: 'wb_probe', response_mode: 'full' }, result: testsBody });
     t.diagnostic(JSON.stringify(f.prompts));
 });
 
@@ -218,7 +217,8 @@ test('Impact drops a late native result and refuses attachment after scope chang
     await pending;
     assert.ok(read.opened.every(result => result.phase === 'error'));
     assert.equal(read.attached.length, 0);
-    const attach = fixture('Read session map');
+    const attach = fixture('Read covering tests');
+    attach.choices.splice(1, 1);
     attach.state.beforeAttach = async () => { attach.state.selection = selection([second]); };
     await attach.command();
     assert.equal(attach.opened.length, 1);

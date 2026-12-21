@@ -182,7 +182,7 @@ export function BrowserImpact({ project, initialScreen = 'changes', onContext, p
             }
             const method = body.searchCall(tool, args, 'full');
             const operation: ScreenOperation | undefined = review ? 'review_changes'
-                : covering ? 'covering_tests' : related ? 'related_code' : screen === 'map' ? 'session_map' : undefined;
+                : covering ? 'covering_tests' : related ? 'related_code' : undefined;
             const indexes = composerIndexes(project).map(index => index.id).sort();
             const answered = await onCurrentSelection(projectSelection(project, ids), async selection => {
                 const readScope = await projectScopeIdentity(project.id, selection);

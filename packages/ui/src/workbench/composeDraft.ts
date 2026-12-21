@@ -35,7 +35,7 @@ export function contextItem(key: string, title: string, origin: QualifiedOrigin,
 export function screenContextItem(operation: ScreenOperation, readScope: string, original: string): ContextItem {
   const labels: Record<ScreenOperation, string> = {
     review_changes: 'Changed-file review', covering_tests: 'Covering tests',
-    related_code: 'Related code', session_map: 'Session map',
+    related_code: 'Related code',
   };
   const key = browserId();
   return {

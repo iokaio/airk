@@ -80,9 +80,8 @@ The terminal's local edit check uses those same Core rules for the edited
 item before replacing the draft revision.
 
 Decision 41 also admits the closed origin object
-{"screen_context":{"operation":"session_map","read_scope_id":"<sha256>"}}.
-The other operation values are review_changes, covering_tests and
-related_code. Its line range is null. The scope digest must be nonzero and
+{"screen_context":{"operation":"covering_tests","read_scope_id":"<sha256>"}}.
+The other operation values are review_changes and related_code. Its line range is null. The scope digest must be nonzero and
 match the draft and frozen request read_scope_id. The host checks that
 request scope against live admission at Send. Source-origin objects retain
 their exact existing shape and must still pass the qualified-origin check.

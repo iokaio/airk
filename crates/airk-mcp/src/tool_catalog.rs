@@ -14,7 +14,6 @@ type ToolSetting = (&'static str, fn(&settings::AssistSettings) -> bool);
 
 fn tool_setting(operation: &str) -> Option<ToolSetting> {
     Some(match operation {
-        "session_map" => ("tools.map.enabled", |settings| settings.tools_map_enabled),
         "covering_tests" => ("tools.coveringTests.enabled", |settings| {
             settings.tools_covering_tests_enabled
         }),

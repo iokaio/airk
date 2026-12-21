@@ -519,7 +519,7 @@ test('26. a passage leaves Context when the window no longer searches its projec
     await user.press(MENU_ENTRY('Context'));
     await user.see(`${MAIN_HEADING} === 'Context' && ${WORK_SAYS('src/csv.rs')}`);
     // Text from a screen was read for the folders of that moment. It says so, and not that its folder left.
-    await workbench.addScreenEvidence({ operation: 'session_map', read_scope_id: scope.retryScope().scope_identity }, 'map', 'Session map');
+    await workbench.addScreenEvidence({ operation: 'covering_tests', read_scope_id: scope.retryScope().scope_identity }, 'map', 'Session map');
     await user.see(CONTEXT_COUNT(2));
 
     await regrant(scope, session, { project_ids: [otherProject], index_ids: [exporter.id] }, '84');
@@ -651,7 +651,7 @@ for (const [cause, lose] of [
     const { browser, user, scope, session, panel, vscode, workbench } = editor;
     const last = () => panel.posted.findLast(row => row.state).state;
     await addPassages(user, query, ['Exporter', 'Importer']);
-    await workbench.addScreenEvidence({ operation: 'session_map', read_scope_id: scope.retryScope().scope_identity }, 'Map of the old folders', 'Session map');
+    await workbench.addScreenEvidence({ operation: 'covering_tests', read_scope_id: scope.retryScope().scope_identity }, 'Map of the old folders', 'Session map');
     await user.press(MENU_ENTRY('Context'));
     await user.press(IN_ENTRY('Exporter', 'Edit excerpt'));
     await user.type(`${ENTRY('Exporter')}.querySelector('textarea')`, 'Rewritten by the person');

@@ -424,7 +424,7 @@ export function registerImpactManagement(host: AirkctlExplorerHost, airkctl: Air
                     throw Error('In AIRK Management, open Projects and choose one index for this read.');
                 }
                 if (combined && !selection.project_ids.length) throw Error('Choose a Project for the combined Related read.');
-                operation = action.id === 'map' ? 'session_map' : action.id === 'covering' ? 'covering_tests' : 'related_code';
+                operation = action.id === 'map' ? undefined : action.id === 'covering' ? 'covering_tests' : 'related_code';
                 await read(request.tool, combined ? {
                     ...request.arguments, ...selection, member_availability: 'report',
                 } : request.arguments);

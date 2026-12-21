@@ -92,8 +92,6 @@ pub enum UsageOperation {
     FindCode,
     RelatedCode,
     ReadDocument,
-    /// `airk_session_map` (agent tools decision A8).
-    SessionMap,
 }
 
 impl UsageOperation {

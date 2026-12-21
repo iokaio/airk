@@ -1662,14 +1662,14 @@ class TokenlessHttpsTests(unittest.TestCase):
         self.assertEqual(CLIENTS.AGENT_TOOLS, {"find_code", "related_code", "airk_help",
                                                "trail_query", "read_work", "read_document"})
         self.assertEqual(CLIENTS.AGENT_ONLY_TOOLS, {"trail_query", "read_work"})
-        for name in ("index_status", "parse", "list_scopes", "session_map"):
+        for name in ("index_status", "parse", "list_scopes"):
             self.assertIn(name, CLIENTS.SPLIT_API_READ_NAMES)
             self.assertNotIn(name, CLIENTS.AGENT_TOOLS)
         self.assertNotIn("gather_context", CLIENTS.SPLIT_API_READ_NAMES)
         # 1.9: read_document is listed, the retired changes tool is not.
         self.assertIn("read_document", CLIENTS.SPLIT_API_READ_NAMES)
         self.assertNotIn("changes", CLIENTS.SPLIT_API_READ_NAMES)
-        self.assertEqual(len(CLIENTS.SPLIT_API_READ_NAMES), 24)
+        self.assertEqual(len(CLIENTS.SPLIT_API_READ_NAMES), 23)
         operator, agent = [], []
         for name in ("find_code", "related_code", "help", "read_document"):
             base = {"name": name, "inputSchema": {"type": "object", "properties": {"needle": {"type": "string"}}},

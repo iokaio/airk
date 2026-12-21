@@ -27,7 +27,6 @@ mod document;
 mod evidence;
 mod find;
 mod live;
-mod map;
 mod python;
 mod related;
 

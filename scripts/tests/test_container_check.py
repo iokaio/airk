@@ -192,7 +192,7 @@ CLI_TOOLS = {
     "file_info", "find_code", "find_definition", "find_identifier_occurrences", "help", "imports",
     "index_status", "list_indexed_files", "outline_file", "parse", "projects", "query_scope",
     "read_around", "read_document", "read_indexed_range", "read_work", "related_code",
-    "relationships", "search_passages", "session_map", "trail_query",
+    "relationships", "search_passages", "trail_query",
 }
 AGENT_TOOLS = {"find_code", "related_code", "airk_help", "trail_query", "read_work", "read_document"}
 

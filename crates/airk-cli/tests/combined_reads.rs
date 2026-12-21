@@ -6501,7 +6501,6 @@ async fn workbench_tools_require_their_own_settings_across_native_and_mcp() -> R
     .await?;
     let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes(indexes))?;
     let tools = [
-        ("session_map", "tools.map.enabled", json!({})),
         (
             "covering_tests",
             "tools.coveringTests.enabled",
@@ -6532,7 +6531,7 @@ async fn workbench_tools_require_their_own_settings_across_native_and_mcp() -> R
     }
 
     let mut mcp_request = 22;
-    for enabled in [None, Some(0), Some(1), Some(2), None] {
+    for enabled in [None, Some(0), Some(1), None] {
         if let Some(position) = enabled {
             set_agent_tool(&fixture.control, tools[position].1, true).await?;
         }
@@ -6561,7 +6560,7 @@ async fn workbench_tools_require_their_own_settings_across_native_and_mcp() -> R
             related["description"]
                 .as_str()
                 .unwrap()
-                .contains(tools[2].1)
+                .contains(tools[1].1)
         );
         for (position, (operation, key, args)) in tools.iter().enumerate() {
             let available = Some(position) == enabled;
@@ -6609,108 +6608,8 @@ async fn workbench_tools_require_their_own_settings_across_native_and_mcp() -> R
                 }
             }
         }
-        if enabled == Some(0) {
-            assert_explicit_session_map_scopes(&fixture, &window).await?;
-        }
         if let Some(position) = enabled {
             set_agent_tool(&fixture.control, tools[position].1, false).await?;
-        }
-    }
-    Ok(())
-}
-
-/// The map of a named folder reads it whole; the same folder under a window
-/// keeps the window's group membership.
-async fn assert_explicit_session_map_scopes(
-    fixture: &Fixture,
-    window: &pipe::Window,
-) -> Result<()> {
-    let index = fixture.indexes[0];
-    let project = fixture.projects[0];
-    let root_id = SourceRootId::from_identity(Incarnation::from_bytes([50; 16]));
-    let registration = &fixture.registrations[0];
-    let publication = airk_kernel::Kernel::open_service_collection(
-        Path::new(&registration.root),
-        Some(PathBuf::from(&registration.data_root)),
-        &registration.collection,
-    )?
-    .status()?
-    .publication
-    .context("map fixture publication missing")?
-    .token;
-    let mut scope_fingerprint = None;
-    for (focus, args, budget) in [
-        ("full", json!({"response_mode":"full"}), 1000),
-        (
-            "components",
-            json!({"response_mode":"full","focus":"components","max_tokens":100}),
-            100,
-        ),
-    ] {
-        let named = owner_read(
-            fixture,
-            open_selection(&[&index.to_string()], &[]),
-            "session_map",
-            &args,
-        )
-        .await?;
-        let scoped = window_read(fixture, window, "session_map", &args).await?;
-        let observation: airk_core::scoped_reads::ScopeObservation =
-            serde_json::from_value(scoped["scope_observation"].clone())?;
-        observation.validate()?;
-        assert_eq!(observation.selection.scope_identity, window.scope_identity);
-        assert_eq!(
-            observation.selection.catalog_revision,
-            window.catalog_revision
-        );
-        if let Some(previous) = scope_fingerprint.replace(observation.fingerprint) {
-            assert_eq!(previous, observation.fingerprint);
-        }
-        assert_eq!(scoped["publication"], named["publication"]);
-        assert_eq!(
-            scoped["scope_observation"]["members"][0]["memberships"][0]["project_id"],
-            json!(project)
-        );
-        assert_eq!(scoped["scope_observation"]["selection"]["owner"], "window");
-        assert!(scoped["files"].as_u64().unwrap() < named["files"].as_u64().unwrap());
-
-        assert_eq!(named["schema"], "airk.agent.map/1", "{named}");
-        assert_eq!(named["focus"], focus);
-        assert_eq!(named["read_scope"]["source"], "named");
-        assert_eq!(named["read_scope"]["index_ids"], json!([index]));
-        let members = named["scope_observation"]["members"]
-            .as_array()
-            .context("map scope members missing")?;
-        assert_eq!(members.len(), 1);
-        assert_eq!(members[0]["index_id"], json!(index));
-        assert_eq!(members[0]["source_root_ids"], json!([root_id]));
-        let observed: airk_store::current::CurrentToken = serde_json::from_str(
-            named["publication"]
-                .as_str()
-                .context("map publication missing")?,
-        )?;
-        assert_eq!(observed.incarnation, publication.incarnation);
-        assert_eq!(observed.sequence, publication.generation);
-        assert_eq!(observed.digest, publication.revision);
-
-        assert_eq!(named["budget_tokens"], budget);
-        let text = named["text"].as_str().context("map text missing")?;
-        assert_eq!(named["approximate_tokens"], json!(text.len().div_ceil(4)));
-        assert!(
-            text.len() <= budget * 4 && text.contains("Main components"),
-            "{text}"
-        );
-        let cuts = named["cuts"].as_array().context("map cuts missing")?;
-        if focus == "full" {
-            assert!(cuts.is_empty() && text.contains("How to test"), "{named}");
-        } else {
-            assert!(!text.contains("How to test"), "{text}");
-            assert!(
-                cuts.iter().any(|cut| cut
-                    .as_str()
-                    .is_some_and(|line| line.starts_with("Main components:"))),
-                "{named}"
-            );
         }
     }
     Ok(())
@@ -6748,7 +6647,6 @@ async fn enabled_explicit_tools_do_not_trigger_hook_reads() -> Result<()> {
     let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let _service = fixture.start().await?;
     for key in [
-        "tools.map.enabled",
         "tools.coveringTests.enabled",
         "tools.related.enabled",
         "hooks.prefetch",
@@ -6761,20 +6659,17 @@ async fn enabled_explicit_tools_do_not_trigger_hook_reads() -> Result<()> {
         Some(PathBuf::from(&project.data_root)),
         &project.collection,
     )?;
-    let counts = || -> Result<[Option<u64>; 3]> {
+    let counts = || -> Result<[Option<u64>; 2]> {
         let view = kernel.usage_report(1)?;
         assert_eq!(view.policy.mode, RecordingMode::AggregatesOnly);
-        Ok([
-            UsageOperation::SessionMap,
-            UsageOperation::CoveringTests,
-            UsageOperation::RelatedCode,
-        ]
-        .map(|operation| {
-            view.report
-                .operations
-                .get(&operation)
-                .map(|summary| summary.calls)
-        }))
+        Ok(
+            [UsageOperation::CoveringTests, UsageOperation::RelatedCode].map(|operation| {
+                view.report
+                    .operations
+                    .get(&operation)
+                    .map(|summary| summary.calls)
+            }),
+        )
     };
     let baseline = counts()?;
     for event in [
@@ -6836,17 +6731,17 @@ async fn enabled_explicit_tools_do_not_trigger_hook_reads() -> Result<()> {
     assert!(!fixture.control.join("agent-sessions.json").exists());
 
     let index = fixture.indexes[0].to_string();
-    let map = json!({"response_mode":"full"});
+    let tests = json!({"path":"api/probe.rs","response_mode":"full"});
     owner_read(
         &fixture,
         open_selection(&[&index], &[]),
-        "session_map",
-        &map,
+        "covering_tests",
+        &tests,
     )
     .await?;
     assert!(
         counts()?[0] > baseline[0],
-        "explicit map call was not counted"
+        "the explicit call was not counted"
     );
     Ok(())
 }
@@ -7181,7 +7076,7 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
     let ControlResponse::AgentSettings { document } = response else {
         anyhow::bail!("owner apply failed: {}", serde_json::to_string(&response)?);
     };
-    assert_eq!(document.digest, "5b35439b7b287d48");
+    assert_eq!(document.digest, "513dd9995e90a63f");
     let data: Value =
         serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;
     assert_eq!(data["workbench.childLimit"], 8);

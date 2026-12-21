@@ -393,6 +393,12 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
         tests["links"][0]["path"], "tests/App.Tests/WidgetTests.cs",
         "{tests}"
     );
+    assert!(
+        tests["settings"]["digest"]
+            .as_str()
+            .is_some_and(|d| d.len() == 16),
+        "{tests}"
+    );
     let found = service.read_tool("airk_find_code", json!({"query":"WidgetBuilder"}))?;
     let found = schema_of(&found, "airk.agent.find/2")?;
     let first = &found["result"]["output"]["results"][0];
@@ -402,21 +408,6 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
     let related = service.read_tool("airk_related_code", json!({"target":"WidgetBuilder"}))?;
     let related = schema_of(&related, "airk.agent.related/1")?;
     assert_eq!(related["target"]["path"], "src/App/Widget.cs", "{related}");
-    common::block_on(common::set_agent_tool(
-        &service.control,
-        "tools.map.enabled",
-        true,
-    ))?;
-    let map = service.read_tool("airk_session_map", json!({"focus":"testing"}))?;
-    let map = schema_of(&map, "airk.agent.map/1")?;
-    assert_eq!(map["focus"], "testing", "{map}");
-    assert!(
-        map["settings"]["digest"]
-            .as_str()
-            .is_some_and(|d| d.len() == 16),
-        "{map}"
-    );
-
     assert_no_hook_state(&service.control)?;
     service.shutdown_reviewed()?;
     Ok(())

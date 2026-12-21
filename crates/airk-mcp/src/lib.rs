@@ -299,32 +299,6 @@ pub struct PathArgs {
     pub path: String,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SessionMapArgs {
-    #[serde(flatten)]
-    pub response: ResponseArgs,
-    /// The hook path's settings profile (decision A14); not advertised.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub assist_profile: Option<String>,
-    /// Hook requests can include source witnesses; this marker is not advertised.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub assist_hook: Option<bool>,
-    /// The client's cap on one hook's output, in tokens (`map.clientCap.*`); not advertised.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub max_tokens: Option<usize>,
-    /// The working folder inside the index, for a centered map (`map.center.*`); not advertised.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub folder: Option<String>,
-    /// full (the default), components or testing: the parts a sub-agent of that kind is given.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub focus: Option<airk_core::agent_assist::map::MapFocus>,
-}
-
 /// The agent settings of one call (decision A14): the hook's profile, else
 /// `profile.active`, with the repository section of the kernel's root.
 fn assist_scope(
@@ -1225,32 +1199,6 @@ impl AirkServer {
                 )
             },
         )
-        .await
-    }
-
-    #[tool(
-        name = "airk_session_map",
-        description = "Maps the indexed repository structure, test projects and their commands, test locations, and main component entry points. Use focus=components or focus=testing for a narrower map.",
-        annotations(
-            read_only_hint = true,
-            destructive_hint = false,
-            open_world_hint = false
-        )
-    )]
-    async fn session_map(&self, Parameters(args): Parameters<SessionMapArgs>) -> CallToolResult {
-        let focus = args
-            .focus
-            .unwrap_or(airk_core::agent_assist::map::MapFocus::Full);
-        let (profile, hook) = (args.assist_profile, args.assist_hook);
-        let (cap, folder) = (args.max_tokens, args.folder.unwrap_or_default());
-        self.execute_response(UsageOperation::SessionMap, args.response, move |kernel| {
-            let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
-            airk_kernel::with_assist(resolved, caller, || {
-                kernel
-                    .session_map_for(focus, cap, &folder)
-                    .map(|map| (*map).clone())
-            })
-        })
         .await
     }
 

@@ -2682,91 +2682,6 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Requires tools.map.enabled in agent settings. Maps the indexed repository structure, test projects and their commands, test locations, and main component entry points. Use focus=components or focus=testing for a narrower map.",
-      "inputSchema": {
-        "$defs": {
-          "MapFocus": {
-            "description": "Which parts a map carries: everything at session start; a smaller map for a sub-agent, by its kind.",
-            "oneOf": [
-              {
-                "enum": [
-                  "full"
-                ],
-                "type": "string"
-              },
-              {
-                "const": "components",
-                "description": "For a sub-agent that explores: what the repository is and its components.",
-                "type": "string"
-              },
-              {
-                "const": "testing",
-                "description": "For a sub-agent that changes code: what the repository is and how to test.",
-                "type": "string"
-              }
-            ]
-          },
-          "ResponseMode": {
-            "enum": [
-              "terse",
-              "full"
-            ],
-            "type": "string"
-          }
-        },
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "focus": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/MapFocus"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "full (the default), components or testing: the parts a sub-agent of that kind is given."
-          },
-          "include_status": {
-            "default": false,
-            "description": "Include current freshness/readiness even when unchanged on this connection.",
-            "type": "boolean"
-          },
-          "reply_detail": {
-            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
-            "enum": [
-              "lean",
-              "rich",
-              null
-            ],
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "response_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/ResponseMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
-          }
-        },
-        "type": "object"
-      },
-      "name": "airk_session_map"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
       "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, index freshness, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. freshness says whether the index accounts for the saved files: current (as of checked_unix_ms), refreshing, changes_detected or unknown, with a reason. Does not start indexing or repair.",
       "inputSchema": {
         "$defs": {
@@ -3053,9 +2968,6 @@
       "index-what-indexed": "Source ignores, scan limits, file-size limits, byte budgets and permanent exclusions can leave files out.",
       "install-airk": "The release workflow signs and notarizes the macOS installer for Apple silicon and Intel Macs.",
       "install-silent": "Standard installers support an explicit silent mode and never prompt on stdin.",
-      "map-cli": "The session map that an agent reads is controlled in Agent settings.",
-      "map-session": "Enable Session map in Agent settings to request the map.",
-      "map-size": "The budget follows the index size: under 500 files 1,000 tokens; under 5,000 files 2,500; under 50,000 files 4,000; otherwise 6,000.",
       "mcp": "The address takes no token and there is no certificate to trust.",
       "old-tools-gone": "Both use the scope granted to the connection.",
       "overview": "AIRK indexes local code and documents so you can find passages and open their original locations.",
@@ -3078,18 +2990,17 @@
       "service-start-stop": "A read or a change may start an exited service, but never one you stopped on purpose.",
       "service-what": "Index owners, source watching, cleanup and local model inference run inside it, so there is no process per index or per agent.",
       "sessions-list": "Open Tool activity in the Workbench conversation for the current turn.",
-      "sessions-no-repeat": "A fact, such as the map or the tests for a file, is added once.",
+      "sessions-no-repeat": "A fact, such as the tests for a file, is added once.",
       "settings-admin": "Edits are sent together against the revision you read.",
       "settings-by-hand": "The file is at most 256 KiB with at most 64 sections.",
       "settings-events": "In Agent settings, select the event to pause.",
-      "settings-map": "In Agent settings, choose how much of the repository the session map can show.",
       "settings-profiles": "A profile is a named set of overrides.",
       "settings-repository": "Choose settings for a named repository folder.",
       "settings-restore": "Restoring edits the file the same way as any other change and takes effect on the next call.",
       "settings-shadow": "In Agent settings, enable shadow mode to see what the hooks would add without changing the agent’s context.",
       "settings-tools": "In Agent settings, review result counts, time limits, reply sizes and current-file checks.",
       "settings-trace": "In Agent settings, choose the trace level for this installation.",
-      "settings-where": "Open Agent settings in AIRK Management to review and change settings for hooks, the session map and the agent’s indexed searches.",
+      "settings-where": "Open Agent settings in AIRK Management to review and change settings for hooks and the agent’s indexed searches.",
       "support-help": "Include the installed version, observed service status, the action that failed and the relevant log lines.",
       "tests-after-edit": "AIRK adds nothing by itself.",
       "tests-catalog": "AIRK ships one test catalog: every language the indexer supports is in exactly one entry.",
@@ -3531,26 +3442,7 @@
           "print map",
           "map command",
           "project summary",
-          "session map"
-        ],
-        "map-session": [
-          "session map",
-          "repository map",
-          "map",
-          "session start",
-          "orientation",
-          "startup context",
-          "project map",
-          "what does the agent see at start"
-        ],
-        "map-size": [
-          "map size",
-          "map budget",
-          "map tokens",
-          "map cut",
-          "map too long",
-          "large repository",
-          "map truncated"
+          "what does this project contain"
         ],
         "old-tools-gone": [
           "search_passages",
@@ -3850,17 +3742,6 @@
           "hook deadline",
           "turn off session start",
           "turn off prompt hook"
-        ],
-        "settings-map": [
-          "map settings",
-          "map budget",
-          "map.budget",
-          "map parts",
-          "map components",
-          "large repository map",
-          "map center",
-          "map entry names",
-          "subagent map"
         ],
         "settings-profiles": [
           "profile",
@@ -7089,96 +6970,6 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Requires tools.map.enabled in agent settings. Maps the indexed repository structure, test projects and their commands, test locations, and main component entry points. Use focus=components or focus=testing for a narrower map.",
-      "inputSchema": {
-        "$defs": {
-          "MapFocus": {
-            "description": "Which parts a map carries: everything at session start; a smaller map for a sub-agent, by its kind.",
-            "oneOf": [
-              {
-                "enum": [
-                  "full"
-                ],
-                "type": "string"
-              },
-              {
-                "const": "components",
-                "description": "For a sub-agent that explores: what the repository is and its components.",
-                "type": "string"
-              },
-              {
-                "const": "testing",
-                "description": "For a sub-agent that changes code: what the repository is and how to test.",
-                "type": "string"
-              }
-            ]
-          },
-          "ResponseMode": {
-            "enum": [
-              "terse",
-              "full"
-            ],
-            "type": "string"
-          }
-        },
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "focus": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/MapFocus"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "full (the default), components or testing: the parts a sub-agent of that kind is given."
-          },
-          "include_status": {
-            "default": false,
-            "description": "Include current freshness/readiness even when unchanged on this connection.",
-            "type": "boolean"
-          },
-          "project": {
-            "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          },
-          "reply_detail": {
-            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
-            "enum": [
-              "lean",
-              "rich",
-              null
-            ],
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "response_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/ResponseMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
-          }
-        },
-        "type": "object"
-      },
-      "name": "session_map"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
       "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, index freshness, discovery readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. On a combined connection it reports each selected project and index. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. freshness says whether the index accounts for the saved files: current (as of checked_unix_ms), refreshing, changes_detected or unknown, with a reason. Does not start indexing or repair.",
       "inputSchema": {
         "$defs": {
@@ -7449,7 +7240,7 @@
     },
     {
       "id": "glossary",
-      "text": "An index holds searchable evidence from selected folders. An index set groups indexes under a name. Removing a set leaves the indexes it grouped. An indexed revision identifies the searchable evidence at the time AIRK published it.\nThe service manages indexes. Search coverage shows which folders supplied evidence. Freshness says whether an index accounts for the saved files in its folder, and when that was last checked. Check the original file when it matters whether one passage is current.\nA session map summarizes a repository's structure. Covering tests are files that reference or exercise a piece of code. Agent settings control which tools and observations are available.\nA receipt records an action's observed outcome. If AIRK could not confirm a change, check the original request before repeating it.",
+      "text": "An index holds searchable evidence from selected folders. An index set groups indexes under a name. Removing a set leaves the indexes it grouped. An indexed revision identifies the searchable evidence at the time AIRK published it.\nThe service manages indexes. Search coverage shows which folders supplied evidence. Freshness says whether an index accounts for the saved files in its folder, and when that was last checked. Check the original file when it matters whether one passage is current.\nAn overview says what a folder or a group holds, with citations. Covering tests are files that reference or exercise a piece of code. Agent settings control which tools and observations are available.\nA receipt records an action's observed outcome. If AIRK could not confirm a change, check the original request before repeating it.",
       "title": "Terminology"
     },
     {
@@ -7469,7 +7260,7 @@
     },
     {
       "id": "what-agents-get",
-      "text": "AIRK offers six MCP reads: `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. Open the guide about the agent tool list for their individual capabilities. Findings keep their original locations and indexed revisions. Current-source observations are reported separately when the operation checks them.\n\nAIRK installs no hooks and adds nothing to an agent's context by itself. For a map, covering-test links or related locations, use the applicable on-demand read and check its Agent settings first.",
+      "text": "AIRK offers six MCP reads: `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. Open the guide about the agent tool list for their individual capabilities. Findings keep their original locations and indexed revisions. Current-source observations are reported separately when the operation checks them.\n\nAIRK installs no hooks and adds nothing to an agent's context by itself. For covering-test links or related locations, use the applicable on-demand read and check its Agent settings first.",
       "title": "What does AIRK give my coding agent?"
     },
     {
@@ -7653,18 +7444,8 @@
       "title": "What is the MCP endpoint, and does it need a token?"
     },
     {
-      "id": "map-session",
-      "text": "Enable Session map in Agent settings to request the map. It summarizes the indexed repository's languages, file counts, test projects and commands, main components, and entry points.\n\nThe map uses index structure such as paths, roles and project files. The same index revision gives the same bytes. Choose components or testing for a narrower view.",
-      "title": "What is the session map?"
-    },
-    {
-      "id": "map-size",
-      "text": "The budget follows the index size: under 500 files 1,000 tokens; under 5,000 files 2,500; under 50,000 files 4,000; otherwise 6,000. Tokens are counted as bytes divided by four. Parts that did not fit are cut and named in the map text. Change the sizes and parts in Agent settings.",
-      "title": "How big is the session map, and why were parts left out?"
-    },
-    {
       "id": "map-cli",
-      "text": "Run `airk overview --in FOLDER-OR-GROUP` for the stack, the components, the dependencies, the tests, the guidance, the requirements and the gaps, with citations. Add `--brief` for a short version, `--focus tests` for one part and `--json` for the complete result. To start from a known file, add `--at PATH`.\n\nTo see what a change to one name or file touches, use `airk map TARGET --in FOLDER-OR-GROUP`. The session map that an agent reads is controlled in Agent settings.",
+      "text": "Run `airk overview --in FOLDER-OR-GROUP` for the stack, the components, the dependencies, the tests, the guidance, the requirements and the gaps, with citations. Add `--brief` for a short version, `--focus tests` for one part and `--json` for the complete result. To start from a known file, add `--at PATH`.\n\nTo see what a change to one name or file touches, use `airk map TARGET --in FOLDER-OR-GROUP`.",
       "title": "How do I see what a project contains?"
     },
     {
@@ -7749,7 +7530,7 @@
     },
     {
       "id": "hooks-what",
-      "text": "No. Earlier versions added activity recording hooks to the user settings of Claude Code, Codex and GitHub Copilot. AIRK no longer installs, checks or repairs hooks, and connecting an agent adds none.\n\nRemoving AIRK with the Windows uninstaller also removes the hook entries that AIRK owns. If an entry from an earlier version remains, open the client's settings file and delete the entry whose command names AIRK. A leftover entry runs a command that ends at once and adds nothing to the agent's context.\n\nThe session map, covering tests and related locations are available on request when their individual Agent settings are enabled.",
+      "text": "No. Earlier versions added activity recording hooks to the user settings of Claude Code, Codex and GitHub Copilot. AIRK no longer installs, checks or repairs hooks, and connecting an agent adds none.\n\nRemoving AIRK with the Windows uninstaller also removes the hook entries that AIRK owns. If an entry from an earlier version remains, open the client's settings file and delete the entry whose command names AIRK. A leftover entry runs a command that ends at once and adds nothing to the agent's context.\n\nCovering tests and related locations are available on request when their individual Agent settings are enabled.",
       "title": "Does AIRK still install agent hooks?"
     },
     {
@@ -7759,12 +7540,12 @@
     },
     {
       "id": "sessions-no-repeat",
-      "text": "A fact, such as the map or the tests for a file, is added once. After conversation compaction, AIRK may repeat a fact the client could have forgotten. The default budget is 6 facts between prompts, 60 in a session and 8,000 bytes between prompts. Check the trail to see whether AIRK already supplied a fact or reached the budget.",
+      "text": "A fact, such as the tests for a file, is added once. After conversation compaction, AIRK may repeat a fact the client could have forgotten. The default budget is 6 facts between prompts, 60 in a session and 8,000 bytes between prompts. Check the trail to see whether AIRK already supplied a fact or reached the budget.",
       "title": "Why does the agent not get the same fact twice?"
     },
     {
       "id": "settings-where",
-      "text": "Open **Agent settings** in AIRK Management to review and change settings for hooks, the session map and the agent’s indexed searches. AIRK stores only the values that differ from the defaults.\n\nUse Workbench Management to inspect record policies. The Composer shows the settings that apply to a turn.",
+      "text": "Open **Agent settings** in AIRK Management to review and change settings for hooks and the agent’s indexed searches. AIRK stores only the values that differ from the defaults.\n\nUse Workbench Management to inspect record policies. The Composer shows the settings that apply to a turn.",
       "title": "Where are the agent settings kept?"
     },
     {
@@ -7791,11 +7572,6 @@
       "id": "settings-events",
       "text": "In **Agent settings**, select the event to pause. The events start enabled and cover session start and end, prompts, tools, sub-agents and compaction.\n\nClaude Code waits 5 seconds at session or sub-agent start, 10 seconds for tool completion, and 3 seconds for a prompt, tool start or compaction. Change these waits in installation-wide settings, then review a repair of the recording hooks. The service stops waiting for a start observation after 5 seconds and a tool completion observation after 3 seconds.",
       "title": "How do I turn a hook event off, or change hook timeouts?"
-    },
-    {
-      "id": "settings-map",
-      "text": "In **Agent settings**, choose how much of the repository the session map can show. The default budgets are 1,000 tokens below 500 files, 2,500 below 5,000, 4,000 below 50,000 and 6,000 for larger indexes. You can scale those budgets, cap individual clients and select the repository overview, test commands, test folders, components and entry points.\n\nThe component list defaults to 24. For a large index, the working folder can receive more detail while other parts stay at the top level. Choose when AIRK adds the map after a conversation is compacted or resumed.",
-      "title": "How do I change the session map?"
     },
     {
       "id": "settings-shadow",

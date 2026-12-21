@@ -686,7 +686,7 @@ test('project switch keeps or discards scoped Context according to the chosen ac
         } });
         try {
             assert.equal(await f.open(f.payments), true);
-            const origin = { operation: 'session_map', read_scope_id: f.scope.retryScope().scope_identity } as const;
+            const origin = { operation: 'covering_tests', read_scope_id: f.scope.retryScope().scope_identity } as const;
             await f.owner.addScreenEvidence(origin, 'Payment retry facts', 'Session map');
             const [item] = f.state().composer.items;
             assert.deepEqual(item.origin, { screen_context: origin });
@@ -1333,9 +1333,9 @@ test('the editor drafts, inspects, trims and removes scoped screen context witho
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
     try {
         const scope = f.host.windowScope.retryScope().scope_identity;
-        await assert.rejects(panel.addScreenEvidence({ operation: 'session_map', read_scope_id: 'ff'.repeat(32) },
+        await assert.rejects(panel.addScreenEvidence({ operation: 'covering_tests', read_scope_id: 'ff'.repeat(32) },
             'stale scope', 'Session map'), /window's folders changed/);
-        const origin = { operation: 'session_map', read_scope_id: scope };
+        const origin = { operation: 'covering_tests', read_scope_id: scope };
         await panel.addScreenEvidence(origin, 'é\r\nmap', 'Session map');
         const [item] = panel.snapshot().composer.items;
         assert.deepEqual(item.origin, { screen_context: origin });

@@ -16,7 +16,6 @@ pub use prompt::{
 };
 pub mod document;
 pub mod locate;
-pub mod map;
 pub mod receipt;
 pub mod session;
 pub mod settings;

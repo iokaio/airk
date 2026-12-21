@@ -144,7 +144,6 @@ It is reachable from `airk tools call` for people and tools. It is not in
   test files confirmed to exist in the working folder, why each covers the
   file, and the commands that select only those; at most 1,600 bytes. It
   never denies a tool, rewrites arguments, replaces results or runs tests.
-  Session start and sub-agent start add the session map in Phase 3.
 
 ### Workbench v2 recording-only transition
 
@@ -329,9 +328,7 @@ From the delivery probes of `docs/history/campaigns/arbiter/back-to-rust.md` sec
 - `HookClient` gains `codex` and `copilot`; `copilot` is Copilot's CLI and its
   VS Code agent, which share one hook runtime and one user configuration.
   The change is additive: an `airk.agent.hook/1` event or an
-  `agent-sessions.json` key naming `claude-code` reads as before. Each
-  client's family (`claude`, `codex`, `copilot`) selects its
-  `map.clientCap.*`.
+  `agent-sessions.json` key naming `claude-code` reads as before.
 - `airk hook <client> [event]`. Codex sends Claude Code's field names
   (`session_id`, `cwd`, `hook_event_name`, `source`, `tool_name`,
   `tool_input`, `agent_id`, `agent_type`) and takes the same
@@ -375,9 +372,6 @@ From the delivery probes of `docs/history/campaigns/arbiter/back-to-rust.md` sec
   three, each result under `clients`. `airk service uninstall` includes
   these results in its response. Windows setup selects each client separately
   so it can log which client and action failed and continue with the others.
-- `map.clientCap.codex` now defaults to 0 (no cut), since the installed
-  entries raise Codex's own limit (2,500 by default) above the largest map
-  budget; set it to 2500 for entries written by hand.
 - Known limits (section 5.10): Copilot fired no tool hook inside either
   sub-agent, so a Copilot sub-agent gets no covering tests or related
   locations; Copilot documents that its `general-purpose` sub-agent emits no
@@ -403,34 +397,14 @@ The [D8 writer contract](../../../airkctl/src/agents/config/CONTRACT.md) applies
 | Codex | `{"hooks":[{"type":"command","command":"\"C:/AIRK/bin/airk.exe\" hook codex","commandWindows":"& \"C:\\AIRK\\bin\\airk.exe\" hook codex","timeout":5,"additionalContextLimit":7500}]}` |
 | Copilot | `{"type":"command","bash":"\"C:/AIRK/bin/airk.exe\" hook copilot sessionStart","powershell":"& \"C:\\AIRK\\bin\\airk.exe\" hook copilot sessionStart","timeoutSec":5}` |
 
-## Decision A8: the session map, `airk.agent.map/1`
+## Decision A8: removed
 
-Recorded 28 November 2026 for Phase 3 (`docs/history/campaigns/arbiter/back-to-rust.md`
-section 6.10, "The session map" and "Map size").
-
-| Field | Meaning |
-| --- | --- |
-| `schema` | `airk.agent.map/1` |
-| `publication` | The publication token the map describes |
-| `focus` | `full` at session start; `components` for a sub-agent that explores, searches, plans or researches; `testing` for any other sub-agent |
-| `files` | Indexed files counted for the size rule |
-| `budget_tokens` | Under 500 files 1,000; under 5,000 2,500; under 50,000 4,000; otherwise 6,000 |
-| `approximate_tokens` | Bytes of `text` divided by four, rounded up; never above `budget_tokens` |
-| `cuts` | Parts left out to fit; each is also said in `text` |
-| `text` | The map: languages, test projects with catalog commands (placeholders `<Class>` and `<test>`), test folders, components and entry points |
-
-- Built from index structure only: paths, languages, roles and project
-  files classified by the test catalog (A1). No free text from a
-  repository file is copied in, so a file cannot plant instructions in
-  what the hooks inject. The hook prefixes it as facts, not instructions.
-- Deterministic: the same publication and focus give the same bytes. The
-  kernel holds at most 32 maps in memory, keyed by collection,
-  publication and focus; a new publication makes a new map.
-- Delivery: the session-start hook adds it once per session as fact
-  `map` (A5), again after a compaction, and not on resume; a sub-agent
-  start adds the focused map. The `airk_session_map` operation serves the
-  same map to the CLI (`airk tools call airk_session_map`); it is not
-  on MCP (A13).
+The session map, its operation and its settings were removed in 1.10.0. The
+`overview` read (`airk.profile/1`, [read contract](../../../../docs/campaigns/trim/t06-t11-read-contract.md))
+says what a folder or a group holds, and its `brief` form is the short answer
+for the start of a session. The setting `map.entryNames` stays, because the
+overview reads it. A settings file that still names one of the removed keys is
+read as before: each such key is reported as `unknown_key` and ignored.
 
 ## Decision A9: the `find_code` reply, `airk.agent.find/2`
 
@@ -897,8 +871,8 @@ the supported inputs in transient session working state for relevant checks
 and clears previous clues at the next prompt. The state file and hook traces
 omit prompt clues.
 
-**Receipts.** Every hook reply, `related_code`,
-`covering_tests` and session map reply carries `settings`
+**Receipts.** Every hook, `related_code` and
+`covering_tests` reply carries `settings`
 (`SettingsStamp`: profile, 16-hex digest of the values in force, trace label).
 With `trace.level` on, each hook event appends one JSON line to
 `agent-trace.jsonl` in the control root (event, reason, bytes, time, shadow,
@@ -916,16 +890,11 @@ profile, digest, label; `full` adds the text), renamed to
   state expired (`hooks.expired.stricter`). Neither is persisted.
 - A7: install and repair write `hooks.timeoutSeconds.*` from the settings file
   of the installation's control root; a changed timeout is a repair.
-- A8: the map budget, its parts, components, project reads, entry names, a
-  client's cap, the sub-agent focus words, the facts prefix and path style
-  are settings; the map is cached by settings digest, cap and working folder
-  too; `map.center.*` centers a large index's components on the working folder.
 - A9, A10: `Live::Unchecked` when `tools.liveCheck` samples or is off. A custom
   role weight can reorder text matches and related locations. Vector fallback
   follows `find.vectorFallback`.
-- The four MCP handlers accept `assist_profile` and `assist_hook` (and for the
-  map `max_tokens` and `folder`) from the hook path; they are not in the
-  advertised schemas. MCP calls from an agent carry no session profile: they
+- The MCP handlers accept `assist_profile` and `assist_hook` from the hook
+  path; they are not in the advertised schemas. MCP calls from an agent carry no session profile: they
   use `profile.active` and the repository section.
 
 ### Workbench v2 settings
@@ -941,7 +910,6 @@ human-confirmed Send. [Workbench decisions](../../../../docs/campaigns/workbench
 | --- | --- | --- |
 | `workbench.childLimit` | Integer from 1 through 4,294,967,295, the range of the host's nonzero u32 limit | 4 |
 | `workbench.childLimitCautionAcceptedFor` | Integer 0 (no acceptance) or 5 through 4,294,967,295 | 0 |
-| `tools.map.enabled` | Boolean for `airk_session_map` | false |
 | `tools.coveringTests.enabled` | Boolean for `airk_covering_tests` | false |
 | `tools.related.enabled` | Boolean for `related_code` and `airk_related_code` | false |
 | `workbench.review.testPathPattern` | Nonempty Rust regex, at most 512 UTF-8 bytes, without control characters, subject to a bounded regex compile | Match test directories and common test file names |
@@ -1020,8 +988,8 @@ host contract. Operating system resource bounds apply independently.
 The tool flags gate the explicit canonical operation across the surfaces
 and aliases that serve it. A disabled invocation returns `tool_disabled`
 in the existing error response for that transport. The service takes a
-settings snapshot at admission, together with the native scope. The
-session map and covering tests are native catalog operations. Public MCP
+settings snapshot at admission, together with the native scope.
+Covering tests is a native catalog operation. Public MCP
 keeps the five-name discovery contract with `related_code` advertised and
 its disabled invocation reported explicitly. Related leads in the trail
 also honor the related flag and report unavailable lead coverage when off.

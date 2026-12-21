@@ -9,7 +9,7 @@ import { evidenceText, shownExcerpt } from './composeDraft';
 
 const screenNames: Record<ScreenOperation, string> = {
   review_changes: 'Changed-file review', covering_tests: 'Covering tests',
-  related_code: 'Related code', session_map: 'Session map',
+  related_code: 'Related code',
 };
 
 const changes: Readonly<Record<string, string>> = {

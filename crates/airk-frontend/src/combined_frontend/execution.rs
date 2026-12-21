@@ -337,9 +337,7 @@ impl<S: Session> Backend<S> {
             context,
             ..
         } = admission;
-        use airk_kernel::combined_reads::{
-            CompositionRequest, compose, compose_capabilities, compose_session_map,
-        };
+        use airk_kernel::combined_reads::{CompositionRequest, compose, compose_capabilities};
         let origin = match args
             .remove("origin_publication")
             .map(serde_json::from_value::<String>)
@@ -692,11 +690,6 @@ impl<S: Session> Backend<S> {
         };
         let response = match tool {
             "airk_capabilities" => compose_capabilities(&request, results)?,
-            "airk_session_map" => compose_session_map(
-                &request,
-                results,
-                &before.members[0].index.backing.collection,
-            )?,
             _ => compose(&request, results)?,
         };
         let mut value = serde_json::to_value(&response)?;

@@ -795,7 +795,6 @@ mod tests {
         for (name, setting) in [
             ("airk_covering_tests", "tools.coveringTests.enabled"),
             ("airk_related_code", "tools.related.enabled"),
-            ("airk_session_map", "tools.map.enabled"),
         ] {
             let description = direct
                 .iter_mut()
