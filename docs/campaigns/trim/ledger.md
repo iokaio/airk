@@ -1728,3 +1728,16 @@ The owner asked on 20 December, in the evening: "Find ways to compress delivery 
 **T08 management map** (P202\T08\lead\management-map.md, 221ECEA4…89A9) is accepted with its four rulings. **Refresh proof:** T08 may change `EvidenceReadRequest.refresh`, after T07 lands, to a list of `{index_id, job_id, attempt, publication}`, one entry per whole folder in ascending index_id order and empty by default. Protocol 3 is unreleased, so its version stays. T08 supplies the text for contract rows 4 and 8.
 
 **Limit.** No test of T06 to T16 has run, and none will before the final round. Linux and macOS code stays uncompiled until then.
+
+### Trim / T08, T12, T13, T14 · Rulings while eight slices are written
+
+Eight slices are active. None of the points below is compiled, reviewed or tested yet.
+
+- **T07 correction.** The shared shapes are frozen (t07-r2-shapes.patch, AA4B8266…8730). `CoverageGap::UnsupportedFormat.files` becomes optional: a number is proved and never zero, and an absent number means unknown (row 16). Two writers shared `/tmp/env.sh`, and one built into trim-t04c-inference. That target is being cleaned, and scripts now stay in each writer's own folder.
+- **Browser reads.** An admitted browser session may name a base and reads as the owner. `airk session` may relay `EvidenceRead` and `LocationTree` for VS Code. Both change contract section 5 and need a security review. Agent routes stay closed until T15.
+- **Editor commands.** VS Code need not work between the T08 and T13 landings, because no installer is built from that state. `airk editor` keeps only its agent and skill forms, until T16. The other forms are deleted.
+- **T03c, new slice.** Nobody owned the removal of the native agent host (crates/airkctl/src/workbench, about 23,600 lines) and of the recording and record code behind it. T03c does it after T08, beside T13.
+- **Folder actions (T12b).** Adding a folder takes exclusions, and no excluded file is read first. Removing a folder keeps its index until a separate reviewed purge, as cli.md says. Moving an index rebuilds it at the new location, with a search gap that the review states. Registry schema 14 changes one trigger and keeps its number. Exclusions are paths, without wildcards.
+- **Generated types.** T09a generates TypeScript for `EvidenceRead`, and T11 extends it. T11 also returns source checks beside the rows and owns `read --outline`.
+- **Packages (T14).** Four platform VSIX files, four installers and four ZIPs, including Linux. Preview releases build installers too.
+- **Usage pages and the `usage` command** are retired with recording. The removal inventory does not name them, and the owner was told.
