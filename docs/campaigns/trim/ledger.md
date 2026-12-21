@@ -1845,3 +1845,24 @@ No slice landed. The packets and full rulings are in the private run folder, P20
   - Declined: a stream that appears in the last instant before a deletion inside AIRK's private folder, which is documented, and mounts that only an administrator can make.
 - **Linux and macOS:** 944debd6b corrects one line in `crates/airk-process/src/file_values.rs` that did not compile there (E0716). The T14 writer compiled it in WSL. macOS is not compiled yet.
 - **WSL** works again since the owner granted the account access to the Ubuntu-24.04 disk.
+
+### T14 landed, and T07 frozen for its last review (20 December, generation 13)
+
+The packets and full rulings are in the private run folder, P202.
+
+- **T14 landed as c7e110fc8** (t14-r2, C2770A8C…1C22, 113 files, base 0b5e4fb20). 7fc466fe6 follows with t14-linux (40FAE799…C874, 7 files): it limits Windows-only and macOS-only code to those systems, because strict Clippy on Linux refused it. The coordinator checked the correction against the rulings and rebuilt both trees from the patches. The affected Rust and Python tests pass on Windows and Linux.
+  - The two wrapper scenarios and six service tests that failed had causes in the tests and fixtures. The product was right.
+  - Accepted limit: after a Windows repair, one copy of the installer of about 500 MB stays until the next repair.
+  - Not run: the new install driver on real packages, a rollback after a takeover, and anything on macOS. These belong to the final round.
+  - Two steps follow: the final file list of the extension after T13 lands, and portable registration after T08 lands.
+- **T07 r2 is frozen** (t07-r2, 0D1A049E…6418, 275 files, result tree 77fed45f on 44e88dc1) with both halves, the publication ruling and the read context ruling. 1,747 changed and neighboring tests pass on Windows. Of 34 live tests 30 passed in the full run. The other four found no free TCP port, because another program used nearly all of them, and passed when repeated. Two Sols check only the assembly. Later slices already move to a local head that holds it.
+  - **A read without `--in` found no folder on Windows** unless a default was saved, because the catalog stores `\\?\C:\...` and a caller sends `C:\...`. Both are now one folder. The same rule holds for saved defaults. A defaults file of an earlier build that holds one folder under both spellings is no longer valid, and nothing repairs it (Decision 180).
+  - **A worker with busy storage lost its retry:** Find, Read and the folder tree answered with the final refusal. Under load this hit 15 of 42 runs of one test, and none of 42 after the correction.
+  - `usage.document` no longer overflows the stack of a debug service, and `worker_start_exhausted` is back when no folder answers.
+  - Accepted limit: a read that meets a catalog change while it is being admitted still gets the final refusal without a retry. A retry only for known names would tell an agent which names exist.
+- **Accepted and waiting for T07:** the publication fault correction (t07-staged-resources, Sol without a correction) and the old kernel tests (t07-old-tests, 3DF42BAB…8C01, one test file). Each lands as its own commit.
+- **Repair of a missing text index row:** the limit of 250 ms now covers only the search for the row. A repair that has started runs under the job's own checkpoint and no longer ends with a time limit; reads continue meanwhile.
+- **T12a r3:** accepted by the coordinator (3AC8211E…CF41, 135 files, 220 of 220 own tests with fixture replies). A preview with real replies over two folders is checked on the T07 head.
+- **T13 r1:** Sol closed two of eleven points and left the others open in part. All are accepted. The largest: a native refusal could still open the original; the check after a setup compared the wrong folder, so it would have refused every finished installation on Windows; and a real Windows root, stored with `\\?\`, matched no file of the editor. Accepted limit: the instant between the last check of a file and VS Code's own opening of it. The coordinator checks r2.
+- **T16b, stage 1:** r3 is accepted (60D0A9D3…4151, 25 files; own tests pass on Windows and in WSL, macOS not compiled). A skill folder that AIRK did not move itself is never cleared, and a staging folder of AIRK is no destination. Declined: a mechanism that tells apart two objects with the same bytes. It lands after the whole gate.
+- **Two older test faults have an owner now:** the container check expects three catalog calls and gets two, probably since T06b made the creation of a group one operation, and the usage report takes the size of the database file while its write-ahead file still holds the data.
