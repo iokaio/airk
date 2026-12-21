@@ -187,15 +187,15 @@ impl Kernel {
 
     /// The publication that a new request would read now, whatever reader this
     /// request already holds. `None` if a replacement was switched in during
-    /// the look. It never waits, so that a read keeps its time for the evidence.
+    /// the look. A lock or a database that is busy is looked at again for a
+    /// moment ([`Self::while_busy`]); a changed selection is an answer.
     fn selected_publication(&self) -> Result<Option<RevisionToken>> {
-        let token = match &self.service_collection {
-            Some(collection) => collection.look_at_selected(|| reached(Look::Slot))?,
-            None => Some(
-                self.store
-                    .plain_token_nowait(&self.root_id(), &self.collection)?,
-            ),
-        };
+        let token = self.while_busy(|| match &self.service_collection {
+            Some(collection) => collection.look_at_selected(|| reached(Look::Slot)),
+            None => (self.store)
+                .plain_token_nowait(&self.root_id(), &self.collection)
+                .map(Some),
+        })?;
         Ok(token.map(revision))
     }
 

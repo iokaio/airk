@@ -675,6 +675,22 @@ impl ReadAttemptContext {
     pub(crate) fn is_live(&self) -> bool {
         !self.canceled.is_cancelled() && Instant::now() < self.deadline
     }
+    /// Whether the caller of this read still waits for it at a given time. It
+    /// is not the context itself, which owns the lifetime guards of the read.
+    fn waits(&self) -> impl Fn(Instant) -> bool + Send + Sync + 'static {
+        let (canceled, deadline) = (self.canceled.clone(), self.deadline);
+        move |at| !canceled.is_cancelled() && at < deadline
+    }
+    /// `kernel` for one read, whose short waits for a busy index end with it.
+    pub(crate) fn waiting(
+        context: Option<&Self>,
+        kernel: &airk_kernel::Kernel,
+    ) -> airk_kernel::Kernel {
+        match context {
+            Some(context) => kernel.clone().with_read_wait(context.waits()),
+            None => kernel.clone(),
+        }
+    }
     pub(crate) fn require_live(&self) -> anyhow::Result<()> {
         if self.is_live() {
             Ok(())

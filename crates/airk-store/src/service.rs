@@ -23,6 +23,9 @@ pub struct ProjectLease {
     root: PathBuf,
     binding: airk_core::service::ProjectBinding,
     epoch: Option<u64>,
+    /// Serializes the threads of the one process that this lease admits while
+    /// they replace the collection's integrity receipts.
+    pub(crate) receipts: std::sync::Mutex<()>,
 }
 
 impl ProjectLease {
@@ -35,6 +38,7 @@ impl ProjectLease {
             binding,
             epoch: None,
             derived: false,
+            receipts: Default::default(),
         })
     }
     pub fn identity(&self) -> (airk_core::service::ProjectBinding, Option<u64>) {

@@ -32,7 +32,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -678,7 +678,8 @@ fn a_publication_just_before_or_during_the_last_look_is_noticed() -> Result<()> 
         let held = folder
             .kernel
             .with_selection_reads(authority)?
-            .for_scoped_read_request()?;
+            .for_scoped_read_request()?
+            .with_read_wait(|_| panic!("a changed selection is not looked at again"));
         let before = page(&held, &folder, &member)?;
         assert_eq!(before.freshness.state, State::Current);
 
@@ -715,9 +716,113 @@ fn a_publication_just_before_or_during_the_last_look_is_noticed() -> Result<()> 
     Ok(())
 }
 
-/// The last look does not wait for a replacement that is being switched in. The
-/// page is delivered while the manifest is held, which it is until the reply is
-/// here, and says that the evidence for `current` is missing.
+/// The manifest lock, held as a writer holds it until it is dropped.
+fn hold_manifest(folder: &Folder) -> Result<Arc<Mutex<Option<std::fs::File>>>> {
+    let manifest = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(folder.data.join("collections-1.4/fresh/manifest.lock"))?;
+    manifest.try_lock()?;
+    Ok(Arc::new(Mutex::new(Some(manifest))))
+}
+
+/// A writer often holds the manifest right after a job, when the caller of the
+/// refresh reads its result. The last look then waits a moment. What it sees
+/// afterwards is the answer: the same publication, or another one, which is
+/// not looked at again. It ends at once when the caller has left.
+#[test]
+fn the_last_look_waits_a_moment_for_a_busy_manifest() -> Result<()> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Meanwhile {
+        Released,
+        Published,
+        Left,
+    }
+    for (meanwhile, state, reason) in [
+        (Meanwhile::Released, State::Current, None),
+        (
+            Meanwhile::Published,
+            State::Unknown,
+            Some(Reason::ReconciliationInterrupted),
+        ),
+        (
+            Meanwhile::Left,
+            State::Unknown,
+            Some(Reason::EvidenceUnavailable),
+        ),
+    ] {
+        let folder = Folder::new(&[("a.rs", "pub fn alpha() {}\n")])?;
+        let authority = authority(&folder)?;
+        let first = folder.run(1, 0)?;
+        folder.deliver(at_rest(&folder, &first, 1)?)?;
+        let member = member(&authority, search_alpha()?);
+        let held = folder
+            .kernel
+            .with_selection_reads(authority)?
+            .for_scoped_read_request()?;
+        let before = page(&held, &folder, &member)?;
+
+        let manifest = hold_manifest(&folder)?;
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (lock, asking) = (manifest.clone(), asked.clone());
+        let (publisher, added) = (folder.kernel.clone(), folder.root.join("b.rs"));
+        let held = held.with_read_wait(move |_| {
+            if asking.fetch_add(1, Ordering::SeqCst) == 0 && meanwhile != Meanwhile::Left {
+                drop(lock.lock().unwrap().take());
+                if meanwhile == Meanwhile::Published {
+                    std::fs::write(&added, "pub fn alpha() {}\n").unwrap();
+                    publisher
+                        .refresh_service_sources(Folder::request(2, 0))
+                        .unwrap();
+                }
+            }
+            meanwhile != Meanwhile::Left
+        });
+        let after = page(&held, &folder, &member)?;
+        assert_eq!(
+            (after.freshness.state, after.freshness.reason),
+            (state, reason)
+        );
+        assert_eq!(after.revision, first.proof.publication);
+        assert_eq!(
+            serde_json::to_value(&after.output)?,
+            serde_json::to_value(&before.output)?
+        );
+        // Once before the pause and once after it; a caller that left is asked once.
+        let left = meanwhile == Meanwhile::Left;
+        assert_eq!(asked.load(Ordering::SeqCst), if left { 1 } else { 2 });
+        assert_eq!(manifest.lock().unwrap().is_some(), left);
+    }
+    Ok(())
+}
+
+/// A new read selects its slot under the same lock, and waits for it as long.
+#[test]
+fn a_new_read_waits_a_moment_for_a_busy_manifest() -> Result<()> {
+    let folder = Folder::new(&[("a.txt", "alpha\n")])?;
+    let first = folder.run(1, 0)?;
+    let manifest = hold_manifest(&folder)?;
+    let refused = folder.kernel.clone().with_read_wait(|_| false);
+    let error = refused
+        .refresh_service_snapshot()
+        .err()
+        .context("refused")?;
+    let hint = crate::retrieval_retry::read_retry_hint(&error).context("typed refusal")?;
+    assert_eq!((hint.code, hint.retry_after_ms), ("selection_busy", 25));
+
+    let lock = manifest.clone();
+    let patient = folder.kernel.clone().with_read_wait(move |_| {
+        drop(lock.lock().unwrap().take());
+        true
+    });
+    let read = patient.refresh_service_snapshot()?.current_reader()?;
+    assert_eq!(super::revision(read.token()?), first.proof.publication);
+    assert!(manifest.lock().unwrap().is_none());
+    Ok(())
+}
+
+/// A page is delivered also while the manifest stays held, which it is until
+/// the reply is here, and says that the evidence for `current` is missing.
 #[test]
 fn a_page_is_delivered_while_the_last_look_is_blocked() -> Result<()> {
     let folder = Folder::new(&[("a.rs", "pub fn alpha() {}\n")])?;
@@ -730,11 +835,7 @@ fn a_page_is_delivered_while_the_last_look_is_blocked() -> Result<()> {
         .with_selection_reads(authority)?
         .for_scoped_read_request()?;
     let before = page(&held, &folder, &member)?;
-    let manifest = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .open(folder.data.join("collections-1.4/fresh/manifest.lock"))?;
-    manifest.try_lock()?;
+    let manifest = hold_manifest(&folder)?;
     let blocked = page(&held, &folder, &member)?;
     drop(manifest);
     assert_eq!(blocked.revision, first.proof.publication);

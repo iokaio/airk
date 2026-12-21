@@ -1511,7 +1511,7 @@ impl IntegrityOwner<'_> {
         let read = selected.store.current_read(&scope)?;
         let head = read.head().clone();
         let mut observation = {
-            let _lock = manifest_lock(&self.collection.directory)?;
+            let _held = self.hold_receipts()?;
             self.load(fence.0)?
         };
         if let Some(epoch) = recovery {
@@ -2130,7 +2130,7 @@ impl IntegrityOwner<'_> {
         };
         drop(read);
         let persistence = (|| -> Result<()> {
-            let _lock = manifest_lock(&self.collection.directory)?;
+            let _held = self.hold_receipts()?;
             ensure!(
                 self.check()? == fence && writer.census_mutation_epoch() == generation,
                 "verification owner changed"

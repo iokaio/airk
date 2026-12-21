@@ -46,6 +46,25 @@ fn manifest_lock(directory: &Path) -> Result<super::OwnershipFile> {
     retry_manifest_lock(|| acquire_file(directory, "manifest.lock"))
 }
 
+/// For work that only needs the selection to stay as it is. Reads go on.
+fn shared_manifest_lock(directory: &Path) -> Result<super::OwnershipFile> {
+    retry_manifest_lock(|| super::acquire_shared_file(directory, "manifest.lock"))
+}
+
+/// Whether this error of a read says only that a lock or a database is busy,
+/// so that the same step can succeed a moment later.
+pub fn only_busy(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref(),
+        Some(std::fs::TryLockError::WouldBlock)
+    ) || matches!(
+        error
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error_code),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
 fn retry_manifest_lock(
     mut acquire: impl FnMut() -> Result<super::OwnershipFile>,
 ) -> Result<super::OwnershipFile> {
@@ -540,7 +559,7 @@ impl Collection {
     }
     fn retire_locked(&self) -> Result<RetirementReport> {
         let snapshot = {
-            let _lock = manifest_lock(&self.directory)?;
+            let _lock = shared_manifest_lock(&self.directory)?;
             self.manifest()?
         };
         let disposable = self.disposable_retired_slots(&snapshot)?;
@@ -795,8 +814,23 @@ impl Collection {
     /// Keep it through the whole request, not in an idle kernel/session cache.
     pub fn select(&self) -> Result<Selection> {
         // Concurrent readers only exclude manifest replacement, not each other.
+        let _lock = shared_manifest_lock(&self.directory)?;
+        self.select_locked()
+    }
+    /// [`Self::select`] without a wait, for a caller with a limit of its own.
+    pub fn try_select(&self) -> Result<Selection> {
         let _lock =
-            retry_manifest_lock(|| super::acquire_shared_file(&self.directory, "manifest.lock"))?;
+            super::acquire_shared_file(&self.directory, "manifest.lock").map_err(|error| {
+                if only_busy(&error) {
+                    error.context(SelectionContention)
+                } else {
+                    error
+                }
+            })?;
+        self.select_locked()
+    }
+    /// The caller holds the manifest lock, shared.
+    fn select_locked(&self) -> Result<Selection> {
         let manifest = self.manifest()?;
         let store = self.context_store(self.slot(manifest.active))?;
         let gate = Gate::shared(&store)?;
@@ -806,10 +840,11 @@ impl Collection {
     /// replacement switched the slot during this look. `between` runs after the
     /// slot was read and before its token is.
     ///
-    /// The look never waits. Each reading of the slot takes the manifest lock
-    /// once, shared, and lets it go; nothing is held while the token is read
-    /// except the slot's own object lease, which only defers its removal. A
-    /// lock or a database that is busy is an error for the caller to report.
+    /// This looks once and never waits. Each reading of the slot takes the
+    /// manifest lock once, shared, and lets it go; nothing is held while the
+    /// token is read except the slot's own object lease, which only defers its
+    /// removal. A lock or a database that is busy is an error ([`only_busy`]),
+    /// after which the caller may look again.
     pub fn look_at_selected(&self, between: impl FnOnce()) -> Result<Option<CurrentToken>> {
         self.look_with(
             || super::acquire_shared_file(&self.directory, "manifest.lock"),
@@ -887,9 +922,7 @@ impl Collection {
                 && owner_registration(&owner)? == owner_registration(&self.owner)?,
             "diagnostic collection ownership changed"
         );
-        let _lock = retry_manifest_lock(|| {
-            crate::store_fs::acquire_shared_file(&self.directory, "manifest.lock")
-        })?;
+        let _lock = shared_manifest_lock(&self.directory)?;
         Ok(FileStore::new(self.slot(self.manifest()?.active)))
     }
     /// Pin the exact active slot with replacement ownership and its writer.
@@ -920,14 +953,14 @@ impl Collection {
         })
     }
     pub fn completed_rebuild(&self, job: Sha256Digest) -> Result<bool> {
-        let _lock = manifest_lock(&self.directory)?;
+        let _lock = shared_manifest_lock(&self.directory)?;
         Ok(self
             .manifest()?
             .last_rebuild
             .is_some_and(|receipt| receipt.job == job))
     }
     pub fn last_rebuild_receipt(&self) -> Result<Option<RebuildReceipt>> {
-        let _lock = manifest_lock(&self.directory)?;
+        let _lock = shared_manifest_lock(&self.directory)?;
         Ok(self.manifest()?.last_rebuild)
     }
     pub fn begin_replacement(&self, slot: Incarnation, job: Sha256Digest) -> Result<Replacement> {
@@ -966,7 +999,7 @@ impl Collection {
     /// An available replacement lock proves the old build owner no longer runs.
     /// Selection remains usable even when classification/cleanup needs a retry.
     pub fn pending_retirements(&self) -> Result<usize> {
-        let _lock = manifest_lock(&self.directory)?;
+        let _lock = shared_manifest_lock(&self.directory)?;
         Ok(self.disposable_retired_slots(&self.manifest()?)?.len())
     }
 
@@ -981,7 +1014,7 @@ impl Collection {
     }
 
     pub fn retained_retired_vector_assets(&self) -> Result<Vec<&'static str>> {
-        let _lock = manifest_lock(&self.directory)?;
+        let _lock = shared_manifest_lock(&self.directory)?;
         let mut assets = std::collections::BTreeSet::new();
         for retired in &self.manifest()?.retired {
             assets.extend(crate::reset::retired_vector_assets(

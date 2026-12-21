@@ -246,6 +246,9 @@ impl LocalTools {
         let lifetime_guard = context
             .as_ref()
             .and_then(|context| context.lifetime_guard());
+        // Every read below ends its short waits with this attempt.
+        let reader =
+            crate::read_attempt::ReadAttemptContext::waiting(context.as_ref(), &self.kernel);
         let scoped = self
             .kernel
             .scoped_read_fingerprint()
@@ -272,7 +275,7 @@ impl LocalTools {
                 let _lifetime_guard = lifetime_guard;
                 let (settings, caller) = crate::assist_scope(&kernel, None, None);
                 let reply = airk_kernel::with_assist(settings, caller, || {
-                    kernel.scoped_agent_code(project, request, deadline)
+                    reader.scoped_agent_code(project, request, deadline)
                 })?;
                 Ok::<_, anyhow::Error>(serde_json::to_value(reply)?)
             })
@@ -318,7 +321,7 @@ impl LocalTools {
                 let _lifetime_guard = lifetime_guard;
                 let (settings, caller) = crate::assist_scope(&kernel, None, None);
                 let reply = airk_kernel::with_assist(settings, caller, || {
-                    kernel.scoped_evidence_member(project, &member, deadline)
+                    reader.scoped_evidence_member(project, &member, deadline)
                 })?;
                 Ok::<_, anyhow::Error>(serde_json::to_value(reply)?)
             })
@@ -345,11 +348,10 @@ impl LocalTools {
             let deadline = context
                 .as_ref()
                 .map_or(native_deadline, |context| context.deadline());
-            let kernel = self.kernel.clone();
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 let _lifetime_guard = lifetime_guard;
-                let reply = kernel.scoped_location_tree(project, &member, deadline)?;
+                let reply = reader.scoped_location_tree(project, &member, deadline)?;
                 Ok::<_, anyhow::Error>(serde_json::to_value(reply)?)
             })
             .await
@@ -372,14 +374,13 @@ impl LocalTools {
                     self.kernel
                         .observe_scoped_error(anyhow::anyhow!("native read admission unavailable"))
                 })?;
-            let kernel = self.kernel.clone();
             let publication = *publication;
             // One exact retained publication observation. This does not probe
             // current source roots, reread configuration or repeat evidence.
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 let _lifetime_guard = lifetime_guard;
-                serde_json::to_value(kernel.scoped_source_projection(project, publication)?)
+                serde_json::to_value(reader.scoped_source_projection(project, publication)?)
                     .map_err(anyhow::Error::from)
             })
             .await
@@ -410,7 +411,6 @@ impl LocalTools {
                     self.kernel
                         .observe_scoped_error(anyhow::anyhow!("native read admission unavailable"))
                 })?;
-            let kernel = self.kernel.clone();
             let value = value.clone();
             let controls = *controls;
             let mut allocation = *allocation;
@@ -437,7 +437,7 @@ impl LocalTools {
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 let _lifetime_guard = lifetime_guard;
-                kernel.verify_scoped_projection_budgeted(
+                reader.verify_scoped_projection_budgeted(
                     project,
                     value,
                     controls,

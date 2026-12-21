@@ -22,6 +22,19 @@ fn controlled_deadline_and_shared_member_credit_allow_only_one_wait() {
     );
 }
 
+/// A short wait inside the kernel ends with the read that asked for it.
+#[test]
+fn a_read_waits_until_its_deadline_and_no_longer_than_its_caller() {
+    let now = Instant::now();
+    let caller = CancellationToken::new();
+    let original = ReadAttemptContext::new(now + Duration::from_secs(1), caller.clone());
+    let waits = original.narrowed(now + Duration::from_millis(50)).waits();
+    assert!(waits(now + Duration::from_millis(49)));
+    assert!(!waits(now + Duration::from_millis(50)));
+    caller.cancel();
+    assert!(!waits(now));
+}
+
 #[test]
 fn canceled_read_cannot_reserve_or_reset_credit() {
     let canceled = CancellationToken::new();

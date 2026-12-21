@@ -40,6 +40,7 @@ mod location_tree;
 pub mod maintenance;
 /// Read-only native capability/catalog inspection; does not open collection state.
 mod publication;
+mod read_wait;
 mod rebuild_observation;
 mod references;
 mod remote_tokenization;
@@ -115,6 +116,7 @@ pub struct Kernel {
     request_publication: Option<Arc<current::runtime::RequestPublication>>,
     verification_cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
     lexical_nomination_checkpoint: Option<LexicalNominationCheckpoint>,
+    read_wait: Option<read_wait::ReadWait>,
     lexical_audit_wake: Option<Arc<dyn Fn() + Send + Sync>>,
     lexical_repair_reservation: Option<LexicalRepairReservation>,
     progress: Option<ProgressObserver>,
@@ -417,6 +419,7 @@ impl Kernel {
             request_publication: None,
             verification_cancellation: None,
             lexical_nomination_checkpoint: None,
+            read_wait: None,
             lexical_audit_wake: None,
             lexical_repair_reservation: None,
             progress: None,
@@ -483,6 +486,7 @@ impl Kernel {
             request_publication: None,
             verification_cancellation: None,
             lexical_nomination_checkpoint: None,
+            read_wait: None,
             lexical_audit_wake: None,
             lexical_repair_reservation: None,
             progress: None,

@@ -55,7 +55,7 @@ impl ServiceRegistry {
         let running = running.map(|job| job.parse()).transpose()?;
         let paused = watched.project.paused
             || running
-                .map(|job| self.maintenance_job_control(job))
+                .map(|job| super::maintenance::job_control(&tx, job))
                 .transpose()?
                 .is_some_and(|(paused, _)| paused);
         let active = running

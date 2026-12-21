@@ -980,6 +980,57 @@ fn plain_resource_staging_leaves_census_and_publication_intact_until_commit() ->
     Ok(())
 }
 
+/// The receipts are replaced beside open readers of the selection, but not
+/// while another slot is switched in, and not by two threads at once: each of
+/// them keeps what the others recorded.
+#[test]
+fn integrity_receipts_exclude_a_switch_and_each_other_but_no_reader() -> Result<()> {
+    use crate::service::registry::ServiceRegistry;
+    let (_temporary, collection, registry, bound, lease, store, scope) = integrity_fixture()?;
+    let owner = collection.integrity_owner(&registry, &lease, &bound)?;
+    let read = store.current_read(&scope)?;
+    let switching = acquire_file(&collection.directory, "manifest.lock")?;
+    let refused = owner.anchor(&read).err().context("a switch excludes it")?;
+    assert!(refused.is::<SelectionContention>(), "{refused:#}");
+    drop(switching);
+    let reading = super::super::acquire_shared_file(&collection.directory, "manifest.lock")?;
+    owner.anchor(&read)?;
+
+    let control = Path::new(&collection.owner.data_root).with_file_name("control");
+    let start = std::sync::Barrier::new(8);
+    std::thread::scope(|threads| -> Result<()> {
+        let recording: Vec<_> = (0u8..8)
+            .map(|n| {
+                let (collection, bound, lease) = (&collection, &bound, &lease);
+                let (store, scope, control, start) = (&store, &scope, &control, &start);
+                threads.spawn(move || -> Result<()> {
+                    let registry = ServiceRegistry::open_saved(control)?;
+                    let owner = collection.integrity_owner(&registry, lease, bound)?;
+                    let read = store.current_read(scope)?;
+                    start.wait();
+                    // This registry is read-only, so that only the receipt of
+                    // the collection can keep the record.
+                    let error = owner
+                        .record_damage(&read, Sha256Digest::from_bytes([n; 32]), u64::from(n))
+                        .err()
+                        .context("a read-only registry keeps no veto")?;
+                    ensure!(
+                        format!("{error:#}").contains("collection damage receipt was persisted"),
+                        error
+                    );
+                    Ok(())
+                })
+            })
+            .collect();
+        recording
+            .into_iter()
+            .try_for_each(|thread| thread.join().expect("a recording thread"))
+    })?;
+    drop(reading);
+    assert_eq!(owner.anchor(&read)?.known_damage.len(), 8);
+    Ok(())
+}
+
 #[test]
 fn integrity_damage_capacity_refuses_without_evicting_old_detections() -> Result<()> {
     let (_temporary, collection, registry, bound, lease, store, scope) = integrity_fixture()?;
@@ -1155,6 +1206,8 @@ fn verify_continuation_survives_worker_restart_without_refreshing_audit_age() ->
     let job = claim(&mut registry, &lease, 83)?;
     let before = {
         let owner = collection.integrity_owner(&registry, &lease, &bound)?;
+        // Verify never keeps a reader from the selection: this one stays all along.
+        let reading = super::super::acquire_shared_file(&collection.directory, "manifest.lock")?;
         owner.anchor(&read)?;
         drop(read);
         let mut writer = store.lock()?;
@@ -1172,6 +1225,7 @@ fn verify_continuation_survives_worker_restart_without_refreshing_audit_age() ->
             "physical work needs an exact durable job admission"
         );
         let first = owner.verify_turn(&mut writer, job, 1, 1 << 20, 100, || Ok(()))?;
+        drop(reading);
         assert!(first.progress.complete());
         assert!(!first.blocked_large);
         serde_json::to_value(&first.progress)?

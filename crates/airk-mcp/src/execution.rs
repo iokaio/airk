@@ -36,7 +36,7 @@ pub(crate) async fn select_read_snapshot(
         if let Some(context) = context {
             context.require_live()?;
         }
-        let selected = kernel.clone();
+        let selected = crate::read_attempt::ReadAttemptContext::waiting(context, kernel);
         let member = context
             .and_then(|attempt| attempt.member_capture())
             .cloned();

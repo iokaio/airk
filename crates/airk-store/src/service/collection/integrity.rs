@@ -110,6 +110,19 @@ impl IntegrityOwner<'_> {
         );
         Ok((namespace, epoch))
     }
+    /// Keep the selected slot and the integrity receipts as they are, except for
+    /// this caller. Only the process that holds the project lease replaces a
+    /// receipt, and its threads take turns here. Reads and their last look at
+    /// the selection go on: this can last through several file syncs, right
+    /// after a job, when its caller reads the result.
+    fn hold_receipts(
+        &self,
+    ) -> Result<(std::sync::MutexGuard<'_, ()>, crate::service::OwnershipFile)> {
+        // A receipt is replaced in one step, so a panic leaves a whole one.
+        let receipts =
+            (self.lease.receipts.lock()).unwrap_or_else(|poisoned| poisoned.into_inner());
+        Ok((receipts, shared_manifest_lock(&self.collection.directory)?))
+    }
     fn load(&self, namespace: Incarnation) -> Result<Option<IntegrityObservation>> {
         let path = self.collection.directory.join(RECEIPT);
         match fs::symlink_metadata(&path) {
@@ -146,7 +159,7 @@ impl IntegrityOwner<'_> {
         // Authorize it before taking the exclusion, then check snapshot liveness
         // inside without recursively acquiring native query authority.
         read.token()?;
-        let _lock = manifest_lock(&self.collection.directory)?;
+        let _held = self.hold_receipts()?;
         let fence = self.check()?;
         read.integrity_observation_token()?;
         ensure!(
@@ -227,11 +240,11 @@ impl IntegrityOwner<'_> {
         if damage.is_none() {
             read.token()?;
         }
-        let _lock = manifest_lock(&self.collection.directory)?;
+        let _held = self.hold_receipts()?;
         self.publish_locked(read, damage, privacy)
     }
-    // Caller holds the collection manifest exclusion, including the missing-only
-    // bootstrap's existence decision. Never reacquire this lock recursively.
+    // Caller holds the receipts, including the missing-only bootstrap's existence
+    // decision. Never take them or the manifest exclusion again inside.
     fn publish_locked(
         &self,
         read: &CurrentRead,

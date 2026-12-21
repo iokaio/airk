@@ -99,7 +99,7 @@ impl Kernel {
         let Some(collection) = &self.service_collection else {
             return Ok(self.clone());
         };
-        let selection = Arc::new(collection.select()?);
+        let selection = Arc::new(self.while_busy(|| collection.try_select())?);
         let mut selected = self.clone();
         selected.store = self.inherit_shared_models(selection.store.clone())?;
         selected.service_selection = Some(selection);
