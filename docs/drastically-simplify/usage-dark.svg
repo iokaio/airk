@@ -1,0 +1,219 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">AIRK · Agent usage</title>
+<desc id="desc">Proposed AIRK 1.10.0 interface, usage dark view. Illustrative data only.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#151b22" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1440" height="52" rx="0" fill="#10242d" stroke="none" stroke-width="1"/>
+<path transform="translate(24 14) scale(0.84)" d="M0 28 14 0l14 28H17l-3-7-3 7Z" fill="#82e5ca"/>
+<text x="57" y="33" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="700" fill="#e9f3f5" text-anchor="start" xml:space="preserve">AIRK</text>
+<text x="142" y="32" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#e9f3f5" text-anchor="start" xml:space="preserve">Workbench</text>
+<text x="249" y="32" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Admin</text>
+<text x="325" y="32" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#e9f3f5" text-anchor="start" xml:space="preserve">Help</text>
+<rect x="235" y="49" width="70" height="3" rx="0" fill="#82e5ca" stroke="none" stroke-width="1"/>
+<circle cx="1099" cy="26" r="4" fill="#82e5ca"/>
+<text x="1112" y="31" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="400" fill="#e9f3f5" text-anchor="start" xml:space="preserve">Local service running</text>
+<g role="img" aria-label="Appearance: Follow system"><title>Appearance: Follow system</title>
+<path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" transform="translate(1270 17) scale(0.7500)" fill="none" stroke="#e9f3f5" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1296" y="31" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#e9f3f5" text-anchor="start" xml:space="preserve">Follow system</text>
+<path d="M6 9l6 6 6-6" transform="translate(1391 19) scale(0.5833)" fill="none" stroke="#e9f3f5" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="132" y="104" font-family="Segoe UI, Arial, sans-serif" font-size="26" font-weight="700" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Admin</text>
+<rect x="132" y="165" width="1176" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<text x="132" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Folders</text>
+<text x="215" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Groups</text>
+<text x="298" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="408" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Agent setup</text>
+<text x="524" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#82e5ca" text-anchor="start" xml:space="preserve">Usage</text>
+<rect x="524" y="163" width="42" height="3" rx="0" fill="#82e5ca" stroke="none" stroke-width="1"/>
+<text x="132" y="204" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Agent tool calls</text>
+<path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6" transform="translate(1072 190) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1095" y="203" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Refresh</text>
+<path d="M8 8h13v13H8ZM16 5V3H3v13h2" transform="translate(1189 190) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1212" y="203" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Copy as CSV</text>
+<rect x="132" y="224" width="166" height="36" rx="6" fill="#2b3642" stroke="none" stroke-width="1"/>
+<rect x="134" y="226" width="76" height="32" rx="5" fill="#1e2731" stroke="#394653" stroke-width="1"/>
+<text x="172" y="247" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#82e5ca" text-anchor="middle" xml:space="preserve">7 days</text>
+<text x="254" y="247" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#b0bfcc" text-anchor="middle" xml:space="preserve">30 days</text>
+<text x="322" y="247" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Folder</text>
+<rect x="375" y="224" width="245" height="36" rx="6" fill="#1e2731" stroke="#748797" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(387 234) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="412" y="247" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="start" xml:space="preserve">All folders</text>
+<path d="M6 9l6 6 6-6" transform="translate(592 233) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1308" y="247" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">15–21 Dec 2026 UTC</text>
+<text x="132" y="305" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#ecf2fa" text-anchor="start" xml:space="preserve">355 calls</text>
+<text x="213" y="305" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffcb7d" text-anchor="start" xml:space="preserve">·  7 failed</text>
+<text x="314" y="305" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">One call can appear in several folders. It counts once for the agent.</text>
+<text x="1308" y="305" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="end" xml:space="preserve">Collapse all</text>
+<rect x="132" y="332" width="1176" height="510" rx="8" fill="#1e2731" stroke="#394653" stroke-width="1"/>
+<text x="154" y="358" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Agent / folder</text>
+<text x="524" y="358" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#b0bfcc" text-anchor="end" xml:space="preserve">Overview</text>
+<text x="622" y="358" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#b0bfcc" text-anchor="end" xml:space="preserve">Search</text>
+<text x="749" y="358" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#b0bfcc" text-anchor="end" xml:space="preserve">Read source</text>
+<text x="877" y="358" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#b0bfcc" text-anchor="end" xml:space="preserve">Map change</text>
+<text x="1009" y="358" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#b0bfcc" text-anchor="end" xml:space="preserve">Related code</text>
+<text x="1080" y="358" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#b0bfcc" text-anchor="end" xml:space="preserve">Help</text>
+<text x="1198" y="358" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#b0bfcc" text-anchor="end" xml:space="preserve">Calls ↓</text>
+<text x="1284" y="358" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="700" fill="#b0bfcc" text-anchor="end" xml:space="preserve">Failed</text>
+<rect x="133" y="374" width="1174" height="36" rx="0" fill="#2b3642" stroke="none" stroke-width="1"/>
+<rect x="133" y="374" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M6 9l6 6 6-6" transform="translate(152 383) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="180" y="397" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Codex</text>
+<text x="524" y="397" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">12</text>
+<text x="622" y="397" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">81</text>
+<text x="749" y="397" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">64</text>
+<text x="877" y="397" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">13</text>
+<text x="1009" y="397" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">22</text>
+<text x="1080" y="397" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">4</text>
+<text x="1198" y="397" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">196</text>
+<rect x="1275" y="400" width="9" height="1" rx="0" fill="#ffcb7d" stroke="none" stroke-width="1"/>
+<text x="1284" y="397" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffcb7d" text-anchor="end" xml:space="preserve">4</text>
+<rect x="133" y="410" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(181 420) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="205" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Exporter</text>
+<text x="524" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">10</text>
+<text x="622" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">60</text>
+<text x="749" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">40</text>
+<text x="877" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">12</text>
+<text x="1009" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">17</text>
+<text x="1080" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1198" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">139</text>
+<rect x="1275" y="436" width="9" height="1" rx="0" fill="#ffcb7d" stroke="none" stroke-width="1"/>
+<text x="1284" y="433" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffcb7d" text-anchor="end" xml:space="preserve">3</text>
+<rect x="133" y="446" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(181 456) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="205" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Specs</text>
+<text x="524" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">6</text>
+<text x="622" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">39</text>
+<text x="749" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">18</text>
+<text x="877" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">3</text>
+<text x="1009" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">7</text>
+<text x="1080" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1198" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">73</text>
+<rect x="1275" y="472" width="9" height="1" rx="0" fill="#ffcb7d" stroke="none" stroke-width="1"/>
+<text x="1284" y="469" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffcb7d" text-anchor="end" xml:space="preserve">2</text>
+<rect x="133" y="482" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(181 492) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="205" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Importer</text>
+<text x="524" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">4</text>
+<text x="622" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">23</text>
+<text x="749" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">6</text>
+<text x="877" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">2</text>
+<text x="1009" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">5</text>
+<text x="1080" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1198" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">40</text>
+<rect x="1275" y="508" width="9" height="1" rx="0" fill="#ffcb7d" stroke="none" stroke-width="1"/>
+<text x="1284" y="505" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffcb7d" text-anchor="end" xml:space="preserve">1</text>
+<rect x="133" y="518" width="1174" height="36" rx="0" fill="#2b3642" stroke="none" stroke-width="1"/>
+<rect x="133" y="518" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M6 9l6 6 6-6" transform="translate(152 527) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="180" y="541" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Claude Code</text>
+<text x="524" y="541" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">8</text>
+<text x="622" y="541" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">43</text>
+<text x="749" y="541" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">35</text>
+<text x="877" y="541" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">8</text>
+<text x="1009" y="541" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">12</text>
+<text x="1080" y="541" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">2</text>
+<text x="1198" y="541" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">108</text>
+<rect x="1275" y="544" width="9" height="1" rx="0" fill="#ffcb7d" stroke="none" stroke-width="1"/>
+<text x="1284" y="541" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffcb7d" text-anchor="end" xml:space="preserve">2</text>
+<rect x="133" y="554" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(181 564) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="205" y="577" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Exporter</text>
+<text x="524" y="577" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">6</text>
+<text x="622" y="577" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">28</text>
+<text x="749" y="577" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">25</text>
+<text x="877" y="577" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">6</text>
+<text x="1009" y="577" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">8</text>
+<text x="1080" y="577" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1198" y="577" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">73</text>
+<rect x="1275" y="580" width="9" height="1" rx="0" fill="#ffcb7d" stroke="none" stroke-width="1"/>
+<text x="1284" y="577" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffcb7d" text-anchor="end" xml:space="preserve">1</text>
+<rect x="133" y="590" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(181 600) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="205" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Importer</text>
+<text x="524" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">3</text>
+<text x="622" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">20</text>
+<text x="749" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">8</text>
+<text x="877" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">4</text>
+<text x="1009" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">5</text>
+<text x="1080" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1198" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">40</text>
+<rect x="1275" y="616" width="9" height="1" rx="0" fill="#ffcb7d" stroke="none" stroke-width="1"/>
+<text x="1284" y="613" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffcb7d" text-anchor="end" xml:space="preserve">1</text>
+<rect x="133" y="626" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(181 636) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="205" y="649" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Specs</text>
+<text x="524" y="649" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">2</text>
+<text x="622" y="649" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">10</text>
+<text x="749" y="649" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">2</text>
+<text x="877" y="649" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1009" y="649" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1080" y="649" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1198" y="649" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">14</text>
+<text x="1284" y="649" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<rect x="133" y="662" width="1174" height="36" rx="0" fill="#2b3642" stroke="none" stroke-width="1"/>
+<rect x="133" y="662" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M6 9l6 6 6-6" transform="translate(152 671) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="180" y="685" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Cursor</text>
+<text x="524" y="685" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">3</text>
+<text x="622" y="685" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">18</text>
+<text x="749" y="685" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">12</text>
+<text x="877" y="685" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">2</text>
+<text x="1009" y="685" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">5</text>
+<text x="1080" y="685" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">1</text>
+<text x="1198" y="685" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">41</text>
+<text x="1284" y="685" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<rect x="133" y="698" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(181 708) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="205" y="721" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Specs</text>
+<text x="524" y="721" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">2</text>
+<text x="622" y="721" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">14</text>
+<text x="749" y="721" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">9</text>
+<text x="877" y="721" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">1</text>
+<text x="1009" y="721" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">2</text>
+<text x="1080" y="721" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1198" y="721" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">28</text>
+<text x="1284" y="721" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<rect x="133" y="734" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(181 744) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="205" y="757" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Exporter</text>
+<text x="524" y="757" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">2</text>
+<text x="622" y="757" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">8</text>
+<text x="749" y="757" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">3</text>
+<text x="877" y="757" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">1</text>
+<text x="1009" y="757" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">3</text>
+<text x="1080" y="757" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1198" y="757" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">17</text>
+<text x="1284" y="757" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<rect x="133" y="770" width="1174" height="36" rx="0" fill="#2b3642" stroke="none" stroke-width="1"/>
+<rect x="133" y="770" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M6 9l6 6 6-6" transform="translate(152 779) scale(0.7500)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="180" y="793" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#ecf2fa" text-anchor="start" xml:space="preserve">Other</text>
+<text x="524" y="793" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">1</text>
+<text x="622" y="793" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">5</text>
+<text x="749" y="793" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">3</text>
+<text x="877" y="793" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1009" y="793" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1080" y="793" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">1</text>
+<text x="1198" y="793" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">10</text>
+<rect x="1275" y="796" width="9" height="1" rx="0" fill="#ffcb7d" stroke="none" stroke-width="1"/>
+<text x="1284" y="793" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffcb7d" text-anchor="end" xml:space="preserve">1</text>
+<rect x="133" y="806" width="1174" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M2 6V4h8l3 3h9v13H2ZM2 10h20" transform="translate(181 816) scale(0.6667)" fill="none" stroke="#b0bfcc" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="205" y="829" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="start" xml:space="preserve">Removed folder</text>
+<text x="524" y="829" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">1</text>
+<text x="622" y="829" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">5</text>
+<text x="749" y="829" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#ecf2fa" text-anchor="end" xml:space="preserve">3</text>
+<text x="877" y="829" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1009" y="829" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1080" y="829" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">0</text>
+<text x="1198" y="829" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#ecf2fa" text-anchor="end" xml:space="preserve">9</text>
+<rect x="1275" y="832" width="9" height="1" rx="0" fill="#ffcb7d" stroke="none" stroke-width="1"/>
+<text x="1284" y="829" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#ffcb7d" text-anchor="end" xml:space="preserve">1</text>
+<rect x="1103" y="333" width="1" height="509" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<rect x="132" y="864" width="1176" height="1" rx="0" fill="#394653" stroke="none" stroke-width="1"/>
+<path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21q0-7 8-7t8 7" transform="translate(132 880) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="155" y="893" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Agent setup</text>
+<path d="M3 3h18v7H3ZM3 14h18v7H3ZM7 6v1m0 10v1" transform="translate(271 880) scale(0.6667)" fill="none" stroke="#82e5ca" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="294" y="893" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" fill="#82e5ca" text-anchor="start" xml:space="preserve">Diagnostics</text>
+<text x="1308" y="893" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="400" fill="#b0bfcc" text-anchor="end" xml:space="preserve">Only agent calls to AIRK are counted. Counts stay on this computer for up to 30 days.</text>
+</svg>

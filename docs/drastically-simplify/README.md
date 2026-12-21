@@ -1,8 +1,8 @@
 # AIRK 1.10.0 design gallery
 
-[Return to the plan](../drastically-simplify.md) · [Locations and groups](#locations-and-groups) · [Appearance](#appearance) · [Browser Workbench](#browser-workbench) · [Help](#browser-help) · [Browser Admin](#browser-admin) · [VS Code Admin](#folders-and-admin) · [Agent skills](#agent-integration-and-help) · [Project overview](#project-overview) · [VS Code Workbench](#workbench-results) · [PowerShell](#console)
+[Return to the plan](../drastically-simplify.md) · [Locations and groups](#locations-and-groups) · [Appearance](#appearance) · [Browser Workbench](#browser-workbench) · [Help](#browser-help) · [Browser Admin](#browser-admin) · [Usage](#agent-usage) · [VS Code Admin](#folders-and-admin) · [Agent skills](#agent-integration-and-help) · [Project overview](#project-overview) · [VS Code Workbench](#workbench-results) · [PowerShell](#console)
 
-These 71 static studies cover the [local service web UI](../drastically-simplify.md#the-local-service-web-ui), VS Code and the console. Start with **Overview**, then use **Find** and **Map change**. In the Payments example, **Payments** is the group and **Exporter**, **Specs** and **Importer** are its three indexed folders. The writer uses the submission date, the workbook defines settlement as the bank posting date and the importer may still depend on the old format. The [fixture walkthrough](../drastically-simplify.md#the-payments-investigation) explains the evidence.
+These 79 static studies cover the [local service web UI](../drastically-simplify.md#the-local-service-web-ui), VS Code and the console. Start with **Overview**, then use **Find** and **Map change**. In the Payments example, **Payments** is the group and **Exporter**, **Specs** and **Importer** are its three indexed folders. The writer uses the submission date, the workbook defines settlement as the bank posting date and the importer may still depend on the old format. The [fixture walkthrough](../drastically-simplify.md#the-payments-investigation) explains the evidence.
 
 Each row opens an editable SVG or its 2160 × 1440 PNG. Paths, revision labels, versions, service and connection status, and the additional slide example are illustrative. The states show separate moments in the proposed product. Two [pilot concepts](#pilot-concepts) are outside release scope. See the [screen inventory](product-design.md#mock-inventory-for-design-review) for what to check.
 
@@ -76,6 +76,23 @@ With no approved folders, the service opens Admin first. Workbench and Help rema
 | --- | --- | --- |
 | First visit | [SVG](browser-admin.svg) | [PNG](browser-admin.png) |
 | Shared MCP availability and subfolder exceptions | [SVG](browser-access.svg) | [PNG](browser-access.png) |
+
+## Agent usage
+
+In **Admin → Usage**, compare tool calls by agent, then choose a folder to compare the agents that used it. One call can appear under several folders. It counts once for the agent. For example, Codex made 196 calls, including 139 that used Exporter. The numbers are illustrative.
+
+![Agent totals and folder rows with six tool columns](usage-dark.png)
+
+| State | Vector | Raster |
+| --- | --- | --- |
+| All folders · Dark | [SVG](usage-dark.svg) | [PNG](usage-dark.png) |
+| All folders · Light | [SVG](usage.svg) | [PNG](usage.png) |
+| Narrow VS Code editor · Exporter tools expanded | [SVG](usage-narrow-dark.svg) | [PNG](usage-narrow-dark.png) |
+| No agent calls yet · MCP setup | [SVG](usage-empty.svg) | [PNG](usage-empty.png) |
+| Exporter · Compare agents and review sharing | [SVG](usage-folder.svg) | [PNG](usage-folder.png) |
+| Work · No calls in 30 days | [SVG](usage-unused-dark.svg) | [PNG](usage-unused-dark.png) |
+| Three days available · Some counts could not be saved | [SVG](usage-partial.svg) | [PNG](usage-partial.png) |
+| Could not read counts · Try again | [SVG](usage-error-dark.svg) | [PNG](usage-error-dark.png) |
 
 ## Install and repair
 

@@ -408,3 +408,12 @@ The work is slice T06d. It starts after T06a and T06w land. T08 changes the defa
 - **Earlier installations.** No code preserves what an earlier AIRK stored about agents. As cleanup, `airk hook` still exits silently with 0 and the installer still removes old hooks, because settings files of AIRK 1.9 can name that command.
 
 T16c implements this, and T03c stage 2 removes the rest of the agent host. Until they land, the present code still keeps the backups.
+
+## Decision 191 · Usage by agent, tool and indexed folder
+
+**Owner decision, 21 December 2026.** The coordinator asked whether the count of calls per AI program stays. The owner: "Keep it but make it more useful. Provide a breakdown of tool calls by agent by indexes folder."
+
+- **What the owner gets.** Admin shows how many calls each agent program made with each AIRK tool, for each indexed folder, in the last 7 or 30 days, with the number that failed.
+- **What AIRK counts.** Only calls that an agent makes to AIRK. The name comes from the call itself. AIRK starts, contacts and looks for no agent.
+- **What it stores, on this computer only.** The day, the name of the agent program from a closed list, the tool, the folder and the two counts. No question, path, file name, result or time of day. Counts end after 30 days, and purging a folder's index deletes its counts.
+- **What this replaces.** The retirement of the Usage page in the Trim plan. The old recorder with its estimates, baselines and diagnostics still goes (T03c stage 2), and the new count does not read its data. In Decision 190, "records nothing about one" now has this one exception.

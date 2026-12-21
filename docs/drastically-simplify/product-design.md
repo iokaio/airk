@@ -94,7 +94,7 @@ Try    rk help folder add
 
 ## Mock inventory for design review
 
-[Open the design gallery](README.md) for all 71 studies, including two pilot concepts, each available as an SVG and a PNG. The service web UI, VS Code and console follow the Payments investigation. The examples use illustrative paths, revisions and service states. Several views are alternate states or overlays within one screen.
+[Open the design gallery](README.md) for all 79 studies, including two pilot concepts, each available as an SVG and a PNG. The service web UI, VS Code and console follow the Payments investigation. The examples use illustrative paths, revisions and service states. Several views are alternate states or overlays within one screen.
 
 **Choose locations** · [Browser](browser-locations.png) · [VS Code](locations.png) · [Browser groups](browser-groups.png) · [VS Code groups](admin-groups.png) · [Payouts results](browser-payouts.png) · [PowerShell](console-locations.png)
 
@@ -139,6 +139,7 @@ Try    rk help folder add
 | 17 | [Agent availability](agents-startup.png) | Choose startup and idle behavior independently. Show [an unavailable default](agents-blocked.png) without widening it. Compare [shared folder settings](browser-access.png) with their [CLI equivalents](console-access.png). |
 | 18 | [Briefing](console-brief.png) | Identify locations, citations, limits and a suggested next read in the terminal. |
 | 19 | [Skill collection](browser-skills.png) | Show [dark mode](browser-skills-dark.png), recommended and optional skills, [guide without installation](browser-help-skills.png), [one review](agents-install.png), [a conflict](agents-conflict.png), [results](agents-installed.png) and [PowerShell](console-skills.png). |
+| 20 | [Agent usage](README.md#agent-usage) | Compare [agent totals](usage-dark.png) with calls per folder over 7 or 30 UTC days. Check [one folder](usage-folder.png), [narrow tool details](usage-narrow-dark.png), [setup](usage-empty.png), [no calls](usage-unused-dark.png), [incomplete counts](usage-partial.png) and [retry](usage-error-dark.png). |
 
 The [PowerShell transcript](console.svg) shows the same investigation from one command and how to continue. Default to Follow system or editor. Check [high contrast](https://code.visualstudio.com/api/extension-guides/webview#theming-webview-content), keyboard focus, zoom and narrow widths in the actual clients.
 

@@ -1921,7 +1921,268 @@ def access_console():
     code(60, 851, 'Verified    Payouts    /    PAY-1047    /    Requirements.xlsx    /    Definitions!B27', 20, 'teal')
 
 
+# The six entries in each tuple follow the T15 catalog. Agent counts are
+# independent observations. A folder can share calls with its siblings.
+USAGE_TOOLS = ('Overview', 'Search', 'Read source', 'Map change', 'Related code', 'Help')
+USAGE_ROWS = (
+    ('Codex', (12, 81, 64, 13, 22, 4), 4, (
+        ('Exporter', (10, 60, 40, 12, 17, 0), 3),
+        ('Specs', (6, 39, 18, 3, 7, 0), 2),
+        ('Importer', (4, 23, 6, 2, 5, 0), 1))),
+    ('Claude Code', (8, 43, 35, 8, 12, 2), 2, (
+        ('Exporter', (6, 28, 25, 6, 8, 0), 1),
+        ('Importer', (3, 20, 8, 4, 5, 0), 1),
+        ('Specs', (2, 10, 2, 0, 0, 0), 0))),
+    ('Cursor', (3, 18, 12, 2, 5, 1), 0, (
+        ('Specs', (2, 14, 9, 1, 2, 0), 0),
+        ('Exporter', (2, 8, 3, 1, 3, 0), 0))),
+    ('Other', (1, 5, 3, 0, 0, 1), 1, (
+        ('Removed folder', (1, 5, 3, 0, 0, 0), 1),)),
+)
+
+
+def usage_appearance(x, y, narrow=False):
+    # T12 hides the preference label at narrow widths, keeping both icons.
+    preference = 'Follow editor' if narrow else 'Follow system'
+    emit(f'<g role="img" aria-label="Appearance: {preference}"><title>Appearance: {preference}</title>')
+    icon('sun', x, y-9, 'e9f3f5', 18)
+    if not narrow:
+        t(x+26, y+5, preference, 14, 'e9f3f5')
+    icon('down', x+(26 if narrow else 121), y-7, 'e9f3f5', 14)
+    emit('</g>')
+
+
+def usage_shell(narrow, dark):
+    if narrow:
+        editor(1050)
+        box(1050, 44, 390, 888, 'bg')
+        box(1050, 44, 390, 44, 'shell')
+        box(1050, 44, 204, 44, 'bg')
+        box(1050, 44, 204, 3, 'blue')
+        mark(1066, 56, 'teal', .66)
+        t(1096, 72, 'AIRK Admin', 16)
+        icon('x', 1222, 57, 'sub', 18)
+        icon('pane', 1364, 57, 'sub', 18)
+        icon('more', 1400, 57, 'sub', 18)
+        box(1050, 88, 390, 84, '10242d')
+        box(1050, 44, 1, 888, 'line')
+        mark(1063, 99, 'teal', .8)
+        t(1094, 117, 'AIRK', 19, 'ink', 700)
+        dot(1208, 111)
+        t(1220, 116, 'Local service running', 12)
+        usage_appearance(1377, 111, narrow=True)
+        for x, label in zip((1121, 1245, 1368), ('Workbench', 'Admin', 'Help')):
+            t(x, 158, label, 14, 'teal' if label == 'Admin' else 'ink', 600, 'middle')
+        box(1186, 169, 118, 3, 'teal')
+        left, width, y, gap = 1064, 362, 214, 14
+    else:
+        box(0, 0, 1440, 960, 'bg')
+        box(0, 0, 1440, 52, '10242d' if dark else '132f3a')
+        mark(24, 14, '82e5ca', .84)
+        t(57, 33, 'AIRK', 19, 'e9f3f5', 700)
+        for x, label in ((142, 'Workbench'), (249, 'Admin'), (325, 'Help')):
+            t(x, 32, label, 14, '82e5ca' if label == 'Admin' else 'e9f3f5', 600)
+        box(235, 49, 70, 3, '82e5ca')
+        dot(1099, 26, '82e5ca')
+        t(1112, 31, 'Local service running', 13, 'e9f3f5')
+        usage_appearance(1270, 26)
+        left, width, y, gap = 132, 1176, 104, 34
+    t(left, y, 'Admin', 26, 'ink', 700)
+    rule(left, y+61, width)
+    x = left
+    for label, w in zip(('Folders', 'Groups', 'Diagnostics', 'Agent setup', 'Usage'), (49, 49, 76, 82, 42)):
+        t(x, y+46, label, 14, 'teal' if label == 'Usage' else 'sub', 700)
+        if label == 'Usage':
+            box(x, y+59, w, 3, 'teal')
+        x += w+gap
+
+
+def usage_action(x, y, label, glyph):
+    icon(glyph, x, y-13, 'teal', 16)
+    t(x+23, y, label, 14, 'teal', 600)
+
+
+def usage_period(x, y, month=False):
+    box(x, y, 166, 36, 'dim', 6)
+    active = 1 if month else 0
+    box(x+2+active*78, y+2, 84 if month else 76, 32, 'panel', 5, 'line')
+    for i, label in enumerate(('7 days', '30 days')):
+        t(x+40+i*82, y+23, label, 14, 'teal' if i == active else 'sub', 700, 'middle')
+
+
+def usage_select(x, y, w, selected):
+    t(x, y+23, 'Folder', 14, 'sub', 600)
+    box(x+53, y, w-53, 36, 'panel', 6, 'control')
+    icon('folder', x+65, y+10, 'teal', 16)
+    t(x+90, y+23, selected, 14)
+    icon('down', x+w-28, y+9, 'sub', 18)
+
+
+def usage_narrow():
+    t(1064, 312, 'Agent tool calls', 20, 'ink', 700)
+    usage_action(1064, 346, 'Refresh', 'refresh')
+    usage_action(1170, 346, 'Copy as CSV', 'copy')
+    usage_period(1064, 363)
+    t(1426, 386, '15–21 Dec 2026 UTC', 13, 'sub', 400, 'end')
+    usage_select(1064, 411, 362, 'All folders')
+    t(1064, 474, '355 calls', 15, 'ink', 700)
+    t(1140, 474, '·  7 failed', 14, 'gold', 600)
+    t(1426, 474, 'Collapse all', 14, 'teal', 600, 'end')
+    t(1064, 498, 'One call can appear in several folders. It counts', 14, 'sub')
+    t(1064, 518, 'once for the agent.', 14, 'sub')
+    box(1064, 533, 362, 386, 'panel', 8, 'line')
+    for x, label in ((1078, 'Agent / folder'), (1258, 'Tools'), (1331, 'Calls ↓'), (1410, 'Failed')):
+        t(x, 558, label, 13, 'sub', 700, 'start' if x == 1078 else 'end')
+    y = 570
+    agent, tools, failed, folders = USAGE_ROWS[0]
+    for n, (label, values, errors) in enumerate(((agent, tools, failed), *folders)):
+        if not n:
+            box(1065, y, 360, 39, 'dim')
+        rule(1065, y, 360)
+        x = 1076 if not n else 1091
+        icon('folder' if n else 'down', x, y+11, 'teal' if n else 'sub', 17)
+        icon('down' if n == 1 else 'right', 1233, y+11, 'teal', 17)
+        t(x+24, y+25, label, 14, 'teal' if n else 'ink', 600 if n else 700)
+        t(1331, y+25, sum(values), 14, 'ink', 700 if not n else 400, 'end')
+        t(1410, y+25, errors, 14, 'gold', 600, 'end')
+        y += 39
+        if n == 1:
+            box(1065, y, 360, 192, 'bg')
+            for tool, count, bad in zip(USAGE_TOOLS, values, (0, 2, 1, 0, 0, 0)):
+                t(1130, y+21, tool, 14, 'sub')
+                t(1331, y+21, count, 14, 'ink', 400, 'end')
+                t(1410, y+21, bad, 14, 'gold' if bad else 'sub', 400, 'end')
+                y += 32
+    box(1432, 179, 5, 274, 'control', 2)
+
+
+def usage_table(rows, filtered):
+    ends = (524, 622, 749, 877, 1009, 1080, 1198, 1284)
+    height = 42 + 36*len(rows) + (42 if filtered else 0)
+    box(132, 332, 1176, height, 'panel', 8, 'line')
+    t(154, 358, 'Agent' if filtered else 'Agent / folder', 13, 'sub', 700)
+    for x, label in zip(ends, (*USAGE_TOOLS, 'Calls ↓', 'Failed')):
+        t(x, 358, label, 13, 'sub', 700, 'end')
+    y = 374
+    for agent, label, values, failed in rows:
+        total = agent and not filtered
+        if total:
+            box(133, y, 1174, 36, 'dim')
+        rule(133, y, 1174)
+        if total:
+            icon('down', 152, y+9, 'sub', 18)
+            t(180, y+23, label, 15, 'ink', 700)
+        elif filtered:
+            t(154, y+23, label, 14, 'ink', 600)
+        else:
+            removed = label == 'Removed folder'
+            icon('folder', 181, y+10, 'sub' if removed else 'teal', 16)
+            t(205, y+23, label, 14, 'sub' if removed else 'teal', 400 if removed else 600)
+        for x, value in zip(ends, (*values, sum(values), failed)):
+            weight = 700 if total or x == ends[-2] else 400
+            color = 'sub' if not value else 'ink'
+            if x == ends[-1] and failed:
+                color, weight = 'gold', 600
+                box(x-9, y+26, 9, 1, 'gold')
+            t(x, y+23, value, 14, color, weight, 'end')
+        y += 36
+    box(1103, 333, 1, y-333, 'line')
+    if filtered:
+        rule(133, y, 1174)
+        t(154, y+26, 'Exporter', 14, 'ink', 700)
+        t(228, y+26, 'Available to AI agents', 14, 'sub')
+        t(379, y+26, 'On', 14, 'teal', 700)
+        usage_action(1146, y+26, 'Review sharing', 'folder')
+    return 332+height
+
+
+def usage(name):
+    global palette
+    dark = name.endswith('-dark')
+    palette = dict(palette, bg='151b22' if dark else 'f3f7f8',
+                   control='748797' if dark else '788d98',
+                   warm='3a2f1e' if dark else 'fff1d8', gold='ffcb7d' if dark else '8a4b06',
+                   bad='ffb3b5' if dark else 'a4262c', red='43262b' if dark else 'fde7e9')
+    narrow = name == 'usage-narrow-dark'
+    usage_shell(narrow, dark)
+    if narrow:
+        usage_narrow()
+        return
+    empty, error = name == 'usage-empty', name == 'usage-error-dark'
+    unused, partial = name == 'usage-unused-dark', name == 'usage-partial'
+    filtered = name == 'usage-folder'
+    selected = 'Exporter' if filtered else 'Work' if unused else 'All folders'
+    t(132, 204, 'Agent tool calls', 20, 'ink', 700)
+    if not error:
+        usage_action(1217 if empty or unused else 1072, 203, 'Refresh', 'refresh')
+    if not (error or empty or unused):
+        usage_action(1189, 203, 'Copy as CSV', 'copy')
+    usage_period(132, 224, unused)
+    usage_select(322, 224, 298, selected)
+    if filtered or unused:
+        t(642, 247, 'Clear filter', 14, 'teal', 600)
+    dates = '19–21 Dec 2026 UTC' if partial or empty else '22 Nov–21 Dec 2026 UTC' if unused else '15–21 Dec 2026 UTC'
+    if not error:
+        t(1308, 247, ('3 days available  ·  ' if partial or empty else '')+dates, 14, 'sub', 400, 'end')
+    rows = []
+    for agent, tools, failed, folders in USAGE_ROWS:
+        if filtered:
+            rows += [(True, agent, counts, bad) for label, counts, bad in folders if label == selected]
+        else:
+            rows.append((True, agent, tools, failed))
+            rows.extend((False, *folder) for folder in folders)
+    if partial:
+        rows = rows[:4]
+        box(132, 276, 1176, 48, 'warm', 7)
+        icon('warn', 147, 291, 'gold', 18)
+        t(176, 305, 'AIRK could not save some counts. The numbers below may be low.', 14, 'gold', 600)
+        usage_action(1186, 305, 'Diagnostics', 'server')
+        emit('<g transform="translate(0 64)">')
+    if error:
+        box(132, 280, 1176, 60, 'red', 7)
+        icon('warn', 148, 300, 'bad', 20)
+        t(180, 315, 'AIRK could not read the call counts.', 14, 'bad', 700)
+        usage_action(1182, 315, 'Try again', 'refresh')
+        bottom = 340
+    elif empty or unused:
+        box(132, 280, 1176, 180 if unused else 208, 'panel', 8, 'line')
+        box(155, 303, 40, 40, 'tint', 8)
+        icon('folder' if unused else 'user', 164, 312, 'teal', 22)
+        t(211, 320, 'No calls for Work' if unused else 'No agent calls yet', 18, 'ink', 700)
+        if unused:
+            t(211, 345, 'AIRK recorded no calls for this folder in the last 30 days.', 14, 'sub')
+            t(211, 371, 'Available to AI agents', 14, 'sub')
+            t(366, 371, 'Off', 14, 'ink', 700)
+        else:
+            t(211, 347, 'Share a folder with agents, then add AIRK to your agent in Agent setup.', 14, 'sub')
+            t(211, 370, 'Calls appear here after the agent uses AIRK.', 14, 'sub')
+        y = 391 if unused else 406
+        box(211, y, 160, 36, 'teal', 6)
+        t(291, y+23, 'Review sharing' if unused else 'Open Agent setup', 14, 'on', 600, 'middle')
+        if not unused:
+            usage_action(398, y+23, 'Agent setup guide', 'book')
+        bottom = 460 if unused else 488
+    else:
+        calls = sum(sum(v) for top, _, v, _ in rows if top)
+        failures = sum(f for top, _, _, f in rows if top)
+        t(132, 305, f'{calls} calls', 16, 'ink', 700)
+        t(213, 305, f'·  {failures} failed', 14, 'gold', 600)
+        if filtered:
+            t(314, 305, 'Only calls that used Exporter.', 14, 'sub')
+        else:
+            t(314, 305, 'One call can appear in several folders. It counts once for the agent.', 14, 'sub')
+            t(1308, 305, 'Collapse all', 14, 'teal', 600, 'end')
+        bottom = usage_table(rows, filtered)
+    rule(132, bottom+22, 1176)
+    usage_action(132, bottom+51, 'Agent setup', 'user')
+    usage_action(271, bottom+51, 'Diagnostics', 'server')
+    t(1308, bottom+51, 'Only agent calls to AIRK are counted. Counts stay on this computer for up to 30 days.', 13, 'sub', 400, 'end')
+    if partial:
+        emit('</g>')
+
+
 VIEWS = {
+    'Agent usage': 'usage-dark usage usage-narrow-dark usage-empty usage-folder usage-error-dark usage-unused-dark usage-partial',
     'Browser Admin': 'browser-admin browser-groups browser-access browser-skills browser-skills-dark',
     'Browser Help': 'browser-help browser-help-dark browser-help-search browser-help-topic browser-migration browser-help-skills',
     'Browser Workbench': 'browser-overview browser-changes browser-workbench browser-workbench-dark browser-sheet browser-find browser-locations browser-payouts browser-appearance',
@@ -1948,7 +2209,9 @@ def draw(name):
     emit('<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">')
     emit(f'<title id="title">AIRK · {heading}</title>')
     emit(f'<desc id="desc">Proposed AIRK 1.10.0 interface, {name.replace("-", " ")} view. Illustrative data only.</desc>')
-    if name in ('appearance', 'browser-appearance'):
+    if heading == 'Agent usage':
+        usage(name)
+    elif name in ('appearance', 'browser-appearance'):
         appearance(name == 'appearance')
     elif name in ('admin-groups', 'browser-groups'):
         groups(name == 'admin-groups')
