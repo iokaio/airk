@@ -1917,3 +1917,13 @@ The packets and full rulings are in the private run folder, P202.
 - **Owner, 21 December:** finished parts of the code are pushed as they are finished; tests and corrections can follow (Decision 189). The skill tests of the final round, about 45 agent runs, use Claude Sonnet.
 - **T09b:** Sol read what was added since r2 and asked for four corrections, all accepted: the freshness fields in text and Markdown, names of worksheets in Markdown, the name in the question before a deletion, and the exact path of a service folder that is not text. The coordinator checks r5.
 - **T03c, ruled:** the owner frames of the editor session, eight native control methods and `AgentSessions`, the recording pipe, `read_work` and `trail_query`, the settings without a reader and, after t13n, the usage recorder all go. No table of the registry changes, and old files stay on disk.
+
+### T09b landed (21 December, generation 14)
+
+- **T09b landed as cee31c1c3** (t09b-r5, candidate 69641d907, tree e023dd50, 29 files): `airk overview` as text, Markdown and JSON, and one rule for every command that AIRK prints to run again. The four corrections that Sol asked for are in it; the coordinator read them.
+  - Formatting, strict Clippy of the workspace, the build of all tests, the model-free pair, i4_console and 274 live tests pass on Windows on that tree, and so do the script checks. The writer's 310 narrow tests pass.
+  - Limits: Linux and macOS are not compiled. One test for them, `a_posix_argument_that_is_no_text_is_part_of_the_command`, has not run.
+- **T09a:** the second run of the live tests, 68 tests, passed on the tree with T09b r4.
+- **Freshness look, accepted:** right after a refresh, a reader could say `unknown`, or refuse with `selection_busy`, because the worker held the manifest lock alone while it wrote its receipt. The writers of receipts now share the lock with readers, and a read waits at most 250 ms. A second fault, a transaction inside a transaction, hid the state of a folder while its job ran. At a real service, 34 of 60 searches with a refresh had no freshness before, and none after.
+- **Found by that slice:** 45 tests of the service registry in airk-store fail on the branch without its change. Under Decision 188 each writer runs only its own tests, so no one saw it. The same writer corrects them now, with four tests of `deleted_source_recovery`.
+- **T15 started.** Its first step is a proposal for the names, inputs and reply sizes of the six tools, which the coordinator rules.
