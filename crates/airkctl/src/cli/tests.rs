@@ -130,6 +130,41 @@ fn an_explicit_target_stays_isolated() {
     assert!(!control.exists());
 }
 
+#[test]
+fn an_absent_explicit_folder_preview_does_not_discover_an_installation() {
+    let directory = tempfile::tempdir().unwrap();
+    let control = directory.path().join("absent-control");
+    let storage = directory.path().join("new-storage");
+    let (code, stdout, stderr) = run_line_with_discovery(
+        &[
+            "--service-runtime-dir",
+            control.to_str().unwrap(),
+            "folder",
+            "add",
+            directory.path().to_str().unwrap(),
+            "--name",
+            "Fixture",
+            "--storage",
+            storage.to_str().unwrap(),
+            "--preview",
+            "--json",
+        ],
+        || panic!("an absent explicit target must not discover the installed pair"),
+    );
+    assert_eq!((code, stderr.as_str()), (3, ""), "{stdout}");
+    let refused = document(&stdout);
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["error"]["code"], "service_unavailable");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("this runtime directory")
+    );
+    assert!(!control.exists());
+    assert!(!storage.exists());
+}
+
 #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
 #[test]
 fn production_cli_refuses_portable_fixture_selector() {

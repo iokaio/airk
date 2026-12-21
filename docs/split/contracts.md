@@ -83,7 +83,7 @@ tests still select and pass.
 | Consumers | `airk` (one-shots and session), the admin dispatcher (in-process, same handlers), `airk` composition root |
 | Surfaces | Owner pipe only. The operation table (§4.3) decides which methods the session relay and `/admin` may reach |
 | Authorization | Same OS user by owner/peer check [V `require_owner_private`, `caller_identity`]; per-method rules below; checkpoint admission unchanged (`runtime_upgrade_in_progress`, `service_runtime.rs:157-185` [V]) |
-| Version | `PROTOCOL_VERSION = 2` removes the M10 model-catalog request and reply under Decision 180. `airksvc`/`airk` keep exact pair equality (plan §4.2): `Health.version` equals the client version and `Health.executable_sha256` equals the I4 record's `airk` digest, checked before any mutation |
+| Version | `PROTOCOL_VERSION = 3` serves typed reads and exact selections. Protocol 2 removed the M10 model-catalog request and reply under Decision 180. `airksvc`/`airk` keep exact pair equality (plan §4.2): `Health.version` equals the client version and `Health.executable_sha256` equals the I4 record's `airk` digest, checked before any mutation |
 | Unknown fields | `deny_unknown_fields` on every new record and enum, as today [V `service.rs:122,430,503`]. Unknown variant → request refused before dispatch |
 | Limits | One request per connection, request read deadline 5 s [V `service_runtime.rs:138`]; default frame ≤ `MAX_FRAME_BYTES` 65,536 both ways [V `service.rs:14`, `local_ipc.rs:257,291`]; per-method raised budgets in §2.8 |
 | Deadlines | Client deadlines 5/10/20/30 s and `registry_busy` retry ≤ 6 within 3 s [V dependencies.md A2, `service_runtime.rs:808-871`]; long reads carry `ReadAttemptBudget` |
@@ -628,7 +628,7 @@ service, so it works when the service is down.
 
 ```json
 {"schema": "airkctl-version/1", "product": "AIRK Service", "version": "1.9.0", "channel": "stable",
- "i2_contract": 1, "i2_contracts_supported": [1], "i1_protocol": 2,
+ "i2_contract": 1, "i2_contracts_supported": [1], "i1_protocol": 3,
  "capabilities": ["session/2", "events/1", "journal/1", "tools/1", "window-scope/1",
    "agents/1", "agents-launch/1", "agents-verify/1", "admin-launch/1",
    "offline-recovery/1"],
@@ -1195,7 +1195,7 @@ beside `AIRK.app`, U78):
 |---|---|
 | `schema` | `airk-install-record/1` |
 | `install_id`, `version`, `channel`, `target` | Identity of this installation |
-| `contracts` | `{ "i1_protocol": 2, "i2_contract": 1, "i3_admin": 1, "i4_record": 1, "state": "airk-state/1" }` |
+| `contracts` | `{ "i1_protocol": 3, "i2_contract": 1, "i3_admin": 1, "i4_record": 1, "state": "airk-state/1" }` |
 | `executables` | `{ "airkctl": {path, sha256, bytes}, "airk": {path, sha256, bytes} }`, paths relative to the program folder (plan §9.5 layout) |
 | `admin_assets` | `{ inventory_sha256, bundle_sha256 }` (C7) |
 | `locations` | Absolute `program`, `data`, `state`, `cache`, `logs` (U39) |

@@ -827,11 +827,13 @@ macOS and Linux an open file does not stop a replacement.
 install record describes the service. The endpoint's user, version and protocol
 checks apply, and the command does not bind an instance at the start. `service
 stop`, `service restart` and `service shutdown` still name the instance that
-answered their own first `Health`. Starting a service needs the full check.
-`folder add` needs `--storage` with an explicit endpoint.
+answered their own first `Health`. An explicit endpoint selects only the
+named service. If that service is absent, the command returns
+`service_unavailable` (exit 3). `folder add` needs `--storage` with an
+explicit endpoint.
 
-Online commands share one admission gate: probe native health. Only a missing
-service can start automatically, using the verified matching installation and
+Commands that can start the installed service first probe native health.
+Only a missing service can start automatically, using the verified matching installation and
 `StartMode::Automatic`. Saved Stop, pair mismatch, native refusal and uncertain
 transport errors are preserved. Admission does not renew a window lease, change
 a selection, replay a mutation or reset a request deadline.

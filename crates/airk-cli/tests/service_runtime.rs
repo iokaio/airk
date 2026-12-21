@@ -1068,8 +1068,12 @@ fn over_budget_document_stays_bounded_across_service_restart() -> Result<()> {
     )?;
     let notes = source.join("notes.md");
     fs::write(&notes, "# Zircon harbor\nZircon harbor notes.\n")?;
-    let project = airk_kernel::service_projects::registration(&source, &data, "budget-fixture")?;
-    let service = qualified_process_fixture(&source, &data, "budget-fixture")?;
+    // Decision 186 spreads the first automatic check after a start across two
+    // minutes. This collection's 8.913-second delay fits the existing deadline
+    // while each start still takes the real automatic recovery path.
+    let collection = "budget-restart";
+    let project = airk_kernel::service_projects::registration(&source, &data, collection)?;
+    let service = qualified_process_fixture(&source, &data, collection)?;
     let selection = service.reviewed_scope();
     let root = service.control.clone();
     // Settled automatic work must find `term` while the unchanged over-budget file
@@ -4785,9 +4789,9 @@ fn airkctl_service_health_and_shutdown_print_what_airk_printed() -> Result<()> {
     // The frozen pre-split capture predates the Trim control protocol.
     assert_eq!(
         old["observation"]["protocol"],
-        if parity.capturing() { 2 } else { 1 }
+        if parity.capturing() { 3 } else { 1 }
     );
-    old["observation"]["protocol"] = serde_json::json!(2);
+    old["observation"]["protocol"] = serde_json::json!(3);
     for line in [
         &["service", "health", "--runtime-dir", dir][..],
         &["--service-runtime-dir", dir, "service", "health"],

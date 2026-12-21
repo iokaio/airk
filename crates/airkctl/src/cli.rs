@@ -427,7 +427,7 @@ impl Located {
         self.once(|recorded| crate::service::bind(recorded, VERSION, until))
     }
 
-    /// The running service, started first if it is down (contracts §3.2).
+    /// The running service. Only a target selected from an install record can start automatically.
     fn admitted(self) -> Result<ServiceControl, ErrorLine> {
         if let Self::Explicit(control) = self {
             running(&control)?;
@@ -555,30 +555,16 @@ fn installed_data(selection: &Selection) -> Result<(ServiceControl, String), Cli
     Ok((Located::managed(selection, *verified).admitted()?, data))
 }
 
-/// The service at `control` answers `Health`, or the installed service is
-/// started automatically (contracts §3.2; pair-exact, a saved explicit Stop
-/// is honored). The installation is discovered only when a start is needed.
+/// Probe the caller's explicit endpoint without discovering an installation.
 fn running(control: &Path) -> Result<(), ErrorLine> {
     #[cfg(test)]
     if let Some(result) = online_admission::intercept(control) {
         return result;
     }
-    online_admission::admit(
-        || match crate::service::request(control, ControlMethod::Health, VERSION) {
-            Ok(ControlResponse::Health { .. }) => Ok(()),
-            Ok(other) => Err(crate::service::refusal(&other)),
-            Err(line) => Err(line),
-        },
-        |mode, line| {
-            let crate::install::Discovery::Verified(found) = crate::install::discover() else {
-                return Err(line);
-            };
-            if !pair_exact(&found.record) {
-                return Err(other_client());
-            }
-            crate::start::start_with(&found.airk, control, VERSION, mode).map(|_| ())
-        },
-    )
+    match crate::service::request(control, ControlMethod::Health, VERSION)? {
+        ControlResponse::Health { .. } => Ok(()),
+        other => Err(crate::service::refusal(&other)),
+    }
 }
 
 fn version(cx: &mut Context, output: JsonOutput) -> u8 {

@@ -497,7 +497,7 @@ fn reviewed_payload_admits_only_legacy_and_split_install_inventory_schemas() -> 
         "schema": 4, "version": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
         "airk_sha256": current_hash, "airkctl_sha256": cli_hash,
-        "i1_protocol": 2, "i2_contract": 1, "admin_inventory_sha256": "a".repeat(64),
+        "i1_protocol": airk_core::service::PROTOCOL_VERSION, "i2_contract": 1, "admin_inventory_sha256": "a".repeat(64),
     }))?;
     fs::write(source.join("airk-runtime.json"), &metadata)?;
     let metadata_hash = format!("{:x}", Sha256::digest(&metadata));

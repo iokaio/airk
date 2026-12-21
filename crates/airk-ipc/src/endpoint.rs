@@ -515,9 +515,32 @@ mod tests {
             missing.downcast_ref::<std::io::Error>().unwrap().kind(),
             ErrorKind::NotFound
         );
+        use airk_core::service::ControlMethod;
+        let version = env!("CARGO_PKG_VERSION");
+        let missing = crate::control::request_once(&control, ControlMethod::Health, version, None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().unwrap().kind(),
+            ErrorKind::NotFound
+        );
         assert!(!receipt.exists());
         std::fs::remove_dir(socket.parent().unwrap())?;
         let missing = super::connect_existing(&address).await.err().unwrap();
+        assert_eq!(
+            missing.downcast_ref::<std::io::Error>().unwrap().kind(),
+            ErrorKind::NotFound
+        );
+        let until = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+        let missing = crate::control::request_once_before(
+            &control,
+            ControlMethod::Health,
+            version,
+            None,
+            until,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(
             missing.downcast_ref::<std::io::Error>().unwrap().kind(),
             ErrorKind::NotFound

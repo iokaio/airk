@@ -13,7 +13,7 @@ const STARTUP_HEALTH_RESPONSE: Duration = Duration::from_secs(60);
 #[derive(Clone, Copy)]
 enum Connection {
     Standard,
-    Observe,
+    Existing,
 }
 
 pub async fn registry_busy_retry<F, Fut>(request: F) -> Result<ControlResponse>
@@ -67,6 +67,7 @@ where
     Ok(response)
 }
 
+/// Send one request to an existing endpoint, leaving its creation to the service.
 pub async fn request_once(
     root: &Path,
     method: ControlMethod,
@@ -79,13 +80,13 @@ pub async fn request_once(
         version,
         expected_instance,
         None,
-        Connection::Standard,
+        Connection::Existing,
         None,
     )
     .await
 }
 
-/// A one-shot request confined to the caller's original monotonic deadline.
+/// As [`request_once`], confined to the caller's original monotonic deadline.
 pub async fn request_once_before(
     root: &Path,
     method: ControlMethod,
@@ -99,7 +100,7 @@ pub async fn request_once_before(
         version,
         expected_instance,
         Some(deadline),
-        Connection::Standard,
+        Connection::Existing,
         None,
     )
     .await
@@ -137,7 +138,7 @@ pub async fn observe_health(
         version,
         None,
         deadline,
-        Connection::Observe,
+        Connection::Existing,
         Some(STARTUP_HEALTH_RESPONSE),
     )
     .await
@@ -230,14 +231,14 @@ async fn request_once_inner(
     );
     let response_budget = method.response_frame_budget();
     let request_budget = method.request_frame_budget();
-    let observe = matches!(connection, Connection::Observe);
-    let address = if observe {
+    let existing = matches!(connection, Connection::Existing);
+    let address = if existing {
         local_ipc::existing_endpoint(root, "control")?
     } else {
         local_ipc::endpoint(root, "control")?
     };
     let connect = async {
-        if observe {
+        if existing {
             local_ipc::connect_existing(&address).await
         } else {
             local_ipc::connect(&address).await

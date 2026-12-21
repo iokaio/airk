@@ -2,20 +2,17 @@
 //! Windows T02 transition proof through a disposable I4 pair.
 
 use super::super::{
-    body, common, fixture_child_command, http, member_body, read_retry, settle_genesis,
-    source_fixture_owner,
+    common, fixture_child_command, http, read_retry, settle_genesis, source_fixture_owner,
 };
-use super::fixture_changes::FixtureChanges;
+use super::{evidence_delivery::attempt, fixture_changes::FixtureChanges};
 use airk_core::{
-    DocumentLocation, Hit,
+    DocumentLocation,
     catalog_management::{CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
     catalog_setup::{IndexSetupDraft, IndexSetupReceipt, SetupStage},
-    evidence_read::SearchResult,
+    evidence_read::{EvidenceResult, SearchResult},
+    evidence_report::CoverageState,
     index_catalog::IndexId,
-    service::{
-        ControlMethod, ControlResponse, JobKind, JobOutcome, JobRecord, JobState, ToolResponseMode,
-        ToolSelection,
-    },
+    service::{ControlMethod, ControlResponse, JobKind, JobOutcome, JobRecord, JobState},
     service_resources::{ResourceSnapshot, WaitReason},
     usage::ClientFamily,
 };
@@ -187,6 +184,8 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
         NAME,
         "--storage",
         storage_text,
+        "--watch",
+        "off",
     ];
     let preview_args = [&add[..], &["--preview"]].concat();
     let missing = cli(fixture, &absent, &preview_args)?;
@@ -194,6 +193,10 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
     ensure!(
         exit == 3 && data.is_null(),
         "explicit target did not report service absence: {missing:?}"
+    );
+    ensure!(
+        !absent.try_exists()? && !storage.try_exists()?,
+        "preview against the missing service created a control or storage path"
     );
     let missing_storage = cli(
         fixture,
@@ -207,7 +210,7 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
     );
     ensure!(
         !absent.try_exists()? && !storage.try_exists()?,
-        "refusals left filesystem effects"
+        "preview without --storage created a control or storage path"
     );
 
     let doctor = ok(fixture, &["doctor"])?;
@@ -536,28 +539,6 @@ fn refresh(service: &I4Service, index: &str, receipt: &IndexSetupReceipt) -> Res
         })
 }
 
-fn selected_result(envelope: &Value, index: IndexId) -> Result<Value> {
-    ensure!(
-        envelope["isError"] != true,
-        "scoped read refused: {envelope}"
-    );
-    let combined = body(envelope)?;
-    if combined["schema"] != "airk.combined-read/1" {
-        return Ok(combined);
-    }
-    let members = combined["members"].as_array().context("scope members")?;
-    let [member] = members.as_slice() else {
-        anyhow::bail!("read escaped its only index: {combined}");
-    };
-    ensure!(
-        member["index_id"] == json!(index)
-            && member["is_error"] == false
-            && member["outcome"] == "complete",
-        "wrong or unavailable member: {combined}"
-    );
-    member_body(&combined, member)
-}
-
 /// One complete public search page and the publication it came from.
 #[derive(Debug)]
 struct Page {
@@ -644,10 +625,6 @@ fn writer_evidence(
         );
     }
     Ok(found.revision)
-}
-
-fn hits(result: &Value) -> Result<Vec<Hit>> {
-    serde_json::from_value(result["hits"].clone()).context("native evidence hits missing")
 }
 
 fn status(fixture: &I4Fixture, index: IndexId, revision: &str) -> Result<()> {
@@ -871,33 +848,42 @@ fn trim_t02_windows_agent_transport_preflight() -> Result<()> {
 }
 
 fn owner_positive_control(service: &I4Service, index: IndexId, digest: &str) -> Result<()> {
-    let reply = service.request(ControlMethod::ToolsCall {
-        tool: "airk_search".into(),
-        arguments: json!({"query":"submitted_at", "mode":"lexical", "path_prefix":"exporter/"})
-            .as_object()
-            .context("owner search arguments")?
-            .clone(),
-        selection: ToolSelection::Open {
-            index_ids: vec![index.to_string()],
-            index_set_ids: Vec::new(),
-            workspace: None,
-        },
-        response_mode: ToolResponseMode::Full,
-        usage_client: ClientFamily::Cli,
-        read_attempt: None,
+    let request = serde_json::from_value(json!({
+        "base": {"kind": "named", "name": index},
+        "locations": {"include": [{"mode": "subtree", "at": {"path": "exporter"}}]},
+        "operation": {"op": "search", "input": {"query": "submitted_at"}},
+        "usage_client": ClientFamily::Cli,
+        "read_attempt": attempt(Duration::from_secs(30))?,
+    }))?;
+    let reply = service.request(ControlMethod::EvidenceRead {
+        request: Box::new(request),
     })?;
-    let ControlResponse::ToolResult { result } = reply else {
+    let ControlResponse::EvidenceRead { reply } = reply else {
         anyhow::bail!(
             "native owner read refused: {}",
             serde_json::to_string(&reply)?
         );
     };
-    let result = selected_result(&result, index)?;
     ensure!(
-        hits(&result)?
+        matches!(reply.context.publications.as_slice(), [member]
+            if member.index_id == index && member.revision.is_some())
+            && reply.status.coverage == CoverageState::Complete,
+        "owner read did not report complete coverage of its only index: {:?}",
+        reply.status
+    );
+    let EvidenceResult::Search(result) = reply.result else {
+        anyhow::bail!("native owner read returned a different operation");
+    };
+    ensure!(
+        result
+            .results
             .iter()
-            .any(|hit| hit.citation.path == WRITER && hit.citation.content_hash == digest),
-        "native owner lost indexed evidence: {result}"
+            .any(|row| row.citation.as_ref().is_some_and(|citation| {
+                citation.at.index_id == index
+                    && citation.at.path == WRITER
+                    && citation.content_hash.to_string() == digest
+            })),
+        "native owner lost indexed evidence: {result:?}"
     );
     Ok(())
 }
