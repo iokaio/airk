@@ -1908,3 +1908,12 @@ The packets and full rulings are in the private run folder, P202.
 - **T09b r3** serves `airk overview` (9A3A9CEE…D8A3). In Windows PowerShell 5.1 a printed next-page command of `search` could lose double quotes and ask for something else. r4 gives every printed command one quoting rule.
 - **References (`ref_…`, T11), ruled:** one self-contained token with the index, the source root, the path, the source hash, the locator and the cells. AIRK stores nothing, and the token grants nothing. It leaves out the publication, so it stays the same after a new index run over unchanged files. `verify` looks at the file as it is now and compares the whole file. A cut lookup or an unreadable file is `unchecked`, never `missing`. In 1.10.0, document reads and overview claims carry no reference.
 - **Accepted for a while:** when T12 replaces the Workbench Help topics, ten tests of the old agent skills fail until T16b stage 2 deletes that code with its tests.
+
+### T09a landed (21 December, generation 14)
+
+- **T09a landed as 21ef037c5** (t09a-r3 and its commit on T08, candidate 314194e5e, tree a79c75ad, 62 files). The native read `overview` with `airk.profile/1`. Contract row 22 is final, in "T09a definitions".
+  - Formatting, strict Clippy of the workspace, the build of all tests, the model-free pair and i4_console pass on Windows on that tree. The writer's 277 tests passed on the provisional head with the same kernel code. A second run of the live tests goes on while this lands; its first start failed because the coordinator's script did not name the test client.
+  - Two tests of `test_container_inputs` still fail, as before this landing: T12 adds `omissions.ts` and `watchStopped.json`.
+- **Owner, 21 December:** finished parts of the code are pushed as they are finished; tests and corrections can follow (Decision 189). The skill tests of the final round, about 45 agent runs, use Claude Sonnet.
+- **T09b:** Sol read what was added since r2 and asked for four corrections, all accepted: the freshness fields in text and Markdown, names of worksheets in Markdown, the name in the question before a deletion, and the exact path of a service folder that is not text. The coordinator checks r5.
+- **T03c, ruled:** the owner frames of the editor session, eight native control methods and `AgentSessions`, the recording pipe, `read_work` and `trail_query`, the settings without a reader and, after t13n, the usage recorder all go. No table of the registry changes, and old files stay on disk.

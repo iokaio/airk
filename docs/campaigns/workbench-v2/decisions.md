@@ -388,5 +388,6 @@ The work is slice T06d. It starts after T06a and T06w land. T08 changes the defa
 **Owner decision, 20 December 2026.** "Push on milestones to ensure nothing lost if hardware failed."
 
 - **What changes.** The coordinator pushes `feat/1.10-trim` to origin when a slice lands and its ledger entry is committed, without a force push. This replaces the push rule of Decision 187, which waited for the final round.
+- **Added by the owner on 21 December.** "Push only finished parts of the code as they're finished. Testing and bug fixes can push later." A slice is pushed when its code is complete, accepted in review and passes the build gate. Further tests and corrections follow in later pushes. Unfinished work is not pushed, also not on a branch of its own.
 - **What a push means.** It is a backup. It does not say that a phase or the final round passed. The branch has no pull request, so a push starts no CI.
 - **What does not change.** A pull request, a merge, a tag and a publication each need their own authorization. Private run state, packets and temporary files are never pushed.
