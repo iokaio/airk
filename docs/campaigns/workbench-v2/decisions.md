@@ -375,3 +375,10 @@ The work is slice T06d. It starts after T06a and T06w land. T08 changes the defa
 - **Pairs.** Opus writes and Sol reviews, with at most eight slices active at once. Each file has one writer, and each Cargo target one owner. At most two finished slices wait for review.
 - **Risk.** Faults in the shared read path, in Linux and macOS code, and in packaging appear later, and more of them appear at once. Several slices are also written on a base that is not final, so they need a rebase.
 - **Push.** The branch is pushed after the final round passes, because no earlier phase has a pass.
+
+## Decision 188 · Writers run the tests of what they changed, and portable import waits
+
+**Owner decisions, 20 December 2026.** The coordinator asked two questions. The owner answered: "1. Yes. No zip files will be indexed. 2. Yes but they should be limited to what was changed."
+
+- **Import of portable data.** 1.10.0 ships without "Import previous portable data" for a newly extracted ZIP copy of AIRK. A new copy starts with empty storage, the user approves folders again, and AIRK rebuilds the indexes. The old folder stays unchanged. The import is planned for the next release. No earlier 1.10 ZIP exists to import from, and Decision 176 already rebuilds 1.9 data.
+- **Tests by writers.** Before a freeze, a writer may run the tests that the slice added or changed, and existing tests of the functions it changed, selected by name. This amends Decision 187, under which writers ran none. No writer runs a whole crate suite, an installed journey or a platform campaign. Those stay in the final round, which still runs every owed test.

@@ -1741,3 +1741,9 @@ Eight slices are active. None of the points below is compiled, reviewed or teste
 - **Generated types.** T09a generates TypeScript for `EvidenceRead`, and T11 extends it. T11 also returns source checks beside the rows and owns `read --outline`.
 - **Packages (T14).** Four platform VSIX files, four installers and four ZIPs, including Linux. Preview releases build installers too.
 - **Usage pages and the `usage` command** are retired with recording. The removal inventory does not name them, and the owner was told.
+
+### Trim / Schedule · Writers test what they changed (Decision 188)
+
+The owner answered both open questions on 20 December. 1.10.0 ships without importing data from an older portable copy. Writers run the tests of what they changed before they freeze, and nothing wider. All eight writers have the rules.
+
+**T07 r2.** The service half was reviewed CORRECT twice (seven blockers, then three points), and the native half is frozen (t07-r2-native.patch, F85F8027…7EA9) and under review. The service writer is assembling both. New in contract row 16, not landed: `member_unavailable` carries `cause: not_indexed` for the owner when a folder has no index yet. A resumed read with a member that did not answer is partial, with no rows and no token. **T09a** is frozen on the provisional T07 (t09a.patch, 7DCF0D34…8ABA) and under review. **T13** started, and VS Code Admin reuses the browser's Admin and Help pages. T14 removes the retired portable registration in a second patch after T08 lands.
