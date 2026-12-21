@@ -1337,6 +1337,8 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "topic",
             "command",
             "tool",
+            "skill",
+            "detail",
             "start_line",
             "max_bytes",
         ],
@@ -1406,6 +1408,7 @@ fn argument_schema(key: &str) -> Value {
             json!({"type":"boolean"})
         }
         "mode" => json!({"type":"string","enum":["lexical"]}),
+        "detail" => json!({"type":"string","enum":["guide"]}),
         "direction" => json!({"type":"string","enum":["incoming","outgoing"]}),
         "name_match" => json!({"type":"string","enum":["exact","suffix","contains"]}),
         "evidence_kind" => {

@@ -16,4 +16,4 @@ mod rules;
 mod rules_tests;
 
 pub use reader::{Asked, Mapping};
-pub use rules::MapAnswer;
+pub use rules::{MapAnswer, names_path};

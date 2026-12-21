@@ -11,7 +11,10 @@ use airk_core::{
     service::{ControlMethod, ControlResponse},
 };
 use anyhow::{Context, Result, bail, ensure};
-use common::i4_fixture::{I4Fixture, I4Service, isolated_client};
+use common::{
+    http::HttpMcpSession,
+    i4_fixture::{I4Fixture, I4Service, isolated_client},
+};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -147,22 +150,23 @@ fn answer(service: &mut Option<I4Service>, question: &Value) -> Result<Value> {
                 "stderr": String::from_utf8(output.stderr)?,
             })
         }
-        // An agent's search of one folder. The local agent address has no evidence
-        // reads until it gets them back, so this asks where it will ask then.
+        // An agent's search at the local address. Its configuration names one folder.
         Some("agent") => {
-            let mut arguments = serde_json::Map::new();
-            arguments.insert("query".into(), question["query"].clone());
-            let answer = running.request(ControlMethod::ToolsCall {
-                tool: "airk_find_code".into(),
-                arguments,
-                selection: serde_json::from_value(
-                    json!({"open": {"index_ids": [question["folder"]], "index_set_ids": []}}),
-                )?,
-                response_mode: airk_core::service::ToolResponseMode::Full,
-                usage_client: airk_core::usage::ClientFamily::Unknown,
-                read_attempt: None,
-            })?;
-            let answer = serde_json::to_value(&answer)?;
+            let folder = question["folder"].as_str().context("folder")?;
+            let mut agent = HttpMcpSession::start_configured(&install.control, folder)?;
+            agent.request(
+                1,
+                "initialize",
+                json!({"protocolVersion": "2025-11-25", "capabilities": {},
+                    "clientInfo": {"name": "journey", "version": "1"}}),
+            )?;
+            agent.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
+            let answer = agent.request(
+                2,
+                "tools/call",
+                json!({"name": "search", "arguments": {"query": question["query"]}}),
+            )?;
+            agent.close()?;
             json!({
                 "answered": answer["result"]["isError"] == false,
                 "words": answer.to_string(),

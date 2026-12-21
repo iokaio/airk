@@ -18,7 +18,10 @@ mod budget_cases;
 
 /// The native read allowance for a tool. An exact document read has its own deadline.
 pub fn read_budget_for_tool(tool: &str) -> Duration {
-    if crate::tool_names::operation(tool) == crate::tool_names::READ_DOCUMENT {
+    if matches!(
+        crate::tool_names::operation(tool),
+        crate::tool_names::READ_DOCUMENT | crate::tool_names::AGENT_READ_SOURCE
+    ) {
         DOCUMENT_READ_BUDGET
     } else {
         MAX_READ_BUDGET

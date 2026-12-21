@@ -181,20 +181,7 @@ LEGACY_NATIVE_TOOLS = {
     "airk_query_scope", "airk_read_file", "airk_references", "airk_relationships", "airk_search",
     "airk_status", "airk_diagnostics", "airk_symbols",
 }
-LEGACY_MCP_TOOLS = {
-    "capabilities", "changes", "code_facts", "read_around", "document_facts", "file_info", "help",
-    "imports", "list_indexed_files", "outline_file", "parse", "query_scope", "read_indexed_range",
-    "find_identifier_occurrences", "relationships", "search_passages", "index_status", "diagnostics",
-    "find_definition", "projects",
-}
-CLI_TOOLS = {
-    "capabilities", "changes", "code_facts", "covering_tests", "diagnostics", "document_facts",
-    "file_info", "find_code", "find_definition", "find_identifier_occurrences", "help", "imports",
-    "index_status", "list_indexed_files", "outline_file", "parse", "projects", "query_scope",
-    "read_around", "read_document", "read_indexed_range", "read_work", "related_code",
-    "relationships", "search_passages", "trail_query",
-}
-AGENT_TOOLS = {"find_code", "related_code", "airk_help", "trail_query", "read_work", "read_document"}
+AGENT_TOOLS = {"project_overview", "search", "read_source", "airk_help"}
 
 
 def tool_catalog(names):
@@ -269,132 +256,100 @@ class ContainerCheckTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises((AssertionError, ValueError)):
                 smoke.member_result(delivered(changed, scope), scope)
 
-    def open_http(self, *, public_success=None, find_body=None, refused_with=None):
-        """Run the open HTTP check, optionally with one public route that answers, another CLI Find or refusal."""
-        scope = smoke.reviewed_fixture(NativeCatalog(), "project-a", open_read=True)
-        index = scope["selection"]["index_ids"][0]
-        project = scope["selection"]["project_ids"][0]
-        read_scope = {"source": "named", "index_ids": [index]}
-        result = {"collection": "project-a", "read_scope": read_scope,
-                  "publication": {"token": "airk-r1:" + "a" * 32 + ":1:" + "b" * 64}}
-        discovery = {"schema": "airk.query-scope/1", "mode": "frozen_single_index",
-                     "read_scope": read_scope,
-                     "observed_selection": {"project_ids": [project], "index_ids": [index]}}
-        find = {"schema": "airk.agent.find/2", "context": {"publications": [{"index_id": index}]},
-                "result": {"op": "search", "output": {"results": [{"path": "auth.py"}]}}}
-        find["context"]["publications"][0]["revision"] = "airk-r1:" + "a" * 32
-        if find_body is not None:
-            find = find_body(find)
-        refusal = {"error": {"code": "invalid_native_arguments", "retryable": False}}
-        body = {"error": {"code": "scoped_read_unavailable",
-                          "message": "Open read refused: scoped_read_unavailable."}}
-        closed = {**envelope(body), "structuredContent": body, "isError": True}
-        if refused_with is not None:
-            closed = refused_with(closed)
+    def open_http(self, *, collection="project-a", change=None, api_only=None):
+        """Run the open HTTP check against scripted agent routes.
 
-        def public(route, name, body):
-            return envelope(body) if public_success == (route, name) else closed
+        `change(tool, body)` replaces an agent's answer on both routes, and
+        `api_only(tool, body)` on the JSON route alone."""
+        scope = smoke.reviewed_fixture(NativeCatalog(), collection, open_read=True)
+        index = scope["selection"]["index_ids"][0]
+        unavailable = {"error": {"code": "scoped_read_unavailable", "retryable": False, "message":
+            "Nothing that agents may read is there. Check the path, or ask the user to check the default search "
+            "location and Available to AI agents in Admin."}}
+        rows = tool_catalog(AGENT_TOOLS)
+        for row in rows:
+            row["annotations"] = {"readOnlyHint": True}
         requests = []
+
+        def answer(route, tool, arguments):
+            requests.append((route, tool, *sorted(set(arguments) - {"query"})))
+            status = {"members": [{"index_id": index, "revision": "airk-r1:a"}]}
+            if tool not in AGENT_TOOLS:
+                body = {"error": {"code": "unknown_tool", "retryable": False,
+                    "message": "AIRK has these tools: project_overview, search, read_source, airk_help."}}
+            elif "index_ids" in arguments:
+                body = {"error": {"code": "invalid_arguments", "retryable": False, "message": "unknown argument"}}
+            elif tool == "search":
+                paths = ["auth.py"] if collection == "project-a" else ["README.md"]
+                body = {"result": {"op": "search", "output": {"results": [{"path": path} for path in paths]}}, "status": status}
+            elif tool == "project_overview":
+                body = {"result": {"op": "overview", "output": {}}, "status": status}
+            elif arguments["path"].startswith("../"):
+                body = {"error": {"code": "location_malformed", "retryable": False, "message": "x"}}
+            elif arguments["path"] == "auth.py":
+                body = unavailable
+            else:
+                body = {"result": {"op": "read", "output": {"path": arguments["path"]}}, "status": status}
+            for edit in (change, api_only if route == "api" else None):
+                body = edit(tool, deepcopy(body)) if edit else body
+            return {**envelope(body), "structuredContent": body, "isError": "error" in body}
 
         def exchange(method, params, timeout=60):
             if method == "initialize":
                 self.assertEqual(params["protocolVersion"], "2025-11-25")
                 return {"serverInfo": {"name": "airk"}}
             if method == "tools/list":
-                tools = tool_catalog(AGENT_TOOLS)
-                for row in tools:
-                    row["annotations"] = {"readOnlyHint": True}
-                return {"tools": tools}
+                return {"tools": deepcopy(rows)}
             self.assertEqual(method, "tools/call")
-            requests.append(("mcp", params["name"]))
-            if params == {"name": "find_code", "arguments": {"query": "authenticate", "response_mode": "full"}}:
-                return public("mcp", "find_code", find)
-            self.assertEqual(params, {"name": "search_passages", "arguments": {"query": "authenticate"}})
-            return {**envelope({"error": {"code": "UNKNOWN_TOOL"}}), "isError": True}
+            return answer("mcp", params["name"], params["arguments"])
 
         def raw(message):
             if message == {"fixture_api": "catalog"}:
-                tools = tool_catalog((CLI_TOOLS - {"projects", "read_work", "trail_query"}) | {"list_scopes"})
-                for row in tools:
-                    if row["name"] != "help":
-                        row["inputSchema"]["properties"]["index_ids"] = {"type": "array"}
-                return {"schema": "airk.local-api/1", "contract_version": 1, "tools": tools}
+                return {"schema": "airk.local-api/1", "contract_version": 2, "tools": deepcopy(rows)}
             self.assertEqual(message["fixture_api"], "read")
-            name, arguments = message["tool"], message["arguments"]
-            requests.append(("api", name))
-            if name == "query_scope":
-                self.assertEqual(arguments["index_set_ids"], [project])
-                self.assertNotIn("index_ids", arguments)
-                return public("api", name, discovery)
-            self.assertEqual(arguments["index_ids"], [index])
-            if name == "read_indexed_range":
-                self.assertEqual(arguments["path"], "../project-b/README.md")
-                return public("api", name, result)
-            if name == "find_code":
-                return public("api", name, find)
-            self.assertIn(name, ("find_definition", "search_passages"))
-            return public("api", name, result)
+            return answer("api", message["tool"], message["arguments"])
 
         def cli_tool(name, arguments):
-            requests.append(("cli", smoke.clients.tool_names.public(name)))
-            if name == "airk_query_scope":
-                return discovery
-            if name == "airk_find_code":
-                return find
-            if name == "airk_read_file":
-                return refusal
-            self.assertIn(name, ("airk_symbols", "airk_search"))
-            return result
+            self.assertEqual((name, arguments["path"]), ("airk_read_file", "../project-b/README.md"))
+            return {"error": {"code": "invalid_native_arguments", "retryable": False}}
 
-        catalog = tool_catalog(CLI_TOOLS)
-        for row in catalog:
-            if row["name"] not in ("help", "projects"):
-                row["inputSchema"]["properties"]["project"] = {"type": "string"}
         notify = MagicMock()
-        smoke.check_open_http(exchange, notify, raw, scope, cli_tool, catalog)
+        smoke.check_open_http(exchange, notify, raw, scope, cli_tool)
         notify.assert_called_once_with({"jsonrpc": "2.0", "method": "notifications/initialized"})
         return requests
 
-    def test_open_http_reads_evidence_on_the_cli_and_is_refused_on_loopback(self):
-        self.assertEqual(self.open_http(), [
-            ("cli", "find_definition"), ("api", "find_definition"),
-            ("cli", "search_passages"), ("api", "search_passages"),
-            ("cli", "query_scope"), ("api", "query_scope"),
-            ("cli", "query_scope"), ("api", "query_scope"),
-            ("cli", "query_scope"), ("api", "query_scope"),
-            ("cli", "read_indexed_range"), ("api", "read_indexed_range"),
-            ("mcp", "find_code"), ("api", "find_code"), ("cli", "find_code"),
-            ("mcp", "search_passages"),
-        ])
+    def test_open_http_gives_an_agent_its_one_folder_on_both_routes(self):
+        pairs = [("search",), ("project_overview", "brief"), ("read_source", "path"), ("read_source", "path")]
+        for collection, other in (("project-a", []), ("project-b", [("read_source", "path")])):
+            with self.subTest(collection=collection):
+                self.assertEqual(self.open_http(collection=collection), [
+                    *((route, *call) for call in [*pairs, *other, ("search", "index_ids")] for route in ("mcp", "api")),
+                    ("mcp", "search_passages")])
 
-    def test_open_http_fails_when_a_loopback_route_returns_evidence(self):
-        for route in (("api", "find_definition"), ("api", "search_passages"), ("api", "query_scope"),
-                      ("api", "read_indexed_range"), ("mcp", "find_code"), ("api", "find_code")):
-            with self.subTest(route=route), self.assertRaises(AssertionError):
-                self.open_http(public_success=route)
-
-    def test_open_http_fails_when_a_refusal_says_anything_else(self):
-        evidence = {"hits": [{"path": "auth.py"}]}
-        def text(closed): return {**closed, "content": envelope(evidence)["content"]}
-        def structured(closed): return {**closed, "structuredContent": evidence}
-        def code(closed):
-            body = {"error": {**closed["structuredContent"]["error"], "code": "scope_required"}}
-            return {**envelope(body), "structuredContent": body, "isError": True}
-        def context(closed):
-            body = {"error": {**closed["structuredContent"]["error"], "context": {"publications": []}}}
-            return {**envelope(body), "structuredContent": body, "isError": True}
-        def block(closed): return {**closed, "content": closed["content"] + envelope(evidence)["content"]}
-        for change in (text, structured, code, context, block):
+    def test_open_http_fails_when_an_agent_gets_something_else(self):
+        def empty(tool, body):
+            if tool == "search" and "result" in body: body["result"]["output"]["results"] = []
+            return body
+        def foreign(tool, body):
+            for row in body.get("status", {}).get("members", []): row["index_id"] = "idx_" + "f" * 32
+            return body
+        def context(tool, body): return {**body, "context": {"publications": []}} if "result" in body else body
+        def wider(tool, body):
+            return self.found if body.get("error", {}).get("code") == "invalid_arguments" else body
+        self.found = {"result": {"op": "search", "output": {"results": []}}}
+        for change in (empty, foreign, context, wider):
             with self.subTest(change=change.__name__), self.assertRaises(AssertionError):
-                self.open_http(refused_with=change)
+                self.open_http(change=change)
+        with self.assertRaises(AssertionError):
+            self.open_http(api_only=empty)
 
-    def test_open_http_fails_when_the_protected_find_is_empty_foreign_or_of_another_schema(self):
-        def empty(find): find["result"]["output"]["results"] = []; return find
-        def schema(find): find["schema"] = "airk.agent.find/1"; return find
-        def foreign(find): find["context"]["publications"][0]["index_id"] = "idx_" + "f" * 32; return find
-        for change in (empty, schema, foreign):
-            with self.subTest(change=change.__name__), self.assertRaises(AssertionError):
-                self.open_http(find_body=change)
+    def test_open_http_fails_when_another_folder_is_read_or_told(self):
+        def told(tool, body):
+            if body.get("error", {}).get("code") == "scoped_read_unavailable":
+                body["error"]["message"] = "project-a holds auth.py."
+            return body
+        with self.assertRaises(AssertionError):
+            self.open_http(collection="project-b", change=told)
 
     def test_current_split_smoke_names_indexes_without_enrollment_or_credential_files(self):
         self.whole_smoke(True, split=True)
@@ -545,8 +500,6 @@ class ContainerCheckTests(unittest.TestCase):
 
         def owner_control(name, control, method, deadline):
             self.assertEqual(control, "/data/state/control")
-            if method == {"tools_catalog": {"detail": {"list": {"schemas": True}}}}:
-                return {"status": "tools_catalog", "document": json.dumps({"tools": tool_catalog(CLI_TOOLS)})}
             call = method["tools_call"]
             self.assertEqual((call["response_mode"], call["usage_client"]), ("full", "unknown"))
             tool, arguments, selection = call["tool"], call["arguments"], call["selection"]["open"]
@@ -781,10 +734,10 @@ class ContainerCheckTests(unittest.TestCase):
                 # registry-busy retry budget has already completed internally.
                 self.assertEqual(method, {"job": {"id": job}})
             return subprocess.CompletedProcess(args,0,json.dumps(native(method)),"")
-        def mcp(name,install,scope,cli_tool,catalog,records):
+        def mcp(name,install,scope,cli_tool,records):
             observed_mcp.append(deepcopy(scope["selection"]))
             self.assertTrue(smoke.member_result(cli_tool("airk_symbols",{"response_mode":"full","verification":"off"}),scope))
-        def http_reads(name, control, connection, scope, cli_tool, catalog, records):
+        def http_reads(name, control, connection, scope, cli_tool, records):
             self.assertTrue(modern)
             if split:
                 self.assertNotIn("selection", connection)
@@ -792,7 +745,7 @@ class ContainerCheckTests(unittest.TestCase):
                 self.assertTrue(scope["open_read"])
             else:
                 self.assertEqual(connection["selection"], {"kind": "combined", "selection": scope["selection"]})
-            mcp(name, control, scope, cli_tool, catalog, records)
+            mcp(name, control, scope, cli_tool, records)
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder)/"report.json"
             with patch.object(smoke,"docker",side_effect=docker), patch.object(smoke.subprocess,"run",side_effect=metadata), \

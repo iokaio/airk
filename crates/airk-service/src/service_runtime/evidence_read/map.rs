@@ -194,6 +194,12 @@ pub(super) async fn map(
             None => evaluated.add(read.index.id, Err(Silence::Lost)),
         }
     }
+    call.require_places(resolved, evaluated)?;
+    if reader.agent
+        && let Some(code) = refused
+    {
+        return Err(reader.refuse(code));
+    }
     // Time ended before any folder said anything.
     if !stalled.is_empty() && pages.iter().all(|(_, page)| page.is_none()) {
         return Err(stop(EvidenceRefused::ReadAttemptExpired));
@@ -205,9 +211,13 @@ pub(super) async fn map(
         return Err(changed);
     }
     if let Some(code) = refused {
-        return Err(moved(request, request_digest, code).unwrap_or_else(|| reader.refuse(code)));
+        return Err(
+            moved(request, request_digest, reader, code).unwrap_or_else(|| reader.refuse(code))
+        );
     }
-    if let Some(unanswered) = evaluated.unanswered() {
+    if !reader.agent
+        && let Some(unanswered) = evaluated.unanswered()
+    {
         return Err(unanswered);
     }
     let read_context = evaluated.context(resolved.scope);
@@ -240,6 +250,7 @@ pub(super) async fn map(
         over,
     )
     .await?;
+    call.require_places(resolved, evaluated)?;
     if let Some(changed) = call.superseded(resolved.scope, evaluated, settled)? {
         return Err(changed);
     }

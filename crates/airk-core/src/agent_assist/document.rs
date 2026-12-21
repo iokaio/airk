@@ -12,6 +12,13 @@ pub const NATIVE_TOOL: &str = "airk_read_document";
 pub const DOCUMENT_SCHEMA: &str = "airk.agent.document/2";
 /// The rest of a continuation is its binding, then a position in the reply.
 pub const CONTINUATION_PREFIX: &str = "airk-doc2:";
+
+/// Parse the excerpt position without consulting a file or comparing its binding.
+pub fn continuation_parts(token: &str) -> Option<(&str, usize, usize)> {
+    let (binding, position) = token.strip_prefix(CONTINUATION_PREFIX)?.split_once(':')?;
+    let (row, offset) = position.split_once(':')?;
+    Some((binding, row.parse().ok()?, offset.parse().ok()?))
+}
 pub use crate::read_attempt::DOCUMENT_READ_BUDGET as TIME_LIMIT;
 
 #[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]

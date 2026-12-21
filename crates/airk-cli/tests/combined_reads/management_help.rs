@@ -15,88 +15,48 @@ const HELP_ROUTE: &str = "/admin/help";
 const NO_PROJECT_GUIDE: &str = "getting-started";
 const UNKNOWN_INDEX: &str = "idx_01010101010101010101010101010101";
 
-fn assert_scoped_read_unavailable(reply: &Value) -> Result<()> {
-    let expected = json!({"error": {
-        "code": "scoped_read_unavailable",
-        "message": "Open read refused: scoped_read_unavailable."
-    }});
-    let refusal = &reply["result"];
-    let text = refusal["content"][0]["text"]
-        .as_str()
-        .context("refusal text")?;
-    assert_eq!(serde_json::from_str::<Value>(text)?, expected);
-    assert_eq!(
-        *refusal,
-        json!({
-            "content": [{"type": "text", "text": text}],
-            "structuredContent": expected,
-            "isError": true
-        })
-    );
-    Ok(())
-}
-
+/// Help needs no folder, so a scope that finds nothing changes no answer. A
+/// place is no argument of Help, and its refusal says nothing about it.
 #[tokio::test]
-async fn loopback_help_refuses_explicit_scope_and_ignores_connection_defaults() -> Result<()> {
+async fn agent_help_answers_the_same_whatever_the_connection_selects() -> Result<()> {
     let fixture = Fixture::with_agent_code(true, false)?;
     let _service = fixture.start().await?;
-    let mut mcp = McpSession::start_configured(&fixture, "missing-configured-help-scope")?;
-    let call = |mcp: &mut McpSession, id, name, arguments| {
-        mcp.request(id, "tools/call", json!({"name":name,"arguments":arguments}))
-    };
-
-    let evidence = call(&mut mcp, 2, "find_code", json!({"query":"boundaryneedle"}))?;
-    assert_scoped_read_unavailable(&evidence)?;
-    let guide_args = json!({"topic":NO_PROJECT_GUIDE});
-    let unselected = call(&mut mcp, 3, TOOL, guide_args.clone())?;
-    assert_ne!(unselected["result"]["isError"], true, "{unselected}");
-    let expected = contents(&unselected["result"])?;
-    assert_eq!(expected["topic"], NO_PROJECT_GUIDE);
-    assert!(expected.get("read_scope").is_none(), "{expected}");
-
-    let index = fixture.indexes[0].to_string();
-    let folder = &fixture.registrations[0].root;
-    let default = [
-        "group",
-        "default",
-        "--workspace",
-        folder,
-        "--in",
-        &index,
-        "--json",
-    ];
-    common::ctl::data(&public(&fixture, &default).await?)?;
-    let installation = fixture
-        .isolated_i4
-        .as_ref()
-        .context("private I4 installation")?;
-    let unselected_folder = installation.root.join("tmp");
-
-    for (offset, (field, admitted, unknown)) in [
-        ("index_ids", json!([index]), json!([UNKNOWN_INDEX])),
-        (
-            "index_set_ids",
-            json!([fixture.projects[0]]),
-            json!(["missing-help-index-set"]),
-        ),
-        ("workspace", json!(folder), json!(unselected_folder)),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let id = 4 + 2 * offset as u64;
-        let mut scoped = guide_args.clone();
-        scoped[field] = admitted;
-        let refused = call(&mut mcp, id, TOOL, scoped.clone())?;
-        assert_scoped_read_unavailable(&refused).with_context(|| format!("explicit {field}"))?;
-
-        scoped[field] = unknown;
-        let refused = call(&mut mcp, id + 1, TOOL, scoped)?;
-        assert_scoped_read_unavailable(&refused).with_context(|| format!("unknown {field}"))?;
+    let guide = json!({"topic":NO_PROJECT_GUIDE});
+    let mut answers = Vec::new();
+    for scope in [
+        None,
+        Some("missing-configured-help-scope".to_owned()),
+        Some(fixture.indexes[0].to_string()),
+    ] {
+        let mut mcp = match &scope {
+            Some(scope) => McpSession::start_configured(&fixture, scope)?,
+            None => McpSession::start_scope(&fixture, http::Scope::none())?,
+        };
+        let help = mcp.call_mcp(2, TOOL, guide.clone())?;
+        assert_ne!(help["result"]["isError"], true, "{scope:?}: {help}");
+        answers.push(contents(&help["result"])?);
+        for (offset, value) in [json!([fixture.indexes[0]]), json!([UNKNOWN_INDEX])]
+            .into_iter()
+            .enumerate()
+        {
+            let mut scoped = guide.clone();
+            scoped["index_ids"] = value;
+            let refused = mcp.call_mcp(3 + offset as u64, TOOL, scoped)?;
+            assert_eq!(
+                refused["result"]["structuredContent"],
+                json!({"error":{
+                    "code":"invalid_arguments",
+                    "message":"unknown argument `index_ids`. airk_help takes command, detail, max_bytes, question, skill, start_line, tool, topic.",
+                    "retryable":false
+                }}),
+                "{scope:?}"
+            );
+        }
     }
-    let after_default = call(&mut mcp, 10, TOOL, guide_args)?;
-    assert_ne!(after_default["result"]["isError"], true, "{after_default}");
-    assert_eq!(contents(&after_default["result"])?, expected);
+    assert_eq!(answers[0]["topic"], NO_PROJECT_GUIDE);
+    assert!(answers[0].get("read_scope").is_none(), "{}", answers[0]);
+    assert_eq!(answers[1], answers[0]);
+    assert_eq!(answers[2], answers[0]);
     Ok(())
 }
 
@@ -425,19 +385,7 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
             .iter()
             .filter_map(|tool| tool["name"].as_str())
             .collect();
-        assert_eq!(
-            names,
-            [
-                "find_code",
-                "related_code",
-                "airk_help",
-                "trail_query",
-                "read_work",
-                "read_document"
-            ]
-            .into_iter()
-            .collect()
-        );
+        assert_eq!(names, http::AGENT_TOOLS.into_iter().collect());
         let fixture: Value = serde_json::from_str(include_str!(
             "../../../../fixtures/split/workbench_help/no-project.json"
         ))?;
@@ -499,11 +447,10 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
         cases.extend([
             json!({"command":"service status"}),
             json!({"command":"airk folder add"}),
-            json!({"tool":"find_code","max_bytes":32768}),
-            json!({"tool":"related_code","max_bytes":32768}),
+            json!({"tool":"project_overview","max_bytes":32768}),
+            json!({"tool":"search","max_bytes":32768}),
+            json!({"tool":"read_source","max_bytes":32768}),
             json!({"tool":"airk_help","max_bytes":32768}),
-            json!({"tool":"trail_query","max_bytes":32768}),
-            json!({"tool":"read_work","max_bytes":32768}),
             json!({"question":"how do I leave out a folder?"}),
             json!({"question":"how do I find covering tests?"}),
             json!({"question":"map a planned change"}),

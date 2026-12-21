@@ -110,15 +110,17 @@ pub fn issue(request: &Sha256Digest, state: &Sha256Digest, position: u32) -> Res
     Ok(format!("p_{digits}"))
 }
 
+/// Validate only the representation, before resolving the caller's selection.
+pub fn check_format(token: &str) -> Result<(), ContinuationRefused> {
+    decode_current(token).map(|_| ())
+}
+
 /// The position a token claims once its version and request match, so the
 /// service knows how deep each member must read. It may be out of range: a
 /// changed state comes before an invalid position, so only [`resume`] judges
 /// it, against the state those reads observed. The caller bounds its work.
 pub fn position(token: &str, request: &Sha256Digest) -> Result<u32, ContinuationRefused> {
-    let bytes = decode(token).ok_or(ContinuationRefused::Invalid)?;
-    if bytes[0] != VERSION {
-        return Err(ContinuationRefused::Invalid);
-    }
+    let bytes = decode_current(token)?;
     if bytes[1..=BOUND] != request.as_bytes()[..BOUND] {
         return Err(ContinuationRefused::Mismatch);
     }
@@ -140,10 +142,7 @@ pub fn resume(
     state: &Sha256Digest,
     maximum: u32,
 ) -> Result<u32, ContinuationRefused> {
-    let bytes = decode(token).ok_or(ContinuationRefused::Invalid)?;
-    if bytes[0] != VERSION {
-        return Err(ContinuationRefused::Invalid);
-    }
+    let bytes = decode_current(token)?;
     if bytes[1..=BOUND] != request.as_bytes()[..BOUND] {
         return Err(ContinuationRefused::Mismatch);
     }
@@ -168,6 +167,12 @@ pub fn unresolved(token: &str, request: &Sha256Digest) -> ContinuationRefused {
         Some(_) => ContinuationRefused::Stale,
         None => ContinuationRefused::Invalid,
     }
+}
+
+fn decode_current(token: &str) -> Result<[u8; BYTES], ContinuationRefused> {
+    decode(token)
+        .filter(|bytes| bytes[0] == VERSION)
+        .ok_or(ContinuationRefused::Invalid)
 }
 
 fn decode(token: &str) -> Option<[u8; BYTES]> {

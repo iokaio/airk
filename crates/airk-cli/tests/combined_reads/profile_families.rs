@@ -92,30 +92,6 @@ async fn opted_file_family_report_keeps_its_full_native_result_and_input_catalog
     f.session.project_ids = f.projects.clone();
     let _service = f.start().await?;
     let expected_schema = airk_core::native_reads::file_info_profile_families_schema();
-    let catalog = crate::common::registry::request(
-        &f.control,
-        ControlMethod::ToolsCatalog {
-            detail: airk_core::service::ToolsCatalogDetail::List { schemas: true },
-        },
-    )
-    .await?;
-    let ControlResponse::ToolsCatalog { document } = catalog else {
-        anyhow::bail!(
-            "native catalog refused: {}",
-            serde_json::to_string(&catalog)?
-        );
-    };
-    let document: Value = serde_json::from_str(&document)?;
-    let info = document["tools"]
-        .as_array()
-        .context("native tool catalog absent")?
-        .iter()
-        .find(|tool| tool["name"] == "file_info")
-        .context("native FileInfo absent")?;
-    assert_eq!(
-        info["inputSchema"]["properties"]["include_profile_families"],
-        expected_schema
-    );
     assert_eq!(
         airk_kernel::workbench::operation_catalog()["operations"]["file_info"]["properties"]["include_profile_families"],
         expected_schema

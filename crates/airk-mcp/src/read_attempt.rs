@@ -72,6 +72,16 @@ impl std::fmt::Display for ReadAttemptClosed {
 }
 impl std::error::Error for ReadAttemptClosed {}
 
+/// What the owner of an agent's client configured it to read. A transport takes
+/// it from the connection, never from what an agent sends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentSelection {
+    /// A folder or group. It is used or refused, never replaced.
+    pub scope: Option<String>,
+    /// The working folders, whose saved default applies without a scope.
+    pub workspaces: Vec<String>,
+}
+
 #[derive(Clone)]
 pub struct ReadAttemptContext {
     tool_settings: Arc<OnceLock<Arc<airk_core::agent_assist::settings::AssistSettings>>>,
@@ -96,6 +106,7 @@ pub struct ReadAttemptContext {
     read_ceiling: Duration,
     member_capture: Option<Arc<MemberReadCapture>>,
     status_observer: Option<StatusPhaseObserver>,
+    agent_selection: AgentSelection,
     standalone_lexical_repair: Option<Arc<lexical_repair::StandaloneLexicalRepair>>,
     lexical_repair_selection: Option<(
         airk_core::scoped_reads::SelectionScopeRef,
@@ -107,11 +118,13 @@ pub struct ReadAttemptContext {
 /// The time limit of the evidence operation that the named tool runs, or none
 /// for a tool that runs no evidence operation.
 pub fn evidence_limit(tool: &str) -> Option<Duration> {
-    use airk_core::{evidence_read, tool_names};
+    use airk_core::{agent_tools, evidence_read, tool_names};
     match tool_names::operation(tool) {
         "find_code" => Some(evidence_read::SEARCH_TIME_MS),
+        agent_tools::SEARCH if tool == agent_tools::SEARCH => Some(evidence_read::SEARCH_TIME_MS),
         "related_code" => Some(evidence_read::MAP_TIME_MS),
-        tool_names::READ_DOCUMENT => Some(evidence_read::READ_TIME_MS),
+        "overview" | agent_tools::PROJECT_OVERVIEW => Some(evidence_read::OVERVIEW_TIME_MS),
+        tool_names::READ_DOCUMENT | agent_tools::READ_SOURCE => Some(evidence_read::READ_TIME_MS),
         _ => None,
     }
     .map(Duration::from_millis)
@@ -142,6 +155,7 @@ impl ReadAttemptContext {
             read_ceiling: airk_core::read_attempt::MAX_READ_BUDGET,
             member_capture: None,
             status_observer: None,
+            agent_selection: AgentSelection::default(),
             standalone_lexical_repair: None,
             lexical_repair_selection: None,
             claimed_lexical_repair: None,
@@ -193,6 +207,15 @@ impl ReadAttemptContext {
         if let Some(enqueue) = pending {
             enqueue();
         }
+    }
+
+    pub fn with_agent_selection(mut self, selection: AgentSelection) -> Self {
+        self.agent_selection = selection;
+        self
+    }
+
+    pub fn agent_selection(&self) -> &AgentSelection {
+        &self.agent_selection
     }
 
     pub fn with_status_observer(mut self, observer: StatusPhaseObserver) -> Self {

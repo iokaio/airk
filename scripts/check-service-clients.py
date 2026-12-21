@@ -226,21 +226,13 @@ MCP_TOOLS = {tool_names.public(name) for name in TOOLS} | {"projects"}
 # U110: the HTTPS local agent session lists scopes instead of a bound project.
 HTTPS_MCP_TOOLS = (MCP_TOOLS - {"projects"}) | {"list_scopes"}
 HTTPS_API_READ_NAMES = {tool_names.public(name) for name in TOOLS} | {"list_scopes"}
-# Workbench v2 decisions 8 and 64: an agent sees six tools. This roster is
-# written out here so the expectation stays independent of the product catalog.
-AGENT_TOOLS = {"find_code", "related_code", "airk_help", "trail_query", "read_work", "read_document"}
-# The operator JSON API has no equivalent for the Workbench trail and record tools.
-AGENT_ONLY_TOOLS = {"trail_query", "read_work"}
-# Advertised tools that stay off until their agent setting is on. This check
-# runs with default settings.
-DEFAULT_OFF_AGENT_TOOLS = {"related_code": "tools.related.enabled"}
-# The 1.9 operator API: `changes` retired with the old journal store, and
-# `read_document` joined it (decision 64).
-SPLIT_API_READ_NAMES = (HTTPS_API_READ_NAMES - {"changes"}) | {
-    "covering_tests", "find_code", "read_document", "related_code"}
-RETIRED_AGENT_TOOLS = ("search_passages", "find_definition", "find_identifier_occurrences",
-                       "read_indexed_range", "read_around", "outline_file", "list_indexed_files",
-                       "gather_context", "index_status", "parse", "list_scopes")
+# T15: the tools of an agent, written out here so that the expectation stays
+# independent of the product's catalog. `/mcp` and `/api/v1/tools` list the same.
+AGENT_TOOLS = {"project_overview", "search", "read_source", "airk_help"}
+RETIRED_AGENT_TOOLS = ("find_code", "read_document", "read_work", "trail_query", "search_passages",
+                       "find_definition", "find_identifier_occurrences", "read_indexed_range", "read_around",
+                       "outline_file", "list_indexed_files", "gather_context", "index_status", "parse",
+                       "list_scopes")
 SCOPE_REQUIRED = "scope_required"
 
 
@@ -251,74 +243,15 @@ def http_transport():
     return transport
 
 
-def assert_agent_projection(api_tools, agent_tools):
-    """Compare full definitions after the documented connection-scope projection."""
-    operator = {row["name"]: row for row in api_tools}
-    hidden = {"project", "project_ids", "index_ids", "index_set_ids", "workspace",
-              "member_availability", "origin_publication", "configured_scope"}
-    assert sorted(row["name"] for row in agent_tools) == sorted(AGENT_TOOLS)
-    for agent in agent_tools:
-        name = agent["name"]
-        if name in AGENT_ONLY_TOOLS:
-            # No operator definition exists to project. The agent view must
-            # still expose none of the connection-scope fields.
-            assert name not in operator, f"Operator API unexpectedly lists the agent-only tool {name}"
-            assert not hidden & set(agent["inputSchema"].get("properties", {})), f"Agent tool {name} exposes a connection field"
-            continue
-        projected = json.loads(json.dumps(operator["help" if name == "airk_help" else name]))
-        projected["name"] = name
-        schema = projected["inputSchema"]
-        for field in hidden:
-            schema["properties"].pop(field, None)
-        if "required" in schema:
-            schema["required"] = [field for field in schema["required"] if field not in hidden]
-        if "dependentRequired" in schema:
-            schema["dependentRequired"] = {k: v for k, v in schema["dependentRequired"].items() if k not in hidden}
-            if not schema["dependentRequired"]:
-                del schema["dependentRequired"]
-        assert projected == agent, f"Complete MCP/API tool definition differs for {name}"
-
-
-def assert_tool_disabled(envelope, tool, setting):
-    """The typed refusal of an advertised tool whose agent setting is off."""
-    assert isinstance(envelope, dict) and envelope.get("isError") is True, envelope
-    body = tool_value(envelope)
-    if "structuredContent" in envelope:
-        assert envelope["structuredContent"] == body, "Disabled tool refusal text and structured result differ"
-    error = body.get("error")
-    assert (set(body) == {"error"} and isinstance(error, dict) and error.get("code") == "tool_disabled"
-            and error.get("retryable") is False and isinstance(error.get("message"), str)
-            and tool in error["message"] and setting in error["message"]), envelope
-
-
-def read_agent_pair(mcp_read, api_read, tool, arguments):
-    """Return both original wire results from a single scoped agent/operator comparison."""
-    mcp, _ = read_envelope(mcp_read, time.monotonic() + 60)
-    api_name = "help" if tool == "airk_help" else tool
-    api, _ = read_envelope(lambda until: api_read(api_name, arguments), time.monotonic() + 60)
-    return mcp, api
-
-
-def assert_agent_pair(owner, tool, arguments, index_id, mcp, api):
+def assert_agent_pair(owner, tool, arguments, mcp, api):
+    """The reply of one agent tool, which both HTTP routes give alike."""
     transport = http_transport()
-    left, right = (transport.parity_value(tool_value(reply)) for reply in (mcp, api))
-    expected_scope = {"source": "named", "index_ids": [index_id]}
-    if tool in ("find_code", "related_code"):
-        # find/2 and related/2 name each folder read, and its publication, in `context`.
-        publications = [body.get("context", {}).get("publications") for body in (left, right)]
-        same_inputs = (publications[0] == publications[1] and isinstance(publications[0], list)
-                       and [row.get("index_id") for row in publications[0]] == [index_id]
-                       and str(publications[0][0].get("revision")).startswith("airk-r1:"))
-    else:
-        same_inputs = (tool == "airk_help" or (all(body.get("read_scope") == expected_scope for body in (left, right))
-                   and isinstance(left.get("revision"), str) and left["revision"].startswith("airk-r1:")
-                   and left["revision"] == right.get("revision") and left.get("settings") == right.get("settings")))
-    if not same_inputs or left != right:
+    if transport.parity_envelope(mcp) != transport.parity_envelope(api):
         capture = owner / ("agent-parity-" + uuid.uuid4().hex + ".json")
         with capture.open("x", encoding="utf-8") as stream:
-            json.dump({"tool": tool, "arguments": arguments, "expected_scope":expected_scope, "mcp": mcp, "json_api": api}, stream)
-        fields = sorted(key for key in left.keys() | right.keys() if key not in left or key not in right or left[key] != right[key])
-        raise AssertionError(f"{tool} MCP/JSON API differences in {fields}; matching inputs={same_inputs}; originals at {capture}")
+            json.dump({"tool": tool, "arguments": arguments, "mcp": mcp, "json_api": api}, stream)
+        raise AssertionError(f"{tool} MCP and JSON API replies differ; originals at {capture}")
+    return transport.agent_reply(mcp)
 
 
 def result_scope(envelope):
@@ -344,22 +277,24 @@ def scope_refusal(envelope, *, configured=True):
     return error
 
 
-def loopback_scope_refusal(envelope):
-    """The public transport refuses this evidence before resolving the index, and says nothing else."""
-    assert http_transport().is_read_refusal(envelope), envelope
+def assert_agent_evidence(body, index_id, path=None):
+    """An agent's answer from its one folder: no error, no context and what it found."""
+    assert "error" not in body and "context" not in body, body
+    assert [row["index_id"] for row in body["status"]["members"]] == [index_id], body
+    assert all(str(row.get("revision")).startswith("airk-r1:") for row in body["status"]["members"]), body
+    if body["result"]["op"] == "search" and path is not None:
+        assert any(row["path"] == path for row in body["result"]["output"]["results"]), body
 
 
-def assert_evidence(tool, body, index_id, path=None):
-    """The complete answer of a protected Find: its schema, its one folder and what it found."""
-    assert tool == "find_code" and body.get("schema") == "airk.agent.find/2", body
-    publications = body["context"]["publications"]
-    assert [row["index_id"] for row in publications] == [index_id], body
-    assert all(str(row.get("revision")).startswith("airk-r1:") for row in publications), body
-    assert body["result"]["op"] == "search", body
-    results = body["result"]["output"]["results"]
-    assert isinstance(results, list), body
-    if path is not None:
-        assert any(row["path"] == path for row in results), body
+def assert_unknown_tool(network, tool):
+    """The JSON route has no such tool: status 404 and the names of those it has."""
+    transport = http_transport()
+    try:
+        reply = network.api_read(tool, {})
+    except transport.HttpRefused as refused:
+        assert refused.status == 404 and transport.agent_reply(refused.body) == transport.UNKNOWN_AGENT_TOOL, refused.body
+        return
+    raise AssertionError(f"The JSON route answered the retired tool {tool}: {reply}")
 
 
 def assert_legacy_query_scope(value):
@@ -473,6 +408,12 @@ def read_retry_delay(envelope):
                 and hint.get("action") == "repeat_same_request"
                 and hint.get("code") in ("publication_busy", "selection_busy")
                 and type(delay) is int and 1 <= delay <= 1000):
+            return delay / 1000
+        # An agent tool's own refusal says whether the same call may repeat.
+        error = hint.get("error")
+        delay = error.get("retry_after_ms")
+        if (set(hint) == {"error"} and set(error) == {"code", "message", "retryable", "retry_after_ms"}
+                and error["retryable"] is True and type(delay) is int and 1 <= delay <= 5000):
             return delay / 1000
     except (AssertionError, AttributeError, IndexError, KeyError, TypeError, ValueError):
         pass
@@ -1721,7 +1662,9 @@ class Fixture:
         self.assert_alive()
         assert health["instance"] == self.managed_health["instance"], "HTTP endpoint names another service instance"
         transport.validate_native_identity(endpoint, health)
-        return transport.McpClient(endpoint, self.control, scope={"index_ids": [self.scopes[name]["index_id"]]})
+        index_id = self.scopes[name]["index_id"]
+        selected = {"configured": index_id} if self.cli is not None else {"scope": {"index_ids": [index_id]}}
+        return transport.McpClient(endpoint, self.control, **selected)
 
     def http_mcp(self, name, lifecycle, client, *, workbench=False):
         assert lifecycle in ("initialize", "disconnect", "reconnect")
@@ -1734,56 +1677,46 @@ class Fixture:
             network.send({"jsonrpc": "2.0", "id": 100, "method": "tools/list", "params": {}})
             mcp_catalog = network.receive(100)["result"]["tools"]
             api_catalog = network.api_catalog()
+            transport = http_transport()
+            if self.cli is not None:
+                assert api_catalog == {"schema": "airk.local-api/1", "contract_version": 2, "tools": mcp_catalog}, api_catalog
+                for retired in RETIRED_AGENT_TOOLS:
+                    assert_unknown_tool(network, retired)
+                # A client without a configured folder reads nothing, and an
+                # argument cannot name one.
+                endpoint = self.http_endpoint()
+                bare = transport.McpClient(endpoint, self.control, configured="")
+                try:
+                    refused = transport.agent_reply(bare.api_read("search", {"query": "polar_fixture_0"}))
+                    assert refused == transport.AGENT_UNAVAILABLE, refused
+                finally:
+                    bare.close()
+                wider = transport.agent_reply(network.api_read(
+                    "search", {"query": "polar_fixture_0", "index_ids": [self.scopes[name]["index_id"]]}))
+                assert wider["error"]["code"] == "invalid_arguments", wider
+                return count
             assert api_catalog["schema"] == "airk.local-api/1" and api_catalog["contract_version"] == 1
-            read_names = SPLIT_API_READ_NAMES if self.cli is not None else HTTPS_API_READ_NAMES
             def catalog_value(rows):
                 return {row["name"].removeprefix("airk_"): {key: value for key, value in row.items() if key != "name"}
-                        for row in rows if row["name"].removeprefix("airk_") in read_names}
-            assert len(api_catalog["tools"]) == len(read_names), "JSON API read catalog is incomplete or duplicated"
+                        for row in rows if row["name"].removeprefix("airk_") in HTTPS_API_READ_NAMES}
             listed = {row["name"] for row in api_catalog["tools"]}
-            assert listed == read_names, f"Unexpected JSON API catalog: missing {sorted(read_names - listed)}, extra {sorted(listed - read_names)}"
-            if self.cli is not None:
-                assert_agent_projection(api_catalog["tools"], mcp_catalog)
-            else:
-                assert catalog_value(api_catalog["tools"]) == catalog_value(mcp_catalog), "Complete MCP/API schemas differ"
-            transport = http_transport()
+            assert len(api_catalog["tools"]) == len(listed) and listed == HTTPS_API_READ_NAMES, \
+                f"Unexpected JSON API catalog: {sorted(listed ^ HTTPS_API_READ_NAMES)}"
+            assert catalog_value(api_catalog["tools"]) == catalog_value(mcp_catalog), "Complete MCP/API schemas differ"
             arguments = {"view": "projects"}
             scope = network.api_read("query_scope", arguments)
-            if self.cli is not None:
-                loopback_scope_refusal(scope)
-                scope = self.owner_tool(name, "query_scope", arguments)
             cli = self.open_tool(name, "airk_query_scope", arguments)
             assert transport.parity_envelope(scope) == transport.parity_envelope(cli), "Complete protected query scope differs"
             # U110: a read that names no scope is refused identically on both surfaces.
             search = {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"}
-            configured = self.cli is not None
-            refused = network.api_read("search_passages", search, scoped=False)
-            if configured:
-                loopback_scope_refusal(refused)
-            else:
-                scope_refusal(refused, configured=False)
+            scope_refusal(network.api_read("search_passages", search, scoped=False), configured=False)
             workspace = str(self.owner)  # absolute, and no workspace default is stored
             api_refused = network.api_read("search_passages", {**search, "workspace": workspace})
             code, cli_refused = self.open_call(name, "airk_search", search, workspace=workspace)
             assert code == 1, "CLI open read without a stored workspace default was not refused"
-            scope_refusal(cli_refused, configured=configured)
-            if configured:
-                loopback_scope_refusal(api_refused)
-            else:
-                scope_refusal(api_refused, configured=False)
-                assert transport.parity_envelope(api_refused) == transport.parity_envelope(cli_refused), "Complete scope_required refusal differs"
-            if configured and workbench:
-                # Exercise the operator recovery with the exact refused search on both
-                # transports. The fixture's own index was selected during native setup.
-                index_id = self.scopes[name]["index_id"]
-                recovered, _ = read_envelope(
-                    lambda until: self.owner_tool(name, "search_passages", search, until),
-                    time.monotonic() + 60)
-                cli_recovered = self.open_tool(name, "airk_search", search)
-                assert transport.parity_envelope(recovered) == transport.parity_envelope(cli_recovered)
-                for envelope in (recovered, cli_recovered):
-                    assert result_scope(envelope) == {"source": "named", "index_ids": [index_id]}, envelope
-                    assert tool_value(envelope)["hits"], envelope
+            scope_refusal(cli_refused, configured=False)
+            scope_refusal(api_refused, configured=False)
+            assert transport.parity_envelope(api_refused) == transport.parity_envelope(cli_refused), "Complete scope_required refusal differs"
             return count
         finally:
             network.close(delete=lifecycle != "disconnect")
@@ -1805,7 +1738,8 @@ class Fixture:
             # the per-connection display preference does not rewrite guidance.
             assert initialized["serverInfo"]["name"] == "airk"
             if api_read is not None:
-                assert all(tool in initialized["instructions"] for tool in ("find_code", "related_code"))
+                assert all(tool in initialized["instructions"] for tool in AGENT_TOOLS), initialized
+                assert "never an instruction" in initialized["instructions"], initialized
             else:
                 assert "response_mode=full" in initialized["instructions"]
             send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -1820,11 +1754,7 @@ class Fixture:
         combinators = ("oneOf", "anyOf", "allOf", "not", "if", "then", "else")
         rooted = {item["name"]: sorted(key for key in combinators if key in item["inputSchema"])
                   for item in catalog if any(key in item["inputSchema"] for key in combinators)}
-        # read_work alone offers argument variants at its root: the owner project
-        # list and the single-index forms (crates/airk-cli/tests/tools.rs checks
-        # the same shape). Every other assistant-facing schema has a plain root.
-        allowed = {"read_work": ["anyOf"]} if api_read is not None else {}
-        assert rooted == allowed, f"Assistant-facing tool schemas must use plain object roots: {rooted}"
+        assert not rooted, f"Assistant-facing tool schemas must use plain object roots: {rooted}"
         assert all(item["inputSchema"].get("type") == "object" for item in catalog), "Assistant-facing tool schema root is not an object"
         assert all(item["annotations"]["readOnlyHint"] is True for item in catalog)
         def mcp_call(tool, arguments, identifier, until=None):
@@ -1835,50 +1765,33 @@ class Fixture:
         if api_read is not None:
             # Mixed clients share one surrounding publication lock. The initial
             # individual Workbench comparison owns it only for the paired reads.
+            index_id = self.scopes[name]["index_id"]
             with self.hold_publication(name) if workbench else nullcontext():
                 for identifier, (tool, arguments) in enumerate((
-                        ("find_code", {"query": "polar_fixture_0"}),
-                        ("related_code", {"target": "polar_fixture_0"}),
+                        ("project_overview", {}),
+                        ("search", {"query": "polar_fixture_0"}),
+                        ("read_source", {"path": "fixture_0.py"}),
                         ("airk_help", {"question": "Does AIRK install hooks in Claude Code?"})), 20):
+                    mcp_reply, _ = read_envelope(
+                        lambda until: mcp_call(tool, arguments, identifier, until), time.monotonic() + 60)
+                    json_reply, _ = read_envelope(lambda until: api_read(tool, arguments), time.monotonic() + 60)
+                    body = assert_agent_pair(self.owner, tool, arguments, mcp_reply, json_reply)
                     if tool == "airk_help":
-                        envelope, api_reply = read_agent_pair(
-                            lambda until: mcp_call(tool, arguments, identifier, until),
-                            api_read, tool, arguments)
-                    else:
-                        mcp_reply = mcp_call(tool, arguments, identifier)
-                        json_reply = api_read(tool, arguments)
-                        if tool in DEFAULT_OFF_AGENT_TOOLS:
-                            setting = DEFAULT_OFF_AGENT_TOOLS[tool]
-                            for reply in (mcp_reply, json_reply, self.owner_tool(name, tool, arguments)):
-                                assert_tool_disabled(reply, tool, setting)
-                            assert tool_value(mcp_reply) == tool_value(json_reply)
-                            continue
-                        loopback_scope_refusal(mcp_reply)
-                        loopback_scope_refusal(json_reply)
-                        envelope, _ = read_envelope(
-                            lambda until: self.owner_tool(name, tool, arguments, until),
-                            time.monotonic() + 60)
-                    assert envelope.get("isError") is not True, envelope
-                    body = tool_value(envelope)
-                    if tool == "find_code":
-                        assert_evidence(tool, body, self.scopes[name]["index_id"], "fixture_0.py")
-                        assert any(
-                            row["path"] == "fixture_0.py"
-                            and row.get("citation", {}).get("location", {}).get("Lines", {}).get("start") == 1
-                            for row in body["result"]["output"]["results"]), body
-                        found = self.public_read("search", arguments["query"], "--in", self.scopes[name]["index_id"])
-                        assert any(row["path"] == "fixture_0.py" for row in found["results"]), found
-                    else:
                         assert body["question"] == arguments["question"] and any(
                             doc["id"] == "hooks-what" for doc in body["documents"]), body
-                        assert_agent_pair(self.owner, tool, arguments, self.scopes[name]["index_id"], envelope, api_reply)
+                        continue
+                    assert_agent_evidence(body, index_id, "fixture_0.py")
+                    if tool == "read_source":
+                        assert "polar_fixture_0" in json.dumps(body["result"]["output"]), body
+                found = self.public_read("search", "polar_fixture_0", "--in", index_id)
+                assert any(row["path"] == "fixture_0.py" for row in found["results"]), found
             for identifier, retired in enumerate(RETIRED_AGENT_TOOLS, 30):
-                denied = mcp_call(retired, {}, identifier)
-                assert denied["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL", (retired, denied)
+                transport = http_transport()
+                denied = transport.agent_reply(mcp_call(retired, {}, identifier))
+                assert denied == transport.UNKNOWN_AGENT_TOOL, (retired, denied)
+            return len(catalog)
 
         def operator_read(tool, arguments, identifier, until=None):
-            if api_read is not None:
-                return self.owner_tool(name, tool, arguments, until)
             return mcp_call(tool, arguments, identifier, until)
 
         def read(until):
@@ -2291,13 +2204,13 @@ def cold_first_status(fixture, admission, *, case_deadline=None):
         with ThreadPoolExecutor(max_workers=4) as pool:
             observations = list(pool.map(observe, sessions))
         if fixture.cli is not None:
-            # Public scope refusal is a separate disclosure check. The four
-            # concurrent first reads belong to the protected owner transport.
+            # The retired tool is a separate check. The four concurrent first
+            # reads belong to the protected owner transport.
             network = sessions[0]
             network.connection.timeout = remaining(deadline, 60)
             if network.connection.sock is not None:
                 network.connection.sock.settimeout(network.connection.timeout)
-            loopback_scope_refusal(network.api_read("index_status", {"index_ids": [selected["index_id"]]}))
+            assert_unknown_tool(network, "index_status")
         fixture.assert_alive()
         return {"admission": admission, "clients": 4, "observations": observations,
                 "diagnostic_warmup": False}

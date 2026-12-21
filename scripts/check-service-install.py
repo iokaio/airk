@@ -247,22 +247,6 @@ def parity_envelope(envelope, transport):
     return transport.parity_value(value)
 
 
-# The Trim agent evidence refusal (airk-service CONTRACT, "Trim agent evidence admission").
-AGENT_READ_REFUSAL = {"error":{"code":"scoped_read_unavailable","message":"Open read refused: scoped_read_unavailable."}}
-
-
-def require_agent_read_refusal(route, envelope):
-    """Accept exactly the Trim refusal: its text, its structured body, the error flag and nothing else."""
-    try:
-        text = envelope["content"][0]["text"]
-        exact = (json.loads(text) == AGENT_READ_REFUSAL and envelope["isError"] is True and envelope == {
-            "content":[{"type":"text","text":text}],"structuredContent":AGENT_READ_REFUSAL,"isError":True})
-    except (KeyError, IndexError, TypeError, ValueError):
-        exact = False
-    if not exact:
-        raise RuntimeError(f"Surviving HTTP client's {route} source read was not refused: " + json.dumps(envelope)[:4096])
-
-
 def modern_client_lifecycle(invoke, binary, installed_main, install, control, source, data, health, evidence_file,
                             *, stopped_probe=None, cli=None):
     """Explicit-index reads and two independent tokenless service-owned HTTP sessions.
@@ -325,9 +309,11 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
         transport.validate_native_identity(endpoint, native)
         if native["instance"] != health["instance"]:
             raise RuntimeError("Opening a client replaced the installed service")
-        scope = {"index_ids": [selected["index_id"]]}
-        proof["connections"].append({"endpoint": endpoint, "scope": scope}); retain()
-        return transport.McpClient(endpoint, control, scope=scope)
+        # An agent's folder is part of its configuration; a pre-T15 service took it per call.
+        selection = ({"configured": selected["index_id"]} if cli is not None
+                     else {"scope": {"index_ids": [selected["index_id"]]}})
+        proof["connections"].append({"endpoint": endpoint, **selection}); retain()
+        return transport.McpClient(endpoint, control, **selection)
     first, second = None, None
     try:
         first = open_client()
@@ -348,17 +334,16 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
         ping = second.receive(2)
         if ping.get("error") or ping.get("result") != {}:
             raise RuntimeError("Closing one HTTP client interrupted another session")
-        # read_document is the advertised MCP read (decision 64); read_file is not.
-        arguments = {"path":"sentinel.md"}
+        tool, arguments = "read_source" if cli is not None else "read_document", {"path":"sentinel.md"}
         proof["responses"].append({"surviving_ping":ping}); retain()
         def read(method):
             deadline = time.monotonic() + 60
             for attempt in range(41):
                 if method == "mcp":
-                    second.send({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_document","arguments":arguments}})
+                    second.send({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":tool,"arguments":arguments}})
                     result = second.receive(3)["result"]
                 else:
-                    result = second.api_read("read_document", arguments)
+                    result = second.api_read(tool, arguments)
                 proof["responses"].append({"transport":method,"attempt":attempt,"result":result}); retain()
                 delay = reads.read_retry_delay(result)
                 if delay is None:
@@ -367,29 +352,22 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
                     raise RuntimeError("Owned HTTPS typed read retry deadline exhausted")
                 time.sleep(delay)
         envelope = read("mcp")
+        original = (source / "sentinel.md").read_bytes().decode().strip()
+        if envelope.get("isError") is not False:
+            raise RuntimeError("The sentinel source read failed: " + json.dumps(envelope)[:4096])
+        body = json.loads(envelope["content"][0]["text"])
         if cli is not None:
-            # Trim refuses agent evidence reads on both HTTP routes and discloses
-            # no source. The protected local CLI read supplies the evidence.
-            require_agent_read_refusal("MCP", envelope)
-            refused = AGENT_READ_REFUSAL
+            # The agent's read and the owner's own read are two answers from the same file.
+            agent = transport.agent_reply(envelope)
+            if agent["result"]["op"] != "read" or original not in json.dumps(agent["result"]["output"], ensure_ascii=False):
+                raise RuntimeError("The agent's sentinel read lost exact original source evidence")
             body = public("read", "sentinel.md")
             proof["responses"].append({"transport":"cli","result":body}); retain()
-        else:
-            refused = None
-            if envelope.get("isError") is True:
-                raise RuntimeError("The sentinel source read failed")
-            body = json.loads(envelope["content"][0]["text"])
-        original = (source / "sentinel.md").read_bytes()
         if (body.get("schema") != "airk.agent.document/2" or body.get("path") != "sentinel.md"
-                or not any(original.decode().strip() in (row.get("text") or "") for row in body.get("locations") or [])):
+                or not any(original in (row.get("text") or "") for row in body.get("locations") or [])):
             raise RuntimeError("The sentinel source read lost exact original source evidence")
         api = read("json_api")
-        if refused is not None:
-            # Parity drops documented timing fields, so it cannot replace the exact check.
-            require_agent_read_refusal("JSON API", api)
-        if (bool(api.get("isError")) is not (refused is not None)
-                or parity_envelope(envelope, transport) != parity_envelope(api, transport)
-                or transport.parity_value(refused or body) != transport.parity_value(json.loads(api["content"][0]["text"]))):
+        if parity_envelope(envelope, transport) != parity_envelope(api, transport):
             raise RuntimeError("Installed HTTPS MCP/JSON API full read parity changed")
     finally:
         if first is not None: first.close()

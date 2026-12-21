@@ -287,6 +287,229 @@ fn request() -> EvidenceReadRequest {
     .unwrap()
 }
 
+#[tokio::test]
+async fn a_full_agent_status_still_asks_the_worker_to_confirm_the_file() {
+    use airk_core::{
+        evidence_read::MIN_REPLY_BYTES,
+        index_catalog::{IndexDefinition, QueryProjectId, SourceImportState},
+        location_selection::{LocationArm, LocationMode},
+        location_tree::TreeRoot,
+        read_scope::{EffectiveArm, EffectiveMember, EffectiveScope, ResolvedBase},
+        scoped_reads::{ReadArm, SourceDescriptor},
+        service::ProjectRegistration,
+    };
+    use airk_kernel::{Kernel, scoped_reads::SelectionReadAuthority};
+
+    let source = airk_host::test_support::tempdir().unwrap();
+    let data = airk_host::test_support::tempdir().unwrap();
+    let text = "A passage that exceeds the allowance of zero bytes.";
+    for file in ["visible.md", "withheld.md"] {
+        std::fs::write(source.path().join(file), text).unwrap();
+    }
+    let owner = Kernel::open(source.path(), Some(data.path().into())).unwrap();
+    owner.configure_vectors(false).unwrap();
+    let source_id = root(2);
+    let sources = vec![SourceDescriptor {
+        source_root_id: source_id,
+        original_root: owner.root().to_string_lossy().into_owned(),
+    }];
+    owner.observe_catalog_sources(sources.clone()).unwrap();
+    owner.index().unwrap();
+    let backing = ProjectRegistration::new(
+        owner.root().to_string_lossy().into_owned(),
+        owner.data_dir().to_string_lossy().into_owned(),
+        owner.collection().into(),
+    )
+    .unwrap();
+    let folder = index(1);
+    let group = QueryProjectId::from_identity(Incarnation::from_bytes([3; 16]));
+    let at = |path: &str| Location {
+        index_id: folder,
+        source_root_id: source_id,
+        path: path.into(),
+    };
+    let selection = MemberSelection {
+        index_id: folder,
+        arms: vec![ReadArm::below(at(""))],
+        exclude: Vec::new(),
+        withheld: vec![at("withheld.md")],
+    };
+    let grant = SelectionScopeRef {
+        owner: SelectionOwnerKind::Agent,
+        grant_nonce: Incarnation::from_bytes([4; 16]),
+        service_instance: Incarnation::from_bytes([5; 16]),
+        scope_identity: SCOPE,
+        catalog_revision: CatalogRevision::INITIAL,
+    };
+    let worker = owner
+        .with_selection_reads(SelectionReadAuthority {
+            schema: SelectionReadAuthority::SCHEMA,
+            backing: backing.binding,
+            index_id: folder,
+            project_ids: vec![group],
+            selection: grant,
+            arms: vec![(group, selection.arms[0].clone())],
+            exclude: selection.exclude.clone(),
+            withheld: selection.withheld.clone(),
+            availability_revision: Some(1),
+            scope: SCOPE,
+            sources,
+            membership_revisions: vec![(group, CatalogRevision::INITIAL)],
+            source_revision: CatalogRevision::INITIAL,
+            policy_epoch: 0,
+            policy_digest: None,
+        })
+        .unwrap();
+    let binding = backing.binding;
+    // A live source change would ordinarily produce a verification error.
+    // The worker must refuse the zero allowance before that check.
+    std::fs::write(
+        source.path().join("visible.md"),
+        "Edited after publication.",
+    )
+    .unwrap();
+    let effective = EffectiveMember {
+        index_id: folder,
+        source_revision: CatalogRevision::INITIAL,
+        policy_epoch: 0,
+        policy_digest: None,
+        include: vec![EffectiveArm {
+            at: at(""),
+            repository: None,
+        }],
+        exclude: Vec::new(),
+    };
+    let mut resolved = Resolved {
+        resolution: Resolution {
+            label: "group:Payouts".into(),
+            scope: EffectiveScope {
+                audience: ReadAudience::Agent,
+                base: ResolvedBase::Group {
+                    group_id: group,
+                    revision: CatalogRevision::INITIAL,
+                },
+                availability_revision: Some(1),
+                members: vec![effective.clone()],
+            },
+            members: vec![ResolvedRead {
+                index: IndexDefinition {
+                    id: folder,
+                    name: "Payouts".into(),
+                    backing,
+                    definition_revision: CatalogRevision::INITIAL,
+                    source_revision: CatalogRevision::INITIAL,
+                    policy: None,
+                    tombstone: false,
+                    source_import: SourceImportState::Complete,
+                    description: None,
+                    index_data: None,
+                },
+                roots: vec![TreeRoot {
+                    source_root_id: source_id,
+                    aliases: Vec::new(),
+                }],
+                base: selection.clone(),
+                member: selection,
+                included: Vec::new(),
+                excluded: Vec::new(),
+                repositories: Vec::new(),
+                shown: LocationSet {
+                    include: (0..80)
+                        .map(|n| LocationArm {
+                            mode: LocationMode::Subtree,
+                            at: at(&format!("padding/{n:03}-{}", "x".repeat(82))),
+                        })
+                        .collect(),
+                    exclude: Vec::new(),
+                },
+                effective,
+            }],
+            restricted: true,
+            target: None,
+            unproved: Vec::new(),
+        },
+        scope: SCOPE,
+        worker: Worker {
+            reader: grant,
+            namespace: grant.service_instance,
+        },
+        just_refreshed: false,
+    };
+    let reader = Reader { agent: true };
+    let context =
+        ReadAttemptContext::new(Instant::now() + Duration::from_secs(30), Default::default());
+    let mut hidden = Vec::new();
+    for (path, target, code) in [
+        ("withheld.md", None, "scoped_read_unavailable"),
+        (
+            "absent.md",
+            Some(at("absent.md")),
+            "scoped_read_unavailable",
+        ),
+        ("visible.md", Some(at("visible.md")), "invalid_arguments"),
+    ] {
+        resolved.resolution.target = target;
+        let mut request = request();
+        request.operation =
+            EvidenceOperation::Read(serde_json::from_value(json!({"path":path})).unwrap());
+        let EvidenceOperation::Read(input) = &request.operation else {
+            unreachable!();
+        };
+        let digest = request.digest(&request.check().unwrap()).unwrap();
+        let call = Call {
+            request: &request,
+            request_digest: &digest,
+            reader: &reader,
+            cited: None,
+            max_bytes: MIN_REPLY_BYTES,
+            shape: Shape::Agent,
+            context: &context,
+        };
+        assert_eq!(
+            payload_bytes(call, &resolved, &resolved.resolution.members[0], &[])
+                .unwrap_err()
+                .code,
+            "invalid_arguments",
+            "the constructed status alone exhausts the reply budget",
+        );
+        let mut asked = false;
+        let worker = &worker;
+        let failure = passage::read_with(
+            call,
+            &resolved,
+            input,
+            &mut Evaluated::default(),
+            async |read: &ResolvedRead, operation: MemberOperation, evaluated: &mut Evaluated| {
+                asked = true;
+                assert!(matches!(
+                    &operation,
+                    MemberOperation::Read { request, payload_bytes: 0, .. } if request.path == path
+                ));
+                let worker_reply = worker
+                    .scoped_evidence_member(
+                        binding,
+                        &call.member(&resolved, read, operation),
+                        context.deadline(),
+                    )
+                    .unwrap();
+                assert!(matches!(worker_reply, EvidenceMemberReply::Refused { .. }));
+                assert!(!serde_json::to_string(&worker_reply).unwrap().contains(text));
+                Ok(evaluated.answer(folder, Ok(worker_reply)))
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(asked, path != "withheld.md");
+        assert_eq!(failure.code, code, "{path}");
+        let envelope = agent::refused(*failure);
+        assert!(!envelope.to_string().contains(text));
+        if code == "scoped_read_unavailable" {
+            hidden.push(envelope);
+        }
+    }
+    assert_eq!(hidden[0], hidden[1]);
+}
+
 /// A page token names a selection and publications that once answered. What
 /// is missing of them now has changed, unless an agent lost its access.
 #[test]
@@ -297,18 +520,23 @@ fn a_resumed_search_reports_a_change_and_not_what_is_missing() {
     let missing = EvidenceRefused::RepositoryNotFound;
     let (owner, agent) = (Reader { agent: false }, Reader { agent: true });
     let code = |stopped: Option<Stopped>| stopped.map(|error| error.code);
-    assert_eq!(code(moved(&first, &digest, missing)), None);
+    assert_eq!(code(moved(&first, &digest, &owner, missing)), None);
     assert_eq!(code(lost(&first, &digest, &owner)), None);
 
     let mut resumed = request();
     resumed.continuation = Some(issue(&digest, &Sha256Digest::from_bytes([5; 32]), 8).unwrap());
     let stale = Some("stale_continuation".to_owned());
-    assert_eq!(code(moved(&resumed, &digest, missing)), stale);
+    assert_eq!(code(moved(&resumed, &digest, &owner, missing)), stale);
     assert_eq!(code(lost(&resumed, &digest, &owner)), stale);
     assert_eq!(code(lost(&resumed, &digest, &agent)), None);
     // A fault of the request stays one.
     assert_eq!(
-        code(moved(&resumed, &digest, EvidenceRefused::InvalidArguments)),
+        code(moved(
+            &resumed,
+            &digest,
+            &owner,
+            EvidenceRefused::InvalidArguments
+        )),
         None
     );
     // The version and the request of the token come before its state.
@@ -321,7 +549,7 @@ fn a_resumed_search_reports_a_change_and_not_what_is_missing() {
         resumed.continuation = Some(token.into());
         let refused = Some(refused.to_owned());
         assert_eq!(code(lost(&resumed, &digest, &owner)), refused);
-        assert_eq!(code(moved(&resumed, &digest, missing)), refused);
+        assert_eq!(code(moved(&resumed, &digest, &owner, missing)), refused);
     }
 
     let mut named = request();
@@ -335,7 +563,7 @@ fn a_resumed_search_reports_a_change_and_not_what_is_missing() {
     assert_eq!(refused.details, Some(ErrorDetails::Changed { what }));
     // A caller may name the context of an earlier refusal. What was missing in
     // it is missing still, and the publications were compared already.
-    assert_eq!(code(moved(&named, &digest, missing)), None);
+    assert_eq!(code(moved(&named, &digest, &owner, missing)), None);
 }
 
 fn reply(total: ResultTotal) -> EvidenceReadReply {
@@ -887,6 +1115,72 @@ fn a_member_without_an_answer_decides_nothing_about_a_token() {
     }
 }
 
+#[test]
+fn an_agent_token_for_another_request_is_stale_with_a_silent_member() {
+    let agent = Reader { agent: true };
+    let published = answered(&[Some(Some(1)), Some(Some(1))]);
+    let silent = answered(&[Some(Some(1)), None]);
+    assert!(silent.state(SCOPE).is_none());
+    let before = published.context(SCOPE);
+    for (issued, resumed) in [
+        (
+            json!({"op":"search","input":{"query":"first"}}),
+            json!({"op":"search","input":{"query":"second"}}),
+        ),
+        (
+            json!({"op":"overview","input":{"focus":"locations"}}),
+            json!({"op":"overview","input":{"focus":"components"}}),
+        ),
+    ] {
+        let mut earlier = request();
+        earlier.operation = serde_json::from_value(issued).unwrap();
+        let earlier_digest = earlier.digest(&earlier.check().unwrap()).unwrap();
+        let earlier_state = sequence_state(&earlier.operation, &before, None).unwrap();
+        let mut current = request();
+        current.operation = serde_json::from_value(resumed).unwrap();
+        let current_digest = current.digest(&current.check().unwrap()).unwrap();
+        current.continuation =
+            Some(read_continuation::issue(&earlier_digest, &earlier_state, 1).unwrap());
+        assert_eq!(
+            superseded(&current, &current_digest, SCOPE, &silent, &agent, None)
+                .unwrap()
+                .unwrap()
+                .code,
+            "stale_continuation"
+        );
+        assert!(
+            superseded(&earlier, &earlier_digest, SCOPE, &silent, &agent, None)
+                .unwrap()
+                .is_none()
+        );
+
+        let context =
+            ReadAttemptContext::new(Instant::now() + Duration::from_secs(1), Default::default());
+        for continuation in [current.continuation.clone(), None] {
+            current.continuation = continuation;
+            let call = Call {
+                request: &current,
+                request_digest: &current_digest,
+                reader: &agent,
+                cited: None,
+                max_bytes: airk_core::evidence_read::MIN_REPLY_BYTES,
+                shape: Shape::Agent,
+                context: &context,
+            };
+            let withheld = Unresolved::Selection(EvidenceRefused::LocationNotFound.into());
+            let absent = Unresolved::Location(EvidenceRefused::LocationNotFound.into());
+            let withheld = unproven(call, withheld, false, &silent);
+            let absent = unproven(call, absent, false, &silent);
+            assert_eq!(withheld.code, "scoped_read_unavailable");
+            assert_eq!(absent.code, "scoped_read_unavailable");
+            assert_eq!(
+                super::agent::refused(*withheld),
+                super::agent::refused(*absent)
+            );
+        }
+    }
+}
+
 /// A search compares the context that a caller names with each member that
 /// answered, whether it answered with a page or refused. A folder that the
 /// context does not name yet is no difference, and one that the search does not
@@ -1171,6 +1465,7 @@ fn an_unresolved_read_is_compared_with_the_folder_that_it_is_about() {
             request_digest: &digest,
             reader: &reader,
             max_bytes: 65_536,
+            shape: Shape::Native,
             context: &context,
             cited: None,
         };

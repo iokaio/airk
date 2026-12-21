@@ -4,7 +4,7 @@
 use super::super::{
     common, fixture_child_command, http, read_retry, settle_genesis, source_fixture_owner,
 };
-use super::{evidence_delivery::attempt, fixture_changes::FixtureChanges};
+use super::{agent_tools::content, evidence_delivery::attempt, fixture_changes::FixtureChanges};
 use airk_core::{
     DocumentLocation,
     catalog_management::{CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
@@ -40,13 +40,14 @@ const WRITER_BYTES: &[u8] =
 const WORKBOOK_BYTES: &[u8] =
     include_bytes!("../../../../fixtures/workbench-v2/workspace/payments/Payments.xlsx");
 const NAME: &str = "Trim Payments";
-const MCP_UNKNOWN: (&str, &str) = (
-    "UNKNOWN_TOOL",
-    "Use the tools/list catalog. Other AIRK operations are available through airk.",
+const UNKNOWN_TOOL: (&str, &str) = (
+    "unknown_tool",
+    "AIRK has these tools: project_overview, search, read_source, airk_help.",
 );
+/// One text for every cause, so it tells an agent nothing.
 const SCOPED_UNAVAILABLE: (&str, &str) = (
     "scoped_read_unavailable",
-    "Open read refused: scoped_read_unavailable.",
+    "Nothing that agents may read is there. Check the path, or ask the user to check the default search location and Available to AI agents in Admin.",
 );
 
 fn prepare_empty_catalog(control: &Path, service_image: &Path) -> Result<()> {
@@ -309,6 +310,12 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
         "writer and workbook are not from the same publication"
     );
     status(fixture, index, &first)?;
+    let share = ["folder", "edit", &index_text, "--mcp", "on"];
+    let preview = ok(fixture, &[&share[..], &["--preview"]].concat())?;
+    let request = preview["request_id"]
+        .as_str()
+        .context("sharing review request ID")?;
+    ok(fixture, &[&share[..], &["--apply", request]].concat())?;
     agent_refusals(service, index)?;
     owner_positive_control(service, index, &digest)?;
 
@@ -671,19 +678,26 @@ fn agent_refusals(service: &I4Service, index: IndexId) -> Result<()> {
         anyhow::bail!("fixture endpoint unavailable");
     };
     let host = format!("127.0.0.1:{}", endpoint.url.port());
-    for (id, operation, arguments, mcp_error) in [
-        (2, "list_scopes", json!({}), MCP_UNKNOWN),
+    let json = |scope: Option<&str>, operation: &str, arguments: &Value| {
+        common::block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(15),
+                json_tool(&host, scope, operation, arguments),
+            )
+            .await?
+        })
+    };
+    for (id, operation, arguments) in [
+        (2, "list_scopes", json!({})),
         (
             3,
             "search_passages",
             json!({"query": "submitted_at", "mode": "lexical"}),
-            MCP_UNKNOWN,
         ),
         (
             4,
             "find_code",
             json!({"query": "write_payout_row", "path": "exporter/", "kind": "definition", "limit": 1}),
-            SCOPED_UNAVAILABLE,
         ),
     ] {
         let reply = mcp.request(
@@ -695,35 +709,61 @@ fn agent_refusals(service: &I4Service, index: IndexId) -> Result<()> {
             reply == json!({"jsonrpc": "2.0", "id": id, "result": reply["result"]}),
             "unexpected MCP response to {operation}: {reply}"
         );
-        assert_refusal(&reply["result"], mcp_error)
+        assert_refusal(&reply["result"], UNKNOWN_TOOL)
             .with_context(|| format!("MCP refusal for {operation}"))?;
-
-        // JSON HTTP validates the configured header but only MCP projects it
-        // into selection. Name the same index in JSON read arguments as well.
-        let mut arguments = arguments;
-        if operation != "list_scopes" {
-            arguments["index_ids"] = json!([index]);
-        }
-        let reply = common::block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(15),
-                json_tool(&host, &index, operation, &arguments),
-            )
-            .await?
-        })?;
-        assert_refusal(&reply, SCOPED_UNAVAILABLE)
+        let (status, reply) = json(Some(&index), operation, &arguments)?;
+        assert_eq!(status, hyper::StatusCode::NOT_FOUND, "{operation}: {reply}");
+        assert_refusal(&reply, UNKNOWN_TOOL)
             .with_context(|| format!("JSON HTTP refusal for {operation}"))?;
     }
+    // Both transports give an agent the same evidence of the configured folder.
+    let find = json!({"query": "write_payout_row", "path": ["exporter"], "kind": "definition"});
+    let reply = mcp.request(
+        5,
+        "tools/call",
+        json!({"name": "search", "arguments": find}),
+    )?;
+    let (status, found) = json(Some(&index), "search", &find)?;
+    assert_eq!(status, hyper::StatusCode::OK, "{found}");
+    let found = content(&found)?;
+    assert_eq!(content(&reply["result"])?, found);
+    let rows = found["result"]["output"]["results"]
+        .as_array()
+        .with_context(|| format!("no search output: {found}"))?;
+    ensure!(
+        !rows.is_empty(),
+        "the configured folder has no evidence: {found}"
+    );
+    for row in rows {
+        ensure!(
+            row["path"]
+                .as_str()
+                .is_some_and(|path| path.starts_with("exporter/")),
+            "a result from outside the place: {row}"
+        );
+    }
+    // Without a configured scope this route selects nothing.
+    let (status, refused) = json(None, "search", &find)?;
+    assert_eq!(status, hyper::StatusCode::OK, "{refused}");
+    assert_refusal(&refused, SCOPED_UNAVAILABLE)?;
     mcp.close()?;
     Ok(())
 }
 
-async fn json_tool(host: &str, index: &str, operation: &str, arguments: &Value) -> Result<Value> {
+async fn json_tool(
+    host: &str,
+    scope: Option<&str>,
+    operation: &str,
+    arguments: &Value,
+) -> Result<(hyper::StatusCode, Value)> {
     let stream = tokio::net::TcpStream::connect(host).await?;
     let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
-    let request = hyper::Request::post(format!("/api/v1/tools/{operation}"))
-        .header("host", host)
-        .header("x-airk-scope", index)
+    let mut request =
+        hyper::Request::post(format!("/api/v1/tools/{operation}")).header("host", host);
+    if let Some(scope) = scope {
+        request = request.header("x-airk-scope", scope);
+    }
+    let request = request
         .header("content-type", "application/json")
         .header("accept", "application/json")
         .header("connection", "close")
@@ -732,17 +772,13 @@ async fn json_tool(host: &str, index: &str, operation: &str, arguments: &Value) 
     let (result, ()) = tokio::try_join!(
         async move {
             let response = sender.send_request(request).await?;
-            ensure!(
-                response.status() == hyper::StatusCode::OK,
-                "JSON transport error: {}",
-                response.status()
-            );
+            let status = response.status();
             let bytes = Limited::new(response.into_body(), 16 * 1024)
                 .collect()
                 .await
                 .map_err(|error| anyhow::anyhow!("bounded JSON tool response: {error}"))?
                 .to_bytes();
-            Ok(serde_json::from_slice(&bytes)?)
+            Ok((status, serde_json::from_slice(&bytes)?))
         },
         async { connection.await.map_err(anyhow::Error::from) },
     )?;
@@ -750,7 +786,7 @@ async fn json_tool(host: &str, index: &str, operation: &str, arguments: &Value) 
 }
 
 fn assert_refusal(result: &Value, (code, message): (&str, &str)) -> Result<()> {
-    let expected = json!({"error": {"code": code, "message": message}});
+    let expected = json!({"error": {"code": code, "message": message, "retryable": false}});
     let text = result
         .pointer("/content/0/text")
         .and_then(Value::as_str)
@@ -771,80 +807,6 @@ fn assert_refusal(result: &Value, (code, message): (&str, &str)) -> Result<()> {
         "unexpected tool refusal envelope: {result}"
     );
     Ok(())
-}
-
-#[test]
-fn trim_t02_windows_agent_transport_preflight() -> Result<()> {
-    use airk_https::http_backend::{OpenHooks, open_factory};
-    use airk_mcp::{
-        remote::{ReadSessionFactory, ReadSessionPreferences},
-        response::ResponseMode,
-    };
-
-    let mut names: Vec<_> = airk_mcp::open::agent_catalog()
-        .into_iter()
-        .map(|tool| tool.name.into_owned())
-        .collect();
-    names.sort_unstable();
-    assert_eq!(
-        names,
-        [
-            "airk_help",
-            "find_code",
-            "read_document",
-            "read_work",
-            "related_code",
-            "trail_query",
-        ]
-    );
-
-    const INDEX: &str = "idx_05050505050505050505050505050505";
-    common::block_on(async {
-        let backend = open_factory(OpenHooks {
-            reader: std::sync::Arc::new(|read| {
-                Box::pin(async move {
-                    match read.tool.as_str() {
-                        "list_scopes" => assert!(read.index_names.is_empty()),
-                        "search_passages" | "find_code" => assert_eq!(read.index_names, [INDEX]),
-                        name => panic!("unexpected JSON read route {name}"),
-                    }
-                    assert!(read.configured_scope.is_none());
-                    ControlResponse::Failure {
-                        code: "scoped_read_unavailable".into(),
-                    }
-                })
-            }),
-        })()?;
-        let session = ReadSessionFactory::default().session(
-            backend,
-            ReadSessionPreferences {
-                response_mode: ResponseMode::Full,
-                client: ClientFamily::Unknown,
-            },
-        );
-        for (name, args) in [
-            ("list_scopes", json!({})),
-            (
-                "search_passages",
-                json!({"query":"submitted_at", "mode":"lexical", "index_ids":[INDEX]}),
-            ),
-            (
-                "find_code",
-                json!({"query":"write_payout_row", "kind":"definition", "index_ids":[INDEX]}),
-            ),
-        ] {
-            let result = session
-                .call_read(
-                    name.into(),
-                    args.as_object().context("arguments")?.clone(),
-                    Default::default(),
-                )
-                .await
-                .map_err(|error| anyhow::anyhow!("JSON route {name}: {error:?}"))?;
-            assert_refusal(&serde_json::to_value(result)?, SCOPED_UNAVAILABLE)?;
-        }
-        Ok(())
-    })
 }
 
 fn owner_positive_control(service: &I4Service, index: IndexId, digest: &str) -> Result<()> {

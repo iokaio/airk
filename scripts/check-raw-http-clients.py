@@ -226,9 +226,9 @@ def verify_catalog(catalog, mcp_catalog):
 
 
 def verify_http_refusal(status, body):
-    if (status != 404 or not isinstance(body, dict) or body.get("schema") != "airk.local-api-error/1"
-            or not isinstance(body.get("error"), dict) or body["error"].get("code") != "read_tool_not_found"):
-        raise AssertionError("Unknown/mutation route did not return the native read_tool_not_found refusal")
+    """An unknown tool answers 404 with the complete tool result, as on every agent route."""
+    if status != 404 or native_body(body, require_envelope=True) != transport.UNKNOWN_AGENT_TOOL or body.get("isError") is not True:
+        raise AssertionError("Unknown/mutation route did not return the native unknown_tool refusal")
 
 
 def verify_relocated(previous, current):
@@ -405,7 +405,7 @@ def qualify(runtime, report):
                                                             "workspace": workspace, **observed})
                             save()
                         for tool in ("missing_fixture_tool", "index"):
-                            http_attempt = {"phase":phase,"tool":tool,"arguments":{},"expected":{"status":404,"schema":"airk.local-api-error/1","code":"read_tool_not_found"},"examples":{}}
+                            http_attempt = {"phase":phase,"tool":tool,"arguments":{},"expected":{"status":404,"code":"unknown_tool"},"examples":{}}
                             receipt.setdefault("http_attempts", []).append(http_attempt)
                             save()
                             try:

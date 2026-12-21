@@ -127,8 +127,21 @@ fn personal_skill_operations_are_not_mcp_commands() {
     ] {
         let error = Cli::try_parse_from(["airk", "mcp", "call", operation])
             .err()
-            .expect("the CLI must refuse the operation");
-        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
+            .expect("the call needs its input");
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
+
+        let cli = Cli::try_parse_from(["airk", "mcp", "call", operation, "--input", "-"]).unwrap();
+        let Command::Mcp {
+            command: super::super::mcp::McpCommand::Call { tool, .. },
+        } = cli.command
+        else {
+            panic!("expected a parsed MCP call");
+        };
+        let refused = airk_core::agent_tools::accept(&tool, &Default::default()).unwrap_err();
+        assert_eq!(refused.code, "unknown_tool");
     }
 }
 

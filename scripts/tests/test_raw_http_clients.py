@@ -147,6 +147,7 @@ class RawHttpClientContracts(unittest.TestCase):
         refused = {"error": {"code": "scope_required", "message":
                              "Ask the user to run airk mcp connect <client> --in <folder or group>, or to save a workspace default "
                              "with airk group default --workspace <path> --in <folder or group>. From the CLI, pass --in."}}
+        unknown = RawCaseIntentControls.envelope(CAMPAIGN.transport.UNKNOWN_AGENT_TOOL, True)
         def result(tool, arguments):
             if "workspace" in arguments:
                 return {"content": [{"type": "text", "text": json.dumps(refused)}], "structuredContent": refused, "isError": True}
@@ -277,7 +278,7 @@ class RawHttpClientContracts(unittest.TestCase):
                     body = {"error":{"code":"invalid_query_scope_arguments","retryable":False},"future":{"original":"retained"}}
                     return {"isError":True,"content":[{"type":"text","text":json.dumps(body)}],"structuredContent":body}
                 if tool in ("index", "missing_fixture_tool"):
-                    raise CAMPAIGN.transport.HttpRefused(404, {"schema":"airk.local-api-error/1","error": {"code": "read_tool_not_found"}})
+                    raise CAMPAIGN.transport.HttpRefused(404, unknown)
                 return result(tool, self.scoped(tool, arguments))
 
             def close(self):
@@ -299,7 +300,7 @@ class RawHttpClientContracts(unittest.TestCase):
         def invoke(_command, _flags, _control, tool, arguments, _environment, *, index=None, workspace=None):
             assert (index is None) == (tool is None or workspace is not None)
             scoped = {**arguments, "workspace": workspace} if workspace is not None else {**(arguments or {}), "index_ids": [index]}
-            body = catalog if tool is None else ({"schema":"airk.local-api-error/1","error": {"code": "read_tool_not_found"}}
+            body = catalog if tool is None else (unknown
                     if tool in ("index", "missing_fixture_tool") else result(tool, scoped))
             return {"exit_code": int(tool in ("index", "missing_fixture_tool") or body.get("isError", False)), "body": body}
 
@@ -416,18 +417,19 @@ class RawCaseIntentControls(unittest.TestCase):
             CAMPAIGN.verify_case_reply("search_passages", {}, False, self.envelope({"hits":[]}), "idx", "sentinel")
 
     def test_unknown_route_refusal_cannot_be_substituted_with_service_or_auth_failure(self):
-        CAMPAIGN.verify_http_refusal(404, {"schema":"airk.local-api-error/1","error":{"code":"read_tool_not_found"},"future":"retained"})
-        for status, body in [(503,{"error":{"code":"service_unavailable"}}),(401,{"error":{"code":"auth_required"}}),(404,{"schema":"airk.local-api-error/1","error":{"code":"unknown_tool"}}),
-                             (404,{"error":{"code":"read_tool_not_found"}}),(404,{"schema":"another-schema","error":{"code":"read_tool_not_found"}}),
-                             (404,{"schema":"airk.local-api-error/1","error":{"code":"another_error"}})]:
+        unknown = {"error":{"code":"unknown_tool","message":"AIRK has these tools: project_overview, search, read_source, airk_help.","retryable":False}}
+        CAMPAIGN.verify_http_refusal(404, self.envelope(unknown, True))
+        for status, body in [(503,self.envelope(unknown, True)),(404,unknown),(404,self.envelope(unknown)),
+                             (404,{"schema":"airk.local-api-error/1","error":{"code":"route_not_found"}}),
+                             (404,self.envelope({"error":{"code":"scoped_read_unavailable","retryable":False}}, True))]:
             with self.subTest(status=status), self.assertRaises(AssertionError):
                 CAMPAIGN.verify_http_refusal(status, body)
 
     def test_raw_refusal_expectation_is_bound_to_the_native_router_source(self):
         # Independent literal tripwire: mocked responses cannot invent the native error.
-        source = (CAMPAIGN.ROOT / "crates/airk-mcp/src/remote/http.rs").read_text(encoding="utf-8")
-        self.assertRegex(source, r'ReadCallError::UnknownTool\)\s*=>\s*error\(StatusCode::NOT_FOUND,\s*"read_tool_not_found"\)')
-        self.assertIn('json!({"schema":"airk.local-api-error/1","error":{"code":code}})', source)
+        source = (CAMPAIGN.ROOT / "crates/airk-core/src/agent_tools.rs").read_text(encoding="utf-8")
+        self.assertIn('code: "unknown_tool".into()', source)
+        self.assertIn('AIRK has these tools: {}.', source)
 
     def test_source_bytes_and_inconsistent_full_result_copies_are_not_accepted(self):
         body = {"error":{"code":"scoped_read_unavailable","retryable":False},"future":"outside-sentinel"}

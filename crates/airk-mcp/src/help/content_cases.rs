@@ -39,17 +39,7 @@ const PUBLIC_NAMES: &[(&str, &[&str])] = &[
             "airk_help",
         ],
     ),
-    (
-        "tools",
-        &[
-            "find_code",
-            "related_code",
-            "airk_help",
-            "trail_query",
-            "read_work",
-            "read_document",
-        ],
-    ),
+    ("tools", &["project_overview", "read_source", "airk_help"]),
 ];
 
 #[test]

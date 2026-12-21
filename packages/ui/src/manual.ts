@@ -16,8 +16,8 @@ export type SectionId = 'getting-started' | 'indexing' | 'searching' | 'architec
 export const SECTIONS: readonly { id: SectionId; title: string; topics: readonly string[] }[] = [
   { id: 'getting-started', title: 'Getting started', topics: ['getting-started', 'installation', 'existing-vsix', 'portable', 'upgrades', 'upgrade-installer', 'upgrade-portable', 'upgrade-vsix', 'repair', 'uninstall-airk', 'privacy', 'about-ioka', 'about-inspiration'] },
   { id: 'indexing', title: 'Indexing', topics: ['indexing', 'index-exclude', 'ignore-files', 'index-watching', 'index-move', 'index-remove', 'groups'] },
-  { id: 'searching', title: 'Searching', topics: ['searching', 'search-hide-files', 'search-file-types', 'search-citations'] },
-  { id: 'architecture', title: 'Architecture', topics: ['architecture', 'map-change'] },
+  { id: 'searching', title: 'Searching', topics: ['searching', 'search-hide-files', 'search-file-types', 'search-citations', 'verify-outcomes'] },
+  { id: 'architecture', title: 'Architecture', topics: ['architecture', 'map-change', 'map-rules'] },
   { id: 'requirements', title: 'Requirements', topics: ['requirements', 'read-document'] },
   { id: 'scripting', title: 'CLI and scripting', topics: ['scripting', 'moving-to-1-10'] },
   { id: 'mcp', title: 'MCP tools', topics: ['mcp', 'sharing'] },

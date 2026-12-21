@@ -323,19 +323,19 @@ fn a_resumed_overview_reports_a_change_and_not_what_is_missing() {
     let code = |stopped: Option<Stopped>| stopped.map(|error| error.code);
     let missing = EvidenceRefused::LocationNotFound;
     let (owner, agent) = (Reader { agent: false }, Reader { agent: true });
-    assert_eq!(code(moved(&resumed, &digest, missing)), None);
+    assert_eq!(code(moved(&resumed, &digest, &owner, missing)), None);
     assert_eq!(code(lost(&resumed, &digest, &owner)), None);
     resumed.continuation =
         Some(read_continuation::issue(&digest, &Sha256Digest::from_bytes([5; 32]), 8).unwrap());
     let stale = Some("stale_continuation".to_owned());
-    assert_eq!(code(moved(&resumed, &digest, missing)), stale);
+    assert_eq!(code(moved(&resumed, &digest, &owner, missing)), stale);
     assert_eq!(code(lost(&resumed, &digest, &owner)), stale);
     assert_eq!(code(lost(&resumed, &digest, &agent)), None);
     // The token of another request is judged before the missing place.
     let other = Sha256Digest::from_bytes([9; 32]);
     resumed.continuation = Some(read_continuation::issue(&other, &digest, 8).unwrap());
     let mismatch = Some("continuation_mismatch".to_owned());
-    assert_eq!(code(moved(&resumed, &digest, missing)), mismatch);
+    assert_eq!(code(moved(&resumed, &digest, &owner, missing)), mismatch);
 }
 
 /// What folder 1 answered from: a publication by its generation, none yet, or

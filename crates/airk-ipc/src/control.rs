@@ -175,6 +175,9 @@ fn native_read(
         ControlMethod::ToolsCall {
             tool, read_attempt, ..
         } => Some((tool, *read_attempt)),
+        ControlMethod::AgentTool {
+            name, read_attempt, ..
+        } => Some((name, Some(*read_attempt))),
         ControlMethod::LocationTree { request } => Some((
             airk_core::location_tree::TREE_OPERATION,
             Some(request.read_attempt),

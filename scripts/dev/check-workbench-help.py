@@ -13,7 +13,7 @@ FIXTURE = "fixtures/split/workbench_help/coverage.json"
 MANIFEST = "packages/ui/generated/help-manifest.json"
 NATIVE = "crates/airk-mcp/src/help/content.json"
 COMMANDS = "crates/airk-mcp/src/help/cli_commands.json"
-TOOLS = "fixtures/split/catalog/public_tool_names.json"
+TOOLS = "fixtures/split/agents/agent_tools.json"
 PAGES = "packages/contracts-gen/i3.routes.ts"
 
 
@@ -36,7 +36,7 @@ def production_roster(root, native):
     return {
         "browser_page": browser_pages(root),
         "cli_command": [path for path in parser if path],
-        "mcp_tool": read_json(root, TOOLS)["mcp_tools"],
+        "mcp_tool": [tool["name"] for tool in read_json(root, TOOLS)["tools"]],
     }
 
 

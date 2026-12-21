@@ -692,10 +692,7 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             "tools/call",
             json!({"name":"index_status","arguments":{}}),
         )?;
-        assert_eq!(
-            unsupported["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
-            "{unsupported}"
-        );
+        common::http::assert_open_read_refused(&unsupported)?;
         Ok(())
     })();
     service.shutdown_reviewed()?;

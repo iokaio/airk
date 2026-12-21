@@ -99,6 +99,33 @@ class ResponseEvidenceTests(unittest.TestCase):
         self.assertEqual(original, {"query": "q"})
         self.assertIs(HTTP.scoped_arguments("search", original, {}), original)
 
+    def test_a_configured_folder_travels_as_a_header_and_never_as_an_argument(self):
+        client = object.__new__(HTTP.McpClient)
+        client.scope, client.configured = {}, "idx_fixture"
+        self.assertEqual(client.connection_headers(), {"X-AIRK-Scope": "idx_fixture"})
+        request = {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "search", "arguments": {"query": "q"}}}
+        self.assertIs(client.with_scope(request), request)
+
+    def test_an_agent_reply_is_one_object_in_its_two_forms_and_nothing_else(self):
+        def envelope(body, **fields):
+            return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body,
+                    "isError": "error" in body, **fields}
+        found = {"result": {"op": "search"}}
+        self.assertEqual(HTTP.agent_reply(envelope(found)), found)
+        self.assertEqual(HTTP.agent_reply(envelope(HTTP.AGENT_UNAVAILABLE)), HTTP.AGENT_UNAVAILABLE)
+        whole = envelope(HTTP.AGENT_UNAVAILABLE)
+        for name, reply in {
+                "evidence in the text": {**whole, "content": envelope(found)["content"]},
+                "evidence in the structured body": {**whole, "structuredContent": found},
+                "no structured body": {key: value for key, value in whole.items() if key != "structuredContent"},
+                "a second block": {**whole, "content": whole["content"] * 2},
+                "metadata": {**whole, "_meta": {"scope": "Payments"}},
+                "a refusal as success": {**whole, "isError": False},
+                "an answer as failure": envelope(found, isError=True),
+                "no text": {**whole, "content": []}}.items():
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "two forms"):
+                HTTP.agent_reply(reply)
+
     def test_scope_value_requires_bounded_names_or_an_absolute_workspace(self):
         self.assertEqual(HTTP.scope_value(index_ids=["a", "b"]), {"index_ids": ["a", "b"]})
         self.assertEqual(HTTP.scope_value(index_set_ids=["s"]), {"index_set_ids": ["s"]})

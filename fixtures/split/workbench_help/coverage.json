@@ -42,10 +42,13 @@
     {"kind": "cli_command", "id": "mcp test", "topic": "agents", "section": "test-the-connection"},
     {"kind": "cli_command", "id": "mcp access", "topic": "sharing", "section": "choose-what-agents-can-read"},
     {"kind": "cli_command", "id": "mcp access list", "topic": "sharing", "section": "choose-what-agents-can-read"},
+    {"kind": "cli_command", "id": "mcp call", "topic": "mcp", "section": "agent-tools-and-the-local-address"},
     {"kind": "cli_command", "id": "mcp config", "topic": "agents", "section": "connect-a-coding-agent"},
     {"kind": "cli_command", "id": "mcp connect", "topic": "agents", "section": "connect-a-coding-agent"},
+    {"kind": "cli_command", "id": "mcp describe", "topic": "mcp", "section": "agent-tools-and-the-local-address"},
     {"kind": "cli_command", "id": "mcp disconnect", "topic": "agents", "section": "connect-a-coding-agent"},
     {"kind": "cli_command", "id": "mcp status", "topic": "mcp", "section": "agent-tools-and-the-local-address"},
+    {"kind": "cli_command", "id": "mcp tools", "topic": "mcp", "section": "agent-tools-and-the-local-address"},
     {"kind": "cli_command", "id": "open", "topic": "service", "section": "start-stop-and-check-the-service"},
     {"kind": "cli_command", "id": "overview", "topic": "architecture", "section": "see-how-a-project-fits-together"},
     {"kind": "cli_command", "id": "read", "topic": "read-document", "section": "read-word-excel-and-powerpoint-files"},
@@ -68,12 +71,10 @@
     {"kind": "cli_command", "id": "skills update", "topic": "skills", "section": "use-the-airk-skills"},
     {"kind": "cli_command", "id": "verify", "topic": "search-citations", "section": "check-and-copy-a-citation"},
     {"kind": "cli_command", "id": "version", "topic": "cli", "section": "cli-scope-and-invocation"},
-    {"kind": "mcp_tool", "id": "find_code", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
-    {"kind": "mcp_tool", "id": "related_code", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
-    {"kind": "mcp_tool", "id": "airk_help", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
-    {"kind": "mcp_tool", "id": "trail_query", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
-    {"kind": "mcp_tool", "id": "read_work", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
-    {"kind": "mcp_tool", "id": "read_document", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"}
+    {"kind": "mcp_tool", "id": "project_overview", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
+    {"kind": "mcp_tool", "id": "search", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
+    {"kind": "mcp_tool", "id": "read_source", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"},
+    {"kind": "mcp_tool", "id": "airk_help", "topic": "tools", "section": "mcp-tool-discovery-and-arguments"}
   ],
   "gaps": []
 }

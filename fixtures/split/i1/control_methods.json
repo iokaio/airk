@@ -3,94 +3,28 @@
   "contract": "docs/split/contracts.md §2.1–§2.3 and §2.8; owner airk_core::service (ControlMethod, ControlResponse). One group per landed C2 variant: exact request and response bytes, the response frame budget and reviewed refusals. Written independently of the code under test.",
   "variants": [
     {
-      "variant": "tools_catalog",
-      "method": "M2",
-      "methods": [
+      "variant": "tools_catalog_removed",
+      "method": "T15 (21 December 2026): ToolsCatalog and its reply no longer decode; the tools of an agent are compiled into every client.",
+      "methods": [],
+      "rejected_methods": [
         {
           "name": "list_with_schemas",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":true}}}}",
-          "response_frame_budget": 1048576,
-          "request_frame_budget": 65536
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":true}}}}"
         },
         {
           "name": "list_names_only",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}}}}",
-          "response_frame_budget": 1048576,
-          "request_frame_budget": 65536
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}}}}"
         },
         {
           "name": "help",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"help\":{\"tool\":\"airk_search\"}}}}",
-          "response_frame_budget": 1048576,
-          "request_frame_budget": 65536
-        },
-        {
-          "name": "other_methods_keep_the_default_budget",
-          "bytes": "\"health\"",
-          "response_frame_budget": 65536,
-          "request_frame_budget": 65536
+          "bytes": "{\"tools_catalog\":{\"detail\":{\"help\":{\"tool\":\"airk_search\"}}}}"
         }
       ],
-      "rejected_methods": [
-        {
-          "name": "connection_id_null",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}},\"connection_id\":null}}"
-        },
-        {
-          "name": "unknown_detail",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"call\":{\"tool\":\"x\"}}}}"
-        },
-        {
-          "name": "missing_detail",
-          "bytes": "{\"tools_catalog\":{}}"
-        },
-        {
-          "name": "extra_field",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":true}},\"project\":1}}"
-        },
-        {
-          "name": "list_without_schemas",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{}}}}"
-        },
-        {
-          "name": "list_extra_field",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":true,\"limit\":1}}}}"
-        },
-        {
-          "name": "help_tool_not_string",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"help\":{\"tool\":1}}}}"
-        },
-        {
-          "name": "combined_null",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}},\"combined\":null}}"
-        },
-        {
-          "name": "combined_extra_field",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}},\"combined\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"],\"extra\":1}}}"
-        },
-        {
-          "name": "list_for_an_open_connection_removed",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}},\"connection_id\":\"1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c\"}}"
-        },
-        {
-          "name": "removed_list_for_a_combined_session",
-          "bytes": "{\"tools_catalog\":{\"detail\":{\"list\":{\"schemas\":false}},\"combined\":{\"schema\":1,\"context_key\":\"0505050505050505050505050505050505050505050505050505050505050505\",\"namespace\":\"2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_catalog_revision\":4,\"grant_id\":\"grt_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\",\"expected_grant_revision\":3,\"project_ids\":[\"prj_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"],\"index_ids\":[\"idx_2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b\"]}}}"
-        }
-      ],
-      "responses": [
+      "responses": [],
+      "rejected_responses": [
         {
           "name": "document_text_is_kept_exactly",
           "bytes": "{\"status\":\"tools_catalog\",\"document\":\"{\\n  \\\"tools\\\": []\\n}\"}"
-        }
-      ],
-      "rejected_responses": [
-        {
-          "name": "document_not_text",
-          "bytes": "{\"status\":\"tools_catalog\",\"document\":{\"tools\":[]}}"
-        },
-        {
-          "name": "extra_field",
-          "bytes": "{\"status\":\"tools_catalog\",\"document\":\"{}\",\"truncated\":false}"
         }
       ]
     },
@@ -274,6 +208,12 @@
       "variant": "lifecycle_status",
       "method": "U87",
       "methods": [
+        {
+          "name": "other_methods_keep_the_default_budget",
+          "bytes": "\"health\"",
+          "response_frame_budget": 65536,
+          "request_frame_budget": 65536
+        },
         {
           "name": "status",
           "bytes": "\"lifecycle_status\"",

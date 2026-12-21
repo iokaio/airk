@@ -187,3 +187,32 @@ async fn native_worker_proof_is_typed_preflight_only_and_legacy_does_not_mint_it
     tools.close().await?;
     Ok(())
 }
+
+#[test]
+fn agent_tool_limits_follow_the_native_operations() {
+    for (tool, native, allowance, limit) in [
+        ("project_overview", "overview", 125, Some(120)),
+        ("search", "find_code", 125, Some(120)),
+        ("read_source", "read_document", 5, Some(5)),
+        ("airk_help", "help", 125, None),
+    ] {
+        let allowance = Duration::from_secs(allowance);
+        assert_eq!(
+            airk_core::read_attempt::read_budget_for_tool(tool),
+            allowance
+        );
+        assert_eq!(
+            airk_core::read_attempt::read_budget_for_tool(native),
+            allowance
+        );
+        assert_eq!(evidence_limit(tool), limit.map(Duration::from_secs));
+        assert_eq!(evidence_limit(tool), evidence_limit(native));
+        let call = ReadAttemptContext::new(
+            Instant::now() + Duration::from_secs(300),
+            Default::default(),
+        )
+        .for_call(tool);
+        assert_eq!(call.read_ceiling(), allowance);
+        assert!(call.deadline() <= Instant::now() + allowance);
+    }
+}

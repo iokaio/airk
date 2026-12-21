@@ -276,7 +276,15 @@ pub(super) async fn response(
     audience: ReadAudience,
 ) -> ControlResponse {
     // The steps below nest, so each deep one lives on the heap.
-    let answer = Box::pin(read(state, &request, None, 0, &context, audience)).await;
+    let answer = Box::pin(read(
+        state,
+        &request,
+        None,
+        Shape::Native,
+        &context,
+        audience,
+    ))
+    .await;
     match deliverable(&context, answer) {
         Ok(reply) => ControlResponse::EvidenceRead {
             reply: Box::new(reply),
@@ -811,9 +819,33 @@ struct Call<'a> {
     /// What the reference of the request names. Its text was judged; whether
     /// the reader may see any of it was not.
     cited: Option<&'a EvidenceReference>,
-    /// What the native reply may take.
+    /// What the reply may take after reserving any legacy schema field.
     max_bytes: u64,
+    shape: Shape,
     context: &'a ReadAttemptContext,
+}
+
+/// How a reply leaves this executor. Its byte limit applies to that form.
+#[derive(Clone, Copy)]
+enum Shape {
+    Native,
+    /// A legacy tool reply with its extra schema field.
+    Legacy(u64),
+    /// An agent's reply, without the read context.
+    Agent,
+}
+
+impl Call<'_> {
+    /// What the native reply around `context` may take.
+    fn room(&self, context: &ReadContext) -> Result<u64, Stopped> {
+        Ok(match self.shape {
+            Shape::Native | Shape::Legacy(_) => self.max_bytes,
+            Shape::Agent => {
+                let context = serde_json::to_vec(context).map_err(|error| failed(&error.into()))?;
+                self.max_bytes + (r#","context":"#.len() + context.len()) as u64
+            }
+        })
+    }
 }
 
 /// The refusals that say nothing about any evidence: the fixed scope refusal,
@@ -825,13 +857,11 @@ fn evidence_free(error: &EvidenceReadError) -> bool {
         || error.retry_after_ms.is_some()
 }
 
-/// `shape_bytes` is what the caller's old tool shape adds to the reply. It
-/// counts towards the byte limit.
 async fn read(
     state: &Arc<State>,
     request: &EvidenceReadRequest,
     held: Option<&Held>,
-    shape_bytes: u64,
+    shape: Shape,
     context: &ReadAttemptContext,
     audience: ReadAudience,
 ) -> Result<EvidenceReadReply, Stopped> {
@@ -935,7 +965,11 @@ async fn read(
         request_digest: &request_digest,
         reader: &reader,
         cited: cited.as_ref(),
-        max_bytes: limits.max_bytes.saturating_sub(shape_bytes),
+        max_bytes: match shape {
+            Shape::Legacy(bytes) => limits.max_bytes.saturating_sub(bytes),
+            _ => limits.max_bytes,
+        },
+        shape,
         context,
     };
     let mut evaluated = Evaluated::default();
@@ -1146,6 +1180,22 @@ fn unproven(
         reader,
         ..
     } = call;
+    if reader.agent {
+        if call.names_place() && evaluated.silent() {
+            return stop(EvidenceRefused::ScopedReadUnavailable);
+        }
+        let refusal = match &refused {
+            Unresolved::Selection(refusal) | Unresolved::Location(refusal) => refusal,
+        };
+        if matches!(
+            refusal.code,
+            EvidenceRefused::LocationNotFound
+                | EvidenceRefused::RepositoryNotFound
+                | EvidenceRefused::RepositoryUnresolved
+        ) {
+            return reader.refuse(refusal.code);
+        }
+    }
     let sent = request.context.as_ref();
     let changed = |sent| match &request.operation {
         EvidenceOperation::Search(_)
@@ -1194,9 +1244,8 @@ fn unproven(
                 }
             })
         }
-        Unresolved::Location(refused) => {
-            moved(request, request_digest, refused.code).unwrap_or_else(|| reader.resolve(refused))
-        }
+        Unresolved::Location(refused) => moved(request, request_digest, reader, refused.code)
+            .unwrap_or_else(|| reader.resolve(refused)),
     }
 }
 
@@ -1233,8 +1282,12 @@ fn lost(
 fn moved(
     request: &EvidenceReadRequest,
     request_digest: &Sha256Digest,
+    reader: &Reader,
     code: EvidenceRefused,
 ) -> Option<Stopped> {
+    if reader.agent {
+        return None;
+    }
     let token = page_token(request)?;
     matches!(
         code,
@@ -1337,8 +1390,18 @@ fn superseded(
     let Some(token) = page_token(request) else {
         return Ok(None);
     };
+    let refuse = |refused| {
+        let code = match refused {
+            ContinuationRefused::Mismatch if reader.agent => EvidenceRefused::StaleContinuation,
+            refused => refused.into(),
+        };
+        reader.refuse(code)
+    };
     let Some(state) = now.state(scope) else {
-        return Ok(None);
+        // Request binding is independent of whether all publications answered.
+        return Ok(read_continuation::position(token, request_digest)
+            .err()
+            .map(refuse));
     };
     if answer.is_none() && matches!(request.operation, EvidenceOperation::Map(_)) {
         // No rule ran to an end, and a refusal of the read comes next.
@@ -1349,11 +1412,57 @@ fn superseded(
     Ok(
         read_continuation::resume(token, request_digest, &state, deepest)
             .err()
-            .map(|refused| reader.refuse(refused.into())),
+            .map(refuse),
     )
 }
 
 impl Call<'_> {
+    fn names_place(&self) -> bool {
+        let locations = &self.request.locations;
+        locations.include.is_some()
+            || !locations.exclude.is_empty()
+            || match &self.request.operation {
+                EvidenceOperation::Read(_) | EvidenceOperation::Verify(_) => true,
+                EvidenceOperation::Overview(input) => input.active_path.is_some(),
+                EvidenceOperation::Map(input) => {
+                    airk_kernel::change_map::names_path(&input.subject)
+                }
+                EvidenceOperation::Search(_) => false,
+            }
+    }
+
+    /// A typed place needs an answer from the member that could hold it.
+    /// An agent cannot learn why a place could not be proved.
+    fn require_places(&self, resolved: &Resolved, evaluated: &Evaluated) -> Result<(), Stopped> {
+        if !self.reader.agent {
+            return Ok(());
+        }
+        let selection = &resolved.resolution;
+        let map_path = matches!(
+            &self.request.operation,
+            EvidenceOperation::Map(input) if airk_kernel::change_map::names_path(&input.subject)
+        );
+        let unanswered = selection.members.iter().any(|read| {
+            let id = read.index.id;
+            let typed = map_path
+                || selection
+                    .target
+                    .as_ref()
+                    .is_some_and(|at| at.index_id == id)
+                || !read.included.is_empty()
+                || !read.excluded.is_empty()
+                || !read.repositories.is_empty();
+            typed
+                && !evaluated.folders.get(&id).is_some_and(|folder| {
+                    folder.silent.is_none() && matches!(folder.answered, Some(Some(_)))
+                })
+        });
+        if unanswered || !selection.unproved.is_empty() {
+            return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+        }
+        Ok(())
+    }
+
     fn superseded(
         &self,
         scope: Sha256Digest,
@@ -1372,11 +1481,15 @@ impl Call<'_> {
     /// Where the page that this read shows begins, before its token's state is
     /// judged.
     fn start(&self) -> Result<u32, Stopped> {
-        page_token(self.request)
-            .map_or(Ok(0), |token| {
-                start(token, self.request_digest, deepest(&self.request.operation))
-            })
-            .map_err(|refused| self.reader.refuse(refused.into()))
+        let Some(token) = page_token(self.request) else {
+            return Ok(0);
+        };
+        match start(token, self.request_digest, deepest(&self.request.operation)) {
+            // The agent's page binding is judged only after proving its place.
+            Err(ContinuationRefused::Mismatch) if self.reader.agent => Ok(0),
+            Err(refused) => Err(self.reader.refuse(refused.into())),
+            Ok(position) => Ok(position),
+        }
     }
 
     /// What one folder is asked.
@@ -1767,7 +1880,6 @@ async fn search(
         request,
         request_digest,
         reader,
-        max_bytes,
         ..
     } = call;
     let start = call.start()?;
@@ -1799,15 +1911,25 @@ async fn search(
         };
         pages.push((read, page));
     }
-    // Every answer is compared with what the caller names before the refusal of
-    // any member is chosen.
+    if reader.agent
+        && let Some(code) = refused
+    {
+        return Err(reader.refuse(code));
+    }
+    call.require_places(resolved, evaluated)?;
+    // An owner can learn that their earlier page changed even when a member
+    // refused. An agent needs a resolved place before learning page state.
     if let Some(changed) = call.superseded(resolved.scope, evaluated, None)? {
         return Err(changed);
     }
     if let Some(code) = refused {
-        return Err(moved(request, request_digest, code).unwrap_or_else(|| reader.refuse(code)));
+        return Err(
+            moved(request, request_digest, reader, code).unwrap_or_else(|| reader.refuse(code))
+        );
     }
-    if let Some(unanswered) = evaluated.unanswered() {
+    if !reader.agent
+        && let Some(unanswered) = evaluated.unanswered()
+    {
         return Err(unanswered);
     }
     let read_context = evaluated.context(resolved.scope);
@@ -1835,6 +1957,7 @@ async fn search(
         gaps.insert(CoverageGap::Restricted {});
     }
     let status = status(resolved, &observed(&pages), gaps)?;
+    let max_bytes = call.room(&read_context)?;
     fit(
         EvidenceReadReply {
             status,
@@ -2110,10 +2233,10 @@ const MEMBER_ENVELOPE_BYTES: u64 = 1024;
 /// and context that this read will report around them. A limit that leaves
 /// nothing is too small for this selection.
 fn payload_bytes(
+    call: Call<'_>,
     resolved: &Resolved,
     read: &ResolvedRead,
     unproved: &[CoverageGap],
-    max_bytes: u64,
 ) -> Result<u64, Stopped> {
     let longest = RevisionToken {
         incarnation: resolved.worker.namespace,
@@ -2134,6 +2257,7 @@ fn payload_bytes(
             revision: Some(longest),
         }],
     };
+    let max_bytes = call.room(&context)?;
     let around = serde_json::to_vec(&(status, context))
         .map_err(|error| failed(&error.into()))?
         .len() as u64;
@@ -2545,7 +2669,7 @@ pub(super) async fn tool(
         state,
         &request,
         Some(&held),
-        legacy.shape_bytes(),
+        Shape::Legacy(legacy.shape_bytes()),
         &context,
         audience,
     ))
@@ -2924,6 +3048,7 @@ pub(super) use airk_mcp::response::evidence_failure as tool_failure;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub(super) mod delivery_gate;
 
+pub(super) mod agent;
 mod map;
 mod overview;
 mod passage;

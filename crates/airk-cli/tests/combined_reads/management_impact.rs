@@ -371,13 +371,9 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
 
     let mut public = McpSession::start_scope(fixture, http::Scope::indexes([fixture.indexes[2]]))?;
     let catalog = public.request(71, "tools/list", json!({}))?;
-    let tools = listed_tools(&catalog)?;
-    assert!(tools.iter().any(|tool| tool == "related_code"));
-    assert!(
-        !tools
-            .iter()
-            .any(|tool| matches!(tool.as_str(), "covering_tests" | "review_changes"))
-    );
+    let mut tools = listed_tools(&catalog)?;
+    tools.sort_unstable();
+    assert_eq!(tools, http::AGENT_TOOLS);
     let related_args =
         json!({"target":"wb_probe","purpose":"trace","detail":true,"response_mode":"full"});
     let public_result = public.call_mcp(72, "related_code", related_args.clone())?;

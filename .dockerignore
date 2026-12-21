@@ -132,6 +132,7 @@ packages/vscode/src/test/fixtures/**
 !fixtures/schema/airk-state-1/usage.supplemental.meta.json
 !fixtures/schema/airk-state-1/usage.supplemental.objects.json
 !fixtures/split/agents/config_cases.json
+!fixtures/split/agents/agent_tools.json
 !fixtures/split/agents/entry_remove_cases.json
 !fixtures/split/agents/open_access.json
 !fixtures/split/catalog/split_grouping.json

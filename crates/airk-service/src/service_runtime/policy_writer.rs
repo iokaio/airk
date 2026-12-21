@@ -47,6 +47,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) enum Form {
     /// `EvidenceRead`: its typed error.
     Evidence,
+    /// `AgentTool`: the tool result with the refusal that an agent receives.
+    AgentTool,
     /// A Find or Read tool call: the channel's fixed refusal, and the typed
     /// error in the tool shape for its own passed deadline.
     EvidenceTool,
@@ -61,6 +63,7 @@ impl Form {
         use airk_core::service::ControlMethod;
         match method {
             ControlMethod::EvidenceRead { .. } => Self::Evidence,
+            ControlMethod::AgentTool { .. } => Self::AgentTool,
             ControlMethod::ToolsCall { tool, .. } if super::evidence_read::is_tool(tool) => {
                 Self::EvidenceTool
             }
@@ -111,13 +114,22 @@ fn refusal(
     let typed = |code: EvidenceRefused| ControlResponse::EvidenceReadFailed {
         error: Box::new(code.error()),
     };
+    let agent = |code: EvidenceRefused| ControlResponse::ToolResult {
+        result: super::evidence_read::agent::refused(code.error()),
+    };
     if context.cancellation().is_cancelled() {
         return None;
     }
-    if std::time::Instant::now() >= context.deadline() {
+    let expired = std::time::Instant::now() >= context.deadline()
+        // The read may have ended by its own limit before that.
+        || context
+            .check_delivery_live()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut);
+    if expired {
         let expired = EvidenceRefused::ReadAttemptExpired;
         return match form {
             Form::Evidence => Some(typed(expired)),
+            Form::AgentTool => Some(agent(expired)),
             Form::EvidenceTool => Some(ControlResponse::ToolResult {
                 result: super::evidence_read::tool_failure(&expired.error()),
             }),
@@ -139,12 +151,12 @@ fn refusal(
         }
         _ => return None,
     };
-    Some(if *form == Form::Evidence {
-        typed(EvidenceRefused::ScopedReadUnavailable)
-    } else {
-        ControlResponse::Failure {
+    Some(match form {
+        Form::Evidence => typed(EvidenceRefused::ScopedReadUnavailable),
+        Form::AgentTool => agent(EvidenceRefused::ScopedReadUnavailable),
+        _ => ControlResponse::Failure {
             code: code.to_owned(),
-        }
+        },
     })
 }
 

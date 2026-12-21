@@ -1,162 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use serde_json::{Value, json};
 mod common;
-use airk_core::service::ToolsCatalogDetail;
 use common::parity::{CLOCK_FIELDS, Parity};
 use std::{
     fs,
     path::Path,
     process::{Command, Output},
 };
-
-fn assert_closed_arguments(schema: &Value, properties: &[&str], required: &[&str]) {
-    assert_eq!(schema["type"], "object");
-    assert_eq!(schema["additionalProperties"], false);
-    let mut actual: Vec<_> = schema["properties"]
-        .as_object()
-        .expect("argument properties")
-        .keys()
-        .map(String::as_str)
-        .collect();
-    actual.sort_unstable();
-    assert_eq!(actual, properties);
-    let mut actual: Vec<_> = schema
-        .get("required")
-        .into_iter()
-        .flat_map(|required| required.as_array().expect("required argument array"))
-        .map(|field| field.as_str().expect("required argument name"))
-        .collect();
-    actual.sort_unstable();
-    assert_eq!(actual, required);
-}
-
-fn argument_definition<'a>(root: &'a Value, schema: &'a Value) -> &'a Value {
-    schema.get("$ref").map_or(schema, |reference| {
-        let reference = reference.as_str().expect("argument schema reference");
-        root.pointer(reference.strip_prefix('#').expect("local schema reference"))
-            .expect("referenced argument definition")
-    })
-}
-
-fn assert_native_addition_arguments(tools: &[Value]) {
-    let schema =
-        |name: &str| &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"];
-    let document = schema("read_document");
-    assert_closed_arguments(
-        document,
-        &[
-            "block",
-            "continuation",
-            "detail",
-            "header",
-            "index",
-            "path",
-            "phrase",
-            "project",
-            "range",
-            "row",
-            "section",
-            "sheet",
-            "slide",
-            "table",
-        ],
-        &["path"],
-    );
-    assert_eq!(
-        document["properties"]["project"]["pattern"],
-        "^[0-9a-f]{64}$"
-    );
-
-    use airk_core::workbench_records::reads::{NativeReadWorkRequest, NativeReadWorkResponse};
-    common::assert_read_work_catalog_schemas::<NativeReadWorkRequest, NativeReadWorkResponse>(
-        tools,
-    );
-    let work = schema("read_work");
-    let variants = work["anyOf"]
-        .as_array()
-        .expect("owner project list and legacy variants");
-    assert_eq!(variants.len(), 2);
-    let project_list = argument_definition(work, &variants[0]);
-    let legacy = argument_definition(work, &variants[1])["anyOf"]
-        .as_array()
-        .expect("single-index list and record variants");
-    assert_eq!(legacy.len(), 2);
-    let list = argument_definition(work, &legacy[0]);
-    for (variant, view) in [(project_list, "project_list"), (list, "list")] {
-        assert_closed_arguments(
-            variant,
-            &[
-                "classes",
-                "cursor",
-                "limit",
-                "max_bytes",
-                "project_id",
-                "retention",
-                "view",
-            ],
-            &["project_id", "view"],
-        );
-        assert_eq!(
-            argument_definition(work, &variant["properties"]["view"])["enum"],
-            json!([view])
-        );
-    }
-    let record = argument_definition(work, &legacy[1]);
-    assert_closed_arguments(
-        record,
-        &["cursor", "limit", "max_bytes", "ref", "view"],
-        &["ref"],
-    );
-    assert_closed_arguments(
-        argument_definition(work, &record["properties"]["ref"]),
-        &["class", "id"],
-        &["class", "id"],
-    );
-
-    let trail = schema("trail_query");
-    assert_closed_arguments(
-        trail,
-        &[
-            "capture",
-            "cursor",
-            "kinds",
-            "limit",
-            "max_bytes",
-            "path",
-            "recording_index",
-            "session",
-            "since",
-            "since_seq",
-            "until",
-        ],
-        &[],
-    );
-    let path = trail["properties"]["path"]["anyOf"]
-        .as_array()
-        .expect("optional trail path");
-    assert_eq!(path.len(), 2);
-    let reference = path
-        .iter()
-        .find(|item| item.get("$ref").is_some())
-        .expect("trail path reference");
-    assert_closed_arguments(
-        argument_definition(trail, reference),
-        &["source_relative_path", "source_root_id"],
-        &["source_relative_path", "source_root_id"],
-    );
-}
-
-/// The native catalog document of a service that holds no folder.
-fn catalog(service: &common::BareService, detail: ToolsCatalogDetail) -> anyhow::Result<Value> {
-    let response = current_native(
-        &service.control,
-        airk_core::service::ControlMethod::ToolsCatalog { detail },
-    )?;
-    let airk_core::service::ControlResponse::ToolsCatalog { document } = response else {
-        anyhow::bail!("catalog refused: {}", serde_json::to_string(&response)?);
-    };
-    Ok(serde_json::from_str(&document)?)
-}
 
 /// The complete native Help envelope of a service that holds no folder.
 fn bare_help_reply(service: &common::BareService, arguments: Value) -> anyhow::Result<Value> {
@@ -177,37 +27,8 @@ fn bare_help(service: &common::BareService, arguments: Value) -> anyhow::Result<
 }
 
 #[test]
-fn the_tool_catalog_answers_without_a_folder_and_exposes_live_schemas() {
+fn help_answers_without_a_folder() {
     let service = common::BareService::start();
-    let list = catalog(&service, ToolsCatalogDetail::List { schemas: true }).unwrap();
-    let tools = list["tools"].as_array().unwrap();
-    common::assert_owner_tool_catalog_names(tools);
-    assert_native_addition_arguments(tools);
-    assert!(tools.iter().any(|tool| tool["name"] == "help"));
-    let query_scope = tools
-        .iter()
-        .find(|tool| tool["name"] == "query_scope")
-        .expect("query scope metadata tool");
-    assert_eq!(query_scope["annotations"]["readOnlyHint"], true);
-    let mut discovery_properties =
-        airk_core::combined_reads::query_scope::schema()["properties"].clone();
-    // Public routing permits only the already configured project binding;
-    // it is consumed by Unified before native grant-bound discovery.
-    discovery_properties["project"] = query_scope["inputSchema"]["properties"]["project"].clone();
-    assert_eq!(discovery_properties["project"]["pattern"], "^[0-9a-f]{64}$");
-    assert_eq!(
-        query_scope["inputSchema"]["properties"],
-        discovery_properties
-    );
-    assert_eq!(query_scope["inputSchema"]["additionalProperties"], false);
-    for field in ["project_ids", "index_ids", "verification", "response_mode"] {
-        assert!(
-            query_scope["inputSchema"]["properties"]
-                .get(field)
-                .is_none(),
-            "discovery must not advertise {field}"
-        );
-    }
     let help = bare_help(&service, json!({})).unwrap();
     let topics: Vec<_> = help["topics"]
         .as_array()
@@ -230,43 +51,6 @@ fn the_tool_catalog_answers_without_a_folder_and_exposes_live_schemas() {
             .as_str()
             .unwrap()
             .contains("--in <FOLDER-OR-GROUP>")
-    );
-    let status = tools
-        .iter()
-        .find(|tool| tool["name"] == "index_status")
-        .unwrap();
-    let description = status["description"].as_str().unwrap();
-    assert!(description.contains("index publication") && description.contains("query_concurrency"));
-    for tool in tools {
-        let tool_name = tool["name"].as_str().unwrap().to_owned();
-        let help = catalog(&service, ToolsCatalogDetail::Help { tool: tool_name }).unwrap();
-        assert_eq!(&help, tool);
-    }
-    let search = tools
-        .iter()
-        .find(|t| t["name"] == "search_passages")
-        .unwrap();
-    let limit = &search["inputSchema"]["properties"]["limit"];
-    assert_eq!(limit["type"], "integer");
-    assert_eq!(
-        (limit["minimum"].as_u64(), limit["maximum"].as_u64()),
-        (Some(1), Some(100))
-    );
-    assert!(limit.get("default").is_none());
-    assert!(
-        limit["description"]
-            .as_str()
-            .unwrap()
-            .contains("Maximum number of results. The default is ten.")
-    );
-    assert!(
-        catalog(
-            &service,
-            ToolsCatalogDetail::Help {
-                tool: "not_a_tool".into()
-            }
-        )
-        .is_err()
     );
 }
 
@@ -1612,8 +1396,7 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
         identity::{Incarnation, Sha256Digest},
         native_reads::NativeRead,
         service::{
-            ControlMethod as Method, ControlResponse as Response, JobKind, RequestKey,
-            ToolsCatalogDetail, WindowLease,
+            ControlMethod as Method, ControlResponse as Response, JobKind, RequestKey, WindowLease,
         },
         usage::ClientFamily,
     };
@@ -1664,11 +1447,23 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
         kind: JobKind::Inspect,
         duplicate: true,
     };
-    let tools = Method::ToolsCatalog {
-        detail: ToolsCatalogDetail::List { schemas: true },
+    let tool = Method::AgentTool {
+        name: "airk_help".into(),
+        arguments: Default::default(),
+        scope: None,
+        workspace: None,
+        usage_client: airk_core::usage::ClientFamily::Cli,
+        read_attempt: airk_core::read_attempt::ReadAttemptBudget {
+            schema: 1,
+            request_id: nonce,
+            clock: airk_core::read_attempt::ReadClock::UnixMonotonic,
+            expires_monotonic_ns: 2,
+            remaining_ns: 1,
+            native_retry_expires_monotonic_ns: None,
+        },
     };
-    let catalog = serde_json::to_value(Response::ToolsCatalog {
-        document: r#"{"tools":[]}"#.into(),
+    let answer = serde_json::to_value(Response::ToolResult {
+        result: json!({"content": []}),
     })?;
     let section = "[profile:fixture]";
     let settings_request = SettingsApply {
@@ -1716,7 +1511,7 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
             Some((prepare, serde_json::to_value(&prepared)?)),
             Ok(serde_json::to_value(&prepared)?),
         ),
-        (tools.clone(), Some((tools, catalog.clone())), Ok(catalog)),
+        (tool.clone(), Some((tool, answer.clone())), Ok(answer)),
         (
             Method::AgentSettingsApply {
                 request: settings_request.clone(),
@@ -2461,8 +2256,14 @@ fn connecting_a_client_never_changes_what_agents_may_read() -> anyhow::Result<()
     fs::write(&config, original)?;
 
     let (source, data) = (tempfile::tempdir()?, tempfile::tempdir()?);
-    fs::write(source.path().join("notes.md"), "# Notes\n")?;
+    fs::write(
+        source.path().join("Cargo.toml"),
+        "[package]\nname = \"connection-fixture\"\nversion = \"0.1.0\"\n",
+    )?;
     let service = common::Service::reviewed(source.path(), data.path(), "ctl-connect");
+    service.index()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    service.settle_reviewed_index(deadline)?;
     let availability = || -> anyhow::Result<Vec<String>> {
         let registry = rusqlite::Connection::open_with_flags(
             service.control.join("service-1.4.sqlite3"),
@@ -2508,9 +2309,7 @@ fn connecting_a_client_never_changes_what_agents_may_read() -> anyhow::Result<()
         assert!(fs::read_to_string(&config)?.contains(&default));
         assert_eq!(availability()?, before);
 
-        // AIRK answers the way the client asks. This base has no
-        // `project_overview` and `read_source` yet; the package that adds them
-        // to `/mcp` changes this to a complete test.
+        // The overview cites the manifest, which the connection test opens over MCP.
         let test = service
             .cli()
             .args(["mcp", "test", "codex", "--json"])
@@ -2518,7 +2317,11 @@ fn connecting_a_client_never_changes_what_agents_may_read() -> anyhow::Result<()
         let reply: Value = serde_json::from_slice(&test.stdout)?;
         let stages = &reply["data"]["stages"];
         assert_eq!(stages[0]["code"], "service_running", "{reply}");
-        assert_eq!(stages[1]["code"], "endpoint_tools_missing", "{reply}");
+        assert_eq!(stages[1]["code"], "endpoint_matched", "{reply}");
+        assert!(test.status.success(), "{reply}");
+        assert_eq!(reply["data"]["verified"], true, "{reply}");
+        assert_eq!(reply["data"]["tools"], 4, "{reply}");
+        assert_eq!(reply["data"]["citation"]["path"], "Cargo.toml", "{reply}");
         assert_eq!(reply["data"]["configured_scope"], default.as_str());
         assert_eq!(availability()?, before);
     }

@@ -3,13 +3,10 @@
 import importlib.util
 import json
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 
 SCRIPTS = Path(__file__).parents[1]
-sys.path.insert(0, str(SCRIPTS))
-import http_fixture  # noqa: E402
 
 SPEC = importlib.util.spec_from_file_location("compare_reads", SCRIPTS / "integrated-suite" / "compare-reads.py")
 COMPARE = importlib.util.module_from_spec(SPEC)
@@ -229,42 +226,6 @@ class EvidenceTests(unittest.TestCase):
         COMPARE.check_evidence_text([self.saved("text.txt", header + "\nNo results.\n"), empty])
         with self.assertRaisesRegex(ValueError, "No results"):
             COMPARE.check_evidence_text([self.saved("text.txt", header), empty])
-
-
-class ReadRefusalTests(unittest.TestCase):
-    """The whole reply that loopback MCP gives instead of evidence."""
-
-    BODY = {"error": {"code": "scoped_read_unavailable",
-                      "message": "Open read refused: scoped_read_unavailable."}}
-    REFUSED = {"content": [{"type": "text", "text": json.dumps(BODY)}],
-               "structuredContent": BODY, "isError": True}
-
-    def test_only_the_whole_fixed_refusal_is_a_loopback_refusal(self):
-        self.assertTrue(http_fixture.is_read_refusal(self.REFUSED))
-        def text(body):
-            return {**self.REFUSED, "content": [{"type": "text", "text": json.dumps(body)}]}
-        def both(error):
-            body = {"error": {**self.BODY["error"], **error}}
-            return {**text(body), "structuredContent": body}
-        evidence = {"schema": "airk.agent.find/2", "context": {"publications": [{"index_id": "idx_fictional"}]},
-                    "result": {"op": "search", "output": {"results": [{"path": "a.rs"}]}}}
-        cases = {
-            "evidence in the text": text(evidence),
-            "evidence in the structured body": {**self.REFUSED, "structuredContent": evidence},
-            "no structured body": {key: value for key, value in self.REFUSED.items() if key != "structuredContent"},
-            "another code": both({"code": "scope_name_unknown"}),
-            "another message": both({"message": "The folder Payments is withheld."}),
-            "a context": both({"context": evidence["context"]}),
-            "details": both({"details": {"names": ["folder:Payments"]}}),
-            "rows beside the error": {**text({**self.BODY, "hits": []}), "structuredContent": {**self.BODY, "hits": []}},
-            "a second block": {**self.REFUSED, "content": self.REFUSED["content"] * 2},
-            "metadata": {**self.REFUSED, "_meta": {"scope": "Payments"}},
-            "success": {**self.REFUSED, "isError": False},
-            "no text": {**self.REFUSED, "content": []},
-        }
-        for name, reply in cases.items():
-            with self.subTest(name):
-                self.assertFalse(http_fixture.is_read_refusal(reply))
 
 
 if __name__ == "__main__":

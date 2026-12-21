@@ -28,8 +28,8 @@ test('bold control names in Help exist in the AIRK surfaces', async () => {
   const external = new Set([
     // Controls of VS Code and of the operating system.
     'AIRK: Open Help', 'Extensions', 'Install from VSIX', 'Installed apps',
-    // Controls of the standalone installer and of the setup page in the extension.
-    'Reuse', 'Upgrade', 'Review upgrade',
+    // Controls of the standalone installer and uninstaller, and extension setup.
+    'Reuse', 'Upgrade', 'Review upgrade', 'Remove everything',
   ]);
   const missing = new Set();
   // A bold sentence or word at the start of a line introduces a step or an entry. It names no control.

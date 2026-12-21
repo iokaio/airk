@@ -20,6 +20,8 @@ mod retention;
 
 mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod agent_tools;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod console_projects;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     pub(super) mod evidence_delivery;
@@ -519,10 +521,7 @@ async fn workbench_role_fixture_searches_return_their_native_evidence() -> Resul
         );
         // Passage Search has a native route and a public MCP refusal.
         let excluded = mcp.call_mcp(id, "search_passages", args)?;
-        assert_eq!(
-            excluded["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
-            "{excluded}"
-        );
+        http::assert_open_read_refused(&excluded)?;
     }
     Ok(())
 }
@@ -569,8 +568,9 @@ async fn native_refusals_and_help_continuations_are_preserved() -> Result<()> {
         }
     }
 
-    // Help on an offered tool takes several pages at the smallest budget. The
-    // pages join into the definition that the endpoint offers.
+    // Help on an offered tool gives the definition that the endpoint offers, and
+    // a later start gives its remaining lines. Every definition fits one page
+    // now; the tests of `airk_mcp::help` cover the reads that need several.
     // The native Help read names no selection: Help needs no folder, and an open
     // selection without one is refused.
     let help = async |args: &Value| {
@@ -586,36 +586,30 @@ async fn native_refusals_and_help_continuations_are_preserved() -> Result<()> {
     let catalog = help_mcp.request(19, "tools/list", json!({}))?;
     let offered = catalog["result"]["tools"]
         .as_array()
-        .and_then(|tools| tools.iter().find(|tool| tool["name"] == "read_work"))
-        .context("read_work is not offered")?;
-    let (mut start_line, mut pages) = (1, Vec::new());
-    loop {
-        ensure!(pages.len() < 32, "the Help pages do not end");
-        let args = json!({"tool":"read_work","max_bytes":4096,"start_line":start_line});
+        .and_then(|tools| tools.iter().find(|tool| tool["name"] == "search"))
+        .context("search is not offered")?;
+    let mut texts = Vec::new();
+    for (request, start_line) in [(20, 1), (21, 3)] {
+        let args = json!({"tool":"search","max_bytes":4096,"start_line":start_line});
         let local = help(&args).await?;
         assert_ne!(local["isError"], true, "{local}");
         let local = body(&local)?;
-        let remote = help_mcp.call_mcp(20 + pages.len() as u64, "airk_help", args)?;
+        let remote = help_mcp.call_mcp(request, "airk_help", args)?;
         assert_ne!(remote["result"]["isError"], true, "{remote}");
         assert_parity("MCP release Help", &body(&remote["result"])?, &local)?;
         assert_eq!(local["start_line"], start_line, "{local}");
-        let end = local["end_line"].as_u64().context("Help last line")?;
-        ensure!(end >= start_line, "a Help page did not advance: {local}");
-        pages.push(local["content"].as_str().context("Help text")?.to_owned());
-        if local["truncated"] == false {
-            assert!(local["next_line"].is_null(), "{local}");
-            assert_eq!(local["total_lines"], end, "{local}");
-            break;
-        }
-        assert_eq!(local["next_line"], end + 1, "{local}");
-        start_line = end + 1;
+        assert_eq!(local["truncated"], false, "{local}");
+        assert!(local["next_line"].is_null(), "{local}");
+        assert_eq!(local["total_lines"], local["end_line"], "{local}");
+        texts.push(local["content"].as_str().context("Help text")?.to_owned());
     }
-    assert!(pages.len() > 1, "one page held the whole definition");
     assert_eq!(
-        &serde_json::from_str::<Value>(&pages.join("\n"))?,
+        &serde_json::from_str::<Value>(&texts[0])?,
         offered,
         "Help does not describe the offered tool"
     );
+    let remaining: Vec<_> = texts[0].lines().skip(2).collect();
+    assert_eq!(texts[1], remaining.join("\n"));
 
     // A tool that does not exist is another answer than a page without lines.
     let args = json!({"tool":"not_a_tool","max_bytes":4096,"start_line":1});
@@ -2717,7 +2711,7 @@ impl McpSession {
         // refuses this operation, which the service keeps: the same open read
         // through the pipe stands in for the MCP reply.
         ensure!(
-            reply["result"]["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL",
+            reply["result"]["structuredContent"]["error"]["code"] == "unknown_tool",
             "MCP must refuse {name}: {reply}"
         );
         let native = if name.starts_with("airk_") {
@@ -2976,24 +2970,6 @@ async fn native_and_mcp_reads_preserve_shared_index_scope_and_complete_results()
         &body(&open)?,
         &body(&reply["result"])?,
     )?;
-    let catalog = mcp.request(3, "tools/list", json!({}))?;
-    let tools = catalog["result"]["tools"]
-        .as_array()
-        .context("MCP tools missing")?;
-    let search = tools
-        .iter()
-        .find(|tool| tool["name"] == "find_code")
-        .context("find_code catalog missing")?;
-    let local_catalog = serde_json::to_value(
-        airk_mcp::open::agent_catalog()
-            .into_iter()
-            .find(|tool| tool.name == "find_code")
-            .context("agent find_code catalog missing")?,
-    )?;
-    assert_eq!(
-        search["inputSchema"], local_catalog["inputSchema"],
-        "input catalog drift through HTTPS"
-    );
     let mut agent = McpSession::start_scope(&f, http::Scope::indexes([f.indexes[0]]))?;
     let find = json!({"query":"boundaryneedle"});
     http::assert_open_read_refused(&agent.call_mcp(4, "find_code", find.clone())?)?;
@@ -5802,135 +5778,6 @@ fn listed_tools(reply: &Value) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Workspace defaults select native reads. The same input cannot admit an agent read.
-#[tokio::test]
-async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result<()> {
-    let f = Fixture::new(true)?;
-    let _service = f.start().await?;
-    at_rest(&f, &[0]).await?;
-    // An agent never chooses its scope (27 November 2026): MCP lists no
-    // list_scopes tool and no scope argument.
-    let mut mcp = McpSession::start_scope(&f, http::Scope::none())?;
-    let catalog = mcp.request(2, "tools/list", json!({}))?;
-    let names = listed_tools(&catalog)?;
-    ensure!(
-        !names.contains(&"list_scopes".to_owned())
-            && !names.contains(&"search_passages".to_owned())
-            && names.contains(&"find_code".to_owned()),
-        "{catalog}"
-    );
-    let search = catalog["result"]["tools"]
-        .as_array()
-        .context("tools")?
-        .iter()
-        .find(|tool| tool["name"] == "find_code")
-        .context("search tool")?;
-    let properties = &search["inputSchema"]["properties"];
-    for field in [
-        "index_ids",
-        "index_set_ids",
-        "workspace",
-        "project",
-        "project_ids",
-    ] {
-        ensure!(
-            properties.get(field).is_none(),
-            "{field} advertised: {search}"
-        );
-    }
-    let arguments = json!({"query":"boundaryneedle","limit":8});
-    let with = |key: &str, value: Value| {
-        let mut changed = arguments.clone();
-        changed[key] = value;
-        changed
-    };
-    http::assert_open_read_refused(&mcp.call(3, "find_code", arguments.clone())?)?;
-    let index = f.indexes[0].to_string();
-    let mut configured = McpSession::start_configured(&f, &index)?;
-    http::assert_open_read_refused(&configured.call(2, "find_code", arguments.clone())?)?;
-    let mut unknown = McpSession::start_configured(&f, "no such scope")?;
-    http::assert_open_read_refused(&unknown.call(2, "find_code", arguments.clone())?)?;
-    let piped = pipe_read(
-        &f,
-        open_selection(&[index.as_str()], &[]),
-        "find_code",
-        &arguments,
-    )
-    .await?
-    .map_err(|refused| anyhow::anyhow!("pipe read refused: {refused}"))?;
-    let named_body = body(&piped)?;
-    let folder = f.registrations[0].root.clone();
-    let stored = common::ctl::data(
-        &public(
-            &f,
-            &[
-                "group",
-                "default",
-                "--workspace",
-                &folder,
-                "--in",
-                &index,
-                "--json",
-            ],
-        )
-        .await?,
-    )?;
-    assert_eq!(stored["schema"], 1, "{stored}");
-    assert_eq!(stored["entries"][0]["folder"], json!(folder), "{stored}");
-    assert_eq!(
-        stored["entries"][0]["index_ids"],
-        json!([index]),
-        "{stored}"
-    );
-    let nested = format!("{folder}/nested/deeper");
-    let defaulted = mcp.call(5, "find_code", with("workspace", json!(nested)))?;
-    http::assert_open_read_refused(&defaulted)?;
-    let workspace = airk_core::service::ToolSelection::Open {
-        index_ids: Vec::new(),
-        index_set_ids: Vec::new(),
-        workspace: Some(nested.clone()),
-    };
-    let workspace_body = owner_read(&f, workspace.clone(), "find_code", &arguments).await?;
-    let rows = [
-        (0, "api-other/policy.md", 1, "reference", None),
-        (0, "api/policy.md", 1, "reference", None),
-        (0, "impl/policy.md", 1, "reference", None),
-        (0, "private/policy.md", 1, "reference", None),
-    ];
-    for found in [&workspace_body, &named_body] {
-        assert_found(&f, found, &[(0, "")], &[], &rows)?;
-    }
-    assert_parity(
-        "workspace default and named native evidence",
-        &workspace_body,
-        &named_body,
-    )?;
-    // Clearing the default: the workspace no longer selects a scope.
-    let cleared = common::ctl::data(
-        &public(
-            &f,
-            &[
-                "group",
-                "default",
-                "--workspace",
-                &folder,
-                "--clear",
-                "--json",
-            ],
-        )
-        .await?,
-    )?;
-    assert_eq!(cleared["entries"], json!([]), "{cleared}");
-    let cleared = mcp.call(7, "find_code", with("workspace", json!(nested)))?;
-    http::assert_open_read_refused(&cleared)?;
-    let refusal = read_envelope(&f, workspace, "find_code", &arguments).await?;
-    assert_eq!(
-        refusal["structuredContent"]["error"]["code"], "scope_required",
-        "{refusal}"
-    );
-    Ok(())
-}
-
 /// U107/U108 (behaviour): `limit_per_index` gives each selected index exactly
 /// that many results under the overall cap, for a window selection and an
 /// open read alike; it binds the continuation; an oversized request is refused;
@@ -6198,24 +6045,6 @@ async fn workbench_tools_require_their_own_settings_across_native_and_mcp() -> R
             json!({"target":"wb_probe"}),
         ),
     ];
-    let ControlResponse::ToolsCatalog { document: catalog } = crate::common::registry::request(
-        &fixture.control,
-        ControlMethod::ToolsCatalog {
-            detail: airk_core::service::ToolsCatalogDetail::List { schemas: true },
-        },
-    )
-    .await?
-    else {
-        anyhow::bail!("tool catalog unavailable");
-    };
-    for (operation, key, _) in &tools {
-        assert!(
-            catalog.contains(operation),
-            "{operation} missing from {catalog}"
-        );
-        assert!(catalog.contains(key), "{key} missing from {catalog}");
-    }
-
     let mut mcp_request = 22;
     for enabled in [None, Some(0), Some(1), None] {
         if let Some(position) = enabled {
@@ -6225,29 +6054,7 @@ async fn workbench_tools_require_their_own_settings_across_native_and_mcp() -> R
         mcp_request += 1;
         let mut public_names = listed_tools(&listed)?;
         public_names.sort_unstable();
-        assert_eq!(
-            public_names,
-            [
-                "airk_help",
-                "find_code",
-                "read_document",
-                "read_work",
-                "related_code",
-                "trail_query"
-            ]
-        );
-        let related = listed["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|tool| tool["name"] == "related_code")
-            .context("related_code missing")?;
-        assert!(
-            related["description"]
-                .as_str()
-                .unwrap()
-                .contains(tools[1].1)
-        );
+        assert_eq!(public_names, http::AGENT_TOOLS);
         for (position, (operation, key, args)) in tools.iter().enumerate() {
             let available = Some(position) == enabled;
             let mut args = args.clone();
@@ -6261,22 +6068,7 @@ async fn workbench_tools_require_their_own_settings_across_native_and_mcp() -> R
             if *operation == "related_code" {
                 let wire = mcp.call_mcp(mcp_request, operation, args)?;
                 mcp_request += 1;
-                if available {
-                    http::assert_open_read_refused(&wire)?;
-                } else {
-                    let expected = json!({"error":{
-                        "code":"tool_disabled",
-                        "message":"related_code requires tools.related.enabled to be enabled in agent settings.",
-                        "retryable":false
-                    }});
-                    let result = &wire["result"];
-                    assert_eq!(result["isError"], true, "{wire}");
-                    assert_eq!(result["structuredContent"], expected, "{wire}");
-                    let text = result["content"][0]["text"]
-                        .as_str()
-                        .context("MCP disabled reply text")?;
-                    assert_eq!(serde_json::from_str::<Value>(text)?, expected);
-                }
+                http::assert_open_read_refused(&wire)?;
             }
             for envelope in envelopes {
                 let result = body(&envelope)?;
@@ -6791,17 +6583,7 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
     let listed = mcp.request(2, "tools/list", json!({}))?;
     let mut names = listed_tools(&listed)?;
     names.sort_unstable();
-    assert_eq!(
-        names,
-        [
-            "airk_help",
-            "find_code",
-            "read_document",
-            "read_work",
-            "related_code",
-            "trail_query"
-        ]
-    );
+    assert_eq!(names, http::AGENT_TOOLS);
 
     let window = pipe::open_window(
         &fixture.control,
@@ -8506,14 +8288,19 @@ mod surface_closure {
         let query = json!({"query":"boundaryneedle","limit":1});
         let index_text = index.to_string();
         let open = open_selection(&[&index_text], &[]);
-        check(
-            "open read",
-            &read_envelope(&fixture, open, "airk_find_code", &query).await?,
-        )?;
+        let search = body(&read_envelope(&fixture, open, "airk_find_code", &query).await?)?;
+        let coverage = json!([{"index_id":index,"reason":"member_unavailable"}]);
+        assert_eq!(search["status"]["coverage"], "partial", "{search}");
+        assert_eq!(search["status"]["coverage_gaps"], coverage, "{search}");
+        assert_eq!(search["result"]["output"]["results"], json!([]), "{search}");
 
-        let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([index]))?;
-        let reply = mcp.call_mcp(2, "find_code", query.clone())?;
-        http::assert_open_read_refused(&reply)?;
+        let mut mcp = McpSession::start_configured(&fixture, &index_text)?;
+        let reply = mcp.call_mcp(2, "search", query.clone())?;
+        let answer = body(&reply["result"])?;
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        assert_eq!(answer["status"]["coverage"], "partial", "{answer}");
+        assert_eq!(answer["status"]["coverage_gaps"], coverage, "{answer}");
+        assert_eq!(answer["result"]["output"]["results"], json!([]), "{answer}");
 
         let clock = pipe::clock(&fixture.control).await?;
         let mut scope_arguments = query;
@@ -8703,18 +8490,13 @@ mod surface_closure {
             scoped_cursor = cursor(scoped_page);
         }
         pipe::close_window(&fixture.control, &held).await?;
-        // The loopback transport intentionally exposes only the single-index
-        // Records view, even when the caller requests a set or a native view.
+        // Records are available only through the native owner selections.
         let refused = mcp.request(
             2,
             "tools/call",
             json!({"name":READ_WORK_TOOL,"arguments":request}),
         )?;
-        assert_eq!(refused["result"]["isError"], true, "{refused}");
-        assert_eq!(
-            refused["result"]["structuredContent"]["error"]["code"], "scoped_read_unavailable",
-            "{refused}"
-        );
+        http::assert_open_read_refused(&refused)?;
         let member_request = serde_json::to_value(WorkList::from(request))?;
         assert_record_mcp_refused(&mut mcp, 3, &member_request)?;
         fixture.assert_sources_unchanged()
@@ -9512,33 +9294,7 @@ mod surface_closure {
                 (&native, SelectionOwnerKind::Agent),
                 (&selected, SelectionOwnerKind::Window),
             ];
-            // Trim's loopback owner refuses evidence before admission. Passage
-            // search is outside the public catalog and refuses even earlier.
-            let (code, message) = if tool == "search" {
-                (
-                    "UNKNOWN_TOOL",
-                    "Use the tools/list catalog. Other AIRK operations are available through airk.",
-                )
-            } else {
-                (
-                    "scoped_read_unavailable",
-                    "Open read refused: scoped_read_unavailable.",
-                )
-            };
-            let refusal = json!({"error": {"code": code, "message": message}});
-            let text = public
-                .pointer("/content/0/text")
-                .and_then(Value::as_str)
-                .context("MCP refusal text")?;
-            assert_eq!(serde_json::from_str::<Value>(text)?, refusal);
-            assert_eq!(
-                public,
-                json!({
-                    "content": [{"type": "text", "text": text}],
-                    "structuredContent": refusal,
-                    "isError": true
-                })
-            );
+            http::assert_open_read_refused(&json!({ "result": public }))?;
             let mut expected = None;
             for (envelope, owner) in replies {
                 assert_eq!(envelope["isError"], false, "{tool} {owner:?}: {envelope}");
@@ -9674,17 +9430,7 @@ mod surface_closure {
         let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([index]))?;
         let mut advertised = listed_tools(&mcp.request(2, "tools/list", json!({}))?)?;
         advertised.sort_unstable();
-        assert_eq!(
-            advertised,
-            [
-                "airk_help",
-                "find_code",
-                "read_document",
-                "read_work",
-                "related_code",
-                "trail_query"
-            ]
-        );
+        assert_eq!(advertised, http::AGENT_TOOLS);
 
         let shown =
             common::ctl::data(&public(&fixture, &["group", "show", &project_id, "--json"]).await?)?;
@@ -9763,10 +9509,7 @@ mod surface_closure {
         ] {
             http::assert_open_read_refused(&mcp.call_mcp(id, advertised, input.clone())?)?;
             let refused = mcp.call_mcp(id + 1, native, input.clone())?;
-            assert_eq!(
-                refused["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
-                "{native}: {refused}"
-            );
+            http::assert_open_read_refused(&refused)?;
             if matches!(advertised, "find_code" | "related_code") {
                 let scoped = scoped_read(&fixture, &selection, native, &input).await?;
                 let selected = window_read(&fixture, &window, native, &input).await?;
@@ -9786,7 +9529,11 @@ mod surface_closure {
         }
         let help = json!({"topic":"searching"});
         let scoped_help = mcp.call_mcp(50, "airk_help", help.clone())?;
-        http::assert_open_read_refused(&scoped_help)?;
+        // A folder is no argument of Help.
+        assert_eq!(
+            scoped_help["result"]["structuredContent"]["error"]["code"], "invalid_arguments",
+            "{scoped_help}"
+        );
         let mut release_help = McpSession::start_scope(&fixture, http::Scope::none())?;
         let guide = workbench_mcp(&mut release_help, 50, "airk_help", &help)?;
         assert_eq!(guide["topic"], "searching");
@@ -9802,10 +9549,7 @@ mod surface_closure {
         );
         let unadvertised =
             mcp.request(51, "tools/call", json!({"name":"help","arguments":help}))?;
-        assert_eq!(
-            unadvertised["result"]["structuredContent"]["error"]["code"],
-            "UNKNOWN_TOOL"
-        );
+        http::assert_open_read_refused(&unadvertised)?;
         Ok(())
     }
 }

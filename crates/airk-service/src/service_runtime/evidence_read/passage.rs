@@ -17,12 +17,35 @@ pub(super) async fn read(
     input: &ReadInput,
     evaluated: &mut Evaluated,
 ) -> Result<EvidenceReadReply, Stopped> {
+    read_with(
+        call,
+        resolved,
+        input,
+        evaluated,
+        async |read, operation, evaluated| {
+            call.ask(state, resolved, read, operation, evaluated).await
+        },
+    )
+    .await
+}
+
+/// Run the passage with the caller's worker transport.
+pub(super) async fn read_with(
+    call: Call<'_>,
+    resolved: &Resolved,
+    input: &ReadInput,
+    evaluated: &mut Evaluated,
+    ask: impl AsyncFnOnce(
+        &ResolvedRead,
+        MemberOperation,
+        &mut Evaluated,
+    ) -> Result<Option<EvidenceMemberReply>, Stopped>,
+) -> Result<EvidenceReadReply, Stopped> {
     let Call {
         request,
         request_digest,
         reader,
         cited,
-        max_bytes,
         ..
     } = call;
     let position = call.start()?;
@@ -39,7 +62,12 @@ pub(super) async fn read(
     let unproved = resolved.unproved(evaluated, reader);
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     delivery_gate::hold(delivery_gate::Step::Members, call.context).await?;
-    let payload_bytes = payload_bytes(resolved, read, &unproved, max_bytes)?;
+    let payload_bytes = match payload_bytes(call, resolved, read, &unproved) {
+        // The worker must check the path before the caller can learn whether
+        // the reply has room. A zero allowance exports no document content.
+        Err(error) if reader.agent && error.code == EvidenceRefused::InvalidArguments.code() => 0,
+        other => other?,
+    };
     let operation = if input.outline {
         MemberOperation::Outline {
             path: spelled,
@@ -62,12 +90,11 @@ pub(super) async fn read(
             }),
         }
     };
-    let answer = call
-        .ask(state, resolved, read, operation, evaluated)
-        .await?;
+    let answer = ask(read, operation, evaluated).await?;
     // The answer is compared with what the caller names before a refusal of the
     // member is chosen.
     let own = evaluated.of(read.index.id);
+    call.require_places(resolved, evaluated)?;
     if let Some(changed) = call.superseded(resolved.scope, &own, None)? {
         return Err(changed);
     }
@@ -126,6 +153,7 @@ pub(super) async fn read(
                 .map_err(|error| failed(&error))?
         }
     };
+    let max_bytes = call.room(&read_context)?;
     fit(
         EvidenceReadReply {
             status: status(resolved, &[(read, Some((revision, &freshness)))], gaps)?,

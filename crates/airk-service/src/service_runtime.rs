@@ -523,6 +523,21 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                 tool, read_attempt, ..
             } => Some(tools_call::read_context(tool, *read_attempt)),
             ControlMethod::LocationTree { request } => Some(location_tree::read_context(request)),
+            ControlMethod::AgentTool {
+                name, read_attempt, ..
+            } => match evidence_read::agent::read_context(name, *read_attempt) {
+                Ok(context) => Some(Ok(context)),
+                Err(error) => {
+                    let result = evidence_read::agent::refused(*error);
+                    return local_ipc::write_message_limited(
+                        &mut stream,
+                        &ControlResponse::ToolResult { result },
+                        Duration::from_secs(5),
+                        request.method.response_frame_budget(),
+                    )
+                    .await;
+                }
+            },
             ControlMethod::EvidenceRead { request: read } => {
                 match evidence_read::read_context(read) {
                     Ok(context) => Some(Ok(context)),
@@ -676,7 +691,9 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
             method => {
                 let watched = matches!(
                     method,
-                    ControlMethod::EvidenceRead { .. } | ControlMethod::LocationTree { .. }
+                    ControlMethod::EvidenceRead { .. }
+                        | ControlMethod::AgentTool { .. }
+                        | ControlMethod::LocationTree { .. }
                 )
                 .then_some(())
                 .and(delivery_context.as_ref())
@@ -921,11 +938,6 @@ fn canonical_control(
                         airk_supervisor::project_supervisor::ResourceUpdate::Replace(configuration),
                     )
                     .await
-            }
-            ControlMethod::ToolsCatalog { detail } => {
-                let mut catalog = airk_mcp::unified::tools();
-                catalog.extend(airk_mcp::workbench_reads::owner_tools());
-                airk_frontend::tool_catalog::response_from(&detail, catalog)?
             }
             ControlMethod::ClientRequestPrepare {
                 caller,
@@ -1283,6 +1295,34 @@ fn canonical_control(
                 };
                 on_heap(|| open_reads::response_with_context(&state, call, context)).await
             }
+            // The same entry as the loopback agent routes. Only the native pipe
+            // captures the context and delivers the reply under its guards.
+            ControlMethod::AgentTool {
+                name,
+                arguments,
+                scope,
+                workspace,
+                usage_client,
+                read_attempt: _,
+            } => ControlResponse::ToolResult {
+                result: match captured_context {
+                    Some(context) => {
+                        let call = evidence_read::agent::AgentCall {
+                            tool: name,
+                            arguments,
+                            selection: airk_mcp::read_attempt::AgentSelection {
+                                scope,
+                                workspaces: workspace.into_iter().collect(),
+                            },
+                            client: usage_client,
+                        };
+                        on_heap(|| evidence_read::agent::answer(&state, call, context)).await
+                    }
+                    None => evidence_read::agent::refused(
+                        airk_core::evidence_read::EvidenceRefused::ScopedReadUnavailable.error(),
+                    ),
+                },
+            },
             ControlMethod::ToolsCall {
                 tool,
                 arguments,

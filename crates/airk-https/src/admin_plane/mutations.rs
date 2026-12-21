@@ -462,7 +462,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::Workers { .. }
         | ControlResponse::Worker { .. }
         | ControlResponse::ProjectRestarting { .. }
-        | ControlResponse::ToolsCatalog { .. }
         | ControlResponse::ToolResult { .. }
         | ControlResponse::AgentEndpoint { .. }
         | ControlResponse::WorkspaceScopeDefaults(_)

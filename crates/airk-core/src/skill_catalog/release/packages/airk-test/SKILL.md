@@ -19,7 +19,7 @@ Decide which test would demonstrate a behavior, and what the present tests reall
 
 1. **Write the claim** as one sentence with a result that can be seen.
 2. **Find the rule** that says which result is right. `search` for it and open it with `read_source`. The rule gives the meaning, and the test's own input gives the exact value. Never take the expected value from the code under test.
-3. **Find the tests.** Call `map_change` with the target and the `tests` focus.
+3. **Find the tests.** Use `search` for the target name in tests, then open the most relevant assertions.
 4. **Open the assertions** with `read_source`. Note what runs (the real code, a copy of its logic, a stored sample or only source text), what is compared, and whether a test runner would pick the test up. Then ask whether it would fail if the claim were false.
 5. **Design the smallest missing case.** Choose an input for which the right and the wrong behavior give different results. If the claim joins two components, pass the real output of one into the other.
 6. **Look for a way to run it.** Cite the command, directory and prerequisites from the project's build files or pipeline as a proposal. If they are not there, say so and ask.

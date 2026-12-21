@@ -1171,7 +1171,6 @@ fn the_control_relay_forwards_exactly_the_session_rows() {
         "ResolveProject",
         "Retry",
         "ToolsCall",
-        "ToolsCatalog",
         "Watch",
     ]
     .into_iter()
@@ -1198,6 +1197,11 @@ fn the_control_relay_forwards_exactly_the_session_rows() {
         json!("resources"),
         json!({"workers": {"projects": [project]}}),
         json!("lifecycle_status"),
+        // A session reads as the owner, so it carries no agent's call.
+        json!({"agent_tool": {"name": "search", "arguments": {"query": "x"},
+            "scope": "Payments", "usage_client": "cli", "read_attempt": {"schema": 1,
+                "request_id": "5b".repeat(16), "clock": "unix_monotonic",
+                "expires_monotonic_ns": 9, "remaining_ns": 9}}}),
     ] {
         assert!(
             matches!(relay_rule(&method(refused.clone())), Relay::Refuse),

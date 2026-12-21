@@ -13,7 +13,7 @@ Find what a change breaks or leaves unproven, beyond the lines it edits. Report 
 
 1. **Establish what changed.** For each symbol, format, default or setting, write the old and the new behavior.
 2. **Find the rule.** `search` for the requirement ID or the field, and open the governing text with `read_source`. A code comment is a lead, not the rule.
-3. **Follow both sides.** Call `map_change` for a changed symbol or `path:line`. Open the consumers, contracts and tests outside the diff. Search the other folders and languages of the task for the field or format name. Use `related_code` for one link that stays open.
+3. **Follow both sides.** Use `search` for exact names from the changed code. Open the consumers, contracts and tests outside the diff. Search the other folders and languages of the task for the field or format name. Search for the exact name at the other end of one open link.
 4. **Look for silent changes.** A new meaning with the same type, name or number of columns passes the compiler and shape checks. Also check defaults, errors, units, dates, stored data and versions.
 5. **Read the assertions.** Ask which wrong result would make each test fail. A test that reads source text, a copy of the logic or a stored sample does not run the changed pair. A sample shows an expectation, so predict which assertion the new output would fail, and leave the real consumer open.
 6. **Challenge each finding.** Look for a guard, a version switch, another caller or a newer decision that would make it wrong. Drop a finding that fails, and state the doubt in one that stays.

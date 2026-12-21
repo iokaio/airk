@@ -203,11 +203,11 @@ class ServiceInstallCheckTests(unittest.TestCase):
 
     def test_modern_lifecycle_contract_retains_scope_disconnect_and_exact_stop_fences(self):
         cases = [(fault, False) for fault in (None, "authority", "instance", "stop_pending", "envelope")]
-        # Split pair: airk user commands, airksvc U93 operations. The agent read is refused; the CLI read is not.
-        cases += [(fault, True) for fault in (None, "instance", "envelope", "agent_read_admitted",
-                                              "refusal_discloses", "cli_read_failed", "cli_read_other_command", "cli_read_empty", "cli_read_changed", "refresh_other_folder",
-                                              "api_extra_timing", "api_malformed", "api_no_text", "api_flag_missing",
-                                              "api_flag_not_boolean", "api_structured_changed")]
+        # Split pair: airk user commands, airksvc U93 operations. The agent and the owner read the same file.
+        cases += [(fault, True) for fault in (None, "instance", "envelope", "agent_read_refused", "agent_read_changed",
+                                              "agent_reply_discloses", "cli_read_failed", "cli_read_other_command", "cli_read_empty", "cli_read_changed", "refresh_other_folder",
+                                              "api_extra_field", "api_malformed", "api_no_text", "api_flag_missing",
+                                              "api_flag_changed", "api_structured_changed")]
         for fault, split in cases:
             with self.subTest(fault=fault, split=split), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -228,11 +228,15 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 clients, calls, enrollments = [], [], []
                 body = {"schema":"airk.agent.document/2","path":"sentinel.md","locations":[{"text":"Original source proof"}]}
                 document = {"content":[{"type":"text","text":json.dumps(body)}],"isError":False}
-                refusal = {"error":{"code":"scoped_read_unavailable","message":"Open read refused: scoped_read_unavailable."}}
+                tool = "read_source" if split else "read_document"
                 envelope = document
-                if split and fault != "agent_read_admitted":
-                    envelope = {"content":[{"type":"text","text":json.dumps(refusal)}],"structuredContent":refusal,"isError":True}
-                if fault == "refusal_discloses":
+                if split:
+                    text = "Other" if fault == "agent_read_changed" else "Original source proof"
+                    agent = {"result":{"op":"read","output":{"kind":"document","path":"sentinel.md","locations":[{"text":text}]}}}
+                    if fault == "agent_read_refused":
+                        agent = {"error":{"code":"scoped_read_unavailable","message":"x","retryable":False}}
+                    envelope = {"content":[{"type":"text","text":json.dumps(agent)}],"structuredContent":agent,"isError":"error" in agent}
+                if fault == "agent_reply_discloses":
                     envelope["path"] = "sentinel.md"
                 protected = {"schema":"airk.cli/1","ok":True,"command":"read","data":{"kind":"document",**body}}
                 if fault == "cli_read_failed":
@@ -244,9 +248,10 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 if fault == "cli_read_changed":
                     protected["data"]["locations"] = [{"text":"Other"}]
                 class Client:
-                    def __init__(self, endpoint, selected_control, *, scope):
+                    def __init__(self, endpoint, selected_control, **selection):
                         self_outer.assertEqual(selected_control, control)
-                        self_outer.assertEqual(scope, {"index_ids": ["idx_original"]})
+                        self_outer.assertEqual(selection, {"configured": "idx_original"} if split
+                                               else {"scope": {"index_ids": ["idx_original"]}})
                         self_outer.assertNotIn("credential_file", endpoint)
                         self.responses = {}; self.closed = False; clients.append(self)
                         self.session = "owned-session-" + str(len(clients))
@@ -257,22 +262,22 @@ class ServiceInstallCheckTests(unittest.TestCase):
                             self_outer.assertTrue(clients[0].closed)
                             result = {}
                         elif method == "tools/call":
-                            self_outer.assertEqual(message["params"]["name"], "read_document")
+                            self_outer.assertEqual(message["params"]["name"], tool)
                             self_outer.assertEqual(message["params"]["arguments"], {"path": "sentinel.md"})
                             result = envelope
                         else: return
                         self.responses[message["id"]] = {"result":result}
                     def receive(self, identifier): return self.responses.pop(identifier)
-                    def api_read(self, tool, arguments, *_):
-                        self_outer.assertEqual((tool, arguments), ("read_document", {"path": "sentinel.md"}))
-                        # Only the JSON API reply differs; the MCP refusal stays exact.
+                    def api_read(self, asked, arguments, *_):
+                        self_outer.assertEqual((asked, arguments), (tool, {"path": "sentinel.md"}))
+                        # Only the JSON API reply differs; the MCP reply stays exact.
                         return {
                             "envelope": {**envelope,"future_provenance":{"unselected":True}},
-                            "api_extra_timing": {**envelope,"request_id":"fixture"},
+                            "api_extra_field": {**envelope,"note":"fixture"},
                             "api_malformed": {**envelope,"content":[{"type":"text","text":"not JSON"}]},
                             "api_no_text": {**envelope,"content":[]},
                             "api_flag_missing": {key:value for key,value in envelope.items() if key != "isError"},
-                            "api_flag_not_boolean": {**envelope,"isError":1},
+                            "api_flag_changed": {**envelope,"isError":True},
                             "api_structured_changed": {**envelope,"structuredContent":{"error":{"code":"scoped_read_unavailable"}}},
                         }.get(fault, envelope)
                     def close(self): self.closed = True
@@ -357,7 +362,8 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         raise ValueError("endpoint identity changed")
                 transport = SimpleNamespace(McpClient=Client, read_endpoint=lambda _:endpoint,
                     enroll_native=mock.Mock(side_effect=AssertionError("No credential enrollment")),
-                    validate_native_identity=validate_endpoint, parity_value=lambda value:value)
+                    validate_native_identity=validate_endpoint, parity_value=lambda value:value,
+                    agent_reply=native_transport.agent_reply)
                 reads = SimpleNamespace(metadata_rpc=lambda invoke,method:invoke(json.dumps(method),None), read_retry_delay=lambda _:None,
                                         wait_native_work_settled=REAL_CLIENTS.wait_native_work_settled,
                                         public_command=REAL_CLIENTS.public_command)
@@ -384,17 +390,15 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "endpoint identity"):
                             smoke.modern_client_lifecycle(*args)
                     else:
-                        expected = {"agent_read_admitted":"MCP source read was not refused",
-                                    "refusal_discloses":"MCP source read was not refused",
-                                    **({"envelope":"JSON API source read was not refused"} if split else {}),
-                                    **{name:"JSON API source read was not refused" for name in (
-                                        "api_extra_timing", "api_malformed", "api_no_text", "api_flag_missing",
-                                        "api_flag_not_boolean", "api_structured_changed")},
+                        expected = {"agent_read_refused":"sentinel source read failed",
+                                    "agent_read_changed":"agent's sentinel read lost exact original",
+                                    "agent_reply_discloses":"two forms",
                                     **{name:"did not answer with its data" for name in (
                                         "cli_read_failed", "cli_read_other_command", "cli_read_empty")},
                                     "cli_read_changed":"lost exact original",
                                     "refresh_other_folder":"queued another folder"}
-                        with self.assertRaisesRegex(RuntimeError, expected.get(fault, "authority|replaced|Stop|parity")):
+                        refused = ValueError if fault == "agent_reply_discloses" else RuntimeError
+                        with self.assertRaisesRegex(refused, expected.get(fault, "authority|replaced|Stop|parity")):
                             smoke.modern_client_lifecycle(*args, cli=cli)
                 self.assertTrue(all(client.closed for client in clients))
                 if split:

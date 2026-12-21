@@ -484,29 +484,64 @@ report `member_deadline_exhausted` if member work exceeds its actual deadline.
 - The `/mcp` and JSON API requests use the built-in local agent session.
   The gateway validates catalog readiness in the endpoint namespace and
   dispatches through the service's loopback hook. See
-  [Trim agent evidence admission](#trim-agent-evidence-admission) for the
-  available operations. Native `airk tools call --index/--set` uses the
-  authenticated owner pipe.
+  [Agent tools](#agent-tools-t15) for the available operations.
 - Removed control methods: `HttpEnroll`, `HttpRevoke`,
   `AgentConnectionInfo`, `AgentConnectionOwnership`,
-  `AgentConnectionVerify`, `AgentConnectionDefaults`. M2 `ToolsCatalog` and
-  M3 `ToolSelection::Open` no longer take `connection_id`; open reads name
-  their scope or a workspace whose stored default applies. Agent choice
+  `AgentConnectionVerify`, `AgentConnectionDefaults`. M2 `ToolsCatalog` is
+  removed with T15. M3 `ToolSelection::Open` takes no `connection_id`; it names
+  its scope or a workspace whose stored default applies. Agent choice
   (U105/U109) is gone; every open read uses the U110 local catalog.
 - Kept: per-call scope (`index_ids`, `index_set_ids`, `workspace`),
   Agent-plane leases keyed by the native caller, `lease_generation`, catalog
   fences, window and Admin selections, loopback and the Host and `Origin`
   checks.
 
-## Trim agent evidence admission
+## Agent tools (T15)
 
-During T02 the MCP and local JSON HTTP tool routes refuse index discovery,
-evidence, records and scoped Help with `scoped_read_unavailable` before
-resolving a selection or leasing an index. Unscoped release Help remains
-available. The native human CLI and
-protected Admin and editor reads retain their own admission. Exposing agent
-evidence requires the reviewed shared availability policy, including stable
-folder identity, exceptions, policy revision and delivery rechecks.
+`airk_core::agent_tools` holds the one catalog: `project_overview`, `search`,
+`read_source` and `airk_help`. `ControlMethod::AgentTool` carries one call, and
+`evidence_read/agent.rs` is its only entry. `/mcp`, `/api/v1/tools/{name}` and
+`airk mcp call` all go through it, so equal input gives an equal reply.
+
+1. The name and every argument’s form, including the continuation, are
+   validated before resolving the selection. These refusals say nothing about
+   folders.
+2. `airk_help` answers from the release. It needs no folder and no index.
+3. For evidence, the client's configured scope selects one folder or group by
+   name or ID among those that agents may use. A configured scope that is
+   empty, repeated, unknown or ambiguous refuses and never falls back. Without
+   one, the stored defaults of the client’s workspaces are considered. A
+   default that is unavailable to agents is ignored. Zero eligible defaults
+   or several distinct eligible defaults refuse.
+4. The entry only builds an `EvidenceRead` for the agent audience. The executor
+   below owns admission, fitting, pages and delivery. The catalog issue, the
+   lease and the availability revision are checked before the first byte and at
+   each write.
+
+A header, session ID, client name or argument grants nothing. Withheld, missing
+and out-of-scope places return the same `scoped_read_unavailable` result.
+An unanswered member that could hold a typed place gives
+`scoped_read_unavailable` before a cursor binding or the member’s state can
+affect the reply. A read without a typed place can still report partial
+coverage. A well-formed continuation is stale when its place still resolves
+and its request or publication binding has changed. The request binding is
+checked even when another member cannot supply its publication. A zero
+passage allowance refuses once the worker has proved the file, before live
+verification or content loading. Withheld and absent places can
+take different amounts of time to answer. Sharing applies to the agent routes
+and offers no protection against same-account programs that can read the
+files directly. Expired or invalid `AgentTool` attempts return `ToolResult`.
+`read_source` has the same five-second admission and read allowance as native
+`EvidenceRead` for documents.
+The reply leaves out `context`, also in an error, and `max_bytes` bounds the
+reply without it. The session relay and the remote console refuse `AgentTool`.
+
+`agent::evidence` is the one place that knows a whole call: the client program
+(`AgentCall::client`), the tool, and, when the reply is ready, the folders that it
+used (`status.members`) or the code of its refusal with the base that it leased.
+The client is a name of the closed list `ClientFamily`. Over MCP it comes from
+`clientInfo`, over the pipe from `usage_client`. `/api/v1` has no client name, so
+it is `unknown`. Nothing counts calls yet.
 
 ## Open reads through index sets
 

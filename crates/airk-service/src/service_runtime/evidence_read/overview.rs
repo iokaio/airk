@@ -22,7 +22,6 @@ pub(super) async fn overview(
         request,
         request_digest,
         reader,
-        max_bytes,
         context,
         ..
     } = call;
@@ -65,22 +64,43 @@ pub(super) async fn overview(
         };
         pages.push((read, page));
     }
-    // Every answer is compared with what the caller names before the refusal of
-    // any member is chosen.
+    if reader.agent
+        && input.component.is_some()
+        && !pages.iter().any(|(_, page)| {
+            page.as_ref().is_some_and(|page| {
+                matches!(&page.output, MemberOutput::Overview(profile) if profile.matching > 0)
+            })
+        })
+    {
+        return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+    }
+    if reader.agent
+        && let Some(code) = refused
+    {
+        return Err(reader.refuse(code));
+    }
+    let active_unanswered = active.as_ref().filter(|at| {
+        pages
+            .iter()
+            .any(|(read, page)| read.index.id == at.index_id && page.is_none())
+    });
+    call.require_places(resolved, evaluated)?;
+    // An owner can learn that their earlier page changed even when a member
+    // refused. An agent needs a resolved place before learning page state.
     if let Some(changed) = call.superseded(resolved.scope, evaluated, None)? {
         return Err(changed);
     }
     if let Some(code) = refused {
-        return Err(moved(request, request_digest, code).unwrap_or_else(|| reader.refuse(code)));
+        return Err(
+            moved(request, request_digest, reader, code).unwrap_or_else(|| reader.refuse(code))
+        );
     }
-    if let Some(unanswered) = evaluated.unanswered() {
+    if !reader.agent
+        && let Some(unanswered) = evaluated.unanswered()
+    {
         return Err(unanswered);
     }
-    if let Some(at) = &active
-        && pages
-            .iter()
-            .any(|(read, page)| read.index.id == at.index_id && page.is_none())
-    {
+    if let Some(at) = active_unanswered {
         // Nothing can say whether the working location is there.
         return Err(evaluated
             .of(at.index_id)
@@ -123,7 +143,7 @@ pub(super) async fn overview(
         &parts,
         input,
         position,
-        max_bytes,
+        call.room(&read_context)?,
         &read_context,
         || live(context),
         |end| {

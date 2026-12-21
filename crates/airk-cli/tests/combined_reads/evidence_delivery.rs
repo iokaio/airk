@@ -483,7 +483,26 @@ async fn an_attempt_that_arrives_expired_is_the_services_typed_refusal() -> Resu
     let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let gate = Gate::new(&fixture)?;
     let _service = fixture.start_with_env(&[gate.env()?]).await?;
-    let exchange = async |attempt: Value| -> Result<ControlResponse> {
+    let exchange = async |attempt: Value, agent: bool| -> Result<ControlResponse> {
+        let method = if agent {
+            ControlMethod::AgentTool {
+                name: "read_source".into(),
+                arguments: serde_json::from_value(json!({"path":"api/probe.rs"}))?,
+                scope: None,
+                workspace: None,
+                usage_client: airk_core::usage::ClientFamily::Unknown,
+                read_attempt: serde_json::from_value(attempt)?,
+            }
+        } else {
+            ControlMethod::EvidenceRead {
+                request: Box::new(serde_json::from_value::<EvidenceReadRequest>(json!({
+                    "base": {"kind":"named","name":fixture.indexes[2]},
+                    "operation": probe(),
+                    "usage_client": airk_core::usage::ClientFamily::Unknown,
+                    "read_attempt": attempt,
+                }))?),
+            }
+        };
         let mut stream =
             local_ipc::connect(&local_ipc::endpoint(&fixture.control, "control")?).await?;
         local_ipc::write_message(
@@ -491,14 +510,7 @@ async fn an_attempt_that_arrives_expired_is_the_services_typed_refusal() -> Resu
             &ControlRequest {
                 protocol: PROTOCOL_VERSION,
                 expected_instance: None,
-                method: ControlMethod::EvidenceRead {
-                    request: Box::new(serde_json::from_value::<EvidenceReadRequest>(json!({
-                        "base": {"kind":"named","name":fixture.indexes[2]},
-                        "operation": probe(),
-                        "usage_client": airk_core::usage::ClientFamily::Unknown,
-                        "read_attempt": attempt,
-                    }))?),
-                },
+                method,
             },
             Duration::from_secs(10),
         )
@@ -510,18 +522,33 @@ async fn an_attempt_that_arrives_expired_is_the_services_typed_refusal() -> Resu
     let mut over = attempt(Duration::from_secs(1))?;
     over["expires_monotonic_ns"] = json!(1);
     over["remaining_ns"] = json!(1);
-    let ControlResponse::EvidenceReadFailed { error } = exchange(over).await? else {
+    let ControlResponse::EvidenceReadFailed { error } = exchange(over.clone(), false).await? else {
         anyhow::bail!("an expired attempt was not refused in the typed form");
     };
     expired(&error);
     // Clock fields that no client of this version writes are a bad request.
     let mut malformed = attempt(Duration::from_secs(1))?;
     malformed["schema"] = json!(2);
-    let ControlResponse::EvidenceReadFailed { error } = exchange(malformed).await? else {
+    let ControlResponse::EvidenceReadFailed { error } = exchange(malformed.clone(), false).await?
+    else {
         anyhow::bail!("a malformed attempt was not refused in the typed form");
     };
     assert_eq!(error.code, "invalid_arguments", "{error:?}");
     assert!(error.context.is_none(), "{error:?}");
+    for (bad, code) in [
+        (over, "read_attempt_expired"),
+        (malformed, "invalid_arguments"),
+        (attempt(Duration::from_secs(6))?, "invalid_arguments"),
+    ] {
+        let ControlResponse::ToolResult { result } = exchange(bad, true).await? else {
+            anyhow::bail!("AgentTool rejected an attempt without a tool result");
+        };
+        assert_eq!(result["isError"], true, "{result}");
+        assert_eq!(
+            result["structuredContent"]["error"]["code"], code,
+            "{result}"
+        );
+    }
     assert!(!gate.parked(), "a refused attempt reached delivery");
     Ok(())
 }

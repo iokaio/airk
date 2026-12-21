@@ -1,44 +1,12 @@
-# Open MCP session status projection
+# Argument and response envelopes
 
-Owner: `airk-mcp::response`; HTTP attaches one `OpenStatusSession` to each
-actual backend session. The built-in local service connection is shared and
-must not own this memory. U110 open reads may recreate their native workers
-for each call; that worker lifetime cannot define the public session's status
-observation lifetime.
-
-The projection reuses the canonical status field digest/normalization rules.
-It retains one current validated single-index scope fingerprint and fixed-field
-status digests, with no response/evidence cache. Switching scope resets memory.
-Collection/incarnation binding uses the full publication envelope or the
-incarnation parsed from its exact retained publication token. Timestamps alone
-do not constitute a state transition; failure text and all other substantive
-status fields remain part of the digest.
-
-A read's readiness observation, added after its handler, is repeated within
-two seconds while it meets typed contention; if contention lasts, the read
-fails with its typed `repeat_same_request` hint. It never silently carries
-`discovery_observation` in place of a readiness observation it could have
-made (change-log entry 54). An Answer reply's one `read_status` stays in
-full mode and with `include_status=true`, and is dropped from a terse reply
-otherwise.
-
-Only unchanged top-level freshness, readiness, discovery observation and
-indexing fields may be omitted. Full, include_status and explicit status,
-diagnostics, capabilities and changes repeat them. Error envelopes retain
-status. Complete source-verification facts, read_scope, scope_observation,
-provenance and arbitrary nested evidence/user objects remain unchanged, except
-in the terse Gather Context brief below, which summarizes the verification
-receipt in one line.
-Text and structured representations are changed together only when both
-already agree. Unrecognized representations or invalid scope metadata are
-preserved. Receipt-bound combined-read bodies are never transformed.
-
-This is per-session display state only: no wire shape, digest input, persisted
-format, read budget, source authority, retry or cancellation rule changes.
-Canonical unit tests compare complete expected results. HTTP backend tests
-prove per-factory-session isolation with injected hooks; the actual CLI HTTPS
-terse-status regression and real-transport parity suite remain separate gates.
-
+T15 removed the public session’s former status projection. On the current
+agent routes, the text block and structured content carry the same result.
+Evidence replies preserve status and coverage and omit the native read
+context as specified by the [agent tools contract](../../../airk-service/src/service_runtime/CONTRACT.md#agent-tools-t15).
+The retired session projection attached change-only status fields to the
+public connection. The sections below record native response behavior and
+earlier decisions.
 
 ## G4 scoped device diagnostics (additive read contract)
 

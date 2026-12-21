@@ -21,8 +21,6 @@ mod envelope_tests;
 mod parent_context_tests;
 #[cfg(test)]
 mod scoped_tests;
-#[cfg(test)]
-mod stdio_tests;
 
 /// Complete public tool envelopes include both text and structured forms.
 /// The native 64 KiB logical reply bound is not this encoded transport bound.
@@ -152,11 +150,6 @@ pub trait RemoteTools: Send + Sync + 'static {
     }
     fn guidance(&self) -> &'static str {
         crate::response::GUIDANCE
-    }
-    /// U110: whether `tool` takes a `workspace` the bridge may fill from
-    /// the client's MCP roots when the call names no scope.
-    fn fills_workspace(&self, _tool: &str) -> bool {
-        false
     }
     fn local_help(&self) -> bool {
         true
@@ -387,9 +380,9 @@ pub struct ReadSession {
     client: Option<airk_core::usage::ClientFamily>,
     local_admission: Option<Arc<Admission>>,
     _owner: Option<Arc<SessionOwner>>,
-    /// U110: the client's first `file:` MCP root, fetched once per session
-    /// (`None`: not fetched yet; `Some(None)`: the client offers none).
-    roots: Arc<tokio::sync::Mutex<Option<Option<String>>>>,
+    /// The client's `file:` MCP roots, fetched once per session (`None`: not
+    /// fetched yet).
+    roots: Arc<tokio::sync::Mutex<Option<Vec<String>>>>,
 }
 type Bridge = ReadSession;
 
@@ -536,34 +529,14 @@ fn admission_failure(error: AdmissionFailure) -> CallToolResult {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReadCallError {
-    UnknownTool,
     Busy,
     Closed,
     Canceled,
 }
 
-fn canonical_read_name(name: &str) -> bool {
-    crate::local::tools()
-        .iter()
-        .any(|tool| {
-            tool.name == name
-                || airk_core::tool_names::public_name_of_native(&tool.name) == Some(name)
-        })
-        // U105: the open connection's list tool (`open::LIST_SCOPES`); the
-        // backend's catalog still decides whether a session offers it.
-        || name == airk_core::agent_scope::LIST_SCOPES
-        || name == "projects"
-}
-
 impl ReadSession {
-    /// Preserve each canonical Tool, including all input/output schemas and annotations.
-    /// An annotation supplied by an arbitrary backend never grants API authority.
     pub fn read_catalog(&self) -> Vec<Tool> {
-        self.backend
-            .catalog()
-            .into_iter()
-            .filter(|tool| canonical_read_name(&tool.name))
-            .collect()
+        self.backend.catalog()
     }
     pub async fn call_read(
         &self,
@@ -580,18 +553,6 @@ impl ReadSession {
         arguments: serde_json::Map<String, serde_json::Value>,
         context: crate::read_attempt::ReadAttemptContext,
     ) -> Result<CallToolResult, ReadCallError> {
-        let name = self
-            .read_catalog()
-            .into_iter()
-            .find(|tool| {
-                tool.name == name
-                    || airk_core::tool_names::public_name_of_native(&tool.name)
-                        == Some(name.as_str())
-                    || airk_core::tool_names::public_name_of_native(&name)
-                        == Some(tool.name.as_ref())
-            })
-            .map(|tool| tool.name.into_owned())
-            .ok_or(ReadCallError::UnknownTool)?;
         let context = context.for_call(&name);
         self.dispatch(
             name,
@@ -699,28 +660,17 @@ impl ReadSession {
     }
 }
 
-/// U110: a call names no scope when it has no `workspace` and no non-empty
-/// `index_ids`/`index_set_ids`.
-fn names_no_scope(arguments: &serde_json::Map<String, serde_json::Value>) -> bool {
-    !arguments.contains_key("workspace")
-        && ["index_ids", "index_set_ids"].iter().all(|key| {
-            arguments
-                .get(*key)
-                .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
-        })
-}
-
 /// How long a call waits for the client's `roots/list` answer.
 const ROOTS_WAIT: Duration = Duration::from_secs(2);
 
 impl Bridge {
-    /// The client's first `file:` root as a local path, fetched once per
-    /// session and refreshed after `notifications/roots/list_changed`.
+    /// Every `file:` root of the client as a local path, fetched once per
+    /// session and refreshed after `notifications/roots/list_changed`. They
+    /// select a saved default when the connection has no configured scope.
     // MCP roots are deprecated by SEP-2577 but still offered by clients on
-    // earlier protocol versions; U110 uses them only when the client
-    // declares the capability, and the explicit `workspace` stays primary.
+    // earlier protocol versions.
     #[allow(deprecated)]
-    async fn root_workspace(&self, peer: &rmcp::Peer<RoleServer>) -> Option<String> {
+    async fn root_workspaces(&self, peer: &rmcp::Peer<RoleServer>) -> Vec<String> {
         let mut cached = self.roots.lock().await;
         if let Some(known) = cached.as_ref() {
             return known.clone();
@@ -729,10 +679,11 @@ impl Bridge {
             Ok(Ok(listed)) => listed
                 .roots
                 .iter()
-                .find_map(|root| airk_core::agent_workspace::path_from_file_uri(&root.uri)),
+                .filter_map(|root| airk_core::agent_workspace::path_from_file_uri(&root.uri))
+                .collect(),
             // A client that does not answer in time is asked again next call.
-            Err(_) => return None,
-            Ok(Err(_)) => None,
+            Err(_) => return Vec::new(),
+            Ok(Err(_)) => Vec::new(),
         };
         *cached = Some(found.clone());
         found
@@ -758,7 +709,6 @@ impl ServerHandler for Bridge {
         self.backend
             .catalog()
             .into_iter()
-            .filter_map(crate::tool_catalog::public_mcp_tool)
             .find(|tool| tool.name == name)
     }
     async fn list_tools(
@@ -766,15 +716,8 @@ impl ServerHandler for Bridge {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        // MCP offers only the core retrieval tools (user decision, 27 November
-        // 2026); the CLI reads the backend's complete catalog directly.
         Ok(ListToolsResult {
-            tools: self
-                .backend
-                .catalog()
-                .into_iter()
-                .filter_map(crate::tool_catalog::public_mcp_tool)
-                .collect(),
+            tools: self.backend.catalog(),
             ..Default::default()
         })
     }
@@ -783,32 +726,6 @@ impl ServerHandler for Bridge {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if !airk_core::tool_names::MCP_TOOLS.contains(&request.name.as_ref()) {
-            let refused = crate::response::failure(
-                "UNKNOWN_TOOL",
-                "Use the tools/list catalog. Other AIRK operations are available through airk.",
-            );
-            return Ok(serde_json::from_value::<CallToolResult>(refused)
-                .expect("static unknown-tool envelope")
-                .into());
-        }
-        // Dispatch the exact name of the backend entry that advertised this public tool.
-        let mut request = request;
-        request.name = self
-            .backend
-            .catalog()
-            .into_iter()
-            .find(|tool| {
-                crate::tool_catalog::public_mcp_name(&tool.name) == Some(request.name.as_ref())
-            })
-            .map_or_else(
-                || {
-                    airk_core::tool_names::catalog_name(&request.name)
-                        .to_owned()
-                        .into()
-                },
-                |tool| tool.name,
-            );
         let client = self.client.unwrap_or_else(|| {
             context
                 .client_info()
@@ -829,40 +746,28 @@ impl ServerHandler for Bridge {
                 crate::read_attempt::ReadAttemptContext::for_tool(&request.name, context.ct.clone())
             })
             .for_call(&request.name);
-        let mut arguments = request.arguments.unwrap_or_default();
-        // The connection's configured scope travels in its header, never in
-        // what the agent sends (user decision, 27 November 2026).
-        arguments.remove(crate::tool_catalog::CONFIGURED_SCOPE);
-        if self.backend.fills_workspace(&request.name)
-            && let Some(scope) = context
-                .extensions
-                .get::<::http::request::Parts>()
-                .and_then(|parts| parts.extensions.get::<http::ConfiguredScope>())
-        {
-            arguments.insert(
-                crate::tool_catalog::CONFIGURED_SCOPE.into(),
-                serde_json::Value::String(scope.0.clone()),
-            );
-        }
-        if self.backend.fills_workspace(&request.name) && names_no_scope(&arguments) {
-            let roots_supported = context
-                .peer
-                .peer_info()
-                .is_some_and(|info| info.capabilities.roots.is_some());
-            if roots_supported && let Some(workspace) = self.root_workspace(&context.peer).await {
-                arguments.insert("workspace".into(), serde_json::Value::String(workspace));
-            }
-        }
-        let mut cancellation = LinkedCancellation::new(attempt.cancellation().clone(), context.ct);
-        let mut session = self.clone();
-        if let Some(preference) = context
+        // What the connection may read is on its request and its session, never
+        // in what the agent sends.
+        let scope = context
             .extensions
             .get::<::http::request::Parts>()
-            .and_then(|parts| parts.extensions.get::<http::ReadResponsePreference>())
-        {
-            session.response_mode = preference.0;
-        }
-        let result = session
+            .and_then(|parts| parts.extensions.get::<http::ConfiguredScope>())
+            .map(|scope| scope.0.clone());
+        let offers_roots = context
+            .peer
+            .peer_info()
+            .is_some_and(|info| info.capabilities.roots.is_some());
+        let reads = request.name != airk_core::agent_tools::HELP;
+        let workspaces = if scope.is_none() && offers_roots && reads {
+            self.root_workspaces(&context.peer).await
+        } else {
+            Vec::new()
+        };
+        let attempt =
+            attempt.with_agent_selection(crate::read_attempt::AgentSelection { scope, workspaces });
+        let mut cancellation = LinkedCancellation::new(attempt.cancellation().clone(), context.ct);
+        let arguments = request.arguments.unwrap_or_default();
+        let result = self
             .dispatch(request.name.to_string(), arguments, client, attempt)
             .await
             .unwrap_or_else(admission_failure);
@@ -929,6 +834,9 @@ pub async fn call_observed_with_context(
     context: crate::read_attempt::ReadAttemptContext,
 ) -> anyhow::Result<serde_json::Value> {
     context.require_live()?;
+    if let Some(refusal) = context.tool_availability_refusal(&tool) {
+        return Ok(serde_json::to_value(refusal)?);
+    }
     let limit = backend.query_concurrency();
     let result = call_at_capacity(backend, tool, arguments, limit, context.clone()).await?;
     context.require_live()?;
@@ -942,9 +850,6 @@ async fn call_at_capacity(
     limit: usize,
     context: crate::read_attempt::ReadAttemptContext,
 ) -> anyhow::Result<CallToolResult> {
-    if let Some(refusal) = context.tool_availability_refusal(&tool) {
-        return Ok(refusal);
-    }
     let value = match backend
         .call_with_read_context(tool.clone(), arguments, limit, context.clone())
         .await
@@ -1447,79 +1352,6 @@ mod tests {
                 .map(|report| serde_json::to_vec(&report["result"]).unwrap().len())
                 .sum::<usize>()
         );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn sdk_preserves_typed_refusal_when_late_observations_remove_checked_evidence()
-    -> anyhow::Result<()> {
-        struct CheckedPlan;
-        impl RemoteTools for CheckedPlan {
-            fn call(
-                &self,
-                _: String,
-                _: serde_json::Map<String, serde_json::Value>,
-            ) -> RemoteFuture<'_> {
-                Box::pin(async {
-                    let mut value = plan_fixture();
-                    value["plan"]["budgets"]["max_bytes"] = 14.into();
-                    // Isolate the projection fence: this fixture's checked
-                    // location exists until the transport adds observations.
-                    let fixtures: serde_json::Value = serde_json::from_str(include_str!(
-                        "../../../docs/research/contracts-v190/fixtures.json"
-                    ))?;
-                    let mut receipt = fixtures["receipt_cases"][0]["value"].clone();
-                    for reference in receipt["references"].as_array_mut().unwrap() {
-                        reference["result_pointer"] = "/steps/0/result".into();
-                    }
-                    value["source_verification"] = receipt;
-                    airk_core::verification::validate_projection(&value)?;
-                    Ok(crate::unified::success(value))
-                })
-            }
-        }
-        for unified in [false, true] {
-            let backend: Arc<dyn RemoteTools> = if unified {
-                let binding = "ab".repeat(32);
-                Arc::new(crate::unified::Unified::new(
-                    vec![crate::unified::Project {
-                        binding: binding.clone(),
-                        name: "fixture".into(),
-                        collection: "fixture".into(),
-                        backend: Arc::new(CheckedPlan),
-                    }],
-                    Some(binding),
-                )?)
-            } else {
-                Arc::new(CheckedPlan)
-            };
-            let (client_io, server_io) = tokio::io::duplex(65536);
-            let bridge = Bridge {
-                backend,
-                admission: Arc::new(Admission::default()),
-                response_mode: crate::response::ResponseMode::Full,
-                client: None,
-                local_admission: None,
-                _owner: None,
-                roots: Default::default(),
-            };
-            let (mut client, mut server) = tokio::try_join!(
-                async { Ok::<_, anyhow::Error>(().serve(client_io).await?) },
-                async { Ok::<_, anyhow::Error>(bridge.serve(server_io).await?) }
-            )?;
-            // MCP offers no parse tool (27 November 2026): refused before work.
-            for alias in ["parse", "airk_parse"] {
-                let result = client.call_tool(CallToolRequestParams::new(alias)).await?;
-                assert_eq!(result.is_error, Some(true), "{result:?}");
-                let value: serde_json::Value = serde_json::from_str(
-                    &result.content[0].as_text().unwrap().text,
-                )
-                .map_err(|error| anyhow::anyhow!("unified={unified}: {error}; {result:?}"))?;
-                assert_eq!(value["error"]["code"], "UNKNOWN_TOOL");
-            }
-            client.close().await?;
-            server.close().await?;
-        }
         Ok(())
     }
 
@@ -2029,176 +1861,6 @@ mod tests {
         });
     }
 
-    #[tokio::test]
-    async fn bridge_reports_live_query_concurrency_without_an_extra_policy_read()
-    -> anyhow::Result<()> {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        struct Cached {
-            limit: AtomicUsize,
-            reads: AtomicUsize,
-        }
-        impl RemoteTools for Cached {
-            fn query_concurrency(&self) -> usize {
-                self.reads.fetch_add(1, Ordering::SeqCst);
-                self.limit.load(Ordering::SeqCst)
-            }
-            fn catalog(&self) -> Vec<Tool> {
-                [
-                    "status",
-                    "airk_status",
-                    "diagnostics",
-                    "airk_diagnostics",
-                    "airk_search",
-                    "parse",
-                    "airk_parse",
-                ]
-                .into_iter()
-                .map(|name| {
-                    let mut tool = crate::local::tools()
-                        .into_iter()
-                        .find(|t| t.name == "airk_status")
-                        .unwrap();
-                    tool.name = name.to_string().into();
-                    tool
-                })
-                .collect()
-            }
-            fn call(
-                &self,
-                tool: String,
-                arguments: serde_json::Map<String, serde_json::Value>,
-            ) -> RemoteFuture<'_> {
-                Box::pin(async move {
-                    if arguments.get("include_status") == Some(&serde_json::Value::Bool(true)) {
-                        return Ok(crate::unified::failure(
-                            "fixture_failure",
-                            "Retain error receipt",
-                        ));
-                    }
-                    if matches!(tool.as_str(), "parse" | "airk_parse") {
-                        return Ok(crate::unified::success(plan_fixture()));
-                    }
-                    Ok(crate::unified::success(serde_json::json!({
-                        "cached": true, "observed_unix_ms": 123, "cache_age_ms": 456,
-                        "publication": {"token": "fixture-publication"}, "query_concurrency": 8
-                    })))
-                })
-            }
-        }
-        let backend = Arc::new(Cached {
-            limit: AtomicUsize::new(16),
-            reads: AtomicUsize::new(0),
-        });
-        let (client_io, server_io) = tokio::io::duplex(65536);
-        let bridge = Bridge {
-            backend: backend.clone(),
-            admission: Arc::new(Admission::default()),
-            response_mode: crate::response::ResponseMode::Terse,
-            client: None,
-            local_admission: None,
-            _owner: None,
-            roots: Default::default(),
-        };
-        let (mut client, mut server) = tokio::try_join!(
-            async { Ok::<_, anyhow::Error>(().serve(client_io).await?) },
-            async { Ok::<_, anyhow::Error>(bridge.serve(server_io).await?) }
-        )?;
-        for (request, (tool, mode, limit)) in [
-            ("status", "terse", 16),
-            ("airk_status", "full", 32),
-            ("diagnostics", "terse", 64),
-            ("airk_diagnostics", "full", 4),
-            ("status", "full", 8),
-            ("airk_search", "terse", 16),
-            ("parse", "terse", 32),
-            ("airk_parse", "full", 64),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            backend.limit.store(limit, Ordering::SeqCst);
-            if !airk_core::tool_names::MCP_TOOLS.contains(&tool) {
-                // MCP offers only the core retrieval tools (27 November 2026).
-                let refused = client.call_tool(CallToolRequestParams::new(tool)).await?;
-                assert_eq!(
-                    refused.structured_content.as_ref().unwrap()["error"]["code"],
-                    "UNKNOWN_TOOL",
-                    "{tool}"
-                );
-                continue;
-            }
-            let before = backend.reads.load(Ordering::SeqCst);
-            let reply = client
-                .call_tool(
-                    CallToolRequestParams::new(tool).with_arguments(
-                        serde_json::json!({"response_mode": mode})
-                            .as_object()
-                            .unwrap()
-                            .clone(),
-                    ),
-                )
-                .await?;
-            let body = reply.structured_content.as_ref().unwrap();
-            if matches!(tool, "parse" | "airk_parse") {
-                assert_eq!(body["steps"][0]["result"]["query_concurrency"], limit);
-                assert_eq!(
-                    backend.reads.load(Ordering::SeqCst),
-                    before + 1,
-                    "{request}"
-                );
-                continue;
-            }
-            assert_eq!(
-                body["query_concurrency"],
-                if tool == "airk_search" { 8 } else { limit }
-            );
-            assert_eq!(body["cached"], true);
-            assert_eq!(body["observed_unix_ms"], 123);
-            assert_eq!(body["cache_age_ms"], 456);
-            assert_eq!(body["publication"]["token"], "fixture-publication");
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(
-                    &reply.content[0].as_text().unwrap().text
-                )?,
-                *body
-            );
-            assert_eq!(
-                backend.reads.load(Ordering::SeqCst),
-                before + 1,
-                "{request}"
-            );
-        }
-        // status is not an MCP tool (27 November 2026): refused without a read.
-        let before = backend.reads.load(Ordering::SeqCst);
-        let reply = client
-            .call_tool(
-                CallToolRequestParams::new("status").with_arguments(
-                    serde_json::json!({"include_status":true})
-                        .as_object()
-                        .unwrap()
-                        .clone(),
-                ),
-            )
-            .await?;
-        assert_eq!(reply.is_error, Some(true));
-        assert_eq!(
-            reply.structured_content.as_ref().unwrap()["error"]["code"],
-            "UNKNOWN_TOOL"
-        );
-        assert!(
-            reply
-                .structured_content
-                .as_ref()
-                .unwrap()
-                .get("query_concurrency")
-                .is_none()
-        );
-        assert_eq!(backend.reads.load(Ordering::SeqCst), before);
-        client.close().await?;
-        server.close().await?;
-        Ok(())
-    }
-
     struct Echo;
     impl RemoteTools for Echo {
         fn call(
@@ -2264,7 +1926,7 @@ mod tests {
                 )
                 .await?;
             let help = help.content[0].as_text().unwrap().text.clone();
-            assert!(!help.contains("UNKNOWN_TOOL"), "{help}");
+            assert!(help.contains("\"topics\""), "{help}");
             client.close().await?;
             server.close().await?;
         }

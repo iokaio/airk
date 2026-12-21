@@ -8,9 +8,9 @@ topic. Tool descriptions and input schemas come from the actual native catalog;
 command descriptions come from the CLI parser's generated catalog. The
 project-free owner gives exact public tool names the schema returned by MCP
 discovery. Explicit native tool names still can select native definitions.
-Loopback MCP Help prefers the same advertised public schemas and retains its
-existing local catalog for additional guidance. Other explicit catalogs
-remain authoritative for their callers.
+Agent Help uses the four advertised agent schemas. Private native Help can
+still describe its own definitions. Other explicit catalogs remain
+authoritative for their callers.
 
 The top-level `airk help` command reads the same generated content from its own
 binary. It needs no service, no network and no scope, and takes no scope
@@ -18,11 +18,10 @@ option. Its words name a guide, a command or a generated topic, in that order;
 other words are a question. `airk_core::help_search` owns the ranking of a
 question for this command and for the native Help tool, and the browser receives
 its word lists with the generated content. Browser Admin, Workbench Management and
-loopback MCP can read the same release guides with no project. Loopback MCP
-ignores connection scope and MCP roots for Help. Explicit index, index-set and
-workspace selectors use the same catalog admission and typed scope refusals
-as any other open read. A selected index never adds project content to a
-release guide.
+agent MCP can read the same release guides with no project. The agent tool
+`airk_help` reads no scope: it takes no selector, and a connection scope or MCP
+roots have no effect on it. A guide names any tool that this service does not
+serve.
 
 ## Shared content contract
 
@@ -110,10 +109,8 @@ user on 28 November 2026.
   `help.documents` documents are returned (agent settings, default 3), whole
   and within `max_bytes` (default `help.maxBytes`, 8192). The next five
   candidates are named in `more`. Nothing matching is a `note`, not an error.
-- **MCP.** The native `airk_help` is the third MCP tool, advertised under its
-  native name (`airk-core::tool_names`: the rename row `help → airk_help`, and
-  `MCP_TOOLS`). The bare spelling `help` selects nothing. It reads no
-  collection, so it answers without an index.
+- **MCP.** `airk_help` is in the agent catalog (`airk_core::agent_tools`). It
+  reads no collection, so it answers without an index.
 
 ## Help on each surface (1.10)
 

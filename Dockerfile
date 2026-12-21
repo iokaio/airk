@@ -92,6 +92,7 @@ COPY fixtures/split/agents/covering-tree/tests/Notebook.Tests/BookmarkTests.cs .
 COPY fixtures/split/agents/covering-tree/tests/Notebook.Tests/MarginTests.cs ./fixtures/split/agents/covering-tree/tests/Notebook.Tests/MarginTests.cs
 COPY fixtures/split/agents/covering-tree/tests/Notebook.Tests/Notebook.Tests.csproj ./fixtures/split/agents/covering-tree/tests/Notebook.Tests/Notebook.Tests.csproj
 COPY fixtures/split/agents/config_cases.json ./fixtures/split/agents/config_cases.json
+COPY fixtures/split/agents/agent_tools.json ./fixtures/split/agents/agent_tools.json
 COPY fixtures/split/agents/entry_remove_cases.json ./fixtures/split/agents/entry_remove_cases.json
 COPY fixtures/split/agents/open_access.json ./fixtures/split/agents/open_access.json
 COPY fixtures/split/parity ./fixtures/split/parity

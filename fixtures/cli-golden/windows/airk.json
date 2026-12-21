@@ -1091,7 +1091,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Connect other programs to AIRK and see what they may read\n\nUsage: airk mcp <COMMAND>\n\nCommands:\n  status      Show the endpoint, the connected clients and the saved default scopes\n  config      Print the entry to add to a client's settings by hand. Changes nothing\n  connect     Add or update AIRK's entry in a client's settings, after a review\n  disconnect  Remove AIRK's entries from a client's settings, after a review\n  test        Test a client's connection the way the client uses it. Changes nothing and never starts AIRK\n  access      See what MCP clients may read\n\nOptions:\n  -h, --help  Print help\n",
+   "stdout": "Connect other programs to AIRK and see what they may read\n\nUsage: airk mcp <COMMAND>\n\nCommands:\n  status      Show the endpoint, the connected clients and the saved default scopes\n  config      Print the entry to add to a client's settings by hand. Changes nothing\n  connect     Add or update AIRK's entry in a client's settings, after a review\n  disconnect  Remove AIRK's entries from a client's settings, after a review\n  test        Test a client's connection the way the client uses it. Changes nothing and never starts AIRK\n  tools       List the tools that an agent gets. Needs no service\n  describe    Print the full definition of one tool. Needs no service\n  call        Call one tool and get the reply that an agent gets\n  access      See what MCP clients may read\n\nOptions:\n  -h, --help  Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1105,7 +1105,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Connect other programs to AIRK and see what they may read\n\nUsage: airk mcp <COMMAND>\n\nCommands:\n  status      Show the endpoint, the connected clients and the saved default scopes\n  config      Print the entry to add to a client's settings by hand. Changes nothing\n  connect     Add or update AIRK's entry in a client's settings, after a review\n  disconnect  Remove AIRK's entries from a client's settings, after a review\n  test        Test a client's connection the way the client uses it. Changes nothing and never starts AIRK\n  access      See what MCP clients may read\n\nOptions:\n  -h, --help  Print help\n",
+   "stdout": "Connect other programs to AIRK and see what they may read\n\nUsage: airk mcp <COMMAND>\n\nCommands:\n  status      Show the endpoint, the connected clients and the saved default scopes\n  config      Print the entry to add to a client's settings by hand. Changes nothing\n  connect     Add or update AIRK's entry in a client's settings, after a review\n  disconnect  Remove AIRK's entries from a client's settings, after a review\n  test        Test a client's connection the way the client uses it. Changes nothing and never starts AIRK\n  tools       List the tools that an agent gets. Needs no service\n  describe    Print the full definition of one tool. Needs no service\n  call        Call one tool and get the reply that an agent gets\n  access      See what MCP clients may read\n\nOptions:\n  -h, --help  Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1681,7 +1681,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Read, install, update and remove the AIRK skills for coding agents\n\nUsage: airk skills <COMMAND>\n\nCommands:\n  list     List the skills of this release, or their state in a client's personal folder. Changes nothing\n  show     Show what a skill does, its complete guide or its files. Changes nothing\n  guide    Print how to add, check and remove a client's skills by hand. Changes nothing\n  install  Add skills that the client's personal folder does not have yet\n  update   Replace unchanged copies that an earlier AIRK installed\n  remove   Remove unchanged copies that AIRK installed\n\nOptions:\n  -h, --help  Print help\n",
+   "stdout": "Read, install, update and remove the AIRK skills for coding agents\n\nUsage: airk skills <COMMAND>\n\nCommands:\n  list     List the skills of this release, or their state in a client's personal folder. Changes nothing\n  show     Show what a skill does, its complete guide or its files. Changes nothing\n  compare  Compare the files of a skill in a client's personal folder with this release. Changes nothing\n  guide    Print how to add, check and remove a client's skills by hand. Changes nothing\n  install  Add skills that the client's personal folder does not have yet\n  update   Replace unchanged copies that an earlier AIRK installed\n  remove   Remove unchanged copies that AIRK installed\n\nOptions:\n  -h, --help  Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1695,7 +1695,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Read, install, update and remove the AIRK skills for coding agents\n\nUsage: airk skills <COMMAND>\n\nCommands:\n  list     List the skills of this release, or their state in a client's personal folder. Changes nothing\n  show     Show what a skill does, its complete guide or its files. Changes nothing\n  guide    Print how to add, check and remove a client's skills by hand. Changes nothing\n  install  Add skills that the client's personal folder does not have yet\n  update   Replace unchanged copies that an earlier AIRK installed\n  remove   Remove unchanged copies that AIRK installed\n\nOptions:\n  -h, --help  Print help\n",
+   "stdout": "Read, install, update and remove the AIRK skills for coding agents\n\nUsage: airk skills <COMMAND>\n\nCommands:\n  list     List the skills of this release, or their state in a client's personal folder. Changes nothing\n  show     Show what a skill does, its complete guide or its files. Changes nothing\n  compare  Compare the files of a skill in a client's personal folder with this release. Changes nothing\n  guide    Print how to add, check and remove a client's skills by hand. Changes nothing\n  install  Add skills that the client's personal folder does not have yet\n  update   Replace unchanged copies that an earlier AIRK installed\n  remove   Remove unchanged copies that AIRK installed\n\nOptions:\n  -h, --help  Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },

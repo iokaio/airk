@@ -1,0 +1,499 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The read-only tools of an agent: their names, their schemas and the
+//! translation of their arguments into the one native read.
+//!
+//! Every transport (`/mcp`, `/api/v1/tools`, `airk mcp call`) lists
+//! [`catalog`] and hands a call to the service, which translates it here. The
+//! native types judge each value, so a schema states a rule and never owns it.
+//! Nothing here knows a folder: an argument is judged before any selection
+//! exists, and its refusal names the argument and never the value.
+use crate::{
+    evidence_read::{
+        DEFAULT_READ_LINES, EvidenceOperation, EvidenceReadError, EvidenceReadRequest,
+        EvidenceRefused, LineSpan, MAX_READ_LINES, MIN_REPLY_BYTES, ReadInput, SearchInput,
+    },
+    location_selection::{LocationRequest, LocationSelector},
+    location_tree::RequestedLimits,
+    project_profile::ProfileRequest,
+    read_attempt::ReadAttemptBudget,
+    read_scope::EvidenceBase,
+    usage::ClientFamily,
+};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+use std::sync::OnceLock;
+
+pub const PROJECT_OVERVIEW: &str = "project_overview";
+pub const SEARCH: &str = "search";
+pub use crate::tool_names::AGENT_READ_SOURCE as READ_SOURCE;
+pub const HELP: &str = "airk_help";
+
+/// The reply of a read when the call names no size: a page of 8 results from
+/// up to 12 folders, or 200 lines.
+pub const DEFAULT_REPLY_BYTES: u64 = MIN_REPLY_BYTES;
+/// Common clients cut or refuse a longer tool result, and a cut reply loses
+/// its page token.
+pub const MAX_REPLY_BYTES: u64 = 64 * 1024;
+
+/// The bounds of a Help answer.
+pub const HELP_REPLY_BYTES: std::ops::RangeInclusive<usize> = 4 * 1024..=32 * 1024;
+
+type Arguments = Map<String, Value>;
+type Refused = Box<EvidenceReadError>;
+
+/// The definition of every tool, as `tools/list` returns it.
+pub fn catalog() -> &'static [Value] {
+    static CATALOG: OnceLock<Vec<Value>> = OnceLock::new();
+    CATALOG.get_or_init(definitions)
+}
+
+/// The names in the catalog, in its order.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    catalog().iter().filter_map(|tool| tool["name"].as_str())
+}
+
+/// The definition of one tool, or the refusal of a name that is no tool.
+pub fn definition(tool: &str) -> Result<&'static Value, Refused> {
+    catalog()
+        .iter()
+        .find(|entry| entry["name"] == tool)
+        .ok_or_else(|| {
+            Box::new(EvidenceReadError {
+                code: "unknown_tool".into(),
+                message: format!("AIRK has these tools: {}.", joined(names())),
+                retryable: false,
+                retry_after_ms: None,
+                details: None,
+                context: None,
+            })
+        })
+}
+
+/// Refuse a name that is no tool and an argument that the tool does not have.
+pub fn accept(tool: &str, arguments: &Arguments) -> Result<&'static Value, Refused> {
+    let definition = definition(tool)?;
+    let known = properties(definition);
+    let Some(unknown) = arguments.keys().find(|name| !known.contains_key(*name)) else {
+        return Ok(definition);
+    };
+    let plain = unknown.len() <= 64
+        && unknown
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+    let unknown = if plain { unknown } else { "" };
+    Err(invalid(format!(
+        "unknown argument `{unknown}`. {tool} takes {}.",
+        joined(known.keys().map(String::as_str))
+    )))
+}
+
+/// One call as the native read that answers it. The base is held by the
+/// service and never named: the placeholder only enters the request digest,
+/// which is the same for every page of one request.
+pub fn request(
+    tool: &str,
+    arguments: Arguments,
+    usage_client: ClientFamily,
+    read_attempt: ReadAttemptBudget,
+) -> Result<EvidenceReadRequest, Refused> {
+    let mut call = Call {
+        schema: properties(accept(tool, &arguments)?),
+        arguments,
+    };
+    let operation = match tool {
+        PROJECT_OVERVIEW => EvidenceOperation::Overview(call.overview()?),
+        SEARCH => EvidenceOperation::Search(call.search()?),
+        READ_SOURCE => EvidenceOperation::Read(call.read()?),
+        // Help reads no evidence, and `accept` refused every other name.
+        _ => return Err(Box::new(EvidenceRefused::ScopedReadUnavailable.error())),
+    };
+    let request = EvidenceReadRequest {
+        base: EvidenceBase::Named {
+            name: "selection".into(),
+        },
+        locations: call.locations()?,
+        operation,
+        limits: RequestedLimits {
+            time_ms: None,
+            max_bytes: Some(call.reply_bytes()?),
+        },
+        continuation: call.value("continuation")?,
+        context: None,
+        refresh: Vec::new(),
+        usage_client,
+        read_attempt,
+    };
+    debug_assert!(call.arguments.is_empty(), "an argument was not used");
+    Ok(request)
+}
+
+struct Call {
+    schema: &'static Map<String, Value>,
+    arguments: Arguments,
+}
+
+impl Call {
+    fn overview(&mut self) -> Result<ProfileRequest, Refused> {
+        if self.arguments.contains_key("component") && self.arguments.contains_key("at") {
+            return Err(invalid(
+                "`component` and `at` cannot be used together.".into(),
+            ));
+        }
+        let at = self
+            .value::<String>("at")?
+            .map(|at| self.place("at", &at))
+            .transpose()?;
+        let mut input = json!({});
+        if let Some(at) = at {
+            input["active_path"] = json!(at);
+        }
+        self.native(
+            input,
+            &[
+                ("component", "component"),
+                ("focus", "focus"),
+                ("brief", "brief"),
+            ],
+        )
+    }
+
+    fn search(&mut self) -> Result<SearchInput, Refused> {
+        if !self.arguments.contains_key("query") {
+            return Err(self.refuse("query"));
+        }
+        let input: SearchInput = self.native(
+            json!({"query": "any"}),
+            &[
+                ("query", "query"),
+                ("match", "match"),
+                ("kind", "kind"),
+                ("type", "filters/categories"),
+                ("exclude_type", "filters/exclude_categories"),
+                ("language", "filters/languages"),
+                ("ext", "filters/extensions"),
+                ("exclude_ext", "filters/exclude_extensions"),
+                ("sort", "order"),
+                ("limit", "limit"),
+                ("detail", "detail"),
+            ],
+        )?;
+        input.check_terms().map_err(|_| self.refuse("query"))?;
+        Ok(input)
+    }
+
+    fn read(&mut self) -> Result<ReadInput, Refused> {
+        const PLACES: [&str; 10] = [
+            "lines", "section", "slide", "block", "table", "row", "sheet", "range", "column",
+            "phrase",
+        ];
+        let given: Vec<String> = PLACES
+            .into_iter()
+            .filter(|name| self.arguments.contains_key(*name))
+            .map(|name| format!("`{name}`"))
+            .collect();
+        let path = self
+            .value::<String>("path")?
+            .ok_or_else(|| self.refuse("path"))?;
+        let at = self.place("path", &path)?;
+        let mut input = json!({"path": at.path, "folder": at.folder});
+        if let Some(lines) = self.value::<String>("lines")? {
+            let lines = LineSpan::written(&lines)
+                .filter(LineSpan::validate)
+                .ok_or_else(|| self.refuse("lines"))?;
+            input["lines"] = json!(lines);
+        }
+        let input: ReadInput = self.native(
+            input,
+            &[
+                ("section", "section"),
+                ("slide", "slide"),
+                ("block", "block"),
+                ("table", "table"),
+                ("row", "row"),
+                ("sheet", "sheet"),
+                ("range", "range"),
+                ("column", "header"),
+                ("phrase", "phrase"),
+                ("detail", "detail"),
+            ],
+        )?;
+        input.validate().map_err(|_| match given.as_slice() {
+            [] => self.refuse("path"),
+            given => invalid(format!(
+                "{} is no valid place in one file. Give `lines` alone, or one of `section`, `slide`, `block`, `table` and `sheet`; `row` needs `table` or `sheet`; `range` and `column` need `sheet`.",
+                joined(given.iter().map(String::as_str))
+            )),
+        })?;
+        Ok(input)
+    }
+
+    fn locations(&mut self) -> Result<LocationRequest, Refused> {
+        let mut native = Map::new();
+        let mut include = Vec::new();
+        let mut given = Vec::new();
+        for (name, mode) in [
+            ("path", Some("subtree")),
+            ("repo", Some("repository")),
+            ("exclude_path", None),
+        ] {
+            let Some(places) = self.value::<Vec<String>>(name)? else {
+                continue;
+            };
+            if places.is_empty() {
+                return Err(self.refuse(name));
+            }
+            given.push(name);
+            let places = places
+                .iter()
+                .map(|place| self.place(name, place))
+                .collect::<Result<Vec<_>, _>>()?;
+            match mode {
+                Some(mode) => {
+                    include.extend(places.iter().map(|at| json!({"mode": mode, "at": at})));
+                    native.insert("include".into(), json!(include));
+                }
+                None => {
+                    native.insert("exclude".into(), json!(places));
+                }
+            }
+        }
+        serde_json::from_value(Value::Object(native)).map_err(|_| {
+            refused(
+                EvidenceRefused::LocationMalformed,
+                format!(
+                    "{} names a place twice, or more than 128 places.",
+                    joined(given.into_iter())
+                ),
+            )
+        })
+    }
+
+    fn reply_bytes(&mut self) -> Result<u64, Refused> {
+        let bytes = self.value("max_bytes")?.unwrap_or(DEFAULT_REPLY_BYTES);
+        (MIN_REPLY_BYTES..=MAX_REPLY_BYTES)
+            .contains(&bytes)
+            .then_some(bytes)
+            .ok_or_else(|| self.refuse("max_bytes"))
+    }
+
+    /// `input` with the given arguments in their native fields. Each one is
+    /// first decoded alone, so a refusal names the argument that caused it.
+    fn native<T: DeserializeOwned>(
+        &mut self,
+        mut input: Value,
+        fields: &[(&'static str, &str)],
+    ) -> Result<T, Refused> {
+        for (name, field) in fields {
+            let Some(value) = self.value::<Value>(name)? else {
+                continue;
+            };
+            let mut target = &mut input;
+            for part in field.split('/') {
+                target = &mut target[part];
+            }
+            *target = value;
+            serde_json::from_value::<T>(input.clone()).map_err(|_| self.refuse(name))?;
+        }
+        serde_json::from_value(input)
+            .map_err(|_| Box::new(EvidenceRefused::InvalidArguments.error()))
+    }
+
+    /// Take one argument. An explicit null is no value and no omission.
+    fn value<T: DeserializeOwned>(&mut self, name: &str) -> Result<Option<T>, Refused> {
+        self.arguments
+            .remove(name)
+            .map(|value| {
+                Some(value)
+                    .filter(|value| !value.is_null())
+                    .and_then(|value| serde_json::from_value(value).ok())
+                    .ok_or_else(|| self.refuse(name))
+            })
+            .transpose()
+    }
+
+    fn place(&self, name: &str, written: &str) -> Result<LocationSelector, Refused> {
+        LocationSelector::written(written).map_err(|_| {
+            refused(
+                EvidenceRefused::LocationMalformed,
+                format!(
+                    "argument `{name}` is not PATH or FOLDER:PATH. Use the indexed path, relative to its folder, with / between parts and . for the folder itself."
+                ),
+            )
+        })
+    }
+
+    fn refuse(&self, name: &str) -> Refused {
+        invalid(format!(
+            "argument `{name}` is missing or not valid. It takes {}.",
+            form(&self.schema[name])
+        ))
+    }
+}
+
+/// What one argument takes, read from its schema.
+fn form(schema: &Value) -> String {
+    let values = |schema: &Value| {
+        joined(
+            schema["enum"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
+    };
+    let form = match schema["type"].as_str() {
+        None => return format!("one of {}", values(schema)),
+        Some("boolean") => return "true or false".into(),
+        Some("integer") => {
+            let from = &schema["minimum"];
+            return match &schema["maximum"] {
+                Value::Null => format!("a whole number from {from}"),
+                to => format!("a whole number from {from} to {to}"),
+            };
+        }
+        Some("array") if schema["items"]["enum"].is_array() => {
+            return format!("a list of {}", values(&schema["items"]));
+        }
+        Some("array") => "a list of texts",
+        Some(_) => "text",
+    };
+    match (&schema["maxLength"], schema["description"].as_str()) {
+        (Value::Number(bytes), _) => format!("{form} of 1 to {bytes} bytes"),
+        (_, Some(description)) => format!("{form}: {}", description.trim_end_matches('.')),
+        _ => form.into(),
+    }
+}
+
+fn properties(definition: &'static Value) -> &'static Map<String, Value> {
+    definition["inputSchema"]["properties"]
+        .as_object()
+        .expect("every tool has properties")
+}
+
+fn joined<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    names.collect::<Vec<_>>().join(", ")
+}
+
+fn invalid(message: String) -> Refused {
+    refused(EvidenceRefused::InvalidArguments, message)
+}
+
+fn refused(code: EvidenceRefused, message: String) -> Refused {
+    let mut error = code.error();
+    error.message = message;
+    Box::new(error)
+}
+
+/// A tool whose arguments are the listed groups of properties together.
+fn tool(name: &str, description: &str, required: &[&str], groups: &[Value]) -> Value {
+    let mut properties = Map::new();
+    for group in groups {
+        properties.extend(group.as_object().expect("a group of properties").clone());
+    }
+    let mut schema =
+        json!({"type": "object", "properties": properties, "additionalProperties": false});
+    if !required.is_empty() {
+        schema["required"] = json!(required);
+    }
+    json!({
+        "name": name, "description": description, "inputSchema": schema,
+        "annotations": {"readOnlyHint": true, "openWorldHint": false},
+    })
+}
+
+fn definitions() -> Vec<Value> {
+    let places = |description| json!({"type": "array", "items": {"type": "string"}, "maxItems": 128, "description": description});
+    let texts = |description| json!({"type": "array", "items": {"type": "string"}, "maxItems": 32, "description": description});
+    let number = json!({"type": "integer", "minimum": 1});
+    let categories = json!({"type": "array", "items": {"enum": ["code", "tests", "configuration", "documents", "misc"]}});
+    let scope = json!({
+        "path": places("Only these directories: PATH or FOLDER:PATH."),
+        "repo": places("Only these repositories, by directory."),
+        "exclude_path": places("Without these directories."),
+    });
+    let page = json!({
+        "continuation": {"type": "string", "description": "From the previous reply; repeat the other arguments."},
+        "max_bytes": {"type": "integer", "minimum": MIN_REPLY_BYTES, "maximum": MAX_REPLY_BYTES, "description": "Reply size. Default 16384."},
+    });
+    let results = |default: usize| {
+        json!({
+            "type": categories, "exclude_type": categories,
+            "language": texts("Indexed languages, such as rust."),
+            "ext": texts("File-name endings with the dot, such as .cs."),
+            "exclude_ext": texts("As ext."),
+            "sort": {"enum": ["best", "code_first", "documents_first", "category", "path"]},
+            "limit": {"type": "integer", "minimum": 1, "maximum": crate::result_page::MAX_PAGE, "description": format!("Results on a page. Default {default}.")},
+        })
+    };
+    vec![
+        tool(
+            PROJECT_OVERVIEW,
+            "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read.",
+            &[],
+            &[
+                json!({
+                    "brief": {"type": "boolean", "description": "A briefing of at most 4096 bytes instead of the detail."},
+                    "focus": {"enum": ["locations", "stack", "components", "interfaces", "dependencies", "deployment", "tests", "guidance", "requirements"], "description": "One section."},
+                    "component": {"type": "string", "description": "One component by its declared name."},
+                    "at": {"type": "string", "description": "PATH or FOLDER:PATH you work in, for the component that contains it. Not with component."},
+                }),
+                scope.clone(),
+                page.clone(),
+            ],
+        ),
+        tool(
+            SEARCH,
+            "Find a name, phrase, ID or value in the indexed code and documents. Each result has the path, the place in the original file and a citation. Open one with read_source.",
+            &["query"],
+            &[
+                json!({
+                    "query": {"type": "string", "maxLength": crate::agent_assist::tools::MAX_QUERY_BYTES},
+                    "match": {"enum": ["terms", "phrase", "exact"], "description": "terms is the default; phrase is contiguous text; exact is one identifier or ID."},
+                    "kind": {"enum": ["definition", "reference", "file", "text"]},
+                }),
+                results(crate::result_page::SEARCH_PAGE),
+                json!({"detail": {"type": "boolean", "description": "Add the signature of the enclosing definition."}}),
+                scope,
+                page.clone(),
+            ],
+        ),
+        tool(
+            READ_SOURCE,
+            "Read one indexed file: lines of text or code, or a section, slide, table row or cells of a document. Without a place it starts at the beginning. Use the path of a result.",
+            &["path"],
+            &[
+                json!({
+                    "path": {"type": "string", "description": "PATH or FOLDER:PATH of the file."},
+                    "lines": {"type": "string", "description": format!("START:END, such as 81:97. Default 1:{DEFAULT_READ_LINES}. At most {MAX_READ_LINES} lines. Not with a document place.")},
+                    "section": {"type": "string", "description": "Heading."},
+                    "slide": number, "block": number, "table": number,
+                    "row": {"type": "integer", "minimum": 1, "description": "With table or sheet."},
+                    "sheet": {"type": "string"},
+                    "range": {"type": "string", "description": "Cells of the sheet, such as B18:D18."},
+                    "column": {"type": "string", "description": "Header text of a sheet column."},
+                    "phrase": {"type": "string", "description": "The place where this text stands."},
+                    "detail": {"type": "boolean"},
+                }),
+                page,
+            ],
+        ),
+        tool(
+            HELP,
+            "How AIRK works, what this service offers and how to connect it. Needs no folder. topic=skills lists the skills; with skill=<name>, detail=guide returns the procedure. Without arguments it lists the topics.",
+            &[],
+            &[json!({
+                "question": {"type": "string", "description": "In plain words."},
+                "topic": {"type": "string"},
+                "tool": {"type": "string", "description": "The schema of one tool."},
+                "command": {"type": "string", "description": "The help of one airk command. Never runs it."},
+                "skill": {"type": "string", "description": "With topic=skills."},
+                "detail": {"enum": ["guide"]},
+                "start_line": number,
+                "max_bytes": {"type": "integer", "minimum": HELP_REPLY_BYTES.start(), "maximum": HELP_REPLY_BYTES.end(), "description": "Default 8192."},
+            })],
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests;

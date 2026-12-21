@@ -515,9 +515,8 @@ def operations():
     ]
     for operation, method, surfaces in reads:
         yield row(operation, method, "management", surfaces, "read", "read", read_m)
-    for operation, method, surfaces in (("tools.catalog", "ToolsCatalog", RELAYED), ("search.call", "ToolsCall", RELAYED),
-                                        ("evidence.native_read_scoped", "NativeReadScoped", RELAYED)):
-        yield row(operation, method, "evidence", surfaces, "read", "read", read_e)
+    for operation, method in (("search.call", "ToolsCall"), ("evidence.native_read_scoped", "NativeReadScoped")):
+        yield row(operation, method, "evidence", RELAYED, "read", "read", read_e)
     yield row("indexes.status", "IndexStatus", "management", ["admin"],
               "read", "read", read_m, local_read=True)
     # The signed-in browser reads as the owner: no other loopback route may name a base.

@@ -21,6 +21,7 @@ mod search_repair;
 mod tool_catalog;
 mod workbench;
 use response::ResponseArgs;
+pub mod agent;
 pub mod combined;
 pub mod help;
 pub mod local;

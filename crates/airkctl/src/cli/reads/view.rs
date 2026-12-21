@@ -635,7 +635,7 @@ fn rest_of(
     };
     let args = args?;
     let asked = match (args.lines.as_deref(), args.reference.as_deref()) {
-        (Some(lines), _) => usize::try_from(line_range(lines).ok()?.1).ok()?,
+        (Some(lines), _) => line_range(lines).ok()?.end,
         (None, Some(reference)) => match EvidenceReference::parse(reference).ok()?.location {
             DocumentLocation::Lines { end, .. } => end,
             _ => return None,

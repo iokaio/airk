@@ -98,13 +98,15 @@ async fn native_admin_retains_complete_unicode_response_and_refuses_replay() {
     let session = open(&plane);
     let document = "é日本語🙂\\\"".repeat(50_000);
     let expected = json!({"schema":"airk-admin/1", "ok":true, "operation":"service.health",
-        "result":{"status":"tools_catalog", "document":document}});
+        "result":{"status":"tool_result", "result":document}});
     let copy = document.clone();
     let dispatch: NativeDispatch = Arc::new(move |_, check| {
         let document = copy.clone();
         Box::pin(async move {
             check().map_err(anyhow::Error::msg)?;
-            Ok(ControlResponse::ToolsCatalog { document })
+            Ok(ControlResponse::ToolResult {
+                result: document.into(),
+            })
         })
     });
     let mut response = plane

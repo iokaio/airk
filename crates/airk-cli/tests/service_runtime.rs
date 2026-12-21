@@ -2054,27 +2054,6 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
     Ok(())
 }
 
-/// Independent MCP roster from decisions A13 and question 29 (bundled agent help).
-fn assert_local_agent_catalog_names(tools: &[serde_json::Value]) -> Result<()> {
-    let expected = [
-        "airk_help",
-        "find_code",
-        "read_document",
-        "read_work",
-        "related_code",
-        "trail_query",
-    ];
-    let mut actual = tools
-        .iter()
-        .map(|tool| tool["name"].as_str().context("public tool name"))
-        .collect::<Result<Vec<_>>>()?;
-    actual.sort_unstable();
-    ensure!(
-        actual == expected,
-        "complete local agent MCP catalog: {actual:?}"
-    );
-    Ok(())
-}
 fn probe_https_mcp(service: &common::Service) -> Result<()> {
     let health_instance = || -> Result<_> {
         let airk_core::service::ControlResponse::Health { observation } =
@@ -2085,7 +2064,6 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
         Ok(observation.instance)
     };
     let original_instance = health_instance()?;
-    // The configured scope cannot admit evidence. Release Help stays unscoped.
     let mut session = common::http::HttpMcpSession::start_configured(
         &service.control,
         &service.reviewed_scope().index_id.to_string(),
@@ -2097,10 +2075,11 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
     );
     session.send(serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
     let listed = session.request(2, "tools/list", serde_json::json!({}))?;
-    let tools = listed["result"]["tools"]
-        .as_array()
-        .context("HTTPS tool list missing")?;
-    assert_local_agent_catalog_names(tools)?;
+    // What the service lists is what every transport lists.
+    ensure!(
+        listed["result"]["tools"] == serde_json::json!(airk_core::agent_tools::catalog()),
+        "the HTTP catalog changed a schema or an annotation: {listed}"
+    );
     let help = session.request(
         4,
         "tools/call",
@@ -2125,18 +2104,7 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
         "tools/call",
         serde_json::json!({"name":"search_passages","arguments":{"query":"cobalt harbor"}}),
     )?;
-    ensure!(retired["result"]["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL");
-    // What the bridge lists: the offered tools in their agent view (decision A13).
-    let canonical = serde_json::to_value(airk_mcp::open::agent_catalog())?;
-    ensure!(
-        listed["result"]["tools"] == canonical,
-        "HTTPS public catalog lost canonical schemas or annotations"
-    );
-    // An agent never chooses scope: MCP offers no query_scope (27 November 2026).
-    ensure!(
-        !tools.iter().any(|tool| tool["name"] == "query_scope"),
-        "MCP advertised query_scope"
-    );
+    common::http::assert_open_read_refused(&retired)?;
     // The native read catalog remains complete, independent of its retired
     // public stdin role. Exercise metadata directly rather than relaunching it.
     let native = airk_mcp::local::tools();
@@ -2155,10 +2123,14 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
     let evidence = session.request(
         3,
         "tools/call",
-        serde_json::json!({"name":"find_code","arguments":query}),
+        serde_json::json!({"name":"search","arguments":query}),
     )?;
     assert_eq!(evidence["id"], 3);
-    common::http::assert_open_read_refused(&evidence)?;
+    let found = &evidence["result"]["structuredContent"]["result"]["output"]["results"];
+    ensure!(
+        found.as_array().is_some_and(|rows| rows.len() == 1) && found[0]["path"] == "original.txt",
+        "the configured folder did not answer: {evidence}"
+    );
 
     // Both HTTP sessions share the service, not each other's transport lifetime.
     let mut survivor = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
@@ -2181,7 +2153,7 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
     ensure!(
         catalog["result"]["tools"]
             .as_array()
-            .is_some_and(|tools| tools.iter().any(|t| t["name"] == "find_code")),
+            .is_some_and(|tools| tools.iter().any(|t| t["name"] == "search")),
         "closing one HTTPS session disturbed the other session"
     );
     let evidence = survivor.request(

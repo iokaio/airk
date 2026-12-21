@@ -346,11 +346,6 @@ pub enum ControlMethod {
     ConfigureResources {
         configuration: crate::service_resources::ResourceConfiguration,
     },
-    /// M2 (`docs/split/contracts.md` §2): the unified tool catalog document,
-    /// read without a project. Response budget [`MAX_TOOLS_CATALOG_RESPONSE_BYTES`].
-    ToolsCatalog {
-        detail: ToolsCatalogDetail,
-    },
     /// M3: run one unified tool for a selected project and return its complete
     /// envelope. The service runs the pre-split CLI call path unchanged.
     /// Request budget [`MAX_TOOLS_CALL_REQUEST_BYTES`], response budget
@@ -381,6 +376,23 @@ pub enum ControlMethod {
     /// [`MAX_TOOLS_CALL_RESPONSE_BYTES`].
     EvidenceRead {
         request: Box<crate::evidence_read::EvidenceReadRequest>,
+    },
+    /// One tool of [`crate::agent_tools`] for `airk mcp call`. It always reads
+    /// as an agent, whoever sends it. The service answers with a
+    /// [`ControlResponse::ToolResult`], under the budgets of `EvidenceRead`.
+    AgentTool {
+        name: String,
+        arguments: serde_json::Map<String, serde_json::Value>,
+        /// The folder or group to read, as `X-AIRK-Scope` names it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
+        /// The absolute working folder, whose saved default applies when no
+        /// scope is named.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace: Option<String>,
+        /// The program that asks, for the count of calls. It grants nothing.
+        usage_client: crate::usage::ClientFamily,
+        read_attempt: crate::read_attempt::ReadAttemptBudget,
     },
     /// M19 (U85): stop or restart this service through its lifecycle ledger.
     /// The service records the request, answers `LifecycleAccepted`, then
@@ -575,10 +587,8 @@ impl ControlMethod {
             | Self::ReleaseUpgradeAdmission { .. } => {
                 return Some("console_private_setup_forbidden");
             }
-            // M2 is an `airk` read (split step 3a.1); the retiring console relay
-            // never carries its larger response frame.
-            Self::ToolsCatalog { .. }
-            | Self::ToolsCall { .. }
+            Self::ToolsCall { .. }
+            | Self::AgentTool { .. }
             | Self::LocationTree { .. }
             | Self::EvidenceRead { .. }
             | Self::Lifecycle { .. }
@@ -797,20 +807,6 @@ pub enum ToolResponseMode {
     Full,
 }
 
-/// Which M2 catalog document to return.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ToolsCatalogDetail {
-    /// `{"tools":[…]}`; each entry is complete with `schemas`, otherwise only
-    /// its `name` and `description`.
-    List { schemas: bool },
-    /// The one complete tool entry whose name, or name after an `airk_` prefix,
-    /// equals `tool`; otherwise the `unknown_tool` failure.
-    Help { tool: String },
-}
-
-/// The largest M2 response frame (contracts §2.8): the catalog with schemas.
-pub const MAX_TOOLS_CATALOG_RESPONSE_BYTES: usize = 1024 * 1024;
 /// The largest tool argument object, as the pre-split CLI bounded it.
 pub const MAX_TOOL_ARGUMENT_BYTES: usize = 64 * 1024;
 /// The largest M3 response frame (contracts §2.8): the largest canonical tool
@@ -882,8 +878,8 @@ impl ControlMethod {
             Self::AdminNativeCall { .. } | Self::AdminNativeRead { .. } => {
                 crate::native_admin::CHUNK_FRAME_BYTES
             }
-            Self::ToolsCatalog { .. } => MAX_TOOLS_CATALOG_RESPONSE_BYTES,
             Self::ToolsCall { .. }
+            | Self::AgentTool { .. }
             | Self::EvidenceRead { .. }
             | Self::WorkbenchRecordsOwner { .. } => MAX_TOOLS_CALL_RESPONSE_BYTES,
             Self::LocationTree { .. } => MAX_LOCATION_TREE_RESPONSE_BYTES,
@@ -898,9 +894,10 @@ impl ControlMethod {
         match self {
             Self::AdminNativeCall { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             // JSON escaping can grow the 16 KiB input; M3's budget covers it.
-            Self::ToolsCall { .. } | Self::EvidenceRead { .. } | Self::RecordClientError { .. } => {
-                MAX_TOOLS_CALL_REQUEST_BYTES
-            }
+            Self::ToolsCall { .. }
+            | Self::AgentTool { .. }
+            | Self::EvidenceRead { .. }
+            | Self::RecordClientError { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             _ => MAX_FRAME_BYTES,
         }
     }
@@ -1258,13 +1255,6 @@ pub enum ControlResponse {
     ProjectRestarting {
         project: ProjectBinding,
         previous: Option<WorkerIdentity>,
-    },
-    /// M2: the requested catalog document as the exact pretty-printed JSON
-    /// text the pre-split `airk tools list --json` / `tools help --json`
-    /// printed. Text, not a value, so a client keeps its key order: list
-    /// documents are key-sorted values, a help document keeps the tool's field order.
-    ToolsCatalog {
-        document: String,
     },
     /// M3: the complete unified tool envelope (`content`, `isError`, …).
     ToolResult {

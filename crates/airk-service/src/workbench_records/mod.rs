@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resident service admission for the Store-owned Workbench repository.
 
-mod policy;
 pub(crate) mod reads;
 
 use airk_core::workbench_records::{Capture, RetentionMode};

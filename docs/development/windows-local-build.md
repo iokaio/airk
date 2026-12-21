@@ -15,13 +15,14 @@ accepts an explicitly approved runtime pair, the running service's control
 directory and an explicit read scope:
 
 ```console
-python scripts/setup-local-test.py --runtime-dir <verified-runtime> --approved-sha256 <inventory-sha256> --control-dir <service-control-dir> --index <index> [--index-set <set>] [--apply-config] [--report artifacts/local/<run>/agent-setup.json]
+python scripts/setup-local-test.py --runtime-dir <verified-runtime> --approved-sha256 <inventory-sha256> --control-dir <service-control-dir> (--index <index> | --index-set <set> | --workspace-default) [--apply-config] [--report artifacts/local/<run>/agent-setup.json]
 ```
 
 It verifies the approved inventory, then runs only the pair's `airk mcp
 status` and `airk mcp config codex --project-folder <checkout>`, and smoke-tests
-the HTTP endpoint with the named scope on every read (`--workspace-default`
-reads the checkout's existing workspace default instead; it creates none).
+the HTTP endpoint as an agent whose configuration names that one folder or group.
+With `--workspace-default` the client's own working folder chooses the saved
+default later, so the script checks only that an unconfigured agent reads nothing.
 Without `--apply-config` it prints the exact manual entry and changes nothing.
 With it, the script needs exactly one `--index` or `--index-set`, and asks `airk mcp connect codex
 --in <folder or group> --project-folder <checkout>` to write the project entry (the endpoint URL and the response-mode

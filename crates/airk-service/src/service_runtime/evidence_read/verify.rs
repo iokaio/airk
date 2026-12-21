@@ -43,6 +43,7 @@ pub(super) async fn verify(
     let answer = call
         .ask(state, resolved, owner, operation, evaluated)
         .await?;
+    call.require_places(resolved, evaluated)?;
     if let Some(changed) = call.superseded(resolved.scope, evaluated, None)? {
         return Err(changed);
     }
@@ -95,6 +96,7 @@ pub(super) async fn verify(
             pages.retain(|(other, _)| other.index.id != read.index.id);
             pages.push((read, answer));
         }
+        call.require_places(resolved, evaluated)?;
         if let Some(changed) = call.superseded(resolved.scope, evaluated, None)? {
             return Err(changed);
         }

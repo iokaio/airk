@@ -1,0 +1,340 @@
+{
+  "schema": 1,
+  "source": "The tools of an agent as reviewed for T15, first part: read_source has no ref yet and requires path. Written by hand; the catalog of airk-core must equal it.",
+  "tools": [
+    {
+      "name": "project_overview",
+      "description": "Describe the project: components, entry points, stack, interfaces, dependencies, deployment, tests and guidance, each claim with its source. Start with brief=true. focus=locations lists what you may read.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "type": "boolean",
+            "description": "A briefing of at most 4096 bytes instead of the detail."
+          },
+          "focus": {
+            "enum": [
+              "locations",
+              "stack",
+              "components",
+              "interfaces",
+              "dependencies",
+              "deployment",
+              "tests",
+              "guidance",
+              "requirements"
+            ],
+            "description": "One section."
+          },
+          "component": {
+            "type": "string",
+            "description": "One component by its declared name."
+          },
+          "at": {
+            "type": "string",
+            "description": "PATH or FOLDER:PATH you work in, for the component that contains it. Not with component."
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Only these directories: PATH or FOLDER:PATH."
+          },
+          "repo": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Only these repositories, by directory."
+          },
+          "exclude_path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Without these directories."
+          },
+          "continuation": {
+            "type": "string",
+            "description": "From the previous reply; repeat the other arguments."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "minimum": 16384,
+            "maximum": 65536,
+            "description": "Reply size. Default 16384."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "search",
+      "description": "Find a name, phrase, ID or value in the indexed code and documents. Each result has the path, the place in the original file and a citation. Open one with read_source.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "match": {
+            "enum": [
+              "terms",
+              "phrase",
+              "exact"
+            ],
+            "description": "terms is the default; phrase is contiguous text; exact is one identifier or ID."
+          },
+          "kind": {
+            "enum": [
+              "definition",
+              "reference",
+              "file",
+              "text"
+            ]
+          },
+          "type": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "code",
+                "tests",
+                "configuration",
+                "documents",
+                "misc"
+              ]
+            }
+          },
+          "exclude_type": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "code",
+                "tests",
+                "configuration",
+                "documents",
+                "misc"
+              ]
+            }
+          },
+          "language": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "description": "Indexed languages, such as rust."
+          },
+          "ext": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "description": "File-name endings with the dot, such as .cs."
+          },
+          "exclude_ext": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "description": "As ext."
+          },
+          "sort": {
+            "enum": [
+              "best",
+              "code_first",
+              "documents_first",
+              "category",
+              "path"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32,
+            "description": "Results on a page. Default 8."
+          },
+          "detail": {
+            "type": "boolean",
+            "description": "Add the signature of the enclosing definition."
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Only these directories: PATH or FOLDER:PATH."
+          },
+          "repo": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Only these repositories, by directory."
+          },
+          "exclude_path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "description": "Without these directories."
+          },
+          "continuation": {
+            "type": "string",
+            "description": "From the previous reply; repeat the other arguments."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "minimum": 16384,
+            "maximum": 65536,
+            "description": "Reply size. Default 16384."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "query"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "read_source",
+      "description": "Read one indexed file: lines of text or code, or a section, slide, table row or cells of a document. Without a place it starts at the beginning. Use the path of a result.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "PATH or FOLDER:PATH of the file."
+          },
+          "lines": {
+            "type": "string",
+            "description": "START:END, such as 81:97. Default 1:200. At most 2000 lines. Not with a document place."
+          },
+          "section": {
+            "type": "string",
+            "description": "Heading."
+          },
+          "slide": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "block": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "table": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "row": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "With table or sheet."
+          },
+          "sheet": {
+            "type": "string"
+          },
+          "range": {
+            "type": "string",
+            "description": "Cells of the sheet, such as B18:D18."
+          },
+          "column": {
+            "type": "string",
+            "description": "Header text of a sheet column."
+          },
+          "phrase": {
+            "type": "string",
+            "description": "The place where this text stands."
+          },
+          "detail": {
+            "type": "boolean"
+          },
+          "continuation": {
+            "type": "string",
+            "description": "From the previous reply; repeat the other arguments."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "minimum": 16384,
+            "maximum": 65536,
+            "description": "Reply size. Default 16384."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "airk_help",
+      "description": "How AIRK works, what this service offers and how to connect it. Needs no folder. topic=skills lists the skills; with skill=<name>, detail=guide returns the procedure. Without arguments it lists the topics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "In plain words."
+          },
+          "topic": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string",
+            "description": "The schema of one tool."
+          },
+          "command": {
+            "type": "string",
+            "description": "The help of one airk command. Never runs it."
+          },
+          "skill": {
+            "type": "string",
+            "description": "With topic=skills."
+          },
+          "detail": {
+            "enum": [
+              "guide"
+            ]
+          },
+          "start_line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_bytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 32768,
+            "description": "Default 8192."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

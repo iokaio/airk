@@ -7,7 +7,11 @@
 //! The fixture nests `source2` in `source0`, so folders 0 and 2 both cover
 //! `source2` and only folder 0 covers the rest of `source0`. Every folder
 //! holds `api/policy.md` with the text `boundaryneedle <folder> api`.
-use super::{super::*, evidence_delivery::ask};
+use super::{
+    super::*,
+    agent_tools::{Chosen, agent, unavailable},
+    evidence_delivery::ask,
+};
 use airk_core::{
     agent_workspace::WorkspaceScopeDefaultRequest,
     evidence_read::{EvidenceReadError, EvidenceReadReply, EvidenceResult},
@@ -158,27 +162,15 @@ async fn an_agent_cannot_tell_an_ambiguous_workspace_from_an_unknown_one() -> Re
         .parent()
         .context("fixture base")?
         .to_owned();
-    let mut mcp = McpSession::start_scope(&fixture, http::Scope::none())?;
-    let mut refusals = Vec::new();
-    for (id, workspace) in [(2, &inner), (3, &outside)] {
-        let reply = mcp.request(
-            id,
-            "tools/call",
-            json!({"name":"find_code","arguments":{"query":"boundaryneedle","workspace":workspace}}),
-        )?;
-        let refused = &reply["result"];
-        assert_eq!(refused["isError"], true, "{reply}");
-        assert_eq!(
-            refused["structuredContent"],
-            json!({"error":{"code":"scoped_read_unavailable",
-                "message":"Open read refused: scoped_read_unavailable."}})
-        );
-        for index in &fixture.indexes {
-            assert!(!reply.to_string().contains(&index.to_string()), "{reply}");
-        }
-        refusals.push(refused.clone());
+    for workspace in [&inner, &outside] {
+        let chosen = Chosen {
+            scope: None,
+            workspace: Some(workspace.to_str().context("workspace path")?.into()),
+        };
+        let find = json!({"query":"boundaryneedle"});
+        let reply = agent(&fixture, &chosen, "search", find).await?;
+        assert_eq!(reply, unavailable(), "{workspace:?}");
     }
-    assert_eq!(refusals[0], refusals[1]);
     Ok(())
 }
 

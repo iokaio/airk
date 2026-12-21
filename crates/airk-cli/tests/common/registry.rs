@@ -76,7 +76,7 @@ fn settlement(method: &Method) -> Settlement {
         | Method::Worker { .. }
         | Method::SourceStatus
         | Method::Resources
-        | Method::ToolsCatalog { .. }
+        | Method::AgentTool { .. }
         | Method::ToolsCall { .. }
         | Method::LifecycleStatus
         | Method::AgentEndpoint {}

@@ -42,11 +42,14 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk mcp`](#airk-mcp)
 - [`airk mcp access`](#airk-mcp-access)
 - [`airk mcp access list`](#airk-mcp-access-list)
+- [`airk mcp call`](#airk-mcp-call)
 - [`airk mcp config`](#airk-mcp-config)
 - [`airk mcp connect`](#airk-mcp-connect)
+- [`airk mcp describe`](#airk-mcp-describe)
 - [`airk mcp disconnect`](#airk-mcp-disconnect)
 - [`airk mcp status`](#airk-mcp-status)
 - [`airk mcp test`](#airk-mcp-test)
+- [`airk mcp tools`](#airk-mcp-tools)
 - [`airk open`](#airk-open)
 - [`airk overview`](#airk-overview)
 - [`airk read`](#airk-read)
@@ -1019,6 +1022,9 @@ Commands:
   connect     Add or update AIRK's entry in a client's settings, after a review
   disconnect  Remove AIRK's entries from a client's settings, after a review
   test        Test a client's connection the way the client uses it. Changes nothing and never starts AIRK
+  tools       List the tools that an agent gets. Needs no service
+  describe    Print the full definition of one tool. Needs no service
+  call        Call one tool and get the reply that an agent gets
   access      See what MCP clients may read
 
 Options:
@@ -1049,6 +1055,31 @@ List each folder and whether MCP clients may read it
 Usage: airk mcp access list [OPTIONS]
 
 Options:
+      --json
+          Write one airk.cli/1 JSON document to stdout
+
+  -h, --help
+          Print help
+```
+
+## airk mcp call
+
+```text
+Call one tool and get the reply that an agent gets
+
+Usage: airk mcp call [OPTIONS] --input <FILE> <TOOL>
+
+Arguments:
+  <TOOL>
+
+
+Options:
+      --in <FOLDER-OR-GROUP>
+          The folder or group to read (default: the saved default of the current folder)
+
+      --input <FILE>
+          The tool's arguments, one JSON object. `-` reads standard input
+
       --json
           Write one airk.cli/1 JSON document to stdout
 
@@ -1105,6 +1136,25 @@ Options:
       --apply <REQUEST-ID>
           Make the change with this request ID, if it is still the same
 
+      --json
+          Write one airk.cli/1 JSON document to stdout
+
+  -h, --help
+          Print help
+```
+
+## airk mcp describe
+
+```text
+Print the full definition of one tool. Needs no service
+
+Usage: airk mcp describe [OPTIONS] <TOOL>
+
+Arguments:
+  <TOOL>
+
+
+Options:
       --json
           Write one airk.cli/1 JSON document to stdout
 
@@ -1173,6 +1223,21 @@ Options:
       --project-folder <PATH>
           Test this project's settings file instead of your user settings
 
+      --json
+          Write one airk.cli/1 JSON document to stdout
+
+  -h, --help
+          Print help
+```
+
+## airk mcp tools
+
+```text
+List the tools that an agent gets. Needs no service
+
+Usage: airk mcp tools [OPTIONS]
+
+Options:
       --json
           Write one airk.cli/1 JSON document to stdout
 

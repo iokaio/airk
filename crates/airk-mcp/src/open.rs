@@ -94,31 +94,6 @@ pub fn agent_catalog() -> Vec<Tool> {
         .collect()
 }
 
-/// U110: whether a local-session tool takes `workspace`.
-pub fn takes_workspace(tool: &str) -> bool {
-    static TOOLS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    let tool = if crate::workbench_reads::is_read(tool) {
-        airk_core::tool_names::operation(tool)
-    } else {
-        tool
-    };
-    TOOLS
-        .get_or_init(|| {
-            local_catalog()
-                .into_iter()
-                .filter(|tool| {
-                    tool.input_schema
-                        .get("properties")
-                        .and_then(Value::as_object)
-                        .is_some_and(|properties| properties.contains_key("workspace"))
-                })
-                .map(|tool| tool.name.to_string())
-                .collect()
-        })
-        .iter()
-        .any(|name| name == tool)
-}
-
 /// The open `tools/list` before `workspace`. Tools keep their public
 /// definitions except the legacy `project` selector (an open read has no
 /// binding) and `projects` (replaced by `list_scopes`).
@@ -232,10 +207,8 @@ mod tests {
             LIST_SCOPES,
         ] {
             assert!(local.contains(&name.to_owned()), "{name}: {local:?}");
-            assert!(takes_workspace(name), "{name}");
         }
         assert!(!local.contains(&"help".to_owned()));
-        assert!(!takes_workspace("help"));
         let search = local_catalog()
             .into_iter()
             .find(|tool| tool.name == "search_passages")
@@ -266,8 +239,6 @@ mod tests {
             .into_iter()
             .find(|tool| tool.name == "read_work")
             .unwrap();
-        assert!(takes_workspace("read_work"));
-        assert!(takes_workspace("airk_read_work"));
         for branch in ["WorkList", "ReadWork"] {
             for field in ["index_ids", "index_set_ids", "workspace"] {
                 assert!(local.input_schema["$defs"][branch]["properties"][field].is_object());

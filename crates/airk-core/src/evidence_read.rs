@@ -376,6 +376,19 @@ pub struct LineSpan {
 }
 
 impl LineSpan {
+    /// `START:END` with `1 <= START <= END`, in plain digits.
+    pub fn written(value: &str) -> Option<Self> {
+        let number = |text: &str| {
+            text.bytes()
+                .all(|byte| byte.is_ascii_digit())
+                .then(|| text.parse().ok())
+                .flatten()
+        };
+        let (start, end) = value.split_once(':')?;
+        let (start, end) = (number(start)?, number(end)?);
+        (1 <= start && start <= end).then_some(Self { start, end })
+    }
+
     pub fn validate(&self) -> bool {
         self.start >= 1 && self.start <= self.end && self.end - self.start < MAX_READ_LINES
     }

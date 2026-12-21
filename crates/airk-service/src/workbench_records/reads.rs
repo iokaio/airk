@@ -8,7 +8,7 @@ mod work;
 
 pub(crate) use list::ListMembers;
 
-use super::{bind, policy};
+use super::bind;
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
     index_catalog::{IndexId, SourceRootId},
@@ -18,12 +18,11 @@ use airk_core::{
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
 use airk_store::service::workbench_records::ReadSnapshot;
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    sync::Mutex,
 };
 
 pub(crate) fn is_read(tool: &str) -> bool {
@@ -58,7 +57,6 @@ pub(crate) fn not_indexed(args: Map<String, Value>) -> Result<Value> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Caller {
-    Loopback,
     Owner,
     OwnerWindow(Incarnation),
 }
@@ -165,14 +163,12 @@ fn witness_reader<'a>(
 
 pub(crate) struct Owner {
     cursors: cursor::Codec,
-    disclosure: Mutex<policy::Policy>,
 }
 
 impl Owner {
     pub fn new() -> Result<Self> {
         Ok(Self {
             cursors: cursor::Codec::new()?,
-            disclosure: Mutex::new(policy::Policy::default()),
         })
     }
 
@@ -239,70 +235,42 @@ impl Owner {
                 if matches!(request, NativeReadWorkRequest::ProjectList(_)) && !caller.is_owner() {
                     bail!("Project record browsing requires its owner");
                 }
-                // Release and setting mutation are serialized in the service.
-                let (access, mut policy) = match caller {
-                    Caller::Loopback => {
-                        let mut policy = self
-                            .disclosure
-                            .lock()
-                            .map_err(|_| anyhow!("Workbench policy unavailable"))?;
-                        let access = policy.observe(
-                            airk_core::agent_assist::settings::store()
-                                .is_some_and(|settings| settings.loopback_full_text()),
-                        )?;
-                        (access, Some(policy))
-                    }
-                    Caller::Owner | Caller::OwnerWindow(_) => (WorkAccess::OwnerPrivate, None),
-                };
-                let project = |access| {
-                    repo.read_snapshot(|snapshot| match &request {
-                        NativeReadWorkRequest::ProjectList(request) => list::query(
+                let access = WorkAccess::OwnerPrivate;
+                let result = repo.read_snapshot(|snapshot| match &request {
+                    NativeReadWorkRequest::ProjectList(request) => list::query(
+                        &self.cursors,
+                        &snapshot,
+                        scope,
+                        access,
+                        &request.clone().into(),
+                        list::View::Project {
+                            grant_nonce: match caller {
+                                Caller::OwnerWindow(nonce) => Some(nonce),
+                                _ => None,
+                            },
+                        },
+                        &live,
+                    ),
+                    NativeReadWorkRequest::Legacy(ReadWorkRequest::List(request)) => list::query(
+                        &self.cursors,
+                        &snapshot,
+                        scope,
+                        access,
+                        request,
+                        list::View::Index,
+                        &live,
+                    ),
+                    NativeReadWorkRequest::Legacy(ReadWorkRequest::Record(request)) => {
+                        Ok(serde_json::to_value(work::query(
                             &self.cursors,
                             &snapshot,
                             scope,
                             access,
-                            &request.clone().into(),
-                            list::View::Project {
-                                grant_nonce: match caller {
-                                    Caller::OwnerWindow(nonce) => Some(nonce),
-                                    _ => None,
-                                },
-                            },
+                            request,
                             &live,
-                        ),
-                        NativeReadWorkRequest::Legacy(ReadWorkRequest::List(request)) => {
-                            list::query(
-                                &self.cursors,
-                                &snapshot,
-                                scope,
-                                access,
-                                request,
-                                list::View::Index,
-                                &live,
-                            )
-                        }
-                        NativeReadWorkRequest::Legacy(ReadWorkRequest::Record(request)) => {
-                            Ok(serde_json::to_value(work::query(
-                                &self.cursors,
-                                &snapshot,
-                                scope,
-                                access,
-                                request,
-                                &live,
-                            )?)?)
-                        }
-                    })
-                };
-                let mut result = project(access)?;
-                if let Some(policy) = policy.as_mut() {
-                    let current = policy.observe(
-                        airk_core::agent_assist::settings::store()
-                            .is_some_and(|settings| settings.loopback_full_text()),
-                    )?;
-                    if current != access {
-                        result = project(current)?;
+                        )?)?)
                     }
-                }
+                })?;
                 live()?;
                 return Ok(result);
             }

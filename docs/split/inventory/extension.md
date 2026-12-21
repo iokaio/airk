@@ -754,7 +754,7 @@ the owner IPC or native executable is proposed.
    continuation/error presentation and host applicability. Preserve bundled editor
    guidance when native execution/service access is unavailable. Native topics and
    tool schemas remain the content owners; retain Explorer evidence/strategy Help.
-   Browser uses `search.call(help)`/`tools.catalog`; editor's current `help.engine`
+   Browser uses `search.call(help)`; the tool catalog operation was retired in T15. The editor's `help.engine`
    requires a project. No-project metadata Help and tool catalog need a separately
    reviewed narrow host read before claiming equivalent native reference behavior.
    Preserve all topic/command/tool selectors, optional/null schema semantics and

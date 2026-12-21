@@ -1200,8 +1200,7 @@ class ServiceClientTests(unittest.TestCase):
         with patch.object(CLIENTS.time, "monotonic", return_value=0), \
                 patch.object(CLIENTS.time, "sleep"):
             for method, answer in (
-                    ({"tools_catalog": {"detail": {"list": {"schemas": True}}}},
-                     {"status": "tools_catalog", "document": "{}"}),
+                    ("health", {"status": "health", "observation": {}}),
                     ({"client_request_prepare": {"caller": "caller", "key": "original",
                                                  "request": {"enqueue": {"key": "original"}}}},
                      {"status": "client_request_prepared", "nonce": "saved", "duplicate": True})):
@@ -1608,126 +1607,69 @@ class TokenlessHttpsTests(unittest.TestCase):
         fixture.scopes = {"fixture": {"index_id": "idx_fixture", "grant_id": "grant"}}
         return fixture
 
-    def test_a_protected_find_names_its_folder_and_loopback_only_refuses(self):
-        def reply(body, error=False):
-            return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body,
-                    "isError": error}
-        def find(paths=("fixture_0.py",), schema="airk.agent.find/2", index="idx_fixture"):
-            return reply({"schema": schema, "context": {"publications": [
-                              {"index_id": index, "revision": "airk-r1:a"}]},
-                          "result": {"op": "search", "output": {"results": [{"path": path} for path in paths]}}})
-        fixed = {"code": "scoped_read_unavailable", "message": "Open read refused: scoped_read_unavailable."}
-        closed = reply({"error": fixed}, error=True)
-        def evidence(envelope):
-            CLIENTS.assert_evidence("find_code", CLIENTS.tool_value(envelope), "idx_fixture", "fixture_0.py")
-        evidence(find())
-        CLIENTS.loopback_scope_refusal(closed)
-        for answer in (find(paths=()), find(schema="airk.agent.find/1"), find(index="idx_other")):
-            with self.subTest(answer=answer), self.assertRaises(AssertionError):
-                evidence(answer)
-        with self.assertRaises(AssertionError):
-            CLIENTS.loopback_scope_refusal(find())
-        # Evidence in either representation, a wrong code or a field beside the refusal.
-        context = find()["structuredContent"]["context"]
-        for leak in ({**closed, "content": find()["content"]},
-                     {**closed, "structuredContent": find()["structuredContent"]},
-                     reply({"error": {**fixed, "code": "scope_required"}}, error=True),
-                     reply({"error": {**fixed, "context": context}}, error=True),
-                     {**closed, "content": closed["content"] + find()["content"]}):
-            with self.subTest(leak=leak), self.assertRaises(AssertionError):
-                CLIENTS.loopback_scope_refusal(leak)
+    @staticmethod
+    def agent_reply(body):
+        return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body,
+                "isError": "error" in body}
 
-    def test_agent_parity_preserves_substantive_differences_and_refuses_scope_or_revision_drift(self):
-        def result(body):
-            return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body}
-        def read(index="idx_fixture", revision="airk-r1:a", **changes):
-            return {"context": {"publications": [{"index_id": index, "revision": revision}]},
-                    "result": {"op": "map", "output": {"relationships": ["fixture_0.py"]}},
-                    "request_id": "a", **changes}
-        original, elsewhere = read(), read(index="idx_other")
+    @staticmethod
+    def found(paths=("fixture_0.py",), index="idx_fixture", **fields):
+        return {"result": {"op": "search", "output": {"results": [{"path": path} for path in paths]}},
+                "status": {"members": [{"index_id": index, "revision": "airk-r1:a"}]}, **fields}
+
+    def test_an_agents_evidence_comes_from_its_one_folder_without_the_read_context(self):
+        CLIENTS.assert_agent_evidence(self.found(), "idx_fixture", "fixture_0.py")
+        unavailable = CLIENTS.http_transport().AGENT_UNAVAILABLE
+        for answer in (self.found(paths=()), self.found(index="idx_other"), self.found(context={"schema": 1}), unavailable):
+            with self.subTest(answer=answer), self.assertRaises(AssertionError):
+                CLIENTS.assert_agent_evidence(answer, "idx_fixture", "fixture_0.py")
+
+    def test_agent_parity_keeps_every_difference_except_the_time_of_a_check(self):
         with tempfile.TemporaryDirectory() as folder:
             owner = Path(folder)
             def check(left, right):
-                CLIENTS.assert_agent_pair(owner, "related_code", {"target":"f"}, "idx_fixture", result(left), result(right))
-            check(original, {**original, "request_id": "b"})
-            for left, right in ((original, read(revision="airk-r1:b")),
-                                (original, read(result={"op": "map", "output": {"relationships": []}})),
-                                (elsewhere, elsewhere),
-                                (read(context={}), read(context={}))):
+                return CLIENTS.assert_agent_pair(owner, "search", {"query": "f"}, self.agent_reply(left), self.agent_reply(right))
+            def at(time, **fields):
+                body = self.found(**fields)
+                body["status"]["folders"] = [{"index_id": "idx_fixture", "checked_unix_ms": time}]
+                return body
+            self.assertEqual(check(at(1), at(2)), at(1))
+            revised = self.found()
+            revised["status"]["members"][0]["revision"] = "airk-r1:b"
+            for other in (self.found(paths=()), self.found(index="idx_other"), revised,
+                          self.found(continuation="p_1"), CLIENTS.http_transport().AGENT_UNAVAILABLE):
+                with self.subTest(other=other), self.assertRaises(AssertionError):
+                    check(self.found(), other)
+            self.assertEqual(len(list(owner.glob("agent-parity-*.json"))), 5)
+
+    def test_the_agent_tools_are_the_four_of_this_build_and_no_older_one(self):
+        self.assertEqual(CLIENTS.AGENT_TOOLS, {"project_overview", "search", "read_source", "airk_help"})
+        self.assertEqual(CLIENTS.AGENT_TOOLS, set(CLIENTS.http_transport().AGENT_TOOLS))
+        self.assertFalse(CLIENTS.AGENT_TOOLS & set(CLIENTS.RETIRED_AGENT_TOOLS))
+        for name in ("find_code", "read_document", "read_work", "trail_query", "index_status", "list_scopes"):
+            self.assertIn(name, CLIENTS.RETIRED_AGENT_TOOLS)
+
+    def test_a_retired_tool_is_unknown_to_the_json_route(self):
+        transport = CLIENTS.http_transport()
+        def refused(status, body):
+            network = Mock()
+            network.api_read.side_effect = transport.HttpRefused(status, self.agent_reply(body))
+            return network
+        with patch.object(CLIENTS, "http_transport", return_value=transport):
+            CLIENTS.assert_unknown_tool(refused(404, transport.UNKNOWN_AGENT_TOOL), "find_code")
+            answered = Mock(); answered.api_read.return_value = self.agent_reply(self.found())
+            for network in (answered, refused(400, transport.UNKNOWN_AGENT_TOOL), refused(404, transport.AGENT_UNAVAILABLE)):
                 with self.assertRaises(AssertionError):
-                    check(left, right)
-            self.assertEqual(len(list(owner.glob("agent-parity-*.json"))), 4)
+                    CLIENTS.assert_unknown_tool(network, "find_code")
 
-    def test_split_mcp_schema_projection_preserves_tool_details(self):
-        # Workbench v2 decisions 8 and 64: six advertised agent tools.
-        self.assertEqual(CLIENTS.AGENT_TOOLS, {"find_code", "related_code", "airk_help",
-                                               "trail_query", "read_work", "read_document"})
-        self.assertEqual(CLIENTS.AGENT_ONLY_TOOLS, {"trail_query", "read_work"})
-        for name in ("index_status", "parse", "list_scopes"):
-            self.assertIn(name, CLIENTS.SPLIT_API_READ_NAMES)
-            self.assertNotIn(name, CLIENTS.AGENT_TOOLS)
-        self.assertNotIn("gather_context", CLIENTS.SPLIT_API_READ_NAMES)
-        # 1.9: read_document is listed, the retired changes tool is not.
-        self.assertIn("read_document", CLIENTS.SPLIT_API_READ_NAMES)
-        self.assertNotIn("changes", CLIENTS.SPLIT_API_READ_NAMES)
-        self.assertEqual(len(CLIENTS.SPLIT_API_READ_NAMES), 23)
-        operator, agent = [], []
-        for name in ("find_code", "related_code", "help", "read_document"):
-            base = {"name": name, "inputSchema": {"type": "object", "properties": {"needle": {"type": "string"}}},
-                    "annotations": {"readOnlyHint": True}, "outputSchema": {"type": "object"}}
-            view = copy.deepcopy(base)
-            view["name"] = "airk_help" if name == "help" else name
-            agent.append(view)
-            base["inputSchema"]["properties"]["workspace"] = {"type": "string"}
-            operator.append(base)
-        # The Workbench trail and record tools have no operator API definition.
-        for name in ("trail_query", "read_work"):
-            agent.append({"name": name, "inputSchema": {"type": "object", "properties": {"needle": {"type": "string"}}},
-                          "annotations": {"readOnlyHint": True}})
-        CLIENTS.assert_agent_projection(operator, agent)
-        exposed = copy.deepcopy(agent)
-        exposed[-1]["inputSchema"]["properties"]["workspace"] = {"type": "string"}
-        with self.assertRaises(AssertionError):
-            CLIENTS.assert_agent_projection(operator, exposed)
-        for mutate in ("schema", "extra", "lost"):
-            bad = copy.deepcopy(agent)
-            if mutate == "schema":
-                bad[0]["inputSchema"]["properties"]["needle"]["type"] = "integer"
-            elif mutate == "extra":
-                bad[0]["inputSchema"]["properties"]["workspace"] = {"type": "string"}
-            else:
-                bad.pop()
-            with self.assertRaises(AssertionError):
-                CLIENTS.assert_agent_projection(operator, bad)
-
-    def test_default_off_agent_tool_requires_the_typed_refusal_that_names_its_setting(self):
-        self.assertEqual(CLIENTS.DEFAULT_OFF_AGENT_TOOLS, {"related_code": "tools.related.enabled"})
-        self.assertLessEqual(set(CLIENTS.DEFAULT_OFF_AGENT_TOOLS), CLIENTS.AGENT_TOOLS)
-        body = {"error": {"code": "tool_disabled", "retryable": False,
-                          "message": "related_code requires tools.related.enabled to be enabled in agent settings."}}
-        def envelope(value, **extra):
-            return {"content": [{"type": "text", "text": json.dumps(value)}], "isError": True, **extra}
-        check = CLIENTS.assert_tool_disabled
-        check(envelope(body), "related_code", "tools.related.enabled")
-        check(envelope(body, structuredContent=body), "related_code", "tools.related.enabled")
-        refused = copy.deepcopy(body)
-        for mutate in ("success", "code", "retryable", "setting", "extra", "structured"):
-            changed, extra = copy.deepcopy(refused), {}
-            if mutate == "code":
-                changed["error"]["code"] = "UNKNOWN_TOOL"
-            elif mutate == "retryable":
-                changed["error"]["retryable"] = True
-            elif mutate == "setting":
-                changed["error"]["message"] = "related_code is unavailable."
-            elif mutate == "extra":
-                changed["results"] = []
-            elif mutate == "structured":
-                extra = {"structuredContent": {"error": {"code": "other"}}}
-            value = envelope(changed, **extra)
-            if mutate == "success":
-                value["isError"] = False
-            with self.subTest(mutate=mutate), self.assertRaises(AssertionError):
-                check(value, "related_code", "tools.related.enabled")
+    def test_only_a_timed_retryable_agent_refusal_is_repeated(self):
+        def delay(**error):
+            return CLIENTS.read_retry_delay(self.agent_reply({"error": {"code": "read_busy", "message": "x", **error}}))
+        self.assertEqual(delay(retryable=True, retry_after_ms=250), 0.25)
+        for error in ({"retryable": True}, {"retryable": False, "retry_after_ms": 250},
+                      {"retryable": True, "retry_after_ms": 60_000}):
+            with self.subTest(error=error):
+                self.assertIsNone(delay(**error))
 
     def test_settle_wait_observes_every_project_until_no_accepted_work_remains(self):
         binding = "b" * 64
@@ -1884,8 +1826,11 @@ class TokenlessHttpsTests(unittest.TestCase):
         transport = Mock()
         with patch.object(CLIENTS, "http_transport", return_value=transport):
             self.assertIs(fixture.open_http("fixture", "codex"), transport.McpClient.return_value)
-        transport.validate_native_identity.assert_called_once_with(endpoint, {"instance": "owned"})
-        transport.McpClient.assert_called_once_with(endpoint, fixture.control, scope={"index_ids": ["idx_fixture"]})
+            transport.validate_native_identity.assert_called_once_with(endpoint, {"instance": "owned"})
+            transport.McpClient.assert_called_once_with(endpoint, fixture.control, configured="idx_fixture")
+            fixture.cli = None  # A pre-split service took the folder in each call.
+            fixture.open_http("fixture", "codex")
+            transport.McpClient.assert_called_with(endpoint, fixture.control, scope={"index_ids": ["idx_fixture"]})
         fixture.rpc.return_value = {"observation": {"instance": "other"}}
         with patch.object(CLIENTS, "http_transport", return_value=transport), self.assertRaisesRegex(AssertionError, "another service"):
             fixture.open_http("fixture", "codex")

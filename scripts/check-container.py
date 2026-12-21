@@ -477,75 +477,42 @@ def no_evidence(value):
         for entry in value: no_evidence(entry)
 
 
-def schema_without_selectors(tool, fields):
-    schema = deepcopy(tool["inputSchema"])
-    branches = (schema.get("$defs", {}).get(branch["$ref"].removeprefix("#/$defs/"))
-                for branch in schema.get("anyOf", []) if "$ref" in branch)
-    for part in (schema, *branches):
-        if part is None:
-            continue
-        for field in fields:
-            part.get("properties", {}).pop(field, None)
-        if "required" in part:
-            part["required"] = [field for field in part["required"] if field not in fields]
-        if "dependentRequired" in part:
-            part["dependentRequired"] = {key: value for key, value in part["dependentRequired"].items()
-                                         if key not in fields}
-            if not part["dependentRequired"]:
-                del part["dependentRequired"]
-    return schema
-
-
-def check_open_http(exchange, notify, raw, scope, cli_tool, catalog):
-    agent_rows = mcp_catalog(exchange, notify)
-    agent = {row["name"]: row for row in agent_rows}
-    assert len(agent_rows) == len(agent) and set(agent) == set(clients.tool_names.mcp_tools()), agent
-    assert all(row["annotations"]["readOnlyHint"] is True for row in agent.values()), agent
-
+def check_open_http(exchange, notify, raw, scope, cli_tool):
+    """The agent tools of this container's one configured folder, alike on both routes."""
+    transport = clients.http_transport()
+    rows = mcp_catalog(exchange, notify)
+    assert sorted(row["name"] for row in rows) == sorted(clients.AGENT_TOOLS), rows
+    assert all(row["annotations"]["readOnlyHint"] is True for row in rows), rows
     api_catalog = raw({"fixture_api": "catalog"})
-    assert api_catalog["schema"] == "airk.local-api/1" and api_catalog["contract_version"] == 1
-    native = {row["name"]: row for row in catalog}
-    api = {row["name"]: row for row in api_catalog["tools"]}
-    # The operator API replaces legacy projects with list_scopes. Its read
-    # allowlist excludes the Workbench-specific trail and record tools.
-    assert len(native) == len(catalog) and len(api) == len(api_catalog["tools"])
-    assert set(api) == (set(native) - {"projects", "trail_query", "read_work"}) | {"list_scopes"}, api
-    for name in set(api) & set(native):
-        assert schema_without_selectors(api[name], {"index_ids", "index_set_ids", "workspace", "limit_per_index"}) == \
-            schema_without_selectors(native[name], {"project"}), name
-    connection_fields = {"project", "project_ids", "index_ids", "index_set_ids", "workspace",
-                         "member_availability", "origin_publication", "configured_scope"}
-    for name, row in agent.items():
-        assert schema_without_selectors(row, connection_fields) == row["inputSchema"], name
-        operator = api.get("help" if name == "airk_help" else name)
-        if operator is not None:
-            assert schema_without_selectors(operator, connection_fields) == row["inputSchema"], name
+    assert api_catalog == {"schema": "airk.local-api/1", "contract_version": 2, "tools": rows}, api_catalog
 
-    def api_read(tool, arguments):
-        return raw({"fixture_api": "read", "tool": clients.tool_names.public(tool),
-                    "arguments": named_read_arguments(scope, tool, arguments)})
+    def read(tool, arguments):
+        mcp = exchange("tools/call", {"name": tool, "arguments": arguments}, 60)
+        api = raw({"fixture_api": "read", "tool": tool, "arguments": arguments})
+        assert transport.parity_envelope(mcp) == transport.parity_envelope(api), (tool, mcp, api)
+        return transport.agent_reply(mcp)
 
-    # Loopback HTTP serves only Help until T15 opens a protected route. Each
-    # evidence read must succeed through the CLI's owner pipe and be refused here.
-    for tool, arguments in evidence_requests(scope):
-        logical_result(cli_tool(tool, arguments), scope)
-        clients.loopback_scope_refusal(api_read(tool, arguments))
-    no_evidence(cli_tool("airk_read_file", OUTSIDE_READ))
-    clients.loopback_scope_refusal(api_read("airk_read_file", OUTSIDE_READ))
-
-    arguments = {"query": "authenticate", "response_mode": "full"}
-    clients.loopback_scope_refusal(exchange("tools/call", {"name": "find_code", "arguments": arguments}, 60))
-    clients.loopback_scope_refusal(api_read("airk_find_code", arguments))
     index_id, = scope["selection"]["index_ids"]
-    actual = cli_tool("airk_find_code", arguments)
     in_fixture = scope["collection"] == "project-a"
-    clients.assert_evidence("find_code", actual, index_id, "auth.py" if in_fixture else None)
-    assert in_fixture or not any(row["path"] == "auth.py" for row in actual["result"]["output"]["results"]), actual
+    found = read("search", {"query": "authenticate"})
+    clients.assert_agent_evidence(found, index_id, "auth.py" if in_fixture else None)
+    assert in_fixture or not any(row["path"] == "auth.py" for row in found["result"]["output"]["results"]), found
+    clients.assert_agent_evidence(read("project_overview", {"brief": True}), index_id)
+    clients.assert_agent_evidence(read("read_source", {"path": "README.md"}), index_id)
+
+    # The other folder is neither a place nor a choice of the agent.
+    no_evidence(cli_tool("airk_read_file", OUTSIDE_READ))
+    outside = read("read_source", {"path": OUTSIDE_READ["path"]})
+    assert outside.get("error", {}).get("code") == "location_malformed", outside
+    if not in_fixture:
+        assert read("read_source", {"path": "auth.py"}) == transport.AGENT_UNAVAILABLE
+    wider = read("search", {"query": "authenticate", "index_ids": [index_id]})
+    assert wider.get("error", {}).get("code") == "invalid_arguments", wider
     retired = exchange("tools/call", {"name": "search_passages", "arguments": {"query": "authenticate"}})
-    assert retired.get("isError") is True and clients.tool_value(retired)["error"]["code"] == "UNKNOWN_TOOL", retired
+    assert transport.agent_reply(retired) == transport.UNKNOWN_AGENT_TOOL, retired
 
 
-def check_http(name, control, connection, scope, cli_tool, catalog, records):
+def check_http(name, control, connection, scope, cli_tool, records):
     """Run the actual test client in the service's loopback namespace.
 
     Python exists only in Docker's explicit smoke stage. No AIRK frontend,
@@ -554,7 +521,7 @@ def check_http(name, control, connection, scope, cli_tool, catalog, records):
     script = Path(__file__).with_name("http_fixture.py").read_text(encoding="utf-8") + '''
 import sys
 configuration = json.loads(sys.stdin.readline())
-client = McpClient(configuration["connection"], configuration["control"], scope=configuration.get("scope"))
+client = McpClient(configuration["connection"], configuration["control"], configured=configuration["configured"])
 try:
     for line in sys.stdin:
         value = json.loads(line)
@@ -600,8 +567,8 @@ finally:
         assert reply.get("id") == serial and "error" not in reply
         return reply["result"]
     try:
-        notify({"connection": connection, "control": control, "scope": {"index_ids": scope["selection"]["index_ids"]}})
-        check_open_http(exchange, notify, raw, scope, cli_tool, catalog)
+        notify({"connection": connection, "control": control, "configured": scope["selection"]["index_ids"][0]})
+        check_open_http(exchange, notify, raw, scope, cli_tool)
     finally:
         process.stdin.close()
         try:
@@ -842,15 +809,13 @@ def main():
             found = clients.public_data(command("search", "authenticate", "--in", index_id), "search")
             assert any(row["path"] == "auth.py" for row in found["results"]) is (collection == "project-a"), found
             assert [row["index_id"] for row in found["members"]] == [index_id], found
-            catalog = json.loads(owner({"tools_catalog": {"detail": {"list": {"schemas": True}}}},
-                                       time.monotonic() + 60)["document"])["tools"]
             cli_read = lambda name, args: tool(collection, name, args, allow_error=name == "airk_read_file")
             connection = open_container_endpoint(name, control, records)
             helper_spec = importlib.util.spec_from_file_location("container_http_identity", Path(__file__).with_name("http_fixture.py"))
             helper = importlib.util.module_from_spec(helper_spec)
             helper_spec.loader.exec_module(helper)
             helper.validate_native_identity(connection, rpc("health")["observation"])
-            check_http(name, control, connection, scope, cli_read, catalog, records)
+            check_http(name, control, connection, scope, cli_read, records)
 
         assertions("project-a")
         assertions("project-b")

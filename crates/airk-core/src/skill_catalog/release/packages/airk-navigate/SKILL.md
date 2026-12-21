@@ -20,7 +20,7 @@ Take the user from a question to the code that answers it, along one path they c
 1. **Start from what you have.** Open an indexed path or an issued reference with `read_source` and skip the overview. Find a bare name with an exact `search` first. Otherwise call `project_overview` with `brief=true` and pick the component that its cited start points support.
 2. **Learn the local words.** Use `search` for the user's term, then for the words the project uses instead. Three alternatives are enough. If a word means different things in two projects, name the project with each meaning.
 3. **Open the code that does the work** with `read_source`. A proposal, example, test or copy is an alternative to discard. A document about the code shows only what the document says.
-4. **Look for what reaches it.** Use `related_code` for calls, registrations and routes, and follow them to the entry. If the selection shows none, the entry is unverified. The working code is then the best supported place to start.
+4. **Look for what reaches it.** Use `search` for the exact names of calls, registrations and routes, and follow them to the entry. If the selection shows none, the entry is unverified. The working code is then the best supported place to start.
 5. **Find the rule that governs it.** Search for a decision or specification. Note whether it is proposed, accepted or replaced.
 
 ## Stop when

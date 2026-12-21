@@ -11,7 +11,7 @@ use super::reply::{CliFailure, Format};
 use airk_core::{
     agent_assist::{document::CellRange, tools::MAX_QUERY_BYTES},
     change_map::MAX_CHANGE_BYTES,
-    evidence_read::{EvidenceRefused, MAX_READ_LINES, MAX_REPLY_BYTES, MIN_REPLY_BYTES},
+    evidence_read::{EvidenceRefused, LineSpan, MAX_READ_LINES, MAX_REPLY_BYTES, MIN_REPLY_BYTES},
     evidence_reference::EvidenceReference,
     index_catalog::{label, relative_path},
     location_selection::{LocationRequest, LocationSelector},
@@ -598,14 +598,13 @@ impl ReadArgs {
         if self.outline && self.controls.detail {
             return Err(incompatible("--outline cannot be combined with --detail."));
         }
-        if let Some(lines) = &self.lines {
-            let (start, end) = line_range(lines)?;
-            if end - start >= MAX_READ_LINES as u64 {
-                return Err(invalid_argument(
-                    &format!("--lines names more than {MAX_READ_LINES} lines. Read them in parts."),
-                    "airk read <path> --lines 1:2000",
-                ));
-            }
+        if let Some(lines) = &self.lines
+            && !line_range(lines)?.validate()
+        {
+            return Err(invalid_argument(
+                &format!("--lines names more than {MAX_READ_LINES} lines. Read them in parts."),
+                "airk read <path> --lines 1:2000",
+            ));
         }
         let parts: Vec<&str> = [
             ("--section", self.section.is_some()),
@@ -664,23 +663,13 @@ impl ReadArgs {
 }
 
 /// The inclusive line range of `--lines START:END`.
-pub fn line_range(value: &str) -> Result<(u64, u64), CliFailure> {
-    let parsed = value
-        .split_once(':')
-        .and_then(|(start, end)| Some((digits(start)?, digits(end)?)));
-    match parsed {
-        Some((start, end)) if 1 <= start && start <= end => Ok((start, end)),
-        _ => Err(invalid_argument(
+pub fn line_range(value: &str) -> Result<LineSpan, CliFailure> {
+    LineSpan::written(value).ok_or_else(|| {
+        invalid_argument(
             "--lines is not START:END with 1 <= START <= END.",
             "airk read <path> --lines 81:97",
-        )),
-    }
-}
-
-fn digits(value: &str) -> Option<u64> {
-    (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| value.parse().ok())
-        .flatten()
+        )
+    })
 }
 
 /// Where a read looks: one base, given once, and its narrowing locations.
@@ -788,18 +777,9 @@ pub fn read_base(value: &str) -> Result<ReadBase, CliFailure> {
     })
 }
 
-/// `[FOLDER:]PATH` as an S0 selector. A path never contains `:`, so the last
-/// one separates a folder name that may itself contain `:`.
+/// `[FOLDER:]PATH` as an S0 selector.
 pub fn location_selector(value: &str) -> Result<LocationSelector, String> {
-    let (folder, path) = match value.rsplit_once(':') {
-        Some((folder, path)) => (Some(folder), path),
-        None => (None, value),
-    };
-    let mut selector = json!({"path": path});
-    if let Some(folder) = folder {
-        selector["folder"] = json!(folder);
-    }
-    serde_json::from_value(selector).map_err(|error| decode_reason(&error))
+    LocationSelector::written(value).map_err(|error| error.to_string())
 }
 
 fn selector(option: &str, value: &str) -> Result<Value, CliFailure> {

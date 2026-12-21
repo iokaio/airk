@@ -93,6 +93,24 @@ pub struct LocationSelector {
     pub path: String,
 }
 
+impl LocationSelector {
+    /// `[FOLDER:]PATH`, as a person or an agent writes it. A path never
+    /// contains `:`, so the last one separates a folder name that may itself
+    /// contain `:`.
+    pub fn written(value: &str) -> Result<Self> {
+        let (folder, path) = match value.rsplit_once(':') {
+            Some((folder, path)) => (Some(folder), path),
+            None => (None, value),
+        };
+        folder.map_or(Ok(()), label)?;
+        indexed_path(path)?;
+        Ok(Self {
+            folder: folder.map(Into::into),
+            path: path.into(),
+        })
+    }
+}
+
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -130,15 +148,16 @@ fn root_relative<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D
 
 fn selector_path<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let path = String::deserialize(deserializer)?;
-    if path != "." {
-        relative_path(&path, false).map_err(D::Error::custom)?;
-        literal(&path).map_err(D::Error::custom)?;
-    }
+    indexed_path(&path).map_err(D::Error::custom)?;
     Ok(path)
 }
 
 /// Brackets stay legal because real directories use them.
-fn literal(path: &str) -> Result<()> {
+fn indexed_path(path: &str) -> Result<()> {
+    if path == "." {
+        return Ok(());
+    }
+    relative_path(path, false)?;
     ensure!(
         !path.contains(['*', '?']) && !path.chars().any(char::is_control),
         "a location is a literal directory, not a pattern"

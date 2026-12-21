@@ -515,18 +515,7 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
         "tools/call",
         json!({"name":"read_document","arguments":request}),
     )?;
-    let refusal = json!({"error":{
-        "code":"scoped_read_unavailable",
-        "message":"Open read refused: scoped_read_unavailable."
-    }});
-    assert_eq!(
-        public["result"],
-        json!({
-            "content":[{"type":"text","text":refusal.to_string()}],
-            "structuredContent":refusal,
-            "isError":true
-        })
-    );
+    http::assert_open_read_refused(&public)?;
     let native = body(&mcp.pipe(f, "airk_read_document", &request).await?)?;
     let owner = owner_read(
         f,
@@ -561,17 +550,7 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
     let listed = mcp.request(4, "tools/list", json!({}))?;
     let mut names = listed_tools(&listed)?;
     names.sort_unstable();
-    assert_eq!(
-        names,
-        [
-            "airk_help",
-            "find_code",
-            "read_document",
-            "read_work",
-            "related_code",
-            "trail_query"
-        ]
-    );
+    assert_eq!(names, http::AGENT_TOOLS);
     for (i, name) in [
         "gather_context",
         "search_passages",
@@ -590,10 +569,7 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
             "tools/call",
             json!({"name":name, "arguments":{}}),
         )?;
-        assert_eq!(
-            reply["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
-            "{reply}"
-        );
+        http::assert_open_read_refused(&reply)?;
     }
     let multiple = McpSession::start_scope(f, http::Scope::indexes([f.indexes[0], f.indexes[1]]))?;
     // The earlier reads have started index 0's worker. Observe the matching
@@ -828,10 +804,7 @@ async fn exercise_published_evidence(
             ),
         ] {
             let reply = public_mcp.call_mcp(id, "search_passages", args)?;
-            ensure!(
-                reply["result"]["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL",
-                "public MCP admitted passage search: {reply}"
-            );
+            http::assert_open_read_refused(&reply)?;
         }
         for filter in [
             json!({"exact_path":"api/relationship.ts"}),

@@ -147,10 +147,15 @@ def verify_runtime(runtime, approved):
             'version': pair['version'], 'main_sha256': pair['airk_sha256']}
 
 
-def http_smoke(connection, control, version, root, collection=None, *, scope=None):
-    """Generic real loopback HTTP/MCP verification; this does not execute the Codex client."""
+def http_smoke(connection, control, version, root, *, configured):
+    """Generic real loopback HTTP/MCP verification; this does not execute the Codex client.
+
+    `configured` is the folder or group of the client's configuration, which an
+    agent reads and cannot widen. Without one, the client's own working folder
+    chooses the saved default. This probe has no working folder to tell, so it
+    checks only that nothing is read."""
     http = local_module('local_setup_http', 'http_fixture.py')
-    client = http.McpClient(connection, control, 125, scope=scope)
+    client = http.McpClient(connection, control, 125, configured=configured)
     sequence = 0
     def request(method, params):
         nonlocal sequence
@@ -161,43 +166,43 @@ def http_smoke(connection, control, version, root, collection=None, *, scope=Non
         return reply['result']
     def call(name, arguments):
         result = request('tools/call', {'name': name, 'arguments': arguments})
+        if configured is None:
+            require(http.agent_reply(result) == http.AGENT_UNAVAILABLE, 'A read without a configured folder was answered')
+            return None
         require(result.get('isError') is not True, 'HTTP evidence read refused; index/scope remains unchanged')
-        text = next((block['text'] for block in result.get('content', []) if block.get('type') == 'text'), None)
-        require(isinstance(text, str), 'Missing complete HTTP evidence result')
-        return json.loads(text)
+        return http.agent_reply(result)['result']['output']
     try:
         initialized = request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
                                              'clientInfo': {'name': 'airk-local-build-check', 'version': '1'}})
         require(initialized.get('serverInfo', {}).get('version') == version, 'HTTP service version differs from the selected build')
         client.send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
         tools = request('tools/list', {})['tools']
-        require({'status', 'search', 'read_file'} <= {tool['name'] for tool in tools}, 'Required HTTP tools missing')
-        status = call('status', {'response_mode': 'full'})
-        require(status.get('index_state') == 'available' and status.get('files', 0) > 0
-                and (collection is None or status.get('collection') == collection), 'Expected saved publication unavailable')
+        require({tool['name'] for tool in tools} == set(http.AGENT_TOOLS), 'HTTP tools differ from the agent tools')
+        outcome = {'transport': 'http', 'service_version': version, 'tool_count': len(tools), 'tool_catalog': tools,
+                   'status': 'passed', 'codex_client_execution': 'not_run',
+                   'codex_environment': 'not_configured_by_probe'}
+        if configured is None:
+            call('read_source', {'path': 'README.md'})
+            return {**outcome, 'read': 'not_run', 'search': 'not_run'}
         source = (root / 'README.md').read_bytes()
         digest = hashlib.sha256(source).hexdigest()
-        end = min(8, len(source.splitlines()))
-        require(end > 0, 'README evidence is empty')
-        read = call('read_file', {'path': 'README.md', 'start_line': 1, 'end_line': end,
-                                 'revision': status['publication']['token'], 'max_bytes': 4096,
-                                 'verification': 'require', 'response_mode': 'full'})
-        require(read.get('hits') and all(hit['citation']['path'] == 'README.md'
-                and hit['citation']['content_hash'] == digest for hit in read['hits']), 'HTTP README differs from saved local evidence')
-        words = re.findall(r'[A-Za-z]{5,}', read['hits'][0]['text'])
+        require(source.strip(), 'README evidence is empty')
+        read = call('read_source', {'path': 'README.md'})
+        text = source.decode('utf-8')
+        first = next(line.strip() for line in text.splitlines() if line.strip())
+        require(read.get('path') == 'README.md' and first in ''.join(row['text'] for row in read.get('locations') or []),
+                'HTTP README differs from saved local evidence')
+        words = re.findall(r'[A-Za-z]{5,}', text)
         require(words, 'README evidence has no suitable lexical term')
-        search = call('search', {'query': words[0], 'mode': 'lexical', 'path_prefix': 'README.md',
-                                 'limit': 1, 'max_bytes': 2048, 'verification': 'require', 'response_mode': 'full'})
-        require(any(hit.get('citation', {}).get('path') == 'README.md' and hit['citation'].get('content_hash') == digest
-                    for hit in search.get('hits', [])), 'HTTP search did not retain the verified source identity')
+        search = call('search', {'query': words[0], 'path': ['README.md'], 'limit': 1})
+        require(any(row.get('path') == 'README.md' and row.get('content_hash') == digest
+                    for row in search.get('results', [])), 'HTTP search did not retain the verified source identity')
         require((root / 'README.md').read_bytes() == source, 'Source changed during HTTP verification')
-        return {'transport': 'http', 'service_version': version, 'collection': status.get('collection'),
-                'publication': status['publication'], 'tool_count': len(tools), 'status': 'passed',
-                'tool_catalog': tools,
-                'read': 'passed', 'search': 'passed', 'source_sha256': digest,
-                'codex_client_execution': 'not_run', 'codex_environment': 'not_configured_by_probe'}
+        return {**outcome, 'revision': read.get('revision'), 'read': 'passed', 'search': 'passed',
+                'source_sha256': digest}
     finally:
         client.close()
+
 
 def setup(runtime, approved, control, root, *, scope, apply_config=False, report=None):
     """Connect this checkout's Codex project file through `airk mcp connect`.
@@ -218,7 +223,8 @@ def setup(runtime, approved, control, root, *, scope, apply_config=False, report
     scope = http.scope_value(**scope)
     require(scope, 'Explicit index, index-set, or existing workspace-default scope required')
     named = [*scope.get('index_ids', []), *scope.get('index_set_ids', [])]
-    require(not apply_config or len(named) == 1, 'Saving the configuration needs exactly one named folder or group')
+    require(len(named) == 1 or not (named or apply_config),
+            'An agent reads exactly one named folder or group, and saving the configuration names it')
     identity = verify_runtime(runtime, approved)
     cli = identity['cli']
     with cli.open('rb') as stream:
@@ -238,7 +244,7 @@ def setup(runtime, approved, control, root, *, scope, apply_config=False, report
             and isinstance(manual.get('text'), str), 'Native manual entry target differs')
     config = root / '.codex' / 'config.toml'
     before = read_config(config)
-    verification = http_smoke(endpoint, control, version, root, scope=scope)
+    verification = http_smoke(endpoint, control, version, root, configured=named[0] if named else None)
     require(read_config(config) == before, 'Configuration changed during verification; no edit requested')
     outcome = None
     status = 'manual_configuration_ready'
@@ -273,8 +279,8 @@ def main():
     parser.add_argument('--runtime-dir', type=Path, required=True, help='Explicit verified runtime distribution (current matched airksvc/airk pair)')
     parser.add_argument('--approved-sha256', required=True, help='Externally approved exact airk-install.json SHA-256')
     parser.add_argument('--control-dir', type=Path, required=True, help='Existing control directory of the running service')
-    parser.add_argument('--index', action='append', dest='index_ids', help='Exact Index id/name; repeat for a union')
-    parser.add_argument('--index-set', action='append', dest='index_set_ids', help='Exact Index set id/name')
+    parser.add_argument('--index', action='append', dest='index_ids', help='Exact Index id/name of the one folder that the agent reads')
+    parser.add_argument('--index-set', action='append', dest='index_set_ids', help='Exact Index set id/name of the one group that the agent reads')
     parser.add_argument('--workspace-default', action='store_true', help='Use the root folder existing default instead of named indexes/sets; creates no default')
     parser.add_argument('--apply-config', action='store_true', help='Run airk mcp connect for the project Codex file; otherwise print the manual entry without editing')
     parser.add_argument('--report', type=Path, help='Optional new evidence file under checkout artifacts/local')

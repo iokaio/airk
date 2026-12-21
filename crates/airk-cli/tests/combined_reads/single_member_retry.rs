@@ -90,12 +90,7 @@ async fn single_required_member_busy_read_keeps_its_exact_retry_basis() -> Resul
         );
     };
     ensure!(wire.get("error").is_none(), "busy MCP RPC error: {wire}");
-    assert_eq!(wire["result"]["isError"], true, "{wire}");
-    assert_eq!(
-        body(&wire["result"])?["error"]["code"],
-        "UNKNOWN_TOOL",
-        "{wire}"
-    );
+    http::assert_open_read_refused(&wire)?;
     // The open read of one folder has no combined receipt. It reaches the held
     // member and says that the same request may be repeated.
     assert_eq!(piped["isError"], true, "busy open read: {piped}");

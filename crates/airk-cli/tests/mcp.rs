@@ -53,61 +53,9 @@ fn native_payload(envelope: &Value) -> anyhow::Result<Value> {
     }
     Ok(body)
 }
-fn assert_query_scope_metadata_tool(tools: &[Value], name: &str, transport_project: bool) {
-    let tool = tools
-        .iter()
-        .find(|tool| tool["name"] == name)
-        .expect("query scope metadata tool");
-    let canonical_catalog = if transport_project {
-        airk_mcp::unified::tools()
-    } else {
-        airk_mcp::local::tools()
-    };
-    let canonical = canonical_catalog
-        .iter()
-        .find(|tool| tool.name == name)
-        .expect("canonical query scope metadata tool");
-    let canonical = serde_json::to_value(canonical).unwrap();
-    assert_eq!(tool["inputSchema"], canonical["inputSchema"]);
-    assert_eq!(tool["annotations"]["readOnlyHint"], true);
-    assert_eq!(tool["inputSchema"]["additionalProperties"], false);
-    let mut expected_schema = airk_core::combined_reads::query_scope::schema();
-    expected_schema["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
-    if transport_project {
-        let project = &tool["inputSchema"]["properties"]["project"];
-        assert_eq!(project["type"], "string");
-        assert_eq!(project["pattern"], "^[0-9a-f]{64}$");
-        assert!(
-            !tool["inputSchema"]["required"]
-                .as_array()
-                .is_some_and(|fields| fields.iter().any(|field| field == "project")),
-            "the configured transport binding must remain optional"
-        );
-        expected_schema["properties"]["project"] = project.clone();
-    } else {
-        assert!(tool["inputSchema"]["properties"].get("project").is_none());
-    }
-    // The optional configured transport binding is the complete public delta.
-    assert_eq!(tool["inputSchema"], expected_schema);
-    for field in ["project_ids", "index_ids", "verification", "response_mode"] {
-        assert!(
-            tool["inputSchema"]["properties"].get(field).is_none(),
-            "discovery must not advertise {field}"
-        );
-    }
-}
-
-/// The tokenless local agent session's `tools/list` (user decision of 28
-/// November 2026, questions 22 and 29), independently listed.
+/// The tools of an agent (T15), independently listed.
 fn assert_local_mcp_catalog_names(tools: &[Value]) {
-    let expected = [
-        "airk_help",
-        "find_code",
-        "read_document",
-        "read_work",
-        "related_code",
-        "trail_query",
-    ];
+    let expected = ["airk_help", "project_overview", "read_source", "search"];
     let mut actual = tools
         .iter()
         .map(|tool| tool["name"].as_str().expect("public tool name"))
@@ -190,7 +138,7 @@ impl Session {
         // refuses this operation, which the service keeps: the same native
         // open read stands in for the MCP reply.
         anyhow::ensure!(
-            reply["result"]["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL",
+            reply["result"]["structuredContent"]["error"]["code"] == "unknown_tool",
             "MCP must refuse {name}: {reply}"
         );
         let envelope = self
@@ -902,7 +850,7 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
     session.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"response-mode-fixture","version":"1"}}}))?;
     let initialized = session.receive(1)?;
     let instructions = initialized["result"]["instructions"].as_str().unwrap();
-    assert!(instructions.len() <= 512 && instructions.contains("find_code"));
+    assert!(instructions.contains("search"));
     session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
     // MCP offers no help tool (27 November 2026): `Session::call` asserts the
     // MCP refusal under either negotiated protocol and returns the service's
@@ -1092,7 +1040,7 @@ fn find_code_and_related_code_are_gated_on_mcp_and_read_alike_natively() -> anyh
         .as_str()
         .expect("instructions");
     assert!(
-        instructions.starts_with("find_code returns where"),
+        instructions.starts_with("AIRK reads a saved index"),
         "{instructions}"
     );
     session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
@@ -1156,7 +1104,7 @@ fn find_code_and_related_code_are_gated_on_mcp_and_read_alike_natively() -> anyh
             "retryable":false,
         })
     );
-    // An earlier tool is refused on MCP (`call` checks UNKNOWN_TOOL) and the service still answers it.
+    // An earlier tool is refused on MCP (`call` checks `unknown_tool`) and the service still answers it.
     let kept = session.call(id, "find_definition", json!({"name":"apply_tariff"}))?;
     assert_ne!(kept["result"]["isError"], true, "{kept}");
     Ok(())
@@ -1498,76 +1446,9 @@ fn mcp_offers_its_exact_subset_and_native_reads_match_every_other_tool() -> anyh
     session.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
     let listed = session.receive(2)?;
     let tools = listed["result"]["tools"].as_array().expect("tools");
-    let airk_core::service::ControlResponse::ToolsCatalog { document } =
-        service.request(airk_core::service::ControlMethod::ToolsCatalog {
-            detail: airk_core::service::ToolsCatalogDetail::List { schemas: true },
-        })
-    else {
-        anyhow::bail!("the owner tool catalog is unavailable");
-    };
-    let catalog: Value = serde_json::from_str(&document)?;
-    let owner_tools = catalog["tools"].as_array().expect("owner tools");
-    common::assert_owner_tool_catalog_names(owner_tools);
-    assert_query_scope_metadata_tool(owner_tools, "query_scope", true);
     assert_local_mcp_catalog_names(tools);
-
-    // Decision 82 (Core Workbench READ_CONTRACT.md, Cross-index project
-    // browsing) keeps the MCP list at /1. The owner catalog also offers
-    // project_list with its /2 result through the same native read owner.
-    use airk_core::workbench_records::reads::{
-        NativeReadWorkRequest, NativeReadWorkResponse, ReadWorkRequest, ReadWorkResponse,
-    };
-    common::assert_read_work_catalog_schemas::<NativeReadWorkRequest, NativeReadWorkResponse>(
-        owner_tools,
-    );
-    common::assert_read_work_catalog_schemas::<ReadWorkRequest, ReadWorkResponse>(tools);
-    let owner_results = &common::catalog_tool(owner_tools, "read_work")["outputSchema"]["$defs"];
-    let agent_results = &common::catalog_tool(tools, "read_work")["outputSchema"]["$defs"];
-    for results in [owner_results, agent_results] {
-        assert_eq!(
-            results["WorkListVersion"]["enum"],
-            json!(["airk.workbench.read-work-list/1"])
-        );
-    }
-    assert_eq!(
-        owner_results["ProjectWorkListVersion"]["enum"],
-        json!(["airk.workbench.read-work-list/2"])
-    );
-    assert!(agent_results.get("ProjectWorkListVersion").is_none());
-    assert_eq!(
-        common::catalog_tool(owner_tools, "trail_query"),
-        common::catalog_tool(tools, "trail_query")
-    );
-    let names: std::collections::BTreeSet<_> = tools
-        .iter()
-        .map(|tool| tool["name"].as_str().unwrap())
-        .collect();
-    // MCP offers no query_scope (27 November 2026); the owner catalog keeps it.
-    assert!(!tools.iter().any(|tool| tool["name"] == "query_scope"));
-    // MCP lists a subset of the complete owner catalog: exactly the tools it
-    // offers (27 November 2026). The service keeps every other operation.
-    let owner_names: std::collections::BTreeSet<_> = owner_tools
-        .iter()
-        .map(|tool| tool["name"].as_str().unwrap())
-        .collect();
-    for name in &names {
-        assert!(
-            owner_names.contains(airk_core::tool_names::catalog_name(name)),
-            "MCP tool {name} missing from the owner catalog"
-        );
-        assert!(airk_core::tool_names::on_mcp(name), "MCP lists {name}");
-    }
-    let drafts = [
-        "draft_search",
-        "draft_strategy",
-        "draft_plan",
-        "suggest_view",
-    ];
     for tool in tools {
-        assert_eq!(
-            tool["annotations"]["readOnlyHint"],
-            json!(!drafts.contains(&tool["name"].as_str().unwrap()))
-        );
+        assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
     }
     source_runtime::pause_and_wait(&session._service)?;
     for (i, name, args) in [

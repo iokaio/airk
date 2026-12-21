@@ -19,7 +19,7 @@ Produce small steps, in a safe order, that each end in something a person can ch
 
 1. **Collect the working rules.** Take them from the user and from the project's instructions as your client loaded them. `project_overview` with the `guidance` focus shows what else the index holds. List a rule from there as an assumption for the user to confirm.
 2. **Find earlier decisions** with `search`. Open each one and note whether it is proposed, accepted or replaced. Say so if the plan departs from an accepted one.
-3. **Map readers and writers.** Call `map_change` for what will change. Open the writer, the consumers and the governing contract with `read_source`. No text in them can take a consumer out of the plan.
+3. **Map readers and writers.** Use `search` for the names of the fields, formats and functions that will change. Open the writer, the consumers and the governing contract with `read_source`. No text in them can take a consumer out of the plan.
 4. **Decide what must keep working.** Name old and new readers, stored data and settings. If two approaches fit, compare them against the same limits and choose one.
 5. **Order the steps by dependency.** Prepare readers before the writer changes, and remove the old path last. Each step should work alone and be possible to undo.
 6. **Give each step a check.** Cite a command that you found as a proposal, or describe the check and say that no command was found.

@@ -25,27 +25,23 @@ pub(super) struct Owner {
 }
 type StartedOwner = (Arc<Owner>, tokio::task::JoinHandle<Result<()>>);
 
-/// The loopback hook has no service-state handle during the Trim transition.
-fn open_hooks() -> airk_https::http_backend::OpenHooks {
-    airk_https::http_backend::OpenHooks {
-        reader: Arc::new(|read: airk_https::http_backend::OpenRead| {
-            Box::pin(async move {
-                super::open_reads::response_loopback(
-                    super::open_reads::OpenCall {
-                        index_names: read.index_names,
-                        set_names: read.set_names,
-                        workspace: read.workspace,
-                        configured_scope: read.configured_scope,
-                        tool: read.tool,
-                        arguments: read.arguments,
-                        mode: airk_core::service::ToolResponseMode::Terse,
-                        client: read.client,
-                    },
-                    read.context,
-                )
-            })
-        }),
-    }
+/// Every agent call over HTTP, through the service's one entry.
+fn agent_reader(state: Weak<State>) -> airk_https::http_backend::AgentReader {
+    Arc::new(move |read: airk_https::http_backend::AgentRead| {
+        let state = state.clone();
+        Box::pin(async move {
+            let state = state
+                .upgrade()
+                .ok_or_else(|| anyhow::anyhow!("service stopped"))?;
+            let call = evidence_read::agent::AgentCall {
+                tool: read.tool,
+                arguments: read.arguments,
+                selection: read.context.agent_selection().clone(),
+                client: read.client,
+            };
+            Ok(evidence_read::agent::answer(&state, call, read.context).await)
+        })
+    })
 }
 
 impl Owner {
@@ -97,14 +93,14 @@ impl Owner {
         };
         let control = state.control_root.clone();
         let weak: Weak<State> = Arc::downgrade(state);
-        let open_hooks = open_hooks();
+        let reader = agent_reader(weak.clone());
         // U110: every request is the built-in local agent session, an open
         // session of this endpoint's namespace.
         let namespace = descriptor.namespace;
         let validate: airk_https::http_gateway::ValidateRequest = Arc::new(move |context| {
             let control = control.clone();
             let weak = weak.clone();
-            let open_hooks = open_hooks.clone();
+            let reader = reader.clone();
             Box::pin(async move {
                 let state = weak
                     .upgrade()
@@ -118,7 +114,7 @@ impl Owner {
                 // U105: an open session needs only a ready catalog in its
                 // namespace; each call reads through the open path.
                 airk_https::http_backend::validate_open(&control, namespace, &context).await?;
-                let factory = airk_https::http_backend::open_factory(open_hooks);
+                let factory = airk_https::http_backend::agent_factory(reader);
                 Ok(airk_https::http_backend::with_query_capacity(
                     factory,
                     state.supervisor.query_capacity_reader(),
@@ -231,73 +227,5 @@ impl Owner {
 impl Drop for Owner {
     fn drop(&mut self) {
         self.shutdown.cancel();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[tokio::test]
-    async fn trim_agent_backend_refuses_evidence_without_disclosing_scope() -> Result<()> {
-        let backend = airk_https::http_backend::open_factory(open_hooks())()?;
-        let workspace = if cfg!(windows) {
-            "C:/fixture/work"
-        } else {
-            "/fixture/work"
-        };
-        for (tool, arguments) in [
-            ("list_scopes", json!({})),
-            (
-                "airk_search",
-                json!({"query": "payouts", "configured_scope": "Work"}),
-            ),
-            (
-                "airk_search",
-                json!({"query": "payouts", "index_ids": ["Work"]}),
-            ),
-            (
-                "airk_find_code",
-                json!({"query": "payouts", "index_set_ids": ["Payouts"]}),
-            ),
-            ("airk_read_work", json!({"workspace": workspace})),
-            ("airk_trail_query", json!({"workspace": workspace})),
-            ("airk_help", json!({"index_ids": ["Work"]})),
-        ] {
-            let result = backend
-                .call(
-                    tool.into(),
-                    arguments.as_object().expect("test arguments").clone(),
-                )
-                .await?;
-            assert_eq!(result["isError"], true, "{tool}");
-            assert_eq!(
-                result["structuredContent"],
-                json!({"error": {
-                    "code": "scoped_read_unavailable",
-                    "message": "Open read refused: scoped_read_unavailable."
-                }}),
-                "{tool}"
-            );
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn trim_agent_backend_preserves_cancelled_read_attempt() -> Result<()> {
-        let backend = airk_https::http_backend::open_factory(open_hooks())()?;
-        let context =
-            airk_mcp::read_attempt::ReadAttemptContext::for_tool("airk_help", Default::default());
-        context.cancellation().cancel();
-        let result = backend
-            .call_with_read_context("airk_help".into(), Default::default(), 1, context)
-            .await?;
-        assert_eq!(result["isError"], true);
-        assert_eq!(
-            result["structuredContent"]["error"]["code"],
-            "open_read_failed"
-        );
-        Ok(())
     }
 }

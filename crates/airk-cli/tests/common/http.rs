@@ -22,13 +22,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Trim refuses agent evidence before resolving any requested scope or settings.
+/// The tools of an agent, by name.
+pub const AGENT_TOOLS: [&str; 4] = ["airk_help", "project_overview", "read_source", "search"];
+
+/// An agent has the tools of `airk_core::agent_tools`. A name of the earlier
+/// catalog is an unknown tool, whatever scope or arguments come with it.
 #[track_caller]
 pub fn assert_open_read_refused(response: &Value) -> Result<()> {
     let expected = json!({
         "error": {
-            "code": "scoped_read_unavailable",
-            "message": "Open read refused: scoped_read_unavailable."
+            "code": "unknown_tool",
+            "message": "AIRK has these tools: project_overview, search, read_source, airk_help.",
+            "retryable": false
         }
     });
     let reply = &response["result"];

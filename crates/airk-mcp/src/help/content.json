@@ -33,14 +33,17 @@
     "job show": "Show one job\n\nUsage: airk job show [OPTIONS] <ID>\n\nArguments:\n  <ID>\n          The job ID\n\nOptions:\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help\n",
     "job wait": "Wait until a job has finished. A failed or canceled job exits 1\n\nUsage: airk job wait [OPTIONS] <ID>\n\nArguments:\n  <ID>\n          The job ID\n\nOptions:\n      --timeout <DURATION>\n          Stop waiting after this time, such as 30s, 10m or 2h. The job goes on\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help\n",
     "map": "Map what a change to a target touches: edit sites, requirements, tests and consumers\n\nUsage: airk map [OPTIONS] [TARGET]\n\nArguments:\n  [TARGET]\n          A symbol, indexed path, path:line, phrase or requirement ID\n\nOptions:\n      --change <DESCRIPTION>\n          A written change to map instead of a target\n\n      --focus <FOCUS>\n          Follow one relationship\n          \n          [possible values: callers, callees, tests, contracts, consumers, trace]\n\n      --type <TYPE>\n          Keep results of this category (repeatable)\n          \n          [possible values: code, tests, configuration, documents, misc]\n\n      --exclude-type <TYPE>\n          Remove results of this category (repeatable). Exclusions win\n          \n          [possible values: code, tests, configuration, documents, misc]\n\n      --language <LANGUAGE>\n          Keep results with this exact indexed language label (repeatable)\n\n      --ext <SUFFIX>\n          Keep files ending with this lower-case suffix, such as .xlsx (repeatable)\n\n      --exclude-ext <SUFFIX>\n          Remove files ending with this lower-case suffix (repeatable)\n\n      --code-only\n          Keep code, including test code\n\n      --hide-documents\n          Remove documents; configuration stays visible\n\n      --sort <ORDER>\n          Result order\n          \n          [possible values: best, code-first, documents-first, category, path]\n\n      --limit <N>\n          Results per page, 1 to 32 (default 8 for search, 4 for map)\n\n      --continue <TOKEN>\n          Continue from the previous page's continuation with the same request\n\n      --strict\n          Fail with strict_unmet unless coverage, freshness and verification meet this read's needs\n\n      --detail\n          Add supporting reasons, rule IDs and provenance\n\n      --max-bytes <BYTES>\n          The reply byte limit of this read, 16384 to 1048576 (default 262144)\n\n      --in <FOLDER-OR-GROUP>\n          The folder or group to read: NAME, folder:NAME, group:NAME or a stable ID\n\n      --path <DIRECTORY>\n          Include an indexed subtree, relative to its folder; qualify as FOLDER:PATH (repeatable)\n\n      --repo <DIRECTORY>\n          Include one detected repository up to its nested repositories; . is the folder itself (repeatable)\n\n      --exclude-path <DIRECTORY>\n          Subtract a subtree from every inclusion (repeatable)\n\n      --refresh\n          Refresh the selected whole folders and wait, then read the new publication within a minute, so that its check dates the reply. --timeout limits the wait and then the read\n\n      --select <POSITIONS>\n          Limit Markdown to these one-based positions on this page, such as 1,4\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n      --markdown\n          Write the citation preview in Markdown\n\n      --timeout <DURATION>\n          Lower the time limit, such as 500ms, 30s or 2m (at most 120s)\n\n  -h, --help\n          Print help\n",
-    "mcp": "Connect other programs to AIRK and see what they may read\n\nUsage: airk mcp <COMMAND>\n\nCommands:\n  status      Show the endpoint, the connected clients and the saved default scopes\n  config      Print the entry to add to a client's settings by hand. Changes nothing\n  connect     Add or update AIRK's entry in a client's settings, after a review\n  disconnect  Remove AIRK's entries from a client's settings, after a review\n  test        Test a client's connection the way the client uses it. Changes nothing and never starts AIRK\n  access      See what MCP clients may read\n\nOptions:\n  -h, --help\n          Print help\n",
+    "mcp": "Connect other programs to AIRK and see what they may read\n\nUsage: airk mcp <COMMAND>\n\nCommands:\n  status      Show the endpoint, the connected clients and the saved default scopes\n  config      Print the entry to add to a client's settings by hand. Changes nothing\n  connect     Add or update AIRK's entry in a client's settings, after a review\n  disconnect  Remove AIRK's entries from a client's settings, after a review\n  test        Test a client's connection the way the client uses it. Changes nothing and never starts AIRK\n  tools       List the tools that an agent gets. Needs no service\n  describe    Print the full definition of one tool. Needs no service\n  call        Call one tool and get the reply that an agent gets\n  access      See what MCP clients may read\n\nOptions:\n  -h, --help\n          Print help\n",
     "mcp access": "See what MCP clients may read\n\nUsage: airk mcp access <COMMAND>\n\nCommands:\n  list  List each folder and whether MCP clients may read it\n\nOptions:\n  -h, --help\n          Print help\n",
     "mcp access list": "List each folder and whether MCP clients may read it\n\nUsage: airk mcp access list [OPTIONS]\n\nOptions:\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help\n",
+    "mcp call": "Call one tool and get the reply that an agent gets\n\nUsage: airk mcp call [OPTIONS] --input <FILE> <TOOL>\n\nArguments:\n  <TOOL>\n          \n\nOptions:\n      --in <FOLDER-OR-GROUP>\n          The folder or group to read (default: the saved default of the current folder)\n\n      --input <FILE>\n          The tool's arguments, one JSON object. `-` reads standard input\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help\n",
     "mcp config": "Print the entry to add to a client's settings by hand. Changes nothing\n\nUsage: airk mcp config [OPTIONS] <CLIENT>\n\nArguments:\n  <CLIENT>\n          [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --in <FOLDER-OR-GROUP>\n          Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access\n\n      --project-folder <PATH>\n          Use this project's settings file instead of your user settings\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help\n",
     "mcp connect": "Add or update AIRK's entry in a client's settings, after a review\n\nUsage: airk mcp connect [OPTIONS] --in <FOLDER-OR-GROUP> <CLIENT>\n\nArguments:\n  <CLIENT>\n          [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --in <FOLDER-OR-GROUP>\n          Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access\n\n      --project-folder <PATH>\n          Use this project's settings file instead of your user settings\n\n      --preview\n          Print the change and its request ID. Changes nothing\n\n      --apply <REQUEST-ID>\n          Make the change with this request ID, if it is still the same\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help\n",
+    "mcp describe": "Print the full definition of one tool. Needs no service\n\nUsage: airk mcp describe [OPTIONS] <TOOL>\n\nArguments:\n  <TOOL>\n          \n\nOptions:\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help\n",
     "mcp disconnect": "Remove AIRK's entries from a client's settings, after a review\n\nUsage: airk mcp disconnect [OPTIONS] <CLIENT>\n\nArguments:\n  <CLIENT>\n          [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --project-folder <PATH>\n          Use this project's settings file instead of your user settings\n\n      --preview\n          Print the change and its request ID. Changes nothing\n\n      --apply <REQUEST-ID>\n          Make the change with this request ID, if it is still the same\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help\n",
     "mcp status": "Show the endpoint, the connected clients and the saved default scopes\n\nUsage: airk mcp status [OPTIONS]\n\nOptions:\n      --project-folder <PATH>\n          Also check the client files of this project folder (repeatable; default: the current folder)\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help\n",
     "mcp test": "Test a client's connection the way the client uses it. Changes nothing and never starts AIRK\n\nUsage: airk mcp test [OPTIONS] <CLIENT>\n\nArguments:\n  <CLIENT>\n          [possible values: codex, claude, vscode, copilot, grok, antigravity]\n\nOptions:\n      --project-folder <PATH>\n          Test this project's settings file instead of your user settings\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help\n",
+    "mcp tools": "List the tools that an agent gets. Needs no service\n\nUsage: airk mcp tools [OPTIONS]\n\nOptions:\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help\n",
     "open": "Open AIRK in the browser\n\nUsage: airk open [OPTIONS] [PAGE] [QUERY]...\n\nArguments:\n  [PAGE]\n          The page to open (default: the start page)\n\n          Possible values:\n          - admin:       Folders, groups and settings\n          - workbench:   Search and read in the browser\n          - diagnostics: Service, jobs, storage and logs\n          - help:        The bundled Help\n\n  [QUERY]...\n          Search for this in the Workbench\n\nOptions:\n      --in <FOLDER-OR-GROUP>\n          The folder or group to read: NAME, folder:NAME, group:NAME or a stable ID\n\n      --path <DIRECTORY>\n          Include an indexed subtree, relative to its folder; qualify as FOLDER:PATH (repeatable)\n\n      --repo <DIRECTORY>\n          Include one detected repository up to its nested repositories; . is the folder itself (repeatable)\n\n      --exclude-path <DIRECTORY>\n          Subtract a subtree from every inclusion (repeatable)\n\n      --url\n          Print the address instead of opening it. The browser must already be signed in to AIRK\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
     "overview": "Summarize a project: stack, components, dependencies, tests, guidance, requirements and gaps, with citations\n\nUsage: airk overview [OPTIONS] [COMPONENT]\n\nArguments:\n  [COMPONENT]\n          Start from one component\n\nOptions:\n      --brief\n          The compact briefing\n\n      --at <PATH>\n          Start from a known indexed path instead of a component\n\n      --focus <FOCUS>\n          Narrow to one part of the profile\n          \n          [possible values: locations, stack, components, interfaces, dependencies, deployment, tests, guidance, requirements]\n\n      --continue <TOKEN>\n          Continue from the previous reply's continuation with the same request\n\n      --strict\n          Fail with strict_unmet unless coverage, freshness and verification meet this read's needs\n\n      --detail\n          Add supporting reasons, rule IDs and provenance\n\n      --max-bytes <BYTES>\n          The reply byte limit of this read, 16384 to 1048576 (default 262144)\n\n      --in <FOLDER-OR-GROUP>\n          The folder or group to read: NAME, folder:NAME, group:NAME or a stable ID\n\n      --path <DIRECTORY>\n          Include an indexed subtree, relative to its folder; qualify as FOLDER:PATH (repeatable)\n\n      --repo <DIRECTORY>\n          Include one detected repository up to its nested repositories; . is the folder itself (repeatable)\n\n      --exclude-path <DIRECTORY>\n          Subtract a subtree from every inclusion (repeatable)\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n      --markdown\n          Write the citation preview in Markdown\n\n      --timeout <DURATION>\n          Lower the time limit, such as 500ms, 30s or 2m (at most 120s)\n\n  -h, --help\n          Print help\n",
     "read": "Read a bounded original passage of an indexed document, or reopen a citation\n\nUsage: airk read [OPTIONS] [PATH]\n\nArguments:\n  [PATH]\n          Indexed document path, relative to its folder; qualify it as FOLDER:PATH\n\nOptions:\n      --ref <CITATION>\n          Reopen the span of a citation reference\n\n      --lines <START:END>\n          Inclusive one-based line range, such as 81:97\n\n      --outline\n          The definitions of a code file or the headings of a document instead of its text\n\n      --section <HEADING>\n          Exact heading, or heading path joined with \" / \"\n\n      --slide <N>\n          One-based slide number\n\n      --block <N>\n          One-based original paragraph number\n\n      --table <N>\n          One-based original table number\n\n      --row <N>\n          One-based original row number, with --table or --sheet\n\n      --sheet <NAME>\n          Exact worksheet name\n\n      --range <CELLS>\n          A1 cell or inclusive A1 rectangle, with --sheet\n\n      --column <HEADER>\n          Worksheet column header, with --sheet; add --row or --phrase to choose the row\n\n      --phrase <TEXT>\n          Literal phrase within the document\n\n      --continue <TOKEN>\n          Continue a long passage from the previous reply's continuation\n\n      --strict\n          Fail with strict_unmet unless coverage, freshness and verification meet this read's needs\n\n      --detail\n          Add supporting reasons, rule IDs and provenance\n\n      --max-bytes <BYTES>\n          The reply byte limit of this read, 16384 to 1048576 (default 262144)\n\n      --in <FOLDER-OR-GROUP>\n          The folder or group to read: NAME, folder:NAME, group:NAME or a stable ID\n\n      --path <DIRECTORY>\n          Include an indexed subtree, relative to its folder; qualify as FOLDER:PATH (repeatable)\n\n      --repo <DIRECTORY>\n          Include one detected repository up to its nested repositories; . is the folder itself (repeatable)\n\n      --exclude-path <DIRECTORY>\n          Subtract a subtree from every inclusion (repeatable)\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n      --markdown\n          Write the citation preview in Markdown\n\n      --timeout <DURATION>\n          Lower the time limit, such as 500ms, 30s or 2m (at most 120s)\n\n  -h, --help\n          Print help\n",
@@ -66,6 +69,12 @@
   },
   "helpRequestSchema": {
     "$defs": {
+      "HelpDetail": {
+        "enum": [
+          "guide"
+        ],
+        "type": "string"
+      },
       "ResponseMode": {
         "enum": [
           "terse",
@@ -83,6 +92,17 @@
           "string",
           "null"
         ]
+      },
+      "detail": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/HelpDetail"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "guide adds the complete procedure of the skill."
       },
       "include_status": {
         "default": false,
@@ -126,6 +146,13 @@
           }
         ],
         "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
+      },
+      "skill": {
+        "description": "With topic=skills: one skill by its exact name.",
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "start_line": {
         "default": 1,
@@ -1083,6 +1110,12 @@
       "description": "Explain this AIRK version and how to use its CLI and MCP tools. Omit arguments for an overview and topic catalog; select a topic, an exact CLI command path, or an MCP tool name for guidance, examples and live schemas. Read-only bundled help: no workspace scan, indexing or command execution. Use start_line/max_bytes for bounded continuation. response_mode=full is accepted; help is the same in both modes. This is usage guidance, not live configuration or runtime-health evidence; use airk_status for that.",
       "inputSchema": {
         "$defs": {
+          "HelpDetail": {
+            "enum": [
+              "guide"
+            ],
+            "type": "string"
+          },
           "ResponseMode": {
             "enum": [
               "terse",
@@ -1100,6 +1133,17 @@
               "string",
               "null"
             ]
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HelpDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "guide adds the complete procedure of the skill."
           },
           "include_status": {
             "default": false,
@@ -1143,6 +1187,13 @@
               }
             ],
             "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
+          },
+          "skill": {
+            "description": "With topic=skills: one skill by its exact name.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "start_line": {
             "default": 1,
@@ -4548,6 +4599,12 @@
       "description": "Explain AIRK usage, CLI commands and tool schemas. Use question to search release guides, topic to read a guide, command to read CLI help, or tool to read its schema.",
       "inputSchema": {
         "$defs": {
+          "HelpDetail": {
+            "enum": [
+              "guide"
+            ],
+            "type": "string"
+          },
           "ResponseMode": {
             "enum": [
               "terse",
@@ -4565,6 +4622,17 @@
               "string",
               "null"
             ]
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HelpDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "guide adds the complete procedure of the skill."
           },
           "include_status": {
             "default": false,
@@ -4608,6 +4676,13 @@
               }
             ],
             "description": "Terse is the default. Full adds provenance, coverage and readiness detail within the same search scope."
+          },
+          "skill": {
+            "description": "With topic=skills: one skill by its exact name.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "start_line": {
             "default": 1,
@@ -6475,7 +6550,7 @@
     },
     {
       "id": "tools",
-      "text": "Check the current client catalog for each tool's inputs. `find_code` locates names and phrases. `related_code` finds evidence near a target or follows a call path. `airk_help` reads release guides. `trail_query` opens the Workbench trail. `read_work` reopens saved references. `read_document` reads indexed documents with their original locations.\nThe terminal does not call these tools. Its own commands read the same indexed evidence; run `airk help --all` for the list.",
+      "text": "Check the current client catalog for each tool's inputs. `project_overview` describes the project. `search` finds names, phrases, IDs and values. `read_source` opens a result: lines of a file, or a section, slide, table row or cells of a document. `airk_help` reads these guides.\nThe terminal has its own commands for the same evidence; run `airk help --all` for the list. `airk mcp call` runs one agent tool with the access that an agent has.",
       "title": "MCP tool discovery and arguments"
     },
     {
@@ -6645,7 +6720,7 @@
     },
     {
       "id": "mcp",
-      "text": "AIRK offers its reads to coding agents through MCP, a common way for agents to use tools. The service listens on this computer only. It needs no token.\n\nYour agent gets a short list of tools. They read and never write:\n\n- `project_overview`: what a project contains and how it fits together\n- `search`: code and documents\n- `map_change`: what a change touches\n- `related_code`: one relationship, with its evidence\n- `read_source`: exact lines, sections, slides or cells\n- `airk_help`: this manual and the skill guides\n\nNo tool adds a folder, starts indexing or changes a setting.\n\nTwo choices decide what a client reads:\n\n1. **Which folders agents can read at all.** This is the same for every client: `airk help sharing`.\n2. **Where a client starts.** Set it for each client: `airk help agents`.\n\n`airk mcp status` shows the address and the clients that are connected.",
+      "text": "AIRK offers its reads to coding agents through MCP, a common way for agents to use tools. The service listens on this computer only. It needs no token.\n\nYour agent gets a short list of tools. They read and never write:\n\n- `project_overview`: what a project contains and how it fits together\n- `search`: code and documents\n- `read_source`: exact lines, sections, slides or cells\n- `airk_help`: this manual and the skill guides\n\nNo tool adds a folder, starts indexing or changes a setting.\n\nTwo choices decide what a client reads:\n\n1. **Which folders agents can read at all.** This is the same for every client: `airk help sharing`.\n2. **Where a client starts.** Set it for each client: `airk help agents`.\n\n`airk mcp status` shows the address and the clients that are connected.\n\nThe same tools work in a terminal:\n\n- `airk mcp tools` lists them.\n- `airk mcp describe search` shows the arguments of one tool.\n- `airk mcp call search --in group:Payments --input request.json` runs one with the access that an agent has. The file holds the arguments as one JSON object.",
       "title": "Agent tools and the local address"
     },
     {
@@ -6655,7 +6730,7 @@
     },
     {
       "id": "agents",
-      "text": "1. Make at least one folder available to agents: `airk help sharing`.\n2. In **Admin** open **Agent setup** and choose your client. Choose where it starts to search.\n3. Review the exact change to the client's configuration, then save it.\n4. Reload the client and accept its question about the new tools.\n\nIn a terminal:\n\n```\nairk mcp connect codex --in group:Payments\nairk mcp config claude --in group:Payments\nairk mcp disconnect codex\n```\n\n`config` only prints the entry, so that you can add it yourself. `connect` shows the change and asks first. `disconnect` removes only the AIRK entry of that client.\n\nThe start location is a default. A client can choose any other folder that is available to agents.\n\nIf the service is stopped, an agent cannot start it. Start it with `airk service start`. See `airk help service` for the sign-in and idle settings.\n\nUse `--project-folder PATH` for a Codex, Claude Code or VS Code project. The review shows the real folder. If its link changes before you apply, review again. AIRK keeps other entries, comments and concurrent saves. You can delete earlier AIRK 1.9 copies in `.airk/agent-edits` beside the settings file.\n\n### Test the connection\n\nRun `airk mcp test CLIENT` with optional `--project-folder PATH`. The report covers service, address, access, index and reading. The first step that cannot pass gives a next action. A partial or outdated index passes with a note.\n\nFor code, AIRK checks the file hash and reports the lines it opened. For a document, AIRK confirms the place by its path. The test sends requests only to AIRK and leaves service and access as they are. Start a new client session to check that it uses the entry.\n\nIf the agent shows no AIRK tools, see `airk help ts-agent-no-tools`.",
+      "text": "1. Make at least one folder available to agents: `airk help sharing`.\n2. In **Admin** open **Agent setup** and choose your client. Choose where it starts to search.\n3. Review the exact change to the client's configuration, then save it.\n4. Reload the client and accept its question about the new tools.\n\nIn a terminal:\n\n```\nairk mcp connect codex --in group:Payments\nairk mcp config claude --in group:Payments\nairk mcp disconnect codex\n```\n\n`config` only prints the entry, so that you can add it yourself. `connect` shows the change and asks first. `disconnect` removes only the AIRK entry of that client.\n\nThe client reads the folder or group where it starts, and nothing else. A request can narrow that to some paths, and never widen it.\n\nIf the service is stopped, an agent cannot start it. Start it with `airk service start`. See `airk help service` for the sign-in and idle settings.\n\nUse `--project-folder PATH` for a Codex, Claude Code or VS Code project. The review shows the real folder. If its link changes before you apply, review again. AIRK keeps other entries, comments and concurrent saves. You can delete earlier AIRK 1.9 copies in `.airk/agent-edits` beside the settings file.\n\n### Test the connection\n\nRun `airk mcp test CLIENT` with optional `--project-folder PATH`. The report covers service, address, access, index and reading. The first step that cannot pass gives a next action. A partial or outdated index passes with a note.\n\nFor code, AIRK checks the file hash and reports the lines it opened. For a document, AIRK confirms the place by its path. The test sends requests only to AIRK and leaves service and access as they are. Start a new client session to check that it uses the entry.\n\nIf the agent shows no AIRK tools, see `airk help ts-agent-no-tools`.",
       "title": "Connect a coding agent"
     },
     {

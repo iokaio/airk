@@ -20,7 +20,7 @@ use airk_core::{
     change_map::{ChangeMapRequest, ChangeSubject},
     evidence_read::{
         ErrorDetails, EvidenceOperation, EvidenceReadError, EvidenceReadReply, EvidenceReadRequest,
-        EvidenceRefused, EvidenceResult, LineSpan, ReadContext, ReadInput, ReadOutput, SearchInput,
+        EvidenceRefused, EvidenceResult, ReadContext, ReadInput, ReadOutput, SearchInput,
     },
     evidence_reference::{ReferenceOutcome, VerifyInput},
     evidence_report::{CoverageState, EvidenceCitation},
@@ -116,15 +116,7 @@ fn read(args: &ReadArgs) -> Result<ReadInput, CliFailure> {
         None => (None, None),
     };
     let number = |value: Option<u32>| value.map(|value| value as usize);
-    let lines = args
-        .lines
-        .as_deref()
-        .map(line_range)
-        .transpose()?
-        .map(|(start, end)| LineSpan {
-            start: start as usize,
-            end: end as usize,
-        });
+    let lines = args.lines.as_deref().map(line_range).transpose()?;
     Ok(ReadInput {
         folder,
         path,

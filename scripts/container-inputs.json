@@ -32,6 +32,7 @@
     "fixtures/split/agent_document/contract.json",
     "fixtures/split/agent_document/export.docx",
     "fixtures/split/agent_document/policy.pdf",
+    "fixtures/split/agents/agent_tools.json",
     "fixtures/split/agents/config_cases.json",
     "fixtures/split/agents/covering-tree/src/Notebook/Notebook.csproj",
     "fixtures/split/agents/covering-tree/src/Notebook/PageCursor.cs",

@@ -696,8 +696,6 @@ Your agent gets a short list of tools. They read and never write:
 
 - `project_overview`: what a project contains and how it fits together
 - `search`: code and documents
-- `map_change`: what a change touches
-- `related_code`: one relationship, with its evidence
 - `read_source`: exact lines, sections, slides or cells
 - `airk_help`: this manual and the skill guides
 
@@ -709,6 +707,12 @@ Two choices decide what a client reads:
 2. **Where a client starts.** Set it for each client: `airk help agents`.
 
 `airk mcp status` shows the address and the clients that are connected.
+
+The same tools work in a terminal:
+
+- `airk mcp tools` lists them.
+- `airk mcp describe search` shows the arguments of one tool.
+- `airk mcp call search --in group:Payments --input request.json` runs one with the access that an agent has. The file holds the arguments as one JSON object.
 
 ## sharing
 action: Choose what agents can read
@@ -754,7 +758,7 @@ airk mcp disconnect codex
 
 `config` only prints the entry, so that you can add it yourself. `connect` shows the change and asks first. `disconnect` removes only the AIRK entry of that client.
 
-The start location is a default. A client can choose any other folder that is available to agents.
+The client reads the folder or group where it starts, and nothing else. A request can narrow that to some paths, and never widen it.
 
 If the service is stopped, an agent cannot start it. Start it with `airk service start`. See `airk help service` for the sign-in and idle settings.
 

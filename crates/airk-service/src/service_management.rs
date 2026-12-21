@@ -1276,8 +1276,8 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::Worker { .. }
         | ControlMethod::RestartProject { .. }
         | ControlMethod::ConfigureResources { .. }
-        | ControlMethod::ToolsCatalog { .. }
         | ControlMethod::ToolsCall { .. }
+        | ControlMethod::AgentTool { .. }
         | ControlMethod::EvidenceRead { .. }
         | ControlMethod::LocationTree { .. }
         | ControlMethod::AgentSettings { .. }

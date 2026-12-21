@@ -1356,7 +1356,7 @@ mod tests {
         assert_ne!(reply["isError"], true);
         let value = body(&reply).unwrap();
         let guide = value["content"].as_str().unwrap();
-        for name in ["`find_code`", "`read_document`", "`airk help --all`"] {
+        for name in ["`search`", "`read_source`", "`airk help --all`"] {
             assert!(guide.contains(name), "{name}");
         }
         assert!(native.calls.lock().unwrap().is_empty());

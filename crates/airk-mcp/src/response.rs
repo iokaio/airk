@@ -7,10 +7,6 @@ use serde_json::{Map, Value, json};
 
 #[cfg(test)]
 mod identity_tests;
-mod open_status;
-pub use open_status::OpenStatusSession;
-#[cfg(test)]
-mod open_status_tests;
 use std::sync::Mutex;
 
 /// The scoped reply ceiling of one materialized result. A Parse result follows

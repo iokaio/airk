@@ -298,6 +298,10 @@ impl Kernel {
                         Ok(_) => EvidenceRefused::LocationNotFound.into(),
                     });
                 };
+                ensure!(
+                    member.audience != ReadAudience::Agent || payload > 0,
+                    EvidenceRefused::InvalidArguments
+                );
                 let mut lines = *lines;
                 let mut passage = None;
                 if let Some(cited) = cited {

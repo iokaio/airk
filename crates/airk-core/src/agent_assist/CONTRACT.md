@@ -550,7 +550,7 @@ default is compiled into every setting reader.
 | `workbench.records.changeReport.retention` | Same retention choices | days_90 |
 | `workbench.records.reviewNote.retention` | Same retention choices | days_90 |
 | `workbench.records.activity.retention` | Same retention choices | days_90 |
-| `workbench.readWork.loopbackFullText` | Boolean, with the owner-only access rules below | false |
+| `workbench.readWork.loopbackFullText` | Retired storage key preserved during settings updates | — |
 
 Workbench review captures the effective test-path pattern in each result. The
 pattern controls review classification and stays outside the retrieval
@@ -594,23 +594,15 @@ takes capture and retention from AgentSettings, including when old
 Workbench Store class-policy fields contain different values.
 [Core Workbench record contract](../workbench_records/CONTRACT.md)
 
-No operation writes `workbench.readWork.loopbackFullText` any more. A value that an
-older AIRK stored still governs the saved-work reads until they are removed. Generic
+No operation writes `workbench.readWork.loopbackFullText` any more, and nothing
+reads a value that an older AIRK stored: saved work is no agent tool. Generic
 AgentSettings documents omit the entry and its stored value. Generic
 AgentSettingsApply refuses explicit changes to the key and preserves it during
 restore-all.
 
-Sample the effective disclosure from the current authoritative settings
-at loopback read and delivery admission. Serialize owner changes and
-loopback delivery admission. Turning the setting off immediately admits
-titles only and invalidates prior loopback cursors. The runtime binds each
-cursor to the effective mode and an instance-local policy generation that
-advances on every observed mode change, including off followed by on.
-An identical accepted apply preserves the generation. On an unreadable or
-invalid policy, use titles only. Read the current owner-private settings
-bytes at the disclosure boundary so a file cache stamp cannot authorize
-stale prose. Scope, retention and conversation exclusions apply to both
-loopback disclosures. [Saved-work read contract](../workbench_records/READ_CONTRACT.md#read_work)
+T15 retired the saved-work loopback reader and its cursor policy. The
+[saved-work read contract](../workbench_records/READ_CONTRACT.md#read_work)
+describes the retained native reader.
 
 The A14 settings digest is the first 16 lowercase hex characters of
 SHA-256 over the compact UTF-8 JSON of the typed, resolved AssistSettings

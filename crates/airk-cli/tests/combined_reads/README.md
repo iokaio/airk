@@ -3,8 +3,8 @@
 These tests drive an isolated native service over its control pipe, the
 framed editor session, and HTTP MCP. The management runtime case checks native
 `find_code` and `related_code` results for explicit response modes.
-Loopback MCP refuses evidence regardless of the connection default or an
-explicit response mode.
+`agent_tools.rs` checks the agent tools: the same pages over MCP, JSON HTTP and
+`airk mcp call`, what a withheld folder leaves out, and lost access.
 
 Run the focused case with `cargo nextest run --profile ci -p airk-cli --test combined_reads --locked --timings -E 'test(explicit_response_modes_answer_natively_and_stay_refused_on_mcp)'`.
 Windows foreground cases require the debug `airk-cli/test-i4-fixture`
@@ -12,7 +12,7 @@ feature and an absolute `AIRK_ISOLATED_FIXTURE_CLIENT` path to the checked
 debug I4 client from this worktree. The fixture holds the service, CLI and
 native reads to its private install pointer and control root.
 `model_free_full_reads_preserve_native_order_and_scope` compares the owner
-pipe, CLI and authenticated Admin and checks the Trim loopback refusals.
+pipe, CLI and authenticated Admin.
 
 Removing a folder keeps its stored index. The retirement cases therefore wait
 for the removal, check that the index is still there, and then delete it with

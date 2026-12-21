@@ -9,6 +9,9 @@
 //! longer a public tool name. Native names, operation names and CLI commands
 //! are unchanged. This table is the single owner of that mapping.
 
+/// The exact document-read tool offered by the Trim agent catalog.
+pub const AGENT_READ_SOURCE: &str = "read_source";
+
 /// `(operation, public)` for every operation whose public MCP name differs
 /// from its operation name.
 pub const RENAMED_PUBLIC_TOOLS: [(&str, &str); 8] = [

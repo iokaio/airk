@@ -465,7 +465,6 @@ fn workbench_trail_roster_is_the_owners_and_keeps_its_scope() -> Result<()> {
     scope.roots.clear();
     let narrowed = read(&scope, Caller::Owner)?;
     assert_eq!(narrowed["sessions"], json!([visible.session_id]));
-    assert!(read(&scope, Caller::Loopback).is_err());
     Ok(())
 }
 

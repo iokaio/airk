@@ -5,8 +5,9 @@ U110 (split-plan §2.1, contracts §2.11): the service's loopback endpoint takes
 no credential. Local trust plan C: it is plain HTTP on 127.0.0.1, so this client
 connects with the native endpoint record alone (no CA, no certificate pin) and
 never sends Authorization. Every session is the service's built-in local agent
-session, so read tools name their scope per call (index_ids, index_set_ids or
-workspace); McpClient can attach a fixed per-call scope for that.
+session. Its folder or group is part of the client's configuration, so McpClient
+sends `configured` as the X-AIRK-Scope header and no argument chooses it. A
+pre-T15 service took the scope in each call's arguments instead (`scope`).
 """
 import base64
 import hashlib
@@ -54,24 +55,35 @@ def parity_envelope(envelope):
     return parity_value(value)
 
 
-# What loopback HTTP answers an evidence read until a protected route opens
-# (airk-service CONTRACT, "Trim agent evidence admission").
-READ_REFUSAL = {"error": {"code": "scoped_read_unavailable",
-                          "message": "Open read refused: scoped_read_unavailable."}}
+# The tools of an agent, written out here so that the expectation stays
+# independent of the product's catalog.
+AGENT_TOOLS = ("project_overview", "search", "read_source", "airk_help")
+# The one refusal of a place, folder or group that an agent may not read, or
+# that does not exist. It says the same for every cause.
+AGENT_UNAVAILABLE = {"error": {
+    "code": "scoped_read_unavailable",
+    "message": "Nothing that agents may read is there. Check the path, or ask the user to check the default "
+               "search location and Available to AI agents in Admin.",
+    "retryable": False}}
+UNKNOWN_AGENT_TOOL = {"error": {
+    "code": "unknown_tool", "message": "AIRK has these tools: " + ", ".join(AGENT_TOOLS) + ".", "retryable": False}}
 
 
-def is_read_refusal(envelope):
-    """Whether a reply is the fixed read refusal and nothing else.
+def agent_reply(envelope):
+    """The JSON object of an agent tool's result.
 
-    A client can read either representation, so the text and the structured body
-    must both be exactly the refusal, with no other field, block or metadata.
+    A client can read either representation, so the text must repeat the
+    structured body, with no other field, block or metadata beside them.
     """
     try:
-        text = envelope["content"][0]["text"]
-        return json.loads(text) == READ_REFUSAL and envelope["isError"] is True and envelope == {
-            "content": [{"type": "text", "text": text}], "structuredContent": READ_REFUSAL, "isError": True}
+        body, text = envelope["structuredContent"], envelope["content"][0]["text"]
+        whole = isinstance(body, dict) and json.loads(text) == body and envelope == {
+            "content": [{"type": "text", "text": text}], "structuredContent": body, "isError": "error" in body}
     except (KeyError, IndexError, TypeError, ValueError):
-        return False
+        whole = False
+    if not whole:
+        raise ValueError("An agent tool's result is not one object in its two forms: " + json.dumps(envelope)[:4096])
+    return body
 
 
 def endpoint_of(record):
@@ -320,6 +332,8 @@ def scoped_arguments(tool, arguments, scope):
 
 
 class McpClient:
+    configured = None
+
     def response_error(self, status, data, response_headers, method, value, path, *, failure="http_response", truncated=False):
         """Bound and redact error evidence before it can enter any receipt.
 
@@ -369,15 +383,16 @@ class McpClient:
                           failure=failure, body_truncated=truncated,
                           submission="uncertain" if truncated else "observed")
 
-    def __init__(self, endpoint, control_root, timeout=125, *, scope=None):
+    def __init__(self, endpoint, control_root, timeout=125, *, scope=None, configured=None):
         """endpoint: the tokenless endpoint record (`<control>/http-1/endpoint.json`,
         `airk agents endpoint`), or a legacy connection record embedding one.
         Its URL must be `http://127.0.0.1:<port>/mcp` (local trust plan C); an
         old `https` record is refused. control_root is kept for existing
         callers: plain HTTP reads no CA, certificate or credential file below
-        it. scope: optional per-call scope (scope_value keywords) attached to
-        evidence reads that name none; a legacy scoped connection record
-        defaults it to its enrolled index.
+        it. configured: the folder or group of this client's configuration, by
+        ID or name. scope: optional per-call scope (scope_value keywords) that a
+        pre-T15 service takes; a legacy scoped connection record defaults it to
+        its enrolled index.
         The 125-second transport default permits the 120-second operation plus
         five seconds of transport overhead; it grants no new native work time.
         An explicit shorter timeout stays the caller's original deadline."""
@@ -388,7 +403,8 @@ class McpClient:
         if (isinstance(selection, dict) and isinstance(selection.get("selection"), dict)
                 and selection["selection"].get("namespace") != endpoint.get("namespace")):
             raise ValueError("HTTP fixture endpoint identity is invalid or unavailable")
-        if scope is None and isinstance(selection, dict) and selection.get("kind") == "scoped" \
+        self.configured = configured
+        if scope is None and configured is None and isinstance(selection, dict) and selection.get("kind") == "scoped" \
                 and isinstance(selection["selection"].get("index_id"), str):
             # Bridge for pre-U110 callers that still pass an enrolled
             # single-index connection: read the index it was enrolled for.
@@ -404,6 +420,8 @@ class McpClient:
         self.unsolicited = []
 
     def connection_headers(self):
+        if self.configured is not None:
+            return {"X-AIRK-Scope": self.configured}
         return {"X-AIRK-Response-Mode": "full"}
 
     def _request(self, method, value=None, path="/mcp"):

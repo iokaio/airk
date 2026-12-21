@@ -859,7 +859,7 @@ impl<'a> Work<'a> {
             );
             return Ok(Vec::new());
         };
-        let explicit_path = line.is_some() || path.contains(['/', '\\']);
+        let explicit_path = explicit_path(path, line);
         if !explicit_path {
             // Asked beside the path, so that one round of questions holds both.
             // A folder that stalls in it then takes from no other folder what
@@ -1632,9 +1632,21 @@ fn gap(gap: ClaimGap, evidence: MissingKind, check: ResolvingCheck) -> MissingEv
     }
 }
 
-/// `path:line` splits only on a final all-digit part. The line is one-based:
-/// zero, or a number too large for `usize`, is invalid (`None`) and is never
-/// read as the whole file.
+/// Whether the map's subject names a path rather than an unqualified name or prose.
+pub fn names_path(subject: &ChangeSubject) -> bool {
+    match subject {
+        ChangeSubject::Target { target } => {
+            split_line(target.trim()).is_some_and(|(path, line)| explicit_path(path, line))
+        }
+        ChangeSubject::Change { .. } => false,
+    }
+}
+
+fn explicit_path(path: &str, line: Option<usize>) -> bool {
+    line.is_some() || path.contains(['/', '\\'])
+}
+
+/// Split a one-based line number only at a final all-digit suffix.
 fn split_line(target: &str) -> Option<(&str, Option<usize>)> {
     match target.rsplit_once(':') {
         Some((path, line))

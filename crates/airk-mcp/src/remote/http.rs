@@ -26,9 +26,6 @@ use tokio_util::sync::CancellationToken;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy)]
-pub(super) struct ReadResponsePreference(pub crate::response::ResponseMode);
-
 /// The header that names an agent connection's scope (user decision, 27
 /// November 2026): an index set or index, by id or name, written into the
 /// agent's MCP configuration by `airk mcp connect --in`.
@@ -533,9 +530,7 @@ impl HttpReadService {
                 "native_scope_unavailable",
             ))
         })?;
-        let mut preferences = self.0.preferences;
-        preferences.response_mode = crate::response::ResponseMode::Full;
-        Ok(self.0.client.session(backend, preferences))
+        Ok(self.0.client.session(backend, self.0.preferences))
     }
     pub async fn close(&self) {
         self.0.client.close();
@@ -607,21 +602,6 @@ impl HttpReadService {
         if request.uri().query().is_some() {
             return error(StatusCode::BAD_REQUEST, "query_parameters_unsupported");
         }
-        let preference = match request
-            .headers()
-            .get_all("x-airk-response-mode")
-            .iter()
-            .collect::<Vec<_>>()
-            .as_slice()
-        {
-            [] => None,
-            [value] => match value.to_str().ok() {
-                Some("terse") => Some(crate::response::ResponseMode::Terse),
-                Some("full") => Some(crate::response::ResponseMode::Full),
-                _ => return error(StatusCode::BAD_REQUEST, "invalid_response_mode"),
-            },
-            _ => return error(StatusCode::BAD_REQUEST, "invalid_response_mode"),
-        };
         let configured_scope = match request
             .headers()
             .get_all(SCOPE_HEADER)
@@ -648,11 +628,6 @@ impl HttpReadService {
             if let Some(scope) = configured_scope {
                 request.extensions_mut().insert(scope);
             }
-            if let Some(preference) = preference {
-                request
-                    .extensions_mut()
-                    .insert(ReadResponsePreference(preference));
-            }
             // This outer bound stays at the transport context's Answer ceiling:
             // rmcp parses the JSON-RPC body inside `handle`, so the request kind
             // is not known here. Each tool call narrows its own clone (`for_call`:
@@ -671,9 +646,6 @@ impl HttpReadService {
                 response
             };
         }
-        if matches!(preference, Some(crate::response::ResponseMode::Terse)) {
-            return error(StatusCode::BAD_REQUEST, "json_api_requires_full_response");
-        }
         if request.headers().contains_key("mcp-session-id") {
             return error(StatusCode::BAD_REQUEST, "json_api_has_no_mcp_session");
         }
@@ -685,15 +657,9 @@ impl HttpReadService {
                 Ok(session) => session,
                 Err(response) => return *response,
             };
-            let tools = session.read_catalog();
-            let aliases:Vec<_>=tools.iter().filter_map(|tool| {
-                // The other spelling of the same native tool: its public name
-                // for a native entry, its native name for a public entry.
-                crate::local::tools().iter().find(|native|native.name==tool.name||airk_core::tool_names::public_name_of_native(&native.name)==Some(tool.name.as_ref())).map(|native|{let public=airk_core::tool_names::public_name_of_native(&native.name).unwrap_or(&native.name);serde_json::json!({"canonical":tool.name,"aliases":[if tool.name==native.name {public}else{native.name.as_ref()}]})})
-            }).collect();
             return json(
                 StatusCode::OK,
-                &serde_json::json!({"schema":"airk.local-api/1","contract_version":1,"tools":tools,"aliases":aliases,
+                &serde_json::json!({"schema":"airk.local-api/1","contract_version":2,"tools":session.read_catalog(),
                 "transport":{"call_result":"complete_mcp_tool_result","mcp_session":false}}),
                 self.0.limits.response_bytes,
             );
@@ -753,6 +719,17 @@ impl HttpReadService {
             Ok(session) => session,
             Err(response) => return *response,
         };
+        // The service refuses a name that is no tool, in the same form as MCP.
+        let status = if session.read_catalog().iter().any(|tool| tool.name == name) {
+            StatusCode::OK
+        } else {
+            StatusCode::NOT_FOUND
+        };
+        // This route knows no working folder, so only the header selects.
+        let context = context.with_agent_selection(crate::read_attempt::AgentSelection {
+            scope: configured_scope.map(|scope| scope.0),
+            workspaces: Vec::new(),
+        });
         let result = tokio::select! {
             _=context.cancellation().cancelled()=>return error(StatusCode::SERVICE_UNAVAILABLE,"request_canceled"),
             result=tokio::time::timeout_at(tokio::time::Instant::from_std(context.deadline()),session.call_read_with_context(name.into(),arguments,context.clone()))=>match result {
@@ -760,8 +737,7 @@ impl HttpReadService {
             }
         };
         match result {
-            Ok(result) => json(StatusCode::OK, &result, self.0.limits.response_bytes),
-            Err(ReadCallError::UnknownTool) => error(StatusCode::NOT_FOUND, "read_tool_not_found"),
+            Ok(result) => json(status, &result, self.0.limits.response_bytes),
             Err(ReadCallError::Busy) => {
                 error(StatusCode::TOO_MANY_REQUESTS, "query_admission_busy")
             }

@@ -1684,8 +1684,7 @@ async fn narrowed_deadline_expiring_inside_source_gate_refuses_actual_http_cut()
 
 #[tokio::test]
 async fn open_mcp_caller_can_repeat_a_read_after_a_delayed_busy_reply() -> anyhow::Result<()> {
-    use crate::http_backend::{OpenHooks, open_factory};
-    use airk_core::service::ControlResponse;
+    use crate::http_backend::agent_factory;
     use serde_json::{Value, json};
     use tokio::sync::Notify;
 
@@ -1695,33 +1694,42 @@ async fn open_mcp_caller_can_repeat_a_read_after_a_delayed_busy_reply() -> anyho
     let calls = Arc::new(AtomicUsize::new(0));
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let hooks = OpenHooks {
-        reader: Arc::new({
+    let busy = json!({"code":"evidence_unavailable","message":"AIRK is already handling other work.",
+        "retryable":true,"retry_after_ms":100});
+    let refusal = json!({"error": busy});
+    let reader: crate::http_backend::AgentReader = Arc::new({
+        let (calls, entered, release) = (calls.clone(), entered.clone(), release.clone());
+        move |read| {
             let (calls, entered, release) = (calls.clone(), entered.clone(), release.clone());
-            move |read| {
-                let (calls, entered, release) = (calls.clone(), entered.clone(), release.clone());
-                Box::pin(async move {
-                    assert_eq!(airk_core::tool_names::operation(&read.tool), "find_code");
-                    assert_eq!(read.configured_scope.as_deref(), Some("Fixture index"));
-                    assert_eq!(read.arguments["query"], "fixture symbol");
-                    assert!(read.index_names.is_empty() && read.set_names.is_empty());
-                    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-                        entered.notify_one();
-                        release.notified().await;
-                        return ControlResponse::registry_busy();
-                    }
-                    ControlResponse::ToolResult {
-                        result: airk_mcp::unified::success(json!({"answer":"retained result"})),
-                    }
-                })
-            }
-        }),
-    };
+            let refusal = refusal.clone();
+            Box::pin(async move {
+                assert_eq!(read.tool, "search");
+                let selected = read.context.agent_selection();
+                assert_eq!(selected.scope.as_deref(), Some("Fixture index"));
+                assert!(selected.workspaces.is_empty());
+                assert_eq!(
+                    Value::Object(read.arguments),
+                    json!({"query":"fixture symbol"})
+                );
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    entered.notify_one();
+                    release.notified().await;
+                    return Ok(
+                        json!({"content":[{"type":"text","text":refusal.to_string()}],
+                        "structuredContent":refusal,"isError":true}),
+                    );
+                }
+                Ok(airk_mcp::unified::success(
+                    json!({"answer":"retained result"}),
+                ))
+            })
+        }
+    });
     let state = Arc::get_mut(&mut f.gateway.0).context("fixture gateway already shared")?;
     state.sse_keep_alive_off = true;
     state.validate = Arc::new(move |_| {
-        let hooks = hooks.clone();
-        Box::pin(async move { Ok(open_factory(hooks)) })
+        let reader = reader.clone();
+        Box::pin(async move { Ok(agent_factory(reader)) })
     });
     let stop = CancellationToken::new();
     let gateway = f.gateway.clone();
@@ -1761,7 +1769,7 @@ async fn open_mcp_caller_can_repeat_a_read_after_a_delayed_busy_reply() -> anyho
         assert!(ready.status().is_success());
         ready.into_body().collect().await?;
         let read = |id| post(json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
-            "params":{"name":"find_code","arguments":{"query":"fixture symbol"}}}), Some(&session));
+            "params":{"name":"search","arguments":{"query":"fixture symbol"}}}), Some(&session));
         async fn result(answer: Response<Incoming>, id: u64) -> anyhow::Result<Value> {
             assert_eq!(answer.status(), StatusCode::OK);
             let bytes = answer.into_body().collect().await?.to_bytes();
@@ -1784,8 +1792,7 @@ async fn open_mcp_caller_can_repeat_a_read_after_a_delayed_busy_reply() -> anyho
         };
         let problem = &first["structuredContent"]["error"];
         assert_eq!(first["isError"], true);
-        assert_eq!(problem, &json!({"code":"registry_busy","message":"AIRK is already handling other work. Wait for the current work to finish, then try again.",
-            "retryable":true,"retry_after_ms":100,"query_submitted":false}));
+        assert_eq!(problem, &busy);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let eligible = tokio::time::Instant::now() + Duration::from_millis(100);
         assert!(eligible < deadline);
@@ -1804,12 +1811,11 @@ async fn open_mcp_caller_can_repeat_a_read_after_a_delayed_busy_reply() -> anyho
     client?
 }
 
-/// Exercise the tokenless gateway and the open-read adapter. The fixture
-/// supplies only the service Help reader and has no projects or sources.
+/// Exercise the tokenless gateway and the agent adapter. The fixture supplies
+/// only the Help of the service and has no projects or sources.
 #[tokio::test]
 async fn workbench_help_resolves_a_frozen_guide_without_project_on_mcp() -> anyhow::Result<()> {
-    use crate::http_backend::{OpenHooks, open_factory};
-    use airk_core::service::ControlResponse;
+    use crate::http_backend::agent_factory;
     use serde_json::{Value, json};
 
     let expected: Value = serde_json::from_str(include_str!(
@@ -1820,22 +1826,13 @@ async fn workbench_help_resolves_a_frozen_guide_without_project_on_mcp() -> anyh
     state.sse_keep_alive_off = true;
     state.validate = Arc::new(|_| {
         Box::pin(async {
-            Ok(open_factory(OpenHooks {
-                reader: Arc::new(|read| {
-                    Box::pin(async move {
-                        assert_eq!(read.tool, "help");
-                        assert!(read.index_names.is_empty() && read.set_names.is_empty());
-                        assert!(read.configured_scope.is_none() && read.workspace.is_none());
-                        let result = airk_mcp::help::call_with_catalog(
-                            Value::Object(read.arguments),
-                            airk_mcp::open::local_catalog(),
-                        );
-                        ControlResponse::ToolResult {
-                            result: serde_json::to_value(result).unwrap(),
-                        }
-                    })
-                }),
-            }))
+            Ok(agent_factory(Arc::new(|read| {
+                Box::pin(async move {
+                    assert_eq!(read.tool, "airk_help");
+                    assert_eq!(*read.context.agent_selection(), Default::default());
+                    Ok(airk_mcp::help::agent_answer(read.arguments))
+                })
+            })))
         })
     });
     let post = |body: Value, session: Option<&http::HeaderValue>| {
@@ -1919,12 +1916,10 @@ async fn workbench_help_resolves_a_frozen_guide_without_project_on_mcp() -> anyh
     Ok(())
 }
 
-/// Public MCP refuses an unadvertised native tool before dispatch. A supported
-/// read accepts a progress token and returns its full result without progress
-/// notifications.
+/// A read accepts a progress token and returns its full result without
+/// progress notifications.
 #[tokio::test(start_paused = true)]
-async fn mcp_refuses_unadvertised_tool_and_completes_offered_read_with_progress_token()
--> anyhow::Result<()> {
+async fn mcp_completes_a_read_with_a_progress_token() -> anyhow::Result<()> {
     let mut f = fixture(57441)?;
     Arc::get_mut(&mut f.gateway.0)
         .context("the fixture gateway is not shared yet")?
@@ -1968,57 +1963,51 @@ async fn mcp_refuses_unadvertised_tool_and_completes_offered_read_with_progress_
         .await;
     assert!(ready.status().is_success());
     ready.into_body().collect().await?;
-    for (id, tool, refused) in [(2, "airk_symbols", true), (3, "find_code", false)] {
-        let started = tokio::time::Instant::now();
-        let response = f
-            .gateway
-            .handle(
-                post(
-                    serde_json::json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":{"hold_seconds":2},"_meta":{"progressToken":format!("gateway-{id}")}}}),
-                    Some(&session),
-                ),
-                CancellationToken::new(),
-            )
-            .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert!(
-            response.headers()[http::header::CONTENT_TYPE]
-                .to_str()?
-                .starts_with("text/event-stream")
-        );
-        let bytes = tokio::time::timeout(Duration::from_secs(60), response.into_body().collect())
-            .await?
-            .map_err(|error| anyhow::anyhow!("{error}"))?
-            .to_bytes();
-        let text = std::str::from_utf8(&bytes)?;
-        if refused {
-            assert!(text.contains("UNKNOWN_TOOL"), "{text}");
-        } else {
-            assert!(started.elapsed() >= Duration::from_secs(2));
-            let data = text
-                .lines()
-                .find_map(|line| line.strip_prefix("data:"))
-                .context("offered read SSE result")?;
-            let result: serde_json::Value = serde_json::from_str(data)?;
-            assert_eq!(
-                result,
-                serde_json::json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "content": [],
-                        "structuredContent": {
-                            "tool": "airk_find_code",
-                            "args": {"hold_seconds": 2, "response_mode": "terse"},
-                            "future": {"retained": true}
-                        },
-                        "isError": false
-                    }
-                })
-            );
-        }
-        assert!(!text.contains("notifications/progress"), "{text}");
-    }
+    let started = tokio::time::Instant::now();
+    let response = f
+        .gateway
+        .handle(
+            post(
+                serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"airk_find_code","arguments":{"hold_seconds":2},"_meta":{"progressToken":"gateway-3"}}}),
+                Some(&session),
+            ),
+            CancellationToken::new(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()[http::header::CONTENT_TYPE]
+            .to_str()?
+            .starts_with("text/event-stream")
+    );
+    let bytes = tokio::time::timeout(Duration::from_secs(60), response.into_body().collect())
+        .await?
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .to_bytes();
+    let text = std::str::from_utf8(&bytes)?;
+    assert!(started.elapsed() >= Duration::from_secs(2));
+    let data = text
+        .lines()
+        .find_map(|line| line.strip_prefix("data:"))
+        .context("offered read SSE result")?;
+    let result: serde_json::Value = serde_json::from_str(data)?;
+    assert_eq!(
+        result,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "result": {
+                "content": [],
+                "structuredContent": {
+                    "tool": "airk_find_code",
+                    "args": {"hold_seconds": 2, "response_mode": "terse"},
+                    "future": {"retained": true}
+                },
+                "isError": false
+            }
+        })
+    );
+    assert!(!text.contains("notifications/progress"), "{text}");
     f.gateway.close().await;
     Ok(())
 }

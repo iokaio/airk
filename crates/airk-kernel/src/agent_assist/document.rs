@@ -6,7 +6,8 @@ use airk_core::{
     agent_assist::{
         document::{
             CONTINUATION_PREFIX, DOCUMENT_SCHEMA, DocumentExcerpt, DocumentOutcome, DocumentReply,
-            DocumentRequest, TIME_LIMIT, UnavailableContent, UnavailableKind, document_error,
+            DocumentRequest, TIME_LIMIT, UnavailableContent, UnavailableKind, continuation_parts,
+            document_error,
         },
         tools::{AgentToolErrorCode::*, LimitReached},
     },
@@ -298,21 +299,12 @@ impl Position {
         let Some(token) = token else {
             return Ok(Self::default());
         };
-        let (identity, rest) = token
-            .strip_prefix(CONTINUATION_PREFIX)
-            .and_then(|value| value.split_once(':'))
-            .ok_or_else(|| document_error(InvalidInput))?;
-        let (row, offset) = rest
-            .split_once(':')
-            .ok_or_else(|| document_error(InvalidInput))?;
-        let position = Self {
-            row: row.parse().map_err(|_| document_error(InvalidInput))?,
-            offset: offset.parse().map_err(|_| document_error(InvalidInput))?,
-        };
+        let (identity, row, offset) =
+            continuation_parts(token).ok_or_else(|| document_error(InvalidInput))?;
         if identity != binding {
             return Err(document_error(Stale).into());
         }
-        Ok(position)
+        Ok(Self { row, offset })
     }
 
     fn encode(self, binding: &str) -> String {

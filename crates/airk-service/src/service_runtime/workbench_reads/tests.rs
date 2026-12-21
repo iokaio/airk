@@ -110,7 +110,7 @@ fn open_read<'a>(listing: &'a CatalogListing, scope: &'a ResolvedOpenScope) -> A
         indexes: &scope.index_ids,
         identity: IDENTITY,
         revision: CatalogRevision::INITIAL,
-        caller: Caller::Loopback,
+        caller: Caller::Owner,
         related: RelatedScope::Open {
             selection: scope_ref(SelectionOwnerKind::Agent),
             scope,

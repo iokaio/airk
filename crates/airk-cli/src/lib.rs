@@ -26,12 +26,9 @@ pub use airk_service::setup_role;
 /// Compatibility path (split G1): the frame codec moved to `ipc::frame`.
 pub use ipc::frame as service_ipc;
 pub mod standalone_setup;
+pub use airk_frontend::project_client;
 /// The CLI tool call path shared with M3 (split step 3a.2b).
 pub use airk_frontend::tool_call;
-/// M2 tool catalog documents (split step 3a.1).
-pub use airk_frontend::tool_catalog;
-
-pub use airk_frontend::project_client;
 pub use airk_host::project_protocol;
 pub use airk_supervisor::derived_worker;
 pub use airk_supervisor::project_worker;

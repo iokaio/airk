@@ -209,6 +209,7 @@ class ActualHttpSmokeTests(unittest.TestCase):
                     # U110: the shared HTTP client never sends a credential.
                     if self.headers.get('Authorization') is not None:
                         self.respond(403); return
+                    configured = self.headers.get('X-AIRK-Scope')
                     value = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                     calls.append(value)
                     if 'id' not in value:
@@ -217,12 +218,20 @@ class ActualHttpSmokeTests(unittest.TestCase):
                     if method == 'initialize':
                         result = {'protocolVersion': '2025-11-25', 'serverInfo': {'name': 'airk', 'version': '1.8.14'}}
                     elif method == 'tools/list':
-                        result = {'tools': [{'name': name} for name in ('status', 'search', 'read_file')]}
+                        result = {'tools': [{'name': name} for name in
+                                            ('project_overview', 'search', 'read_source', 'airk_help')]}
                     else:
                         name = value['params']['name']
-                        body = ({'collection': 'original', 'index_state': 'available', 'files': 1, 'publication': {'token': 'exact-saved-revision'}}
-                                if name == 'status' else {'hits': [{'text': content.decode(), 'citation': {'path': 'README.md', 'content_hash': source_hash}}]})
-                        result = {'content': [{'type': 'text', 'text': json.dumps(body)}], 'isError': False}
+                        output = ({'kind': 'document', 'path': 'README.md', 'revision': 'exact-saved-revision',
+                                   'locations': [{'text': content.decode()}]} if name == 'read_source'
+                                  else {'results': [{'path': 'README.md', 'content_hash': source_hash}]})
+                        body = ({'result': {'op': 'read' if name == 'read_source' else 'search', 'output': output}}
+                                if configured == 'idx_fixture' else {'error': {
+                                    'code': 'scoped_read_unavailable', 'retryable': False, 'message':
+                                    'Nothing that agents may read is there. Check the path, or ask the user to check the '
+                                    'default search location and Available to AI agents in Admin.'}})
+                        result = {'content': [{'type': 'text', 'text': json.dumps(body)}], 'structuredContent': body,
+                                  'isError': 'error' in body}
                     self.respond(200, {'jsonrpc': '2.0', 'id': value['id'], 'result': result})
                 def do_DELETE(self):
                     calls.append({'method': 'DELETE'})
@@ -234,27 +243,27 @@ class ActualHttpSmokeTests(unittest.TestCase):
                     'endpoint': {'schema': 1, 'namespace': 'fixture', 'state': 'ready', 'url': f'http://127.0.0.1:{server.server_port}/mcp'}}
             try:
                 with mock.patch.object(setup.subprocess, 'Popen', side_effect=AssertionError('No stdio/native process in generic HTTP smoke')):
-                    result = setup.http_smoke(info, fixture.root, '1.8.14', root, 'original')
+                    result = setup.http_smoke(info, fixture.root, '1.8.14', root, configured='idx_fixture')
                 self.assertEqual(result['source_sha256'], source_hash)
+                self.assertEqual(result['revision'], 'exact-saved-revision')
                 self.assertEqual(result['codex_client_execution'], 'not_run')
                 self.assertEqual(result['transport'], 'http')
-                self.assertEqual(result['tool_count'], 3)
-                read = next(value for value in calls if value.get('params', {}).get('name') == 'read_file')
-                self.assertEqual(read['params']['arguments']['revision'], 'exact-saved-revision')
-                self.assertEqual(read['params']['arguments']['verification'], 'require')
+                self.assertEqual(result['tool_count'], 4)
+                asked = [call['params'] for call in calls if call.get('method') == 'tools/call']
+                self.assertEqual(asked, [
+                    {'name': 'read_source', 'arguments': {'path': 'README.md'}},
+                    {'name': 'search', 'arguments': {'query': 'Original', 'path': ['README.md'], 'limit': 1}}])
                 self.assertEqual(calls[-1]['method'], 'DELETE')
                 self.assertEqual((root / 'README.md').read_bytes(), content)
                 # The current helper path uses the bare native endpoint alone,
-                # with an explicit scope on every read and no credential file.
+                # and no credential file.
                 control = root / 'control'; (control / 'http-1').mkdir(parents=True)
-                calls.clear()
-                result = setup.http_smoke(info['endpoint'], control, '1.8.14', root, 'original',
-                                           scope={'index_ids': ['idx_fixture']})
-                scoped = [call for call in calls if call.get('method') == 'tools/call']
-                self.assertEqual(len(scoped), 3)
-                self.assertTrue(all(call['params']['arguments']['index_ids'] == ['idx_fixture'] for call in scoped))
+                result = setup.http_smoke(info['endpoint'], control, '1.8.14', root, configured='idx_fixture')
                 self.assertEqual(list((control / 'http-1').iterdir()), [], 'Nothing is read or written below the control directory')
-                self.assertEqual(result['status'], 'passed')
+                self.assertEqual((result['status'], result['read'], result['search']), ('passed', 'passed', 'passed'))
+                # Without a configured folder nothing is read, and nothing is claimed.
+                result = setup.http_smoke(info['endpoint'], control, '1.8.14', root, configured=None)
+                self.assertEqual((result['status'], result['read'], result['search']), ('passed', 'not_run', 'not_run'))
             finally:
                 server.shutdown(); server.server_close(); thread.join(timeout=5)
                 self.assertFalse(thread.is_alive())
@@ -322,7 +331,7 @@ class SetupFlowTests(unittest.TestCase):
     def test_manual_setup_reads_endpoint_and_manual_entry_and_changes_nothing(self):
         result, edit, probe = self.run_setup()
         edit.assert_not_called()
-        probe.assert_called_once_with(self.endpoint, self.control.resolve(), '1.8.207', self.root, scope=self.scope)
+        probe.assert_called_once_with(self.endpoint, self.control.resolve(), '1.8.207', self.root, configured='idx_fixture')
         self.assertEqual([call[3] for call in self.calls], ['status', 'config'])
         self.assertEqual(result['status'], 'manual_configuration_ready')
         self.assertEqual(result['manual'], self.manual)

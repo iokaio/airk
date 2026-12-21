@@ -328,37 +328,7 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
         async { Ok::<_, anyhow::Error>(().serve(client_transport).await?) },
         async { Ok::<_, anyhow::Error>(bridge.serve(server_transport).await?) }
     )?;
-    let catalog = client.list_all_tools().await?;
-    let find = catalog
-        .iter()
-        .find(|tool| tool.name == "find_code")
-        .unwrap();
-    // An agent never chooses scope (27 November 2026): MCP advertises no
-    // selector and no query_scope; the connection's selection applies.
-    assert!(find.input_schema["properties"].get("project_ids").is_none());
-    assert!(!catalog.iter().any(|tool| tool.name == "airk_query_scope"));
     let args = json!({"query":"Marker","project_ids":backend.selection.project_ids,"response_mode":"full"});
-    // MCP offers only the two agent tools (decision A13, 28 November 2026): a
-    // search is refused before the owner runs, and the CLI side keeps it.
-    let refused = client
-        .call_tool(
-            CallToolRequestParams::new("airk_search")
-                .with_arguments(args.as_object().unwrap().clone()),
-        )
-        .await?;
-    assert_eq!(
-        refused.structured_content.as_ref().unwrap()["error"]["code"],
-        "UNKNOWN_TOOL"
-    );
-    assert!(backend.arguments.lock().unwrap().is_empty());
-    let public_reply = client
-        .call_tool(CallToolRequestParams::new("find_code"))
-        .await?;
-    assert_ne!(public_reply.is_error, Some(true));
-    assert_eq!(
-        backend.arguments.lock().unwrap().remove(0).0,
-        "airk_find_code"
-    );
     let unified = crate::unified::Unified::combined(backend.clone())?;
     let public = unified
         .call("search_passages".into(), args.as_object().unwrap().clone())
@@ -379,7 +349,6 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
             .input_schema["properties"]["project_ids"]
             .is_object()
     );
-    assert!(find.input_schema["properties"]["project_ids"].is_null());
     let discovery = unified.call("projects".into(), Map::new()).await?;
     assert_eq!(discovery["structuredContent"]["projects"], json!([]));
     assert_eq!(
@@ -446,16 +415,6 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
     )?;
     for tool in ["index_status", "airk_status", "parse", "airk_parse"] {
         let reply = client.call_tool(CallToolRequestParams::new(tool)).await?;
-        if !airk_core::tool_names::MCP_TOOLS.contains(&tool) {
-            // Status and Parse are CLI operations only (27 November 2026):
-            // MCP refuses them before the owner runs.
-            assert_eq!(
-                reply.structured_content.as_ref().unwrap()["error"]["code"],
-                "UNKNOWN_TOOL",
-                "{tool}"
-            );
-            continue;
-        }
         assert_ne!(reply.is_error, Some(true), "{reply:?}");
         assert_eq!(finalized.observed_capacity.load(Ordering::SeqCst), 32);
         let mut body = reply.structured_content.unwrap();
@@ -536,7 +495,7 @@ async fn a_related_reply_crosses_both_adapters_unchanged() -> anyhow::Result<()>
             *backend.arguments.lock().unwrap(),
             vec![
                 ("airk_related_code".to_owned(), args.clone()),
-                ("airk_related_code".to_owned(), args)
+                ("related_code".to_owned(), args)
             ]
         );
         client.close().await?;

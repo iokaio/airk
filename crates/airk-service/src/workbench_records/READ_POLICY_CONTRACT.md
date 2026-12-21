@@ -1,16 +1,10 @@
-# Workbench loopback disclosure in AgentSettings
+# Retired Workbench loopback disclosure
 
-The resident service reads the owner-only workbench.readWork.loopbackFullText
-key from the per-installation agent-settings.json file. No operation writes it
-any more; a value that an older AIRK stored still applies. A missing or invalid value means titles only.
-[Settings owner](../../../airk-core/src/agent_assist/CONTRACT.md#workbench-v2-settings)
-
-The service serializes disclosure admission with owner changes. Its
-instance-local policy generation advances on observed mode changes and
-fences loopback cursors. Retention and admitted scope apply at every read.
-The retained [airk.workbench.read-policy/1 fixture](policy-v1.json) describes
-the earlier experimental file. The service uses AgentSettings for live
-disclosure and supplies no import from that file.
+T15 retired the public saved-work and trail tools and their loopback cursor
+policy. The owner’s native and Admin reads use their admitted scopes and
+retention rules. The AgentSettings key `workbench.readWork.loopbackFullText`
+is retired. The retained [airk.workbench.read-policy/1 fixture](policy-v1.json)
+records an earlier experimental format.
 
 ### Decision 63. Reading a project turn
 
