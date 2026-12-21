@@ -102,7 +102,6 @@ fn settlement(method: &Method) -> Settlement {
         | Method::WindowScopeRelease { .. } => Settlement::Idempotent,
         Method::PrepareUpgradeCheckpoint { .. }
         | Method::Register { .. }
-        | Method::ReserveProject { .. }
         | Method::Pause { .. }
         | Method::ConfigureWatch { .. }
         | Method::PlanExecute { .. }
@@ -390,10 +389,7 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
     mut request: impl FnMut(Method) -> Fut,
     original: &Response,
 ) -> Result<Option<Response>> {
-    if matches!(
-        method,
-        Method::Register { .. } | Method::ReserveProject { .. } | Method::Pause { .. }
-    ) {
+    if matches!(method, Method::Register { .. } | Method::Pause { .. }) {
         let mut after = None;
         let mut revision = None;
         while next_observation(until).await {
@@ -410,35 +406,13 @@ async fn settle_status<Fut: Future<Output = Result<Response>>>(
             match current {
                 Response::Projects { page } => {
                     let saved = page.projects.into_iter().find(|row| match &method {
-                        Method::Register { project } | Method::ReserveProject { project, .. } => {
-                            row.registration == *project
-                        }
+                        Method::Register { project } => row.registration == *project,
                         Method::Pause { project, paused } => {
                             row.registration.binding == *project && row.paused == *paused
                         }
                         _ => unreachable!("non-registration method"),
                     });
                     if let Some(project) = saved {
-                        if let Method::ReserveProject {
-                            setup_watch: Some(setup_watch),
-                            ..
-                        } = method
-                        {
-                            let binding = project.registration.binding;
-                            let status = loop {
-                                let status =
-                                    send(until, &mut request, Method::Watch { project: binding })
-                                        .await?;
-                                if !transient_observation(&status) || !next_observation(until).await
-                                {
-                                    break status;
-                                }
-                            };
-                            if !matches!(status, Response::Watch { project, observation } if project == binding && observation.enabled == setup_watch)
-                            {
-                                break;
-                            }
-                        }
                         return Ok(Some(Response::Registered { project }));
                     }
                     after = page.after;

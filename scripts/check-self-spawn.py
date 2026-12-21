@@ -52,8 +52,6 @@ LEGACY_PENDING = {
 STARTS = {
     ("crates/airk-ipc/src/test_support.rs", "enter_git_test"):
         "test harness: await one exact child with fixture-only Git controls",
-    ("crates/airk-process/src/bounded_command.rs", "run_login_path"):
-        "external: the user's trusted POSIX login shell for an explicit Admin agent inventory request",
     ("crates/airk-process/src/bounded_command.rs", "execute_native_observation"):
         "primitive: bounded native command with a caller-built invocation",
     ("crates/airk-process/src/bounded_command.rs", "execute_native_program"):

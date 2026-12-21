@@ -75,8 +75,7 @@
         "airk-mcp",
         "airk-process",
         "airk-retrieval",
-        "airk-store",
-        "airk-supervisor"
+        "airk-store"
       ],
       "airk-ingest": [
         "airk-core",
@@ -110,8 +109,7 @@
       ],
       "airk-process": [],
       "airk-retrieval": [
-        "airk-core",
-        "airk-process"
+        "airk-core"
       ],
       "airk-service": [
         "airk-catalog-control",

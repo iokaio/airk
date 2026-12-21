@@ -13,14 +13,13 @@ publish.workspace = true
 default = []
 parser-training = []
 # Test helpers for the tests of crates built on this one (never production).
-test-support = ["airk-host/test-support", "airk-endpoint/test-support", "airk-catalog-control/test-support", "airk-installer/test-support", "airk-supervisor/test-support"]
+test-support = ["airk-host/test-support", "airk-endpoint/test-support", "airk-catalog-control/test-support", "airk-installer/test-support"]
 
 [dependencies]
 airk-host.workspace = true
 airk-endpoint.workspace = true
 airk-catalog-control.workspace = true
 airk-installer.workspace = true
-airk-supervisor.workspace = true
 airk-core.workspace = true
 airk-ipc.workspace = true
 airk-process.workspace = true
@@ -51,7 +50,6 @@ airk-host = { workspace = true, features = ["test-support"] }
 airk-endpoint = { workspace = true, features = ["test-support"] }
 airk-catalog-control = { workspace = true, features = ["test-support"] }
 airk-installer = { workspace = true, features = ["test-support"] }
-airk-supervisor = { workspace = true, features = ["test-support"] }
 airk-mcp = { workspace = true, features = ["test-support"] }
 hyper = { workspace = true, features = ["client"] }
 airk-ingest.workspace = true

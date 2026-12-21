@@ -938,7 +938,6 @@ fn check_recovery_conditions(
         let project = registry.get(waiting.project)?.registration;
         let ready = match waiting.condition {
             RecoveryCondition::Delay => true,
-            RecoveryCondition::Helper => false,
             RecoveryCondition::Source => {
                 let roots = registry.watch(waiting.project)?.additional_roots;
                 looks.begin(

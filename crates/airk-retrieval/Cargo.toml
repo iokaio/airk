@@ -15,7 +15,6 @@ test-support = []
 
 [dependencies]
 airk-core.workspace = true
-airk-process.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

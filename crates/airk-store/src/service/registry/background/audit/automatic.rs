@@ -1060,7 +1060,7 @@ mod tests {
     }
 
     #[test]
-    fn unrelated_waiting_helper_does_not_starve_a_runnable_audit() -> Result<()> {
+    fn unrelated_source_recovery_does_not_starve_a_runnable_audit() -> Result<()> {
         let (_temp, mut registry, lease, _bound) = fixture()?;
         let job = enqueue(&mut registry, &lease)?;
         let other = ProjectRegistration::new(
@@ -1071,20 +1071,20 @@ mod tests {
         registry.register(&other)?;
         let mut other_lease = ProjectLease::acquire(&registry.root, other.binding)?;
         registry.admit_worker(&mut other_lease)?;
-        let helper = registry.enqueue_internal(
+        let waiting = registry.enqueue_internal(
             other.binding,
             Incarnation::from_bytes([99; 16]),
             JobKind::Index,
             Incarnation::from_bytes([100; 16]),
         )?;
         registry
-            .claim_job_id(&other_lease, helper.id)?
-            .expect("helper work");
+            .claim_job_id(&other_lease, waiting.id)?
+            .expect("index job");
         assert!(registry.defer_job_failure(
             &other_lease,
-            helper.id,
-            "helper_unavailable",
-            &crate::service::registry::RecoveryCondition::Helper,
+            waiting.id,
+            "source_unavailable",
+            &crate::service::registry::RecoveryCondition::Source,
             0
         )?);
         assert!(registry.next_pending_job(other.binding)?.is_none());

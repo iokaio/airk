@@ -1248,7 +1248,7 @@ class ServiceClientTests(unittest.TestCase):
         fixture = self.metadata_fixture()
         busy = {"status": "failure", "code": "registry_busy"}
         methods = ["request_epoch"] + [{name: {"id": "exact"}} for name in
-                   ("enqueue", "configure_project", "register", "reserve_project", "pause", "retry", "cancel",
+                   ("enqueue", "configure_project", "register", "pause", "retry", "cancel",
                     "catalog_preview", "catalog_apply", "catalog_source_change_resolve", "unknown")]
         for method, reply in [(method, busy) for method in methods] + [
                 ({"job": {"id": "exact"}}, {"status": "failure", "code": "invalid_registry_request"}),

@@ -1084,21 +1084,6 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         ControlMethod::PlanCancel { id } => ControlResponse::Plan {
             plan: registry.cancel_maintenance_plan(id, now_ms)?,
         },
-        ControlMethod::ReserveProject {
-            project,
-            setup_watch,
-            only_if_missing,
-        } => {
-            airk_kernel::service_projects::validate_planned(&project)?;
-            if only_if_missing {
-                registry.register_missing_with_setup(&project, setup_watch)?;
-            } else {
-                registry.register_with_setup(&project, setup_watch)?;
-            }
-            ControlResponse::Registered {
-                project: registry.get(project.binding)?,
-            }
-        }
         ControlMethod::Register { project } => {
             airk_kernel::service_projects::validate(&project)?;
             registry.register(&project)?;
@@ -1437,7 +1422,6 @@ impl maintenance::RegistryOwner {
                 | ControlMethod::CatalogIndexSetupApply { .. }
                 | ControlMethod::CatalogSourceChangeResolve { .. }
                 | ControlMethod::Register { .. }
-                | ControlMethod::ReserveProject { .. }
         );
         let changes_catalog = matches!(
             method,

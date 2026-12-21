@@ -44,7 +44,6 @@ pub(super) const STARTUP_CHECK: &str = "startup_check";
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RecoveryCondition {
     Delay,
-    Helper,
     Source,
     Capacity {
         required: u64,
@@ -906,8 +905,7 @@ impl ServiceRegistry {
         let limit = if code == "work_stalled" { 2 } else { 3 };
         let recognized = matches!(
             code,
-            "helper_unavailable"
-                | "work_stalled"
+            "work_stalled"
                 | "source_unavailable"
                 | "semantic_contention_retry_exhausted"
                 | "current_database_admission_busy"

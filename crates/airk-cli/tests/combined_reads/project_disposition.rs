@@ -215,18 +215,18 @@ async fn transfer_records(fixture: &Fixture) -> Result<()> {
 }
 
 #[test]
-fn retires_reviewed_setup_indexes_after_record_transfer_and_removal() -> Result<()> {
-    with_project(|fixture| common::block_on(retire_after_transfer(fixture)))
+fn reviewed_cli_and_admin_retirement_preserve_sources() -> Result<()> {
+    with_project(|fixture| common::block_on(retire_reviewed_folders(fixture)))
 }
 
-async fn setup_transfer_index(
+async fn setup_retirement_index(
     fixture: &Fixture,
     name: &str,
 ) -> Result<airk_core::catalog_setup::IndexSetupReceipt> {
     let source = fixture.owner.path().join(name);
     let data = fixture.owner.path().join(format!("{name}-data"));
     fs::create_dir(&source)?;
-    fs::create_dir(&data)?;
+    assert!(!data.try_exists()?);
     fs::write(source.join("policy.md"), "# Isolated retention fixture")?;
     let added = reviewed(
         fixture,
@@ -245,30 +245,33 @@ async fn setup_transfer_index(
         serde_json::from_value(added["receipt"].clone())?;
     receipt.validate()?;
     assert_eq!(receipt.stage, airk_core::catalog_setup::SetupStage::Ready);
+    assert!(
+        data.is_dir(),
+        "reviewed setup did not create the selected storage"
+    );
     Ok(receipt)
 }
 
-async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
+async fn retire_reviewed_folders(fixture: &Fixture) -> Result<()> {
     use airk_core::{
         catalog_fences::FenceObservation,
         catalog_management::{CatalogEntity, CatalogItem, CatalogPreview},
         catalog_source_draft::{SourceMutationDraftSelection, SourceMutationSelection},
         service::RequestKey,
-        workbench_records::transfer::Bundle,
     };
 
     let names = [
         "editor-fixture-00112233445566778899aabbccddeeff",
         "editor-fixture-ffeeddccbbaa99887766554433221100",
     ];
-    let first = setup_transfer_index(fixture, names[0]).await?;
-    let second = setup_transfer_index(fixture, names[1]).await?;
+    let first = setup_retirement_index(fixture, names[0]).await?;
+    let second = setup_retirement_index(fixture, names[1]).await?;
     let ids = [first.index_id, second.index_id];
     let bindings = [
         first.request.registration.binding,
         second.request.registration.binding,
     ];
-    let set_name = "Private transfer set";
+    let set_name = "Private retirement group";
     let created = reviewed(
         fixture,
         &[
@@ -286,99 +289,9 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
     let shown = common::ctl::data(&public(fixture, &["group", "show", set_name, "--json"]).await?)?;
     let project: QueryProjectId = serde_json::from_value(shown["group"]["id"].clone())?;
     let clock = pipe::clock(&fixture.control).await?;
-    let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,"project_ids":[project],"index_ids":ids});
-    let mut narrow = selection.clone();
-    narrow["index_ids"] = json!([ids[0]]);
     let session = McpSession::start_scope(fixture, http::Scope::indexes([fixture.indexes[0]]))?;
     let endpoint = &session.transport.endpoint;
-    let mut evidence = Vec::new();
     let mut changes = super::fixture_changes::FixtureChanges::watch(&fixture.control)?;
-    let deadline = Instant::now() + Duration::from_secs(90);
-    for (position, setup) in [first, second].iter().enumerate() {
-        let path = "policy.md";
-        let window = pipe::open_window(
-            &fixture.control,
-            "added folder",
-            vec![setup.index_id],
-            vec![project],
-        )
-        .await?;
-        let read = loop {
-            // No agent may read a folder that was just added; the user can.
-            let response =
-                window_read(fixture, &window, "airk_file_info", &json!({"path":path})).await;
-            if let Ok(response) = &response {
-                let info = response
-                    .get("content")
-                    .filter(|item| item.is_object())
-                    .unwrap_or(response);
-                if info["content_hash"].is_string() {
-                    break info.clone();
-                }
-            }
-            changes
-                .changed(deadline)
-                .await
-                .with_context(|| format!("waiting for setup publication: {response:?}"))?;
-        };
-        pipe::close_window(&fixture.control, &window).await?;
-        let publication = read
-            .pointer("/read/publication/token")
-            .or(read.pointer("/publication/token"))
-            .context("setup file publication")?;
-        evidence.push(json!({"id":Incarnation::from_bytes([105 + position as u8;16]),"locator":{
-            "index_id":setup.index_id,"source_root_id":setup.source_ids[0],"publication":publication,
-            "source_relative_path":path,"content_sha256":read["content_hash"],"lines":null}}));
-    }
-
-    let saved = disposition(
-        fixture,
-        project,
-        &json!({"id":Incarnation::from_bytes([101;16]),"index_id":ids[0],"selection":selection,
-               "request":{"action":"save","disposition":"hold_sign_off","author":"Fixture reviewer",
-                          "text":"Review both isolated fixture sources.","evidence":evidence}}),
-    )?;
-    assert_eq!(saved["status"], "saved", "{saved}");
-
-    let owner = |request: Value| record_owner(&fixture.control, request);
-    let transfer = |scope: &Value, request: Value| {
-        owner(
-            json!({"action":"project_transfer","scope":{"project":project,"selection":scope},"request":request}),
-        )
-    };
-    let archive = fixture.owner.path().join("retirement-transfer.json");
-    let exported = transfer(
-        &selection,
-        json!({"operation":"export","classes":["review_note"],"output":archive}),
-    )?;
-    assert_eq!(exported["status"], "exported");
-    let bundle = Bundle::decode(&fs::read(&archive)?)?;
-    let (item, facts) = bundle.items().next().context("transferred review note")?;
-    assert_eq!(facts.locators.len(), 2);
-    let review = transfer(
-        &narrow,
-        json!({"operation":"preview_import","classes":["review_note"],"input":archive}),
-    )?;
-    let applied = transfer(
-        &narrow,
-        json!({"operation":"apply_import","input":archive,"review":review["review"]}),
-    )?;
-    assert_eq!(applied["result"]["items"][0]["outcome"], "imported");
-    assert_eq!(
-        owner(json!({"action":"remove_import","key":item.key()}))?["status"],
-        "removed"
-    );
-    assert_eq!(
-        transfer(
-            &narrow,
-            json!({"operation":"reopen_import","key":item.key()})
-        )?["status"],
-        "missing"
-    );
-    assert_eq!(
-        pipe::clock(&fixture.control).await?.revision,
-        clock.revision
-    );
 
     removed(
         fixture,

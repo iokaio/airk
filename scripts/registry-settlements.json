@@ -78,7 +78,6 @@
   "release_upgrade_admission": "Unknown",
   "request_epoch": "Observe",
   "request_receipt": "Observe",
-  "reserve_project": "Status",
   "resolve_project": "Observe",
   "resources": "Observe",
   "restart_project": "Unknown",

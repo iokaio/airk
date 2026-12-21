@@ -227,16 +227,6 @@ pub enum ControlMethod {
     Register {
         project: ProjectRegistration,
     },
-    /// Reserve disjoint canonical planned storage before a trusted adapter creates it.
-    ReserveProject {
-        project: ProjectRegistration,
-        /// Atomically request native storage/model/source setup with this watch preference.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        setup_watch: Option<bool>,
-        /// Startup recovery cannot undo a project removal racing its metadata read.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        only_if_missing: bool,
-    },
     Projects {
         after: Option<ProjectBinding>,
         revision: Option<u64>,
@@ -661,7 +651,6 @@ impl ControlMethod {
             | Self::Health
             | Self::Shutdown
             | Self::Register { .. }
-            | Self::ReserveProject { .. }
             | Self::Projects { .. }
             | Self::RequestEpoch
             | Self::RequestReceipt { .. }

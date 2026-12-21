@@ -152,12 +152,6 @@ pub fn definition(id: &str) -> Option<&'static AgentDefinition> {
     AGENTS.iter().find(|agent| agent.id.as_str() == id)
 }
 
-pub fn discoverable() -> impl Iterator<Item = &'static AgentDefinition> {
-    AGENTS
-        .iter()
-        .filter(|agent| !agent.executable_candidates.is_empty())
-}
-
 /// Registered picker adapters, including those unavailable on this host.
 pub fn workbench_adapters() -> impl Iterator<Item = &'static str> {
     use AgentPlatform::{Linux, Macos, Windows};

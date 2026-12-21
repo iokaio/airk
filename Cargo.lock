@@ -211,7 +211,6 @@ dependencies = [
  "airk-process",
  "airk-retrieval",
  "airk-store",
- "airk-supervisor",
  "anyhow",
  "bytes",
  "clap",
@@ -430,7 +429,6 @@ name = "airk-retrieval"
 version = "1.9.201"
 dependencies = [
  "airk-core",
- "airk-process",
  "airk-store",
  "anyhow",
  "serde",
