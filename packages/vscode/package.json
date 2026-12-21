@@ -60,7 +60,6 @@
     "out/views/*.js",
     "images/*.png",
     "images/*.svg",
-    "installer/**",
     "LICENSE",
     "NOTICE",
     "THIRD_PARTY_NOTICES.md",

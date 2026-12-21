@@ -97,23 +97,18 @@ def prerequisites(iscc, *, consume=False):
         raise SystemExit("Missing prerequisites: " + ", ".join(missing))
 
 
-def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, qualified_runtime=None):
+def stage(layout, airk, airkctl, version, signing, qualified_runtime):
+    """The program layout of the release installers (package-standalone-linux.py, layout_names)."""
     (layout / "bin").mkdir(parents=True)
     (layout / "service").mkdir()
     shutil.copy2(airkctl, layout / "bin/airk.exe")
     shutil.copy2(airk, layout / "service/airksvc.exe")
-    if qualified_runtime is not None:
-        for name in ("airk-install.json", "airk-runtime.json", "airk-build.json"):
-            shutil.copyfile(qualified_runtime / name, layout / name)
+    for name in ("airk-install.json", "airk-runtime.json", "airk-build.json"):
+        shutil.copyfile(qualified_runtime / name, layout / name)
     notices = layout / "notices"
-    notices.mkdir()
+    shutil.copytree(qualified_runtime / "notices", notices)
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
         shutil.copyfile(ROOT / name, notices / name)
-    if verified_notices is not None:
-        shutil.copytree(verified_notices, notices / "dependencies")
-    else:
-        subprocess.run([sys.executable, str(ROOT / "scripts/license-notices.py"), "--output",
-                        str(notices / "dependencies"), "--release"], cwd=ROOT, check=True)
     files = {item.relative_to(layout).as_posix(): {"sha256": digest(item), "bytes": item.stat().st_size}
              for item in sorted(layout.rglob("*")) if item.is_file()}
     inventory = {"schema": INVENTORY_SCHEMA, "version": version, "channel": "stable", "target": TARGET,
@@ -307,9 +302,7 @@ def main():
             qualified, version, "windows", "x86_64", profile, source,
             admin_inventory, admin_block))
         airk, airkctl = qualified / "airksvc.exe", qualified / "airk.exe"
-        inventory = steps.call("stage", lambda: stage(layout, airk, airkctl, version, signing,
-                                                       verified_notices=qualified / "notices",
-                                                      qualified_runtime=qualified))
+        inventory = steps.call("stage", lambda: stage(layout, airk, airkctl, version, signing, qualified))
         if (inventory["files"]["service/airksvc.exe"]["sha256"] != build["runtime"]["airk_sha256"]
                 or inventory["files"]["bin/airk.exe"]["sha256"] != build["runtime"]["airkctl_sha256"]
                 or inventory["admin_assets"] != {key: admin_block[key] for key in ("inventory_sha256", "bundle_sha256")}):

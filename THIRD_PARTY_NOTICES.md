@@ -36,11 +36,7 @@ Historical record: the October 18, 2026 review rechecked complete upstream Git t
 
 Extension build tools are locked separately in [packages/vscode/package-lock.json](packages/vscode/package-lock.json). They include TypeScript, VS Code/Node API types, Microsoft's VSCE, and the MIT-licensed [esbuild](https://github.com/evanw/esbuild) 0.28.2 bundler with its platform binaries. These are development tools and are excluded from the VSIX.
 
-The extension ships Microsoft’s MIT-licensed [jsonc-parser 3.3.1](https://github.com/microsoft/node-jsonc-parser) for targeted configuration edits that preserve JSON comments and unrelated settings. Its pinned runtime files and original `LICENSE.md` are explicitly staged under `node_modules/jsonc-parser`; parser development files are excluded.
-
-The AIRK Explorer webview bundle `out/explorerWebview.js` includes [Preact](https://github.com/preactjs/preact) 10.29.8 (MIT, Copyright (c) 2015-present Jason Miller). The build places Preact's complete license text in that bundle's leading comment, and packaging refuses a bundle whose notice does not name the pinned version.
-
-The explicit service bootstrap bundles Apache-2.0 [Sigstore JavaScript](https://github.com/sigstore/sigstore-js) verification packages `@sigstore/verify` 3.1.1, `@sigstore/bundle` 4.0.0, `@sigstore/core` 3.2.1 and `@sigstore/protobuf-specs` 0.5.0, plus MIT-licensed [SnappyJS](https://github.com/zhipeng-jia/snappyjs) 0.7.0 (Copyright (c) 2016 Zhipeng Jia). Their complete license texts and original source notices are retained in the sealed `out/airkctl/bootstrap/provenance.js` bundle. It includes public Sigstore certificate/key material exported with TUF verification; it downloads no runtime trust root and includes no native addon or end-user developer tool.
+The pages of the extension in `out/views/assets.js` include [Preact](https://github.com/preactjs/preact) 10.29.8 (MIT, Copyright (c) 2015-present Jason Miller). The build places Preact's complete license text at the start of each page's script, and packaging refuses a page whose notice does not name the pinned version. The extension has no other third-party code and no npm dependency at run time.
 
 The universal VSIX includes AIRK's license, publisher notices for both models and their provenance. The native service contains the weights.
 

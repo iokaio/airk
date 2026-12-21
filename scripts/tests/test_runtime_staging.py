@@ -103,6 +103,8 @@ class LocalStagingTests(unittest.TestCase):
                 return Path(command[0]).stem + " 1.8.35"
             def seal(staging, *args):
                 (staging / "notices").mkdir()
+                for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
+                    (staging / name).write_bytes((root / name).read_bytes())
                 (staging / "notices/fixture-LICENSE").write_text("retained dependency notice")
                 if drift == "seal-admin":
                     observations["admin"]["bundle_sha256"] = "f" * 64
@@ -211,7 +213,11 @@ class LocalStagingTests(unittest.TestCase):
                         {name: original_files[name] for name in ("airksvc.exe", "airk.exe")})
                     self.assertEqual(receipt["runtime_build"]["profile"], "release")
                 layout = receipt_path.parent / "layout"
-                self.assertEqual((layout / "notices/dependencies/fixture-LICENSE").read_text(), "retained dependency notice")
+                self.assertEqual((layout / "notices/fixture-LICENSE").read_text(), "retained dependency notice")
+                # package-local.py accepts only an installer with exactly the files of its pair, in the release layout.
+                pair = package.inventory(receipt_path.parent / "qualified-runtime")
+                windows.layouts.service_roster({"payload/" + name: row["sha256"] for name, row in receipt["files"].items()},
+                                               pair, "windows")
                 for name, key in [("service/airksvc.exe", "airk_sha256"), ("bin/airk.exe", "airkctl_sha256")]:
                     actual = hashlib.sha256((layout / name).read_bytes()).hexdigest()
                     self.assertEqual(actual, receipt["runtime_build"]["runtime"][key])

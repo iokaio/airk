@@ -395,7 +395,7 @@ packaging requires their exact bytes under `notices/research/` and
 legal text. Historical version fixtures retain their original legal roster.
 
 Windows staging copies that verified notice tree into
-`notices/dependencies/`, includes every file in the existing payload inventory,
+`notices/`, includes every file in the existing payload inventory,
 and the Inno recursive notice rule places the same bytes. No raw datasets,
 training examples or private fixtures enter the notice bundle. Research credits
 are not public-model/training admission, endorsement or model qualification.

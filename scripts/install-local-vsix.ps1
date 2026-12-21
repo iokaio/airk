@@ -74,7 +74,9 @@ $zip = [IO.Compression.ZipFile]::OpenRead($Vsix)
 try {
     $codeEntries = @($zip.Entries | Where-Object { $_.FullName -match '^extension/out/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(js|css)$' } | ForEach-Object { $_.FullName })
 } finally { $zip.Dispose() }
-if ($codeEntries -notcontains 'extension/out/serviceExtension.js' -or $codeEntries -notcontains 'extension/out/workbench/webview.js' -or $codeEntries -notcontains 'extension/out/workbenchHelpWebview.js' -or $codeEntries -notcontains 'extension/out/management/panel.js') { throw 'VSIX is missing required host, Workbench or Help code.' }
+foreach ($required in 'serviceExtension.js', 'adminCalls.js', 'airkctl/index.js', 'views/assets.js') {
+    if ($codeEntries -notcontains "extension/out/$required") { throw "VSIX is missing required extension code: $required" }
+}
 foreach ($entry in $codeEntries) {
     $file = Join-Path $installed $entry.Substring('extension/'.Length)
     if (-not (Test-Path -LiteralPath $file)) { throw "Installed extension code not found at $file" }
@@ -84,7 +86,7 @@ foreach ($entry in $codeEntries) {
 }
 Write-Host "Verified: $installed matches the VSIX."
 if ($hasUpdateLoader) {
-    Write-Host 'An active AIRK update loader refreshes AIRK automatically. If this window is still running AIRK 1.8.11 or older, use "Restart Extensions" in VS Code''s Extensions pane once to activate the new loader.'
+    Write-Host 'An active AIRK update loader refreshes AIRK automatically. A window that still runs AIRK 1.9 or earlier cannot take over the new files. Reload it once (Developer: Reload Window).'
 } else {
     Write-Host 'Reload each open VS Code window (Developer: Reload Window, or AIRK''s "Reload to finish update" action) to run the new code.'
 }

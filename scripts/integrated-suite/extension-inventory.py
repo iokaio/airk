@@ -68,6 +68,13 @@ def archive_payload(file, expected_digest, *, predecessor=False):
         setup = set() if predecessor else setup_files(archive, manifest)
         sealed = {name for name in Path(__file__).with_name(roster).read_text().splitlines()
                   if name and not name.startswith("#")}
+        expected = sealed | setup | {
+            "airk-update.json", "readme.md", "LICENSE.txt", "NOTICE", "THIRD_PARTY_NOTICES.md",
+            "images/airk.svg", "images/icon.png", "out/help-manifest.json",
+        }
+        if predecessor:
+            expected |= {"node_modules/jsonc-parser/LICENSE.md", "images/local-evidence.png",
+                         "images/index-to-context.png"}
         for member in members:
             packager.safe_name(member.filename)
             mode = member.external_attr >> 16
@@ -77,7 +84,7 @@ def archive_payload(file, expected_digest, *, predecessor=False):
                 continue
             with archive.open(member) as stream:
                 reason = packager.native_content(member.filename.removeprefix("extension/"), stream.read(16), mode)
-            historical_member = predecessor and member.filename.removeprefix("extension/") in sealed
+            historical_member = predecessor and member.filename.removeprefix("extension/") in expected
             if reason and not (historical_member and reason == "outside the reviewed client file inventory"):
                 raise ValueError(f"VSIX payload {member.filename}: {reason}")
         if names - {"[Content_Types].xml", "extension.vsixmanifest"} != {name for name in names if name.startswith("extension/")}:
@@ -88,11 +95,6 @@ def archive_payload(file, expected_digest, *, predecessor=False):
             raise ValueError("Update inventory identity differs from the VSIX manifest")
         if set(update["files"]) != sealed:
             raise ValueError(f"Sealed VSIX inventory differs: {sorted(set(update['files']) ^ sealed)}")
-        expected = sealed | setup | {
-            "airk-update.json", "readme.md", "LICENSE.txt", "NOTICE", "THIRD_PARTY_NOTICES.md",
-            "node_modules/jsonc-parser/LICENSE.md",
-            "images/airk.svg", "images/icon.png", "images/local-evidence.png", "images/index-to-context.png",
-        }
         if set(payload) != expected:
             raise ValueError(f"VSIX inventory differs: missing {sorted(expected - set(payload))}, "
                              f"unexpected {sorted(set(payload) - expected)}")

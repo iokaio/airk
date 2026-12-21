@@ -153,13 +153,3 @@ By user decision it was retired: `scripts/prepare-native-editor-legacy.py`,
 Upgrades from old installations are tested manually in installed editors. The
 earlier design and evidence remain in the
 [fixture compatibility record](testing/fixture-compatibility.md) and Git history.
-
-### Reviewed old-VSIX upgrade helper
-
-`scripts/check-vsix-upgrade-editor.cjs` implements a separate reviewed real
-old-VSIX/new-VSIX upgrade journey with a private driver. It has not been executed
-for this checkpoint, and its contract tests are not upgrade acceptance.
-**9 November 2026:** its imported-legacy HTTPS migration check (which read the
-removed upgrade roster) was removed. When the old 1.8.7 setup indexed the
-fixture, the journey now goes straight to the current Index library and reviewed
-selection; it does not yet qualify the clean-break rebuild.

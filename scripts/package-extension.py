@@ -23,62 +23,25 @@ receipts = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(receipts)
 UNIVERSAL = "universal"
 LOCK = "packages/vscode/package-lock.json"
-# The reviewed runtime closure of the extension host (paths below out/), from its
-# entry points: extension.js (main), extensionUpdateLoader.js and uninstallHook.js.
-# A new host module must be added here; stage_runtime_modules rejects any import
-# that resolves outside this list.
-MODULES = (
-    "extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serviceExtension.js",
-    "legacyShim.js", "legacyShimScript.js",
-    "appearance.js", "appearanceView.js", "appearanceAssets.js", "serviceLifecycle.js",
-    "errorCatalog.js", "setupReadiness.js", "setupObservation.js", "recentSetupProjects.js",
- "nativeGate.js", "nativeMetadata.js", "nativeMetadataCodec.js",
-    "nativeMetadataOwner.js", "generated/readBudget.js", "agentCatalog.js", "indexProgress.js",
- "sourceVerification.js", "savedSourceObservation.js",
-    "agentFacts.js", "airkctl/index.js", "airkctl/install.js", "airkctl/runner.js",
-    "airkctl/session.js", "airkctl/adminChunks.js", "airkctl/workbenchOwner.js",
-    "airkctl/signingIdentity.js", "airkctl/states.js", "airkctl/tools.js",
-    "airkctl/verify.js", "airkctl/version.js", "airkctl/agents/index.js", "airkctl/agents/jsonc.js",
-    "airkctl/agents/management.js", "airkctl/agents/managementHost.js",
-    "airkctl/agents/locations.js",
-    "airkctl/agents/managementWebview.js", "airkctl/bootstrap/controller.js",
-    "airkctl/bootstrap/release.js", "airkctl/bootstrap/system.js", "airkctl/bootstrap/provenance.js",
-    "airkctl/agents/recognizer.js", "airkctl/agents/toml.js", "airkctl/features/adminOpener.js",
-    "airkctl/features/explorerHost.js", "airkctl/features/windowAgents.js",
-    "airkctl/features/windowScope.js", "airkctl/status/guidance.js", "explorerContracts.js",
- "adminUiContract.js", "adminUiHost.js", "explorerErrors.js",
- "explorerEvidenceCore.js", "explorerSearch.js",
-    "explorerSource.js", "explorerStatus.js", "publications.js", "reviewGitChanges.js",
-    "indexingCatalog.js", "workbench/index.js", "workbench/panel.js", "workbench/contracts.js",
-    "workbench/model.js", "workbench/webview.js", "workbench/evidencePanel.js",
-    "workbench/evidenceReads.js", "workbench/export.js",
-    "workbench/releaseInstructions.js", "workbench/searchProjection.js",
-    "workbench/reviewIntents.js", "workbench/reviewOperations.js", "management/impact/impact.js",
-    "management/impact/resultData.js", "management/impact/resultPanel.js",
-    "management/catalog.js", "management/index.js", "management/panel.js", "management/contracts.js",
-    "managementStatus.js",
-    "management/native.js", "management/helpPanel.js", "management/webview.js",
-    "management/serviceWebview.js", "management/serviceRequestPage.js", "workbenchImpact.js", "workbenchRecipes.js",
-    "workbenchRecordIntents.js", "workbenchRecordOperations.js",
-    "workbenchRecipeScope.js", "evidenceRows.js", "workbenchSavedDecisions.js", "workbenchSearchRows.js",
-    "workbenchSetupStep.js", "workingTree.js",
-)
-# esbuild outputs; referenced by URI or path from host modules, never require()d.
-BUNDLES = ("workbenchHelpWebview.js", "resultPanelWebview.js", "help-manifest.json")
-# Host-only implementations that must never ship a second bundled copy.
-HOST_MARKERS = ("class ServiceClient", "class NativeControlTransport", "class NativeSession", "class IntentJournal", "class PrivateIntentStore", "function probeMcp",
-                "class ServiceConsoleController", "class RuntimeHost")
-# The update loader's inventory name rule (extensionUpdateLoader.ts); every sealed name must match it.
-LOADER_NAME = re.compile(r"(?:package\.json|images/airk\.svg|out/help-manifest\.json|out/generated/readBudget\.js|out/workbench/(?:index|panel|contracts|model|webview|evidencePanel|evidenceReads|export|releaseInstructions|searchProjection|reviewIntents|reviewOperations)\.js|out/management/(?:catalog|index|panel|contracts|native|helpPanel|webview|serviceWebview|serviceRequestPage|impact/(?:impact|resultData|resultPanel))\.js|out/airkctl/bootstrap/(?:controller|release|system|provenance)\.js|out/(?:airkctl/(?:(?:agents|features|status)/)?)?"
-                         r"[A-Za-z0-9_-]+\.(?:js|css)|node_modules/jsonc-parser/(?:package\.json|lib/umd/(?:main|impl/[A-Za-z-]+)\.js))")
+# The one reviewed list of the files that the update loader seals and loads, also read by
+# integrated-suite/extension-inventory.py. A new host module must be added there:
+# stage_runtime_modules rejects an import outside it, and test_package_extension.py compares
+# it with the imports of the compiled extension.
+ROSTER = ROOT / "scripts/integrated-suite/expected-vsix-files.txt"
+SEALED = tuple(line for line in ROSTER.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#"))
+MODULES = tuple(name.removeprefix("out/") for name in SEALED if name.startswith("out/"))
+# The three pages, inline documents inside one module (build-views.cjs).
+PAGES = "views/assets.js"
+# scripts/help-site.py reads the Help of a release from its published VSIX. The extension does not load it.
+HELP = "out/help-manifest.json"
+# The update loader's name rule (extensionUpdateLoader.ts); every sealed name must match it.
+LOADER_NAME = re.compile(r"(?:package\.json|images/airk\.svg|out/(?:(?:airkctl|generated|setup|views)/)?[A-Za-z0-9_-]+\.js)")
 # Executable image signatures: PE, ELF, Mach-O (thin, both byte orders) and fat/universal.
 NATIVE_MAGIC = (b"MZ", b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
                 b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca")
-JSONC_FILES = ("package.json", "LICENSE.md", "lib/umd/main.js", "lib/umd/impl/edit.js",
-               "lib/umd/impl/format.js", "lib/umd/impl/parser.js", "lib/umd/impl/scanner.js",
-               "lib/umd/impl/string-intern.js")
-ILLUSTRATIONS = ("local-evidence.png", "index-to-context.png")
 ICONS = ("airk.svg", "icon.png")
+CLIENT_FILES = frozenset((*SEALED, HELP, *("images/" + name for name in ICONS), "README.md", "readme.md", "LICENSE",
+                          "LICENSE.txt", "NOTICE", "THIRD_PARTY_NOTICES.md", "airk-update.json"))
 
 
 def source_tree(revision="HEAD"):
@@ -103,38 +66,20 @@ def digest(data):
 
 
 def runtime_package(package):
-    """Retain only shipped externals; verifier dependencies are inside its sealed bundle."""
+    """The shipped manifest: without build tools and development scripts. The extension has no npm dependency at run time."""
     package = dict(package)
     package.pop("devDependencies", None)
-    # "browser" is a bundler resolution map for the shared metadata codec, not a web-extension entry;
-    # VSCE rejects a non-string value and the packaged UI-only extension has no web host.
-    if isinstance(package.get("browser"), dict):
-        package.pop("browser")
     if package.get("scripts", {}).get("vscode:uninstall") != "node ./out/uninstallHook.js":
         raise ValueError("Expected the packaged AIRK uninstall hook")
     package["scripts"] = {"vscode:uninstall": "node ./out/uninstallHook.js"}
-    dependencies = package.get("dependencies", {})
-    bundled = {"@sigstore/verify", "@sigstore/bundle", "@sigstore/protobuf-specs", "snappyjs"}
-    if not isinstance(dependencies, dict) or set(dependencies) - bundled - {"jsonc-parser"}:
+    if package.get("dependencies"):
         raise ValueError("Unreviewed external extension runtime dependency")
-    if dependencies.get("jsonc-parser") != "3.3.1":
-        raise ValueError("Expected the shipped pinned jsonc-parser dependency")
-    # The Node producer/verifier owns exact versions and complete licenses of
-    # all five bundled packages. VSCE must enumerate only actual stage externals.
-    package["dependencies"] = {"jsonc-parser": dependencies["jsonc-parser"]}
-    # VSCE's package file list must include the sealed shared content and the
-    # exact public legal companions, even though this UI-only package has no weights.
-    package["files"] = list(dict.fromkeys([*package.get("files", []), "out/help-manifest.json", "out/generated/readBudget.js"]))
     return package
 
 
 def update_inventory_paths():
     """The complete graph consumed by the isolated extension loader."""
-    paths = ["package.json", "images/airk.svg"]
-    paths += ["out/" + name for name in MODULES + BUNDLES]
-    paths += ["node_modules/jsonc-parser/" + name for name in JSONC_FILES
-              if name.endswith((".js", ".json"))]
-    return sorted(paths)
+    return sorted(SEALED)
 
 
 def encode_update_inventory(files, version, package_manifest):
@@ -230,7 +175,7 @@ def verify_compiled_inputs(root=ROOT):
                          + result.stderr.strip())
 
 
-def stage_runtime_modules(compiled, destination):
+def stage_runtime_modules(compiled, destination, preact_version=None):
     """Stage only reviewed CommonJS modules after checking literal local imports.
 
     The compiler emits require("./module") for runtime TypeScript imports. This
@@ -245,15 +190,15 @@ def stage_runtime_modules(compiled, destination):
             data = stream.read(4_194_305)
         if len(data) > 4_194_304:
             raise ValueError("Oversized runtime module: " + name)
-        if name == "nativeMetadataCodec.js":
-            verify_metadata_runtime(data)
-        if name == "airkctl/bootstrap/provenance.js":
-            verify_bootstrap_runtime(data)
-        if name == "airkctl/bootstrap/release.js":
-            verify_bootstrap_release_runtime(data)
-        for match in re.finditer(r'''\b(?:require|import)\s*\(\s*(["'])(\.[^"']*)\1\s*\)''', data.decode("utf-8")):
-            if resolve_import(name, match.group(2)) is None:
-                raise ValueError("Runtime import outside allowlisted stage: " + name + " -> " + match.group(2))
+        text = data.decode("utf-8")
+        if name == PAGES:
+            check_pages(text, preact_version)
+        else:
+            for match in re.finditer(r'''\b(?:require|import)\s*\(\s*(["'])([^"']+)\1\s*\)''', text):
+                request = match.group(2)
+                # The loader admits a module of Node.js, the VS Code API and a captured file, never an npm package.
+                if not request.startswith("node:") and request != "vscode" and resolve_import(name, request) is None:
+                    raise ValueError("Runtime import outside allowlisted stage: " + name + " -> " + request)
         modules[name] = data
     for name, data in modules.items():
         target = destination / name
@@ -261,116 +206,40 @@ def stage_runtime_modules(compiled, destination):
         target.write_bytes(data)
 
 
-def verify_metadata_runtime(data, root=ROOT):
-    """Authenticate the exact captured pure codec bytes against the single source producer."""
-    try:
-        result = subprocess.run(["node", str(root / "packages/vscode/scripts/build-metadata-codec.cjs"), "--verify-stdin"],
-                                input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root, timeout=30, check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ValueError("Metadata codec owner verification unavailable") from error
-    if result.returncode != 0 or result.stdout != b"verified\n":
-        raise ValueError("Metadata codec bundle failed owner verification; compile the extension")
+def check_pages(text, preact_version):
+    """Each page holds its own script with the pinned Preact license, and loads nothing.
 
-
-def verify_bootstrap_runtime(data, root=ROOT):
-    """The Node producer owns source, license and allowed-builtin closure checks.
-
-    Pass exactly the captured bytes, not a second mutable read of the compiled
-    path. No output is staged until every module has passed verification.
+    build-views.cjs checks what may enter a page. The compile receipt binds its output.
     """
-    try:
-        result = subprocess.run(["node", str(root / "packages/vscode/scripts/build-bootstrap.cjs"), "--verify-stdin"],
-                                input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root, timeout=30, check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ValueError("Bootstrap provenance owner verification unavailable") from error
-    if result.returncode != 0 or result.stdout != b"verified\n":
-        raise ValueError("Bootstrap provenance bundle failed owner verification; compile the extension")
+    match = re.fullmatch(r"// SPDX-License-Identifier: Apache-2\.0\nexports\.views = (\{.*\});\n", text)
+    pages = json.loads(match[1]) if match else {}
+    if not pages:
+        raise ValueError("Extension pages have an unknown form")
+    for name, page in pages.items():
+        script = page["script"]
+        if not script.startswith(f"/*! AIRK for VS Code. Includes Preact {preact_version} (MIT).\n") \
+                or "Permission is hereby granted" not in script.partition("*/")[0]:
+            raise ValueError("Page lacks the pinned Preact notice: " + name)
+        if re.search(r'''\brequire\s*\(|\bimport\s*\(\s*["'`]''', script):
+            raise ValueError("Page loads a module: " + name)
 
 
-def verify_bootstrap_release_runtime(data, root=ROOT):
-    """Native publication binding is verified by its one owning Node producer."""
-    try:
-        result = subprocess.run(["node", str(root / "packages/vscode/scripts/build-bootstrap.cjs"), "--verify-release-stdin"],
-                                input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root, timeout=30, check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise ValueError("Bootstrap release owner verification unavailable") from error
-    if result.returncode != 0 or result.stdout != b"verified\n":
-        raise ValueError("Bootstrap release bundle failed owner verification; compile with the qualified native publication capture")
-
-
-def stage_bundles(compiled, destination, preact_version, help_source=None):
-    """Stage reviewed esbuild bundles after checking they are self-contained.
-
-    Bundles carry their third-party notice in a leading banner and may not load
-    local modules, the VS Code API or a copy of a host-owned implementation.
-    """
-    bundles = {}
-    for name in BUNDLES:
-        source = compiled / name
-        if source.is_symlink() or not source.is_file() or source.stat().st_size > 4_194_304:
-            raise ValueError("Invalid or oversized bundle: " + name)
-        with source.open("rb") as stream:
-            data = stream.read(4_194_305)
-        if len(data) > 4_194_304:
-            raise ValueError("Oversized bundle: " + name)
-        text = data.decode("utf-8")
-        if name == "help-manifest.json":
-            source_manifest = help_source or ROOT / "packages/ui/generated/help-manifest.json"
-            if data != source_manifest.read_bytes():
-                raise ValueError("Shared Help manifest is stale; compile the extension")
-            document = json.loads(text)
-            version = json.loads((EXTENSION / "package.json").read_text(encoding="utf-8"))["version"]
-            if (not isinstance(document, dict) or document.get("schema") != "airk.help.manifest/1" or document.get("productVersion") != version
-                    or document.get("extensionVersion") != version or document.get("channel") is not None
-                    or not isinstance(document.get("native"), dict) or document["native"].get("version") != version
-                    or document["native"].get("schema") != "airk.help.native-content/1"
-                    or document.get("catalogVersion") != 1 or not isinstance(document.get("topics"), list)
-                    or any(key not in document or key not in document["native"] or document[key] != document["native"][key]
-                           for key in ("cliCommands", "helpRequestSchema", "tools"))):
-                raise ValueError("Shared Help manifest has an invalid schema or version identity")
-        if name.endswith(".js"):
-            if re.search(r'''\b(?:require|import)\s*\(\s*["']\.''', text):
-                raise ValueError("Bundle loads a local module: " + name)
-            if re.search(r'''\b(?:require|import)\s*\(\s*["']vscode["']''', text):
-                raise ValueError("Bundle loads the VS Code API: " + name)
-            marker = next((value for value in HOST_MARKERS if value in text), None)
-            if marker:
-                raise ValueError("Bundle contains host implementation " + marker + ": " + name)
-        if name in {"workbenchHelpWebview.js", "resultPanelWebview.js"}:
-            if re.search(r"\brequire\s*\(", text):
-                raise ValueError("Webview bundle must not require modules")
-            if not text.startswith("/*! AIRK Workbench webview. Includes Preact " + preact_version + " (MIT).\n"):
-                raise ValueError("Webview bundle lacks the pinned Preact notice")
-        bundles[name] = data
-    destination.mkdir(parents=True, exist_ok=True)
-    for name, data in bundles.items():
-        (destination / name).write_bytes(data)
-
-
-def stage_jsonc_parser(source, destination):
-    """Ship only the pinned parser's runtime closure and its original MIT notice."""
-    metadata = json.loads((source / "package.json").read_text(encoding="utf-8"))
-    if (metadata["name"], metadata["version"], metadata["main"], metadata["license"]) != (
-            "jsonc-parser", "3.3.1", "./lib/umd/main.js", "MIT"):
-        raise ValueError("Unexpected jsonc-parser identity")
-    files = {}
-    root = source.resolve()
-    for name in JSONC_FILES:
-        file = source / name
-        if file.is_symlink() or not file.resolve().is_relative_to(root) or not file.is_file() or file.stat().st_size > 1_048_576:
-            raise ValueError("Invalid jsonc-parser runtime file: " + name)
-        data = file.read_bytes()
-        if name.endswith(".js"):
-            for match in re.finditer(r'''\brequire\s*\(\s*(["'])([^"']*)\1\s*\)''', data.decode("utf-8")):
-                relative = match.group(2)
-                target = (file.parent / (relative + ".js")).resolve()
-                if not relative.startswith("./") or not target.is_relative_to(root) or target.relative_to(root).as_posix() not in JSONC_FILES:
-                    raise ValueError("Unpackaged jsonc-parser dependency: " + relative)
-        files[name] = data
-    for name, data in files.items():
-        target = destination / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+def stage_help(compiled, destination, source=ROOT / "packages/ui/generated/help-manifest.json"):
+    """Stage the Help of this release after comparing it with its generated owner."""
+    data = compiled.read_bytes()
+    if data != source.read_bytes():
+        raise ValueError("Shared Help manifest is stale; compile the extension")
+    document = json.loads(data)
+    version = json.loads((EXTENSION / "package.json").read_text(encoding="utf-8"))["version"]
+    if (not isinstance(document, dict) or document.get("schema") != "airk.help.manifest/1" or document.get("productVersion") != version
+            or document.get("extensionVersion") != version or document.get("channel") is not None
+            or not isinstance(document.get("native"), dict) or document["native"].get("version") != version
+            or document["native"].get("schema") != "airk.help.native-content/1"
+            or document.get("catalogVersion") != 1 or not isinstance(document.get("topics"), list)
+            or any(key not in document or key not in document["native"] or document[key] != document["native"][key]
+                   for key in ("cliCommands", "helpRequestSchema", "tools"))):
+        raise ValueError("Shared Help manifest has an invalid schema or version identity")
+    destination.write_bytes(data)
 
 
 def verify_listing_images(listing):
@@ -415,10 +284,7 @@ def native_content(name, data, mode):
         return "executable permission"
     if data.startswith(NATIVE_MAGIC):
         return "executable image header"
-    client_files = {"package.json", "README.md", "readme.md", "LICENSE", "LICENSE.txt", "NOTICE", "THIRD_PARTY_NOTICES.md",
-                    "airk-update.json", *("out/" + n for n in (*MODULES, *BUNDLES)),
-                    *("images/" + n for n in (*ILLUSTRATIONS, *ICONS)), *("node_modules/jsonc-parser/" + n for n in JSONC_FILES)}
-    if name not in client_files and name not in ("extension.vsixmanifest", "[Content_Types].xml"):
+    if name not in CLIENT_FILES and name not in ("extension.vsixmanifest", "[Content_Types].xml"):
         return "outside the reviewed client file inventory"
     return None
 
@@ -522,17 +388,11 @@ def universal_receipt(*, package, commit, tree, pre_release, stage, vsix, expect
 
 def stage_extension(stage, package):
     """Build the complete allowlisted UI-only stage from compiled packages/vscode output."""
-    stage_runtime_modules(EXTENSION / "out", stage / "out")
-    stage_bundles(EXTENSION / "out", stage / "out", package["devDependencies"]["preact"])
-    stage_jsonc_parser(EXTENSION / "node_modules" / "jsonc-parser", stage / "node_modules" / "jsonc-parser")
+    stage_runtime_modules(EXTENSION / "out", stage / "out", package["devDependencies"]["preact"])
+    stage_help(EXTENSION / HELP, stage / HELP)
     (stage / "package.json").write_text(json.dumps(runtime_package(package), indent=2) + "\n", encoding="utf-8")
     listing = (EXTENSION / "README.md").read_text(encoding="utf-8")
     (stage / "images").mkdir()
-    for name in ILLUSTRATIONS:
-        source = ROOT / "docs" / "images" / name
-        if source.is_symlink() or not source.is_file() or source.stat().st_size > 2_097_152:
-            raise ValueError("Invalid or oversized extension illustration: " + name)
-        shutil.copyfile(source, stage / "images" / name)
     for name in ICONS:
         source = EXTENSION / "images" / name
         if source.is_symlink() or not source.is_file() or source.stat().st_size > 16_384:
