@@ -1979,3 +1979,11 @@ The packets and full rulings are in the private run folder, P202.
   - `airk mcp test <client>` reports five stages through the client's own address and scope. A partial or outdated index passes with its own code.
   - `connect` and `disconnect` get a review. The retained records of edits go: the owner answered "Yes. Replace them." (Decision 190). AIRK starts and contacts no agent program.
   - All six clients can be connected. None is called tested before the final round.
+
+### Twelve older unit failures are corrected (21 December, generation 15)
+
+- **S1 landed as 700bcf984** (tree b6cd97a8, 9 files). Eleven of the twelve tests had an old or wrong expectation from T06c, T06d, T06w, T07 or T10. One showed a small product fault: when the watch of a folder ended, the watcher still named the last scan it had closed. No answer was ever wrongly `current` because of it. The coordinator read the whole patch; the product change has 9 new lines, so Sol did not read it.
+  - Gate: format, Clippy for the workspace and the repository checks pass. The writer's build of every test passes on the same tree. Of 1,003 tests in airk-core, airk-ingest, airk-supervisor and the watch and freshness tests of airk-kernel, 996 pass. Six of the seven failures belong to the registry and kernel watch packets.
+  - **Two more tests fail under heavy load,** the same with and without S1: `a_cached_sample_does_not_outlive_what_the_watcher_withdraws` (the seventh) and `a_publication_during_a_page_leaves_the_page_with_its_own_publication`. They pass alone. The first answers `evidence_unavailable`, so a busy PC may make AIRK say that it cannot judge the freshness. The kernel watch packet looks for the cause.
+  - Noticed and not corrected: a sheet row whose first stored cell is in column R, AC or FR begins with text like `AC7:`, which the requirement rule reads as a number of a requirement. Such a row gets one fact too many. This is a small follow-up.
+- **Ruled for T16c:** Admin still searches the PC for installed agent programs (`workbench.client_inventory`). T16c stops using the search with its new page "Agent setup", and T03c stage 2 deletes the native side.
