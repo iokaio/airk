@@ -44,3 +44,32 @@ pub fn require_default_stream(_path: &Path, file: &File) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// Whether an opened directory carries data streams of its own. A directory
+/// has no default stream, so any record is content that somebody added.
+pub fn directory_has_streams(directory: &File) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Foundation::{ERROR_HANDLE_EOF, ERROR_MORE_DATA},
+        Storage::FileSystem::{FileStreamInfo, GetFileInformationByHandleEx},
+    };
+    let mut buffer = [0_u64; 512];
+    // SAFETY: live handle and an aligned, writable buffer of the given size.
+    if unsafe {
+        GetFileInformationByHandleEx(
+            directory.as_raw_handle().cast(),
+            FileStreamInfo,
+            buffer.as_mut_ptr().cast(),
+            std::mem::size_of_val(&buffer) as u32,
+        )
+    } != 0
+    {
+        return Ok(true);
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error().map(|code| code as u32) {
+        Some(ERROR_HANDLE_EOF) => Ok(false),
+        Some(ERROR_MORE_DATA) => Ok(true),
+        _ => Err(error),
+    }
+}

@@ -141,3 +141,13 @@ The sole shared stream observer uses bounded aligned handle-based FileStreamInfo
 A pending-state RAII owner attempts cancellation on unwinding and retries when the normal false/error cancellation itself fails. An unrecoverable OS cancellation failure remains an explicitly unknown outcome, not proof of preservation. Predicate panics do not deliberately commit deletion. The actual Windows panic regression catches unwinding, verifies the same original identity/bytes, then verifies stream mutation remains possible only after cancellation.
 
 `OpenedDirectory::publish_new_to` moves one validated component between two pinned directories on the same filesystem. The destination must be absent at publication. Linux and macOS use the original directory descriptors and an exclusive native rename. Windows verifies both directory identities against the held handles before its non-replacing move. The caller determines ownership and decides what to do on a collision.
+
+## Entries of a pinned directory
+
+`entry_names(limit)` lists the names below the pinned object, and more names than the limit refuse. `entry_kind(name)` tells a directory, a file, a redirection and any other object apart and never follows the last name. Unix asks the held descriptor for both. Windows asks by path while the ancestor handles keep every name in place. Neither is a check for a later use: the caller opens the entry and compares its identity.
+
+`remove_verified_file(name, verify)` exists on Windows only. It opens the file as `remove_file_if` does, which excludes other writers, and runs the stream check and `verify` before any deletion is pending. A program that ends during the check leaves the file. Then it takes the path of `remove_file_if`, which repeats the stream check while the deletion is pending. `directory_has_streams` reports named data streams on a directory. The system never adds one, so it is somebody's content.
+
+`remove_verified_directory(name, verify)` exists on Windows only and removes one empty directory. It runs `verify` on the handle that then deletes, so the caller compares the identity and looks for streams there. A stream that is added after `verify` returned is lost with the directory. `remove_child_if_matches` uses it with the identity check alone.
+
+`unlink_empty_directory(name)` exists on Unix only and removes one empty directory below the held descriptor. Like `unlink_file` it does not compare the identity. The caller does that directly before, and it must accept the instant in between.

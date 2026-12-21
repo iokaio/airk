@@ -9,6 +9,7 @@ pub mod frame;
 pub mod http_access;
 pub mod install_reader;
 pub mod install_shortcut;
+pub mod personal_skills;
 pub mod portable;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub mod portable_fixture;

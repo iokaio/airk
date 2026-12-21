@@ -10,14 +10,16 @@ use std::{
     sync::Arc,
 };
 
+mod entries;
 mod mutation;
 mod pending;
+pub use entries::EntryKind;
 pub use pending::PendingFileProof;
 pub mod publication;
 #[cfg(windows)]
 mod streams;
 #[cfg(windows)]
-pub use streams::require_default_stream;
+pub use streams::{directory_has_streams, require_default_stream};
 
 /// Native identity facts from an open handle, without a persisted encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,25 +248,12 @@ impl OpenedDirectory {
         validate_child_name(name)?;
         #[cfg(windows)]
         {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::{
-                DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-                FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-                READ_CONTROL,
-            };
-            let child = std::fs::OpenOptions::new()
-                .read(true)
-                .access_mode(DELETE | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL)
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(self.path.join(name))?;
-            require_directory(&child)?;
-            if identity(&child)? != expected {
-                return Err(invalid("directory removal identity mismatch"));
+            let is_expected = |child: &File| Ok(identity(child)? == expected);
+            if self.remove_verified_directory(name, is_expected)? {
+                Ok(())
+            } else {
+                Err(invalid("directory removal identity mismatch"))
             }
-            platform::dispose(&child)?;
-            drop(child);
-            self.sync_all()
         }
         #[cfg(unix)]
         {
@@ -286,42 +275,8 @@ impl OpenedDirectory {
         validate_child_name(name)?;
         #[cfg(windows)]
         {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::{
-                DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_SHARE_READ,
-            };
-            let file = std::fs::OpenOptions::new()
-                .read(true)
-                .access_mode(DELETE | FILE_GENERIC_READ)
-                .share_mode(FILE_SHARE_READ)
-                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(self.path.join(name))?;
-            mutation::require_file(&file)?;
-            let original_identity = identity(&file)?;
-            // Pending deletion freezes every stream name; default-stream share
-            // exclusion alone does not prevent a concurrent new ADS.
-            platform::set_disposition(&file, true)?;
-            let mut pending = PendingRemoval {
-                file,
-                restore: true,
-            };
-            let checked = (|| {
-                let proof = PendingFileProof::new(&pending.file, original_identity)?;
-                self.require_default_stream(name, &pending.file)?;
-                predicate(&mut pending.file, &proof)
-            })();
-            match checked {
-                Ok(true) => {}
-                other => {
-                    platform::set_disposition(&pending.file,false).map_err(|restore|io::Error::new(restore.kind(),format!("file deletion refusal could not restore pending state: {restore}; original result: {other:?}")))?;
-                    pending.restore = false;
-                    return other;
-                }
-            }
-            pending.restore = false;
-            drop(pending);
-            self.sync_all()?;
-            Ok(true)
+            let file = self.open_for_removal(name)?;
+            self.dispose_if(name, file, predicate)
         }
         #[cfg(unix)]
         {
@@ -331,6 +286,57 @@ impl OpenedDirectory {
                 "exact opened-file disposition is unqualified on Unix",
             ))
         }
+    }
+
+    #[cfg(windows)]
+    fn open_for_removal(&self, name: &OsStr) -> io::Result<File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_SHARE_READ,
+        };
+        validate_child_name(name)?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .access_mode(DELETE | FILE_GENERIC_READ)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.path.join(name))?;
+        mutation::require_file(&file)?;
+        Ok(file)
+    }
+
+    #[cfg(windows)]
+    fn dispose_if(
+        &self,
+        name: &OsStr,
+        file: File,
+        predicate: impl FnOnce(&mut File, &PendingFileProof) -> io::Result<bool>,
+    ) -> io::Result<bool> {
+        let original_identity = identity(&file)?;
+        // Pending deletion freezes every stream name; default-stream share
+        // exclusion alone does not prevent a concurrent new ADS.
+        platform::set_disposition(&file, true)?;
+        let mut pending = PendingRemoval {
+            file,
+            restore: true,
+        };
+        let checked = (|| {
+            let proof = PendingFileProof::new(&pending.file, original_identity)?;
+            self.require_default_stream(name, &pending.file)?;
+            predicate(&mut pending.file, &proof)
+        })();
+        match checked {
+            Ok(true) => {}
+            other => {
+                platform::set_disposition(&pending.file,false).map_err(|restore|io::Error::new(restore.kind(),format!("file deletion refusal could not restore pending state: {restore}; original result: {other:?}")))?;
+                pending.restore = false;
+                return other;
+            }
+        }
+        pending.restore = false;
+        drop(pending);
+        self.sync_all()?;
+        Ok(true)
     }
 }
 

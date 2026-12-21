@@ -137,6 +137,201 @@ A legacy `registry_busy` failure keeps its existing retry schedule.
 The retired Workbench scoring method is an unknown variant at I1 request
 decoding. It is refused before dispatch. [Decision 177](../../docs/campaigns/workbench-v2/decisions.md#decision-177--remove-gte-scoring-local-inference-and-vector-search-in-trim)
 
+## Personal skills
+
+`personal_skills` is the only code that writes the skills of this release into
+a client's personal folder. It installs, updates and removes. The request and
+result types are in `airk_core::personal_skills`, and the skill files come from
+`airk_core::skill_catalog`. `airk skills` calls it in the user's own process.
+The service calls it for a signed-in Admin session. Neither the native control
+methods nor MCP, the HTTP API, `airk batch` or `airk mcp call` reach it.
+Installing or updating AIRK, connecting a client and removing AIRK never call
+it.
+
+**Guarantee.** The operation never deletes, overwrites or hides something that a
+person wrote, whatever stops it or runs beside it. It never says that a change
+happened when it did not, or the reverse. It protects against accidents,
+interruption and a second AIRK or client. It does not defeat a hostile program
+that runs as the same account.
+
+**Folders.** `Profile` holds the account's profile folder, as the operating
+system names it, and the values of `CLAUDE_CONFIG_DIR`, `COPILOT_HOME` and
+`CODEX_HOME`. It is the only owner of the client folders. A request names a
+client and says whether to use `~/.agents/skills`; it cannot carry a path.
+`HOME` and `USERPROFILE` do not decide.
+
+`locate` is the only way from such a path to a directory, for the chosen folder
+and for the other folders that a client reads. The path must be absolute, on a
+local drive, without `..` and without a name that Windows reserves or shortens.
+No component may have the form of a staging name, `.airk-skills-` and 32
+hexadecimal digits, as submitted or as the file system spells it. So no variable
+can lead an operation into a staging folder.
+`locate` opens it from the top down and refuses a link, a junction or another
+redirection before it looks at anything behind it. That includes the profile
+folder: AIRK does not manage skills in a profile that stands behind a link. The
+result has the spelling that the file system itself uses, so two spellings of
+one folder have the same records. AIRK does not look into another folder of the
+client that `locate` refuses or that another account can change. The answer
+names it in `not_checked` and has no row from it.
+
+Below the folder AIRK does not enter another mounted file system. On Unix it
+compares device numbers. A mounted skill is `linked`, and a mounted folder in a
+skill counts as a changed file. A bind mount on the same device and one mounted
+file are not seen. Only an administrator makes them, and the system refuses to
+remove them.
+
+**Access.** `require_unshared_handle` must accept the folder, or its nearest
+existing ancestor, and every ancestor up to the profile folder. For a folder
+outside the profile it covers the folder and the directory that holds it. It
+must also accept each skill folder and file that AIRK reads. The owner is this
+account or the system, and no other account may write. On Linux a group may
+write only if it is the account's own primary group, has the account's name,
+has no other member, and the object has no POSIX access ACL: Ubuntu and Debian
+create folders like that. The members are the listed ones and each account in
+the system's account list that has the group as its primary group. Accounts of a
+network directory that the system does not list are not seen. macOS also refuses
+an ACL that grants write access. An unsafe folder refuses every operation with
+`skill_folder_unsafe` and its name. An unsafe skill is `unsupported` with
+`writable_by_others`.
+
+**States.** Each skill is `missing`, `current`, `older`, `modified`,
+`conflicting` or `unsupported`. A copy is *managed* when a receipt names this
+exact folder object and every file still has the recorded size and digest. Only
+a managed copy can be updated or removed. The receipt is judged first: a copy
+that someone edited is `modified` even if it now equals the release, and a copy
+of a later release is `newer_release` even if its files are the same. Equal
+bytes without a receipt are `current` and not managed, and AIRK does not adopt
+them. A restored backup is a new object. Unix can give a new folder the inode
+number of a deleted one, so there a restored folder with exactly the recorded
+files can still count as managed. Whatever AIRK moves or deletes has the recorded
+bytes. Links, files with a second hard link, data streams on a file or a folder,
+extra files and empty extra folders all count as changes. Extended attributes on
+Unix and macOS do not, because the system sets them itself.
+
+**Approval.** `preview` writes and stores nothing. Its identity is `skl_`, 16
+hexadecimal digits of the expiry time and a digest over the whole review as the
+user sees it, the account, the state folder, the request, the nearest existing
+directory object, the object and bytes of every selected skill, its receipt, the
+package files and the staging folders that are left behind. It lasts one hour.
+`apply` computes all of it before it takes the lock, under the lock, and once
+more after the preparation, with the expiry, before the first visible change. A
+removal also needs the client's name. If nothing is left to change, `apply`
+succeeds without a write, also with an old identity: that answers a repeat after
+a lost reply. The identity is not a
+credential. The caller of `apply` decides who may write, and `apply` asks it
+again directly before the creation of each missing folder on the way to the
+personal folder and before the first rename of each skill. Each repeat of such a
+rename asks again. After the first rename the skill is finished, and the rest is
+`pending`. If the session ends before the first rename, the refusal names an
+empty folder that AIRK had already created.
+
+**One writer.** An account has one lock for all skill folders, across all
+installations, because the lock belongs to the profile folder as an object. On
+Windows it is the mutex `Global\airk-personal-skills-<object>`, which only this
+account can open. On Unix it is an advisory lock on the opened profile folder.
+Neither creates a file. A second writer waits two seconds and then gets
+`skill_folder_busy`. A reader only asks whether the lock is held, and the
+inventory says so in `running`.
+
+**Sequence.** One run does all of it while it holds the lock.
+
+1. Take the lock and compare the review.
+2. Write the exact path of a new staging folder `.airk-skills-<random>` to
+   `_left.json`, and then create the folder. It stands beside the personal
+   folder, or in the nearest existing ancestor if the directory for it is
+   missing. Nothing is visible to a client. If the name is taken, AIRK takes the
+   path out of the list again, because the folder there is not its own. After any
+   other fault the path stays.
+3. Write every new package there as `<skill>.new` and read it back.
+4. Compare the whole review again.
+5. For each skill: compare it with the approved state, write the receipt, create
+   the personal folder if it is missing, move the old copy to `<skill>.old`,
+   compare what was moved, compare the new copy, move it to its name, and
+   compare the object and all files that are there now. Each move is one rename
+   that never replaces an entry. The operation does not exchange two folders in
+   one step, so the name is absent for a moment during an update.
+6. The first failure stops the operation, and the rest is `pending`. If the
+   moved object is not the approved copy, or the new copy did not get its name,
+   AIRK moves back the object that it just moved aside, if the name is free. An
+   object whose identity cannot be read, for example a link, stays in the staging
+   folder. If something else than the new copy stands at the name after the move,
+   AIRK leaves it, and the old copy stays in the staging folder.
+7. Correct the receipts, clear the staging folder and take its path out of
+   `_left.json` after the folder is gone.
+
+An outcome needs two things: AIRK's own completed move, and its result on the
+disk after the last step. A folder that somebody else removed is `failed` with
+`skill_changed`, not `removed`. A rename that succeeded and whose directory could
+not be flushed is a change. The result reports it with `skill_not_durable`, and
+the operation stops. `checks.files` is not `verified` beside such an error or
+beside an entry in `left_behind`. A folder that AIRK created for the skills
+stays, also when it is empty.
+
+**What may be deleted.** There is no recursive deletion. AIRK deletes one file
+or empty folder at a time, below a held directory, and only what this run made or
+moved itself, after it compared the whole copy again:
+
+- a new copy that was not used, if it is the same object with the same files. It
+  stays when the old copy of the skill has to stay.
+- an old copy, if this run moved it there, it is the approved object with the
+  approved files, and its replacement or removal is done, is on the disk and has
+  no error. For a replacement AIRK compares the published folder object and all
+  bytes in it with the receipt directly before. A file there that a program
+  replaced by one with the same bytes counts as the same.
+
+Everything else stays in the staging folder, and the folder stays on the list.
+
+Windows compares identity, streams and bytes of a file on the handle that
+deletes, with other writers excluded, before the deletion is pending. It checks
+the identity and the streams of a folder on the handle that deletes it. Two gaps
+of one instant are accepted, both inside AIRK's own private staging folder. On
+Windows, a data stream that a program adds between that check and the deletion
+is lost with its file or folder. Unix has no such handle: AIRK reads the file and
+its identity again directly before it unlinks the name below the held directory,
+and a program that exchanges the file in between loses the new file. For an
+empty folder AIRK compares the identity, then lists the entries, and then removes
+the name. The system refuses a folder with entries, so a program that exchanges
+the folder in between can lose only another empty folder.
+
+**After a stop** nothing continues the operation. No later run and no reader
+moves, changes or deletes anything in a staging folder of an earlier run. What
+stands there is AIRK's own unchanged copies, except for something that a program
+put at a checked name in the instant before a move, or into the staging folder.
+So `left_behind` names the folder in every inventory, review and result until
+nothing stands there. The clients of this operation show it with this text: "It
+can hold copies of skills that AIRK moved there. Look into it before you delete
+it."
+
+The state of a skill comes from the disk alone. A skill that was moved aside is
+`missing`, and `install` offers it again. `update` offers it as well while its
+receipt still names the copy that was being replaced. That entry leaves the
+receipt when an update or install ends with a copy at the name. A repeated
+`remove` offers the skills that are still there.
+
+**Records.** They are in the private state folder below
+`personal-skills/<SHA-256 of the folder's path>/`. The path keeps the case that
+the file system reports.
+
+| File | Schema | Contents |
+|---|---|---|
+| `<skill>.json` | `airk.skill-receipt/1` | Folder path, name, and the installed copy: release, directory object, and path, size and SHA-256 of each file. During an update also the copy that it replaces |
+| `_left.json` | `airk.skill-leftovers/1` | Folder path and the paths of the staging folders that may still stand |
+
+A receipt that cannot be read or does not fit its folder and name proves
+nothing, so its copy stays, and a comparison does not show a name that only such
+a receipt has. Each path in `_left.json` must have a staging name directly below
+a directory that leads to this personal folder. Otherwise the list is damaged:
+every operation on the folder is refused with `skill_receipt_unreadable`, and
+none of its paths is opened. The list does not say which of these directories it
+was. Nothing acts on its paths, so an edited list can at worst name another
+staging folder of AIRK. No record holds skill text. The older
+`agent-skill-receipts-v1` records are not read
+([Decision 180](../../docs/campaigns/workbench-v2/decisions.md#decision-180--no-backward-compatibility-remove-unused-code-even-if-indexes-must-be-rebuilt)).
+
+**Tests.** `Profile::of_account` fails in a build with `test` or the feature
+`test-support`. Such a build takes a private profile folder as an argument, and
+it panics if a client folder would be outside it.
+
 ## Interface
 
 `airk-cli` re-exports the crate as `ipc` and keeps the old paths
@@ -146,7 +341,8 @@ narrower visibility.
 
 ## Invariants
 
-- Transport only: depends on `airk-core` alone (edge gate in
+- Transport only, except for `personal_skills`, which `airk` and the service
+  share: depends on `airk-core` and `airk-process` alone (edge gate in
   `scripts/dev/boundary-exceptions.json`); no registry, store, kernel or MCP
   dependency. The endpoint helpers take paths, not service leases (group G1b).
 - Two legacy pieces remain until their only callers retire with the process

@@ -408,6 +408,126 @@ pub(crate) fn login_account() -> Result<LoginAccount> {
     })
 }
 
+/// Whether `gid` is the account's own private group: its primary group, with
+/// the account's name and no other member. Debian, Ubuntu and Fedora create
+/// one for each user and then let the group write by default. The members are
+/// the listed ones and every account of the system's account list that has it
+/// as its primary group. A network directory can hide its accounts from that
+/// list, and then they are not seen.
+#[cfg(target_os = "linux")]
+pub fn is_private_group(gid: u32) -> Result<bool> {
+    let (name, primary) =
+        unix_account(|_, password| Ok((passwd_value(password.pw_name)?, password.pw_gid)))?;
+    if gid != primary {
+        return Ok(false);
+    }
+    let mut buffer = vec![0u8; 64 * 1024];
+    // SAFETY: an all-zero group is a valid output slot for getgrgid_r.
+    let mut group: libc::group = unsafe { std::mem::zeroed() };
+    let mut result = std::ptr::null_mut();
+    // SAFETY: writable outputs and the exact size of the scratch buffer.
+    let status = unsafe {
+        libc::getgrgid_r(
+            gid,
+            &mut group,
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            &mut result,
+        )
+    };
+    if status != 0 || result.is_null() || group.gr_gid != gid {
+        return Ok(false);
+    }
+    let mut members = Vec::new();
+    let mut member = group.gr_mem;
+    // SAFETY: gr_mem is a null-terminated array inside the live buffer.
+    while !member.is_null() && !unsafe { *member }.is_null() {
+        // SAFETY: the entry checked above points at a terminated name.
+        members.push(passwd_value(unsafe { *member })?);
+        // SAFETY: the array continues up to its null entry.
+        member = unsafe { member.add(1) };
+    }
+    members.extend(accounts_with_primary_group(gid)?);
+    Ok(private_group(
+        &name,
+        &passwd_value(group.gr_name)?,
+        &members,
+    ))
+}
+
+/// Every account in the system's list with this primary group.
+#[cfg(target_os = "linux")]
+fn accounts_with_primary_group(gid: u32) -> Result<Vec<OsString>> {
+    // The list has one position for the whole process, and only this function
+    // reads it.
+    static LIST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut names = Vec::new();
+    // SAFETY: serialized by LIST.
+    unsafe { libc::setpwent() };
+    let result = loop {
+        // SAFETY: errno is this thread's slot. Clearing it separates the end
+        // of the list from an error.
+        unsafe { *libc::__errno_location() = 0 };
+        // SAFETY: serialized by LIST; the entry is copied before the next call.
+        let entry = unsafe { libc::getpwent() };
+        if entry.is_null() {
+            let error = std::io::Error::last_os_error();
+            break match error.raw_os_error() {
+                Some(0 | libc::ENOENT) => Ok(names),
+                _ => Err(error).context("the account list cannot be read"),
+            };
+        }
+        // SAFETY: a returned entry is valid until the next getpwent.
+        let entry = unsafe { &*entry };
+        if entry.pw_gid == gid {
+            match passwd_value(entry.pw_name) {
+                Ok(name) => names.push(name),
+                Err(error) => break Err(error),
+            }
+        }
+    };
+    // SAFETY: serialized by LIST.
+    unsafe { libc::endpwent() };
+    result
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn private_group(account: &std::ffi::OsStr, group: &std::ffi::OsStr, members: &[OsString]) -> bool {
+    group == account && members.iter().all(|member| member == account)
+}
+
+#[cfg(test)]
+#[test]
+fn a_private_group_has_the_accounts_name_and_no_other_member() {
+    let private = |group: &str, members: &[&str]| {
+        let members: Vec<_> = members.iter().map(OsString::from).collect();
+        private_group("ada".as_ref(), group.as_ref(), &members)
+    };
+    assert!(private("ada", &[]));
+    assert!(private("ada", &["ada"]));
+    assert!(!private("ada", &["ada", "grace"]));
+    assert!(!private("users", &[]));
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn the_account_list_has_this_account_under_its_primary_group() {
+    let account = |_, password: &libc::passwd| {
+        let name = passwd_value(password.pw_name)?;
+        Ok((name, password.pw_gid))
+    };
+    let (name, primary) = unix_account(account).unwrap();
+    assert!(
+        accounts_with_primary_group(primary)
+            .unwrap()
+            .contains(&name)
+    );
+    // Nobody has the reserved value.
+    let nobody = accounts_with_primary_group(u32::MAX).unwrap();
+    assert_eq!(nobody, Vec::<OsString>::new());
+}
+
 #[cfg(unix)]
 fn passwd_value(pointer: *const libc::c_char) -> Result<OsString> {
     use std::{ffi::CStr, os::unix::ffi::OsStringExt};

@@ -27,7 +27,7 @@ pub use handle_policy::require_private_pending_metadata_handle;
 pub(crate) use handle_policy::require_secret_file_handle;
 pub use handle_policy::{
     require_private_directory_handle, require_private_metadata_handle,
-    require_protected_parent_handle,
+    require_protected_parent_handle, require_unshared_handle,
 };
 pub use platform::{Listener, Stream, connect, current_user, prepare_root, require_owner_private};
 
@@ -472,10 +472,23 @@ pub fn create_root_at(
     name: &std::ffi::OsStr,
 ) -> Result<airk_process::directory::OpenedDirectory> {
     require_protected_parent_handle(parent.as_file())?;
+    create_private_child(parent, name)
+}
+
+/// The caller has checked who else can write to `parent`.
+pub(crate) fn create_private_child(
+    parent: &airk_process::directory::OpenedDirectory,
+    name: &std::ffi::OsStr,
+) -> Result<airk_process::directory::OpenedDirectory> {
     let child = parent.create_child_directory(name, 0o700, |path| {
         #[cfg(windows)]
         {
-            platform::create_root(path).map_err(|error| std::io::Error::other(error.to_string()))
+            // The caller can tell a taken name from any other fault.
+            platform::create_root(path).map_err(|error| {
+                error
+                    .downcast::<std::io::Error>()
+                    .unwrap_or_else(|error| std::io::Error::other(error.to_string()))
+            })
         }
         #[cfg(unix)]
         {
