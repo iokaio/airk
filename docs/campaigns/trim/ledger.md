@@ -1880,3 +1880,16 @@ The packets and full rulings are in the private run folder, P202.
   - `worker_start_exhausted` in place of `location_folder_required` when one folder holds a path and the worker of another cannot start. Naming both folders lets the person choose the one that works.
   - A check of the browser session at every write. Accepted limit: a reply that is being sent when its session ends naturally can go on until the deadline of the read, at most 120 seconds. Closing the session stops it.
 - **The Windows gate passes on T14 and T07 together,** with the publication fault correction and the old kernel tests. Three older Help tests fail there: the topic `workbench-read-document` is too long since T10, and `ts-stale` names a retired command since T06a. T08 rewrites both topics and corrects them.
+
+### T07 landed (20 December, generation 13)
+
+- **T07 landed as 286bd345e** (t07-r2, 0D1A049E…6418, and t07-r3-from-r2, AC2C9E1E…1E9E, base 44e88dc1, result tree ce356299, merged with T14 and T16b stage 1). Find, Read and the folder tree over several folders run in one executor. Contract rows 3 to 6 and 15 to 19 and "Read context", "Delivery" and the workspace base in section 5 are final.
+  - The four corrections of the assembly review are in it, each with a test that fails without it. On the result tree 1,751 changed and neighboring tests and 34 live tests pass on Windows.
+  - On the head with T14, r2 passed the whole Windows gate, and strict Clippy and the test build on Linux. r3 passed formatting, strict Clippy, the test build and check-repo on its own tree.
+  - Not covered: whole crate suites, Linux tests, anything on macOS, and a live test of the line that tells the folder tree that a folder lost its publication. The receipt lists the cases for the final round.
+  - Until T12 and T13 land, the searches of the Workbench and of the VS Code extension show no results.
+- **a6cbcf4fc** lands the publication fault correction (t07-staged-resources, 0B6D6552…1C64). A folder with two source roots of equal lists can complete a full scan again.
+- **befe90d7c** corrects four older tests (t07-old-tests, 3DF42BAB…8C01, and t07-integration, 6137F934…6DC4). The 0 bytes in the usage report came from the test: it compared reports while the first index run still created the database. The product was right.
+- **Repair of a missing text index row:** Sol asked for three corrections, all accepted. A cancellation that is saved before the worker hears of it ends the repair with its typed error; the writer stays held until the repaired publication has been checked; and the new test no longer calls a function that T07 removed. It lands as its own commit.
+- **T13 r2:** accepted by the coordinator (691F3DC5…20C1, 561 files; 306 unit, 97 browser and 51 root tests pass). An original opens only after a finished check. When the service refuses it or cannot finish it, nothing opens. The rebase waits for T12a and T12b.
+- **Memory:** 22 compilers at once nearly used up the memory of the computer, and two builds of workers crashed. Every worker now builds with 4 jobs. No check was dropped.
