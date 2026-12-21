@@ -2054,3 +2054,12 @@ The packets and full rulings are in the private run folder, P202.
   - Live tests: 58 run, 56 passed. The other two failed because Windows had no free port (os error 10048) and passed alone.
   - T15 can add `map_change`, `related_code` and `ref` now.
 - **First results with the new pairs.** The Antigravity security review of T15 found a real leak before it landed: with a continuation in the request, the answer told an agent whether a withheld subfolder exists. T15 corrects it. The review of T16c found that on Linux and macOS an upgrade reported a stopped service as started.
+
+### Looks at registered folders outside the registry (21 December, generation 16)
+
+- **The availability part of T07 landed as 2405ea0c2** (tree 51ae9f51, 45 files). An agent read asks the disk about registered folders before it opens the registry, so a drive that does not answer no longer blocks every other command. While AIRK waits, agents get an answer that they can repeat, and no evidence.
+  - Two reviews by Antigravity led to corrections; the third accepted. The coordinator read the merge with T11 and its new check: a change review (Impact) looks at the access before its reads and again before it delivers, and withholds everything when the access changed.
+  - Accepted limit, stated in the contract: while the drive of a registered folder is silent, agent reads of other folders can expire too, because AIRK cannot prove that the silent folder holds nothing of them. The owner can withhold that folder.
+  - Gate of the coordinator: format, strict Clippy of the workspace, all test builds, `airk`, `airksvc`, `i4_console` and all script checks pass. Libraries of the whole workspace: 4,794 tests, 8 failed: the six known ones of the kernel, and two installer tests that ran out of their stop deadline under load and passed alone. Live tests: 62 run, 61 passed. The other one, `a_change_is_mapped_read_and_verified_from_the_command_line`, compared the freshness of two deliveries, which was `unknown` once and `refreshing` once under load; everything else was equal and it passed alone. The kernel-watch slice corrects this comparison.
+  - Open for the final round: live network shares, macOS and Linux.
+  - The kernel-watch slice follows. It owns the six known kernel failures.
