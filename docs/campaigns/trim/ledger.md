@@ -2021,3 +2021,14 @@ The packets and full rulings are in the private run folder, P202.
   - `search.call`, `search.select_scope`, `usage.document` and `logs.project_recent` are still served and have no client. t13n removes them.
   - Not tried: an installed extension, a screen reader, Linux and macOS.
 - **T11** has its last reviews. Six of the seven remaining points go into one small change, which the coordinator reads. **Ruled:** above 4,096 selected files a lookup may pass over entries of files outside the selection, within a limit that the contract names.
+
+### Packages of the new extension (21 December, generation 16)
+
+- **T14's second part landed as 15536761d** (tree b081c73a, 21 files, about 800 lines fewer, no Rust source): a VSIX can be built again. `expected-vsix-files.txt` is the one list of the files that ship. The packager and the installed inventory read it, and a test compares it with the imports of the compiled extension. The packager refuses an npm dependency at run time. The Sigstore bootstrap, `jsonc-parser`, their fixtures and notices are gone.
+  - The coordinator read the whole change. No second review, because it holds scripts and package lists only.
+  - **A fault of the first part of T14 is corrected:** the local Windows installer builder put the licenses into another folder than `package-local.py` accepts, so nobody could build a local Windows package set.
+  - Results of the writer: all 29 tests of `test_package_extension` (of the 11 that failed, 9 pass again and 2 are deleted; the receipt has the reason of every deleted test), 5 of `test_install_local_vsix`, the other packaging tests, and a real `win32-x64` VSIX from a debug pair with exactly the 48 expected files, a working update loader, five walkthrough steps and the uninstall hook. It was installed nowhere.
+  - Gate: format, Clippy for the workspace, the build of every test and the repository checks pass. The 29 packaging tests, eleven more script test files and all 408 tests of the extension pass on this tree.
+  - **Before a Marketplace publication:** `verify_marketplace_screenshots` in `github-release.py` still asks for the five pictures of 1.9.0 in the README, and the new README has none. Either five new approved pictures or the end of that check. The owner decides that with the release.
+  - Texts that describe the old extension, about ten files in the receipt, go to the documentation slice.
+  - Not run: a signed build, the other three platforms, the packaging tests on Linux, and the extension suite, which installs a VSIX. They belong to the final round.
