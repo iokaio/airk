@@ -2063,3 +2063,12 @@ The packets and full rulings are in the private run folder, P202.
   - Gate of the coordinator: format, strict Clippy of the workspace, all test builds, `airk`, `airksvc`, `i4_console` and all script checks pass. Libraries of the whole workspace: 4,794 tests, 8 failed: the six known ones of the kernel, and two installer tests that ran out of their stop deadline under load and passed alone. Live tests: 62 run, 61 passed. The other one, `a_change_is_mapped_read_and_verified_from_the_command_line`, compared the freshness of two deliveries, which was `unknown` once and `refreshing` once under load; everything else was equal and it passed alone. The kernel-watch slice corrects this comparison.
   - Open for the final round: live network shares, macOS and Linux.
   - The kernel-watch slice follows. It owns the six known kernel failures.
+
+### Admin operations without a client are gone (21 December, generation 17)
+
+- **t13n landed as 03862f56a** (tree 5a171bdb, 108 files, about 14,000 lines fewer). Admin serves 40 of its 74 operations; 34 had no page or program that called them. Admin answers a removed operation with a refusal, and its former event stream with 404. The native operations behind them stay until T03c stage 2 has looked at each one.
+  - Antigravity accepted the runtime code and asked for corrections in contracts, fixtures and one test. The coordinator read those and the merge with T11 and T07.
+  - Gate of the coordinator: format, strict Clippy of the workspace, all test builds, `airk`, `airksvc`, `i4_console` and all script checks pass. Libraries of the whole workspace: 4,767 tests, 12 failed. Six are the known ones of the kernel, which fail alone too. Two more of the kernel fail only under load; the kernel-watch slice owns all eight. Two installer tests, one lock test of the store and `concurrent_source_publications_and_queries_preserve_project_evidence` failed under load and passed alone. Live tests: 100 run, 98 passed. The other two found no free port (os error 10048) and passed alone.
+  - The PC ran out of memory during this gate, because WSL kept 88 GiB. That stopped the T15 writer once; its work was kept.
+  - **For the final round:** `concurrent_source_publications_and_queries_preserve_project_evidence` failed because the ledger of storage use was busy, and a refresh gave up. Find out whether a user with a busy disk meets this, and whether the refresh is then repeated.
+  - T03c stage 2 follows.
