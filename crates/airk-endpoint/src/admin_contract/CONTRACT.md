@@ -51,6 +51,24 @@ loopback route on which a caller may name a base. The body holds no audience,
 delivery are in the
 [admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md#evidence).
 
+## Personal skills
+
+`POST /admin/api/v1/call/<operation>` serves four operations. Their bodies and
+results are the Core types of `airk_core::personal_skills`.
+
+| Operation | Body | Result |
+| --- | --- | --- |
+| `skills.list` | `SkillFolder` | `SkillInventory` |
+| `skills.preview` | `SkillOperation` | `SkillReview` |
+| `skills.apply` | `SkillApply` | `SkillResult` |
+| `skills.compare` | `SkillCompare` | `SkillComparison` |
+
+They are admin-only and need the browser cookie. A Bearer is refused with
+`admin_session_invalid`. The three reads have `admin_local_read` authorization
+and no request key. `skills.apply` is a mutation whose identity is the
+`request_id` of the review. The rules for the session and the reply are in the
+[admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md#personal-skills).
+
 ## Index status
 
 `POST /admin/api/v1/call/indexes.status` accepts only the `IndexStatusRequest`

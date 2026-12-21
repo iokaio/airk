@@ -1006,6 +1006,17 @@ same executor with `ReadAudience::Owner`. No other loopback route reaches it.
 (`tools_call::owner_folder`). It does not follow the folder's sharing with
 agents, so a folder that agents may not read still shows its state in Admin.
 
+### Personal skills for the browser
+
+The service never writes agent settings. For a signed-in Admin session it
+installs, updates and removes the released skills in the known personal folders.
+`run_resident` gives the Admin plane the account's profile and the canonical
+state folder of this installation, where the receipts are. No index, source or
+catalog takes part. The service reads `CLAUDE_CONFIG_DIR`, `COPILOT_HOME` and
+`CODEX_HOME` in its own environment. If a terminal has other values, the
+folder on the page can differ from the one of `airk skills`. Both show it before
+a change. [Admin plane](../../../airk-https/src/admin_plane/CONTRACT.md#personal-skills)
+
 ## Folder tree (`LocationTree`)
 
 `ControlMethod::LocationTree` is an owner read on the protected pipe. The

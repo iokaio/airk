@@ -135,7 +135,7 @@ function preparations(session: Session, serviceInstance: string) {
   return owner;
 }
 /** Calls that change what another tab of this browser shows. */
-const CHANGES: ReadonlySet<string> = new Set(['catalog.apply', 'catalog.index_setup_apply', 'jobs.enqueue', 'jobs.cancel', 'indexes.watch', 'indexes.pause', 'recovery.plan_execute', 'scope.default']);
+const CHANGES: ReadonlySet<string> = new Set(['catalog.apply', 'catalog.index_setup_apply', 'jobs.enqueue', 'jobs.cancel', 'indexes.watch', 'indexes.pause', 'recovery.plan_execute', 'scope.default', 'skills.apply']);
 
 async function send(session: Session, operation: BrowserOperation, body: unknown, acknowledgment = false, signal?: AbortSignal, limit?: number): Promise<CallResult> {
   if (currentSession() !== session) return { kind: 'no_session' };

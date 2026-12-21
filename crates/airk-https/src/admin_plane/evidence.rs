@@ -236,15 +236,7 @@ impl AdminPlane {
         session: access::SessionWatch,
     ) -> Result<HttpResponse, AdminCode> {
         self.require_native_admission()?;
-        let row = operations::table()
-            .map_err(|_| AdminCode::AdminInternal)?
-            .admin_row(operation)
-            .ok_or(AdminCode::AdminOperationUnknown)?;
-        if operations::served(&row.method) != Served::Local
-            || !row.authorization.contains(&Authorization::AdminLocalRead)
-        {
-            return Err(AdminCode::AdminInternal);
-        }
+        self.require_local_row(operation, Authorization::AdminLocalRead)?;
         let (Some(reader), Some(service)) = (&self.browser_evidence, &self.delivery_guard_factory)
         else {
             return Err(AdminCode::NotYetServed);
@@ -328,6 +320,27 @@ impl AdminPlane {
         session: access::SessionWatch,
     ) -> Result<HttpResponse, AdminCode> {
         let request: local::OpeningRequest = local::decode_object(body)?;
+        self.for_session(session.clone(), async {
+            // The body may have come after the end of the session.
+            if !self.browser_access.holds(&session).await {
+                return Err(AdminCode::AdminSessionInvalid);
+            }
+            let opening = self.browser_access.take_opening(&request.open, &session)?;
+            Ok(success(
+                "session.opening",
+                serde_json::json!({ "opening": opening }),
+            ))
+        })
+        .await
+    }
+
+    /// A reply that belongs to `session` until its last byte. When the session
+    /// has ended before the first byte, a complete refusal leaves instead.
+    pub(super) async fn for_session(
+        &self,
+        session: access::SessionWatch,
+        reply: impl Future<Output = Result<HttpResponse, AdminCode>>,
+    ) -> Result<HttpResponse, AdminCode> {
         let context = self
             .read_parent
             .clone()
@@ -336,13 +349,7 @@ impl AdminPlane {
         context
             .retain_delivery()
             .map_err(|_| AdminCode::ServiceDraining)?;
-        // The body may have come after the end of the session.
-        let mut response = if self.browser_access.holds(&session).await {
-            let opening = self.browser_access.take_opening(&request.open, &session)?;
-            success("session.opening", serde_json::json!({ "opening": opening }))
-        } else {
-            refusal(AdminCode::AdminSessionInvalid)
-        };
+        let mut response = reply.await.unwrap_or_else(refusal);
         response.extensions_mut().insert(ReplyDelivery {
             deadline: None,
             withheld: frame(refusal(AdminCode::AdminSessionInvalid)).await,
@@ -385,4 +392,4 @@ fn refused(operation: &str, error: EvidenceReadError) -> HttpResponse {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

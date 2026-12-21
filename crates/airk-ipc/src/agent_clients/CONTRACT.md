@@ -304,7 +304,7 @@ Reconnect) rewrites the entry to the URL-only form.
 
 ## Personal skills
 
-This module does not edit skills. `airk skills` installs, updates and removes
-them through `airk_ipc::personal_skills`; see "Personal skills" in the
-[`airk-ipc` contract](../../CONTRACT.md). Connecting a client,
-repairing it and removing it change no skill.
+This module does not edit skills. The `airk skills` commands and the signed-in
+Admin page install, update and remove them through `airk_ipc::personal_skills`.
+See "Personal skills" in the [`airk-ipc` contract](../../CONTRACT.md).
+Connecting, repairing and removing a client change no skill.

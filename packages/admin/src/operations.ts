@@ -52,6 +52,10 @@ export const CALLS = {
   logsExport: 'logs.export',
   scopeDefaults: 'scope.defaults',
   scopeDefault: 'scope.default',
+  skillsList: 'skills.list',
+  skillsPreview: 'skills.preview',
+  skillsApply: 'skills.apply',
+  skillsCompare: 'skills.compare',
 } as const;
 export type Operation = (typeof CALLS)[keyof typeof CALLS];
 export type BrowserOperation = Operation;

@@ -501,5 +501,8 @@ test('no Admin page runs past the side, however narrow it is', options, async t 
   await page.tab('Groups'); await page.see('Payments'); await fits('Groups');
   await page.press('Edit locations', 'Payments'); await page.see('Locations of Payments'); await fits('Edit locations');
   await page.tab('Diagnostics'); await page.see('AIRK Service'); await fits('Diagnostics');
-  await page.tab('Agent setup'); await fits('Agent setup');
+  await page.tab('Agent setup'); await page.see('Install all 11'); await fits('Agent setup');
+  await page.press('Choose skills'); await page.see('5 of 11 selected'); await fits('Choose skills');
+  await page.press('Review 5 skills'); await page.see('Install 5'); await fits('Skill review');
+  await page.press('Install 5'); await page.see('5 skills installed'); await page.press('View files'); await page.press('Review'); await page.see('Follow these steps.'); await fits('Skill result');
 });

@@ -35,6 +35,8 @@ fn a_person_adds_searches_shares_and_removes_folders_in_the_browser() -> Result<
         &install.control,
         Incarnation::from_bytes([0x51; 16]),
     )?);
+    // The personal folder of this installation. Without it no skill is served.
+    airk_ipc::endpoint::prepare_root(&install.root.join("profile"))?;
     let service = install.start()?;
     wait_for_pages(&service)?;
     let mut service = Some(service);

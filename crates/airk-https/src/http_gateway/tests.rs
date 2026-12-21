@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 mod browser_evidence;
+mod browser_skills;
 use super::*;
 use airk_core::{
     identity::Sha256Digest,

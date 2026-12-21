@@ -57,9 +57,9 @@ test('a page cannot close the Admin session that the views share', () => {
 
 test('a view may send every Admin operation of the shared pages but the two evidence reads', () => {
   const pages = Object.values(CALLS);
-  assert.deepEqual(pages.filter(operation => !actual.OPERATIONS.has(operation)).sort(), ['evidence.locations', 'evidence.read']);
+  assert.deepEqual(pages.filter(operation => !actual.OPERATIONS.has(operation)).sort(), ['evidence.locations', 'evidence.read', 'skills.apply', 'skills.compare', 'skills.list', 'skills.preview']);
   assert.deepEqual([...actual.OPERATIONS].filter(operation => !pages.includes(operation)), []);
-  for (const operation of ['evidence.read', 'evidence.locations', 'service.resources', 'session.login', 'session.logout', 'admin.shutdown']) {
+  for (const operation of ['evidence.read', 'evidence.locations', 'skills.list', 'skills.preview', 'skills.apply', 'skills.compare', 'service.resources', 'session.login', 'session.logout', 'admin.shutdown']) {
     assert.equal(actual.parseAdminUiRequest(request({ operation })), null, operation);
   }
 });

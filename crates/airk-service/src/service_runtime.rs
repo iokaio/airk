@@ -1829,6 +1829,15 @@ async fn run_resident(
             }
         })
     }));
+    // Personal skills need no index, source or catalog, so they need no `State`.
+    let skill_state = root.canonicalize()?;
+    let admin = admin.with_browser_skills(Arc::new(move || {
+        let profile = airk_ipc::personal_skills::Profile::of_account()?;
+        Ok(airk_ipc::personal_skills::PersonalSkills::of_release(
+            profile,
+            skill_state.clone(),
+        ))
+    }));
     let policy_state = reader_state.clone();
     let admin = admin.with_delivery_guard_factory(Arc::new(move |context| {
         let state = policy_state

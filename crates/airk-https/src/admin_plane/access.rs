@@ -144,6 +144,11 @@ impl AdminPlane {
     /// A sign-out of another browser that takes effect now.
     #[cfg(test)]
     pub(crate) async fn sign_out_for_test(&self) {
+        self.sign_out_now_for_test();
+    }
+
+    #[cfg(test)]
+    pub(super) fn sign_out_now_for_test(&self) {
         self.browser_access.sign_outs.fetch_add(1, Ordering::SeqCst);
     }
 

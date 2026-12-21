@@ -111,6 +111,45 @@ origin, `/mcp` and `/api/v1` are refused.
   complete native error is in `error.native`. Closing the request cancels the
   read.
 
+## Personal skills
+
+A fault after an apply may have started writing uses the Admin unknown-outcome reply. The browser offers Check what happened and reads current inventory.
+
+The service never writes agent settings. For a signed-in Admin session it
+installs, updates and removes the released skills in the known personal folders.
+
+`skills.rs` serves `skills.list`, `skills.preview`, `skills.apply` and
+`skills.compare`. The request and result types are in
+`airk_core::personal_skills`, and `airk_ipc::personal_skills` does the work.
+[Folders, approval and safety](../../../airk-ipc/CONTRACT.md#personal-skills)
+
+- Only an admitted browser session reaches them, with the same origin, method
+  and token checks as the other Admin changes. The pipe, `/mcp`, `/api/v1`,
+  `airk batch` and `airk mcp call` cannot. A Bearer without a browser session is
+  401 `admin_session_invalid`, also with the identity of a review.
+- A body names a client of the catalog and never a path. An unknown client or
+  member is 400 `admin_malformed_request`.
+- `skills.apply` needs the identity of the review that the page showed, and a
+  removal needs the client's name. The operation checks both. The row therefore
+  has no confirmation rule and no request key of its own.
+- The session is checked again directly before the first visible change: before
+  each missing folder is created, before the first rename of each skill and
+  before each repeat of that rename. A sign-out before that point changes
+  nothing. After it the current skill is finished and the rest is `pending`.
+- `skills.list`, `skills.preview` and `skills.compare` answer 401 when the
+  session ended during the read. The result of `skills.apply` is delivered also
+  after a sign-out, because it says what happened to the user's files. The page
+  that asked is the only reader.
+- A request that the page closes does not stop a change. The work runs on a
+  blocking thread to its end. A reply that is lost after the change is answered
+  by a new `skills.list`, never by a blind repeat.
+- A refusal of the operation is 409 with the operation's own code and
+  `retryable`, and the complete refusal is in `error.native`. An incomplete
+  result is 200 with `complete: false`. If the work of `skills.apply` panics, the
+  outcome is unknown and the reply says so.
+- `with_browser_skills` injects the profile and the state folder. Without it
+  the four answer `not_yet_served`.
+
 ## Writes that no page can make
 
 Policy writes of the owner stay outside HTTP dispatch, also through reviewed
@@ -120,7 +159,7 @@ execution requires the authenticated owner channel at the policy effect.
 ## Interface
 
 The reviewed operation table is `fixtures/split/i3/admin_operations.json`,
-which `admission_cases.py` generates. It has 74 rows, of which 40 serve
+which `admission_cases.py` generates. It has 78 rows, of which 44 serve
 Admin. Operations without the Admin surface return `admin_operation_unknown`
 to HTTP and native Admin clients. Each admitted method names a
 native ControlMethod or one of the approved mappings below. Destructive rows
@@ -187,6 +226,7 @@ The authenticated `service.health` operation returns the native Health observati
   | `indexes.status` | `IndexStatus` | the plane's own handler (`Served::Local`), for the page and the private native session |
   | `evidence.read` | `EvidenceRead` | the plane's own handler (`Served::Local`), for the page only |
   | `evidence.locations` | `LocationTree` | the plane's own handler (`Served::Local`), for the page only |
+  | `skills.list`, `skills.preview`, `skills.apply`, `skills.compare` | `SkillsList`, `SkillsPreview`, `SkillsApply`, `SkillsCompare` | the plane's own handler (`Served::Local`), for the page only |
 
   A `Served::Local` row has its own route and a Rust-owned typed request. Its
   body is never a `ControlMethod`, so the generic call path answers 400

@@ -3,7 +3,7 @@
 //! folder, compare everything again, change one skill at a time, clear up. It
 //! happens in one run under the lock. Nothing continues a run that stopped.
 use super::{
-    PersonalSkills,
+    ApplyFailure, PersonalSkills,
     lock::{self, AccountLock},
     plan::{Plan, RequestId, Scene, Seen, checks, records_unusable, shown},
     records::{Installed, Proof, Receipt, Records, new_stage_name},
@@ -84,7 +84,7 @@ pub(super) fn apply(
     request: &SkillApply,
     now_unix_ms: &dyn Fn() -> u64,
     permitted: Permitted<'_>,
-) -> Result<SkillResult, SkillRefusal> {
+) -> Result<SkillResult, ApplyFailure> {
     let id = RequestId::parse(&request.request_id)?;
     let operation = &request.operation();
     let confirm = request.confirm.as_deref();
@@ -104,15 +104,38 @@ pub(super) fn apply(
     plan.approve(&id, confirm, now_unix_ms())?;
 
     let _lock = lock_account(&scene.home)?;
-    Records::prepare(&of.state, &scene.path()).map_err(records_unusable)?;
+    drop(scene);
+    if !permitted() {
+        return Err(access_ended(None).into());
+    }
     reached(Moment::Locked).map_err(not_started)?;
-    // Only what is seen under the lock counts.
-    let scene = observe()?;
+    // Only what is seen and approved under the lock counts. This check can
+    // refuse without preparing records or staging any files.
+    let mut scene = observe()?;
     let plan = scene.plan(operation)?;
     plan.approve(&id, confirm, now_unix_ms())?;
+    if !permitted() {
+        return Err(access_ended(None).into());
+    }
 
-    let mut stage = Stage::create(&scene).map_err(not_started)?;
-    let changed = stage.fill(&scene, &plan).and_then(|()| {
+    // State preparation is the first possible write. From this point an error
+    // without a result cannot establish what the filesystem contains.
+    let mut stage = (|| -> Result<Stage, SkillRefusal> {
+        Records::prepare(&of.state, &scene.path()).map_err(records_unusable)?;
+        let records = Records::open(&of.state, &scene.path()).map_err(records_unusable)?;
+        Stage::create(&scene, &records).map_err(not_started)
+    })()
+    .map_err(ApplyFailure::AfterWrite)?;
+    let staged = stage.fill(&scene, &plan);
+    let selected = selected(&plan);
+    let steps = plan.steps;
+    let left = std::mem::take(&mut scene.left);
+    drop(scene);
+
+    let changed = staged.and_then(|()| {
+        if !permitted() {
+            return Err(access_ended(None));
+        }
         // That took time. Everything that was approved must still hold. The
         // staging folder of this run is not a leftover.
         let mut now = observe()?;
@@ -128,25 +151,26 @@ pub(super) fn apply(
         }
         .change(&plan)
     });
-    let after = observe().map_err(|refusal| {
-        refused(
-            &refusal.code,
-            format!(
+    let observe_after = || {
+        observe().map_err(|mut refusal| {
+            refusal.message = format!(
                 "Skills may have changed, but AIRK cannot read the folder now. List them again. {}",
                 refusal.message
-            ),
-        )
-    });
+            );
+            refusal
+        })
+    };
+    let after = observe_after();
     // After a fault here the staging folder stays, and the list still names it.
     if let Ok(after) = &after {
-        let _ = stage.clear(&scene.left, after, &plan, changed.as_ref().ok());
+        let _ = stage.clear(&left, after, &steps, changed.as_ref().ok());
     }
-    let attempts = changed?;
-    drop(after?);
+    let attempts = changed.map_err(ApplyFailure::AfterWrite)?;
+    drop(after.map_err(ApplyFailure::AfterWrite)?);
     Ok(answer(
-        &observe()?,
+        &observe_after().map_err(ApplyFailure::AfterWrite)?,
         operation.action,
-        &selected(&plan),
+        &selected,
         &attempts,
     ))
 }
@@ -230,20 +254,20 @@ struct Stage {
 impl Stage {
     /// The list names the folder before it exists. A stop at any later moment
     /// leaves it listed.
-    fn create(scene: &Scene<'_>) -> Result<Self> {
+    fn create(scene: &Scene<'_>, records: &Records) -> Result<Self> {
         let parent = scene.stage_parent()?;
         let name = new_stage_name()?;
         let path = shown(&parent.path.join(&name));
         let mut left = scene.left.clone();
         left.push(path.clone());
-        scene.records.write_left(&left)?;
+        records.write_left(&left)?;
         reached(Moment::Listed)?;
         let dir = parent.make(&name).inspect_err(|error| {
             // Certainly somebody else's folder. After any other fault AIRK's
             // own may stand there.
             let error = error.downcast_ref::<io::Error>();
             if error.is_some_and(|error| error.kind() == io::ErrorKind::AlreadyExists) {
-                let _ = scene.records.write_left(&scene.left);
+                let _ = records.write_left(&scene.left);
             }
         })?;
         reached(Moment::StageCreated)?;
@@ -279,11 +303,11 @@ impl Stage {
         self,
         left: &[String],
         after: &Scene<'_>,
-        plan: &Plan<'_>,
+        steps: &[(SkillPlan, Seen)],
         attempts: Option<&Attempts>,
     ) -> Result<()> {
         reached(Moment::BeforeCleanup)?;
-        for (plan, seen) in &plan.steps {
+        for (plan, seen) in steps {
             let name = &seen.row.name;
             if !changes(*plan) {
                 continue;

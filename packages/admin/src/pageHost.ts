@@ -6,9 +6,13 @@
 import type { Opening } from '../../ui/src/evidence/host';
 import type { Shell } from '../../ui/src/evidence/host';
 import { pathOf } from './address';
+import { call, type CallResult } from './api';
 import type { Go } from './navigation';
+import { CALLS } from './operations';
 import { openWorkbenchWith } from './workbenchOpening';
 
+/** One request with its body of the contract. The answer is the one that the service or the program gives. */
+export type SkillCalls = Readonly<Record<'list' | 'preview' | 'apply' | 'compare', (body: object, signal?: AbortSignal) => Promise<CallResult>>>;
 export type PageHost = {
   /** An editor has no browser sign-in, and its links have no address. */
   kind: 'browser' | 'editor';
@@ -18,6 +22,10 @@ export type PageHost = {
   copy(text: string): Promise<boolean>;
   /** False when the file was not saved, also when the person cancelled. */
   saveText(name: string, text: string): Promise<boolean>;
+  /** The requests for personal skills. Null while this program has no way for them. */
+  skills: SkillCalls | null;
+  /** Only in an editor: opens Admin in the browser, for what needs its sign-in. */
+  openBrowser?(): void;
 };
 
 const browser: PageHost = {
@@ -29,6 +37,10 @@ const browser: PageHost = {
     link.href = address; link.download = name; link.click();
     setTimeout(() => URL.revokeObjectURL(address), 60_000);
     return true;
+  },
+  skills: {
+    list: (body, signal) => call(CALLS.skillsList, body, signal), preview: (body, signal) => call(CALLS.skillsPreview, body, signal),
+    apply: (body, signal) => call(CALLS.skillsApply, body, signal), compare: (body, signal) => call(CALLS.skillsCompare, body, signal),
   },
 };
 

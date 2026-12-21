@@ -10,6 +10,7 @@ mod native;
 mod operations;
 mod peer;
 mod secrets;
+mod skills;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +23,7 @@ pub(crate) use evidence::{ReplyDelivery, SessionHolds};
 pub use local::BrowserCatalog;
 pub use native::{NativeDispatch, NativeDispatchCheck, NativeServiceLive};
 pub(crate) use peer::ConnectionPeer;
+pub use skills::BrowserSkills;
 
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
@@ -143,6 +145,7 @@ pub struct AdminPlane {
     browser_access: access::BrowserAccess,
     browser_catalog: Option<BrowserCatalog>,
     browser_evidence: Option<BrowserEvidence>,
+    browser_skills: Option<BrowserSkills>,
     delivery_guard_factory: Option<airk_mcp::read_attempt::ReadDeliveryGuardFactory>,
     read_parent: Option<airk_mcp::read_attempt::ReadAttemptContext>,
 }
@@ -245,6 +248,7 @@ impl AdminPlane {
             browser_access: access::BrowserAccess::default(),
             browser_catalog: None,
             browser_evidence: None,
+            browser_skills: None,
             delivery_guard_factory: None,
             read_parent: None,
         }
@@ -436,6 +440,19 @@ impl AdminPlane {
                     (_, None) => refusal(AdminCode::AdminSessionInvalid),
                 }
             }
+            Route::Call { operation } if skills::is_skills(&operation) => {
+                match (
+                    read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await,
+                    session,
+                ) {
+                    (Ok(body), Some(session)) => self
+                        .skills(&operation, &body, session)
+                        .await
+                        .unwrap_or_else(refusal),
+                    (Err(code), _) => refusal(code),
+                    (_, None) => refusal(AdminCode::AdminSessionInvalid),
+                }
+            }
             Route::Call { operation } if is_evidence(&operation) => {
                 match (
                     read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await,
@@ -460,6 +477,24 @@ impl AdminPlane {
                 }
             }
         }
+    }
+
+    /// The reviewed table has this row for the plane's own handler.
+    fn require_local_row(
+        &self,
+        operation: &str,
+        authorization: contract::Authorization,
+    ) -> Result<(), AdminCode> {
+        let row = operations::table()
+            .map_err(|_| AdminCode::AdminInternal)?
+            .admin_row(operation)
+            .ok_or(AdminCode::AdminOperationUnknown)?;
+        if operations::served(&row.method) != Served::Local
+            || !row.authorization.contains(&authorization)
+        {
+            return Err(AdminCode::AdminInternal);
+        }
+        Ok(())
     }
 
     fn admit_admin_request(&self) -> Result<AdminRequestPermit, AdminCode> {
@@ -1085,7 +1120,7 @@ fn is_evidence(operation: &str) -> bool {
 fn needs_session(route: &Route) -> bool {
     match route {
         Route::Opening => true,
-        Route::Call { operation } => is_evidence(operation),
+        Route::Call { operation } => is_evidence(operation) || skills::is_skills(operation),
         _ => false,
     }
 }

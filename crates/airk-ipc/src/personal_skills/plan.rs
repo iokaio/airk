@@ -88,7 +88,8 @@ impl<'a> Scene<'a> {
     pub fn observe(of: &'a PersonalSkills<'_>, asked: SkillFolder) -> Result<Self, SkillRefusal> {
         let profile = &of.profile;
         let (path, chosen_by) = profile.folder(asked.client, asked.shared)?;
-        let home = locate(&profile.home)?;
+        let mut handles = airk_process::directory::DirectoryHandles::default();
+        let home = locate(&profile.home, &mut handles)?;
         if !home.missing.is_empty() {
             return Err(refused(
                 "skill_folder_unavailable",
@@ -96,14 +97,14 @@ impl<'a> Scene<'a> {
             ));
         }
         let home = home.nearest;
-        let at = locate(&path)?;
+        let at = locate(&path, &mut handles)?;
         at.require_unshared(&home)?;
         let same = |other: &Located| other.path == at.path;
         let mut looked_at = BTreeMap::new();
         let mut is_this = |path: PathBuf| {
-            *looked_at
-                .entry(path)
-                .or_insert_with_key(|path| locate(path).is_ok_and(|other| same(&other)))
+            *looked_at.entry(path).or_insert_with_key(|path| {
+                locate(path, &mut handles).is_ok_and(|other| same(&other))
+            })
         };
         let readers = SkillClient::ALL
             .into_iter()
@@ -116,7 +117,7 @@ impl<'a> Scene<'a> {
         let mut not_checked = Vec::new();
         for (path, wins) in profile.read_by(asked.client) {
             // A folder that is missing has no copy, whoever could create one.
-            match locate(&path) {
+            match locate(&path, &mut handles) {
                 Ok(other) if same(&other) || !other.missing.is_empty() => {}
                 Ok(other) if other.require_unshared(&home).is_ok() => {
                     others.push((other.nearest, wins));

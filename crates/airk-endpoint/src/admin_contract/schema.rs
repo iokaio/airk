@@ -66,6 +66,18 @@ pub fn document() -> serde_json::Value {
     root::<airk_core::agent_workspace::WorkspaceScopeDefaultRequest>(&mut generator, &mut roots);
     root::<airk_core::agent_workspace::WorkspaceScopeDefaultsResult>(&mut generator, &mut roots);
     root::<airk_core::combined_reads::query_scope::IndexWatchState>(&mut generator, &mut roots);
+    // After the 1.9 skill types above, which leave with their screens. Until then
+    // the parts of these that share a name with them get a number.
+    use airk_core::personal_skills as skills;
+    root::<skills::SkillFolder>(&mut generator, &mut roots);
+    root::<skills::SkillOperation>(&mut generator, &mut roots);
+    root::<skills::SkillApply>(&mut generator, &mut roots);
+    root::<skills::SkillCompare>(&mut generator, &mut roots);
+    root::<skills::SkillInventory>(&mut generator, &mut roots);
+    root::<skills::SkillReview>(&mut generator, &mut roots);
+    root::<skills::SkillResult>(&mut generator, &mut roots);
+    root::<skills::SkillComparison>(&mut generator, &mut roots);
+    root::<skills::SkillRefusal>(&mut generator, &mut roots);
     let definitions: std::collections::BTreeMap<String, serde_json::Value> = generator
         .definitions()
         .iter()

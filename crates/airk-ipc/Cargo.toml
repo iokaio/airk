@@ -13,7 +13,7 @@ publish.workspace = true
 # transport needs it). The edge gate (scripts/dev/boundary-exceptions.json)
 # enforces the list.
 [features]
-test-i4-fixture = ["airk-process/test-i4-fixture"]
+test-i4-fixture = ["airk-process/test-i4-fixture", "test-support"]
 test-support = []
 
 [dependencies]

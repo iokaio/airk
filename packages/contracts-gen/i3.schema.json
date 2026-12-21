@@ -1038,6 +1038,870 @@
       ],
       "type": "object"
     },
+    "SkillAction": {
+      "enum": [
+        "install",
+        "update",
+        "remove"
+      ],
+      "type": "string"
+    },
+    "SkillApply": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/SkillAction"
+        },
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "confirm": {
+          "description": "The client's name, for a removal.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "request_id": {
+          "description": "The identity of the review that the user approved.",
+          "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/SkillSelection"
+        },
+        "shared": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "client",
+        "action",
+        "selection",
+        "request_id"
+      ],
+      "type": "object"
+    },
+    "SkillChange": {
+      "additionalProperties": false,
+      "properties": {
+        "plan": {
+          "$ref": "#/$defs/SkillPlan"
+        },
+        "skill": {
+          "$ref": "#/$defs/SkillRow"
+        }
+      },
+      "required": [
+        "plan",
+        "skill"
+      ],
+      "type": "object"
+    },
+    "SkillChecks": {
+      "additionalProperties": false,
+      "description": "Three separate facts. Files on the disk prove neither of the others.",
+      "properties": {
+        "client_discovery": {
+          "$ref": "#/$defs/SkillFact"
+        },
+        "files": {
+          "$ref": "#/$defs/SkillFact"
+        },
+        "verified_read": {
+          "$ref": "#/$defs/SkillFact"
+        }
+      },
+      "required": [
+        "files",
+        "client_discovery",
+        "verified_read"
+      ],
+      "type": "object"
+    },
+    "SkillClient": {
+      "description": "A client whose personal skill folder its vendor documents.",
+      "enum": [
+        "codex",
+        "claude",
+        "vscode",
+        "copilot",
+        "grok",
+        "antigravity"
+      ],
+      "type": "string"
+    },
+    "SkillCompare": {
+      "additionalProperties": false,
+      "properties": {
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "name": {
+          "type": "string"
+        },
+        "shared": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "client",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SkillComparedFile": {
+      "additionalProperties": false,
+      "description": "One file of a comparison. A text is absent when the file is missing, too\nlarge for a skill or not text, and when `omitted` says so.",
+      "properties": {
+        "local_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "omitted": {
+          "description": "A text was left out because the comparison reached its size limit.",
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "release_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SkillFileState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when both files are equal."
+        }
+      },
+      "required": [
+        "path",
+        "omitted"
+      ],
+      "type": "object"
+    },
+    "SkillComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "$ref": "#/$defs/SkillDestination"
+        },
+        "files": {
+          "description": "Empty when the entry cannot be compared; the skill's reason says why.",
+          "items": {
+            "$ref": "#/$defs/SkillComparedFile"
+          },
+          "type": "array"
+        },
+        "release": {
+          "type": "string"
+        },
+        "skill": {
+          "$ref": "#/$defs/SkillRow"
+        }
+      },
+      "required": [
+        "release",
+        "destination",
+        "skill",
+        "files"
+      ],
+      "type": "object"
+    },
+    "SkillDestination": {
+      "additionalProperties": false,
+      "description": "The folder of one inventory, review or result.",
+      "properties": {
+        "chosen_by": {
+          "$ref": "#/$defs/SkillFolderSource"
+        },
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "not_checked": {
+          "description": "Other folders that this client reads and that AIRK did not look into,\nbecause another account can change them or a link leads there.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "readers": {
+          "description": "The known clients that read this folder. Others may read it too.",
+          "items": {
+            "$ref": "#/$defs/SkillClient"
+          },
+          "type": "array"
+        },
+        "shared": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "client",
+        "shared",
+        "path",
+        "chosen_by",
+        "exists",
+        "readers",
+        "not_checked"
+      ],
+      "type": "object"
+    },
+    "SkillFact": {
+      "description": "Whether AIRK knows one of the three facts about an installed skill.",
+      "oneOf": [
+        {
+          "enum": [
+            "verified"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "needs_review",
+          "description": "Something must be looked at first.",
+          "type": "string"
+        },
+        {
+          "const": "not_observed",
+          "description": "AIRK cannot see it. The user checks it in the client.",
+          "type": "string"
+        }
+      ]
+    },
+    "SkillFileRow": {
+      "additionalProperties": false,
+      "description": "A file that differs from AIRK's receipt, or from the release when there is\nno receipt.",
+      "properties": {
+        "path": {
+          "description": "Relative to the skill's folder, with `/`.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/SkillFileState"
+        }
+      },
+      "required": [
+        "path",
+        "state"
+      ],
+      "type": "object"
+    },
+    "SkillFileState": {
+      "enum": [
+        "changed",
+        "missing",
+        "extra"
+      ],
+      "type": "string"
+    },
+    "SkillFolder": {
+      "additionalProperties": false,
+      "description": "One known folder.",
+      "properties": {
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "shared": {
+          "default": false,
+          "description": "`~/.agents/skills` instead of the client's own folder.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "client"
+      ],
+      "type": "object"
+    },
+    "SkillFolderSource": {
+      "description": "Why the folder is where it is.",
+      "enum": [
+        "default",
+        "CLAUDE_CONFIG_DIR",
+        "COPILOT_HOME"
+      ],
+      "type": "string"
+    },
+    "SkillInventory": {
+      "additionalProperties": false,
+      "properties": {
+        "checks": {
+          "$ref": "#/$defs/SkillChecks"
+        },
+        "destination": {
+          "$ref": "#/$defs/SkillDestination"
+        },
+        "left_behind": {
+          "description": "Staging folders that a run left when it stopped or could not clear up.\nThey can hold copies of skills that AIRK moved there, and AIRK does not\ntouch them again. A path goes away when nothing stands there.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "release": {
+          "type": "string"
+        },
+        "running": {
+          "description": "An AIRK program of this account is changing skills now. A path in\n`left_behind` can then be the one that it is using.",
+          "type": "boolean"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/SkillRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "release",
+        "destination",
+        "skills",
+        "running",
+        "left_behind",
+        "checks"
+      ],
+      "type": "object"
+    },
+    "SkillOperation": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/SkillAction"
+        },
+        "client": {
+          "$ref": "#/$defs/SkillClient"
+        },
+        "selection": {
+          "$ref": "#/$defs/SkillSelection"
+        },
+        "shared": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "client",
+        "action",
+        "selection"
+      ],
+      "type": "object"
+    },
+    "SkillOtherCopy": {
+      "additionalProperties": false,
+      "description": "The same skill name in another folder that this client reads.",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "wins": {
+          "$ref": "#/$defs/SkillPrecedence"
+        }
+      },
+      "required": [
+        "path",
+        "wins"
+      ],
+      "type": "object"
+    },
+    "SkillOutcome": {
+      "oneOf": [
+        {
+          "enum": [
+            "installed",
+            "updated",
+            "removed",
+            "unchanged",
+            "kept",
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "pending",
+          "description": "Not attempted, because an earlier skill failed or the session ended.",
+          "type": "string"
+        }
+      ]
+    },
+    "SkillOutcomeCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "failed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "installed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kept": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pending": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unchanged": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "updated": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "installed",
+        "updated",
+        "removed",
+        "unchanged",
+        "kept",
+        "failed",
+        "pending"
+      ],
+      "type": "object"
+    },
+    "SkillOutcomeRow": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SkillRefusal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the skill failed. A skill that did change can have one too, when\nthe disk did not confirm that the change is durable."
+        },
+        "outcome": {
+          "$ref": "#/$defs/SkillOutcome",
+          "description": "Read from the disk after the change."
+        },
+        "skill": {
+          "$ref": "#/$defs/SkillRow",
+          "description": "Read from the disk after the change."
+        }
+      },
+      "required": [
+        "outcome",
+        "skill"
+      ],
+      "type": "object"
+    },
+    "SkillPlan": {
+      "description": "What a review would do with one selected skill.",
+      "oneOf": [
+        {
+          "enum": [
+            "install",
+            "update",
+            "remove"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unchanged",
+          "description": "The skill already has the requested state.",
+          "type": "string"
+        },
+        {
+          "const": "kept",
+          "description": "The skill does not have the requested state and is left alone.",
+          "type": "string"
+        }
+      ]
+    },
+    "SkillPlanCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "install": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kept": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "remove": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unchanged": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "update": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "install",
+        "update",
+        "remove",
+        "unchanged",
+        "kept"
+      ],
+      "type": "object"
+    },
+    "SkillPrecedence": {
+      "description": "Which of two copies with one name the client uses.",
+      "enum": [
+        "this",
+        "other",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "SkillReason": {
+      "oneOf": [
+        {
+          "const": "linked",
+          "description": "The entry is a link or another redirection.",
+          "type": "string"
+        },
+        {
+          "const": "unreadable",
+          "description": "The entry could not be read completely.",
+          "type": "string"
+        },
+        {
+          "const": "writable_by_others",
+          "description": "Another account can change the folder or a file in it.",
+          "type": "string"
+        },
+        {
+          "const": "not_a_folder",
+          "description": "The entry is not a folder.",
+          "type": "string"
+        },
+        {
+          "const": "no_receipt",
+          "description": "AIRK has no receipt for this folder.",
+          "type": "string"
+        },
+        {
+          "const": "receipt_unreadable",
+          "description": "The receipt exists and cannot be read, so it proves nothing.",
+          "type": "string"
+        },
+        {
+          "const": "newer_release",
+          "description": "A later AIRK installed this copy.",
+          "type": "string"
+        },
+        {
+          "const": "not_in_release",
+          "description": "AIRK installed it, and this release has no skill of this name.",
+          "type": "string"
+        }
+      ]
+    },
+    "SkillRefusal": {
+      "additionalProperties": false,
+      "description": "Why nothing was done. The code is stable, the message is not.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "retryable": {
+          "description": "The same request may succeed later without a change.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "type": "object"
+    },
+    "SkillResult": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/SkillAction"
+        },
+        "checks": {
+          "$ref": "#/$defs/SkillChecks"
+        },
+        "complete": {
+          "description": "Every selected skill has the requested state, and none failed.",
+          "type": "boolean"
+        },
+        "counts": {
+          "$ref": "#/$defs/SkillOutcomeCounts"
+        },
+        "destination": {
+          "$ref": "#/$defs/SkillDestination"
+        },
+        "left_behind": {
+          "description": "As in the inventory.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "release": {
+          "type": "string"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/SkillOutcomeRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "action",
+        "release",
+        "destination",
+        "results",
+        "counts",
+        "complete",
+        "left_behind",
+        "checks"
+      ],
+      "type": "object"
+    },
+    "SkillReview": {
+      "additionalProperties": false,
+      "description": "The exact proposal. Computing it writes nothing.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/SkillAction"
+        },
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/SkillChange"
+          },
+          "type": "array"
+        },
+        "confirm": {
+          "description": "What the user must type for a removal.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "counts": {
+          "$ref": "#/$defs/SkillPlanCounts"
+        },
+        "destination": {
+          "$ref": "#/$defs/SkillDestination"
+        },
+        "expires_at_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_behind": {
+          "description": "As in the inventory.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "release": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "expires_at_unix_ms",
+        "action",
+        "release",
+        "destination",
+        "changes",
+        "counts",
+        "left_behind"
+      ],
+      "type": "object"
+    },
+    "SkillRow": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/SkillFileRow"
+          },
+          "type": "array"
+        },
+        "installed_release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "managed": {
+          "description": "An unchanged copy that AIRK installed. Only such a copy can be updated\nor removed.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "other_copies": {
+          "items": {
+            "$ref": "#/$defs/SkillOtherCopy"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SkillReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recommended": {
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/SkillState"
+        }
+      },
+      "required": [
+        "name",
+        "recommended",
+        "state",
+        "managed",
+        "files",
+        "other_copies"
+      ],
+      "type": "object"
+    },
+    "SkillSelection": {
+      "description": "Which skills an operation covers. For an update or a removal, `all` and\n`recommended` cover only skills that AIRK installed in this folder.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "all",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "recommended",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "names",
+              "type": "string"
+            },
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "names"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SkillState": {
+      "description": "What stands in the folder under one skill's name.",
+      "oneOf": [
+        {
+          "enum": [
+            "missing"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "current",
+          "description": "The files equal this release.",
+          "type": "string"
+        },
+        {
+          "const": "older",
+          "description": "AIRK's own unchanged copy, with other files than this release.",
+          "type": "string"
+        },
+        {
+          "const": "modified",
+          "description": "AIRK's own copy, which someone changed.",
+          "type": "string"
+        },
+        {
+          "const": "conflicting",
+          "description": "Something that AIRK did not install.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported",
+          "description": "Something that AIRK does not judge or change; see the reason.",
+          "type": "string"
+        }
+      ]
+    },
     "SuccessEnvelope": {
       "additionalProperties": false,
       "properties": {
@@ -1750,7 +2614,16 @@
     "SettingsApply",
     "WorkspaceScopeDefaultRequest",
     "WorkspaceScopeDefaultsResult",
-    "IndexWatchState"
+    "IndexWatchState",
+    "SkillFolder",
+    "SkillOperation",
+    "SkillApply",
+    "SkillCompare",
+    "SkillInventory",
+    "SkillReview",
+    "SkillResult",
+    "SkillComparison",
+    "SkillRefusal"
   ],
   "title": "airk admin I3 contract"
 }

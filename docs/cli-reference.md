@@ -60,6 +60,7 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk service status`](#airk-service-status)
 - [`airk service stop`](#airk-service-stop)
 - [`airk skills`](#airk-skills)
+- [`airk skills compare`](#airk-skills-compare)
 - [`airk skills guide`](#airk-skills-guide)
 - [`airk skills install`](#airk-skills-install)
 - [`airk skills list`](#airk-skills-list)
@@ -1631,12 +1632,40 @@ Usage: airk skills <COMMAND>
 Commands:
   list     List the skills of this release, or their state in a client's personal folder. Changes nothing
   show     Show what a skill does, its complete guide or its files. Changes nothing
+  compare  Compare the files of a skill in a client's personal folder with this release. Changes nothing
   guide    Print how to add, check and remove a client's skills by hand. Changes nothing
   install  Add skills that the client's personal folder does not have yet
   update   Replace unchanged copies that an earlier AIRK installed
   remove   Remove unchanged copies that AIRK installed
 
 Options:
+  -h, --help
+          Print help
+```
+
+## airk skills compare
+
+```text
+Compare the files of a skill in a client's personal folder with this release. Changes nothing
+
+Usage: airk skills compare [OPTIONS] <CLIENT> <NAME>
+
+Arguments:
+  <CLIENT>
+          The client whose personal folder has the skill
+
+          [possible values: codex, claude, vscode, copilot, grok, antigravity]
+
+  <NAME>
+          The exact name, such as airk-review
+
+Options:
+      --shared
+          Look into ~/.agents/skills, which several clients read
+
+      --json
+          Write one airk.cli/1 JSON document to stdout
+
   -h, --help
           Print help
 ```

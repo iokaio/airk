@@ -523,6 +523,11 @@ def operations():
     # The signed-in browser reads as the owner: no other loopback route may name a base.
     for operation, method in (("evidence.read", "EvidenceRead"), ("evidence.locations", "LocationTree")):
         yield row(operation, method, "evidence", ["admin"], "read", "read", read_e, local_read=True)
+    # Personal skills belong to the signed-in browser: no pipe, session or program route has them.
+    for operation, method in (("skills.list", "SkillsList"), ("skills.preview", "SkillsPreview"),
+                              ("skills.compare", "SkillsCompare")):
+        yield row(operation, method, "management", ["admin"], "read", "read", read_m, local_read=True)
+    yield row("skills.apply", "SkillsApply", "management", ["admin"], "mutation", "operation_digest", digest)
     management_operations = [
         ("indexes.prepare_storage", "PrepareStorage", LOCAL, "mutation", "natural", natural),
         ("indexes.register", "Register", LOCAL, "mutation", "natural", natural),

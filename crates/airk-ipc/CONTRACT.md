@@ -139,6 +139,13 @@ decoding. It is refused before dispatch. [Decision 177](../../docs/campaigns/wor
 
 ## Personal skills
 
+The session and approval are rechecked under the account lock before any
+records are prepared or files staged. A refusal during this check means that
+the operation made no writes. The session is checked again after staging and
+at the visible write boundaries. After writes may have begun, an apply error
+carries a distinct internal outcome. The browser checks current inventory to
+recover that outcome.
+
 `personal_skills` is the only code that writes the skills of this release into
 a client's personal folder. It installs, updates and removes. The request and
 result types are in `airk_core::personal_skills`, and the skill files come from
@@ -330,7 +337,9 @@ staging folder of AIRK. No record holds skill text. The older
 
 **Tests.** `Profile::of_account` fails in a build with `test` or the feature
 `test-support`. Such a build takes a private profile folder as an argument, and
-it panics if a client folder would be outside it.
+it panics if a client folder would be outside it. When an isolated I4 fixture
+root is selected, `Profile::of_account` gives `<root>/profile` instead, so a
+private service and its console see the same folder. It reads no variable then.
 
 ## Interface
 

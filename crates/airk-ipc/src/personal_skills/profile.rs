@@ -22,10 +22,15 @@ impl Profile {
     /// system names it. `HOME` and `USERPROFILE` do not decide.
     ///
     /// A test build cannot reach a real profile: this refuses there, so a
-    /// test that forgot to pass a private profile fails.
+    /// test that forgot to pass a private profile fails. The disposable I4
+    /// installation has a private profile of its own.
     pub fn of_account() -> Result<Self, SkillRefusal> {
         #[cfg(any(test, feature = "test-support"))]
         {
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            if let Some(root) = airk_process::user_folders::i4_fixture_root() {
+                return Ok(Self::private(root.join("profile")));
+            }
             Err(refused(
                 "skill_folder_unavailable",
                 "A test build never opens the real profile. Pass a private profile.",

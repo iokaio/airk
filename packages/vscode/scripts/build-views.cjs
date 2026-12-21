@@ -60,7 +60,7 @@ const helpBytes = (native = nativeHelpContent()) =>
 
 /** What a page may contain: its own folder, the messages, the shared pages and Preact. Host code has no place there. */
 const PAGE_INPUTS = [/^src\/webviews\/[A-Za-z]+\.(?:tsx?|css)$/, 'src/views/protocol.ts', 'src/setup/view.ts',
-    '../contracts-gen/i3.routes.ts', /^\.\.\/admin\/src\/.+\.(?:tsx?|css)$/, /^\.\.\/ui\/src\/.+\.(?:ts|css)$/, /^node_modules\/preact\//];
+    '../contracts-gen/i3.routes.ts', '../../crates/airk-core/src/skill_catalog/release/catalog.json', /^\.\.\/admin\/src\/.+\.(?:tsx?|css)$/, /^\.\.\/ui\/src\/.+\.(?:ts|css)$/, /^node_modules\/preact\//];
 const HOST_MARKERS = ['node:child_process', 'class Page ', 'class AirkWindow', 'class AdminUiHost', 'class ServiceClient', 'class RuntimeHost'];
 function checkInputs(name, metafile, allowed) {
     for (const input of Object.keys(metafile.inputs)) {

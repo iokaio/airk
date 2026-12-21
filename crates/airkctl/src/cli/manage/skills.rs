@@ -16,10 +16,10 @@ use crate::contract::{
 };
 use airk_core::{
     personal_skills::{
-        SkillAction, SkillApply, SkillClient, SkillDestination, SkillFileState, SkillFolder,
-        SkillFolderSource, SkillInventory, SkillOperation, SkillOutcome, SkillOutcomeRow,
-        SkillPlan, SkillPrecedence, SkillReason, SkillRefusal, SkillResult, SkillReview, SkillRow,
-        SkillSelection, SkillState,
+        SkillAction, SkillApply, SkillClient, SkillCompare, SkillComparison, SkillDestination,
+        SkillFileState, SkillFolder, SkillFolderSource, SkillInventory, SkillOperation,
+        SkillOutcome, SkillOutcomeRow, SkillPlan, SkillPrecedence, SkillReason, SkillRefusal,
+        SkillResult, SkillReview, SkillRow, SkillSelection, SkillState,
     },
     skill_catalog::{Skill, SkillCatalog, catalog},
 };
@@ -58,6 +58,19 @@ pub(in crate::cli) enum SkillsCommand {
         /// Print the text of every file of the skill.
         #[arg(long)]
         files: bool,
+        #[command(flatten)]
+        output: JsonOutput,
+    },
+    /// Compare the files of a skill in a client's personal folder with this release. Changes nothing.
+    Compare {
+        /// The client whose personal folder has the skill.
+        #[arg(value_parser = client_name())]
+        client: SkillClient,
+        /// The exact name, such as airk-review.
+        name: String,
+        /// Look into ~/.agents/skills, which several clients read.
+        #[arg(long)]
+        shared: bool,
         #[command(flatten)]
         output: JsonOutput,
     },
@@ -171,6 +184,7 @@ impl SkillsCommand {
         match self {
             Self::List { .. } => "skills list",
             Self::Show { .. } => "skills show",
+            Self::Compare { .. } => "skills compare",
             Self::Guide { .. } => "skills guide",
             Self::Install(_) => "skills install",
             Self::Update(_) => "skills update",
@@ -180,9 +194,10 @@ impl SkillsCommand {
 
     const fn output(&self) -> JsonOutput {
         match self {
-            Self::List { output, .. } | Self::Show { output, .. } | Self::Guide { output, .. } => {
-                *output
-            }
+            Self::List { output, .. }
+            | Self::Show { output, .. }
+            | Self::Compare { output, .. }
+            | Self::Guide { output, .. } => *output,
             Self::Install(command) | Self::Update(command) | Self::Remove(command) => {
                 command.output
             }
@@ -235,6 +250,22 @@ fn run_for(
         SkillsCommand::Show {
             name, guide, files, ..
         } => show(&name, guide, files),
+        SkillsCommand::Compare {
+            client,
+            name,
+            shared,
+            ..
+        } => personal()
+            .and_then(|skills| {
+                skills
+                    .compare(&SkillCompare {
+                        client,
+                        shared,
+                        name,
+                    })
+                    .map_err(failure)
+            })
+            .and_then(|found| Answer::new(value(&found)?, comparison_text(&found))),
         SkillsCommand::Guide {
             client,
             name,
@@ -682,14 +713,7 @@ fn state_text(row: &SkillRow) -> String {
             .files
             .iter()
             .take(SHOWN)
-            .map(|file| {
-                let state = match file.state {
-                    SkillFileState::Changed => "changed",
-                    SkillFileState::Missing => "missing",
-                    SkillFileState::Extra => "extra",
-                };
-                format!("{} {state}", literal(&file.path))
-            })
+            .map(|file| format!("{} {}", literal(&file.path), file_text(file.state)))
             .collect();
         let _ = write!(text, " ({}", files.join(", "));
         if let Some(more) = row.files.len().checked_sub(SHOWN).filter(|more| *more > 0) {
@@ -697,6 +721,31 @@ fn state_text(row: &SkillRow) -> String {
         }
         text.push(')');
     }
+    text
+}
+
+const fn file_text(state: SkillFileState) -> &'static str {
+    match state {
+        SkillFileState::Changed => "changed",
+        SkillFileState::Missing => "missing",
+        SkillFileState::Extra => "extra",
+    }
+}
+
+/// The state of each file. The texts of both sides are only in JSON.
+fn comparison_text(found: &SkillComparison) -> String {
+    let mut text = format!("AIRK {}\n", found.release) + &destination_text(&found.destination);
+    let name = literal(&found.skill.name);
+    let _ = writeln!(text, "\n  {name:<20}{}", state_text(&found.skill));
+    for file in &found.files {
+        let state = match file.state {
+            Some(state) => file_text(state),
+            None if found.skill.state == SkillState::Missing => "in this release",
+            None => "the same",
+        };
+        let _ = writeln!(text, "    {:<18}{state}", literal(&file.path));
+    }
+    text.push_str("\nWith --json you get the text of both sides.\n");
     text
 }
 

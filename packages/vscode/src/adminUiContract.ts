@@ -3,8 +3,11 @@
 //! packages/admin names the operations. Native bodies pass through unread.
 import { CALLS } from './adminCalls';
 
-/** Operations of the shared pages that a view asks through the evidence relay, never as an Admin call. */
-export const WITHHELD: ReadonlySet<string> = new Set(['evidence.read', 'evidence.locations']);
+/**
+ * Operations of the shared pages that a view never sends as an Admin call: it asks for evidence through the evidence
+ * relay, and personal skills are changed only by a signed-in browser.
+ */
+export const WITHHELD: ReadonlySet<string> = new Set(['evidence.read', 'evidence.locations', 'skills.list', 'skills.preview', 'skills.apply', 'skills.compare']);
 /** What a view may send as an Admin call. */
 export const OPERATIONS: ReadonlySet<string> = new Set(Object.values(CALLS).filter(operation => !WITHHELD.has(operation)));
 

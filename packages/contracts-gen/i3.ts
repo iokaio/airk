@@ -370,6 +370,295 @@ export type SettingsSection = {
     values: Record<string, unknown>;
 };
 
+export type SkillAction = "install" | "update" | "remove";
+
+export type SkillApply = {
+    action: SkillAction;
+    client: SkillClient;
+    /**
+     * The client's name, for a removal.
+     */
+    confirm?: string | null;
+    /**
+     * The identity of the review that the user approved.
+     */
+    request_id: string;
+    selection: SkillSelection;
+    shared?: boolean;
+};
+
+export type SkillChange = {
+    plan: SkillPlan;
+    skill: SkillRow;
+};
+
+/**
+ * Three separate facts. Files on the disk prove neither of the others.
+ */
+export type SkillChecks = {
+    client_discovery: SkillFact;
+    files: SkillFact;
+    verified_read: SkillFact;
+};
+
+/**
+ * A client whose personal skill folder its vendor documents.
+ */
+export type SkillClient = "codex" | "claude" | "vscode" | "copilot" | "grok" | "antigravity";
+
+export type SkillCompare = {
+    client: SkillClient;
+    name: string;
+    shared?: boolean;
+};
+
+/**
+ * One file of a comparison. A text is absent when the file is missing, too
+ * large for a skill or not text, and when `omitted` says so.
+ */
+export type SkillComparedFile = {
+    local_text?: string | null;
+    /**
+     * A text was left out because the comparison reached its size limit.
+     */
+    omitted: boolean;
+    path: string;
+    release_text?: string | null;
+    /**
+     * Absent when both files are equal.
+     */
+    state?: SkillFileState | null;
+};
+
+export type SkillComparison = {
+    destination: SkillDestination;
+    /**
+     * Empty when the entry cannot be compared; the skill's reason says why.
+     */
+    files: Array<SkillComparedFile>;
+    release: string;
+    skill: SkillRow;
+};
+
+/**
+ * The folder of one inventory, review or result.
+ */
+export type SkillDestination = {
+    chosen_by: SkillFolderSource;
+    client: SkillClient;
+    exists: boolean;
+    /**
+     * Other folders that this client reads and that AIRK did not look into,
+     * because another account can change them or a link leads there.
+     */
+    not_checked: Array<string>;
+    path: string;
+    /**
+     * The known clients that read this folder. Others may read it too.
+     */
+    readers: Array<SkillClient>;
+    shared: boolean;
+};
+
+/**
+ * Whether AIRK knows one of the three facts about an installed skill.
+ */
+export type SkillFact = "verified" | "needs_review" | "not_observed";
+
+/**
+ * A file that differs from AIRK's receipt, or from the release when there is
+ * no receipt.
+ */
+export type SkillFileRow = {
+    /**
+     * Relative to the skill's folder, with `/`.
+     */
+    path: string;
+    state: SkillFileState;
+};
+
+export type SkillFileState = "changed" | "missing" | "extra";
+
+/**
+ * One known folder.
+ */
+export type SkillFolder = {
+    client: SkillClient;
+    /**
+     * `~/.agents/skills` instead of the client's own folder.
+     */
+    shared?: boolean;
+};
+
+/**
+ * Why the folder is where it is.
+ */
+export type SkillFolderSource = "default" | "CLAUDE_CONFIG_DIR" | "COPILOT_HOME";
+
+export type SkillInventory = {
+    checks: SkillChecks;
+    destination: SkillDestination;
+    /**
+     * Staging folders that a run left when it stopped or could not clear up.
+     * They can hold copies of skills that AIRK moved there, and AIRK does not
+     * touch them again. A path goes away when nothing stands there.
+     */
+    left_behind: Array<string>;
+    release: string;
+    /**
+     * An AIRK program of this account is changing skills now. A path in
+     * `left_behind` can then be the one that it is using.
+     */
+    running: boolean;
+    skills: Array<SkillRow>;
+};
+
+export type SkillOperation = {
+    action: SkillAction;
+    client: SkillClient;
+    selection: SkillSelection;
+    shared?: boolean;
+};
+
+/**
+ * The same skill name in another folder that this client reads.
+ */
+export type SkillOtherCopy = {
+    path: string;
+    wins: SkillPrecedence;
+};
+
+export type SkillOutcome = "installed" | "updated" | "removed" | "unchanged" | "kept" | "failed" | "pending";
+
+export type SkillOutcomeCounts = {
+    failed: number;
+    installed: number;
+    kept: number;
+    pending: number;
+    removed: number;
+    unchanged: number;
+    updated: number;
+};
+
+export type SkillOutcomeRow = {
+    /**
+     * Why the skill failed. A skill that did change can have one too, when
+     * the disk did not confirm that the change is durable.
+     */
+    error?: SkillRefusal | null;
+    /**
+     * Read from the disk after the change.
+     */
+    outcome: SkillOutcome;
+    /**
+     * Read from the disk after the change.
+     */
+    skill: SkillRow;
+};
+
+/**
+ * What a review would do with one selected skill.
+ */
+export type SkillPlan = "install" | "update" | "remove" | "unchanged" | "kept";
+
+export type SkillPlanCounts = {
+    install: number;
+    kept: number;
+    remove: number;
+    unchanged: number;
+    update: number;
+};
+
+/**
+ * Which of two copies with one name the client uses.
+ */
+export type SkillPrecedence = "this" | "other" | "unknown";
+
+export type SkillReason = "linked" | "unreadable" | "writable_by_others" | "not_a_folder" | "no_receipt" | "receipt_unreadable" | "newer_release" | "not_in_release";
+
+/**
+ * Why nothing was done. The code is stable, the message is not.
+ */
+export type SkillRefusal = {
+    code: string;
+    message: string;
+    /**
+     * The same request may succeed later without a change.
+     */
+    retryable: boolean;
+};
+
+export type SkillResult = {
+    action: SkillAction;
+    checks: SkillChecks;
+    /**
+     * Every selected skill has the requested state, and none failed.
+     */
+    complete: boolean;
+    counts: SkillOutcomeCounts;
+    destination: SkillDestination;
+    /**
+     * As in the inventory.
+     */
+    left_behind: Array<string>;
+    release: string;
+    results: Array<SkillOutcomeRow>;
+};
+
+/**
+ * The exact proposal. Computing it writes nothing.
+ */
+export type SkillReview = {
+    action: SkillAction;
+    changes: Array<SkillChange>;
+    /**
+     * What the user must type for a removal.
+     */
+    confirm?: string | null;
+    counts: SkillPlanCounts;
+    destination: SkillDestination;
+    expires_at_unix_ms: number;
+    /**
+     * As in the inventory.
+     */
+    left_behind: Array<string>;
+    release: string;
+    request_id: string;
+};
+
+export type SkillRow = {
+    files: Array<SkillFileRow>;
+    installed_release?: string | null;
+    /**
+     * An unchanged copy that AIRK installed. Only such a copy can be updated
+     * or removed.
+     */
+    managed: boolean;
+    name: string;
+    other_copies: Array<SkillOtherCopy>;
+    reason?: SkillReason | null;
+    recommended: boolean;
+    state: SkillState;
+};
+
+/**
+ * Which skills an operation covers. For an update or a removal, `all` and
+ * `recommended` cover only skills that AIRK installed in this folder.
+ */
+export type SkillSelection = {
+    kind: "all";
+} | {
+    kind: "recommended";
+} | {
+    kind: "names";
+    names: Array<string>;
+};
+
+/**
+ * What stands in the folder under one skill's name.
+ */
+export type SkillState = "missing" | "current" | "older" | "modified" | "conflicting" | "unsupported";
+
 export type SuccessEnvelope = {
     ok: true;
     operation: string;

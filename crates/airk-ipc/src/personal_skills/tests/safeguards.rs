@@ -143,9 +143,13 @@ fn a_skill_that_was_not_attempted_is_not_cleared() {
         let ran = at(Moment::BeforeCleanup, 1, move || {
             fs::rename(live, stage_in(&agents).join("airk-beta.old")).unwrap();
         });
-        let asked = Cell::new(0);
-        let once = || asked.replace(asked.get() + 1) == 0;
-        let result = account.skills().apply(&request, &|| NOW, &once).unwrap();
+        // End the session when the first copy changes, regardless of how many
+        // preparation checks ran before it.
+        let permitted = || account.text("airk-alpha").as_deref() == Some(ALPHA_OLD);
+        let result = account
+            .skills()
+            .apply(&request, &|| NOW, &permitted)
+            .unwrap();
         no_hook();
         assert!(ran.get());
         assert_eq!(result.results[1].outcome, SkillOutcome::Pending);
@@ -621,6 +625,24 @@ fn everything_is_compared_again_after_the_preparation() {
     account.assert_settled();
 }
 
+#[test]
+fn an_expired_review_under_the_lock_is_a_refusal_before_the_first_write() {
+    let account = Account::new();
+    let request = account.approved(&operation(Install, alpha()));
+    let late = Rc::new(Cell::new(NOW));
+    let clock = late.clone();
+    at(Moment::Locked, 1, move || clock.set(NOW + 3_600_000));
+    let result = account
+        .skills()
+        .apply_with_outcome(&request, &|| late.get(), &|| true);
+    no_hook();
+    assert!(
+        matches!(result, Err(crate::personal_skills::ApplyFailure::Refused(error)) if error.code == "review_expired")
+    );
+    assert!(snapshot(&account.home).is_empty());
+    assert!(!account.state.join("personal-skills").exists());
+}
+
 // The session.
 
 #[test]
@@ -644,9 +666,30 @@ fn a_session_that_ends_during_the_preparation_changes_nothing() {
     // Not even a new empty folder.
     let account = Account::new();
     let request = account.approved(&operation(Install, alpha()));
-    let refusal = account.skills().apply(&request, &|| NOW, &|| false);
-    assert_eq!(refusal.unwrap_err().code, "skill_access_ended");
+    let staged = at(Moment::StageCreated, 1, || panic!("staging after sign-out"));
+    let refusal = account
+        .skills()
+        .apply_with_outcome(&request, &|| NOW, &|| false);
+    no_hook();
+    assert!(!staged.get());
+    assert!(
+        matches!(refusal, Err(crate::personal_skills::ApplyFailure::Refused(error)) if error.code == "skill_access_ended")
+    );
     assert_eq!(snapshot(&account.home).len(), 0);
+
+    let signed_in = Rc::new(Cell::new(true));
+    let session = signed_in.clone();
+    at(Moment::Staged, 1, move || session.set(false));
+    let before_write = account
+        .skills()
+        .apply_with_outcome(&request, &|| NOW, &|| signed_in.get());
+    no_hook();
+    assert!(
+        matches!(before_write, Err(crate::personal_skills::ApplyFailure::AfterWrite(error)) if error.code == "skill_access_ended")
+    );
+    assert_eq!(snapshot(&account.home).len(), 0);
+    account.assert_settled();
+
     // It ends between two missing folders.
     let signed_in = Rc::new(Cell::new(true));
     let session = signed_in.clone();
@@ -676,9 +719,13 @@ fn each_repeat_of_the_first_rename_needs_the_session() {
         .share_mode(1)
         .open(&file)
         .unwrap();
+    let renaming = Rc::new(Cell::new(false));
+    let armed = renaming.clone();
+    at(Moment::ReceiptWritten, 1, move || armed.set(true));
     let asked = Cell::new(0);
-    let once = || asked.replace(asked.get() + 1) == 0;
+    let once = || !renaming.get() || asked.replace(asked.get() + 1) == 0;
     let refusal = account.skills().apply(&request, &|| NOW, &once);
+    no_hook();
     assert_eq!(refusal.unwrap_err().code, "skill_access_ended");
     assert_eq!(asked.get(), 2);
     drop(open);
@@ -1084,4 +1131,31 @@ fn a_comparison_marks_missing_files_and_texts_that_it_leaves_out() {
     assert!(of("10.md").local_text.is_some() && !of("10.md").omitted);
     assert!(of("29.md").local_text.is_none() && of("29.md").omitted);
     assert!(of("40.bin").local_text.is_none() && !of("40.bin").omitted);
+}
+
+#[test]
+fn a_late_observation_failure_is_unknown_after_writes() {
+    for moment in [Moment::Changed, Moment::Ended] {
+        let account = before(Update);
+        let request = account.approved(&operation(Update, alpha()));
+        let left = account
+            .state_file("airk-alpha.json")
+            .with_file_name("_left.json");
+        let observed = at(moment, 1, move || {
+            fs::write(left, "invalid leftovers").unwrap()
+        });
+        let result = account
+            .skills()
+            .apply_with_outcome(&request, &|| NOW, &|| true);
+        no_hook();
+        assert!(observed.get(), "{moment:?}");
+        let Err(crate::personal_skills::ApplyFailure::AfterWrite(refusal)) = result else {
+            panic!("the error must describe an unknown outcome: {result:?}");
+        };
+        assert!(refusal.message.contains("Skills may have changed"));
+        assert_eq!(
+            account.text("airk-alpha").as_deref(),
+            Some("airk-alpha of 1.10.0\n")
+        );
+    }
 }

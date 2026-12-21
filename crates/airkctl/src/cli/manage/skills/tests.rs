@@ -117,6 +117,21 @@ fn run_alone(arguments: &[&str]) -> Ran {
     })
 }
 
+#[test]
+fn personal_skill_operations_are_not_mcp_commands() {
+    for operation in [
+        "skills.list",
+        "skills.preview",
+        "skills.apply",
+        "skills.compare",
+    ] {
+        let error = Cli::try_parse_from(["airk", "mcp", "call", operation])
+            .err()
+            .expect("the CLI must refuse the operation");
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    }
+}
+
 /// Every file below `root`, by its path with `/`.
 fn files(root: &Path) -> Vec<(String, Vec<u8>)> {
     let (mut found, mut folders) = (Vec::new(), vec![root.to_path_buf()]);
@@ -367,6 +382,48 @@ fn a_person_sees_the_change_and_decides() {
 
 /// A folder of the user stays. The command says so and fails, and the other
 /// skill is installed.
+/// Both sides are the exact bytes, and a name that AIRK does not know opens
+/// nothing.
+#[test]
+fn a_comparison_shows_both_sides_and_changes_nothing() {
+    let desk = Desk::new();
+    let (code, missing) = desk.json(&["compare", "codex", "airk-review"]);
+    assert_eq!(code, 0, "{missing}");
+    assert_eq!(missing["data"]["skill"]["state"], "missing");
+    let id = desk.preview(&["install", "codex", "airk-review"]);
+    let (code, _) = desk.json(&["install", "codex", "airk-review", "--apply", &id]);
+    assert_eq!(code, 0);
+    let folder = desk.folder().join("airk-review");
+    let released = fs::read_to_string(folder.join("SKILL.md")).unwrap();
+    fs::write(folder.join("SKILL.md"), "My words\n").unwrap();
+    fs::write(folder.join("notes.md"), "My notes\n").unwrap();
+    fs::create_dir(desk.folder().join("mine")).unwrap();
+    let before = files(&desk.home());
+
+    let (code, found) = desk.json(&["compare", "codex", "airk-review"]);
+    assert_eq!(code, 0, "{found}");
+    assert_eq!(found["command"], "skills compare");
+    let of = |path: &str| {
+        let mut rows = found["data"]["files"].as_array().unwrap().iter();
+        rows.find(|row| row["path"] == path).unwrap().clone()
+    };
+    assert_eq!(of("SKILL.md")["release_text"], released);
+    assert_eq!(of("SKILL.md")["local_text"], "My words\n");
+    assert_eq!(of("SKILL.md")["state"], "changed");
+    assert_eq!(of("notes.md")["local_text"], "My notes\n");
+    assert_eq!(of("notes.md")["state"], "extra");
+    let (code, text, _) = desk.run(&["compare", "codex", "airk-review"], None);
+    assert_eq!(code, 0);
+    assert!(text.contains("changed after AIRK installed it"), "{text}");
+    assert!(text.contains("notes.md"), "{text}");
+    assert!(!text.contains("My notes"), "{text}");
+
+    let (code, refused) = desk.json(&["compare", "codex", "mine"]);
+    assert_eq!((code, &refused["ok"]), (2, &json!(false)), "{refused}");
+    assert_eq!(refused["error"]["code"], "skill_name_unknown");
+    assert_eq!(files(&desk.home()), before);
+}
+
 #[test]
 fn an_incomplete_change_fails_with_every_outcome() {
     let desk = Desk::new();
@@ -670,6 +727,7 @@ fn a_state_folder_on_the_command_line_is_refused_before_it_is_opened() {
     let state = root.path().join("state");
     for line in [
         &["list", "--client", "codex"][..],
+        &["compare", "codex", "airk-review"],
         &["install", "codex", "--all"],
         &["update", "codex", "--all", "--preview"],
         &["remove", "codex", "--all", "--apply", "skl_1"],

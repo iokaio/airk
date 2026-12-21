@@ -561,3 +561,29 @@ fn a_directory_is_removed_only_when_the_caller_accepts_its_handle() -> io::Resul
     assert!(!folder.exists());
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn shared_walks_keep_custody_but_reopen_replaced_names() -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join("first"))?;
+    std::fs::create_dir(home.join("second"))?;
+    let mut handles = DirectoryHandles::default();
+    let first = handles.open(&home.join("first"))?;
+    let second = handles.open(&home.join("second"))?;
+    let parent_fd =
+        |directory: &OpenedDirectory| directory.ancestor_files().next().unwrap().as_raw_fd();
+    assert_eq!(parent_fd(&first), parent_fd(&second));
+
+    std::fs::rename(&home, root.join("old-home"))?;
+    std::fs::create_dir_all(home.join("first"))?;
+    let replacement = handles.open(&home.join("first"))?;
+    assert_ne!(replacement.identity()?, first.identity()?);
+    assert_ne!(parent_fd(&first), parent_fd(&replacement));
+    assert_eq!(parent_fd(&first), parent_fd(&second));
+    Ok(())
+}

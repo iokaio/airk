@@ -398,12 +398,14 @@ watched folder makes `off` have no effect. `service logs --in <folder>` reads on
 `--export` copies the retained log.
 
 **Skills.** `skills list`, `show` and `guide` read the catalog that is built
-into this `airk`. They need no service. Only `list --client`, `install`,
-`update` and `remove` look into a client's personal folder, through
+into this `airk`. They need no service. Only `list --client`, `compare`,
+`install`, `update` and `remove` look into a client's personal folder, through
 `airk_ipc::personal_skills`; the rules of a change are in the section
 "Personal skills" of the [`airk-ipc` contract](../../../airk-ipc/CONTRACT.md).
 `guide` names the folder and does not look into it. No option takes a path.
-`data` is the native catalog, inventory, review or result. `show` answers with
+`data` is the native catalog, inventory, comparison, review or result.
+`compare` changes nothing: its `data` has the released and the local text of
+each file, and its text output has only the state of each file. `show` answers with
 `{release, skill}`, `--guide` with `{release, name, requirements, guide}` and
 `--files` with `{release, name, files}`, where each file has its exact `text`.
 `guide` answers with `{release, client, shared, path, chosen_by, name,
@@ -426,8 +428,8 @@ hidden characters as `\u` escapes. The other codes are those of the
 operation: exit 2 for `skill_name_invalid`, `skill_name_unknown`,
 `skill_selection_invalid` (a name given twice), `skill_shared_unsupported` and
 `invalid_request_id`, otherwise exit 1. The parser refuses an unknown client
-and anything but one form of selection. `list`, `install`, `update` and
-`remove` refuse `--service-runtime-dir` before they open anything: only the
+and anything but one form of selection. `list`, `compare`, `install`,
+`update` and `remove` refuse `--service-runtime-dir` before they open anything: only the
 records of the installed AIRK prove which copies are its own.
 
 **Browser.** `airk open` and its page names open the Admin and Workbench
@@ -784,7 +786,7 @@ client" means that this `airk` must be the client that the record names.
 | `mcp config`, `mcp connect` | Recorded, this client | Started. They need its address |
 | `mcp status`, `mcp test`, `editor agents …` | Recorded, this client, then full | Reported. None starts it |
 | `mcp disconnect` | None. It edits one client file | Not asked |
-| `skills list --client`, `skills install`, `skills update`, `skills remove` | Recorded, this client, then full. The receipts are in the state folder of the installation | Not asked |
+| `skills list --client`, `skills compare`, `skills install`, `skills update`, `skills remove` | Recorded, this client, then full. The receipts are in the state folder of the installation | Not asked |
 | `service start`, `service stop`, `service restart` | Full | As each command defines |
 | `service status`, `doctor`, `version` | Full | Reported |
 | `service repair` | None before the review. A damaged installation does not pass one, and the review names what is wrong | Not asked. With `--installer`, setup stops and starts the service |
@@ -1032,8 +1034,8 @@ cargo test -p airkctl --lib cli::session::tests --locked
 
 The Trim package launcher supports `open`, `doctor` and `service stop`, and
 the forms of `skills` that read only the catalog inside this `airk`: `list`
-without `--client`, `show` and `guide`. `list --client`, `install`, `update`
-and `remove` are refused, because their records are in the state folder of an
+without `--client`, `show` and `guide`. `list --client`, `compare`, `install`,
+`update` and `remove` are refused, because their records are in the state folder of an
 installation.
 `open --url` only observes a running copy. It starts and creates nothing.
 On Windows invoke `.\rk.cmd`; on Unix invoke `./rk`. It passes a private

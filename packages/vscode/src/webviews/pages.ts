@@ -9,4 +9,6 @@ export const editorPages: PageHost = {
   openWorkbench: opening => act({ kind: 'workbench', opening }),
   copy,
   saveText: async (name, text) => await ask<boolean>({ kind: 'save', name, text }) === true,
+  skills: null,
+  openBrowser: () => act({ kind: 'browser' }),
 };

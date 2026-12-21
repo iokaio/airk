@@ -8,8 +8,9 @@ import { readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { person } from '../../packages/admin/test/person.mjs';
 import { folder, group, payments, rule, shellFixture } from '../../packages/admin/test/shellFixture.mjs';
+import { edited, everything, foreign, installed, older, skillsAnswer } from '../../packages/admin/test/skillsFixture.mjs';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
-import { adminSteps } from './admin-steps.mjs';
+import { adminSteps, named } from './admin-steps.mjs';
 
 const SIZES = [['wide', 1080, 720], ['narrow', 390, 844]], THEMES = ['light', 'dark'];
 const none = () => ({ folders: [], groups: [], defaults: [] });
@@ -28,6 +29,9 @@ const saved = () => {
   state.groups = [group(55, 'Payments', [rule(exporter, '', 'repository'), rule(specs, 'Payments'), rule(specs, 'Payments/Drafts', 'exclude')])];
   return state;
 };
+
+const AGENTS = '/admin/manage/agents', kept = () => ({ 'airk-navigate': older, 'airk-map-change': installed, 'airk-review': edited, 'airk-pr': foreign });
+const withSkills = rows => () => ({ ...payments(), skills: { 'C:\\Users\\Public\\.agents\\skills': rows() } });
 
 /** `study` names the drawing in docs/drastically-simplify. An empty one has no drawing. */
 export const SCENES = [
@@ -49,7 +53,44 @@ export const SCENES = [
   { name: 'group-payments', study: 'admin-groups', path: '/admin/manage/groups', state: saved, run: s => s.see('1 exclusion') },
   { name: 'group-payments-edit', study: 'browser-groups', path: '/admin/manage/groups', state: saved, run: async s => { await s.row('Payments', 'Edit locations'); await s.see('Payments/Drafts'); } },
   { name: 'diagnostics', study: 'diagnostics', path: '/admin/manage/diagnostics', state: troubled, run: s => s.see('The index is damaged') },
-  { name: 'agents', study: '', path: '/admin/manage/agents', run: s => s.see('Agent setup') },
+  { name: 'agents', study: 'agents-install', path: AGENTS, run: s => s.see('Install all 11') },
+  { name: 'agents-update', study: 'agents-installed', path: AGENTS, state: withSkills(kept), run: s => s.see('Review update') },
+  { name: 'skills', study: 'browser-skills', path: AGENTS, run: async s => { await s.press('Choose skills'); await s.see('5 of 11 selected'); } },
+  { name: 'skills-kept', study: 'browser-skills', path: AGENTS, state: withSkills(kept), run: async s => { await s.press('Choose skills'); await s.see('Review update of'); } },
+  { name: 'skills-review', study: 'agents-install', path: AGENTS, run: async s => { await s.press('Choose skills'); await s.press('Review 5 skills'); await s.see('Install 5'); } },
+  { name: 'skills-conflict', study: 'agents-conflict', path: AGENTS, state: withSkills(kept), run: async s => { await s.press('Install all 11'); await s.press('Compare files for Review'); await s.see('My own line'); } },
+  { name: 'skills-installed', study: 'agents-installed', path: AGENTS, run: async s => { await s.press('Install all 11'); await s.press('Install 11'); await s.see('11 skills installed'); } },
+  { name: 'skills-incomplete', study: '', path: AGENTS, state: () => ({ ...payments(), skillsFail: 'airk-plan' }), run: async s => { await s.press('Install all 11'); await s.press('Install 11'); await s.see('not attempted'); } },
+  { name: 'skills-lost', study: '', path: AGENTS, exchange(operation, body, state) {
+    if (operation !== 'skills.apply') return undefined;
+    skillsAnswer(operation, body, state);
+    const path = Object.keys(state.skills)[0];
+    state.skills[path]['airk-review'] = { ...installed, managed: false };
+    state.skillsMore = { left_behind: ['C:\\Users\\Public\\.agents\\.airk-skills-7f'] };
+    return { drop: true };
+  }, run: async s => {
+    await s.press('Install all 11');
+    await s.press('Install 11');
+    await s.press('Check what happened');
+    await s.see('the same files, not installed by AIRK');
+    await s.see('left this folder behind');
+  } },
+  { name: 'skills-no-update', study: '', path: AGENTS, run: async (s, user) => {
+    await s.press('Install all 11');
+    await s.press('Install 11');
+    await s.see('11 skills installed');
+    await user.see('document.activeElement?.id === "skills-ended"');
+    await user.key('Tab');
+    await user.key('Tab');
+    await user.key('Tab');
+    await user.see('document.activeElement === (' + named('Check for updates') + ')');
+    await user.key('Enter');
+    await s.see('Nothing to change.');
+    await user.see('document.activeElement?.textContent === "Review skill update"');
+  } },
+  { name: 'skills-removal', study: '', path: AGENTS, state: withSkills(everything), run: async s => { await s.press('Review removal'); await s.see('Type codex to confirm'); } },
+  { name: 'help-skills', study: 'browser-help-skills', path: '/admin/help/skills', run: s => s.see('Look for missed consequences') },
+  { name: 'help-skill', study: 'browser-help-skills', path: '/admin/help/airk-review', run: s => s.see('Copy guide') },
   { name: 'appearance', study: 'browser-appearance', run: async (s, user) => { await s.see('The index matches'); await user.press(`document.querySelector('.appearance > button')`); await s.see('High contrast takes priority'); } },
   { name: 'help', study: 'browser-help', path: '/admin/help', run: s => s.see('Common questions') },
   { name: 'help-search', study: 'browser-help-search', path: '/admin/help', run: s => s.searchHelp('exclude markdown files') },
@@ -64,10 +105,15 @@ async function capture(scenes, output, [size, width, height], failed) {
   try {
     await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     for (const scene of scenes) {
-      const state = (scene.state ?? payments)(), fixture = await shellFixture({ state, stopped: scene.stopped });
+      const state = (scene.state ?? payments)(), fixture = await shellFixture({ state, stopped: scene.stopped, exchange: scene.exchange });
       if (scene.signedOut) state.signedOut = true;
+      const { identifier } = await browser.call('Page.addScriptToEvaluateOnNewDocument', {
+        // The fixture server can be assigned a port used by an earlier scene.
+        source: `if (location.origin === ${JSON.stringify(fixture.origin)}) sessionStorage.clear();`,
+      });
       try {
         await browser.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await browser.call('Page.navigate', { url: 'about:blank' });
         await browser.call('Page.navigate', { url: fixture.origin + (scene.path ?? '/admin/manage/folders') });
         const user = person(browser);
         try { await scene.run(adminSteps(user), user); } catch (error) { failed.push(scene.name); console.error(`${scene.name} ${size}: ${error.message.slice(0, 900)}\n`); }
@@ -81,7 +127,10 @@ async function capture(scenes, output, [size, width, height], failed) {
           const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
           await writeFile(join(output, `${scene.name}-${size}-${theme}.png`), Buffer.from(data, 'base64'));
         }
-      } finally { await fixture.close(); }
+      } finally {
+        try { await browser.call('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
+        finally { await fixture.close(); }
+      }
     }
   } finally { await browser.close(); }
 }

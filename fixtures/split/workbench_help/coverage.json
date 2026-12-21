@@ -59,6 +59,7 @@
     {"kind": "cli_command", "id": "service status", "topic": "service", "section": "start-stop-and-check-the-service"},
     {"kind": "cli_command", "id": "service stop", "topic": "service", "section": "start-stop-and-check-the-service"},
     {"kind": "cli_command", "id": "skills", "topic": "skills", "section": "use-the-airk-skills"},
+    {"kind": "cli_command", "id": "skills compare", "topic": "skills", "section": "use-the-airk-skills"},
     {"kind": "cli_command", "id": "skills guide", "topic": "skills", "section": "use-the-airk-skills"},
     {"kind": "cli_command", "id": "skills install", "topic": "skills", "section": "use-the-airk-skills"},
     {"kind": "cli_command", "id": "skills list", "topic": "skills", "section": "use-the-airk-skills"},

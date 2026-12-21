@@ -64,6 +64,62 @@ pub struct OpenedDirectory {
     path: PathBuf,
 }
 
+/// Shares equivalent open objects within one directory observation on Unix.
+/// Each name still opens relative to its freshly checked parent. Weak cache
+/// entries never extend custody.
+#[derive(Default)]
+pub struct DirectoryHandles {
+    #[cfg(unix)]
+    live: std::collections::BTreeMap<PathBuf, std::sync::Weak<Node>>,
+}
+
+impl DirectoryHandles {
+    pub fn open(&mut self, path: &Path) -> io::Result<OpenedDirectory> {
+        #[cfg(unix)]
+        {
+            OpenedDirectory::open_with(path, |directory| self.retain(directory))
+        }
+        #[cfg(windows)]
+        OpenedDirectory::open(path)
+    }
+
+    pub fn open_child(
+        &mut self,
+        parent: &OpenedDirectory,
+        name: &OsStr,
+    ) -> io::Result<OpenedDirectory> {
+        let directory = parent.open_child(name)?;
+        #[cfg(unix)]
+        {
+            self.retain(directory)
+        }
+        #[cfg(windows)]
+        Ok(directory)
+    }
+
+    #[cfg(unix)]
+    fn retain(&mut self, mut directory: OpenedDirectory) -> io::Result<OpenedDirectory> {
+        if let Some(previous) = self
+            .live
+            .get(&directory.path)
+            .and_then(std::sync::Weak::upgrade)
+        {
+            let same_parent = match (&previous.parent, &directory.node.parent) {
+                (Some(old), Some(now)) => Arc::ptr_eq(old, now),
+                (None, None) => true,
+                _ => false,
+            };
+            if same_parent && identity(&previous.file)? == directory.identity()? {
+                directory.node = previous;
+                return Ok(directory);
+            }
+        }
+        self.live
+            .insert(directory.path.clone(), Arc::downgrade(&directory.node));
+        Ok(directory)
+    }
+}
+
 #[cfg(windows)]
 struct PendingRemoval {
     file: File,
@@ -167,15 +223,22 @@ fn require_directory(file: &File) -> io::Result<()> {
 
 impl OpenedDirectory {
     pub fn open(path: &Path) -> io::Result<Self> {
+        Self::open_with(path, Ok)
+    }
+
+    fn open_with(
+        path: &Path,
+        mut retain: impl FnMut(Self) -> io::Result<Self>,
+    ) -> io::Result<Self> {
         let (root, names) = split_absolute(path)?;
         let file = platform::open_root(&root)?;
         require_directory(&file)?;
-        let mut directory = Self {
+        let mut directory = retain(Self {
             node: Arc::new(Node { file, parent: None }),
             path: root,
-        };
+        })?;
         for name in names {
-            directory = directory.open_child(&name)?;
+            directory = retain(directory.open_child(&name)?)?;
         }
         Ok(directory)
     }

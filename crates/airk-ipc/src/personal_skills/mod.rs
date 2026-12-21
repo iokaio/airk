@@ -31,6 +31,27 @@ use std::{
 };
 use tree::{Entry, package};
 
+/// Whether an apply failed before any write could begin or after that boundary.
+#[derive(Debug)]
+pub enum ApplyFailure {
+    Refused(SkillRefusal),
+    AfterWrite(SkillRefusal),
+}
+
+impl From<SkillRefusal> for ApplyFailure {
+    fn from(refusal: SkillRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl ApplyFailure {
+    fn into_refusal(self) -> SkillRefusal {
+        match self {
+            Self::Refused(refusal) | Self::AfterWrite(refusal) => refusal,
+        }
+    }
+}
+
 /// One account's personal skill folders and AIRK's receipts for them.
 #[derive(Clone, Debug)]
 pub struct PersonalSkills<'a> {
@@ -113,6 +134,18 @@ impl PersonalSkills<'_> {
         now_unix_ms: &dyn Fn() -> u64,
         permitted: &dyn Fn() -> bool,
     ) -> Result<SkillResult, SkillRefusal> {
+        self.apply_with_outcome(request, now_unix_ms, permitted)
+            .map_err(ApplyFailure::into_refusal)
+    }
+
+    /// Like [Self::apply], with the distinction between a refusal and a failed
+    /// reply after filesystem writes may have begun.
+    pub fn apply_with_outcome(
+        &self,
+        request: &SkillApply,
+        now_unix_ms: &dyn Fn() -> u64,
+        permitted: &dyn Fn() -> bool,
+    ) -> Result<SkillResult, ApplyFailure> {
         transaction::apply(self, request, now_unix_ms, permitted)
     }
 

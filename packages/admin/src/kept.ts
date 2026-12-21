@@ -42,8 +42,8 @@ export function useDraft<T extends object>(name: string, initial: () => T): {
 }
 
 /** One change. It is sent once, and `check` looks up what the service holds of it. */
-export type Sendable<T> = { /** For example "adding ledger". */ doing: string; send(): Promise<Reply<T>>; check(): Promise<Reply<T>>; /** The draft that ends with it. */ draft?: DraftId | null };
-export type Sent = { /** Two changes can do the same. */ number: number; doing: string; outcome: Promise<Reply<unknown>>; check(): Promise<Reply<unknown>>; draft?: DraftId | null };
+export type Sendable<T> = { /** For example "adding ledger". */ doing: string; send(): Promise<Reply<T>>; check(): Promise<Reply<T>>; /** The draft that ends with it. */ draft?: DraftId | null; /** What a finished change left undone, in words. */ undone?(value: T): string | null };
+export type Sent = { /** Two changes can do the same. */ number: number; doing: string; outcome: Promise<Reply<unknown>>; check(): Promise<Reply<unknown>>; draft?: DraftId | null; undone?(value: unknown): string | null };
 /** AIRK took the change and still works on it, which is no success yet. */
 export const unfinished = (value: unknown): boolean => value === 'unfinished' || (value as { state?: unknown } | null)?.state === 'running';
 /** Changes without a known outcome, and those among them that Admin follows: their page was left, or AIRK still works on them. */

@@ -50,6 +50,7 @@ airk-host = { workspace = true, features = ["test-support"] }
 airk-endpoint = { workspace = true, features = ["test-support"] }
 airk-catalog-control = { workspace = true, features = ["test-support"] }
 airk-installer = { workspace = true, features = ["test-support"] }
+airk-ipc = { workspace = true, features = ["test-support"] }
 airk-mcp = { workspace = true, features = ["test-support"] }
 hyper = { workspace = true, features = ["client"] }
 airk-ingest.workspace = true

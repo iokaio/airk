@@ -14,6 +14,8 @@ import { Command, Notice, Pill, plural } from '../manage/parts';
 import { Link, type Go } from '../navigation';
 import { visible } from '../helpText';
 import { thisShell } from '../pageHost';
+import { skillOf } from '../skillCatalog';
+import { SkillGuide, SkillGuides } from './SkillGuide';
 
 const INSTALLED = manifest.native as unknown as ManualSource;
 const ICONS: Record<SectionId, IconName> = { 'getting-started': 'folder', indexing: 'refresh', searching: 'search', architecture: 'branch', requirements: 'sheet', scripting: 'code', mcp: 'service', agents: 'person', skills: 'box', troubleshooting: 'warning' };
@@ -28,7 +30,7 @@ const titleOf = (section: SectionId): string => SECTIONS.find(item => item.id ==
 export function HelpPage({ topic, go, source = INSTALLED }: { /** '' is Help home. */ topic: string; go: Go; source?: ManualSource }): JSX.Element {
   const manual = useMemo(() => openManual(source), [source]);
   const [text, setText] = useState(''), [asked, setAsked] = useState('');
-  const article = topic === '' ? null : manual.find(topic), section = article?.section ?? null, home = topic === '' && asked === '';
+  const article = topic === '' ? null : manual.find(topic), skill = article ? undefined : skillOf(topic), section = article?.section ?? (skill ? 'skills' : null), home = topic === '' && asked === '';
   const search = (words: string) => { setText(words); setAsked(words.trim()); if (topic !== '') go(pathOf('help')); };
   return <div class="page help">
     <div class="help-head"><h1 tabIndex={-1}>AIRK Help <Pill tone="quiet">{manual.version}</Pill></h1>
@@ -42,7 +44,7 @@ export function HelpPage({ topic, go, source = INSTALLED }: { /** '' is Help hom
         <Link to={pathOf('help')} go={() => { setText(''); setAsked(''); go(pathOf('help')); }} current={home}><Icon name="book" /><span>Help home</span></Link>
         {SECTIONS.map(item => <Link key={item.id} to={topicPath(item.id)} go={go} current={section === item.id}><Icon name={ICONS[item.id]} /><span>{item.title}</span></Link>)}
       </nav>
-      <div class="help-main">{topic !== '' ? article ? <Reader manual={manual} article={article} go={go} asked={asked} /> : <Missing topic={topic} go={go} search={search} />
+      <div class="help-main">{topic !== '' ? article ? <Reader manual={manual} article={article} go={go} asked={asked} /> : skill ? <SkillGuide skill={skill} go={go}><Text manual={manual} go={go} values={blocks(skill.guide).slice(1)} lead /></SkillGuide> : <Missing topic={topic} go={go} search={search} />
         : asked !== '' ? <Results manual={manual} asked={asked} go={go} clear={() => search('')} /> : <Home manual={manual} go={go} />}</div>
     </div>
     <footer class="page-foot"><strong>Available offline</strong><span class="grow" /><span class="muted">Terminal help · <code>airk help</code></span></footer>
@@ -93,6 +95,7 @@ function Reader({ manual, article, go, asked }: { manual: Manual; article: Artic
         {twin && <Link to={topicPath(twin.id)} go={go}>The command {twin.title}</Link>}
         <Link to={pathOf('workbench')} go={go} look="button primary"><Icon name="panel" /><span>Open Workbench</span></Link></footer>
     </article>
+    {article.id === 'skills' && <SkillGuides go={go} />}
     {main && list.length > 1 && <List articles={list.filter(item => item !== article)} go={go} />}
   </>;
 }
@@ -107,7 +110,7 @@ function Tool({ summary, schema }: { summary: string; schema: unknown }): JSX.El
     <tbody>{parameters.map(item => <tr key={item.name}><td><code>{item.name}</code>{item.required && <> <Pill tone="quiet">Required</Pill></>}</td><td>{item.type}</td><td>{visible([item.description, ...item.limits].filter(Boolean).join(' · '))}</td></tr>)}</tbody></table></div>}</>;
 }
 
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(https:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*(?=\S)[^*\n]+(?<=\S)\*)|(https:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
 function inline(text: string, manual: Manual, go: Go): ComponentChildren[] {
   const parts: ComponentChildren[] = [];
   let last = 0;
@@ -115,7 +118,7 @@ function inline(text: string, manual: Manual, go: Go): ComponentChildren[] {
     parts.push(...visible(text.slice(last, match.index)));
     const token = match[0], inner = token.slice(1, -1), named = match[1] === undefined ? null : namedArticle(manual, inner);
     parts.push(named ? <Link to={topicPath(named.id)} go={go}><code>{inner}</code></Link> : match[1] !== undefined ? <code>{visible(inner)}</code>
-      : match[2] !== undefined ? <strong>{inline(token.slice(2, -2), manual, go)}</strong> : <a href={token} target="_blank" rel="noopener noreferrer">{token}</a>);
+      : match[2] !== undefined ? <strong>{inline(token.slice(2, -2), manual, go)}</strong> : match[3] !== undefined ? <em>{visible(inner)}</em> : <a href={token} target="_blank" rel="noopener noreferrer">{token}</a>);
     last = match.index + token.length;
   }
   parts.push(...visible(text.slice(last)));

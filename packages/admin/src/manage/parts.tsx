@@ -65,7 +65,7 @@ export function useSent<T>(): { busy: boolean; failure: Failure | null; clear():
   useLayoutEffect(() => () => { if (latest.current) leaveSent(latest.current.sent); }, []);
   const follow = (change: Sendable<T>, ask: () => Promise<Reply<T>>, [done, pending]: Outcome<T>) => void work.run(async () => {
     if (latest.current) closeSent(latest.current.sent);
-    const outcome = ask().then(sure), sent = openSent({ doing: change.doing, outcome, check: () => change.check().then(sure), draft: change.draft });
+    const outcome = ask().then(sure), sent = openSent({ doing: change.doing, outcome, check: () => change.check().then(sure), draft: change.draft, undone: value => change.undone?.(value as T) ?? null });
     latest.current = { change, sent };
     const reply = await outcome;
     if (reply.ok && unfinished(reply.value)) { leaveSent(sent); return reply; }
@@ -82,9 +82,9 @@ export function focusSoon(...ids: string[]): void {
   setTimeout(() => (ids.map(id => document.getElementById(id)).find(found => found !== null) ?? document.querySelector<HTMLElement>('main :is(h2, h3)[tabindex]'))?.focus());
 }
 
-type ButtonProps = { id?: string; form?: string; children: ComponentChildren; onClick?: () => void; icon?: IconName; look?: 'primary' | 'link' | 'plain'; disabled?: boolean; busy?: boolean; type?: 'button' | 'submit'; label?: string };
-export function Button({ id, form, children, onClick, icon, look = 'plain', disabled, busy, type = 'button', label }: ButtonProps): JSX.Element {
-  return <button id={id} form={form} type={type} class={`button ${look}`} disabled={disabled || busy} aria-busy={busy ? 'true' : undefined} aria-label={label} onClick={onClick}>
+type ButtonProps = { id?: string; form?: string; children: ComponentChildren; onClick?: () => void; icon?: IconName; look?: 'primary' | 'link' | 'plain'; disabled?: boolean; busy?: boolean; type?: 'button' | 'submit'; label?: string; expanded?: boolean };
+export function Button({ id, form, children, onClick, icon, look = 'plain', disabled, busy, type = 'button', label, expanded }: ButtonProps): JSX.Element {
+  return <button id={id} form={form} type={type} class={`button ${look}`} disabled={disabled || busy} aria-busy={busy ? 'true' : undefined} aria-label={label} aria-expanded={expanded} onClick={onClick}>
     {icon && <Icon name={icon} />}<span>{children}</span>
   </button>;
 }
@@ -133,32 +133,46 @@ export function Command({ children }: { children: string }): JSX.Element {
   return <div class="command"><code ref={code}>{children}</code><CopyButton text={children} source={code} /></div>;
 }
 
-/** Names the change, lists what it does, asks for the name where the service asks for it, and applies it once. */
-export function Review({ change, title, children, action, opener, home, confirm, onDone, onCancel, onAgain }: {
-  change: Reviewed; title: string; children: ComponentChildren; action: string;
+type ReviewProps<T> = {
+  title: string; children: ComponentChildren; action: string;
   /** The id of the button that asked for the review. It gets the focus back. */
   opener: string;
   /** The id of what gets the focus when the change took that button away. */
   home?: string;
   /** The current name, when the service requires it to be typed. */
   confirm?: string | null;
-  onDone(applied: Applied): void; onCancel(): void; onAgain(): void;
+  onDone(applied: T): void; onCancel(): void; onAgain(): void;
+};
+export const Review = ({ change, ...props }: ReviewProps<Applied> & { change: Reviewed }): JSX.Element =>
+  <ReviewOf {...props} changing={typed => ({ doing: change.doing, send: () => apply(change, typed), check: () => lookUp(change) })} />;
+/** Names the change, lists what it does, asks for the name where the service asks for it, and applies it once. */
+export function ReviewOf<T>({ changing, page, title, children, action, opener, home, confirm, onDone, onCancel, onAgain }: ReviewProps<T> & {
+  /** The change, with the name that was typed. */
+  changing(typed: string | null): Sendable<T>;
+  /** The review is a page of its own, and its title names the page. */
+  page?: boolean;
 }): JSX.Element {
-  const [typed, setTyped] = useState(''), work = useSent<Applied>(), heading = useRef<HTMLHeadingElement>(null);
+  const Title = page ? 'h2' : 'h3';
+  const [typed, setTyped] = useState(''), work = useSent<T>(), heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => heading.current?.focus(), []);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (page && (!focused || focused === document.body || focused.matches(':disabled'))) heading.current?.focus();
+  }, [page, work.busy, work.failure]);
   const failure = work.failure, dead = failure !== null && !failure.unknown, closed = <T,>(then: (value: T) => void) => (value: T) => { then(value); focusSoon(opener, home ?? opener); };
   // The list still shows what the change took away until it is read again.
-  const done = (value: Applied) => { onDone(value); focusSoon(home ?? opener); }, pending = () => closed(onCancel)(undefined);
-  return <section class="card review" aria-label={title}>
-    <h3 ref={heading} tabIndex={-1}>{title}</h3>
+  const done = (value: T) => { onDone(value); focusSoon(home ?? opener); }, pending = () => closed(onCancel)(undefined);
+  return <section class={page ? 'review review-page' : 'card review'} aria-label={title}>
+    <Title ref={heading} tabIndex={-1}>{title}</Title>
     {children}
     {confirm && !dead && <Field label={`Type ${confirm} to confirm`} value={typed} onInput={setTyped} disabled={work.busy || failure !== null} />}
     {failure && <Notice tone="bad">{failure.message}</Notice>}
     <div class="actions">
+      {page && <Button look="link" disabled={work.busy} onClick={() => closed(onCancel)(undefined)}>Cancel</Button>}
       {failure?.unknown ? <Button look="primary" busy={work.busy} onClick={() => work.check(done, pending)}>Check what happened</Button>
         : dead ? <Button look="primary" onClick={() => closed(onAgain)(undefined)}>Review again</Button>
-        : <Button look="primary" busy={work.busy} disabled={!!confirm && typed !== confirm} onClick={() => work.send({ doing: change.doing, send: () => apply(change, confirm ? typed : null), check: () => lookUp(change) }, done, pending)}>{action}</Button>}
-      <Button look="link" disabled={work.busy} onClick={() => closed(onCancel)(undefined)}>Cancel</Button>
+        : <Button look="primary" busy={work.busy} disabled={!!confirm && typed !== confirm} onClick={() => work.send(changing(confirm ? typed : null), done, pending)}>{action}</Button>}
+      {!page && <Button look="link" disabled={work.busy} onClick={() => closed(onCancel)(undefined)}>Cancel</Button>}
     </div>
   </section>;
 }

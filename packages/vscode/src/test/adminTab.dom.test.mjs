@@ -154,6 +154,23 @@ for (const [path, words] of [['folders', 'The index matches the saved files'], [
   });
 }
 
+test('Agent setup in the editor changes no skill and leads to the browser, a terminal and the guides', options, async t => {
+  const { f, browser, did } = await open(t, 'admin', { path: '/admin/manage/agents' });
+  await f.says('11 skills for Codex');
+  await f.user.choose(control('Client'), 'grok');
+  await f.user.choose(control('Skills folder'), 'shared');
+  await f.says('11 skills for Grok CLI');
+  await f.user.press(`document.querySelector('.skills .command button')`);
+  await f.until(() => f.copied.length);
+  assert.deepEqual(f.copied, ['airk skills install grok --all --shared']);
+  await f.user.press(control('Open Admin in browser'));
+  assert.deepEqual(await did('browser'), { kind: 'browser' });
+  await f.user.press(control('Review'));
+  await f.says('Use without installing');
+  assert.equal(await browser.evaluate(`document.querySelectorAll('#skills-install-all, #skills-choose').length`), 0);
+  for (const operation of ['skills.list', 'skills.preview', 'skills.apply', 'skills.compare']) assert.deepEqual(f.sent(operation), []);
+});
+
 test('a high contrast theme draws borders and marks the current page and the focus', options, async t => {
   const { f, browser } = await open(t, 'admin', { theme: 'contrast' });
   await f.says('The index matches the saved files');

@@ -981,6 +981,79 @@
    ]
   },
   {
+   "operation": "skills.list",
+   "method": "SkillsList",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
+   "operation": "skills.preview",
+   "method": "SkillsPreview",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
+   "operation": "skills.compare",
+   "method": "SkillsCompare",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
+   "operation": "skills.apply",
+   "method": "SkillsApply",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local"
+   ],
+   "effect": "mutation",
+   "idempotency": "operation_digest",
+   "conformance": [
+    "P2",
+    "P3",
+    "P5",
+    "P9"
+   ]
+  },
+  {
    "operation": "indexes.prepare_storage",
    "method": "PrepareStorage",
    "plane": "management",

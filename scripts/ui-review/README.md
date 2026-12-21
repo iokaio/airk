@@ -12,7 +12,7 @@ These scripts use the browser pages the way a person does: they press visible co
 
 ## The browser journey
 
-The journey adds the folders of a fictional payout investigation in Admin, makes a group, finds and maps evidence, compares a cited passage with its file, joins short pages, opens a workbook cell and compares the results with the command line. It adds and renames source files to check that nothing is claimed before a refresh. It moves one index to other storage. It then works by keyboard at 200 percent and in high contrast, shares a folder with AI agents and withdraws it again, removes a folder, signs out, and ends with a stopped service. At each step it reads what the page says.
+The journey adds the folders of a fictional payout investigation in Admin, makes a group, finds and maps evidence, compares a cited passage with its file, joins short pages, opens a workbook cell and compares the results with the command line. It adds and renames source files to check that nothing is claimed before a refresh. It moves one index to other storage. It then works by keyboard at 200 percent and in high contrast, shares a folder with AI agents and withdraws it again, removes a folder, installs two skills in a private profile and removes one, signs out, and ends with a stopped service. At each step it reads what the page says.
 
 `crates/airk-cli/tests/browser_journey.rs` owns the private service and starts the script. It runs on Windows and uses no installed AIRK:
 

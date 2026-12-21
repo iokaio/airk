@@ -202,6 +202,35 @@ input[type='checkbox'] { width: 16px; height: 16px; accent-color: var(--accent);
 .copy { display: inline-flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
 .copy > [role='status'] { color: var(--muted); font-size: 13px; }
 
+/* Skills */
+.skills > * + *, .skills + p { margin-top: 10px; }
+.skill-names { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
+.well { padding: 6px 14px; border-radius: 7px; background: var(--well); }
+.review-page > * + * { margin-top: 14px; }
+.review-page > .actions { padding-top: 12px; border-top: 1px solid var(--edge); justify-content: end; }
+.segments { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--control); border-radius: 7px; background: var(--card); }
+.segments button { min-height: 34px; padding: 4px 16px; border: 0; border-radius: 6px; background: none; cursor: pointer; font-weight: 600; }
+.segments button[aria-pressed='true'] { background: var(--selected); color: var(--accent); }
+.skill-groups li { display: flex; align-items: flex-start; gap: 11px; padding: 10px 0; }
+.skill-groups li + li { border-top: 1px solid var(--edge); }
+.skill-groups li > input { flex: none; margin-top: 3px; }
+.skill-groups label { font-weight: 650; }
+.skill-groups h3 .icon { margin-inline-end: 6px; color: var(--accent); vertical-align: -3px; }
+.skill-split { grid-template-columns: 1fr 1fr; }
+.skill-split .lines > li { flex-wrap: nowrap; }
+.skill-split .notice > .compared { flex: 1 0 100%; color: var(--ink); }
+.skill-files summary { min-height: 34px; padding: 6px 0; cursor: pointer; font-weight: 600; }
+.skill-files details + details { border-top: 1px solid var(--edge); }
+.compared > * + *, .compared section > * + * { margin-top: 10px; }
+.compared { padding-bottom: 12px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; }
+.pair .terminal { max-height: 40vh; }
+.banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 16px 20px; border: 1px solid var(--edge); border-radius: 8px; background: var(--selected); }
+.banner.wait { background: var(--warn-bg); }
+.banner.wait .tile { background: none; color: var(--warn); }
+.banner > .grow { flex-basis: 220px; }
+.lines .accent { color: var(--accent); }
+
 /* Folder picker */
 .overlay { position: fixed; z-index: 40; inset: 0; display: grid; place-items: center; padding: 16px; background: var(--shade); }
 .picker { display: flex; flex-direction: column; gap: 10px; width: min(720px, 100%); height: min(640px, 100%); padding: 20px 22px; border: 1px solid var(--edge); border-radius: 10px; background: var(--card); }
@@ -258,7 +287,7 @@ article footer .command { max-width: 420px; }
 .ctl { border: 1px solid var(--warn); color: var(--warn); }
 
 @media (max-width: 860px) {
-  .split, .halves, .starts, .help-head, .help-body { grid-template-columns: minmax(0, 1fr); }
+  .split, .halves, .starts, .skill-split, .help-head, .help-body { grid-template-columns: minmax(0, 1fr); }
   .help-nav { flex-flow: row wrap; }
   .help-nav a { padding-inline: 10px; }
 }
@@ -281,12 +310,13 @@ article footer .command { max-width: 420px; }
   .summary dd { margin-bottom: 8px; }
   .lines .name, .card-row .name, .lines.log time { flex-basis: 100%; }
   .help-head form { grid-template-columns: minmax(0, 1fr); }
+  .well > .grow { display: none; }
   .questions a { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .questions a > :not(.icon) { grid-column: 1; }
   .questions a > .icon { grid-area: 1 / 2 / span 2; }
 }
 @media (forced-colors: active) {
-  .pill, .notice, .tile, .chips li, .switch-track, .help-nav a[aria-current], .choices li.chosen, .menu [role='menuitemradio']:focus { border: 1px solid; }
+  .pill, .notice, .tile, .chips li, .switch-track, .banner, .segments button[aria-pressed='true'], .help-nav a[aria-current], .choices li.chosen, .menu [role='menuitemradio']:focus { border: 1px solid; }
   .bar { border-bottom: 1px solid; }
   .bar .service::before { background: CanvasText; forced-color-adjust: none; }
   .bar nav a[aria-current], .tabs a[aria-current] { border-bottom-color: Highlight; }

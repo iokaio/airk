@@ -20,6 +20,7 @@ const inputs = [
     'packages/ui/generated/help-manifest.json',
     'packages/admin/src',
     'packages/contracts-gen',
+    'crates/airk-core/src/skill_catalog/release/catalog.json',
     'crates/airk-mcp/src/help/content.json',
     'crates/airk-service/src/setup_role/predecessor_roster/legacy_shim.ps1',
 ];

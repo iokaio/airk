@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { person } from '../../packages/admin/test/person.mjs';
@@ -401,6 +402,76 @@ async function journey(directory, skipped) {
       await work.where();
       assert.doesNotMatch(await browser.evaluate(`document.querySelector('.ev-where').innerText.replace(/\\s+/g, ' ')`), /Importer · Indexed folder/);
       await work.close();
+    }],
+    ['the skills that Admin installs are the ones that the command line lists and that stand in the folder', async () => {
+      await admin.page('Admin');
+      await admin.tab('Agent setup');
+      const shown = await user.see(`document.querySelector('[data-skill-folder]')?.innerText`);
+      // The fixture gives the service and the command line a private profile. Nothing is written before this is certain.
+      assert.ok(!shown.toLowerCase().startsWith(join(homedir(), '.').toLowerCase() + '\\.'), shown);
+      const listed = async () => (await command('skills', 'list', '--client', 'codex', '--json')).reply();
+      const release = (await command('skills', 'show', 'airk-review', '--files', '--json')).reply().files;
+      /** The folder on the page is the one of the command line, and it holds exactly these skills. */
+      const agrees = async (folder, names) => {
+        const { destination, skills } = await listed();
+        assert.equal(folder, destination.path);
+        assert.deepEqual(skills.filter(({ state }) => state !== 'missing').map(({ name, state, managed }) => [name, state, managed]), names.map(name => [name, 'current', true]));
+        assert.deepEqual(existsSync(folder) ? (await readdir(folder)).sort() : [], [...names].sort());
+      };
+      await agrees(shown, []);
+      await admin.press('Choose skills');
+      const focused = expression => user.see('document.activeElement === (' + expression + ')');
+      const client = named('Client'), folder = named('Skills folder');
+      await user.see('document.activeElement?.textContent === "Choose AIRK skills"');
+      await user.key('Tab');
+      await focused(client);
+      await user.key('ArrowDown');
+      await focused(client);
+      await user.key('ArrowDown');
+      await user.see(client + '.value === "vscode"');
+      await user.key('Tab');
+      await focused(folder);
+      await user.key('ArrowDown');
+      await focused(folder);
+      await user.see(folder + '.value === "shared"');
+      await user.key('Tab', { modifiers: 8 });
+      await focused(client);
+      await user.key('ArrowUp');
+      await user.key('ArrowUp');
+      await user.see(client + '.value === "codex"');
+      await focused(client);
+      await admin.press('Custom');
+      for (const title of ['Navigate', 'Map change', 'Requirements']) await admin.press(title);
+      await admin.press('Review 2 skills');
+      await admin.see('Install 2');
+      await agrees(shown, []);
+      await admin.press('Install 2');
+      await admin.see('2 skills installed');
+      const place = await browser.evaluate(`document.querySelector('[data-skill-folder]').innerText`);
+      await agrees(place, ['airk-plan', 'airk-review']);
+      // A page with another location, or with a skill that is not there, fails this check.
+      await assert.rejects(agrees('C:\\Fixture\\Wrong', ['airk-plan', 'airk-review']), assert.AssertionError);
+      await assert.rejects(agrees(place, ['airk-review']), assert.AssertionError);
+      for (const { path, text: words } of release) assert.equal(await readFile(join(place, 'airk-review', path), 'utf8'), words);
+      await writeFile(join(place, 'airk-plan', 'SKILL.md'), 'My own words\n');
+      await user.see('document.activeElement?.id === "skills-ended"');
+      for (let at = 0; at < 12 && !(await browser.evaluate('document.activeElement === (' + named('Review removal') + ')')); at++) await user.key('Tab');
+      await focused(named('Review removal'));
+      await user.key('Enter');
+      await user.see('document.activeElement?.textContent === "Review skill removal"');
+      await admin.type('Type codex to confirm', 'codex');
+      await user.key('Tab');
+      await focused(named('Cancel', 'Review skill removal'));
+      await user.key('Tab');
+      await focused(named('Remove 1'));
+      await admin.press('Remove 1');
+      await admin.see('Not every skill has the requested state');
+      // What a person changed stays.
+      assert.deepEqual(await readdir(place), ['airk-plan']);
+      assert.equal(await readFile(join(place, 'airk-plan', 'SKILL.md'), 'utf8'), 'My own words\n');
+      await admin.press('Done');
+      await admin.see('AIRK skills');
+      await workbench('group:Payments');
     }],
     ['a sign-out removes the evidence, and the next sign-in starts without it', async () => {
       await work.find(PLANTED);

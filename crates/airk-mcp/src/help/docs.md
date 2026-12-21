@@ -777,6 +777,8 @@ A skill is a written procedure that a coding agent can follow, for example how t
 - **Use one without installing.** Ask your agent: "Ask AIRK for its Review guide and follow it for this change without installing anything."
 - **See what is included.** `airk skills list`. To print one complete guide: `airk skills show <name> --guide`.
 - **Install them for your agent.** `airk skills install <client> --recommended` shows the changes and asks first. `airk skills update` and `airk skills remove` change only copies that AIRK installed and nobody edited.
+- **Install them in the browser.** Open **Admin**, then **Agent setup**. It shows the same changes and asks first.
+- **See what differs in a copy.** `airk skills compare <client> <name>` lists its files. With `--json` it prints both texts.
 - **Do it by hand.** `airk skills guide <client>` prints the steps.
 
 Skills are separate from the connection. Installing AIRK, updating it or connecting an agent never adds, changes or removes a skill.

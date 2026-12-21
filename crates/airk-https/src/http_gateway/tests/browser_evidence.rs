@@ -72,9 +72,9 @@ fn reply(text: &str) -> ControlResponse {
     .expect("the written reply decodes")
 }
 
-struct Browser {
-    port: u16,
-    cookie: Option<String>,
+pub(super) struct Browser {
+    pub(super) port: u16,
+    pub(super) cookie: Option<String>,
 }
 
 /// One response and the connection that is still writing it.
@@ -91,7 +91,7 @@ impl Drop for Exchange {
 }
 
 impl Browser {
-    fn request(&self, method: &str, path: &str, body: &Value) -> Request<Full<Bytes>> {
+    pub(super) fn request(&self, method: &str, path: &str, body: &Value) -> Request<Full<Bytes>> {
         let host = format!("127.0.0.1:{}", self.port);
         let mut request = Request::builder()
             .method(method)
@@ -136,7 +136,10 @@ impl Browser {
         })
     }
 
-    async fn text(&self, request: Request<Full<Bytes>>) -> anyhow::Result<(u16, String)> {
+    pub(super) async fn text(
+        &self,
+        request: Request<Full<Bytes>>,
+    ) -> anyhow::Result<(u16, String)> {
         let mut exchange = self.send(request).await?;
         let status = exchange.response.status().as_u16();
         let body = exchange.response.body_mut().collect().await?.to_bytes();
@@ -144,7 +147,7 @@ impl Browser {
     }
 
     /// `airk open workbench --query …`, then the browser follows the address.
-    async fn sign_in(&mut self, token: &str, opening: Value) -> anyhow::Result<String> {
+    pub(super) async fn sign_in(&mut self, token: &str, opening: Value) -> anyhow::Result<String> {
         // The CLI asks for the address. It has the access secret and no cookie.
         self.cookie = None;
         let mut launch = self.request(

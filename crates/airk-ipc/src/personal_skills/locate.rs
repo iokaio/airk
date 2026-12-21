@@ -4,7 +4,7 @@
 use super::{plan::shown, records::is_stage_name, refused, tree::Place};
 use crate::endpoint::require_unshared_handle;
 use airk_core::personal_skills::SkillRefusal;
-use airk_process::directory::EntryKind;
+use airk_process::directory::{DirectoryHandles, EntryKind};
 use std::{
     io,
     path::{Component, Path, PathBuf},
@@ -30,23 +30,31 @@ pub(super) fn require_plain(path: &Path) -> Result<(), SkillRefusal> {
     outside_staging(path)
 }
 
-pub(super) fn locate(path: &Path) -> Result<Located, SkillRefusal> {
+pub(super) fn locate(path: &Path, handles: &mut DirectoryHandles) -> Result<Located, SkillRefusal> {
     require_plain(path)?;
     // From the top down, so that nothing is looked at through a link.
     let (above, names): (Vec<_>, Vec<_>) = path
         .components()
         .partition(|part| !matches!(part, Component::Normal(_)));
     let root: PathBuf = above.iter().collect();
-    let mut nearest = Place::open(&root).map_err(|error| unavailable(&root, &error))?;
+    let mut nearest = Place {
+        dir: handles
+            .open(&root)
+            .map_err(|error| unavailable(&root, &error))?,
+        path: root,
+    };
     let mut missing = Vec::new();
     for part in names {
         let Some(name) = part.as_os_str().to_str() else {
             return Err(unavailable(path, &io::ErrorKind::InvalidInput.into()));
         };
         if missing.is_empty() {
-            match nearest.child(name) {
-                Ok(child) => {
-                    nearest = child;
+            match handles.open_child(&nearest.dir, part.as_os_str()) {
+                Ok(dir) => {
+                    nearest = Place {
+                        dir,
+                        path: nearest.path.join(name),
+                    };
                     continue;
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -67,7 +75,8 @@ pub(super) fn locate(path: &Path) -> Result<Located, SkillRefusal> {
         }
         missing.push(name.to_owned());
     }
-    let nearest = respelled(&nearest).map_err(|error| unavailable(&nearest.path, &error))?;
+    let nearest =
+        respelled(&nearest, handles).map_err(|error| unavailable(&nearest.path, &error))?;
     let path = missing
         .iter()
         .fold(nearest.path.clone(), |path, name| path.join(name));
@@ -132,14 +141,17 @@ impl Located {
 /// The same directory under the spelling that every other way to write its
 /// path leads to. The handle keeps its names in place on Windows, and the
 /// identity shows that the new path leads to the same directory.
-fn respelled(place: &Place) -> io::Result<Place> {
+fn respelled(place: &Place, handles: &mut DirectoryHandles) -> io::Result<Place> {
     let mut path = std::fs::canonicalize(&place.path)?;
     if cfg!(windows)
         && let Some(plain) = path.to_str().and_then(|path| path.strip_prefix(r"\\?\"))
     {
         path = plain.into();
     }
-    let again = Place::open(&path)?;
+    let again = Place {
+        dir: handles.open(&path)?,
+        path,
+    };
     if again.dir.identity()? != place.dir.identity()? {
         return Err(io::Error::other("the folder changed while it was opened"));
     }

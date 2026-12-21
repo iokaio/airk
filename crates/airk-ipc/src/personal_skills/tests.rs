@@ -900,9 +900,14 @@ fn an_ended_session_changes_nothing_or_leaves_the_rest_pending() {
         assert_eq!(snapshot(&account.home), files);
         account.assert_settled();
 
-        let asked = Cell::new(0);
-        let once = || asked.replace(asked.get() + 1) == 0;
-        let result = account.skills().apply(&request, &|| NOW, &once).unwrap();
+        let permitted = Rc::new(Cell::new(true));
+        let session = permitted.clone();
+        at(Moment::Changed, 1, move || session.set(false));
+        let result = account
+            .skills()
+            .apply(&request, &|| NOW, &|| permitted.get())
+            .unwrap();
+        no_hook();
         assert_eq!(result.results[1].outcome, SkillOutcome::Pending);
         assert_eq!(result.results[1].error, None);
         assert_eq!(

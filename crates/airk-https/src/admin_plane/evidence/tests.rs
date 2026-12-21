@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PORT: u16 = 41234;
+pub(in crate::admin_plane) const PORT: u16 = 41234;
 const READ: &str = "/admin/api/v1/call/evidence.read";
 const LOCATIONS: &str = "/admin/api/v1/call/evidence.locations";
 const PRIVATE: &str = "pub fn settle_payout()";
@@ -36,7 +36,7 @@ fn plane(reader: BrowserEvidence) -> AdminPlane {
 }
 
 /// The gateway makes one of these for each request.
-fn parent() -> ReadAttemptContext {
+pub(in crate::admin_plane) fn parent() -> ReadAttemptContext {
     ReadAttemptContext::new(
         Instant::now() + Duration::from_secs(120),
         Default::default(),
@@ -105,7 +105,7 @@ fn found() -> ControlResponse {
     serde_json::from_value(written_reply()).expect("the written reply decodes")
 }
 
-fn cookie() -> (&'static str, String) {
+pub(in crate::admin_plane) fn cookie() -> (&'static str, String) {
     static ISSUED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     cookie_of(*ISSUED.get_or_init(system_clock))
 }
@@ -114,7 +114,11 @@ fn cookie_of(issued_ms: u64) -> (&'static str, String) {
     ("cookie", access::test_cookie(issued_ms))
 }
 
-fn post(path: &str, credential: (&str, String), body: String) -> Request<Full<Bytes>> {
+pub(in crate::admin_plane) fn post(
+    path: &str,
+    credential: (&str, String),
+    body: String,
+) -> Request<Full<Bytes>> {
     Request::post(path)
         .header("host", format!("127.0.0.1:{PORT}"))
         .header("origin", format!("http://127.0.0.1:{PORT}"))
@@ -126,7 +130,10 @@ fn post(path: &str, credential: (&str, String), body: String) -> Request<Full<By
         .unwrap()
 }
 
-async fn answer(plane: &AdminPlane, request: Request<Full<Bytes>>) -> (u16, Value) {
+pub(in crate::admin_plane) async fn answer(
+    plane: &AdminPlane,
+    request: Request<Full<Bytes>>,
+) -> (u16, Value) {
     answer_to(plane, request, PeerProof::SameUser).await
 }
 
@@ -222,21 +229,31 @@ async fn nothing_but_an_admitted_session_reaches_the_reader() {
     let plane = plane(Arc::new(|_, _| {
         panic!("a refused request reached the reader")
     }));
-    let body = || search_body().to_string();
+    refuses_every_stranger(&plane, READ, &search_body().to_string()).await;
+}
+
+/// Who may not call `path`, with a body that an admitted session may send. The
+/// handler behind the plane must fail the test when a request reaches it.
+pub(in crate::admin_plane) async fn refuses_every_stranger(
+    plane: &AdminPlane,
+    path: &str,
+    body: &str,
+) {
+    let body = || body.to_owned();
     let bearer = ("authorization", format!("Bearer {TEST_SECRET}"));
     let without = |name: &str| {
-        let mut request = post(READ, cookie(), body());
+        let mut request = post(path, cookie(), body());
         request.headers_mut().remove(name);
         request
     };
     let with = |name: &'static str, value: &'static str| {
-        let mut request = post(READ, cookie(), body());
+        let mut request = post(path, cookie(), body());
         request
             .headers_mut()
             .insert(name, http::HeaderValue::from_static(value));
         request
     };
-    let mut get = post(READ, cookie(), String::new());
+    let mut get = post(path, cookie(), String::new());
     *get.method_mut() = http::Method::GET;
     get.headers_mut().remove("origin");
     for (case, request, peer, status, code) in [
@@ -257,7 +274,7 @@ async fn nothing_but_an_admitted_session_reaches_the_reader() {
         // A program that holds the access secret has the pipe.
         (
             "a bearer",
-            post(READ, bearer, body()),
+            post(path, bearer, body()),
             PeerProof::SameUser,
             401,
             "admin_session_invalid",
@@ -299,14 +316,14 @@ async fn nothing_but_an_admitted_session_reaches_the_reader() {
         ),
         (
             "another account",
-            post(READ, cookie(), body()),
+            post(path, cookie(), body()),
             PeerProof::OtherUser,
             403,
             "admin_peer_refused",
         ),
         (
             "an unproven account",
-            post(READ, cookie(), body()),
+            post(path, cookie(), body()),
             PeerProof::Unavailable,
             403,
             "admin_peer_refused",
@@ -319,11 +336,11 @@ async fn nothing_but_an_admitted_session_reaches_the_reader() {
             "admin_method_not_allowed",
         ),
     ] {
-        let (found, reply) = answer_to(&plane, request, peer).await;
+        let (found, reply) = answer_to(plane, request, peer).await;
         assert_eq!(
             (found, reply["error"]["code"].as_str()),
             (status, Some(code)),
-            "{case}"
+            "{path}: {case}"
         );
     }
 }

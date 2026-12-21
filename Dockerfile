@@ -151,6 +151,7 @@ COPY packages/admin/src/WorkbenchPage.tsx ./packages/admin/src/WorkbenchPage.tsx
 COPY packages/admin/src/address.ts ./packages/admin/src/address.ts
 COPY packages/admin/src/evidenceHost.ts ./packages/admin/src/evidenceHost.ts
 COPY packages/admin/src/help/HelpPage.tsx ./packages/admin/src/help/HelpPage.tsx
+COPY packages/admin/src/help/SkillGuide.tsx ./packages/admin/src/help/SkillGuide.tsx
 COPY packages/admin/src/icons.tsx ./packages/admin/src/icons.tsx
 COPY packages/admin/src/logWords.ts ./packages/admin/src/logWords.ts
 COPY packages/admin/src/manage/AddFolder.tsx ./packages/admin/src/manage/AddFolder.tsx
@@ -198,7 +199,10 @@ COPY packages/ui/src/evidence/wire.ts ./packages/ui/src/evidence/wire.ts
 COPY packages/ui/src/evidence/words.ts ./packages/ui/src/evidence/words.ts
 COPY packages/ui/src/manual.ts ./packages/ui/src/manual.ts
 COPY packages/admin/src/manage/MoveIndex.tsx ./packages/admin/src/manage/MoveIndex.tsx
+COPY packages/admin/src/manage/SkillPages.tsx ./packages/admin/src/manage/SkillPages.tsx
 COPY packages/admin/src/manage/setup.ts ./packages/admin/src/manage/setup.ts
+COPY packages/admin/src/manage/skills.ts ./packages/admin/src/manage/skills.ts
+COPY packages/admin/src/skillCatalog.ts ./packages/admin/src/skillCatalog.ts
 COPY packages/admin/src/workbenchKept.ts ./packages/admin/src/workbenchKept.ts
 COPY packages/ui/src/evidence/boundary.ts ./packages/ui/src/evidence/boundary.ts
 COPY packages/admin/src/kept.ts ./packages/admin/src/kept.ts

@@ -339,6 +339,7 @@ impl AdminPlane {
             browser_access: Default::default(),
             browser_catalog: self.browser_catalog.clone(),
             browser_evidence: None,
+            browser_skills: None,
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(read_context.clone()),
             native_admission: Some(Arc::new(move || {

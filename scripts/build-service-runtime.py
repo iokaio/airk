@@ -221,6 +221,7 @@ def digest(path):
 # The sealed bundle crates/airk-cli/admin-assets is already under "crates". No Node toolchain pin file
 # exists (the pin is the workflow node-version); receipts record the Node/npm actually used.
 FRONTEND_INPUTS = ("packages/admin", "packages/ui", "packages/contracts-gen",
+                   "crates/airk-core/src/skill_catalog/release/catalog.json",
                    "fixtures/split/i3/admin_operations.json", "scripts/build-admin-assets.py",
                    "scripts/split_receipts.py", "scripts/standalone-installer-contract.py")
 

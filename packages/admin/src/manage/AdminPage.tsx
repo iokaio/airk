@@ -10,12 +10,13 @@ import { Diagnostics, type SignOutState } from './Diagnostics';
 import { Folders } from './Folders';
 import { Groups } from './Groups';
 import { AgentSetup } from './AgentSetup';
+import type { SkillsView } from './skills';
 import { readHealth, type Health } from './health';
 import type { Failure } from './native';
 import { Button, Notice, Trouble, useRead } from './parts';
 
 /** What a page shows below its tab. It lives in the browser's history, so Back works, and never in the address. */
-export type View = { name: 'list' } | { name: 'add' } | { name: 'sharing' | 'exclusions' | 'storage' | 'move'; folder: string } | { name: 'group'; group: string | null };
+export type View = { name: 'list' } | { name: 'add' } | { name: 'sharing' | 'exclusions' | 'storage' | 'move'; folder: string } | { name: 'group'; group: string | null } | SkillsView;
 export const LIST: View = { name: 'list' };
 export type PageProps = {
   catalog: Catalog; health: ReadonlyMap<string, Health>; view: View; go: Go;
@@ -84,6 +85,7 @@ export function AdminPage({ page, view, show, go, epoch, doubted: since = 0, sig
   const checked = old && seen.current !== null ? `Last checked at ${new Date(seen.current).toLocaleTimeString([], { timeStyle: 'short' })}` : null;
   // The deletion of an index goes on in the service. From its acknowledgement the list is read until it has ended, and each
   // look starts after the last one has answered, however long that took.
+  const [skillsRefresh, refreshSkills] = useState(0);
   const [purges, setPurges] = useState<ReadonlySet<string>>(new Set());
   const listed = useMemo(() => catalog.value && { ...catalog.value, removed: catalog.value.removed.map(folder => folder.removed === 'kept' && purges.has(folder.id) ? { ...folder, removed: 'purging' as const } : folder) }, [catalog.value, purges]);
   const deleting = listed?.removed.some(folder => folder.removed === 'purging') === true;
@@ -96,9 +98,9 @@ export function AdminPage({ page, view, show, go, epoch, doubted: since = 0, sig
   return <div class="page">
     <div class="page-title"><h1 tabIndex={-1}>Admin</h1><span class="muted" role="status">{checked && `${checked}.${catalog.failure ? '' : ' Checking again…'}`}</span></div>
     <nav class="tabs" aria-label="Admin">{TABS.map(([name, label]) => <Link key={name} to={pathOf(name)} go={go} current={name === page}>{label}</Link>)}</nav>
-    <LeftChanges after={() => { catalog.again(); health.again(); }} />
+    <LeftChanges after={() => { catalog.again(); health.again(); refreshSkills(now => now + 1); }} />
     <Trouble failure={catalog.failure} again={catalog.again} />
-    {page === 'agents' ? <AgentSetup go={go} /> : page === 'diagnostics' ? <Diagnostics catalog={catalog.value} health={health.health} reload={catalog.again} reloadHealth={health.again} epoch={epoch} checked={checked} signOut={signOut} />
+    {page === 'agents' ? <AgentSetup view={view} show={show} go={go} epoch={epoch + skillsRefresh} /> : page === 'diagnostics' ? <Diagnostics catalog={catalog.value} health={health.health} reload={catalog.again} reloadHealth={health.again} epoch={epoch} checked={checked} signOut={signOut} />
       : props === null ? catalog.failure ? null : <p class="muted" role="status">Reading your folders…</p>
       : page === 'folders' ? <Folders {...props} /> : <Groups {...props} />}
   </div>;
@@ -117,7 +119,8 @@ function LeftChange({ change, after }: { change: Sent; after(): void }): JSX.Ele
     if (!here.current) return;
     // AIRK took the change, which is no success yet. The next look starts after this one.
     if (reply.ok && unfinished(reply.value)) { setState('running'); timer.current = window.setTimeout(() => follow(change.check()), POLL_MS); return; }
-    setState(reply.ok ? 'done' : reply.failure);
+    const undone = reply.ok ? change.undone?.(reply.value) ?? null : null;
+    setState(!reply.ok ? reply.failure : undone === null ? 'done' : { code: 'undone', message: undone, unknown: false });
     if (!reply.ok) return;
     if (change.draft) forgetDraft(change.draft);
     after();

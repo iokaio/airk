@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { adminBundle } from './adminBundle.mjs';
 import { answer as investigation, at as place, ids } from './evidenceFixture.mjs';
+import { skillsAnswer } from './skillsFixture.mjs';
 
 const hex = (digits, length) => digits.repeat(length / digits.length);
 const HOME = 'C:\\Users\\Public\\airk';
@@ -162,7 +163,7 @@ export function answer(operation, body, state) {
       return { status: 'workspace_scope_defaults', entries: state.defaults };
     }
     case 'evidence.read': case 'evidence.locations': return investigation(operation, body, state);
-    default: return undefined;
+    default: return skillsAnswer(operation, body, state);
   }
 }
 /** The words that the service wants typed, or taken from its own reply, before it deletes or removes something. */

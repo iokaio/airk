@@ -73,6 +73,10 @@ pub(super) const MAPPINGS: &[(&str, Served)] = &[
     ("IndexStatus", Served::Local),
     ("EvidenceRead", Served::Local),
     ("LocationTree", Served::Local),
+    ("SkillsList", Served::Local),
+    ("SkillsPreview", Served::Local),
+    ("SkillsApply", Served::Local),
+    ("SkillsCompare", Served::Local),
 ];
 
 /// How the row whose table `method` is `method` is served.

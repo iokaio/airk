@@ -13,6 +13,7 @@ Run `npm test --prefix packages/admin`, or `node --test <files>` in `packages/ad
 | `health.test.mjs` | Each state and failure of an index has its word and its next step |
 | `shell.dom.test.mjs` | The first page, the header, the appearance menu, sign-out, a stopped or replaced service |
 | `admin.dom.test.mjs` | Folders, Add folder, sharing with AI agents, exclusions, removal, groups |
+| `skills.dom.test.mjs` | The AIRK skills in Agent setup: the choice, the review, a change, what is left alone, a lost answer, and the guides in Help. `skillsFixture.mjs` holds the replies |
 | `diagnostics.dom.test.mjs` | The service, its log, storage and repair |
 | `help.dom.test.mjs` | Search in the offline Help, topics, commands, and the way back |
 | `r20Transport.test.mjs`, `r17Preparation.test.mjs` | One reply of the service to the page: its session, order, loss and refusals. A change with a lost reply is looked up and never sent again |

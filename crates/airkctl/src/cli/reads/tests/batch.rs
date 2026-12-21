@@ -250,6 +250,11 @@ fn a_line_that_changes_something_runs_nothing() {
     for line in [
         r#"{"id":"w","command":"folder remove","args":{"folder":"Docs","apply":"req_1"}}"#,
         r#"{"id":"w","command":"apply"}"#,
+        r#"{"id":"w","command":"skills install","args":{"client":"codex","all":true,"apply":"req_1"}}"#,
+        r#"{"id":"w","command":"skills.apply","args":{"client":"codex","shared":false,"action":"install","selection":{"kind":"all"},"request_id":"req_1","confirm":null}}"#,
+        r#"{"id":"w","command":"skills.list","args":{"client":"codex","shared":false}}"#,
+        r#"{"id":"w","command":"skills.preview","args":{"client":"codex","shared":false,"action":"install","selection":{"kind":"all"}}}"#,
+        r#"{"id":"w","command":"skills.compare","args":{"client":"codex","shared":false,"name":"airk-review"}}"#,
         r#"{"id":"w","command":"search","args":{"query":"x","apply":"req_1"}}"#,
         r#"{"id":"w","command":"read","args":{"path":"a.rs","confirm":"Docs"}}"#,
         r#"{"id":"w","command":"search","apply":"req_1","args":{"query":"x"}}"#,

@@ -962,11 +962,15 @@ async fn keyed_mutations_fill_the_key_from_the_service_epoch() {
 #[test]
 fn rows_without_a_control_method_follow_the_reviewed_mapping() {
     use operations::{MAPPINGS, Served, served};
-    let expected: [(&str, Served); 4] = [
+    let expected: [(&str, Served); 8] = [
         ("LogsExport", Served::Equivalent("Logs")),
         ("IndexStatus", Served::Local),
         ("EvidenceRead", Served::Local),
         ("LocationTree", Served::Local),
+        ("SkillsList", Served::Local),
+        ("SkillsPreview", Served::Local),
+        ("SkillsApply", Served::Local),
+        ("SkillsCompare", Served::Local),
     ];
     assert_eq!(MAPPINGS, expected);
     // A name is a `ControlMethod` variant when decoding it fails for a
