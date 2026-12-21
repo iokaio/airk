@@ -240,6 +240,11 @@ impl ProfileEvidence for Fake {
             content_hash: hash(text),
         }))
     }
+
+    fn is_file(&self, place: &Location) -> Result<bool> {
+        Ok(place.index_id == index(self.n)
+            && written(place).is_some_and(|path| self.files.contains_key(&path)))
+    }
 }
 
 const EXPORTER_CARGO: &str = "[package]

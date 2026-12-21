@@ -320,8 +320,21 @@ impl Folder {
             refresh: None,
             operation,
         };
-        self.session(base)?
-            .scoped_evidence_member(self.binding()?, &member, deadline)
+        // The request and the reply cross the worker's pipe as JSON.
+        let sent = serde_json::to_vec(&member)?;
+        assert!(
+            sent.len() < airk_core::service::MAX_FRAME_BYTES,
+            "the worker refuses a request of {} bytes",
+            sent.len()
+        );
+        let member =
+            serde_json::from_slice(&sent).context("the worker cannot decode the request")?;
+        let reply =
+            self.session(base)?
+                .scoped_evidence_member(self.binding()?, &member, deadline)?;
+        let sent = serde_json::to_value(reply)?;
+        serde_json::from_value(sent.clone())
+            .with_context(|| format!("the service cannot decode the reply {sent}"))
     }
 
     fn page(
@@ -1986,6 +1999,7 @@ fn overview_at(active: Option<Location>) -> Result<MemberOperation> {
     let mut input = serde_json::json!({ "limit": 32 });
     if let Some(at) = &active {
         let written = match (at.source_root_id == primary(), at.path.as_str()) {
+            (true, "") => ".".to_owned(),
             (true, path) => path.to_owned(),
             (false, "") => "@notes".to_owned(),
             (false, path) => format!("@notes/{path}"),
@@ -2247,6 +2261,100 @@ fn a_working_location_is_proved_only_by_files_of_the_selection() -> Result<()> {
     // Without the exclusion the same directory is one too.
     let open = ask(&whole, &folder.grant("api", &[]), "api/notes")?;
     assert!(matches!(open, EvidenceMemberReply::Page(_)), "{open:?}");
+    Ok(())
+}
+
+/// A place that no component owns is named for what it is: a root, another
+/// directory or a file. Each of the first four is its own topmost admitted
+/// place, so only the publication tells which one it is.
+#[test]
+fn a_working_location_is_called_a_file_only_when_it_is_one() -> Result<()> {
+    let folder = folder(
+        &owned(&[
+            ("libs/api/Cargo.toml", "[package]\nname = \"payout-api\"\n"),
+            ("libs/api/src/lib.rs", "pub fn pay() {}\n"),
+            // Its component is not admitted with it, and `vendor` is not listed.
+            ("vendor/rates.md", "# Rates\n"),
+        ]),
+        Some(&owned(&[
+            ("ui/package.json", "{\n  \"name\": \"ui\"\n}\n"),
+            ("ui/index.ts", "export const ui = 1;\n"),
+        ])),
+    )?;
+    let mut both = folder.grant("", &[]);
+    both.sources.push(SourceDescriptor {
+        source_root_id: extra(),
+        original_root: folder.extra_root()?,
+    });
+    both.selection.arms.push(ReadArm::below(at(extra(), "")));
+    let libs = folder.grant("libs", &[]);
+    let (listed, unlisted) = (
+        folder.grant("libs/api/src/lib.rs", &[]),
+        folder.grant("vendor/rates.md", &[]),
+    );
+    let (first, second) = (at(primary(), ""), at(extra(), ""));
+    let within = |path: &str| at(primary(), path);
+    for (grant, active, kind, name, place) in [
+        (&both, first.clone(), SubjectKind::Folder, "Payouts", &first),
+        (
+            &both,
+            second.clone(),
+            SubjectKind::Folder,
+            "Payouts",
+            &second,
+        ),
+        (
+            &libs,
+            within("libs"),
+            SubjectKind::Directory,
+            "libs",
+            &within("libs"),
+        ),
+        (
+            &listed,
+            within("libs/api/src/lib.rs"),
+            SubjectKind::File,
+            "lib.rs",
+            &within("libs/api/src/lib.rs"),
+        ),
+        (
+            &unlisted,
+            within("vendor/rates.md"),
+            SubjectKind::File,
+            "rates.md",
+            &within("vendor/rates.md"),
+        ),
+        // Below an admitted root, the root answers for both.
+        (
+            &both,
+            within("vendor/rates.md"),
+            SubjectKind::Folder,
+            "Payouts",
+            &first,
+        ),
+        (
+            &both,
+            within("libs"),
+            SubjectKind::Folder,
+            "Payouts",
+            &first,
+        ),
+    ] {
+        let page = folder.page(
+            grant,
+            overview_at(Some(active.clone()))?,
+            Instant::now() + LIMIT,
+        )?;
+        let MemberOutput::Overview(part) = page.output else {
+            bail!("an overview returns profile output");
+        };
+        let subject = part.subject.as_ref().context("a subject")?;
+        assert_eq!(
+            (subject.kind, subject.name.as_str(), &subject.at),
+            (kind, name, place),
+            "{active:?}"
+        );
+    }
     Ok(())
 }
 

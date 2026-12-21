@@ -94,6 +94,9 @@ pub(crate) trait ProfileEvidence {
     /// The saved text of an indexed file, or `None` when it is not kept as
     /// UTF-8 text or is larger than either bound. A failed read is an error.
     fn text(&self, at: &Location, limits: TextLimits) -> Result<Option<SavedText>>;
+    /// Whether a file is published at exactly `at`. A directory is not one,
+    /// also when it is the top of what is admitted.
+    fn is_file(&self, at: &Location) -> Result<bool>;
 }
 
 /// The spelling the member published for a location: the path itself in the
@@ -227,6 +230,14 @@ impl ProfileEvidence for CurrentEvidence {
     fn text(&self, at: &Location, limits: TextLimits) -> Result<Option<SavedText>> {
         self.saved_text(at, limits)
     }
+
+    fn is_file(&self, at: &Location) -> Result<bool> {
+        // The spelling of a root is empty or its alias, and names no file.
+        Ok(match self.path(at) {
+            Some(path) if !at.path.is_empty() => self.read.artifact(&path)?.is_some(),
+            _ => false,
+        })
+    }
 }
 
 impl CurrentEvidence {
@@ -243,7 +254,7 @@ impl CurrentEvidence {
         let Some(path) = self.path(at) else {
             return Ok(false);
         };
-        if !path.is_empty() && admits(at) && self.read.artifact(&path)?.is_some() {
+        if admits(at) && self.is_file(at)? {
             return Ok(true);
         }
         let below = if path.is_empty() {

@@ -202,7 +202,10 @@ pub(super) fn member_profile(
             }
             Nearest::Nothing => {
                 let place = anchor(member.admits, active);
-                subject = Some(anchor_subject(member.folder, &place, place == *active));
+                // A directory is its own anchor too, when nothing above it is
+                // admitted, and a source root always is.
+                let file = place == *active && member.evidence.is_file(active)?;
+                subject = Some(anchor_subject(member.folder, &place, file));
                 Center::Nothing
             }
         }
