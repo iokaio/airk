@@ -1706,3 +1706,13 @@ Succession nonce 51952df5 is committed, early, at the owner's suggestion. Claude
 **The rust-power skill was updated** on 20 December (ca7083b in peer-skills-and-workflows). New writer and reviewer briefs name its references. It changes no scope, gate or ruling.
 
 **T08 part 2 is split into two writers**, because one context could not hold T07 and this is of similar size. Part 2a connects the CLI, management, Help and refresh receipts. Part 2b converts the callers in VS Code, scripts and Rust integration tests, starting from the management map that 2a freezes first. Sol reviews both together and T08 still lands as one commit. `overview`, `map` and `verify` keep exit 5 until T09b and T11 connect them, as section 7 of the read contract says. The briefs are P202/T08/lead/part2a-task.md and part2b-task.md, with P202/T09a/lead/part2-task.md for T09a part 2. All three wait for the T07 landing.
+
+**T07 frozen and reviewed: CORRECT from both reviewers.** The complete packet (t07.patch 4F78AFEA…0240, 216 files, base 44e88dc10) passed its compile gate and no T07 test ran. Two Sol reviewers split it: the native core (P202/T07/review/combined-a-review.md CAB30407…7B6C, nine blockers) and delivery and callers (combined-b-review.md 1BFCA1F8…1AE2, eleven blockers). The coordinator confirmed several in the source: hook callers whose arguments the new translator refuses, a wire fixture still on protocol 2, and a 64 KiB private worker frame for a prefix of up to 512 rows. The rulings are in P202/T07/lead/r2-rulings.md.
+- **Accepted for T07:** 18 of the 20 blockers. The depth of 512 stays, with bounds on terms, retained bytes, rows and time. Accepted limit: hidden evidence may cost an agent's search time, but never a count, byte or result allowance.
+- **Recording route:** T03 retired agent turns, so Find and Read there are refused and their unused code is deleted instead of repaired. Stored recordings stay.
+- **Saved-query and plan search** keep the old search until T12 and T13, which own the private evidence adapters of Workbench and the editor.
+- **`code_first`** promotes code and tests together, as search-and-locations.md says for Code.
+- **Known gaps in the .202 private installer:** Workbench and editor Code searches show no results, and the forms still offer "Skip folder", which a saved search now refuses. T12 and T13 fix both.
+- **Later:** the unused `find.*` agent settings are removed in T11 part 2 (Decision 180).
+
+**Started:** two T07 correction writers, one for the native core (trim-t07-selection) and one for the service half and final assembly (trim-t07-service), and T08 part 2a on a provisional copy of T07 (trim-t08-cli2). T09a part 2 waits for the T07 landing, because it edits the same shared files.
