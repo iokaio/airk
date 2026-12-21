@@ -2092,3 +2092,13 @@ The packets and full rulings are in the private run folder, P202.
   - The retirement test now goes through the reviewed setup, the removal in the command line, the separate purge and the Admin review, and compares the source files afterwards. The reason for each deleted test is in the writer's receipt: each one tested only code that is gone.
   - The coordinator read the change. Gate: format, strict Clippy, all builds and all script checks pass. Libraries: 4,799 tests, 9 failed: the six known ones of kernel-watch and three that passed alone. Live: 162 tests, 5 failed: three that kernel-watch repairs, one that S2 repairs, and one that passed alone twice.
   - Still to come in stage 2: items 1 to 4, among them the stored measurements of an index (index version 5) and the retired records.
+
+### Watched folders can move, and Setup counts processes once (21 December, generation 17)
+
+- **T07 kernel-watch, landed as 5fb305ebf** (tree 750419cc, 40 paths).
+  - On Windows, AIRK keeps one folder of a tree open instead of every folder. So a user, Explorer or Git can rename and move folders that AIRK watches. A folder that leads to a watched one and is moved away and back now ends every claim that the index is current.
+  - `airk group show` marks a rule whose folder is gone or replaced, as a read does. A rule with a stored review keeps its reason and is not looked at again.
+  - Setup takes one census of the running programs for all images it must stop. An incomplete census refuses the stop and says how many processes could not be seen; before, Linux could take it for "nothing runs".
+  - Antigravity found two blockers and four smaller faults in the first version. All are corrected with tests that fail without the correction, and the reviewer accepted.
+  - Gate: format, strict Clippy, all builds and all script checks pass. **All 4,809 library tests pass; the six tests that always failed are repaired.** Live: 221 tests, 4 failed: the three that S2 repairs, and one that was refused as busy under load and passed alone. The three failures of the deleted source folders in the gate before this one are gone.
+  - Known limit, older than this slice: on Linux with `/proc` mounted as `hidepid=1`, the census is never complete, so Setup refuses to stop AIRK. Goes to the final round.
