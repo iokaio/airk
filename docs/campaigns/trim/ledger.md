@@ -2084,3 +2084,11 @@ The packets and full rulings are in the private run folder, P202.
   - **Three live tests fail on the head before this landing too:** `airkctl_service_health_and_shutdown_print_what_airk_printed` expects protocol 2, and T07 raised it to 3; `trim_t02_windows_isolated_cli_and_agent_refusals` (known) stops at "refusals left filesystem effects"; `over_budget_document_stays_bounded_across_service_restart` waits 90 seconds for automatic work to settle. The last two may be faults of the product. A new small slice, S2, takes all three.
   - Left for stage 2: the Admin page "Agent setup", and the text of `login_startup_ownership_unproven`, which loses what follows its colon.
   - Open for the final round: macOS, installed upgrades and real agent programs. Linux was compiled and tested for the changed parts.
+
+### Retired folder registration and agent discovery (21 December, generation 17)
+
+- **T03c, stage 2, part 1, landed as 0d5e7dcc8** (tree 43725824, 25 paths, 35 lines more and 1,855 fewer). Items 5 to 8 of its brief.
+  - Gone are the old one-step registration of a folder (`ReserveProject`), the search for installed agent programs with its login shell and saved `PATH`, the recovery state "Helper", and two dependencies between crates that nothing used any more. The reviewed folder setup creates missing storage.
+  - The retirement test now goes through the reviewed setup, the removal in the command line, the separate purge and the Admin review, and compares the source files afterwards. The reason for each deleted test is in the writer's receipt: each one tested only code that is gone.
+  - The coordinator read the change. Gate: format, strict Clippy, all builds and all script checks pass. Libraries: 4,799 tests, 9 failed: the six known ones of kernel-watch and three that passed alone. Live: 162 tests, 5 failed: three that kernel-watch repairs, one that S2 repairs, and one that passed alone twice.
+  - Still to come in stage 2: items 1 to 4, among them the stored measurements of an index (index version 5) and the retired records.
