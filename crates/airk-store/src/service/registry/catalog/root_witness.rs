@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the catalog observes about a registered source root: its reviewed
 //! identity, its directories and its repositories. Nothing is opened or walked.
-use super::*;
+use super::{
+    look::{Disk, Wanted},
+    *,
+};
 use airk_core::{
-    group_rules::{GroupRuleDraft, RootObservation, RootWitness, RuleMode},
+    group_rules::{GroupRule, GroupRuleDraft, RootObservation, RootWitness, RuleMode},
     index_catalog::SourceRootId,
     repository_boundaries::SourceBoundaries,
 };
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 /// The part of `airk_process::root_identity::RootIdentity` that the catalog uses.
 pub(super) struct Identity {
@@ -26,27 +32,44 @@ pub(super) fn identity(directory: &Path) -> Result<Identity> {
     })
 }
 
-/// `None` when the directory cannot be identified now.
-pub(super) fn witness(root: &Path) -> Option<RootWitness> {
-    identity(root)
-        .ok()
-        .map(|identity| RootWitness::of(&identity.canonical_bytes))
-}
-
 /// The directory `path` below `root`, spelled as the system spells it now,
 /// with its witness. `None` when it is not a directory that the scanner can
 /// reach, or the system places it outside the root. On a case-insensitive
 /// volume another spelling of the same directory gives the same answer.
 pub(super) fn located(root: &Path, path: &str) -> Option<(String, RootWitness)> {
-    if !directory(root, path) {
-        return None;
-    }
-    let base = airk_process::root_identity::RootIdentity::of(root).ok()?;
+    below_while(root, path, &|| true)?.located
+}
+
+/// What is at `path` below `root`, for a caller that may leave: `None` once it
+/// no longer `waits`, which is asked before each call into the file system.
+pub(super) fn below_while(
+    root: &Path,
+    path: &str,
+    waits: &dyn Fn() -> bool,
+) -> Option<super::look::Below> {
+    let directory = directory_while(root, path, waits)?;
+    let located = directory
+        .then(|| spelled_while(root, path, waits))
+        .flatten();
+    waits().then_some(super::look::Below { directory, located })
+}
+
+fn spelled_while(
+    root: &Path,
+    path: &str,
+    waits: &dyn Fn() -> bool,
+) -> Option<(String, RootWitness)> {
+    let identity = |at: &Path| {
+        waits()
+            .then(|| airk_process::root_identity::RootIdentity::of(at).ok())
+            .flatten()
+    };
+    let base = identity(root)?;
     let at = path
         .split('/')
         .filter(|part| !part.is_empty())
         .fold(root.to_path_buf(), |at, part| at.join(part));
-    let found = airk_process::root_identity::RootIdentity::of(&at).ok()?;
+    let found = identity(&at)?;
     let below = Path::new(&found.path)
         .strip_prefix(Path::new(&base.path))
         .ok()?;
@@ -99,7 +122,7 @@ pub fn look_at(root: &Path, paths: &[String], waits: &dyn Fn() -> bool) -> Optio
     if !waits() {
         return None;
     }
-    let witness = witness(root);
+    let witness = (identity(root).ok()).map(|root| RootWitness::of(&root.canonical_bytes));
     let directories = match witness {
         Some(_) => (paths.iter())
             .map(|path| directory_while(root, path, waits))
@@ -135,7 +158,7 @@ type Rosters = BTreeMap<SourceRootId, SourceBoundaries>;
 /// covers another set of roots. Such a folder waits for its next full scan.
 /// A collection that cannot be opened now is [`RosterUnavailable`]; a stored
 /// record or roster that does not decode is an ordinary error.
-fn boundaries(db: &Connection, index: IndexId) -> Result<Option<Rosters>> {
+fn boundaries(db: &Connection, index: IndexId, disk: Disk<'_>) -> Result<Option<Rosters>> {
     let (root, data, collection): (String, String, String) = db.query_row(
         "SELECT backing_root,data_root,collection FROM index_definitions WHERE id=?1",
         [index.to_string()],
@@ -163,7 +186,7 @@ fn boundaries(db: &Connection, index: IndexId) -> Result<Option<Rosters>> {
         })
         .and_then(|scan| scan.roots);
     Ok(match scanned {
-        Some(roots) if registered_roots(db, index)? == Some(roots) => {
+        Some(roots) if registered_roots(db, index, disk)? == Some(roots) => {
             Some(read.source_boundaries()?)
         }
         _ => None,
@@ -186,22 +209,49 @@ pub(super) fn current_read(
 
 /// The registered roots as a full scan digests them, or `None` when one of them
 /// cannot be identified now.
-fn registered_roots(db: &Connection, index: IndexId) -> Result<Option<Sha256Digest>> {
-    let paths = db
+fn registered_roots(
+    db: &Connection,
+    index: IndexId,
+    disk: Disk<'_>,
+) -> Result<Option<Sha256Digest>> {
+    let roots = enabled_roots(db, index)?
+        .iter()
+        .map(|root| disk.identity(root))
+        .collect::<Result<Option<Vec<_>>>>()?;
+    Ok(roots.map(airk_core::index_freshness::scanned_roots_digest))
+}
+
+/// The directories that a full scan of the folder covers.
+fn enabled_roots(db: &Connection, index: IndexId) -> Result<Vec<PathBuf>> {
+    Ok(db
         .prepare(
             "SELECT substr(canonical_path,1,32769) FROM index_sources WHERE index_id=?1 AND enabled=1",
         )?
-        .query_map([index.to_string()], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let roots: Option<Vec<_>> = paths
-        .iter()
-        .map(|path| {
-            identity(Path::new(path))
-                .ok()
-                .map(|root| root.canonical_bytes)
-        })
-        .collect();
-    Ok(roots.map(airk_core::index_freshness::scanned_roots_digest))
+        .query_map([index.to_string()], |row| {
+            row.get::<_, String>(0).map(PathBuf::from)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Everything that a review of `rules` asks about directories.
+pub(super) fn wanted<'a>(
+    db: &Connection,
+    rules: impl IntoIterator<Item = &'a GroupRule>,
+) -> Result<Wanted> {
+    let mut wanted = Wanted::default();
+    // A stored reason stays, so nothing is asked for such a rule.
+    for rule in rules.into_iter().filter(|rule| rule.review.is_none()) {
+        let Registered::At(root) = registered(db, rule.at.index_id, rule.at.source_root_id)? else {
+            continue;
+        };
+        wanted.below(Path::new(&root), &rule.at.path);
+        if rule.mode == RuleMode::Repository {
+            for root in enabled_roots(db, rule.at.index_id)? {
+                wanted.root(&root);
+            }
+        }
+    }
+    Ok(wanted)
 }
 
 /// Where a registered root is now.
@@ -236,14 +286,16 @@ pub(super) fn registered(
 /// Observations of one review. Every root is identified once.
 pub(super) struct Observer<'a> {
     db: &'a Connection,
+    disk: Disk<'a>,
     roots: BTreeMap<(IndexId, SourceRootId), (Registered, Option<RootWitness>)>,
     boundaries: BTreeMap<IndexId, Option<Rosters>>,
 }
 
 impl<'a> Observer<'a> {
-    pub fn new(db: &'a Connection) -> Self {
+    pub fn new(db: &'a Connection, disk: Disk<'a>) -> Self {
         Self {
             db,
+            disk,
             roots: BTreeMap::new(),
             boundaries: BTreeMap::new(),
         }
@@ -261,7 +313,7 @@ impl<'a> Observer<'a> {
         if !self.roots.contains_key(&(index, source)) {
             let place = registered(self.db, index, source)?;
             let witness = match &place {
-                Registered::At(path) => witness(Path::new(path)),
+                Registered::At(path) => self.disk.witness(Path::new(path))?,
                 _ => None,
             };
             self.roots.insert((index, source), (place, witness));
@@ -275,13 +327,13 @@ impl<'a> Observer<'a> {
         let Some(witness) = *witness else {
             return Ok(Some((RootObservation::Unproven, false)));
         };
-        let exists = directory(Path::new(path), &rule.at.path);
+        let exists = self.disk.directory(Path::new(path), &rule.at.path)?;
         // Only a repository rule reads the publication of the folder.
         let boundaries = if rule.mode == RuleMode::Repository {
             let rosters = match self.boundaries.entry(index) {
                 std::collections::btree_map::Entry::Occupied(saved) => saved.into_mut(),
                 std::collections::btree_map::Entry::Vacant(empty) => {
-                    empty.insert(boundaries(self.db, index)?)
+                    empty.insert(boundaries(self.db, index, self.disk)?)
                 }
             };
             rosters

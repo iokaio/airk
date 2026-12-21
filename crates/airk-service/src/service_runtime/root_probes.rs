@@ -10,13 +10,20 @@
 //! shares.
 use super::evidence_read::while_awaited;
 use airk_mcp::read_attempt::ReadAttemptContext;
+use airk_store::service::registry::catalog::look::{Answer, Eyes, Question, Wanted};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Component, Path, PathBuf, Prefix},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Instant,
 };
-use tokio::sync::{Notify, oneshot};
+use tokio::{
+    sync::{Notify, oneshot},
+    task::JoinSet,
+};
 
 /// The most calls that run at once in the service.
 const MOST: usize = 32;
@@ -25,15 +32,55 @@ const MOST_ON_A_DRIVE: usize = 8;
 
 pub(super) struct RootProbes {
     running: Arc<Running>,
+    /// The readers of each root whose look has not begun. The next look at the
+    /// root answers all of them.
+    waiting: Mutex<HashMap<PathBuf, Vec<Reader>>>,
+    readers: AtomicU64,
     /// Runs on the thread of a probe before anything else, so that a test can
     /// hold the thread there.
     #[cfg(test)]
     started: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The stack of a thread, so that a test can ask for one that no system has.
+    #[cfg(test)]
+    stack: Option<usize>,
 }
 
 impl Default for RootProbes {
     fn default() -> Self {
         Self::bounded(MOST, MOST_ON_A_DRIVE)
+    }
+}
+
+/// A reader that waits for the next look at a root.
+struct Reader {
+    id: u64,
+    question: Question,
+    deadline: Instant,
+    answer: oneshot::Sender<Answer>,
+}
+
+impl Reader {
+    fn waits(&self) -> bool {
+        !self.answer.is_closed() && Instant::now() < self.deadline
+    }
+}
+
+/// Takes its reader out of the waiting ones when the reader leaves.
+struct Waits<'a> {
+    probes: &'a RootProbes,
+    root: PathBuf,
+    id: u64,
+}
+
+impl Drop for Waits<'_> {
+    fn drop(&mut self) {
+        let mut waiting = self.probes.waiting();
+        if let Some(readers) = waiting.get_mut(&self.root) {
+            readers.retain(|reader| reader.id != self.id);
+            if readers.is_empty() {
+                waiting.remove(&self.root);
+            }
+        }
     }
 }
 
@@ -67,16 +114,20 @@ impl Running {
         })
     }
 
-    async fn enter(self: &Arc<Self>, root: &Path) -> Place {
-        loop {
+    /// `None` once the reader no longer `waits`. A place can come free in the
+    /// moment in which the read ends, so this is asked again after the place is
+    /// taken: then it goes to the next reader and no thread starts for it.
+    async fn enter(self: &Arc<Self>, root: &Path, waits: impl Fn() -> bool) -> Option<Place> {
+        while waits() {
             let mut ended = std::pin::pin!(self.ended.notified());
             // From here on no end is missed.
             ended.as_mut().enable();
             if let Some(place) = self.try_enter(root) {
-                return place;
+                return waits().then_some(place);
             }
             ended.await;
         }
+        None
     }
 }
 
@@ -120,9 +171,110 @@ impl RootProbes {
                 most,
                 most_on_a_drive,
             }),
+            waiting: Mutex::default(),
+            readers: AtomicU64::new(0),
             #[cfg(test)]
             started: None,
+            #[cfg(test)]
+            stack: None,
         }
+    }
+
+    fn waiting(&self) -> MutexGuard<'_, HashMap<PathBuf, Vec<Reader>>> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Look at a root for a reader, until `deadline` at the latest. `None` is a
+    /// look that did not run, did not finish, or finished after its reader.
+    ///
+    /// Readers that wait for the same root share its next look: whichever of them
+    /// gets the place takes all of them along. A look that begins after a reader
+    /// has asked proves as much for it as a look of its own. The look that runs
+    /// already does not, so a reader waits for two looks at most, however many
+    /// readers there are. Each one gets only what it asked. The look goes on for
+    /// as long as one of them waits, and a look that fails answers none of them.
+    async fn look(&self, question: Question, deadline: Instant) -> Option<Answer> {
+        let root = question.root().to_path_buf();
+        let id = self.readers.fetch_add(1, Ordering::Relaxed);
+        // Made first, so that it goes last: the reader has no receiver by then.
+        let waits = Waits {
+            probes: self,
+            root,
+            id,
+        };
+        let (answer, mut answered) = oneshot::channel();
+        let reader = Reader {
+            id,
+            question,
+            deadline,
+            answer,
+        };
+        let root = &waits.root;
+        (self.waiting().entry(root.clone()).or_default()).push(reader);
+        let answered = async {
+            loop {
+                let mut ended = std::pin::pin!(self.running.ended.notified());
+                // From here on no end is missed.
+                ended.as_mut().enable();
+                let queued = (self.waiting().get(root))
+                    .is_some_and(|readers| readers.iter().any(|reader| reader.id == id));
+                if queued && let Some(place) = self.running.try_enter(root) {
+                    self.begin(place);
+                }
+                tokio::select! {
+                    biased;
+                    answer = &mut answered => return answer.ok(),
+                    () = ended => {}
+                }
+            }
+        };
+        let answer = tokio::time::timeout_at(deadline.into(), answered)
+            .await
+            .ok()??;
+        (Instant::now() < deadline).then_some(answer)
+    }
+
+    /// Begin the look that everybody who waits for the root of `place` shares.
+    /// Who asks from now on waits for the next one. Without a reader that still
+    /// waits, no thread starts and the place is free again.
+    fn begin(&self, place: Place) {
+        let mut readers = self.waiting().remove(&place.root).unwrap_or_default();
+        readers.retain(Reader::waits);
+        let mut questions = readers.iter().map(|reader| &reader.question);
+        let Some(first) = questions.next() else {
+            return;
+        };
+        let question = questions.fold(first.clone(), Question::joined);
+        self.start(move || {
+            let waits = || readers.iter().any(Reader::waits);
+            let found = question.look(&waits);
+            drop(place);
+            let Some(found) = found else { return };
+            for reader in readers {
+                let part = found.to(&reader.question);
+                let _ = reader.answer.send(part);
+            }
+        });
+    }
+
+    /// A thread for one probe. One that cannot start drops `work` with the place
+    /// and the readers that it holds.
+    fn start(&self, work: impl FnOnce() + Send + 'static) {
+        #[cfg(test)]
+        let started = self.started.clone();
+        let thread = std::thread::Builder::new().name("airk-root-probe".into());
+        #[cfg(test)]
+        let thread = match self.stack {
+            Some(stack) => thread.stack_size(stack),
+            None => thread,
+        };
+        let _ = thread.spawn(move || {
+            #[cfg(test)]
+            if let Some(started) = started {
+                started();
+            }
+            work();
+        });
     }
 
     /// Run `probe` on a thread of its own once there is a place for it, and wait
@@ -141,34 +293,47 @@ impl RootProbes {
     ) -> Option<T> {
         // Only these two. The context also holds what the read must release.
         let (deadline, cancelled) = (context.deadline(), context.cancellation().clone());
-        #[cfg(test)]
-        let started = self.started.clone();
         let answered = async {
-            let place = self.running.enter(root).await;
+            let goes_on = || !cancelled.is_cancelled() && Instant::now() < deadline;
+            let place = self.running.enter(root, goes_on).await?;
+            let cancelled = cancelled.clone();
             let (answer, answered) = oneshot::channel();
-            std::thread::Builder::new()
-                .name("airk-root-probe".into())
-                .spawn(move || {
-                    #[cfg(test)]
-                    if let Some(started) = started {
-                        started();
-                    }
-                    let waits = || {
-                        !answer.is_closed()
-                            && !cancelled.is_cancelled()
-                            && Instant::now() < deadline
-                    };
-                    let found = waits().then(|| probe(&waits));
-                    drop(place);
-                    if let Some(found) = found {
-                        let _ = answer.send(found);
-                    }
-                })
-                .ok()?;
+            self.start(move || {
+                let waits = || {
+                    !answer.is_closed() && !cancelled.is_cancelled() && Instant::now() < deadline
+                };
+                let found = waits().then(|| probe(&waits));
+                drop(place);
+                if let Some(found) = found {
+                    let _ = answer.send(found);
+                }
+            });
             answered.await.ok()
         };
         while_awaited(context, answered).await.flatten()
     }
+}
+
+/// What the catalog looks at the registered directories with: one look for each
+/// root, all at once.
+pub(super) fn eyes(probes: Arc<RootProbes>) -> Eyes {
+    Arc::new(move |wanted: Wanted, deadline| {
+        let probes = Arc::clone(&probes);
+        Box::pin(async move {
+            // Dropping the set drops every wait, and a look that nobody waits for
+            // begins no further call.
+            let mut looks = JoinSet::new();
+            for question in wanted.questions() {
+                let probes = Arc::clone(&probes);
+                looks.spawn(async move { probes.look(question, deadline).await });
+            }
+            let mut answers = Vec::with_capacity(looks.len());
+            while let Some(answer) = looks.join_next().await {
+                answers.push(answer.ok()??);
+            }
+            Some(answers)
+        })
+    })
 }
 
 #[cfg(test)]

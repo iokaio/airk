@@ -61,6 +61,11 @@ pub(super) fn relations(roots: &[(SourceRootId, PathBuf)]) -> Relations {
         .iter()
         .map(|(root, path)| (*root, observer.place(path)))
         .collect();
+    relations_of(&(places.iter().map(|(root, place)| (*root, place))).collect::<Vec<_>>())
+}
+
+/// [`relations`] of places that were observed before.
+pub(super) fn relations_of(places: &[(SourceRootId, &Place)]) -> Relations {
     let ambiguous = places
         .iter()
         .filter(|(_, place)| match place {
@@ -118,20 +123,35 @@ impl Observer {
     }
 
     fn place(&mut self, saved: &Path) -> Place {
+        self.place_while(saved, &|| true).unwrap_or(Place::Unknown)
+    }
+
+    /// The place of a directory, for a caller that may leave: `None` once it no
+    /// longer `waits`, which is asked before each call into the file system.
+    pub(super) fn place_while(&mut self, saved: &Path, waits: &dyn Fn() -> bool) -> Option<Place> {
+        let place = self.nearest(saved, waits);
+        waits().then_some(place)
+    }
+
+    fn nearest(&mut self, saved: &Path, waits: &dyn Fn() -> bool) -> Place {
         let (mut at, mut missing) = (saved, Vec::new());
         loop {
+            if !waits() {
+                return Place::Unknown;
+            }
             match at.canonicalize() {
                 Ok(path) => {
                     missing.reverse();
                     return self
                         .system
-                        .locate(path)
+                        .locate(path, waits)
                         .map_or(Place::Unknown, |here| Place::At(here, missing));
                 }
                 // Only a name with nothing at it stands for a missing
                 // directory. A link that leads nowhere is not one.
                 Err(error)
                     if error.kind() == std::io::ErrorKind::NotFound
+                        && waits()
                         && std::fs::symlink_metadata(at)
                             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
                 {
@@ -149,7 +169,9 @@ impl Observer {
     }
 }
 
-enum Place {
+/// Where a location is among the directories of the system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Place {
     /// An existing directory, then the names below it that do not exist.
     At(Here, Vec<String>),
     Unknown,
@@ -278,7 +300,8 @@ fn relative(path: &Path, skip: usize) -> Option<String> {
 }
 
 #[cfg(not(target_os = "linux"))]
-struct Here {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Here {
     path: PathBuf,
     /// The objects of the directory, its parent, and so on to the top.
     objects: Vec<(u64, u128)>,
@@ -332,12 +355,13 @@ impl System {
     }
 
     /// The objects of `path` and every directory above it.
-    fn chain(&mut self, path: &Path) -> Result<Vec<(u64, u128)>> {
+    fn chain(&mut self, path: &Path, waits: &dyn Fn() -> bool) -> Result<Vec<(u64, u128)>> {
         let mut objects = Vec::new();
         for directory in path.ancestors() {
             let object = match self.objects.get(directory) {
                 Some(object) => *object,
                 None => {
+                    anyhow::ensure!(waits(), "nobody waits for the place");
                     let object = identity(directory)?.object;
                     self.objects.insert(directory.to_path_buf(), object);
                     object
@@ -348,9 +372,10 @@ impl System {
         Ok(objects)
     }
 
-    fn locate(&mut self, path: PathBuf) -> Result<Here> {
-        let objects = self.chain(&path)?;
+    fn locate(&mut self, path: PathBuf, waits: &dyn Fn() -> bool) -> Result<Here> {
+        let objects = self.chain(&path, waits)?;
         let top = *objects.last().context("root has no directory")?;
+        anyhow::ensure!(waits(), "nobody waits for the place");
         let (local, share) = volume(&path, objects[0], top)?;
         // A mount lies below the directory when the directory is one of the
         // objects above the mount point. A mount point whose objects cannot be
@@ -360,7 +385,7 @@ impl System {
             let Some(parent) = mount.parent() else {
                 continue;
             };
-            let below = match self.chain(parent) {
+            let below = match self.chain(parent, waits) {
                 Ok(above) => above.contains(&objects[0]),
                 Err(_) => true,
             };
@@ -460,7 +485,8 @@ struct Position {
 }
 
 #[cfg(target_os = "linux")]
-struct Here {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Here {
     path: PathBuf,
     /// The objects of the directory, its parent, and so on to `/`.
     objects: Vec<(u64, u128)>,
@@ -574,12 +600,13 @@ impl System {
         }
     }
 
-    fn locate(&mut self, path: PathBuf) -> Result<Here> {
+    fn locate(&mut self, path: PathBuf, waits: &dyn Fn() -> bool) -> Result<Here> {
         let mut objects = Vec::new();
         for directory in path.ancestors() {
             let object = match self.objects.get(directory) {
                 Some(object) => *object,
                 None => {
+                    anyhow::ensure!(waits(), "nobody waits for the place");
                     let object = identity(directory)?.object;
                     self.objects.insert(directory.to_path_buf(), object);
                     object
@@ -588,7 +615,9 @@ impl System {
             objects.push(object);
         }
         let device = objects.first().context("root has no directory")?.0;
-        here(&self.mounts, path, objects, |mount| mount.shows(device))
+        here(&self.mounts, path, objects, |mount| {
+            waits() && mount.shows(device)
+        })
     }
 }
 

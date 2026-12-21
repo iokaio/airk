@@ -124,6 +124,8 @@ mod unregistration;
 pub struct ServiceRegistry {
     root: PathBuf,
     connection: Connection,
+    /// Answers about registered directories, while a call may not ask for them.
+    look: Option<catalog::look::Look>,
 }
 
 #[derive(Clone, Copy)]
@@ -675,7 +677,11 @@ impl ServiceRegistry {
             );
         }
         connection.execute_batch("PRAGMA foreign_keys=ON;")?;
-        let registry = Self { root, connection };
+        let registry = Self {
+            root,
+            connection,
+            look: None,
+        };
         scope::scope_remaining(deadline)?;
         ensure!(
             registry.incarnation()? == namespace,
@@ -807,7 +813,11 @@ impl ServiceRegistry {
             )?;
             transaction.commit()?;
         }
-        let registry = Self { root, connection };
+        let registry = Self {
+            root,
+            connection,
+            look: None,
+        };
         ensure!(
             registry.incarnation()? == owner.incarnation,
             "service registry identity disagrees with owner"

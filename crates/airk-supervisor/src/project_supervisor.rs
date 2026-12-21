@@ -35,6 +35,8 @@ use tokio::sync::oneshot;
 
 mod worker_resource_drains;
 use worker_resource_drains::WorkerResourceDrains;
+mod source_looks;
+use source_looks::SourceLooks;
 mod worker_read_settlement;
 use worker_read_settlement::ReadSettlement;
 mod catalog;
@@ -920,9 +922,15 @@ fn background_engine_admitted(registry: &ServiceRegistry, project: ProjectBindin
     })
 }
 
-fn check_recovery_conditions(registry: &mut ServiceRegistry) -> Result<()> {
+fn check_recovery_conditions(
+    registry: &mut ServiceRegistry,
+    looks: &mut SourceLooks,
+) -> Result<()> {
     use airk_store::service::registry::RecoveryCondition;
     let now = unix_ms()?;
+    for job in looks.found() {
+        registry.check_recovery(job, true, now)?;
+    }
     for waiting in registry.waiting_recoveries(now)? {
         if !background_engine_admitted(registry, waiting.project) {
             continue;
@@ -933,13 +941,13 @@ fn check_recovery_conditions(registry: &mut ServiceRegistry) -> Result<()> {
             RecoveryCondition::Helper => false,
             RecoveryCondition::Source => {
                 let roots = registry.watch(waiting.project)?.additional_roots;
-                std::iter::once(&project.root)
-                    .chain(roots.iter())
-                    .all(|root| {
-                        std::fs::symlink_metadata(root)
-                            .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
-                            && std::fs::canonicalize(root).is_ok_and(|p| p == Path::new(root))
-                    })
+                looks.begin(
+                    waiting.project,
+                    waiting.job,
+                    std::iter::once(project.root).chain(roots).collect(),
+                );
+                // The job waits on until the answer is there.
+                false
             }
             RecoveryCondition::Capacity { required } => {
                 airk_store::capacity::probe(Path::new(&project.data_root))
@@ -1505,6 +1513,7 @@ impl Supervisor {
                 let mut next_receipt_maintenance = Instant::now();
                 let mut endpoints_ready = false;
                 let mut next_recovery_check=Instant::now();
+                let mut source_looks = SourceLooks::default();
                 let mut checkpoint_frozen = false;
                 loop {
                     if checkpoint_frozen {
@@ -1536,7 +1545,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks: 
                         registry = ServiceRegistry::open(&root, instance).ok();
                     }
                     if Instant::now()>=next_recovery_check {
-                        if let Some(registry)=registry.as_mut(){let _=check_recovery_conditions(registry);}
+                        if let Some(registry)=registry.as_mut(){let _=check_recovery_conditions(registry, &mut source_looks);}
                         next_recovery_check=Instant::now()+Duration::from_secs(1);
                     }
                     // A committed unregister closes fresh brokerage immediately.

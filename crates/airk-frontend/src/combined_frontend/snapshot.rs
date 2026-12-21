@@ -41,12 +41,15 @@ fn granted_memberships(authority: &SelectionReadAuthority) -> Result<Vec<Granted
 /// the whole read (§3.2 step 3). A selected project with no non-empty
 /// membership of any selected index adds nothing, as for one index. Each
 /// member's child authority covers only its resolved projects.
+///
+/// With a look, what the snapshot asks about registered directories comes from it.
 pub(super) fn read_selection_snapshot(
     root: &Path,
     selection_ref: &SelectionScopeRef,
     window: &WindowScopeSelection,
     selected: &QuerySelection,
     require_whole_corpus: bool,
+    look: Option<&Look>,
 ) -> Result<Snapshot<SelectionReadAuthority, SelectionRequest>> {
     read_selection_snapshot_with(
         root,
@@ -54,6 +57,7 @@ pub(super) fn read_selection_snapshot(
         window,
         selected,
         require_whole_corpus,
+        look,
         |plan, request| plan.observe_window_member(request),
     )
 }
@@ -64,6 +68,7 @@ pub(super) fn read_selection_snapshot_with(
     window: &WindowScopeSelection,
     selected: &QuerySelection,
     require_whole_corpus: bool,
+    look: Option<&Look>,
     mut observe_member: impl for<'plan> FnMut(
         &'plan mut CatalogReadPlan<'_>,
         &SelectionRequest,
@@ -86,6 +91,9 @@ pub(super) fn read_selection_snapshot_with(
     );
     let mut registry =
         ServiceRegistry::open_saved_before(root, Some(Instant::now() + Duration::from_secs(2)))?;
+    if let Some(look) = look {
+        registry = registry.under(look.clone());
+    }
     ensure!(
         registry.catalog_pending_fence()?.is_none(),
         ScopeReadRefused
@@ -100,6 +108,11 @@ pub(super) fn read_selection_snapshot_with(
             && state.revision == revision,
         ScopeReadRefused
     );
+    // Every question about a directory at once, so that one more look is enough.
+    registry.require_look(
+        &window.project_ids,
+        selection_ref.owner == airk_core::scoped_reads::SelectionOwnerKind::Agent,
+    )?;
     let request = |index_id: IndexId, project_ids: Vec<QueryProjectId>| SelectionRequest {
         selection_ref: *selection_ref,
         window_selection: WindowScopeSelection {
@@ -191,6 +204,7 @@ pub(super) fn read_open_snapshot(
     scope: &airk_core::agent_scope::ResolvedOpenScope,
     selected: &QuerySelection,
     require_whole_corpus: bool,
+    look: &Look,
 ) -> Result<Snapshot<OpenMemberAuthority, OpenMemberRequest>> {
     ensure!(
         selection_ref.owner == airk_core::scoped_reads::SelectionOwnerKind::Agent,
@@ -198,7 +212,8 @@ pub(super) fn read_open_snapshot(
     );
     let revision = selection_ref.catalog_revision;
     let mut registry =
-        ServiceRegistry::open_saved_before(root, Some(Instant::now() + Duration::from_secs(2)))?;
+        ServiceRegistry::open_saved_before(root, Some(Instant::now() + Duration::from_secs(2)))?
+            .under(look.clone());
     ensure!(
         registry.catalog_pending_fence()?.is_none(),
         ScopeReadRefused
@@ -213,6 +228,8 @@ pub(super) fn read_open_snapshot(
             && state.revision == revision,
         ScopeReadRefused
     );
+    // Every question about a directory at once, so that one more look is enough.
+    registry.require_look(&selected.project_ids, true)?;
     let mut plan = CatalogReadPlan::new(&mut registry, namespace, *selection_ref);
     let mut members = Vec::new();
     let mut bases = Vec::new();

@@ -81,10 +81,18 @@ impl<S: Session> Backend<S> {
             let require_whole_corpus =
                 matches!(native.as_str(), "airk_status" | "airk_diagnostics");
             crate::combined_status_timing::mark("selection_snapshot_started", None);
-            let snapshot = self
-                .selection
-                .snapshot_with_corpus_requirement(&self.control, &selected, require_whole_corpus)
-                .await;
+            let snapshot = tokio::select! {
+                biased;
+                () = context.cancellation().cancelled() => {
+                    Err(airk_store::service::registry::SavedScopeExpired.into())
+                }
+                snapshot = self.selection.snapshot_with_corpus_requirement(
+                    &self.control,
+                    &selected,
+                    require_whole_corpus,
+                    context.deadline(),
+                ) => snapshot,
+            };
             crate::combined_status_timing::mark("selection_snapshot_finished", None);
             let before = match snapshot {
                 Ok(before) => before,
@@ -97,6 +105,9 @@ impl<S: Session> Backend<S> {
                         Some(false),
                         &self.selection.requested(),
                     ));
+                }
+                Err(error) if source_scope_retryable(&error) => {
+                    return Ok(busy(&self.selection.requested()));
                 }
                 Err(error) => {
                     return Ok(failure(

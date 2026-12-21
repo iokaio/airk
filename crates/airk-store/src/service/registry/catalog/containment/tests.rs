@@ -89,7 +89,7 @@ fn a_mount_below_a_root_is_found_through_its_objects() -> Result<()> {
             objects: std::collections::BTreeMap::new(),
             mounts: Some(vec![mount]),
         };
-        Ok(system.locate(base.join("docs"))?.mounted_below)
+        Ok(system.locate(base.join("docs"), &|| true)?.mounted_below)
     };
     assert!(below(base.join("docs/guide/mounted"))?);
     assert!(!below(base.join("other/mounted"))?);

@@ -36,6 +36,14 @@ pub struct SelectionConnectRequest {
     pub index_id: IndexId,
 }
 impl SelectionConnectRequest {
+    /// Under a look: that it holds what this connection asks about the registered
+    /// directories, so that it can be asked before the connection.
+    pub fn require_look(&self, registry: &ServiceRegistry) -> Result<()> {
+        registry.require_look(
+            &self.window_selection.project_ids,
+            self.selection_ref.owner == SelectionOwnerKind::Agent,
+        )
+    }
     /// The index is one of the selection's; the selection names at least one
     /// project (§3.5) and was granted at exactly the ref's revision.
     fn validate(&self) -> Result<()> {
@@ -583,6 +591,16 @@ pub struct OpenConnectRequest {
     pub member: Option<(MemberSelection, airk_core::identity::Sha256Digest)>,
 }
 impl OpenConnectRequest {
+    /// Whether the connection depends on the registered directories. The scope of
+    /// a resolved member is decided, and the read that resolved it proves it
+    /// again before delivery.
+    pub fn needs_look(&self) -> bool {
+        self.member.is_none()
+    }
+    /// See [`SelectionConnectRequest::require_look`].
+    pub fn require_look(&self, registry: &ServiceRegistry) -> Result<()> {
+        registry.require_look(&[], self.needs_look())
+    }
     fn validate(&self) -> Result<()> {
         ensure!(
             self.selection_ref.owner == airk_core::scoped_reads::SelectionOwnerKind::Agent,

@@ -2,6 +2,7 @@
 //! Storage, review and edits of saved group rules. One revision covers the
 //! whole rule set of a group.
 use super::{
+    look::Disk,
     root_witness::{Observer, Registered, RosterUnavailable, registered},
     *,
 };
@@ -111,7 +112,7 @@ pub(super) fn replace(
     group: QueryProjectId,
     drafts: &[GroupRuleDraft],
 ) -> Result<()> {
-    let mut observer = Observer::new(db);
+    let mut observer = Observer::new(db, Disk::Now);
     let rules = reviewed_rules(group, drafts, |draft| {
         observer
             .observe(draft)?
@@ -288,7 +289,7 @@ fn lasting(
 /// Record why rules in one folder need review. Nothing is ever cleared here.
 /// Returns whether a group changed.
 pub(super) fn record_reviews(db: &Connection, index: IndexId) -> Result<bool> {
-    let mut observer = Observer::new(db);
+    let mut observer = Observer::new(db, Disk::Now);
     let mut changed = false;
     for group in groups_of(db, index)? {
         let stored = rules(db, &group.to_string(), Some(&index.to_string()))?;
@@ -328,7 +329,9 @@ impl ServiceRegistry {
         let id = group.to_string();
         let mut project = operations::project_record(&read, &id)?;
         let mut stored = rules(&read, &id, None)?;
-        let found = findings(&mut Observer::new(&read), &stored)?;
+        let disk = Disk::of(self.look());
+        disk.expect(&root_witness::wanted(&read, &stored)?)?;
+        let found = findings(&mut Observer::new(&read, disk), &stored)?;
         for (id, reason) in found {
             if let Some(rule) = stored.iter_mut().find(|rule| rule.id == id) {
                 rule.review = Some(reason);
@@ -353,6 +356,27 @@ impl ServiceRegistry {
         Ok((project, members))
     }
 
+    /// Under a look: that it holds everything that one read of these groups asks
+    /// about directories, for an agent also what the shared limit asks. The
+    /// reads themselves check again; this only collects their questions, so that
+    /// one more look answers all of them.
+    pub fn require_look(&self, groups: &[QueryProjectId], agent: bool) -> Result<()> {
+        let Some(look) = self.look() else {
+            return Ok(());
+        };
+        let read = self.read_transaction()?;
+        operations::ready(&read)?;
+        let mut wanted = super::look::Wanted::default();
+        for group in groups {
+            let rules = rules(&read, &group.to_string(), None)?;
+            wanted.merge(root_witness::wanted(&read, &rules)?);
+        }
+        if agent {
+            wanted.merge(super::availability::wanted(&read)?);
+        }
+        look.require(&wanted)
+    }
+
     /// After a full scan of a folder was published: record what its groups and
     /// its availability need. The first pass takes no write lock.
     pub fn record_location_reviews(&mut self, binding: ProjectBinding) -> Result<bool> {
@@ -361,7 +385,7 @@ impl ServiceRegistry {
         };
         {
             let read = self.read_transaction()?;
-            let mut observer = Observer::new(&read);
+            let mut observer = Observer::new(&read, Disk::Now);
             let mut due = super::availability::due_review(&read, index)?.is_some()
                 || super::availability::holds_retired(&read, index)?;
             for group in groups_of(&read, index)? {

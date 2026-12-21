@@ -310,9 +310,12 @@ impl ServiceRegistry {
         }
         // This known rejection is safe only before the durable fence exists.
         // Reserved-apply failures must retain their outcome-unknown semantics.
-        let reviewed = preview(&tx, request, &self.root).map_err(|error| {
+        let reviewed = preview(&tx, request, &self.root, self.look.as_ref()).map_err(|error| {
             if error.is::<airk_core::catalog_source_change::SourceChangeBusy>() {
                 error.context(FencePrepareRejected::SourceBusy)
+            } else if error.is::<super::super::look::LookMissing>() {
+                // The rows name another directory than when it was looked at.
+                error.context(FencePrepareRejected::StaleReview)
             } else {
                 error
             }
@@ -448,6 +451,31 @@ impl ServiceRegistry {
             "catalog pending fence identity conflict"
         );
         Ok(Some(intent))
+    }
+    /// Take back a prepared change that would let agents read a folder. Nothing of
+    /// it is applied. A service that starts holds no grant that the fence was for,
+    /// and it has not looked at the directories that the change rests on. A fence
+    /// that waited for them could keep the owner from withholding any folder.
+    pub fn catalog_withdraw_fence(&mut self, intent: &FenceIntent) -> Result<()> {
+        ensure!(
+            intent.request.operation.enables_agents().is_some(),
+            "only a change that lets agents read can be taken back"
+        );
+        let tx = crate::service::registry::RegistryWrite::begin(
+            &mut self.connection,
+            "catalog_withdraw_fence",
+        )?;
+        require_exact_pending(&tx, intent.operation_id)?;
+        changed(tx.execute(
+            "DELETE FROM index_operation_receipts WHERE id=?1 AND kind=?2 AND payload=?3",
+            params![
+                intent.operation_id.to_string(),
+                KIND,
+                serde_json::to_vec(intent)?
+            ],
+        )?)?;
+        tx.commit()?;
+        Ok(())
     }
     /// Native coordinator records exact scope acknowledgements or observed native
     /// worker reaping. A timeout/EOF is NOT either proof; retain partial progress.
@@ -587,6 +615,7 @@ impl ServiceRegistry {
             request,
             Some(intent.operation_id),
             &self.root,
+            self.look.as_ref(),
             preview_digest,
         )?;
         let receipt = FencedReceipt {

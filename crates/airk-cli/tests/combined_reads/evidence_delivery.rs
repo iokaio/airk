@@ -1460,8 +1460,11 @@ async fn a_renamed_exclusion_refuses_a_waiting_answer_before_its_review_is_saved
         pipe_read(&fixture, open, "find_code", &query)
     };
     let policy = || -> Result<_> {
-        airk_store::service::registry::ServiceRegistry::open_saved(&fixture.control)?
-            .agent_availability_snapshot()
+        let mut saved =
+            airk_store::service::registry::ServiceRegistry::open_saved(&fixture.control)?;
+        airk_store::service::registry::catalog::look::look_here(&mut saved, |saved| {
+            saved.agent_availability_snapshot()
+        })
     };
     let first = gate
         .through(find())

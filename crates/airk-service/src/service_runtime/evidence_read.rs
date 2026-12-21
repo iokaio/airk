@@ -58,7 +58,7 @@ use airk_kernel::location_resolution::{
 };
 use airk_kernel::{change_map::MapAnswer, project_profile::longest_state};
 use airk_mcp::read_attempt::ReadAttemptContext;
-use airk_store::service::registry::ServiceRegistry;
+use airk_store::service::registry::{ServiceRegistry, catalog::look::looking};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{
@@ -874,7 +874,7 @@ async fn read(
     // The agent audience reads one shared snapshot of the availability
     // policy, and the service-wide fence goes into the scope digest.
     let availability = match audience {
-        ReadAudience::Agent => Some(bounded(context, availability(state)).await?),
+        ReadAudience::Agent => Some(bounded(context, availability(state, context)).await?),
         ReadAudience::Owner => None,
     };
     // A held subset narrows the base before any selector is resolved.
@@ -963,7 +963,7 @@ async fn read(
     // What the agent may read is derived again before delivery. A reviewed place
     // that is lost can withhold more before the policy's own fence moves.
     if let Some(admitted) = &availability {
-        let now = bounded(context, self::availability(state)).await?;
+        let now = bounded(context, self::availability(state, context)).await?;
         if !reads_alike(admitted, &now, &read_folders(&listing, &base, held)) {
             return Err(stop(EvidenceRefused::ScopedReadUnavailable));
         }
@@ -1511,14 +1511,34 @@ fn reads_alike(
             .all(|index_id| admitted.folder(*index_id) == now.folder(*index_id))
 }
 
-async fn availability(state: &Arc<State>) -> Result<AvailabilitySnapshot, Stopped> {
-    let control = state.control_root.clone();
-    tokio::task::spawn_blocking(move || {
-        ServiceRegistry::open_saved(&control)?.agent_availability_snapshot()
+/// What agents may read now. The rows are read in a transaction of their own,
+/// and the registered directories are looked at after it, within the time of the
+/// read. The rows are then read again, so the look answers for the rows of the
+/// snapshot that is returned.
+async fn availability(
+    state: &Arc<State>,
+    context: &ReadAttemptContext,
+) -> Result<AvailabilitySnapshot, Stopped> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let guarded = delivery_gate::availability_eyes(&state.eyes, context);
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let eyes = &guarded;
+    #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+    let eyes = &state.eyes;
+    let deadline = context.deadline();
+    looking(eyes, deadline, |look| {
+        let control = state.control_root.clone();
+        async move {
+            tokio::task::spawn_blocking(move || {
+                ServiceRegistry::with_saved_before(&control, Some(deadline), None, |registry| {
+                    registry.with_look(&look, |registry| registry.agent_availability_snapshot())
+                })
+            })
+            .await?
+        }
     })
     .await
-    .map_err(|_| stop(EvidenceRefused::ScopedReadUnavailable))?
-    .map_err(|_| stop(EvidenceRefused::ScopedReadUnavailable))
+    .map_err(|error| from_selection(tools_call::setup_refusal(error)))
 }
 
 /// How long after the last of its jobs a refresh can date the read that names
@@ -2516,6 +2536,11 @@ pub(super) async fn tool(
         Ok(translated) => translated,
         Err(code) => return tool_failure(&stop(code)),
     };
+    let limits = match request.check() {
+        Ok(limits) => limits,
+        Err(code) => return tool_failure(&stop(code)),
+    };
+    let context = context.narrowed(Instant::now() + Duration::from_millis(limits.time_ms));
     let answer = Box::pin(read(
         state,
         &request,
@@ -2550,7 +2575,47 @@ pub(super) struct Reads {
     pub(super) client: airk_core::usage::ClientFamily,
 }
 
+/// A multi-read response can retain a map from before its later constituent
+/// reads. Keep the original visibility until the full response is checked.
+pub(super) struct ReviewAvailability {
+    admitted: AvailabilitySnapshot,
+    folders: BTreeSet<IndexId>,
+}
+
 impl Reads {
+    pub(super) async fn review_availability(
+        &self,
+        context: &ReadAttemptContext,
+    ) -> Result<Option<ReviewAvailability>, Stopped> {
+        if self.audience == ReadAudience::Owner {
+            return Ok(None);
+        }
+        let listing = bounded(context, async {
+            open_reads::listing_before_query(&self.state, true)
+                .await
+                .map_err(from_selection)
+        })
+        .await?;
+        let admitted = bounded(context, availability(&self.state, context)).await?;
+        let folders = read_folders(&listing, &self.held.base, Some(&self.held));
+        Ok(Some(ReviewAvailability { admitted, folders }))
+    }
+
+    pub(super) async fn finish_review(
+        &self,
+        context: &ReadAttemptContext,
+        before: Option<ReviewAvailability>,
+    ) -> Result<(), Stopped> {
+        live(context)?;
+        if let Some(before) = before {
+            let now = bounded(context, availability(&self.state, context)).await?;
+            if !reads_alike(&before.admitted, &now, &before.folders) {
+                return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+            }
+        }
+        Ok(())
+    }
+
     /// One [`tool`] call within its own time limit and the caller's.
     pub(super) async fn call(
         &self,

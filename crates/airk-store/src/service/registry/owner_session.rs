@@ -248,6 +248,7 @@ impl ServiceRegistry {
         let registry = Self {
             root: saved.root.clone(),
             connection,
+            look: None,
         };
         ensure!(
             registry.incarnation()? == namespace

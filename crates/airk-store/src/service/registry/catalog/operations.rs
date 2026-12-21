@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Normal catalog transactions, separate from the upgrade-stage import adapter.
-use super::{IndexPurgeRefused, ServiceRegistry, availability, groups, state, validate_existing};
+use super::{
+    IndexPurgeRefused, ServiceRegistry, availability, groups,
+    look::{Disk, Look},
+    state, validate_existing,
+};
 use airk_core::{
     catalog_fences::MAX_FENCE_BYTES,
     catalog_management::*,
@@ -338,6 +342,7 @@ pub(super) fn mutate(
     db: &Connection,
     request: &CatalogRequest,
     runtime: &std::path::Path,
+    look: &Look,
 ) -> Result<()> {
     let op = &request.operation;
     match op {
@@ -367,7 +372,14 @@ pub(super) fn mutate(
         }
         CatalogOperation::SetAgentAvailability { id, expected_revision, enabled, exclusions } => {
             index_ready(db, *id)?;
-            availability::set(db, *id, *expected_revision, *enabled, exclusions)?;
+            availability::set(
+                db,
+                *id,
+                *expected_revision,
+                *enabled,
+                exclusions,
+                Disk::Seen(look),
+            )?;
         }
         CatalogOperation::RenameProject{id,expected_definition_revision,name}=>changed(db.execute("UPDATE query_projects SET name=?1,definition_revision=?2 WHERE id=?3 AND definition_revision=?4",params![name,number(expected_definition_revision.next()?),id.to_string(),number(*expected_definition_revision)])?)?,
         CatalogOperation::RenameIndex { id, expected_definition_revision, name } => {
@@ -429,8 +441,9 @@ fn preview(
     db: &Connection,
     r: &CatalogRequest,
     runtime: &std::path::Path,
+    look: Option<&Look>,
 ) -> Result<CatalogPreview> {
-    preview_reserved(db, r, None, runtime, Effect::Discard)
+    preview_reserved(db, r, None, runtime, look, Effect::Discard)
 }
 
 /// Whether the mutation that a preview describes stays in the transaction.
@@ -452,9 +465,10 @@ pub(super) fn apply_reviewed(
     r: &CatalogRequest,
     reserved: Option<Incarnation>,
     runtime: &std::path::Path,
+    look: Option<&Look>,
     confirmed: Sha256Digest,
 ) -> Result<CatalogPreview> {
-    let reviewed = preview_reserved(db, r, reserved, runtime, Effect::Keep)?;
+    let reviewed = preview_reserved(db, r, reserved, runtime, look, Effect::Keep)?;
     ensure!(
         reviewed.identity()? == confirmed,
         FencePrepareRejected::StaleReview
@@ -475,6 +489,7 @@ fn preview_reserved(
     r: &CatalogRequest,
     reserved: Option<Incarnation>,
     runtime: &std::path::Path,
+    look: Option<&Look>,
     effect: Effect,
 ) -> Result<CatalogPreview> {
     #[cfg(test)]
@@ -578,9 +593,21 @@ fn preview_reserved(
     }
     rule_sets(&mut before)?;
     let source_policy_impact = super::policy::impact(db, r)?;
+    let nothing = Look::default();
+    let look = look.unwrap_or(&nothing);
+    // Turning a folder off is described and applied from the saved rows alone.
+    // Turning it on depends on the directories, which were looked at before this
+    // transaction began.
+    let disk = match r.operation.enables_agents() {
+        Some((id, exclusions)) => {
+            look.require(&availability::wanted_to_enable(db, id, exclusions)?)?;
+            Some(Disk::Seen(look))
+        }
+        None => None,
+    };
     let limited = match &r.operation {
         CatalogOperation::SetAgentAvailability { id, .. } => {
-            Some((*id, availability::snapshot(db)?))
+            Some((*id, availability::snapshot(db, disk)?))
         }
         _ => None,
     };
@@ -598,7 +625,7 @@ fn preview_reserved(
     // Savepoint rollback makes validation use the exact mutation path.
     db.execute_batch("SAVEPOINT catalog_preview")?;
     let result = (|| {
-        mutate(db, r, runtime)?;
+        mutate(db, r, runtime, look)?;
         let mut after = Vec::new();
         for (k, id) in &targets {
             after.extend(optional_item(db, *k, id)?);
@@ -606,7 +633,9 @@ fn preview_reserved(
         }
         rule_sets(&mut after)?;
         let availability_impact = limited
-            .map(|(id, before)| availability::impact(db, id, &before, &availability::snapshot(db)?))
+            .map(|(id, before)| {
+                availability::impact(db, id, &before, &availability::snapshot(db, disk)?)
+            })
             .transpose()?;
         let result = CatalogPreview {
             request_digest: r.identity()?,
@@ -648,7 +677,7 @@ impl ServiceRegistry {
             &mut self.connection,
             "catalog_preview",
         )?;
-        preview(&tx, request, &self.root)
+        preview(&tx, request, &self.root, self.look.as_ref())
     }
     /// A retry returns its durable metadata receipt before stale-key/review checks.
     /// Native delivery fences remain the owning adapter's responsibility.
@@ -679,7 +708,14 @@ impl ServiceRegistry {
             "source changes require their native fence/effect adapter"
         );
         fences::require_no_pending(&tx)?;
-        let reviewed = apply_reviewed(&tx, request, None, &self.root, expected_preview_digest)?;
+        let reviewed = apply_reviewed(
+            &tx,
+            request,
+            None,
+            &self.root,
+            self.look.as_ref(),
+            expected_preview_digest,
+        )?;
         let receipt = CatalogReceipt {
             schema: 1,
             operation_id: operation_id(request.caller, &request.key)?,

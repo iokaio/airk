@@ -607,6 +607,7 @@ fn selection_fixture() -> Backend<SelectionScope> {
         control: PathBuf::new(),
         selection: SelectionScope {
             log_setup_failure: Arc::new(|_| {}),
+            eyes: airk_store::service::registry::catalog::look::eyes_here(),
             selection_ref: SelectionScopeRef {
                 owner: airk_core::scoped_reads::SelectionOwnerKind::Window,
                 grant_nonce: Incarnation::from_bytes([0x91; 16]),
@@ -744,6 +745,7 @@ fn open_fixture() -> Backend<OpenScope> {
         control: PathBuf::new(),
         selection: OpenScope {
             log_setup_failure: Arc::new(|_| {}),
+            eyes: airk_store::service::registry::catalog::look::eyes_here(),
             selection_ref: agent_ref(CatalogRevision::try_from(12_u64).unwrap()),
             namespace: Incarnation::from_bytes([0x0a; 16]),
             scope: airk_core::agent_scope::ResolvedOpenScope {
@@ -775,6 +777,66 @@ fn open_fixture() -> Backend<OpenScope> {
         client: Mutex::new(airk_core::usage::ClientFamily::Cli),
         service_instance: tokio::sync::OnceCell::new(),
     }
+}
+
+/// A registered drive does not answer. The read of an agent ends with its own
+/// time or when its caller leaves, and says that no query was sent and that the
+/// call may be repeated. With an answer the same call goes on.
+#[tokio::test]
+async fn a_read_whose_folders_nobody_can_look_at_may_be_repeated() -> Result<()> {
+    use airk_mcp::read_attempt::ReadAttemptContext;
+    use airk_store::service::registry::catalog::look;
+    let temporary = airk_host::test_support::tempdir()?;
+    let (control, namespace, revision, index_ids) = two_folders(temporary.path())?;
+    let catalog = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
+    for index in &index_ids {
+        airk_store::service::registry::catalog::save_agent_access(&catalog, *index)?;
+    }
+    drop(catalog);
+    let mut backend = open_fixture();
+    backend.control = control;
+    backend.selection.selection_ref = agent_ref(revision);
+    backend.selection.namespace = namespace;
+    backend.selection.scope.index_ids = index_ids.clone();
+    backend.selection.scope.direct_index_ids = index_ids;
+    let (asked, mut asks) = tokio::sync::mpsc::unbounded_channel();
+    backend.selection.eyes = Arc::new(move |_, deadline| {
+        let _ = asked.send(());
+        Box::pin(async move {
+            tokio::time::sleep_until(deadline.into()).await;
+            None
+        })
+    });
+    for leaves in [false, true] {
+        let limit = Duration::from_secs(if leaves { 60 } else { 3 });
+        let context = ReadAttemptContext::new(
+            Instant::now() + limit,
+            tokio_util::sync::CancellationToken::new(),
+        );
+        let caller = context.cancellation().clone();
+        let read = backend.dispatch("airk_search".into(), Map::new(), false, 1, context);
+        let (reply, ()) = tokio::join!(read, async {
+            asks.recv().await.expect("the read looks");
+            if leaves {
+                caller.cancel();
+            }
+        });
+        let body = &reply?["structuredContent"];
+        let error = &body["error"];
+        assert_eq!(error["code"], "registry_busy", "{body}");
+        assert_eq!(error["retryable"], true);
+        assert_eq!(error["query_submitted"], false);
+        assert!(error["retry_after_ms"].as_u64().is_some_and(|ms| ms > 0));
+    }
+
+    backend.selection.eyes = look::eyes_here();
+    let selected = backend.request_selection(&mut Map::new())?;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let snapshot = (backend.selection)
+        .snapshot(&backend.control, &selected, deadline)
+        .await?;
+    assert_eq!(snapshot.members.len(), 2);
+    Ok(())
 }
 
 /// The open basis reads its named indexes with no Project; a call cannot
@@ -1003,7 +1065,11 @@ async fn unflagged_index_page_matches_the_base_bytes() -> Result<()> {
         }
         let before = backend
             .selection
-            .snapshot(&backend.control, &selected)
+            .snapshot(
+                &backend.control,
+                &selected,
+                Instant::now() + Duration::from_secs(10),
+            )
             .await?;
         let reply = backend
             .discover(
@@ -1036,13 +1102,11 @@ async fn unflagged_index_page_matches_the_base_bytes() -> Result<()> {
     Ok(())
 }
 
-/// Two real catalog indexes: the open snapshot merges both whole, with no
-/// Project, under its own identity domain, and a continuation bound to it
-/// never resumes under a project selection of the same indexes (or back).
-#[test]
-fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()> {
-    let temporary = airk_host::test_support::tempdir()?;
-    let base = temporary.path().canonicalize()?;
+/// A catalog of two folders, each with an index and a Project of its own.
+fn two_folders(
+    owner: &std::path::Path,
+) -> Result<(PathBuf, Incarnation, CatalogRevision, Vec<IndexId>)> {
+    let base = owner.canonicalize()?;
     let control = base.join("control");
     let namespace = Incarnation::from_bytes([0x44; 16]);
     let mut registrations = Vec::new();
@@ -1089,6 +1153,16 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
     index_ids.sort();
     assert_eq!(index_ids.len(), 2);
     drop(registry);
+    Ok((control, namespace, revision, index_ids))
+}
+
+/// Two real catalog indexes: the open snapshot merges both whole, with no
+/// Project, under its own identity domain, and a continuation bound to it
+/// never resumes under a project selection of the same indexes (or back).
+#[test]
+fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()> {
+    let temporary = airk_host::test_support::tempdir()?;
+    let (control, namespace, revision, index_ids) = two_folders(temporary.path())?;
     let scope = airk_core::agent_scope::ResolvedOpenScope {
         direct_index_ids: index_ids.clone(),
         index_ids: index_ids.clone(),
@@ -1100,14 +1174,17 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         member_availability: MemberAvailability::Report,
     };
     let read_open = |at: CatalogRevision| {
-        read_open_snapshot(
-            &control,
-            &agent_ref(at),
-            namespace,
-            &scope,
-            &selected,
-            false,
-        )
+        airk_store::service::registry::catalog::look::look_now(|look| {
+            read_open_snapshot(
+                &control,
+                &agent_ref(at),
+                namespace,
+                &scope,
+                &selected,
+                false,
+                look,
+            )
+        })
     };
     // An agent reads nothing of a folder until its owner lets agents in.
     assert!(
@@ -1173,6 +1250,7 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         &window,
         &project_selection,
         false,
+        None,
         |plan, request| {
             observations.push(request.index_id);
             plan.observe_window_member(request)
@@ -1203,7 +1281,7 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         index_ids: Some(vec![alpha]),
         ..project_selection.clone()
     };
-    let selected = read_selection_snapshot(&control, &window_ref, &window, &narrowed, false)?;
+    let selected = read_selection_snapshot(&control, &window_ref, &window, &narrowed, false, None)?;
     assert_eq!(selected.members.len(), 1);
     assert_eq!(selected.members[0].authority.project_ids, [alpha_project]);
     assert_eq!(selected.resolved.project_ids, project_selection.project_ids);
@@ -1216,7 +1294,7 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         ..narrowed.clone()
     };
     assert!(
-        read_selection_snapshot(&control, &window_ref, &incomplete, &alpha_only, false)
+        read_selection_snapshot(&control, &window_ref, &incomplete, &alpha_only, false, None)
             .err()
             .context("ungranted original beta must refuse even when only alpha is requested")?
             .is::<ScopeReadRefused>()
@@ -1228,7 +1306,7 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
             grant_nonce: Incarnation::from_bytes([nonce; 16]),
             ..window_ref
         };
-        read_selection_snapshot(&control, &reference, &window, query, false)
+        read_selection_snapshot(&control, &reference, &window, query, false, None)
     };
     let one = admin(91, &narrowed)?;
     let two = admin(92, &narrowed)?;

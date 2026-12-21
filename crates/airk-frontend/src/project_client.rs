@@ -202,11 +202,13 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T>>,
 {
+    let mut last_retryable = None;
     tokio::time::timeout(budget, async {
         for attempt in 0..attempts {
             match connect().await {
                 Ok(connection) => return Ok(connection),
                 Err(error) if attempt + 1 < attempts && retryable(&error) => {
+                    last_retryable = Some(error);
                     tokio::time::sleep(
                         backoff
                             .saturating_mul(1u32 << attempt.min(6))
@@ -220,7 +222,29 @@ where
         anyhow::bail!("direct setup attempt budget exhausted")
     })
     .await
-    .map_err(|_| anyhow::Error::new(RetrySetup::Deadline))?
+    .unwrap_or_else(|_| {
+        Err(match last_retryable {
+            Some(cause) => cause.context(RetrySetup::Deadline),
+            None => RetrySetup::Deadline.into(),
+        })
+    })
+}
+
+/// Setup has not submitted a query. It is safe to drop its future and return
+/// the channel when the read ends, including while waiting for a channel.
+async fn during_read_setup<T>(
+    context: &airk_mcp::read_attempt::ReadAttemptContext,
+    setup: impl Future<Output = T>,
+) -> Option<T> {
+    if Instant::now() >= context.deadline() {
+        return None;
+    }
+    tokio::select! {
+        biased;
+        _ = context.cancellation().cancelled() => None,
+        _ = tokio::time::sleep_until(context.deadline().into()) => None,
+        result = setup => Some(result),
+    }
 }
 
 fn restart_exhausted_rejection(
@@ -1328,6 +1352,21 @@ impl Backend {
             if self.status.accepting().is_err() {
                 return Ok(query_admission_closed());
             }
+            let setup_expired = || {
+                use airk_core::evidence_read::EvidenceRefused::ReadAttemptExpired;
+                if source_expires.is_some_and(|until| Instant::now() >= until) {
+                    return source_scope_superseded();
+                }
+                match &self.selection_session {
+                    Some(session) => airk_mcp::remote::scoped_scope_setup_failure(
+                        &session.scope(),
+                        ReadAttemptExpired.code(),
+                        true,
+                        None,
+                    ),
+                    None => airk_mcp::response::evidence_failure(&ReadAttemptExpired.error()),
+                }
+            };
             let waiting = match self.state_waiters.clone().try_acquire_owned() {
                 Ok(waiting) => waiting,
                 Err(tokio::sync::TryAcquireError::Closed) => return Ok(query_admission_closed()),
@@ -1340,14 +1379,16 @@ impl Backend {
             let waited = tokio::select! {
                 biased;
                 _ = self.status.when_closed() => return Ok(query_admission_closed()),
-                state = tokio::time::timeout_at(
-                    tokio::time::Instant::from_std(queue_expires), self.state.acquire(airk_host::service_resource_policy::query_concurrency(&self.root)),
-                ) => state,
+                state = during_read_setup(&context, tokio::time::timeout_at(
+                    tokio::time::Instant::from_std(queue_expires),
+                    self.state.acquire(airk_host::service_resource_policy::query_concurrency(&self.root)),
+                )) => state,
             };
             status_timing::mark("member_channel_wait_finished", index);
             let mut state = match waited {
-                Ok(state) => state,
-                Err(_) => {
+                None => return Ok(setup_expired()),
+                Some(Ok(state)) => state,
+                Some(Err(_)) => {
                     return Ok(
                         if source_expires.is_some_and(|until| Instant::now() >= until) {
                             source_scope_superseded()
@@ -1392,27 +1433,32 @@ impl Backend {
                     .unwrap_or(airk_core::usage::ClientFamily::Unknown);
                 let single_index_status =
                     tool == "airk_status" && matches!(operation, ChildOperation::Tool);
-                let connected = if let Some(session) = &self.selection_session {
-                    Connection::connect_selection(
-                        &self.root,
-                        self.project,
-                        client,
-                        &self.status,
-                        ticket,
-                        session,
-                        single_index_status,
-                    )
-                    .await
-                } else {
-                    Connection::connect_frontend(
-                        &self.root,
-                        self.project,
-                        client,
-                        &self.status,
-                        ticket,
-                        tool == "airk_diagnostics",
-                    )
-                    .await
+                let connect = async {
+                    if let Some(session) = &self.selection_session {
+                        Connection::connect_selection(
+                            &self.root,
+                            self.project,
+                            client,
+                            &self.status,
+                            ticket,
+                            session,
+                            single_index_status,
+                        )
+                        .await
+                    } else {
+                        Connection::connect_frontend(
+                            &self.root,
+                            self.project,
+                            client,
+                            &self.status,
+                            ticket,
+                            tool == "airk_diagnostics",
+                        )
+                        .await
+                    }
+                };
+                let Some(connected) = during_read_setup(&context, connect).await else {
+                    return Ok(setup_expired());
                 };
                 if source_expires.is_some_and(|until| Instant::now() >= until)
                     || observed
@@ -2314,6 +2360,184 @@ mod selection_session_tests {
         );
         assert!(response["structuredContent"].get("index_error").is_none());
         assert_eq!(resources.lock().unwrap().snapshot().resident_workers, 2);
+        Ok(())
+    }
+
+    /// The selected connector is the only part of setup that this fixture holds.
+    /// An ended read returns the real channel before a query can be submitted.
+    #[tokio::test(start_paused = true)]
+    async fn scoped_connection_setup_releases_its_channel_at_read_end() -> Result<()> {
+        use airk_mcp::read_attempt::ReadAttemptContext;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::time::Instant as Timer;
+
+        let root = airk_host::test_support::tempdir()?;
+        for cancel in [false, true] {
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let started = entered.clone();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let counted = calls.clone();
+            let index_id = "idx_01010101010101010101010101010101"
+                .parse::<airk_core::index_catalog::IndexId>()?;
+            let backend = selection_tools(
+                root.path().into(),
+                "44".repeat(32).parse()?,
+                SelectionSession {
+                    log_setup_failure: Arc::new(|_| {}),
+                    window_selection: serde_json::from_value(json!({
+                        "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
+                        "index_ids": [index_id], "project_ids": [],
+                    }))?,
+                    scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
+                    index_id,
+                    connect: Arc::new(move || {
+                        let attempt = counted.fetch_add(1, Ordering::SeqCst);
+                        started.notify_one();
+                        Box::pin(async move {
+                            if attempt == 0 {
+                                std::future::pending().await
+                            } else {
+                                Err(ConnectionSetupPending::ResidentMemoryBudget.into())
+                            }
+                        })
+                    }),
+                },
+            )?;
+            let start = Timer::now();
+            let context = ReadAttemptContext::new(
+                (start + Duration::from_secs(3)).into_std(),
+                Default::default(),
+            );
+            let call = backend.call_bound(
+                "airk_status".into(),
+                Default::default(),
+                None,
+                None,
+                ChildOperation::Tool,
+                Some(context.clone()),
+            );
+            let end = async {
+                entered.notified().await;
+                if cancel {
+                    context.cancellation().cancel();
+                }
+            };
+            let (reply, ()) = tokio::join!(call, end);
+            let reply = reply?;
+            assert_eq!(
+                reply["structuredContent"]["error"]["code"],
+                "read_attempt_expired"
+            );
+            assert_eq!(
+                reply["structuredContent"]["error"]["query_submitted"],
+                false
+            );
+            assert_eq!(reply["structuredContent"]["error"]["retryable"], true);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            let elapsed = Timer::now() - start;
+            if cancel {
+                assert_eq!(elapsed, Duration::ZERO);
+            } else {
+                assert!((Duration::from_secs(3)..Duration::from_millis(3010)).contains(&elapsed));
+            }
+
+            // A capacity of one proves that the first call returned its permit,
+            // even though the pool has spare physical slots.
+            drop(tokio::time::timeout(Duration::from_secs(1), backend.state.acquire(1)).await?);
+            let next = backend
+                .call("airk_status".into(), Default::default())
+                .await?;
+            assert_eq!(next["isError"], false);
+            assert_eq!(
+                next["structuredContent"]["index_error"]["code"],
+                "memory_budget"
+            );
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+        }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_setup_budget_expiry_distinguishes_registry_and_other_setup_causes() -> Result<()> {
+        use airk_mcp::read_attempt::ReadAttemptContext;
+        use airk_store::service::registry::SavedScopeExpired;
+        use tokio::time::Instant as Timer;
+
+        let root = airk_host::test_support::tempdir()?;
+        for (registry, expected_code, expected_log) in [
+            (
+                Some(true),
+                "registry_busy",
+                "scoped_connect_registry_observation_expired_os_none",
+            ),
+            (
+                Some(false),
+                "scoped_connection_unavailable",
+                "scoped_connect_catalog_connection_busy_os_none",
+            ),
+            (
+                None,
+                "scoped_connection_unavailable",
+                "scoped_connect_setup_deadline_os_none",
+            ),
+        ] {
+            let index_id = "idx_01010101010101010101010101010101"
+                .parse::<airk_core::index_catalog::IndexId>()?;
+            let logged = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let captured = logged.clone();
+            let backend = selection_tools(
+                root.path().into(),
+                "44".repeat(32).parse()?,
+                SelectionSession {
+                    log_setup_failure: Arc::new(move |code| {
+                        captured.lock().unwrap().push(code.to_owned())
+                    }),
+                    window_selection: serde_json::from_value(json!({
+                        "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
+                        "index_ids": [index_id], "project_ids": [],
+                    }))?,
+                    scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
+                    index_id,
+                    connect: Arc::new(move || {
+                        Box::pin(async move {
+                            let Some(registry) = registry else {
+                                return std::future::pending().await;
+                            };
+                            tokio::time::sleep(Duration::from_secs(15)).await;
+                            if registry {
+                                Err(SavedScopeExpired.into())
+                            } else {
+                                Err(ConnectionSetupPending::Queue.into())
+                            }
+                        })
+                    }),
+                },
+            )?;
+            let start = Timer::now();
+            let context = ReadAttemptContext::new(
+                (start + Duration::from_secs(60)).into_std(),
+                Default::default(),
+            );
+            let reply = backend
+                .call_bound(
+                    "airk_status".into(),
+                    Default::default(),
+                    None,
+                    None,
+                    ChildOperation::Tool,
+                    Some(context),
+                )
+                .await?;
+            let error = &reply["structuredContent"]["error"];
+            assert_eq!(error["code"], expected_code);
+            assert_eq!(error["retryable"], true);
+            assert_eq!(error["query_submitted"], false);
+            assert_eq!(logged.lock().unwrap().as_slice(), [expected_log]);
+            assert!(
+                (Duration::from_secs(30)..Duration::from_millis(30010))
+                    .contains(&(Timer::now() - start))
+            );
+        }
         Ok(())
     }
 

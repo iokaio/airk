@@ -366,47 +366,21 @@ pub(super) async fn selection_read(
             if matches!(
                 airk_core::tool_names::operation(&tool),
                 "status" | "diagnostics"
-            ) {
-                let control = state.control_root.clone();
-                let selection = grant.selection.clone();
-                let selection_ref = grant.selection_ref;
-                let index_id = *index_id;
-                let coverage = tokio::task::spawn_blocking(move || {
-                    use airk_catalog_control::catalog_authority::{self, SelectionConnectRequest};
-
-                    let mut registry =
-                        airk_store::service::registry::ServiceRegistry::open_saved(&control)?;
-                    let authority = catalog_authority::build_selection_read_authority(
-                        &mut registry,
-                        &SelectionConnectRequest {
-                            selection_ref,
-                            window_selection: selection.clone(),
-                            index_id,
-                        },
-                    )?;
-                    catalog_authority::require_whole_corpus(
-                        &mut registry,
-                        selection.namespace,
-                        &authority,
-                    )
-                })
-                .await
-                .map_err(|error| SelectionRead::Failed(error.into()))?;
-                if let Err(error) = coverage {
-                    if error.is::<airk_catalog_control::catalog_authority::PartialCorpusScope>() {
-                        let scope = airk_mcp::remote::ScopedScope::Selection {
-                            window_scope_selection: grant.selection.clone(),
-                            scope_identity: grant.scope_identity,
-                        };
-                        return Ok(airk_mcp::remote::scoped_scope_setup_failure(
-                            &scope,
-                            super::scope_grant::SCOPE_UNAVAILABLE,
-                            false,
-                            None,
-                        ));
-                    }
-                    return Err(setup_refusal(error));
+            ) && let Err(error) = whole_corpus(state, grant, *index_id, &context).await
+            {
+                if error.is::<airk_catalog_control::catalog_authority::PartialCorpusScope>() {
+                    let scope = airk_mcp::remote::ScopedScope::Selection {
+                        window_scope_selection: grant.selection.clone(),
+                        scope_identity: grant.scope_identity,
+                    };
+                    return Ok(airk_mcp::remote::scoped_scope_setup_failure(
+                        &scope,
+                        super::scope_grant::SCOPE_UNAVAILABLE,
+                        false,
+                        None,
+                    ));
                 }
+                return Err(setup_refusal(error));
             }
             let standalone_lexical = context.can_bind_standalone_lexical_repair()
                 && airk_core::tool_names::operation(&tool) == "search"
@@ -432,7 +406,7 @@ pub(super) async fn selection_read(
             )
         }
         _ => (
-            combined_selection_backend(state, grant, client).await?,
+            combined_selection_backend(state, grant, client, &context).await?,
             arguments,
         ),
     };
@@ -446,6 +420,54 @@ pub(super) async fn selection_read(
         return review_through(backend, maps, arguments, context).await;
     }
     read_through(backend, tool, arguments, mode, context).await
+}
+
+/// That the grant covers the whole folder, which its totals need.
+async fn whole_corpus(
+    state: &super::State,
+    grant: &SelectionGrant,
+    index_id: airk_core::index_catalog::IndexId,
+    context: &ReadAttemptContext,
+) -> Result<()> {
+    use airk_catalog_control::catalog_authority::{self, SelectionConnectRequest};
+    use airk_store::service::registry::{SavedScopeExpired, ServiceRegistry, catalog::look};
+
+    let request = Arc::new(SelectionConnectRequest {
+        selection_ref: grant.selection_ref,
+        window_selection: grant.selection.clone(),
+        index_id,
+    });
+    let covered = look::looking(&state.eyes, context.deadline(), |look| {
+        let (control, request) = (state.control_root.clone(), Arc::clone(&request));
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let mut registry = ServiceRegistry::open_saved(&control)?.under(look);
+                request.require_look(&registry)?;
+                let authority =
+                    catalog_authority::build_selection_read_authority(&mut registry, &request)?;
+                catalog_authority::require_whole_corpus(
+                    &mut registry,
+                    request.window_selection.namespace,
+                    &authority,
+                )
+            })
+            .await?
+        }
+    });
+    super::evidence_read::while_awaited(context, covered)
+        .await
+        .ok_or(SavedScopeExpired)?
+}
+
+/// A backend's setup, for as long as its read goes on.
+async fn setup<T>(
+    context: &ReadAttemptContext,
+    resolve: impl std::future::Future<Output = Result<T>>,
+) -> std::result::Result<T, SelectionRead> {
+    super::evidence_read::while_awaited(context, resolve)
+        .await
+        .unwrap_or_else(|| Err(airk_store::service::registry::SavedScopeExpired.into()))
+        .map_err(setup_refusal)
 }
 
 pub(super) fn human_search_client(client: airk_core::usage::ClientFamily) -> bool {
@@ -553,9 +575,25 @@ pub(super) async fn review_through(
     arguments: Map<String, Value>,
     context: ReadAttemptContext,
 ) -> std::result::Result<Value, SelectionRead> {
-    require_live(&context).map_err(SelectionRead::Failed)?;
+    let before = match maps.review_availability(&context).await {
+        Ok(before) => before,
+        Err(error) => {
+            return released(
+                backend.as_ref(),
+                Ok(super::evidence_read::tool_failure(&error)),
+            )
+            .await
+            .map_err(SelectionRead::Failed);
+        }
+    };
     let result = impact::review(backend.as_ref(), &maps, arguments, context.clone()).await;
-    finished(backend, result, context).await
+    let result = result.and_then(|reply| require_envelope(&reply).map(|()| reply));
+    let result = released(backend.as_ref(), result).await;
+    let before = before.filter(|_| result.as_ref().is_ok_and(|reply| reply["isError"] != true));
+    if let Err(error) = maps.finish_review(&context, before).await {
+        return Ok(super::evidence_read::tool_failure(&error));
+    }
+    result.map_err(SelectionRead::Failed)
 }
 
 /// Check the reply of a finished call and release its backend.
@@ -938,6 +976,7 @@ pub(super) async fn combined_selection_backend(
     state: &Arc<super::State>,
     grant: &SelectionGrant,
     client: airk_core::usage::ClientFamily,
+    context: &ReadAttemptContext,
 ) -> std::result::Result<Arc<dyn RemoteTools>, SelectionRead> {
     let Some(gate) = state.catalog_gate.clone() else {
         return Err(SelectionRead::Refused(
@@ -950,14 +989,15 @@ pub(super) async fn combined_selection_backend(
         window_selection: grant.selection.clone(),
         connect: selection_connect(state),
         issue: selection_issue(gate, state.instance),
+        eyes: state.eyes.clone(),
     };
     let inner = airk_frontend::combined_frontend::resolve_selection(
         state.control_root.clone(),
         scope,
+        context.deadline(),
         state.log.clone(),
-    )
-    .await
-    .map_err(setup_refusal)?;
+    );
+    let inner = setup(context, inner).await?;
     inner.client(client);
     match airk_mcp::unified::Unified::combined(Arc::clone(&inner)) {
         Ok(backend) => Ok(Arc::new(backend)),
@@ -976,6 +1016,7 @@ pub(super) async fn open_combined_backend(
     namespace: airk_core::identity::Incarnation,
     selection: airk_core::agent_scope::ResolvedOpenScope,
     client: airk_core::usage::ClientFamily,
+    context: &ReadAttemptContext,
 ) -> std::result::Result<Arc<dyn RemoteTools>, SelectionRead> {
     let Some(gate) = state.catalog_gate.clone() else {
         return Err(SelectionRead::Refused(
@@ -1003,14 +1044,15 @@ pub(super) async fn open_combined_backend(
             },
         ),
         issue: selection_issue(gate, state.instance),
+        eyes: state.eyes.clone(),
     };
     let inner = airk_frontend::combined_frontend::resolve_open(
         state.control_root.clone(),
         scope,
+        context.deadline(),
         state.log.clone(),
-    )
-    .await
-    .map_err(setup_refusal)?;
+    );
+    let inner = setup(context, inner).await?;
     inner.client(client);
     match airk_mcp::unified::Unified::combined(Arc::clone(&inner)) {
         Ok(backend) => Ok(Arc::new(backend)),

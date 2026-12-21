@@ -3,6 +3,12 @@ use super::{super::fixture::library, *};
 use airk_core::identity::Incarnation;
 use std::fs;
 
+fn witness(root: &Path) -> Option<RootWitness> {
+    Disk::Now
+        .witness(root)
+        .expect("asking now never misses an answer")
+}
+
 #[test]
 fn the_witness_names_one_directory_at_one_path() -> Result<()> {
     let temp = tempfile::tempdir()?;

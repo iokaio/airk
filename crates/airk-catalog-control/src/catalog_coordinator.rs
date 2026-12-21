@@ -8,9 +8,12 @@ use airk_core::{
 };
 use airk_store::service::registry::{
     ServiceRegistry,
-    catalog::operations::{
-        CatalogFenceAbsence, CatalogFenceUnpreparedAbsence, FenceIntent, FenceObservation,
-        FencePreparation, FenceTarget, FencedReceipt,
+    catalog::{
+        look::Look,
+        operations::{
+            CatalogFenceAbsence, CatalogFenceUnpreparedAbsence, FenceIntent, FenceObservation,
+            FencePreparation, FenceTarget, FencedReceipt,
+        },
     },
 };
 use anyhow::{Result, ensure};
@@ -159,6 +162,10 @@ pub struct CatalogCoordinator<C: CatalogControl> {
     // Explicit observation can know a durable outcome while this service's
     // conflicting/uncertain ephemeral gate remains closed. Never hide it.
     receipt_reconciliation_pending: bool,
+    /// The accepted change that lets agents read a folder, with the look that it
+    /// was admitted with. Its commit can come in a later turn, and that turn
+    /// looks at no directory.
+    look: Option<(CatalogRequest, Look)>,
 }
 /// A native accepted operation may have durable/fence effects. Keep the exact
 /// journal identity and complete known record; never report a no-write refusal.
@@ -242,6 +249,7 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
             control,
             cleanup: None,
             receipt_reconciliation_pending: false,
+            look: None,
         })
     }
     pub fn has_pending_cleanup(&self) -> bool {
@@ -298,7 +306,10 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
         if let Some(receipt) = self.cleanup.clone() {
             self.finish_provider_cleanup(&receipt)?;
         }
-        let result = self.apply_with_hooks(registry, request, preview_digest, || {}, after_prepare);
+        let look = self.admitted_look(registry, request);
+        let result = registry.with_look(&look, |registry| {
+            self.apply_with_hooks(registry, request, preview_digest, || {}, after_prepare)
+        });
         match result {
             Ok(receipt) => Ok(receipt),
             Err(error) => {
@@ -347,6 +358,25 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
                 }))
             }
         }
+    }
+    /// The look that `request` was first admitted with, else the one of this call.
+    /// A change that is still pending keeps its look when another one is refused
+    /// because of it.
+    fn admitted_look(&mut self, registry: &ServiceRegistry, request: &CatalogRequest) -> Look {
+        let own = registry.look().cloned().unwrap_or_default();
+        match &self.look {
+            Some((admitted, look)) if admitted == request => {
+                if !matches!(self.gate.matching_plan(admitted), Ok(None)) {
+                    return look.clone();
+                }
+            }
+            Some((admitted, _)) if !matches!(self.gate.matching_plan(admitted), Ok(None)) => {
+                return own;
+            }
+            _ => {}
+        }
+        self.look = (request.operation.enables_agents()).map(|_| (request.clone(), own.clone()));
+        own
     }
     #[cfg(test)]
     fn apply_with_hook(
@@ -761,10 +791,21 @@ impl<C: CatalogControl> CatalogCoordinator<C> {
     }
     /// Startup calls this before publishing native admission. No old worker is
     /// considered gone just because this process lacks its child pipe.
-    pub fn restore_pending(&mut self, registry: &ServiceRegistry) -> Result<Option<FenceIntent>> {
+    ///
+    /// A prepared change that lets agents read a folder is taken back instead:
+    /// see [`ServiceRegistry::catalog_withdraw_fence`]. Its receipt then says that
+    /// nothing was saved, and the owner reviews it again.
+    pub fn restore_pending(
+        &mut self,
+        registry: &mut ServiceRegistry,
+    ) -> Result<Option<FenceIntent>> {
         let Some(intent) = registry.catalog_pending_fence()? else {
             return Ok(None);
         };
+        if intent.request.operation.enables_agents().is_some() {
+            registry.catalog_withdraw_fence(&intent)?;
+            return Ok(None);
+        }
         let plan = match self.gate.matching_plan(&intent.request)? {
             Some(plan) => plan,
             None => self.gate.restore_pending_fence(&intent)?,

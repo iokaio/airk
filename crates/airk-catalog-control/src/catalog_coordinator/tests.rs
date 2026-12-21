@@ -10,6 +10,7 @@ use airk_store::service::registry::catalog::operations::FencePrepareRejected;
 use anyhow::Context;
 use rusqlite::{Connection, params};
 
+mod availability_looks;
 mod cached_clock_test;
 mod unprepared_reconciliation_tests;
 

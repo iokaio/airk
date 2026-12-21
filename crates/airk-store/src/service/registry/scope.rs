@@ -542,8 +542,12 @@ impl std::fmt::Display for SavedScopeExpired {
 }
 impl std::error::Error for SavedScopeExpired {}
 /// Only pre-query metadata admission failures, never uncertain query outcomes.
+/// One of them is a look at the registered directories that the saved rows no
+/// longer agree with.
 pub fn source_scope_retryable(error: &anyhow::Error) -> bool {
-    error.is::<SavedScopeExpired>() || super::is_read_contention(error)
+    error.is::<SavedScopeExpired>()
+        || error.is::<super::catalog::look::LookMissing>()
+        || super::is_read_contention(error)
 }
 /// The time left before `deadline` (two seconds without one); an expired deadline refuses.
 /// It checks expiry between statements. Busy waits are decided by [`busy`], not by this value.

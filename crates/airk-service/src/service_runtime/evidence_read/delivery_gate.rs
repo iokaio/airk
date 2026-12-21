@@ -15,7 +15,12 @@
 //! its own deadline leaves it, and waits for `hold-<step>` to go.
 use super::{Stopped, bounded};
 use airk_mcp::read_attempt::ReadAttemptContext;
-use std::{path::PathBuf, sync::OnceLock, time::Duration};
+use airk_store::service::registry::catalog::look::Eyes;
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 /// The directory of the gate, given to the foreground service only.
 pub const ENV: &str = "AIRK_TEST_EVIDENCE_DELIVERY_GATE";
@@ -34,6 +39,8 @@ pub(in crate::service_runtime) fn enable_for_admitted_i4() {
 pub(in crate::service_runtime) enum Step {
     /// A window's call, before its grant is resolved.
     Window,
+    /// A directory question in an agent availability look is outstanding.
+    AvailabilityLook,
     /// The scope is resolved, and no folder was asked.
     Setup,
     /// The selection is proved, and no member was opened for the operation.
@@ -52,6 +59,7 @@ impl Step {
     fn name(self) -> &'static str {
         match self {
             Self::Window => "window",
+            Self::AvailabilityLook => "availability-look",
             Self::Setup => "setup",
             Self::Members => "members",
             Self::Member => "member",
@@ -60,6 +68,19 @@ impl Step {
             Self::Chunk => "chunk",
         }
     }
+}
+
+/// Keep a question outstanding as a stalled registered drive would. This is
+/// called by the look only when the registry actually needs directory answers.
+pub(super) fn availability_eyes(eyes: &Eyes, context: &ReadAttemptContext) -> Eyes {
+    let (eyes, context) = (eyes.clone(), context.clone());
+    Arc::new(move |wanted, deadline| {
+        let (eyes, context) = (eyes.clone(), context.clone());
+        Box::pin(async move {
+            hold(Step::AvailabilityLook, &context).await.ok()?;
+            eyes(wanted, deadline).await
+        })
+    })
 }
 
 /// Hold a question for the folder whose ID the hold file of

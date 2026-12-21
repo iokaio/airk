@@ -21,7 +21,11 @@ use airk_core::{
 };
 use airk_kernel::scoped_reads::{OpenReadAuthority, SelectionReadAuthority};
 use airk_mcp::remote::{CombinedScope, RemoteFuture, RemoteTools};
-use airk_store::service::registry::ServiceRegistry;
+use airk_store::service::registry::{
+    ServiceRegistry,
+    catalog::look::{Eyes, Look, looking},
+    source_scope_retryable,
+};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -179,19 +183,22 @@ trait Session: Send + Sync + 'static {
     fn snapshot_failure_code(&self, _error: &anyhow::Error) -> &'static str {
         "combined_scope_unavailable"
     }
-    /// The current snapshot, refused unless it is still authorized.
+    /// The current snapshot, refused unless it is still authorized. A drive that
+    /// does not answer by the deadline makes it expire.
     fn snapshot<'a>(
         &'a self,
         control: &'a Path,
         selected: &'a QuerySelection,
+        deadline: Instant,
     ) -> Pending<'a, Snapshot<Self::Authority, Self::Child>> {
-        self.snapshot_with_corpus_requirement(control, selected, false)
+        self.snapshot_with_corpus_requirement(control, selected, false, deadline)
     }
     fn snapshot_with_corpus_requirement<'a>(
         &'a self,
         control: &'a Path,
         selected: &'a QuerySelection,
         require_whole_corpus: bool,
+        deadline: Instant,
     ) -> Pending<'a, Snapshot<Self::Authority, Self::Child>>;
     /// A new child connection for one member.
     fn connect(
@@ -234,6 +241,8 @@ pub struct SelectionScope {
     pub window_selection: WindowScopeSelection,
     pub connect: SelectionConnect,
     pub issue: SelectionIssue,
+    /// Looks at the registered directories that the snapshot depends on.
+    pub eyes: Eyes,
     pub log_setup_failure: crate::project_client::SetupFailureLog,
 }
 
@@ -276,33 +285,37 @@ impl Session for SelectionScope {
         control: &'a Path,
         selected: &'a QuerySelection,
         require_whole_corpus: bool,
+        deadline: Instant,
     ) -> Pending<'a, Snapshot<SelectionReadAuthority, SelectionRequest>> {
-        let (root, selection_ref, window, selected) = (
-            control.to_path_buf(),
-            self.selection_ref,
-            self.window_selection.clone(),
-            selected.clone(),
-        );
-        Box::pin(async move {
-            let timing = crate::combined_status_timing::current();
-            tokio::task::spawn_blocking(move || {
-                if let Some(timing) = &timing {
-                    timing.mark("selection_snapshot_worker_started");
-                }
-                let snapshot = read_selection_snapshot(
-                    &root,
-                    &selection_ref,
-                    &window,
-                    &selected,
-                    require_whole_corpus,
-                );
-                if let Some(timing) = &timing {
-                    timing.mark("selection_snapshot_worker_finished");
-                }
-                snapshot
-            })
-            .await?
-        })
+        Box::pin(looking(&self.eyes, deadline, move |look| {
+            let (root, selection_ref, window, selected) = (
+                control.to_path_buf(),
+                self.selection_ref,
+                self.window_selection.clone(),
+                selected.clone(),
+            );
+            async move {
+                let timing = crate::combined_status_timing::current();
+                tokio::task::spawn_blocking(move || {
+                    if let Some(timing) = &timing {
+                        timing.mark("selection_snapshot_worker_started");
+                    }
+                    let snapshot = read_selection_snapshot(
+                        &root,
+                        &selection_ref,
+                        &window,
+                        &selected,
+                        require_whole_corpus,
+                        Some(&look),
+                    );
+                    if let Some(timing) = &timing {
+                        timing.mark("selection_snapshot_worker_finished");
+                    }
+                    snapshot
+                })
+                .await?
+            }
+        }))
     }
     fn connect(
         &self,
@@ -354,6 +367,8 @@ pub struct OpenScope {
     pub connect: OpenConnect,
     pub connect_selection: SelectionConnect,
     pub issue: SelectionIssue,
+    /// Looks at the registered directories that the snapshot depends on.
+    pub eyes: Eyes,
     pub log_setup_failure: crate::project_client::SetupFailureLog,
 }
 
@@ -439,27 +454,31 @@ impl Session for OpenScope {
         control: &'a Path,
         selected: &'a QuerySelection,
         require_whole_corpus: bool,
+        deadline: Instant,
     ) -> Pending<'a, Snapshot<OpenMemberAuthority, OpenMemberRequest>> {
-        let (root, selection_ref, namespace, scope, selected) = (
-            control.to_path_buf(),
-            self.selection_ref,
-            self.namespace,
-            self.scope.clone(),
-            selected.clone(),
-        );
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                read_open_snapshot(
-                    &root,
-                    &selection_ref,
-                    namespace,
-                    &scope,
-                    &selected,
-                    require_whole_corpus,
-                )
-            })
-            .await?
-        })
+        Box::pin(looking(&self.eyes, deadline, move |look| {
+            let (root, selection_ref, namespace, scope, selected) = (
+                control.to_path_buf(),
+                self.selection_ref,
+                self.namespace,
+                self.scope.clone(),
+                selected.clone(),
+            );
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    read_open_snapshot(
+                        &root,
+                        &selection_ref,
+                        namespace,
+                        &scope,
+                        &selected,
+                        require_whole_corpus,
+                        &look,
+                    )
+                })
+                .await?
+            }
+        }))
     }
     fn connect(
         &self,
@@ -524,11 +543,13 @@ fn now_ms() -> u64 {
 
 /// The combined facade of an in-memory window/admin selection of more than
 /// one index (selection authority spec §3.6), for the service's own M3
-/// handler. The selection's current snapshot is checked first; every member connects through
-/// `scope.connect` and every result is delivered through `scope.issue`.
+/// handler. The selection's current snapshot is checked first, until `deadline`;
+/// every member connects through `scope.connect` and every result is delivered
+/// through `scope.issue`.
 pub async fn resolve_selection(
     control: PathBuf,
     scope: SelectionScope,
+    deadline: Instant,
     log: airk_host::service_logs::Log,
 ) -> Result<Arc<dyn RemoteTools>> {
     let backend = Backend {
@@ -540,7 +561,10 @@ pub async fn resolve_selection(
         service_instance: tokio::sync::OnceCell::new(),
     };
     let defaults = backend.request_selection(&mut Map::new())?;
-    backend.selection.snapshot(&control, &defaults).await?;
+    backend
+        .selection
+        .snapshot(&control, &defaults, deadline)
+        .await?;
     Ok(crate::unified_mcp::with_runtime_readiness(
         None,
         control,
@@ -550,6 +574,7 @@ pub async fn resolve_selection(
 }
 
 /// Resolve the canonical catalog observation of an already admitted selection.
+/// Only the owner's own blocking calls use it, and it asks the file system there.
 pub fn observe_selection(
     control: &Path,
     selection_ref: &SelectionScopeRef,
@@ -560,16 +585,18 @@ pub fn observe_selection(
         index_ids: Some(window.index_ids.clone()),
         member_availability: MemberAvailability::Require,
     };
-    Ok(read_selection_snapshot(control, selection_ref, window, &selected, false)?.resolved)
+    let snapshot = read_selection_snapshot(control, selection_ref, window, &selected, false, None)?;
+    Ok(snapshot.resolved)
 }
 
 /// The combined facade of a U105 open agent read of more than one whole
 /// index, for the service's own M3 handler. Its current snapshot is checked
-/// first; every member connects through `scope.connect` and every result is
-/// delivered through `scope.issue`.
+/// first, until `deadline`; every member connects through `scope.connect` and
+/// every result is delivered through `scope.issue`.
 pub async fn resolve_open(
     control: PathBuf,
     scope: OpenScope,
+    deadline: Instant,
     log: airk_host::service_logs::Log,
 ) -> Result<Arc<dyn RemoteTools>> {
     let backend = Backend {
@@ -581,7 +608,10 @@ pub async fn resolve_open(
         service_instance: tokio::sync::OnceCell::new(),
     };
     let defaults = backend.request_selection(&mut Map::new())?;
-    backend.selection.snapshot(&control, &defaults).await?;
+    backend
+        .selection
+        .snapshot(&control, &defaults, deadline)
+        .await?;
     Ok(crate::unified_mcp::with_runtime_readiness(
         None,
         control,
@@ -604,6 +634,17 @@ struct Backend<S> {
 fn failure(code: &str, submitted: Option<bool>, requested: &Value) -> Value {
     let body = json!({"error":{"code":code,"retryable":false,"query_submitted":submitted,"query_replay_safe":false},"requested_scope":{"confirmed":false,"selection":requested}});
     json!({"content":[{"type":"text","text":body.to_string()}],"structuredContent":body,"isError":true})
+}
+
+/// The saved registry was busy, or a registered directory did not answer in time.
+/// No query was sent, so the same call may be made again.
+fn busy(requested: &Value) -> Value {
+    let mut result = failure("registry_busy", Some(false), requested);
+    let error = &mut result["structuredContent"]["error"];
+    error["retryable"] = true.into();
+    error["retry_after_ms"] = airk_core::service::REGISTRY_BUSY_RETRY_MS.get().into();
+    result["content"][0]["text"] = result["structuredContent"].to_string().into();
+    result
 }
 
 impl<S: Session> Backend<S> {

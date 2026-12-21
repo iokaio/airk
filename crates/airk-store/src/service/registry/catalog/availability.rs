@@ -2,14 +2,16 @@
 //! Storage, review and projection of what agents may read. The fence revision
 //! and the policy come from one snapshot; its triggers advance it.
 use super::{
-    containment,
-    root_witness::{Registered, located, registered, witness},
+    containment::{self, Relations},
+    look::{Disk, Look, Wanted},
+    root_witness::{Registered, registered},
     *,
 };
 use airk_core::{
     agent_availability::{
         AgentAvailability, AgentExclusion, AvailabilityImpact, AvailabilityRefused,
         AvailabilityReview, AvailabilitySnapshot, DenialCause, FolderPolicy, ReviewedRoot,
+        RootOverlap,
     },
     group_rules::{RootWitness, RuleId},
     index_catalog::{ContextId, SourceRootId},
@@ -134,53 +136,67 @@ fn folders(db: &Connection) -> Result<Vec<Folder>> {
 }
 
 impl Folder {
-    /// Why an enabled folder is withheld now. A stored reason stays.
-    fn review(&self) -> Option<AvailabilityReview> {
-        let record = self.record.as_ref().filter(|record| record.enabled)?;
-        if record.review.is_some() {
-            return record.review;
-        }
-        if !record
-            .roots
-            .iter()
+    /// The record of an enabled folder that its saved rows do not withhold. Only
+    /// its directories can still do that.
+    fn unwithheld(&self) -> Option<&AgentAvailability> {
+        self.record
+            .as_ref()
+            .filter(|record| record.enabled && self.saved_review(record).is_none())
+    }
+
+    /// What the saved rows alone tell. A stored reason stays.
+    fn saved_review(&self, record: &AgentAvailability) -> Option<AvailabilityReview> {
+        let same = (record.roots.iter())
             .map(|root| root.source_root_id)
-            .eq(self.roots.keys().copied())
-        {
-            return Some(AvailabilityReview::RootsChanged);
+            .eq(self.roots.keys().copied());
+        record
+            .review
+            .or_else(|| (!same).then_some(AvailabilityReview::RootsChanged))
+    }
+
+    /// Why an enabled folder is withheld now.
+    fn review(&self, disk: Disk<'_>) -> Result<Option<AvailabilityReview>> {
+        let Some(record) = self.record.as_ref().filter(|record| record.enabled) else {
+            return Ok(None);
+        };
+        if let Some(saved) = self.saved_review(record) {
+            return Ok(Some(saved));
         }
-        if record
-            .roots
-            .iter()
-            .any(|root| witness(&self.roots[&root.source_root_id]) != Some(root.witness))
-        {
-            return Some(AvailabilityReview::RootReplaced);
+        for root in &record.roots {
+            if disk.witness(&self.roots[&root.source_root_id])? != Some(root.witness) {
+                return Ok(Some(AvailabilityReview::RootReplaced));
+            }
         }
         // The excluded directory must still be the reviewed one, in the
         // spelling that the indexed paths use. A case-only rename or another
         // directory at the path withholds the folder like a missing one.
-        record
-            .exclusions
-            .iter()
-            .any(|exclusion| {
-                let found = self
-                    .roots
-                    .get(&exclusion.at.source_root_id)
-                    .and_then(|root| located(root, &exclusion.at.path));
-                !found.is_some_and(|(spelled, witness)| {
-                    spelled == exclusion.at.path && exclusion.witness == Some(witness)
-                })
-            })
-            .then_some(AvailabilityReview::ExclusionMissing)
+        for exclusion in &record.exclusions {
+            let found = match self.roots.get(&exclusion.at.source_root_id) {
+                Some(root) => disk.located(root, &exclusion.at.path)?,
+                None => None,
+            };
+            if !found.is_some_and(|(spelled, witness)| {
+                spelled == exclusion.at.path && exclusion.witness == Some(witness)
+            }) {
+                return Ok(Some(AvailabilityReview::ExclusionMissing));
+            }
+        }
+        Ok(None)
     }
 
-    fn policy(&self) -> FolderPolicy {
-        FolderPolicy {
+    /// `None` for `disk` asks the saved rows alone.
+    fn policy(&self, disk: Option<Disk<'_>>) -> Result<FolderPolicy> {
+        let available = self.settled
+            && !self.roots.is_empty()
+            && self.unwithheld().is_some()
+            && match disk {
+                Some(disk) => self.review(disk)?.is_none(),
+                None => true,
+            };
+        Ok(FolderPolicy {
             index_id: self.index_id,
             roots: self.roots.keys().copied().collect(),
-            available: self.settled
-                && !self.roots.is_empty()
-                && self.record.as_ref().is_some_and(|record| record.enabled)
-                && self.review().is_none(),
+            available,
             exclusions: self
                 .record
                 .iter()
@@ -188,29 +204,84 @@ impl Folder {
                 .map(|exclusion| exclusion.at.clone())
                 .chain(self.retired.iter().cloned())
                 .collect(),
+        })
+    }
+}
+
+/// Everything that [`snapshot`] asks about directories. With no folder that its
+/// directories could still withhold, every folder is withheld already.
+pub(super) fn wanted(db: &Connection) -> Result<Wanted> {
+    Ok(wanted_by(&folders(db)?))
+}
+
+fn wanted_by(folders: &[Folder]) -> Wanted {
+    let mut wanted = Wanted::default();
+    let open: Vec<_> = folders
+        .iter()
+        .filter(|folder| folder.settled && !folder.roots.is_empty())
+        .filter_map(|folder| Some((folder, folder.unwithheld()?)))
+        .collect();
+    if open.is_empty() {
+        return wanted;
+    }
+    for root in folders.iter().flat_map(|folder| folder.roots.values()) {
+        wanted.place(root);
+    }
+    for (folder, record) in open {
+        for exclusion in &record.exclusions {
+            if let Some(root) = folder.roots.get(&exclusion.at.source_root_id) {
+                wanted.below(root, &exclusion.at.path);
+            }
         }
     }
+    wanted
+}
+
+/// Which saved root paths lie below each other. Nothing is asked about the
+/// directories themselves, so nothing can be uncertain either.
+fn saved_relations(roots: &[(SourceRootId, PathBuf)]) -> Relations {
+    let mut relations = Relations::default();
+    for (outer, above) in roots {
+        for (inner, below) in roots.iter().filter(|(inner, _)| inner != outer) {
+            if let Ok(path) = below.strip_prefix(above) {
+                let names: Vec<_> = path.iter().map(|name| name.to_string_lossy()).collect();
+                relations.overlaps.push(RootOverlap {
+                    outer: *outer,
+                    inner: *inner,
+                    path: names.join("/"),
+                });
+            }
+        }
+    }
+    relations
 }
 
 /// The effective shared limit, observed with its fence. The caller holds one
 /// read snapshot of the registry.
-pub(super) fn snapshot(db: &Connection) -> Result<AvailabilitySnapshot> {
+///
+/// Without a `disk` this is what the saved rows alone tell. It describes a
+/// change that must not wait for a drive, and never limits a read: a folder can
+/// be withheld for a reason that only its directories show.
+pub(super) fn snapshot(db: &Connection, disk: Option<Disk<'_>>) -> Result<AvailabilitySnapshot> {
     let revision: i64 = db.query_row(
         "SELECT revision FROM agent_availability_fence WHERE id=1",
         [],
         |row| row.get(0),
     )?;
     let folders = folders(db)?;
-    let policies: Vec<_> = folders.iter().map(Folder::policy).collect();
+    if let Some(disk) = disk {
+        disk.expect(&wanted_by(&folders))?;
+    }
+    let policies = (folders.iter())
+        .map(|folder| folder.policy(disk))
+        .collect::<Result<Vec<_>>>()?;
     // With nothing on, every folder is withheld whatever holds what.
     let relations = if policies.iter().any(|policy| policy.available) {
-        containment::relations(
-            &folders
-                .iter()
-                .flat_map(|folder| folder.roots.iter())
-                .map(|(root, path)| (*root, path.clone()))
-                .collect::<Vec<_>>(),
-        )
+        let roots = roots_of(&folders);
+        match disk {
+            Some(disk) => disk.relations(&roots)?,
+            None => saved_relations(&roots),
+        }
     } else {
         Default::default()
     };
@@ -243,7 +314,7 @@ pub(super) fn snapshot(db: &Connection) -> Result<AvailabilitySnapshot> {
 pub(super) fn project(
     revision: u64,
     policies: &[FolderPolicy],
-    overlaps: &[airk_core::agent_availability::RootOverlap],
+    overlaps: &[RootOverlap],
     mut unproven: BTreeSet<SourceRootId>,
     ambiguous: &BTreeSet<SourceRootId>,
 ) -> AvailabilitySnapshot {
@@ -269,13 +340,49 @@ pub(super) fn project(
     AvailabilitySnapshot::project(revision, policies, overlaps, &unproven)
 }
 
-/// Replace the whole record of one folder.
+fn roots_of<'a>(folders: impl IntoIterator<Item = &'a Folder>) -> Vec<(SourceRootId, PathBuf)> {
+    folders
+        .into_iter()
+        .flat_map(|folder| &folder.roots)
+        .map(|(root, path)| (*root, path.clone()))
+        .collect()
+}
+
+/// Everything that turning a folder on, or saving it while it is on, asks about
+/// directories, also for the limit before and after the change.
+pub(super) fn wanted_to_enable(
+    db: &Connection,
+    index: IndexId,
+    exclusions: &[Location],
+) -> Result<Wanted> {
+    let folders = folders(db)?;
+    let mut wanted = wanted_by(&folders);
+    for root in folders.iter().flat_map(|folder| folder.roots.values()) {
+        wanted.place(root);
+    }
+    if let Some(folder) = folders.iter().find(|folder| folder.index_id == index) {
+        let saved = (folder.record.iter())
+            .flat_map(|record| &record.exclusions)
+            .map(|exclusion| &exclusion.at);
+        for at in saved.chain(&folder.retired).chain(exclusions) {
+            if let Some(root) = folder.roots.get(&at.source_root_id) {
+                wanted.below(root, &at.path);
+            }
+        }
+    }
+    Ok(wanted)
+}
+
+/// Replace the whole record of one folder. Turning a folder off, or saving it
+/// while it is off, asks nothing about its directories: the owner has to be able
+/// to withhold a folder whose drive does not answer.
 pub(super) fn set(
     db: &Connection,
     index: IndexId,
     expected: Option<CatalogRevision>,
     enabled: bool,
     exclusions: &[Location],
+    disk: Disk<'_>,
 ) -> Result<()> {
     let id = index.to_string();
     let current = optional(db, index)?;
@@ -284,40 +391,49 @@ pub(super) fn set(
         "agent availability review is stale"
     );
     let mut roots = Vec::new();
-    let mut places = BTreeMap::new();
-    for source in sources(db, &id)? {
-        let path = match registered(db, index, source)? {
-            Registered::At(path) => path,
-            // A folder can always be turned off.
-            _ if !enabled => continue,
-            _ => anyhow::bail!("index source metadata unavailable"),
-        };
-        if enabled {
-            let witness = witness(Path::new(&path)).ok_or(AvailabilityRefused::Root(source))?;
-            roots.push((source, witness));
-        }
-        places.insert(source, PathBuf::from(path));
-    }
-    // Each exclusion is stored as the system spells it, with its witness. An
-    // exclusion kept while the folder is off may be missing; turning the
-    // folder off never fails for that.
     let mut stored = BTreeMap::new();
-    for at in exclusions {
-        let found = places
-            .get(&at.source_root_id)
-            .and_then(|root| located(root, &at.path));
-        let (at, witness) = match found {
-            Some((path, witness)) => (Location { path, ..at.clone() }, Some(witness)),
-            None if !enabled => (at.clone(), None),
-            None => anyhow::bail!(AvailabilityRefused::Missing(at.clone())),
-        };
-        // Two spellings of one directory.
-        ensure!(
-            stored.insert(at, witness).is_none(),
-            AvailabilityRefused::Exclusions
-        );
+    if enabled {
+        let mut places = BTreeMap::new();
+        for source in sources(db, &id)? {
+            let Registered::At(path) = registered(db, index, source)? else {
+                anyhow::bail!("index source metadata unavailable");
+            };
+            let path = PathBuf::from(path);
+            let witness = disk
+                .witness(&path)?
+                .ok_or(AvailabilityRefused::Root(source))?;
+            roots.push((source, witness));
+            places.insert(source, path);
+        }
+        // Each exclusion is stored as the system spells it, with its witness.
+        for at in exclusions {
+            let found = match places.get(&at.source_root_id) {
+                Some(root) => disk.located(root, &at.path)?,
+                None => None,
+            };
+            let Some((path, witness)) = found else {
+                anyhow::bail!(AvailabilityRefused::Missing(at.clone()));
+            };
+            // Two spellings of one directory.
+            ensure!(
+                stored
+                    .insert(Location { path, ..at.clone() }, Some(witness))
+                    .is_none(),
+                AvailabilityRefused::Exclusions
+            );
+        }
+        retire(db, index, current.as_ref(), &places, &stored, disk)?;
+    } else {
+        // Each exclusion is stored as it was given. One that the record already
+        // has keeps its witness.
+        for at in exclusions {
+            let saved = (current.iter())
+                .flat_map(|record| &record.exclusions)
+                .find(|exclusion| exclusion.at == *at);
+            stored.insert(at.clone(), saved.and_then(|exclusion| exclusion.witness));
+        }
+        keep_dropped(db, index, current.as_ref(), &stored)?;
     }
-    retire(db, index, current.as_ref(), enabled, &places, &stored)?;
     let revision = expected.map_or(Ok(CatalogRevision::INITIAL), CatalogRevision::next)?;
     db.execute(
         "INSERT INTO agent_availability VALUES(?1,?2,?3,NULL) ON CONFLICT(index_id) DO UPDATE SET enabled=excluded.enabled,revision=excluded.revision,review=NULL",
@@ -364,62 +480,103 @@ fn retired(db: &Connection, index: IndexId) -> Result<Vec<Location>> {
         .collect()
 }
 
+/// An exclusion that the owner drops while the folder is off, or by turning it
+/// off, can be one that the same save names in another spelling. That cannot be
+/// told without its directory, so its spelling is kept as an earlier one, and
+/// the next save that turns the folder on decides with [`retire`]. Until then the
+/// whole folder is withheld, also from every folder that shares a directory with
+/// it, so the folder alone holds its earlier spellings, and none is released.
+/// An exclusion without a witness was never in force.
+fn keep_dropped(
+    db: &Connection,
+    index: IndexId,
+    current: Option<&AgentAvailability>,
+    stored: &BTreeMap<Location, Option<RootWitness>>,
+) -> Result<()> {
+    let mut held: BTreeSet<_> = retired(db, index)?.into_iter().collect();
+    held.extend(
+        (current.iter())
+            .flat_map(|record| &record.exclusions)
+            // The root itself has no spelling that a publication carries.
+            .filter(|exclusion| exclusion.witness.is_some() && !exclusion.at.path.is_empty())
+            .map(|exclusion| exclusion.at.clone())
+            .filter(|at| !stored.contains_key(at)),
+    );
+    db.execute(
+        "DELETE FROM agent_availability_retired WHERE index_id=?1",
+        [index.to_string()],
+    )?;
+    for at in &held {
+        hold(db, index, at, index)?;
+    }
+    Ok(())
+}
+
+fn hold(db: &Connection, index: IndexId, at: &Location, holder: IndexId) -> Result<()> {
+    db.execute(
+        "INSERT OR IGNORE INTO agent_availability_retired VALUES(?1,?2,?3,?4,NULL)",
+        params![
+            index.to_string(),
+            at.source_root_id.to_string(),
+            at.path,
+            holder.to_string()
+        ],
+    )?;
+    Ok(())
+}
+
 /// An exclusion that the owner saves again in the spelling that the system
 /// gives it now keeps denying its earlier spelling, because a publication can
-/// still carry that spelling. This holds for a save that turns the folder off
-/// or keeps it off as well. The earlier spelling is held for every
+/// still carry that spelling. The earlier spelling is held for every
 /// registration that may publish it: the folder, and every folder whose roots
 /// overlap the root, or cannot be proved apart from it. An earlier spelling of
-/// an exclusion that the owner drops goes with it, but only when the folder is
-/// saved on: an off save may keep an exclusion whose directory is missing, so
-/// it cannot tell a dropped exclusion from one it cannot find.
+/// an exclusion that the owner drops goes with it.
+///
+/// This is a save that turns the folder on or keeps it on. While the folder was
+/// off, only the folder itself held its earlier spellings.
 fn retire(
     db: &Connection,
     index: IndexId,
     current: Option<&AgentAvailability>,
-    enabled: bool,
     places: &BTreeMap<SourceRootId, PathBuf>,
     stored: &BTreeMap<Location, Option<RootWitness>>,
+    disk: Disk<'_>,
 ) -> Result<()> {
-    // The excluded directory that a spelling names now, when one is kept.
-    let kept = |at: &Location| {
-        places
-            .get(&at.source_root_id)
-            .and_then(|root| located(root, &at.path))
-            .is_some_and(|(path, _)| stored.contains_key(&Location { path, ..at.clone() }))
+    // Whether the directory that a spelling names now is excluded.
+    let kept = |at: &Location| -> Result<bool> {
+        let found = match places.get(&at.source_root_id) {
+            Some(root) => disk.located(root, &at.path)?,
+            None => None,
+        };
+        Ok(found.is_some_and(|(path, _)| stored.contains_key(&Location { path, ..at.clone() })))
     };
+    let was_off = current.is_some_and(|record| !record.enabled);
+    let mut earlier = Vec::new();
     for at in retired(db, index)? {
-        if enabled && !kept(&at) {
+        if stored.contains_key(&at) || !kept(&at)? {
             db.execute(
                 "DELETE FROM agent_availability_retired WHERE index_id=?1 AND source_id=?2 AND path=?3",
                 params![index.to_string(), at.source_root_id.to_string(), at.path],
             )?;
+        } else if was_off {
+            earlier.push(at);
         }
     }
-    let earlier: Vec<_> = current
-        .iter()
-        .flat_map(|record| &record.exclusions)
-        .map(|exclusion| &exclusion.at)
-        .filter(|at| !stored.contains_key(*at) && kept(at))
-        .collect();
+    for exclusion in current.iter().flat_map(|record| &record.exclusions) {
+        if !stored.contains_key(&exclusion.at) && kept(&exclusion.at)? {
+            earlier.push(exclusion.at.clone());
+        }
+    }
     if earlier.is_empty() {
         return Ok(());
     }
     let all = folders(db)?;
-    let roots: Vec<_> = all
-        .iter()
-        .flat_map(|folder| {
-            folder
-                .roots
-                .iter()
-                .map(|(root, path)| (*root, path.clone()))
-        })
-        .collect();
+    let roots = roots_of(&all);
     let folder_of: BTreeMap<_, _> = all
         .iter()
         .flat_map(|folder| folder.roots.keys().map(|root| (*root, folder.index_id)))
         .collect();
-    let relations = containment::relations(&roots);
+    let relations = disk.relations(&roots)?;
     let pairs: Vec<_> = relations
         .overlaps
         .iter()
@@ -436,15 +593,7 @@ fn retire(
             }
         }
         for holder in holders {
-            db.execute(
-                "INSERT OR IGNORE INTO agent_availability_retired VALUES(?1,?2,?3,?4,NULL)",
-                params![
-                    index.to_string(),
-                    at.source_root_id.to_string(),
-                    at.path,
-                    holder.to_string()
-                ],
-            )?;
+            hold(db, index, &at, holder)?;
         }
     }
     Ok(())
@@ -474,7 +623,8 @@ pub(super) struct Released {
 /// The first publication observed after the retirement only becomes the
 /// baseline, so the release waits for a later one. Whatever cannot be read or
 /// placed now keeps the spelling. The spelling stops denying when its last
-/// holder releases it.
+/// holder releases it. Nothing is released while the folder of the exclusion is
+/// off, because the others that may publish the spelling are not recorded then.
 pub(super) fn release_retired(db: &Connection, holder: IndexId) -> Result<Released> {
     if !holds_retired(db, holder)? {
         return Ok(Released::default());
@@ -509,7 +659,7 @@ pub(super) fn release_observed(
 ) -> Result<Released> {
     let mut done = Released::default();
     let rows = db
-        .prepare("SELECT index_id,source_id,path,baseline FROM agent_availability_retired WHERE holder=?1 ORDER BY index_id,source_id,path")?
+        .prepare("SELECT r.index_id,r.source_id,r.path,r.baseline FROM agent_availability_retired r JOIN agent_availability a ON a.index_id=r.index_id AND a.enabled=1 WHERE r.holder=?1 ORDER BY r.index_id,r.source_id,r.path")?
         .query_map([holder.to_string()], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -598,16 +748,7 @@ fn carried(db: &Connection, at: &Location, holder: IndexId) -> Result<Option<Vec
     if holder != at.index_id {
         policies.push(policy(other, Vec::new()));
     }
-    let roots: Vec<_> = policies
-        .iter()
-        .flat_map(|policy| find(policy.index_id).into_iter())
-        .flat_map(|folder| {
-            folder
-                .roots
-                .iter()
-                .map(|(root, path)| (*root, path.clone()))
-        })
-        .collect();
+    let roots = roots_of(policies.iter().filter_map(|policy| find(policy.index_id)));
     let relations = containment::relations(&roots);
     if !relations.unproven.is_empty() || !relations.ambiguous.is_empty() {
         return Ok(None);
@@ -683,7 +824,8 @@ pub(super) fn folder_removed(db: &Connection, index: IndexId) -> Result<()> {
 
 /// The reason that is due and not yet stored.
 pub(super) fn due_review(db: &Connection, index: IndexId) -> Result<Option<AvailabilityReview>> {
-    Ok(folders(db)?
+    let folders = folders(db)?;
+    let due = folders
         .iter()
         .find(|folder| folder.index_id == index && folder.settled)
         .filter(|folder| {
@@ -691,8 +833,11 @@ pub(super) fn due_review(db: &Connection, index: IndexId) -> Result<Option<Avail
                 .record
                 .as_ref()
                 .is_some_and(|record| record.review.is_none())
-        })
-        .and_then(Folder::review))
+        });
+    match due {
+        Some(folder) => folder.review(Disk::Now),
+        None => Ok(None),
+    }
 }
 
 /// Record why the folder needs its owner. Nothing is ever cleared here.
@@ -756,10 +901,15 @@ impl ServiceRegistry {
     /// The shared limit on what agents may read. T07 applies it before any
     /// lookup, puts its revision in the scope digest, and compares a second
     /// snapshot before delivery.
+    ///
+    /// The registered directories decide it as much as the rows do, and one of
+    /// them can hang, so this only runs under [`Self::with_look`].
     pub fn agent_availability_snapshot(&self) -> Result<AvailabilitySnapshot> {
         let read = self.read_transaction()?;
         operations::ready(&read)?;
-        let snapshot = snapshot(&read)?;
+        let nothing = Look::default();
+        let look = self.look().unwrap_or(&nothing);
+        let snapshot = snapshot(&read, Some(Disk::Seen(look)))?;
         read.commit()?;
         Ok(snapshot)
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded metadata actor keeps registry I/O off independent native health handlers.
 mod actor;
+#[cfg(test)]
+mod look_tests;
 mod mailbox;
 #[cfg(test)]
 mod mailbox_tests;
@@ -13,7 +15,10 @@ use airk_core::{
     identity::Incarnation,
     service::{ControlMethod, ControlResponse, JobError, ProjectBinding},
 };
-use airk_store::service::registry::ServiceRegistry;
+use airk_store::service::registry::{
+    ServiceRegistry,
+    catalog::look::{self, Eyes, Look},
+};
 use anyhow::{Context, Result};
 use std::{
     path::PathBuf,
@@ -25,6 +30,9 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::oneshot;
+
+/// The time of one connection, with the look before it.
+const CONNECTION_BUDGET: Duration = Duration::from_secs(15);
 
 enum ManagementReply {
     Control(oneshot::Sender<ControlResponse>),
@@ -47,14 +55,24 @@ enum Envelope {
         ProjectBinding,
         oneshot::Sender<Result<airk_supervisor::project_supervisor::NativeAdministrativeRead>>,
     ),
+    /// A review or a change that lets agents read a folder, with the look that
+    /// it depends on.
+    Looked(
+        Box<ControlMethod>,
+        Look,
+        ManagementReply,
+        Option<airk_https::admin_plane::NativeDispatchCheck>,
+    ),
     /// In-process selection admission (§3.2 step 4): no `ControlMethod`.
     Selection(
         Box<airk_catalog_control::catalog_authority::SelectionConnectRequest>,
+        Look,
         oneshot::Sender<Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery>>,
     ),
     /// U105: in-process admission of one whole index of an open agent read.
     Open(
         Box<airk_catalog_control::catalog_authority::OpenConnectRequest>,
+        Look,
         oneshot::Sender<Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery>>,
     ),
 }
@@ -77,7 +95,7 @@ fn receive_checkpoint_frozen(
         Ok(envelope) => {
             observed.store(false, Ordering::Release);
             match envelope {
-                Envelope::Request(_, reply, _) => {
+                Envelope::Request(_, reply, _) | Envelope::Looked(_, _, reply, _) => {
                     active.fetch_sub(1, Ordering::AcqRel);
                     let _ = reply.send(ControlResponse::Failure {
                         code: "runtime_upgrade_in_progress".into(),
@@ -87,7 +105,7 @@ fn receive_checkpoint_frozen(
                     active.fetch_sub(1, Ordering::AcqRel);
                     let _ = reply.send(Err(anyhow::anyhow!("runtime_upgrade_in_progress")));
                 }
-                Envelope::Selection(_, reply) | Envelope::Open(_, reply) => {
+                Envelope::Selection(_, _, reply) | Envelope::Open(_, _, reply) => {
                     active.fetch_sub(1, Ordering::AcqRel);
                     let _ = reply.send(Err(anyhow::anyhow!("runtime_upgrade_in_progress")));
                 }
@@ -230,6 +248,9 @@ pub(crate) struct CatalogBinding {
     pub gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
     pub control: airk_supervisor::project_supervisor::CatalogControlHandle,
     pub registry: ServiceRegistry,
+    /// What a call looks at the registered directories with, before it goes to
+    /// the owner of the registry.
+    pub eyes: Eyes,
 }
 struct CatalogRuntime {
     gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
@@ -340,6 +361,7 @@ impl CatalogRuntime {
         &self,
         registry: &mut ServiceRegistry,
         request: airk_catalog_control::catalog_authority::SelectionConnectRequest,
+        look: Look,
     ) -> Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery> {
         self.reconcile(registry)?;
         anyhow::ensure!(
@@ -352,7 +374,7 @@ impl CatalogRuntime {
             airk_catalog_control::catalog_coordinator::CatalogRevisionChanged
         );
         self.control
-            .issue_selection(request, Duration::from_secs(300))
+            .issue_selection(request, look, Duration::from_secs(300))
     }
     /// U105: admit one whole index of an open agent read, at exactly the
     /// agent selection's revision; a newer clock refuses and is never
@@ -361,6 +383,7 @@ impl CatalogRuntime {
         &self,
         registry: &mut ServiceRegistry,
         request: airk_catalog_control::catalog_authority::OpenConnectRequest,
+        look: Look,
     ) -> Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery> {
         self.reconcile(registry)?;
         anyhow::ensure!(
@@ -370,7 +393,8 @@ impl CatalogRuntime {
                     && clock.revision == request.selection_ref.catalog_revision),
             airk_catalog_control::catalog_coordinator::CatalogRevisionChanged
         );
-        self.control.issue_open(request, Duration::from_secs(300))
+        self.control
+            .issue_open(request, look, Duration::from_secs(300))
     }
     fn pending_cleanup(&self) -> bool {
         self.policy_completions_pending
@@ -418,6 +442,9 @@ fn catalog_clock(
 }
 
 pub struct Management {
+    root: PathBuf,
+    /// `None` without a catalog.
+    eyes: Option<Eyes>,
     checkpoint_pause: Arc<AtomicBool>,
     checkpoint_observed: Arc<AtomicBool>,
     sender: Option<Arc<mailbox::Sender>>,
@@ -1308,6 +1335,17 @@ fn logs_response(root: &std::path::Path, limit: usize) -> ControlResponse {
     }
 }
 
+fn under_look<T>(
+    registry: &mut ServiceRegistry,
+    look: Option<&Look>,
+    work: impl FnOnce(&mut ServiceRegistry) -> T,
+) -> T {
+    match look {
+        Some(look) => registry.with_look(look, work),
+        None => work(registry),
+    }
+}
+
 impl maintenance::RegistryOwner {
     fn dispatch(&mut self, queued: mailbox::Queued, ctx: &maintenance::Context) {
         let deadline = queued.observation_deadline(Instant::now(), false);
@@ -1315,7 +1353,7 @@ impl maintenance::RegistryOwner {
         let registry = &mut self.registry;
         let catalog = &mut self.catalog;
         let missing_work = &mut self.missing_work;
-        let (method, reply, effect_check) = match envelope {
+        let (method, look, reply, effect_check) = match envelope {
             Envelope::AdministrativeRead(project, sender) => {
                 let result = match (registry.as_ref(), catalog.as_ref()) {
                     (Ok(registry), Some(native)) => native
@@ -1327,9 +1365,11 @@ impl maintenance::RegistryOwner {
                 let _ = sender.send(result);
                 return;
             }
-            Envelope::Selection(request, sender) => {
+            Envelope::Selection(request, look, sender) => {
                 let result = match (registry.as_mut(), catalog.as_ref()) {
-                    (Ok(registry), Some(native)) => native.connect_selection(registry, *request),
+                    (Ok(registry), Some(native)) => {
+                        native.connect_selection(registry, *request, look)
+                    }
                     _ => Err(anyhow::anyhow!("catalog_authority_unavailable")),
                 };
                 trace_scoped_admission_failure("selection", &result);
@@ -1342,9 +1382,9 @@ impl maintenance::RegistryOwner {
                 }
                 return;
             }
-            Envelope::Open(request, sender) => {
+            Envelope::Open(request, look, sender) => {
                 let result = match (registry.as_mut(), catalog.as_ref()) {
-                    (Ok(registry), Some(native)) => native.connect_open(registry, *request),
+                    (Ok(registry), Some(native)) => native.connect_open(registry, *request, look),
                     _ => Err(anyhow::anyhow!("catalog_authority_unavailable")),
                 };
                 trace_scoped_admission_failure("open", &result);
@@ -1357,7 +1397,8 @@ impl maintenance::RegistryOwner {
                 }
                 return;
             }
-            Envelope::Request(method, reply, check) => (*method, reply, check),
+            Envelope::Request(method, reply, check) => (*method, None, reply, check),
+            Envelope::Looked(method, look, reply, check) => (*method, Some(look), reply, check),
             Envelope::Missing(event) => {
                 if missing_work.iter().any(|work| {
                     work.event.binding() == event.binding()
@@ -1439,12 +1480,14 @@ impl maintenance::RegistryOwner {
                                                 ))
                                             })?
                                         } else {
-                                            registry_request(
-                                                registry,
-                                                &ctx.root,
-                                                method,
-                                                catalog.as_mut(),
-                                            )
+                                            under_look(registry, look.as_ref(), |registry| {
+                                                registry_request(
+                                                    registry,
+                                                    &ctx.root,
+                                                    method,
+                                                    catalog.as_mut(),
+                                                )
+                                            })
                                         };
                                         if reconcile_receipt {
                                             // Preserve a durable receipt for the earlier mutation.
@@ -1464,8 +1507,9 @@ impl maintenance::RegistryOwner {
                                         registry_error_response(&ctx.root, operation, &error, true)
                                     });
                             }
-                            let response =
-                                registry_request(registry, &ctx.root, method, catalog.as_mut());
+                            let response = under_look(registry, look.as_ref(), |registry| {
+                                registry_request(registry, &ctx.root, method, catalog.as_mut())
+                            });
                             if changes_catalog {
                                 finalize_catalog_response(response, || match catalog.as_ref() {
                                     Some(native) => native.reconcile(registry),
@@ -1514,6 +1558,7 @@ impl Management {
         #[cfg(test)] before_first_maintenance: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<Self> {
         let strict_catalog = catalog_binding.is_some();
+        let eyes = (catalog_binding.as_ref()).map(|binding| binding.eyes.clone());
         let (sender, receiver) = mailbox::channel(32);
         let pending = Arc::new(AtomicUsize::new(0));
         let missing = Arc::new(AtomicUsize::new(0));
@@ -1526,6 +1571,7 @@ impl Management {
         let checkpoint_freeze = checkpoint_pause.clone();
         let checkpoint_ack = checkpoint_observed.clone();
         let recovery_fenced = airk_host::checkpoint_fence::admission_closed(&root)?;
+        let registry_root = root.clone();
         let bootstrap_deadline = Instant::now() + Duration::from_secs(30);
         let (ready, initialized) = sync_channel::<Result<()>>(1);
         let thread = std::thread::Builder::new()
@@ -1537,6 +1583,7 @@ impl Management {
                         gate,
                         control,
                         mut registry,
+                        eyes: _,
                     }) => {
                         let result = registry.with_busy_deadline(
                             bootstrap_deadline - Duration::from_millis(500),
@@ -1601,6 +1648,8 @@ impl Management {
                 );
             })?;
         let management = Self {
+            root: registry_root,
+            eyes,
             checkpoint_pause,
             checkpoint_observed,
             sender: Some(Arc::new(sender)),
@@ -1619,6 +1668,43 @@ impl Management {
         Ok(management)
     }
 
+    /// Look at the registered directories that a call depends on, before the call
+    /// goes to the owner of the registry. That owner and the supervisor serve
+    /// every other command and connection, so neither of them waits for a drive.
+    ///
+    /// `ask` reads the saved registry and names what the call will ask. The call
+    /// checks in its own transaction that the rows still ask only that.
+    async fn look_ahead(
+        &self,
+        deadline: Instant,
+        ask: impl Fn(&ServiceRegistry) -> Result<()> + Send + Sync + 'static,
+    ) -> Result<Look> {
+        let Some(eyes) = &self.eyes else {
+            return Ok(Look::default());
+        };
+        let ask = Arc::new(ask);
+        let seen = look::looking(eyes, deadline, |look| {
+            let (root, ask) = (self.root.clone(), Arc::clone(&ask));
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    ServiceRegistry::with_saved_before(&root, Some(deadline), None, |registry| {
+                        registry.with_look(&look, |registry| ask(registry))
+                    })?;
+                    Ok(look)
+                })
+                .await?
+            }
+        })
+        .await;
+        match seen {
+            // The call itself says what is wrong with it or with the registry.
+            Err(error) if !airk_store::service::registry::source_scope_retryable(&error) => {
+                Ok(Look::default())
+            }
+            seen => seen,
+        }
+    }
+
     pub async fn request(&self, method: ControlMethod) -> ControlResponse {
         self.request_guarded(method, None).await
     }
@@ -1633,27 +1719,54 @@ impl Management {
         } else {
             Duration::from_secs(3)
         };
-        let (sender, receiver) = oneshot::channel();
-        self.pending.fetch_add(1, Ordering::AcqRel);
-        if self.sender.as_ref().is_none_or(|queue| {
-            queue
-                .try_send(Envelope::Request(
-                    Box::new(method),
-                    ManagementReply::Control(sender),
-                    effect_check,
-                ))
-                .is_err()
-        }) {
-            self.pending.fetch_sub(1, Ordering::AcqRel);
-            return if observation {
+        let started = tokio::time::Instant::now();
+        // Nothing has been asked of the registry.
+        let busy = || {
+            if observation {
                 ControlResponse::registry_busy()
             } else {
                 ControlResponse::Failure {
                     code: "registry_busy".into(),
                 }
-            };
+            }
+        };
+        let look = match &method {
+            ControlMethod::CatalogPreview { request }
+            | ControlMethod::CatalogApply { request, .. }
+                if request.operation.enables_agents().is_some() =>
+            {
+                let reuse_saved = matches!(method, ControlMethod::CatalogApply { .. });
+                let request = request.clone();
+                // The rest of the time is for the change itself.
+                let until = (started + timeout * 2 / 3).into_std();
+                match self
+                    .look_ahead(until, move |registry| {
+                        registry.require_request_look(&request, reuse_saved)
+                    })
+                    .await
+                {
+                    Ok(look) => Some(look),
+                    Err(_) => return busy(),
+                }
+            }
+            _ => None,
+        };
+        let (sender, receiver) = oneshot::channel();
+        let reply = ManagementReply::Control(sender);
+        let envelope = match look {
+            Some(look) => Envelope::Looked(Box::new(method), look, reply, effect_check),
+            None => Envelope::Request(Box::new(method), reply, effect_check),
+        };
+        self.pending.fetch_add(1, Ordering::AcqRel);
+        if self
+            .sender
+            .as_ref()
+            .is_none_or(|queue| queue.try_send(envelope).is_err())
+        {
+            self.pending.fetch_sub(1, Ordering::AcqRel);
+            return busy();
         }
-        match tokio::time::timeout(timeout, receiver).await {
+        match tokio::time::timeout_at(started + timeout, receiver).await {
             Ok(Ok(response)) => response,
             _ if observation => ControlResponse::registry_busy(),
             _ => ControlResponse::Failure {
@@ -1686,8 +1799,15 @@ impl Management {
         &self,
         request: airk_catalog_control::catalog_authority::SelectionConnectRequest,
     ) -> Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery> {
-        self.connect_in_process(|sender| Envelope::Selection(Box::new(request), sender))
-            .await
+        let deadline = Instant::now() + CONNECTION_BUDGET;
+        let asked = request.clone();
+        let look = self
+            .look_ahead(deadline, move |registry| asked.require_look(registry))
+            .await?;
+        self.connect_in_process(deadline, |sender| {
+            Envelope::Selection(Box::new(request), look, sender)
+        })
+        .await
     }
     /// U105: the service's own open-read handler admits one whole index in
     /// process; the result is consumed only by `take_in_process`.
@@ -1695,11 +1815,22 @@ impl Management {
         &self,
         request: airk_catalog_control::catalog_authority::OpenConnectRequest,
     ) -> Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery> {
-        self.connect_in_process(|sender| Envelope::Open(Box::new(request), sender))
-            .await
+        let deadline = Instant::now() + CONNECTION_BUDGET;
+        let look = if request.needs_look() {
+            let asked = request.clone();
+            self.look_ahead(deadline, move |registry| asked.require_look(registry))
+                .await?
+        } else {
+            Look::default()
+        };
+        self.connect_in_process(deadline, |sender| {
+            Envelope::Open(Box::new(request), look, sender)
+        })
+        .await
     }
     async fn connect_in_process(
         &self,
+        deadline: Instant,
         envelope: impl FnOnce(
             oneshot::Sender<Result<airk_supervisor::project_supervisor::ScopedConnectionDelivery>>,
         ) -> Envelope,
@@ -1723,9 +1854,14 @@ impl Management {
                 anyhow::bail!("catalog_connection_owner_closed");
             }
         }
-        tokio::time::timeout(Duration::from_secs(15), receiver)
+        tokio::time::timeout_at(deadline.into(), receiver)
             .await
-            .map_err(|_| anyhow::anyhow!("catalog_connection_outcome_unknown"))?
+            .map_err(|_| {
+                // No query has been sent, and a delivery that comes later is
+                // dropped, so the connection may be asked for again.
+                anyhow::Error::new(airk_store::service::registry::SavedScopeExpired)
+                    .context("catalog_connection_outcome_unknown")
+            })?
             .map_err(|_| anyhow::anyhow!("catalog_connection_owner_closed"))?
     }
     pub(crate) fn begin_checkpoint_freeze(&self) {
@@ -2023,6 +2159,8 @@ mod tests {
                 state.send(registry.get(binding).unwrap().paused).unwrap();
             });
             let management = Arc::new(Management {
+                root: PathBuf::new(),
+                eyes: Some(look::eyes_here()),
                 checkpoint_pause: Arc::new(AtomicBool::new(false)),
                 checkpoint_observed: Arc::new(AtomicBool::new(false)),
                 sender: Some(Arc::new(sender)),
@@ -2084,6 +2222,8 @@ mod tests {
     async fn timed_out_job_status_reports_busy_without_releasing_queue_ownership() -> Result<()> {
         let (sender, receiver) = mailbox::channel(1);
         let management = Management {
+            root: PathBuf::new(),
+            eyes: Some(look::eyes_here()),
             checkpoint_pause: Arc::new(AtomicBool::new(false)),
             checkpoint_observed: Arc::new(AtomicBool::new(false)),
             sender: Some(Arc::new(sender)),
@@ -2395,6 +2535,8 @@ mod tests {
                 }
             });
             let management = Management {
+                root: PathBuf::new(),
+                eyes: Some(look::eyes_here()),
                 checkpoint_pause: Arc::new(AtomicBool::new(false)),
                 checkpoint_observed: Arc::new(AtomicBool::new(false)),
                 sender: Some(Arc::new(sender)),
@@ -2507,6 +2649,8 @@ mod tests {
         };
         let (sender, receiver) = mailbox::channel(2);
         let management = Management {
+            root: PathBuf::new(),
+            eyes: Some(look::eyes_here()),
             checkpoint_pause: Arc::new(AtomicBool::new(false)),
             checkpoint_observed: Arc::new(AtomicBool::new(false)),
             sender: Some(Arc::new(sender)),

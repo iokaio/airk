@@ -577,22 +577,88 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
   nothing was proved. A read that has ended opens nothing more. That is asked
   before a thread is started, on the thread before the first call and before each
   later one, and before an answer is used.
+  It is also asked again directly after a read has got its place, so no thread
+  starts for a read that ends in the moment in which the place comes free.
 - What remains: four drives that hang at once, with eight folders each, take all
   32 places. Every read that needs a look then expires until one of them answers.
   A path without a drive letter or a server is counted by its first two
   directories (`/mnt/share`), so a drive that is mounted deeper shares its number
-  with its neighbours.
+  with its neighbours. A share that is mounted directly below `/`, such as
+  `/storage`, gives each of its child directories a number of its own, so 32
+  folders on it take all places when it hangs. A free place goes to whichever
+  waiting read asks first, not to the one that has waited longest.
 - Tests: `root_probes::tests::a_hanging_root_holds_one_probe_and_no_other_root`,
   `a_thread_that_starts_after_its_read_ended_opens_nothing`,
+  `a_read_that_ends_as_its_place_comes_free_starts_no_thread`,
   `calls_that_hang_fill_a_fixed_number_of_places` and
   `one_drive_that_hangs_leaves_room_for_the_others`, and
   `open_reads::tests::a_member_that_a_read_does_not_use_is_never_looked_at`,
   `an_answer_that_comes_as_the_read_ends_opens_no_further_folder` and
   `a_folder_that_left_the_library_keeps_the_place_of_its_call`.
-- One step before the look is not bounded yet. The availability snapshot of an
-  agent read opens every registered root inside a registry read transaction
-  (`ServiceRegistry::agent_availability_snapshot`), and so does the connection of
-  an agent. While one registered drive does not answer, agent reads expire.
+- What an agent may read depends on every registered root, because a withheld
+  folder also withholds what another folder shows of it. No thread that serves
+  others asks for that, and no registry transaction is open meanwhile
+  (`catalog::look` of `airk-store`):
+  - The rows are read in a short transaction. What they need to know about
+    directories is looked at outside of it, within the time of the read, by the
+    `root_probes`. The call is then made again and takes its answers from that
+    look. Its rows are always read anew, so a look proves nothing for rows that
+    have moved meanwhile: what is missing then is looked at, at most four times.
+    A root with no known identity needs all its required answers in one look.
+  - This holds for each availability snapshot of a read, the one before the
+    lookup and the one before delivery. Each has a look that begins after it asks.
+  - The connection of an agent is looked at before it is requested
+    (`service_management::Management::look_ahead`). The supervisor builds the
+    authority under that look and opens nothing. A connection whose rows have
+    moved since then is refused and can be repeated.
+  - The review and the change of an agent's availability are looked at before the
+    registry thread gets them, when the change lets agents read the folder. The
+    look has two thirds of the reply budget. Without an answer both are
+    `registry_busy`, and nothing was changed. An apply with a saved receipt
+    reuses its outcome or the look of the pending change. A preview always checks
+    the places needed by the proposed operation. Turning a folder off asks no
+    directory at all.
+- Readers that wait for the same root share its next look (`RootProbes::look`). A
+  look that begins after a reader has asked proves as much for it as a look of its
+  own, and the look that had begun before proves nothing for it. So a reader waits
+  for at most two looks at a root, however many readers there are. The questions
+  are put as one, and each reader gets the findings only for what it asked itself.
+  The look goes on while at least one of them waits. A reader that expires or
+  leaves changes nothing for the others, and a look that panics or cannot start
+  answers none of them. The look of a group read at its reviewed places
+  (`open_reads::review_places`) is not shared and waits for its place.
+- A look that did not come in time says nothing about the scope. It is
+  `registry_busy` or `read_attempt_expired`, retryable, and never
+  `scoped_read_unavailable` or `scoped_connection_unavailable`. The same holds for
+  a supervisor or a registry thread that does not answer the setup of a connection
+  within its 15 seconds. A setup retry keeps its last retryable cause if the setup
+  budget ends. The read deadline and cancellation also end connection setup and
+  release its channel before any query is submitted. A combined read whose snapshot finds the registry busy or
+  a drive silent answers `registry_busy` with `retryable: true`, `retry_after_ms`
+  and `query_submitted: false`. Map, cited passage and reference verification
+  use the native evidence executor's checks before member work and before
+  delivery. Related code may shorten its read deadline. An agent Impact review
+  also checks availability before gathering its constituent reads and after
+  releasing its backend, before delivering any of the retained replies.
+- What remains: while the drive of a registered folder does not answer, the reads
+  of agents can expire, whichever folder they name, because AIRK cannot prove that
+  the silent folder contains nothing of the others. The owner can withhold that
+  folder at once, and then remove it or connect the drive. Withholding it does not
+  end the wait, because a withheld folder can withhold what may contain it.
+  An edit of a group, the setup of a folder, a change of its sources and the
+  reviews recorded after its scan still ask the directories of that folder or
+  group on the registry thread, so a drive that hangs at that moment holds up the
+  other commands of the owner until the system gives up.
+- Tests: `service_management::look_tests::a_drive_that_hangs_during_a_connection_holds_up_nobody_else`
+  and `only_a_change_that_lets_agents_read_waits_for_a_drive`;
+  `root_probes::tests::one_look_probes_its_roots_side_by_side`,
+  `readers_that_wait_for_a_root_share_its_next_look`,
+  `a_reader_that_ends_leaves_the_look_to_the_others`,
+  `no_look_begins_for_readers_that_have_ended` and
+  `a_look_that_fails_answers_nobody_and_frees_its_place`;
+  `connection_setup_contract_tests::a_look_that_did_not_come_in_time_may_be_repeated`;
+  and in `airk-frontend`
+  `combined_frontend::tests::a_read_whose_folders_nobody_can_look_at_may_be_repeated`.
 - The caller's `context` binds the scope and the publications that it names. A
   search or an overview is compared with every folder that the context names: one
   that moved, or that the read does not use, is `read_context_changed`. A document

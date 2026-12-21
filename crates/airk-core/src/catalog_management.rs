@@ -259,6 +259,21 @@ impl CatalogOperation {
         )
     }
 
+    /// The folder that this operation makes readable for agents, with the places
+    /// that stay excluded. Only this depends on the registered directories: a
+    /// change that withholds a folder is reviewed and applied without them.
+    pub fn enables_agents(&self) -> Option<(IndexId, &[Location])> {
+        match self {
+            Self::SetAgentAvailability {
+                id,
+                enabled: true,
+                exclusions,
+                ..
+            } => Some((*id, exclusions)),
+            _ => None,
+        }
+    }
+
     /// U98: what a typed confirmation of this operation must equal, or `None`
     /// when the operation creates, renames, adds or completes a reviewed
     /// change and needs no text. The admin pages and `airk` share this

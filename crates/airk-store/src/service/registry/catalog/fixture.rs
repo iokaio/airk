@@ -8,7 +8,7 @@ use super::{
     *,
 };
 use airk_core::{
-    catalog_management::{CatalogOperation, CatalogReceipt, CatalogRequest},
+    catalog_management::{CatalogOperation, CatalogPreview, CatalogReceipt, CatalogRequest},
     group_rules::{RuleId, RuleMode},
     index_catalog::SourceRootId,
     location_selection::Location,
@@ -244,6 +244,25 @@ pub(super) fn apply(
     operation: CatalogOperation,
 ) -> Result<CatalogReceipt> {
     let request = request(registry, nonce, operation)?;
-    let preview = registry.catalog_preview(&request)?.identity()?;
-    registry.catalog_apply(&request, preview)
+    let reviewed = preview(registry, &request)?.identity()?;
+    commit(registry, &request, reviewed)
+}
+
+/// Preview a change after a look of its own, as the service does.
+pub(super) fn preview(
+    registry: &mut ServiceRegistry,
+    request: &CatalogRequest,
+) -> Result<CatalogPreview> {
+    look::look_here(registry, |registry| registry.catalog_preview(request))
+}
+
+/// Apply a reviewed change after another look.
+pub(super) fn commit(
+    registry: &mut ServiceRegistry,
+    request: &CatalogRequest,
+    reviewed: Sha256Digest,
+) -> Result<CatalogReceipt> {
+    look::look_here(registry, |registry| {
+        registry.catalog_apply(request, reviewed)
+    })
 }

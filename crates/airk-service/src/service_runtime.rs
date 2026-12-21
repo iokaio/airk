@@ -62,7 +62,7 @@ mod workbench_reads;
 
 fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a str {
     if error.is::<tools_call::RegistrySetupBusy>()
-        || airk_store::service::registry::is_read_contention(error)
+        || airk_store::service::registry::source_scope_retryable(error)
     {
         "registry_busy"
     } else if error
@@ -129,7 +129,9 @@ struct State {
     browser_workbench: browser_workbench::Registry,
     record_transfer_reviews: record_transfer::Reviews,
     /// Looks at registered roots, whose drives may not answer.
-    root_probes: root_probes::RootProbes,
+    root_probes: Arc<root_probes::RootProbes>,
+    /// Looks at the registered directories for the catalog, with those probes.
+    eyes: airk_store::service::registry::catalog::look::Eyes,
 }
 
 /// The system clock in Unix milliseconds, as the planes read it.
@@ -1762,6 +1764,8 @@ async fn run_resident(
         ownership.clone(),
         airk_supervisor::runtime_metadata::project_worker_hooks(),
     )?;
+    let root_probes = Arc::new(root_probes::RootProbes::default());
+    let eyes = root_probes::eyes(root_probes.clone());
     // The listener still waits for exact predecessor recovery through Attach
     // and for saved fence restoration by the registry actor.
     let catalog_binding = match catalog_at_start {
@@ -1773,6 +1777,7 @@ async fn run_resident(
                 control,
                 gate,
                 registry,
+                eyes: eyes.clone(),
             })
         }
         None => {
@@ -1890,7 +1895,8 @@ async fn run_resident(
         workbench_reads: crate::workbench_records::reads::Owner::new()?,
         browser_workbench: browser_workbench::Registry::default(),
         record_transfer_reviews: record_transfer::Reviews::default(),
-        root_probes: root_probes::RootProbes::default(),
+        root_probes,
+        eyes,
     });
     agent_settings::install_settings(&state.control_root);
     let _ = reader_state.set(Arc::downgrade(&state));
@@ -2399,6 +2405,21 @@ mod connection_setup_contract_tests {
             connection_failure_code(&error, "scoped_connection_unavailable"),
             "catalog_connection_busy"
         );
+    }
+    /// A look at the registered folders that did not come in time, or that no
+    /// longer fits the rows, says nothing about the scope. The agent may repeat
+    /// its call.
+    #[test]
+    fn a_look_that_did_not_come_in_time_may_be_repeated() {
+        use airk_store::service::registry::{SavedScopeExpired, catalog::look::LookMissing};
+        let expired = anyhow::Error::new(SavedScopeExpired);
+        let missing = anyhow::Error::new(LookMissing(Default::default()));
+        for error in [expired, missing] {
+            let error = error.context("catalog_connection_outcome_unknown");
+            for fallback in ["scoped_connection_unavailable", "scoped_read_unavailable"] {
+                assert_eq!(connection_failure_code(&error, fallback), "registry_busy");
+            }
+        }
     }
     #[test]
     fn only_known_typed_pre_query_pending_errors_become_busy_codes() {

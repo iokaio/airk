@@ -9,7 +9,10 @@ use crate::{
 };
 use airk_core::catalog_management::CatalogOperation;
 use airk_core::service::{ConnectionGrant, MAX_GRANT_TTL_MS, PROTOCOL_VERSION, ScopedReadRef};
-use airk_store::service::registry::catalog::operations::FenceTarget;
+use airk_store::service::registry::{
+    SavedScopeExpired,
+    catalog::{look::Look, operations::FenceTarget},
+};
 use std::{
     sync::Weak,
     time::{SystemTime, UNIX_EPOCH},
@@ -39,8 +42,11 @@ pub(super) enum Operation {
         project: ProjectBinding,
         begin_operation: Incarnation,
     },
+    /// The look was made before this call. The supervisor owns every worker, so
+    /// it never waits for the drive of a folder.
     Connect {
         selection: ConnectionSelection,
+        look: Look,
         lifetime: Duration,
     },
     Revoke {
@@ -450,9 +456,15 @@ impl CatalogControlHandle {
         drop(sender);
         // Dropping this waiter never cancels accepted actor work or frees native
         // query/work capacity. A late exact ACK updates the shared fence ledger.
-        receive
-            .recv_timeout(budget)
-            .context("catalog native outcome unknown")?
+        receive.recv_timeout(budget).map_err(|error| {
+            const UNKNOWN: &str = "catalog native outcome unknown";
+            // No query has been sent, and a grant that comes later is dropped, so
+            // a connection that took too long may be asked for again.
+            if connection_setup && error == mpsc::RecvTimeoutError::Timeout {
+                return anyhow::Error::new(SavedScopeExpired).context(UNKNOWN);
+            }
+            anyhow::Error::new(error).context(UNKNOWN)
+        })?
     }
     /// In-process admission of one index of an in-memory selection grant
     /// (§3.2 step 4). The caller consumes the result only through
@@ -460,6 +472,7 @@ impl CatalogControlHandle {
     pub fn issue_selection(
         &self,
         request: SelectionConnectRequest,
+        look: Look,
         lifetime: Duration,
     ) -> Result<super::ScopedConnectionDelivery> {
         ensure!(
@@ -468,6 +481,7 @@ impl CatalogControlHandle {
         );
         match self.call(Operation::Connect {
             selection: ConnectionSelection::Selection(Box::new(request)),
+            look,
             lifetime,
         })? {
             Response::Connection(delivery) => Ok(*delivery),
@@ -480,6 +494,7 @@ impl CatalogControlHandle {
     pub fn issue_open(
         &self,
         request: OpenConnectRequest,
+        look: Look,
         lifetime: Duration,
     ) -> Result<super::ScopedConnectionDelivery> {
         ensure!(
@@ -488,6 +503,7 @@ impl CatalogControlHandle {
         );
         match self.call(Operation::Connect {
             selection: ConnectionSelection::Open(Box::new(request)),
+            look,
             lifetime,
         })? {
             Response::Connection(delivery) => Ok(*delivery),
@@ -1246,6 +1262,7 @@ pub(super) fn execute(
         }
         Operation::Connect {
             selection,
+            look,
             lifetime,
         } => {
             ensure!(
@@ -1265,18 +1282,22 @@ pub(super) fn execute(
             };
             let issue = gate.begin_issue(namespace, catalog_revision)?;
             let registry = registry.as_mut().context("catalog registry unavailable")?;
-            let authority = match selection {
-                ConnectionSelection::Selection(request) => BuiltAuthority::Selection(
-                    airk_catalog_control::catalog_authority::build_selection_read_authority(
-                        registry, &request,
-                    )?,
-                ),
-                ConnectionSelection::Open(request) => BuiltAuthority::Open(
-                    airk_catalog_control::catalog_authority::build_open_read_authority(
-                        registry, &request,
-                    )?,
-                ),
-            };
+            // The rows are those of now. When they ask about a directory that the
+            // look does not hold, they have changed since, and the caller looks
+            // again.
+            let authority = registry.with_look(&look, |registry| {
+                use airk_catalog_control::catalog_authority::{
+                    build_open_read_authority, build_selection_read_authority,
+                };
+                Ok::<_, anyhow::Error>(match &selection {
+                    ConnectionSelection::Selection(request) => BuiltAuthority::Selection(
+                        build_selection_read_authority(registry, request)?,
+                    ),
+                    ConnectionSelection::Open(request) => {
+                        BuiltAuthority::Open(build_open_read_authority(registry, request)?)
+                    }
+                })
+            })?;
             // The built authority's backing: the selected index's backing.
             let backing = authority.backing();
             let registration = registry.get(backing)?.registration;
@@ -1593,6 +1614,7 @@ mod tests {
                 ),
                 member: None,
             })),
+            look: Look::default(),
             lifetime: Duration::from_secs(300),
         };
         let rejected = handle

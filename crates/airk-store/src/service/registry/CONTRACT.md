@@ -522,8 +522,10 @@ Saving resolves each exclusion through the operating system and stores the
 spelling the system returns, with the `RootWitness` of that directory, in
 `agent_availability_exclusions.witness`. Two spellings of one directory are one
 exclusion and refuse. Turning a folder on refuses an exclusion that is not a
-directory the scanner can reach (`AvailabilityRefused::Missing`); turning it off
-never fails for that, and such an exclusion is stored without a witness. When
+directory the scanner can reach (`AvailabilityRefused::Missing`). Turning it off,
+or saving it while it is off, asks nothing about any directory and never waits
+for a drive: each exclusion is stored as it was given, with the witness that the
+record already has for that spelling, or else without one. When
 the current spelling or witness of a stored exclusion differs, as after a
 case-only rename, the folder is withheld as `exclusion_missing` until the owner
 reviews it. On a case-sensitive volume the spelling stays exact. Denial paths
@@ -542,9 +544,13 @@ spelling, where that holder would carry it, releases the holder. A publication
 that cannot be read, or a holder that cannot be placed against the folder,
 keeps it. The spelling stops denying when its last holder releases it.
 Dropping the exclusion in a save that turns the folder on drops its earlier
-spellings. A save that leaves the folder off keeps them all, because it may
-keep an exclusion whose directory is missing and so cannot tell a dropped
-exclusion from one it cannot find. Tests:
+spellings. A save that leaves the folder off keeps them all, and adds the
+spelling of each exclusion that it drops, because without the directory it cannot
+tell a dropped exclusion from one in another spelling
+(`availability::keep_dropped`). While the folder is off it alone holds them and
+no publication releases them: the folder is withheld as a whole meanwhile. The
+next save that turns it on decides. Tests:
+`availability::tests::an_exclusion_dropped_while_the_folder_is_off_ends_when_it_is_turned_on`,
 `availability::tests::an_earlier_spelling_denies_until_each_registration_republishes_without_it`
 and `availability::tests::an_off_and_on_edit_after_a_case_change_keeps_the_earlier_spelling`.
 
@@ -621,11 +627,41 @@ whose limit changes, and the saved window choices that start in any of them
 (`FencePrepareRejected::StaleReview`, "catalog review stale") and rolls back,
 so the rules, the fence revision and the receipt stay unchanged. Replay of a
 completed request and atomic rollback are unchanged. A test-only hook
-(`operations::IN_APPLY`) runs once inside the apply transaction, before it
-observes anything. Tests:
+(`operations::IN_APPLY`) runs once inside the apply transaction, before it reads
+anything. The review and the apply of
+an availability edit that turns a folder off compute the impact from the saved
+rows alone: which paths lie below each other, and which folders are on. Tests:
 `availability::tests::a_root_replaced_after_the_preview_makes_the_apply_stale`,
-`availability::tests::a_change_inside_the_apply_that_the_summary_hides_makes_it_stale`
+`availability::tests::a_change_before_the_apply_that_the_summary_hides_makes_it_stale`,
+`availability::tests::turning_a_folder_off_never_asks_about_a_directory`
 and `groups::tests::a_root_replaced_after_the_preview_makes_the_group_edit_stale`.
+
+A registry call that depends on registered directories takes its answers from a
+`Look` (`catalog/look.rs`, `ServiceRegistry::with_look`). The look is made before
+the call, with no transaction open. In its transaction the call reads the current
+rows and asks the look about the directories that they name. What the look does
+not hold ends the call with `LookMissing` and nothing written; that is a transient
+(`source_scope_retryable`), and `look::looking` looks once more and repeats the
+call. So a look can never answer for rows that it was not made for. It proves the
+directories as they were after the call was asked for. What changes on the disk
+between the look and the commit is found by the next read, which looks again. An
+apply whose look no longer fits the rows is a stale review. Without a look, as in
+the maintenance of the service, a call asks the file system on its own thread. The
+edits of a group and the changes of sources still do.
+
+A prepared change that lets agents read a folder and that is still pending when
+the service starts is taken back (`catalog_withdraw_fence`): nothing of it was
+applied, no grant of the earlier process is left, and the new one has not looked.
+Its receipt is gone and the owner reviews it again. A pending change that withholds a folder
+is finished as before. Tests:
+`look::tests::an_attempt_is_repeated_until_its_look_holds_everything`,
+`look::tests::an_answer_for_several_questions_gives_each_of_them_its_own`,
+`availability::tests::a_look_answers_only_for_the_rows_that_the_call_reads`,
+`availability::tests::what_moves_after_the_look_of_an_apply_is_found_by_the_next_read`,
+and in `airk-catalog-control`
+`catalog_coordinator::tests::availability_looks::a_service_that_starts_takes_back_only_a_change_that_lets_agents_read`,
+`a_pending_change_is_finished_with_the_look_of_its_admission` and
+`a_connection_is_proven_against_the_look_before_it`.
 
 `agent_availability_fence` has one row and one revision for the whole service.
 Triggers advance it on every write to the availability tables (a recorded

@@ -627,6 +627,87 @@ async fn an_outline_has_pages_that_a_refresh_ends() -> Result<()> {
     Ok(())
 }
 
+/// A pending directory answer is a retryable refusal both before Map starts
+/// and when its result is ready. Releasing it restores the same native route.
+#[tokio::test]
+async fn an_agent_map_waiting_for_a_drive_is_retryable_before_lookup_and_delivery() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
+    let gate = Gate::new(&fixture)?;
+    let _service = fixture.start_with_env(&[gate.env()?]).await?;
+    publish(&fixture, 0, &EXPORTER).await?;
+    publish(&fixture, 1, &IMPORTER).await?;
+    set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
+    apply(
+        &fixture,
+        1,
+        airk_core::catalog_management::CatalogOperation::SetAgentAvailability {
+            id: fixture.indexes[0],
+            expected_revision: Some(CatalogRevision::INITIAL),
+            enabled: true,
+            exclusions: vec![location(&fixture, 0, "impl")],
+        },
+    )
+    .await?;
+    let open = open_selection(
+        &[
+            &fixture.indexes[0].to_string(),
+            &fixture.indexes[1].to_string(),
+        ],
+        &[],
+    );
+    let call = async |deadline_ms| {
+        pipe_read(
+            &fixture,
+            open.clone(),
+            "related_code",
+            &json!({
+                "target": "Row.settlement_date", "limit": 32, "deadline_ms": deadline_ms,
+            }),
+        )
+        .await
+    };
+    let retryable = |answer: std::result::Result<Value, Value>| -> Result<()> {
+        let reply =
+            answer.map_err(|error| anyhow::anyhow!("expected a typed tool reply: {error}"))?;
+        assert_eq!(reply["isError"], true);
+        let body = &reply["structuredContent"];
+        assert!(body.get("result").is_none() && body.get("status").is_none());
+        let refused = &body["error"];
+        assert!(
+            matches!(
+                refused["code"].as_str(),
+                Some("registry_busy" | "read_attempt_expired")
+            ) && refused["retryable"] == true,
+            "{refused}"
+        );
+        Ok(())
+    };
+    let holding_before = gate.hold("availability-look")?;
+    let (before, left) = tokio::try_join!(call(3_000), holding_before.wait())?;
+    assert!(left <= Duration::from_secs(3), "{left:?}");
+    retryable(before)?;
+    drop(holding_before);
+
+    let mut holding_after = None;
+    let after = gate
+        .across(call(6_000), async {
+            holding_after = Some(gate.hold("availability-look")?);
+            Ok(())
+        })
+        .await?;
+    let holding_after = holding_after.context("map did not reach its delivery check")?;
+    holding_after.wait().await?;
+    retryable(after)?;
+    drop(holding_after);
+
+    let whole = gate
+        .through(call(10_000))
+        .await?
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    assert_eq!(body(&whole)?["result"]["output"]["total"]["kind"], "exact");
+    Ok(())
+}
+
 /// The agent's `related_code` is the same map. What the owner keeps from
 /// agents changes none of its rows, its total or what is missing, and is not
 /// named: the reply is the one of folders that never held it.

@@ -407,6 +407,7 @@ async fn catalog_start_transfers_the_open_registry_without_reopening_it() -> any
             gate,
             control,
             registry,
+            eyes: airk_store::service::registry::catalog::look::eyes_here(),
         }),
         None,
     )?;
@@ -530,6 +531,7 @@ async fn wal_committed_reads_do_not_wait_for_catalog_reconciliation() -> anyhow:
             gate: gate.clone(),
             control,
             registry,
+            eyes: airk_store::service::registry::catalog::look::eyes_here(),
         }),
         Some(Box::new(move || {
             let _ = entered.send(());

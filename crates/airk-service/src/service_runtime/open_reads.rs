@@ -678,6 +678,7 @@ async fn response_inner(
                 listing.namespace,
                 selected,
                 call.client,
+                &context,
             )
             .await
         }

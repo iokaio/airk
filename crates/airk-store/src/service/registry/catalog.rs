@@ -162,6 +162,7 @@ mod descriptions;
 #[cfg(test)]
 pub(super) mod fixture;
 mod groups;
+pub mod look;
 mod root_witness;
 pub use root_witness::{RootLook, look_at};
 
@@ -180,7 +181,7 @@ pub fn save_group_rules(
 /// through the product writer, outside a catalog request.
 #[cfg(any(test, feature = "test-support"))]
 pub fn save_agent_access(db: &Connection, index: airk_core::index_catalog::IndexId) -> Result<()> {
-    availability::set(db, index, None, true, &[])
+    availability::set(db, index, None, true, &[], look::Disk::Now)
 }
 
 pub mod operations;
