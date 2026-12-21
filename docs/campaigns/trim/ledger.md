@@ -2120,3 +2120,14 @@ The packets and full rulings are in the private run folder, P202.
   - Antigravity found no blocker. The coordinator read the corrections.
   - The gate ran on T16b, S2 and T03c part 2 together: formatting, Clippy, the builds and all script checks pass. Library tests: 4,807 run, 3 failed. Live tests: 279 run, 3 failed. Five of these six pass when run alone. The sixth belongs to T03c part 2 and is corrected there.
   - For the final round: the Unix test `existing_endpoint_requires_the_existing_namespace_receipt` on Linux and macOS.
+
+### The old usage recorder and the stored measurements (21 December, generation 17)
+
+- **T03c, stage 2, part 2, landed as 41a09232b** (tree b7d9fa2d, about 10,000 lines fewer).
+  - The usage recorder of 1.9 is gone, with its reports, estimates, baselines, prices, diagnostics and settings. `ClientFamily` and `usage_client` stay for the Usage page of Decision 191.
+  - **Index version 5** (row 29 of the read contract, approved by the coordinator under Decision 180): a plain index stores no source measurements. AIRK refuses versions 3 and 4 and asks for a rebuild.
+  - AIRK never opens, changes or removes an old usage file by itself. Only the removal of a folder's data that the user confirms takes them. A linked `usage.lock` stops that removal before anything is deleted.
+  - Antigravity found two blockers, a lock that followed links and a test helper that returned the wrong form. Both are corrected, and the reviewer accepted. The reasons for the deleted tests are in the writer's receipt.
+  - Replies of the old MCP tools no longer carry `request_id`. It was the recorder's own number, and only the removed feedback command read it.
+  - The gate ran on T16b, S2 and T03c part 2 together: formatting, Clippy, the builds and all script checks pass. Library tests: 4,807 run, 3 failed. Live tests: 279 run, 3 failed. Five of these six pass when run alone. The sixth still asked for `request_id`; the coordinator corrected it and two leftovers after the gate, and all 216 airk-mcp library tests and its Clippy pass on the corrected commit. The 211 changed integration tests of the kernel and the store pass on the commit before that correction.
+  - For the final round: `check-document-tables.py` and `check-storage-lifecycle.py` against a real service, and the test with a symbolic link on Linux and macOS.
