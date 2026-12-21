@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Capture the four product screenshots from an installed AIRK. See README.md.
 
-The run creates a disposable index of the fictional payout fixture from the
-integrated suite, captures Workbench in the browser, VS Code and the console,
-then retires the fixture. The installed Admin project Records view shows the
-same fictional project. Each capture checks visible text before writing.
+The run indexes one folder with a fictional payout export, captures the
+Workbench and Admin in the browser and in VS Code, then removes the folder and
+its stored index. Each capture checks its visible text before writing.
 """
 import argparse
 import hashlib
@@ -15,49 +14,111 @@ import shutil
 import subprocess
 import sys
 import time
-from types import SimpleNamespace
 from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "integrated-suite"))
-import agent_turn_suite  # noqa: E402
-
 # Published names; they match site/screenshots, the downloads page and the release assets.
-SHOTS = ("airk-admin-web.png", "airk-workbench-web.png", "airk-workbench-vscode.png", "airk-workbench-console.png")
+SHOTS = ("airk-admin-web.png", "airk-workbench-web.png", "airk-workbench-vscode.png", "airk-admin-vscode.png")
 QUERY = "negative amounts"
+EVIDENCE = "payout_export.py"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_BYTES = 2_097_152
+INDEXING_SECONDS = 300
+FIXTURE = {
+    "payout_export.py": (
+        "# Fictional payout export\n"
+        "def export_payout(amount_cents: int, destination: str) -> str:\n"
+        "    if amount_cents < 0:\n"
+        "        raise ValueError('negative amounts are rejected')\n"
+        "    if not destination.strip():\n"
+        "        raise ValueError('blank destinations are rejected')\n"
+        "    return f'{amount_cents},{destination}\\n'\n"
+    ),
+    "payout-spec.md": (
+        "# Fictional payout export\n\n"
+        "The export writes amount in cents and destination. It rejects negative amounts "
+        "and blank destinations. Zero is permitted.\n"
+    ),
+    "test_payout_export.py": (
+        "import unittest\n\n"
+        "from payout_export import export_payout\n\n\n"
+        "class ExportTests(unittest.TestCase):\n"
+        "    def test_rejects_negative_amount(self):\n"
+        "        with self.assertRaisesRegex(ValueError, 'negative'):\n"
+        "            export_payout(-1, 'Juniper')\n\n"
+        "    def test_rejects_blank_destination(self):\n"
+        "        with self.assertRaisesRegex(ValueError, 'blank'):\n"
+        "            export_payout(2, ' ')\n"
+    ),
+}
 
 
-class Fixture(agent_turn_suite.Suite):
-    """The integrated suite's fictional payout fixture, under a presentable name."""
+def installed(airk):
+    """The commands of the installed AIRK. Each call returns the native document of the reply."""
+    def command(*words):
+        reply = subprocess.run([str(airk), *words, "--json"], capture_output=True, encoding="utf-8",
+                               errors="replace", timeout=120)
+        try:
+            document = json.loads(reply.stdout)
+        except ValueError:
+            raise RuntimeError(f"airk {' '.join(words[:2])} gave no JSON reply (exit {reply.returncode})") from None
+        if reply.returncode or document.get("ok") is not True:
+            code = (document.get("error") or {}).get("code")
+            raise RuntimeError(f"airk {' '.join(words[:2])} failed: {code} (exit {reply.returncode})")
+        return document["data"]
+    return command
 
-    def __init__(self, directory, airk):
-        super().__init__(SimpleNamespace(directory=directory, airk=airk))
-        self.fixture_name = "payout-demo-" + uuid4().hex[:6]
+
+def reviewed(command, *words, confirm=None):
+    """Preview a change, then apply exactly the previewed request."""
+    request = command(*words, "--preview")["request_id"]
+    return command(*words, "--apply", request, *(("--confirm", confirm) if confirm else ()))
 
 
-def rows(document, kind):
-    return agent_turn_suite.rows_of(document, kind)
+class Folder:
+    """The one folder of a run: its sources, its index and their removal."""
+
+    def __init__(self, command, directory, name=None):
+        self.command, self.root = command, directory / "payout"
+        self.name = name or "payout-demo-" + uuid4().hex[:6]
+        self.id = None
+
+    def add(self, clock=time.monotonic, rest=time.sleep):
+        self.root.mkdir()
+        for name, text in FIXTURE.items():
+            (self.root / name).write_text(text, encoding="utf-8", newline="\n")
+        applied = reviewed(self.command, "folder", "add", str(self.root), "--name", self.name, "--watch", "off")
+        self.id = applied["receipt"]["index_id"]
+        until = clock() + INDEXING_SECONDS
+        while True:
+            status = self.command("index", "status", "--in", self.id)["folders"][0]["index_status"]
+            if (status or {}).get("index_state") == "available":
+                return
+            if clock() >= until:
+                raise RuntimeError(f"The folder was not indexed within {INDEXING_SECONDS} seconds")
+            rest(1)
+
+    def remove(self):
+        """A folder that this run added is removed, and then the index that a removal keeps."""
+        rows = self.command("folder", "list")["folders"]
+        own = next((row["index"] for row in rows if row["index"]["name"] == self.name), None)
+        if own is None:
+            return
+        reviewed(self.command, "folder", "remove", own["id"], confirm=self.name)
+        reviewed(self.command, "index", "purge", "--in", own["id"], confirm=self.name)
 
 
-def forbidden_text(fixture, airk):
-    """Visible strings that would disclose the user's other indexes, projects or profile."""
-    catalog = fixture.native("screenshot-catalog", "library", "list", "--all")
-    projects = fixture.native("screenshot-projects", "library", "list", "--kind", "projects", "--all")
+def forbidden_text(command, own):
+    """Visible strings that would disclose another folder, another group or the profile."""
     values = set()
-    for row in rows(catalog, "index"):
-        if row["id"] == fixture.fixture_entry["id"] or row.get("tombstone"):
-            continue
-        values.update(value for value in (row.get("name"), (row.get("backing") or {}).get("root")) if value)
-    for row in rows(projects, "project"):
-        if row.get("id") != fixture.fixture_project and row.get("name"):
-            values.add(row["name"])
-    for name in ("USERNAME", "USERPROFILE"):
-        if os.environ.get(name):
-            values.add(os.environ[name])
-    return sorted(value for value in values if len(value) >= 3)
+    for row in command("folder", "list")["folders"]:
+        if row["index"]["id"] != own.id:
+            values.update((row["index"]["name"], (row["index"].get("backing") or {}).get("root")))
+    # A new folder has a group with its own name.
+    values.update(row["group"]["name"] for row in command("group", "list")["groups"] if row["group"]["name"] != own.name)
+    values.update(os.environ.get(name) for name in ("USERNAME", "USERPROFILE"))
+    return sorted(value for value in values if value and len(value) >= 3)
 
 
 def check_png(path):
@@ -67,12 +128,12 @@ def check_png(path):
     return hashlib.sha256(data).hexdigest()
 
 
-def run(command, label, directory, timeout):
+def run(words, label, directory, timeout):
     started = time.monotonic()
-    process = subprocess.run(command, cwd=directory, capture_output=True, encoding="utf-8",
+    process = subprocess.run(words, cwd=directory, capture_output=True, encoding="utf-8",
                              errors="replace", timeout=timeout)
     (directory / f"{label}.log").write_text(
-        json.dumps({"command": command, "exit": process.returncode, "elapsed_seconds": time.monotonic() - started,
+        json.dumps({"command": words, "exit": process.returncode, "elapsed_seconds": time.monotonic() - started,
                     "stdout": process.stdout[-20000:], "stderr": process.stderr[-20000:]}, indent=2), encoding="utf-8")
     if process.returncode:
         raise RuntimeError(f"{label} failed; see {label}.log")
@@ -83,8 +144,7 @@ def main():
     parser.add_argument("--airk", type=Path, required=True, help="The installed airk.exe")
     parser.add_argument("--disposable-install-id", required=True, help="The private seed setup receipt ID")
     parser.add_argument("--sign-in-airk", type=Path, required=True,
-                        help="The matching test-support debug client used by the browser suite (-SignInAirk)")
-    parser.add_argument("--edge", type=Path, required=True, help="Absolute path to msedge.exe for the private browser")
+                        help="The matching test-support debug client, which gives the private browser its sign-in address")
     parser.add_argument("--vsix", type=Path, required=True)
     parser.add_argument("--vsix-sha256", required=True)
     parser.add_argument("--editor", type=Path, required=True, help="Code.exe of the VS Code installation to drive")
@@ -94,8 +154,6 @@ def main():
     parser.add_argument("--replace", action="store_true", help="Replace screenshots already in --output")
     parser.add_argument("--what-if", action="store_true", help="Print the plan and change nothing")
     args = parser.parse_args()
-    if args.edge.name.casefold() != "msedge.exe" or not args.edge.is_absolute():
-        parser.error("--edge must name the absolute path to msedge.exe")
     if sys.platform != "win32":
         parser.error("The capture harnesses run on Windows")
     directory = args.directory.resolve()
@@ -105,48 +163,41 @@ def main():
     existing = [name for name in SHOTS if (args.output / name).exists()]
     if existing and not args.replace:
         parser.error("Screenshots already exist in --output; pass --replace to recapture them")
-    plan = {"directory": str(directory), "output": str(args.output.resolve()), "shots": SHOTS, "edge": str(args.edge),
-            "fixture": sorted(agent_turn_suite.FIXTURE), "query": QUERY}
+    browser = os.environ.get("AIRK_BROWSER", "")
+    plan = {"directory": str(directory), "output": str(args.output.resolve()), "shots": SHOTS, "browser": browser,
+            "fixture": sorted(FIXTURE), "query": QUERY}
     if args.what_if:
         print(json.dumps(plan, indent=2))
         return 0
-    edge = args.edge.resolve()
-    if edge.name.casefold() != "msedge.exe" or not edge.is_file():
-        parser.error("--edge must name the Microsoft Edge executable")
+    if not Path(browser).is_absolute() or not Path(browser).is_file():
+        parser.error("Set AIRK_BROWSER to the absolute path of Playwright Chromium")
     subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File",
                     str(HERE.parent / "integrated-suite/SuiteBinding.ps1"), "-Airk", str(args.airk),
                     "-DisposableInstallId", args.disposable_install_id], check=True, timeout=30)
     directory.mkdir(parents=True, exist_ok=False)
     staging = directory / "shots"
     staging.mkdir()
-    fixture = Fixture(directory, args.airk.resolve(strict=True))
+    command = installed(args.airk.resolve(strict=True))
+    folder = Folder(command, directory)
     summary = {"plan": plan, "captured": {}, "errors": []}
     try:
-        index = fixture.setup_fixture()
-        project = fixture.fixture_project
+        folder.add()
         forbidden = directory / "forbidden-text.json"
-        forbidden.write_text(json.dumps(forbidden_text(fixture, args.airk)), encoding="utf-8")
-        common = {"airk": str(args.airk.resolve()), "fixtureRoot": str(fixture.fixture), "index": index,
-                  "project": project, "query": QUERY, "forbidden": str(forbidden), "staging": str(staging)}
-        web = directory / "web-input.json"
-        web.write_text(json.dumps({**common, "projectName": fixture.fixture_name,
-                                   "signInAirk": str(args.sign_in_airk.resolve(strict=True)),
-                                   "edge": str(edge), "profile": str(directory / "edge-profile")}), encoding="utf-8")
-        (directory / "edge-profile").mkdir()
-        steps = [
-            (["node", str(HERE / "capture-web.mjs"), str(web)], "web", 300),
-            (["node", str(HERE / "capture-vscode.cjs"), str(directory / "vscode-input.json")], "vscode", 420),
-            ([sys.executable, "-B", str(HERE / "capture-console.py"), str(args.airk.resolve()), str(fixture.fixture),
-              str(directory / "console"), project, index, QUERY, str(forbidden), str(staging)], "console", 240),
-        ]
-        (directory / "vscode-input.json").write_text(json.dumps({
-            **common, "run": str(directory / "vscode"), "editor": str(args.editor.resolve(strict=True)),
-            "vsix": str(args.vsix.resolve(strict=True)), "vsixSha256": args.vsix_sha256}), encoding="utf-8")
+        forbidden.write_text(json.dumps(forbidden_text(command, folder)), encoding="utf-8")
+        common = {"airk": str(args.airk.resolve()), "fixtureRoot": str(folder.root), "folder": folder.name,
+                  "query": QUERY, "forbidden": str(forbidden), "staging": str(staging)}
+        inputs = {
+            "web": {**common, "file": EVIDENCE, "signInAirk": str(args.sign_in_airk.resolve(strict=True))},
+            "vscode": {**common, "run": str(directory / "vscode"), "editor": str(args.editor.resolve(strict=True)),
+                       "vsix": str(args.vsix.resolve(strict=True)), "vsixSha256": args.vsix_sha256,
+                       "disposableInstallId": args.disposable_install_id},
+        }
         (directory / "vscode").mkdir()
-        (directory / "console").mkdir()
-        for command, label, timeout in steps:
+        for label, values in inputs.items():
+            file = directory / f"{label}-input.json"
+            file.write_text(json.dumps(values), encoding="utf-8")
             try:
-                run(command, label, directory, timeout)
+                run(["node", str(HERE / f"capture-{label}.mjs"), str(file)], label, directory, 420)
             except Exception as error:  # Keep going so every surface reports its own result.
                 summary["errors"].append(f"{label}: {error}")
         for name in SHOTS:
@@ -163,10 +214,10 @@ def main():
         summary["errors"].append(f"{type(error).__name__}: {error}")
     finally:
         try:
-            fixture.retire_fixture()
-            summary["retired_fixture"] = fixture.state.get("retired_fixture")
+            folder.remove()
+            summary["removed_folder"] = folder.name
         except Exception as error:
-            summary["errors"].append(f"Fixture retirement: {error}")
+            summary["errors"].append(f"Folder removal: {error}")
         (directory / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
     return int(bool(summary["errors"]))

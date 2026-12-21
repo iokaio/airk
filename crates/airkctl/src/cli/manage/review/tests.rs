@@ -2,7 +2,7 @@
 use super::super::tests::{lost, *};
 use super::*;
 use airk_core::{
-    catalog_setup::{IndexSetupRequest, SetupSource, SetupStorageAction},
+    catalog_setup::{IndexSetupRequest, IndexSetupSelection, SetupSource, SetupStorageAction},
     group_rules::RuleMode,
     service::ProjectRegistration,
 };
@@ -541,7 +541,7 @@ fn a_removal_keeps_the_files_and_the_index_data() {
         shown,
         "Remove folder Docs from the library. AIRK stops indexing and searching it.\n\
          \x20 Your files stay.\n\
-         \x20 The index data stays on disk until you clean it up separately.\n\
+         \x20 The stored index stays on disk until you delete it with airk index purge.\n\
          \x20 Reads that are running may stop.\n\
          Type \"Docs\" to apply this change: "
     );
@@ -735,6 +735,8 @@ fn rebuilt(selection: &IndexSetupSelection, watch: bool) -> IndexSetupDraft {
             owner: true,
         }],
         setup_watch: watch,
+        exclusions: Vec::new(),
+        moves: None,
     };
     IndexSetupDraft::new(
         request,
@@ -754,6 +756,7 @@ fn select(key: RequestKey, expected_catalog_revision: CatalogRevision) -> IndexS
         collection: "work".into(),
         additional_roots: Vec::new(),
         setup_watch: true,
+        exclusions: Vec::new(),
     }
 }
 
@@ -793,7 +796,10 @@ fn add_folder(native: &Library, step: Step, watch: bool) -> (Outcome, Option<Ind
                 }),
             );
             asked.replace(Some(draft));
-            selection
+            Ok(SetupChange {
+                method: ControlMethod::CatalogIndexSetupDraft { selection },
+                from: None,
+            })
         },
     );
     (outcome, asked.into_inner())

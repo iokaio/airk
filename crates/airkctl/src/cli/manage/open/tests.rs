@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::super::{Io, Output};
 use super::super::tests::*;
 use super::*;
 use crate::contract::ExitClass;
 use clap::Parser;
+use serde_json::Value;
 
 fn parsed(arguments: &[&str]) -> Option<OpenCommand> {
     match super::super::super::Cli::try_parse_from(["airk", "open"].iter().chain(arguments)) {
@@ -31,20 +33,78 @@ fn each_page_has_its_fixed_address() {
     }
 }
 
-/// No scope, query or filter travels with an address.
+/// `opening` of one command line, as the service gets it.
+fn opened(arguments: &[&str]) -> Result<Value, CliFailure> {
+    let command = parsed(arguments).unwrap_or_else(|| panic!("{arguments:?}"));
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let cx = Context {
+        output: Output::Text,
+        native_owner: true,
+        io: &mut Io {
+            read_attempt: None,
+            stdin: &mut std::io::empty(),
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            full_responses: false,
+            window_scope: false,
+        },
+    };
+    (command.opening(&cx)).map(|opening| serde_json::to_value(opening).unwrap())
+}
+
+/// The scope and the query go through the sign-in, so an address and the
+/// other pages take neither.
 #[test]
-fn an_address_takes_no_scope_query_or_filter() {
-    assert!(parsed(&["admin", "--url"]).is_some_and(|command| command.url));
+fn only_the_workbench_opens_with_a_scope_and_a_query() {
+    assert_eq!(opened(&["workbench"]).unwrap(), Value::Null);
+    assert_eq!(opened(&["workbench", "--url"]).unwrap(), Value::Null);
+    let opening = opened(&[
+        "workbench",
+        "--in",
+        "group:Payments",
+        "--path",
+        "src",
+        "--exclude-path",
+        "src/old",
+        "settlement",
+        "date",
+    ])
+    .unwrap();
+    assert_eq!(
+        opening["base"],
+        json!({"kind": "named", "name": "group:Payments"})
+    );
+    assert_eq!(opening["search"]["query"], "settlement date");
+    assert_eq!(opening["locations"]["include"][0]["mode"], "subtree");
+    assert_eq!(opening["locations"]["exclude"].as_array().unwrap().len(), 1);
+    // A folder alone only selects it, and a query alone uses the working directory.
+    let opening = opened(&["workbench", "--in", "Docs"]).unwrap();
+    assert_eq!(
+        (&opening["base"]["name"], &opening["search"]),
+        (&json!("Docs"), &Value::Null)
+    );
+    assert!(opened(&["workbench", "retry"]).unwrap()["base"]["path"].is_string());
+    let many = (0..200)
+        .map(|word| format!("word{word}"))
+        .collect::<Vec<_>>()
+        .join(" ");
     for refused in [
-        &["workbench", "--in", "Docs"][..],
-        &["admin", "--url", "--in", "Docs"],
-        &["workbench", "--query", "x"],
-        &["workbench", "--path", "src"],
-        &["workbench", "retry"],
-        &["settings"],
+        &["workbench", "--url", "--in", "Docs"][..],
+        &["workbench", "--url", "retry"],
+        &["admin", "--in", "Docs"],
+        &["admin", "retry"],
+        &["--in", "Docs"],
+        &["workbench", " "],
+        &["workbench", &many],
     ] {
-        assert!(parsed(refused).is_none(), "{refused:?}");
+        assert_eq!(
+            refusal_of(opened(refused)),
+            (ExitClass::Usage, "invalid_argument".into()),
+            "{refused:?}"
+        );
     }
+    assert!(parsed(&["settings"]).is_none());
+    assert!(parsed(&["workbench", "--type", "docs"]).is_none());
 }
 
 /// `rk open --url` looks at the package's service as it is. The other form
@@ -55,10 +115,12 @@ fn a_portable_address_is_only_observed() {
     let control = package.path().join(".airk-portable").join("control");
     let command = |url| OpenCommand {
         page: None,
+        query: Vec::new(),
+        scope: ScopeOptions::default(),
         url,
         output: JsonOutput { json: true },
     };
-    let failure = refusal_of(portable(&control, &command(true), || {
+    let failure = refusal_of(portable(&control, &command(true), None, || {
         panic!("an address starts nothing")
     }));
     assert_eq!(
@@ -67,7 +129,7 @@ fn a_portable_address_is_only_observed() {
     );
     assert_eq!(std::fs::read_dir(package.path()).unwrap().count(), 0);
     let mut starts = 0;
-    let failure = refusal_of(portable(&control, &command(false), || {
+    let failure = refusal_of(portable(&control, &command(false), None, || {
         starts += 1;
         Ok(())
     }));
@@ -81,11 +143,13 @@ fn a_page_of_a_service_that_is_down_is_reported() {
     for url in [false, true] {
         let command = OpenCommand {
             page: None,
+            query: Vec::new(),
+            scope: ScopeOptions::default(),
             url,
             output: JsonOutput { json: true },
         };
         assert_eq!(
-            refusal_of(open(control.path(), &command)),
+            refusal_of(open(control.path(), &command, None)),
             (ExitClass::ServiceMissing, "service_unavailable".into())
         );
     }

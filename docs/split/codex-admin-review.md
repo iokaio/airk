@@ -652,7 +652,7 @@ This is a UX/design review, not production acceptance. No native or frontend cod
 
 ### Source anchors for implementation planning
 
-- [Admin shell and routes](../../packages/admin/src/app.tsx), [shared rendering](../../packages/admin/src/render.tsx), [styles](../../packages/admin/src/app.css), [page forms](../../packages/admin/src/pages.tsx).
+- [Admin shell and routes](../../packages/admin/src/app.tsx), [shared rendering](../../packages/admin/src/render.tsx), [styles](../../packages/admin/src/app.css), page forms.
 - [Index library](../../packages/admin/src/indexLibrary.tsx), [folder picker](../../packages/admin/src/folderPicker.tsx), [progress](../../packages/admin/src/progress.tsx), [Activity](../../packages/admin/src/activity.tsx).
 - [Help presentation in 1.9.0](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/help.tsx), [native Help topics](../../crates/airk-mcp/src/help/topics.rs), [Agents](../../packages/admin/src/agents.tsx), [Usage](../../packages/admin/src/usage.tsx).
 - [Session handling](../../packages/admin/src/session.ts), [operation adapter](../../packages/admin/src/operations.ts), [Admin HTTP contract](../../crates/airk-https/src/admin_plane/CONTRACT.md), [shared Admin contract](../../crates/airk-endpoint/src/admin_contract/CONTRACT.md), [existing Admin guide](../product/setup/admin-pages.md).

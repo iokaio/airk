@@ -1,534 +1,270 @@
 // SPDX-License-Identifier: Apache-2.0
-// The admin shell: session gate, navigation and the end-of-session screens.
-import { h, type ComponentChildren, type JSX } from 'preact';
-import { appearanceTitleBar } from '../../ui/src/appearance';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { isDigest } from './operations';
-import { IndexLibrary } from './indexLibrary';
-import type { LogTarget } from './activity';
-import { JobsAndLogs, type JobTab } from './jobsAndLogs';
-import { ServiceCommand, type ServiceTab } from './service';
-import type { CallState } from './render';
-import { Agents } from './agents';
-import { AdminAgentProfiles } from './BrowserAgentProfiles';
-import { Overview, ServiceWorkspace } from './pages';
-import { browserSignOutStartedAt, confirmBrowserSignOut, currentSession, dropSession, logout, onSessionChange, type BrowserSession, type Session } from './session';
-import { Usage } from './usage';
-import { BundledHelp } from './bundledHelp';
-import { BrowserServiceHelp, browserHelpDestinations } from './browserServiceHelp';
-import { browserDestination, evidenceDestination } from '../../ui/src/navigation';
-import { DESTINATIONS, pageName, type DestinationGroup, type DestinationId } from '../../ui/src/destinations';
-import { isBrowserEvidenceRoute } from './browserEvidenceRoutes';
-import { isBrowserReviewRoute } from './ReviewScreen';
-import { PreparedActions } from './preparedActions';
-import { browserServiceUnreachable, observedInstance, observeBrowserHealth, onPreparationChange, preparationOf, sendBrowserPost, serviceInstanceOf, type CallResult } from './api';
+// The browser shell: Workbench, Admin and Help below one header. Help works
+// without a session, without an index and while the service is stopped.
+import type { ComponentChildren, JSX } from 'preact';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { Opening } from '../../ui/src/evidence/host';
+import type { WorkbenchHandle } from '../../ui/src/evidence/mount';
+import { APPEARANCES, applyAppearance, type Appearance, type BrowserAppearance } from '../../ui/src/appearance';
+import { ADD_FOLDER, landingPage, pathOf, placeAt, type Place } from './address';
+import { observeBrowserHealth, observedInstance, onServiceReach, serviceAnswers, SIGN_OUT_MS, signOutBrowsers, takeOpening } from './api';
 import { endsSession } from './envelope';
-import { presentationComponents } from '../../ui/src/presentation';
-import { PageVisible } from './pageVisibility';
-import { BrowserProjects } from './BrowserProjects';
-import { BrowserRecordSettings } from './recordSettings';
-import { WorkspaceDefaults } from './workspaceDefaults';
-import { browserPath, isWorkspaceSwitchingBookmark, managementBookmark, managementBookmarkParams, parseBrowserPath, projectId, WORKSPACE_SWITCHING_ANCHOR, type ManageView } from './browserRoutes';
-import { opensOnce } from './folderPrefill';
-import { PageHead, PageTabs, standalone } from './pageParts';
-import { listProjects, rememberedProject } from './projectSpace';
-import { ProjectsPage } from './projectsPage';
+import { HelpPage } from './help/HelpPage';
+import { Icon, Logo } from './icons';
+import { discardedAtEnd } from './kept';
+import { AdminPage, LIST, type View } from './manage/AdminPage';
+import type { SignOutState } from './manage/Diagnostics';
+import { approvedFolders } from './manage/catalog';
+import { Button, Command, Notice } from './manage/parts';
+import { Link, type Go } from './navigation';
+import { adoptBrowserSpace, announceSignOut, confirmBrowserSignOut, currentSession, doubtBrowserSession, dropSession, onBrowserNews, onSessionChange, type SessionEnd } from './session';
+import { forgetWorkbenchViews } from './workbenchKept';
+import { WorkbenchPage } from './WorkbenchPage';
 
-const ui = presentationComponents<JSX.Element>(h);
+/** `opening` waits for the first answer. `stopped` never had one, and `signed_out` needs a new sign-in. */
+export type Gate = 'opening' | 'ready' | 'stopped' | 'signed_out';
+const RETRY_MS = 3000, IDLE_MS = 10_000;
+/** Why the page asks the service for its state and, with that, whether this session goes on. */
+type Why = 'open' | 'retry' | 'idle' | 'return' | 'doubt';
+const viewIn = (state: unknown): View => (state as { view?: View } | null)?.view ?? LIST;
+const TITLES = { workbench: 'Workbench', folders: 'Folders', groups: 'Groups', diagnostics: 'Diagnostics', agents: 'Agent setup', help: 'Help' } as const;
+export const titleOf = (place: Place): string => 'page' in place && place.page in TITLES ? `${TITLES[place.page as keyof typeof TITLES]} - AIRK` : 'AIRK';
 
-const PAGES = [
-  ['overview', 'Overview'],
-  ['projects', 'Projects'],
-  ['index-library', 'Indexes and sources'],
-  ['activity', 'Jobs and logs'],
-  ['agents', 'Agents'],
-  ['agent-settings', 'Agent profiles'],
-  ['storage', 'Storage'],
-  ['recovery', 'Recovery'],
-  ['service', 'Service and recovery'],
-  ['logs', 'Logs'],
-  ['usage', 'Usage'],
-  ['search', 'Search'],
-  ['help', 'Help'],
-] as const;
+export function App({ appearance, first, opening: name }: { appearance: BrowserAppearance; first: { path: string; view: View }; /** The one-use name of a CLI opening. */ opening: string | null }): JSX.Element {
+  const [path, setPath] = useState(first.path), [view, setView] = useState<View>(first.view), [gate, setGate] = useState<Gate>('opening');
+  const [opening, setOpening] = useState<Opening | null>(null), [opened, setOpened] = useState(name === null), [answers, setAnswers] = useState(serviceAnswers()), [epoch, setEpoch] = useState(0), [seen, setSeen] = useState(0), [checking, setChecking] = useState(false);
+  const [covered, setCovered] = useState(false), [end, setEnd] = useState<SessionEnd | undefined>();
+  /** When the person came back to this page. What it shows from before that is old until it was read again. */
+  const [returned, setReturned] = useState(0), [signingOut, setSigningOut] = useState<SignOutState['state']>('none');
+  const main = useRef<HTMLElement>(null), held = useRef<WorkbenchHandle | null>(null), moved = useRef(false), hidden = useRef<{ focus: Element | null } | null>(null), place = placeAt(path), stopped = gate === 'stopped' || gate === 'ready' && !answers;
 
-const serviceTabRoutes: Record<ServiceTab, 'service' | 'storage' | 'recovery'> = {
-  runtime: 'service', storage: 'storage', verification: 'recovery',
-};
-/** The tabs of the Settings page, each with its own address. */
-const SETTINGS = [
-  ['workspace-switching', pageName('folder-defaults')], ['records', pageName('records')],
-] as const;
-type SettingsPage = (typeof SETTINGS)[number][0];
-export type PageId = (typeof PAGES)[number][0] | SettingsPage;
-const settingsPage = (page: PageId): SettingsPage | undefined => SETTINGS.find(([id]) => id === page)?.[0];
-
-/**
- * A page route from the fragment, `#<page>[?<query>]`, for example
- * `#index-library?root=<folder>` (U97). A route only selects a page and
- * prefills fields; it never starts an action. `seq` changes on every route so
- * a page can apply the same prefill again.
- */
-export type Route = { page: PageId; params: URLSearchParams; seq: number; logLabel?: string };
-/** Agent settings is a second view of the Agents destination. */
-const destinationOf = (page: string) => browserDestination(page === 'agent-settings' ? 'agents' : page);
-type NavigationEntry = { id: DestinationId; label: string; icon: string };
-type NavigationGroup = { title: string; entries: readonly NavigationEntry[] };
-const BROWSER_GROUPS: readonly NavigationGroup[] = (['Manage', 'Open'] as const satisfies readonly DestinationGroup[])
-  .map(title => ({ title, entries: DESTINATIONS.filter(entry => 'group' in entry && entry.group === title) }));
-function browserPageRoute(page: PageId, seq: number): Route {
-  const params = page === 'workspace-switching' ? new URLSearchParams()
-    : managementBookmarkParams(page, window.location.hash);
-  if (page === 'agents' && isWorkspaceSwitchingBookmark(window.location.hash)) {
-    return { page: 'workspace-switching', seq, params };
-  }
-  if (page === 'help' && !params.size && window.history.state?.help) {
-    return { page, seq, params: new URLSearchParams(window.history.state.help) };
-  }
-  const tool = window.location.hash.slice(1).split('?', 1)[0];
-  if (page === 'search' && isBrowserEvidenceRoute(tool)) {
-    return { page, seq, params: new URLSearchParams({ view: 'tools', tool }) };
-  }
-  return { page, seq, params };
-}
-
-/** Why the shell has no session. */
-export type Gate =
-  | { kind: 'opening' }
-  | { kind: 'invalid-page' }
-  | { kind: 'startup-error' }
-  | { kind: 'service-unreachable' }
-  | { kind: 'none' }
-  | { kind: 'expired' }
-  | { kind: 'logged_out' }
-  | { kind: 'stopped' }
-  | { kind: 'restarted' };
-
-function SessionNotice({ gate, service, onHelp, onRetry }: {
-  gate: Gate;
-  service?: BrowserLifecycle['service'];
-  onHelp(): void;
-  onRetry(): void;
-}): JSX.Element {
-  const titles: Record<Gate['kind'], string> = {
-    opening: 'Opening AIRK Management',
-    'invalid-page': 'Page unavailable',
-    'startup-error': 'Could not open this page',
-    'service-unreachable': 'Cannot reach AIRK Service',
-    none: 'Open AIRK Management',
-    expired: 'Your session expired',
-    logged_out: 'You signed out',
-    stopped: 'The service is stopping',
-    restarted: 'The service accepted stop for restart',
-  };
-  const stopped = gate.kind === 'stopped' || gate.kind === 'service-unreachable' || service === 'unavailable'
-    || gate.kind === 'restarted' && service !== 'restarted' && service !== 'sign_in';
-  const shortcut = /Windows/i.test(navigator.userAgent) ? 'Open AIRK Management from the Start menu.'
-    : /Macintosh/i.test(navigator.userAgent) ? 'Open AIRK Management from Applications.'
-    : 'Open AIRK Management from your applications menu.';
-  const observed = service === 'restarted' ? 'The service restarted'
-    : service === 'sign_in' ? 'Your connection needs a new session' : undefined;
-  return <>
-    <h1>{observed ?? titles[gate.kind]}</h1>
-    <div class="admin-session-actions">
-      {gate.kind === 'opening' ? <p role="status">Checking the local service and session.</p> : <>
-        {stopped && <><p>Start AIRK Service in a terminal or use Start AIRK Service in VS Code.</p>
-          <ServiceCommand command="airk service start" /></>}
-        <p>{shortcut} In VS Code, use AIRK: Open Management in Browser. Or run this command in a terminal.</p>
-        <ServiceCommand command="airk open" />
-      </>}
-      {(gate.kind === 'startup-error' || gate.kind === 'service-unreachable' || gate.kind === 'stopped') &&
-        <button type="button" onClick={onRetry}>Check again</button>}
-      {gate.kind !== 'opening' && <button type="button" class="secondary" onClick={onHelp}>Read offline Help</button>}
-    </div>
-  </>;
-}
-
-type BrowserLifecycle = {
-  session: BrowserSession;
-  action: 'stop' | 'restart';
-  result: CallResult;
-  unknown: boolean;
-  accepted: boolean;
-  at: number;
-  service: 'checking' | 'unavailable' | 'original' | 'restarted' | 'sign_in';
-  lastSeenRunningAt?: number;
-};
-
-function BrowserLifecycleStatus({ observation, showService = true }: { observation: BrowserLifecycle; showService?: boolean }): JSX.Element {
-  const action = observation.action === 'stop' ? 'Stop' : 'Stop for restart';
-  const original = observation.unknown ? action + ' outcome unknown. Check service status.'
-    : action + (observation.accepted ? ' accepted.' : ' refused.');
-  const service = {
-    checking: 'Checking service status.',
-    unavailable: 'Service unavailable at this address. Start it with airk service start.',
-    original: 'The original service still answers.',
-    restarted: 'Service restarted. Sign in again.',
-    sign_in: 'Service reachable. Sign-in required.',
-  }[observation.service];
-  const prepared = preparationOf(observation.result);
-  return <section class="panel" aria-label="Service lifecycle">
-    <p role="status">{original}{showService ? ' ' + service : ''}</p>
-    {ui.TechnicalDetails({
-      filename: 'airk-service-change.json',
-      value: { operation: 'service.' + observation.action, input: prepared?.body,
-        acknowledgment: prepared?.acknowledgment, output: observation.result, observedAt: observation.at },
-    })}
-  </section>;
-}
-
-export function App(props: { initialGate: Gate; browserView: ManageView; serviceObservedAt?: number;
-  openingHealth?: { owner: Session; observation: Extract<CallState, { phase: 'done' }> } }): JSX.Element {
-  const [session, setSession] = useState<Session | null>(currentSession());
-  const sessionOwner = useRef({ session, generation: 0 });
-  if (sessionOwner.current.session !== session) sessionOwner.current = { session, generation: sessionOwner.current.generation + 1 };
-  const [, refreshPrepared] = useState(0);
-  useEffect(() => onPreparationChange(() => refreshPrepared(value => value + 1)), [session]);
-  const [closedGate, setGate] = useState<Gate>();
-  const gate = closedGate ?? props.initialGate;
-  const [lifecycle, setLifecycle] = useState<BrowserLifecycle>();
-  const lifecycleSession = lifecycle?.session;
-  const observeUntilStopped = lifecycle?.accepted || lifecycle?.unknown;
-  const lifecycleReply = lifecycle?.result;
+  const go: Go = useCallback(to => {
+    const [target, fragment] = to.split('#') as [string, string?], next: View = fragment === ADD_FOLDER.slice(1) ? { name: 'add' } : LIST;
+    history.pushState({ view: next }, '', target);
+    moved.current = true;
+    setPath(target); setView(next);
+  }, []);
+  const show = useCallback((next: View) => {
+    // Another choice in the same view replaces it, so that Back leaves the view.
+    const same = viewIn(history.state).name === next.name;
+    history[same ? 'replaceState' : 'pushState']({ view: next }, '');
+    moved.current = !same;
+    setView(next);
+  }, []);
   useEffect(() => {
-    if (!lifecycleSession || session !== lifecycleSession) return;
-    const previousInstance = serviceInstanceOf(lifecycleSession);
-    const lifetime = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const update = (service: BrowserLifecycle['service']) => {
-      const lastSeenRunningAt = service === 'original' ? Date.now() : undefined;
-      setLifecycle(current => current?.session === lifecycleSession
-        ? { ...current, service, lastSeenRunningAt: lastSeenRunningAt ?? current.lastSeenRunningAt } : current);
-    };
-    const check = async () => {
-      const result = await observeBrowserHealth(AbortSignal.any([lifetime.signal, AbortSignal.timeout(5_000)]));
-      if (lifetime.signal.aborted || currentSession() !== lifecycleSession) return;
-      if (result.kind !== 'no_session' && endsSession(result)) {
-        update('sign_in');
-        dropSession('expired');
-        return;
-      }
-      const nextInstance = observedInstance(result);
-      if (nextInstance && nextInstance !== previousInstance) {
-        update(previousInstance ? 'restarted' : 'sign_in');
-        dropSession('expired');
-        return;
-      }
-      update(nextInstance ? 'original' : result.kind === 'transport' ? 'unavailable' : 'checking');
-      if (observeUntilStopped) timer = setTimeout(() => void check(), 1500);
-    };
-    void check();
-    return () => { lifetime.abort(); clearTimeout(timer); };
-  }, [session, lifecycleSession, lifecycleReply, observeUntilStopped]);
-  const [feedbackProjects, setFeedbackProjects] = useState(false);
-  const [workbenchReason, setWorkbenchReason] = useState<string>();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const content = useRef<HTMLElement>(null);
-  const [route, setRoute] = useState<Route>(() => browserPageRoute(props.browserView, 1));
-  const page = route.page;
-  const rawOrigin = route.params.get('from');
-  const origin = rawOrigin && projectId(rawOrigin) ? rawOrigin : undefined;
-  const [originName, setOriginName] = useState<{ id: string; name: string }>();
-  useEffect(() => {
-    if (!origin || !session) return;
-    let live = true;
-    void listProjects(() => {
-      if (!live || currentSession() !== session) throw Error('The project bookmark changed.');
-    }).then(projects => {
-      const project = projects.find(project => project.id === origin);
-      if (live && currentSession() === session && project) setOriginName({ id: origin, name: project.name });
-    }).catch(() => { /* The bookmark remains usable while a project name is unavailable. */ });
-    return () => { live = false; };
-  }, [origin, session]);
-  const pageDestination = destinationOf(page);
-  const workspacePage = pageDestination === 'service' || pageDestination === 'activity' ? pageDestination : page;
-  const guidedTool = route.params.get('tool');
-  const setting = settingsPage(page);
-  const currentDestination = setting ? 'settings' : page === 'search' && guidedTool ? evidenceDestination(guidedTool) : pageDestination ?? page;
-  // These pages print their own name, with their actions beside it.
-  const ownHead = page === 'index-library' ? standalone() : page === 'projects' || setting !== undefined;
-  const pageTitle = page === 'help' ? null : setting ? pageName('settings')
-    : page === 'search' ? (isBrowserReviewRoute(guidedTool) ? 'Review' : 'Search and evidence')
-    : PAGES.find(([id]) => id === workspacePage)?.[1];
-  const retained = useRef({ generation: sessionOwner.current.generation, routes: new Map<PageId, Route>() });
-  if (retained.current.generation !== sessionOwner.current.generation) retained.current = { generation: sessionOwner.current.generation, routes: new Map() };
-  if (session !== null) retained.current.routes.set(workspacePage, route);
-  const pageRoute = (id: PageId): Route => retained.current.routes.get(id) ?? route;
-  const jobRoute = pageRoute('activity');
-  const jobTab = jobRoute.params.get('tab');
-  const jobsTab: JobTab = jobRoute.page === 'logs' ? 'logs' : jobRoute.page === 'usage' ? 'usage'
-    : jobTab === 'events' || jobTab === 'requests' ? jobTab : 'jobs';
-  const logId = (key: 'job' | 'project'): string | undefined => {
-    const value = jobRoute.params.get(key);
-    return value !== null && isDigest(value) ? value : undefined;
+    const back = () => { moved.current = true; setPath(location.pathname); setView(viewIn(history.state)); };
+    window.addEventListener('popstate', back);
+    return () => window.removeEventListener('popstate', back);
+  }, []);
+  // `turn` numbers the checks, and only the newest counts. `broken`: AIRK did not answer since the last good check.
+  // `old`: the page came back and was not read since. `settling`: until when a sign-out that a tab sent can still be without an outcome.
+  const turn = useRef(0), asking = useRef(false), broken = useRef(true), doubt = useRef(false), old = useRef(false), settling = useRef(0);
+  const cover = () => {
+    hidden.current ??= { focus: document.activeElement };
+    held.current?.suspend('hidden'); setCovered(true);
   };
-  const servicePage = pageRoute('service').page;
-  const serviceTab: ServiceTab = servicePage === 'storage' ? 'storage' : servicePage === 'recovery' ? 'verification' : 'runtime';
-  const view = (id: PageId, children: ComponentChildren): ComponentChildren => retained.current.routes.has(id)
-    ? <section hidden={workspacePage !== id}><PageVisible.Provider value={workspacePage === id}>{children}</PageVisible.Provider></section> : null;
-  const destination = (id: PageId): string => {
-    return id === 'workspace-switching'
-      ? browserPath({ space: 'service', area: 'manage', view: 'agents' }) + WORKSPACE_SWITCHING_ANCHOR
-      : browserPath({ space: 'service', area: 'manage', view: id });
+  const uncover = () => {
+    if (!hidden.current) return;
+    setCovered(false);
+    if (document.visibilityState === 'visible') held.current?.resume();
   };
-  const setPage = (id: PageId): void => {
-    if (id === 'overview' && (gate.kind === 'invalid-page' || gate.kind === 'startup-error')) {
-      window.location.assign(destination('overview'));
+  useLayoutEffect(() => {
+    if (covered || !hidden.current) return;
+    const { focus } = hidden.current;
+    hidden.current = null;
+    if (focus instanceof HTMLElement && focus !== document.body && document.activeElement === document.body) focus.focus({ preventScroll: true });
+  }, [covered]);
+
+  const look = useCallback(async (why: Why) => {
+    const mine = ++turn.current;
+    asking.current = true;
+    if (why === 'open' || why === 'retry') setChecking(true);
+    const reply = await observeBrowserHealth(AbortSignal.timeout(5000));
+    if (mine !== turn.current) return;
+    if (reply.kind !== 'ok' && reply.kind !== 'no_session' && endsSession(reply)) {
+      // The sign-out of this tab took effect, although its answer was lost. The same call says whether it is saved.
+      const saved = doubt.current ? await signOutBrowsers() : null;
+      if (mine === turn.current) dropSession(saved === null ? 'expired' : saved === 'unsaved' ? 'logged_out_unsaved' : 'logged_out');
       return;
     }
-    setRoute((current) => ({ page: id, params: new URLSearchParams(), seq: current.seq + 1 }));
-    const path = destination(id);
-    if ((window.location.pathname + window.location.hash) !== path) {
-      window.history.pushState(null, '', path);
-    }
-  };
-  const navigateJobs = (tab: JobTab, target?: LogTarget): void => {
-    const id = tab === 'logs' || tab === 'usage' ? tab : 'activity';
-    const params = new URLSearchParams();
-    if (tab === 'events' || tab === 'requests') params.set('tab', tab);
-    if (target?.job) params.set('job', target.job);
-    if (target?.project) params.set('project', target.project);
-    setRoute(current => ({ page: id, params, seq: current.seq + 1, logLabel: target?.label }));
-    const anchor = '#' + id + (params.size ? '?' + params : '');
-    const path = destination(id) + (params.size ? anchor : '');
-    if ((window.location.pathname + window.location.hash) !== path) {
-      window.history.pushState(null, '', path);
-    }
-  };
-  const navigateCatalogItem = (selection?: { index?: string }): void => {
-    const params = new URLSearchParams(selection?.index ? { index: selection.index } : {});
-    setRoute(current => ({ page: 'index-library', params, seq: current.seq + 1 }));
-    const path = destination('index-library');
-    if (window.location.pathname !== path) window.history.pushState(null, '', path);
-  };
-  const navigateProjects = (project?: string): void => {
-    setRoute(current => ({ page: 'projects', params: new URLSearchParams(project ? { project } : {}), seq: current.seq + 1 }));
-    const path = destination('projects');
-    if (window.location.pathname !== path) window.history.pushState(null, '', path);
-  };
-  /** The project opened last, else the only one, else the page that lists them. */
-  const latest = useRef(route);
-  latest.current = route;
-  const [workbenchAttempt, setWorkbenchAttempt] = useState<{ route: Route; state: 'checking' | 'failed' }>();
-  const pendingWorkbench = useRef<Route>();
-  const openWorkbench = async (): Promise<void> => {
-    const asked = latest.current;
-    if (pendingWorkbench.current === asked) return;
-    pendingWorkbench.current = asked;
-    setWorkbenchAttempt({ route: asked, state: 'checking' });
-    const current = (): boolean => latest.current === asked && currentSession() === session;
-    try {
-      const projects = await listProjects(() => { if (!current()) throw Error('Another page was opened.'); });
-      if (!current()) return;
-      const target = projects.find(({ id }) => id === rememberedProject()) ?? (projects.length === 1 ? projects[0] : undefined);
-      setWorkbenchAttempt(undefined);
-      if (target) window.location.assign(workbench.href(target.id));
-      else navigateProjects();
-    } catch {
-      if (current()) setWorkbenchAttempt({ route: asked, state: 'failed' });
-    } finally {
-      if (pendingWorkbench.current === asked) pendingWorkbench.current = undefined;
-    }
-  };
-  const workbench = { href: (space: string) => browserPath({ space, area: 'workbench', view: 'search' }) };
-  const [settingsRead, readSettings] = useState(0);
-  const [projectChanges, setProjectChanges] = useState(0);
-  const navigateHelp = (params: URLSearchParams, replace: boolean): void => {
-    setRoute(current => ({ page: 'help', params, seq: current.seq + 1 }));
-    const path = managementBookmark(destination('help'), params);
-    const state = null;
-    if (replace) window.history.replaceState(state, '', path);
-    else window.history.pushState(state, '', path);
-  };
+    asking.current = false; setChecking(false);
+    if (reply.kind !== 'ok') { setGate(now => now === 'opening' || why === 'open' || why === 'retry' ? 'stopped' : now); return; }
+    const instance = observedInstance(reply), session = currentSession(), back = broken.current;
+    // A break in the connection to the same service ends nothing: its late answers still count. A restarted service has the same user, so the question stays, and its evidence is read again.
+    const fresh = session === null || session.serviceInstance !== instance;
+    if (fresh) { held.current?.suspend('leaving'); adoptBrowserSpace('service', instance); }
+    broken.current = false; doubt.current = false;
+    setGate('ready');
+    if (settling.current <= Date.now()) uncover();
+    // The question of the CLI was asked once. After a break the saved view returns.
+    if (fresh || back) { setOpening(null); setEpoch(now => now + 1); }
+    else if (old.current || why === 'return' || why === 'doubt') setSeen(now => now + 1);
+    old.current = false;
+  }, []);
+  useEffect(() => onServiceReach(now => {
+    setAnswers(now);
+    if (!now) broken.current = true;
+    // Another request got the first answer after the break.
+    else if (!asking.current && currentSession() !== null) void look('return');
+  }), []);
+  // The evidence goes before the page changes, and the tab keeps no question. The Workbench need not be on the screen.
+  useEffect(() => onSessionChange((session, how) => {
+    if (session !== null) { setEnd(undefined); return; }
+    turn.current++; asking.current = false; doubt.current = old.current = false; settling.current = 0; hidden.current = null;
+    held.current?.endSession(); forgetWorkbenchViews();
+    setChecking(false); setCovered(false); setGate('signed_out');
+    setEnd(before => before === 'logged_out_unsaved' ? before : how);
+  }), []);
+  useEffect(() => onBrowserNews((news, own) => {
+    if (news === 'changed') { setSeen(now => now + 1); return; }
+    cover();
+    // The tab that sent it says how it ended. When that tab is closed instead, the answer would have come by then.
+    if (news === 'sent') { settling.current = Date.now() + SIGN_OUT_MS + 2_000; return; }
+    settling.current = 0; doubt.current ||= own;
+    void look('doubt');
+  }), []);
+  // The shell sends the sign-out and tells the other tabs, whichever page is open when its answer arrives.
+  const signOut = useCallback(async () => {
+    const started = Date.now();
+    setSigningOut('sent'); announceSignOut(started);
+    const outcome = await signOutBrowsers();
+    setSigningOut(outcome === 'unknown' ? 'unsure' : 'none');
+    // It may have taken effect. Every tab stays covered and asks.
+    if (outcome === 'unknown') doubtBrowserSession(started); else confirmBrowserSignOut(started, outcome !== 'unsaved');
+  }, []);
 
+  const hold = useCallback((workbench: WorkbenchHandle | null) => { held.current = workbench; if (hidden.current) workbench?.suspend('hidden'); }, []);
+  useEffect(() => { void look('open'); }, []);
+  // A page that nobody looks at shows and holds no evidence. On the return it is read again, and the session is checked.
   useEffect(() => {
-    const onLocation = (): void => {
-      const { pathname, hash } = window.location;
-      const parsed = parseBrowserPath(pathname);
-      if (parsed?.space === 'service' && parsed.area === 'manage') {
-        // An address that names an item can arrive in a tab that shows its page already.
-        const items = parsed.view === 'index-library' || parsed.view === 'projects';
-        const leave = (): void => window.history.replaceState(window.history.state, '', pathname);
-        const once = items && opensOnce(pathname, hash);
-        const from = managementBookmarkParams(parsed.view, hash).get('from');
-        if (items && hash && !once && (!from || !projectId(from))) leave();
-        const next = browserPageRoute(parsed.view, 0);
-        if (once) leave();
-        setRoute(current => ({ ...next, seq: current.seq + 1 }));
-      }
+    const seenNow = () => {
+      if (document.visibilityState === 'hidden') { held.current?.suspend('hidden'); return; }
+      if (!hidden.current) held.current?.resume();
+      if (currentSession() === null) return;
+      old.current = true; setReturned(Date.now());
+      void look(hidden.current ? 'doubt' : 'return');
     };
-    window.addEventListener('popstate', onLocation);
-    return () => window.removeEventListener('popstate', onLocation);
+    const left = () => held.current?.suspend('leaving');
+    const back = (event: PageTransitionEvent) => { if (!event.persisted) return; if (held.current) held.current.resume(); else void look('open'); };
+    document.addEventListener('visibilitychange', seenNow);
+    window.addEventListener('pagehide', left);
+    window.addEventListener('pageshow', back);
+    return () => { document.removeEventListener('visibilitychange', seenNow); window.removeEventListener('pagehide', left); window.removeEventListener('pageshow', back); };
   }, []);
-
-  // Observe session revocation before mounted controls can issue a request.
-  // A passive listener can miss an immediate native auth-ended notification.
-  useLayoutEffect(() => {
-    let checking: AbortController | undefined;
-    const unsubscribe = onSessionChange((next, end) => {
-      setSession(next);
-      checking?.abort();
-      if (next !== null) return;
-      if (end) {
-        if (end === 'logged_out') setPage('overview');
-        setGate(previous => previous ?? { kind: end });
-        return;
-      }
-      // A dropped browser session without a reason must not imply an expired credential.
-      setGate(previous => previous ?? { kind: 'opening' });
-      const probe = new AbortController();
-      checking = probe;
-      void observeBrowserHealth(AbortSignal.any([probe.signal, AbortSignal.timeout(5_000)])).then(result => {
-        if (probe.signal.aborted || currentSession() !== null) return;
-        const kind = browserServiceUnreachable(result) ? 'service-unreachable'
-          : result.kind !== 'no_session' && endsSession(result) ? 'expired' : 'none';
-        setGate(previous => previous?.kind === 'opening' ? { kind } : previous);
-      });
+  // The one timer of the page: it looks for a service that is away, and it notices the end of a session that nobody uses.
+  const pace = gate === 'opening' || gate === 'signed_out' ? null : stopped ? 'retry' : covered ? 'doubt' : 'idle';
+  useEffect(() => {
+    if (pace === null) return;
+    const timer = setInterval(() => { if (document.visibilityState === 'visible' && !asking.current) void look(pace); }, pace === 'idle' ? IDLE_MS : RETRY_MS);
+    return () => clearInterval(timer);
+  }, [pace]);
+  // The name works once. The Workbench waits for the answer, so that an older view never shows first.
+  useEffect(() => {
+    if (gate !== 'ready' || opened) return;
+    void takeOpening(name!).then(found => { setOpening(found as Opening | null); setOpened(true); });
+  }, [gate, opened]);
+  useEffect(() => {
+    if (gate !== 'ready' || place.page !== 'landing') return;
+    let current = true;
+    void approvedFolders().then(folders => {
+      if (!current) return;
+      // Without an answer about the folders, Admin says what is wrong.
+      const target = pathOf(folders.ok ? landingPage(folders.value) : 'folders');
+      history.replaceState({ view: LIST }, '', target);
+      setPath(target); setView(LIST);
     });
-    return () => { checking?.abort(); unsubscribe(); };
-  }, []);
+    return () => { current = false; };
+  }, [gate, place.page, epoch]);
 
-  const pendingSignOut = useRef<BrowserSession>();
-  const [signOut, setSignOut] = useState<{ owner: BrowserSession; state: 'pending' | 'unconfirmed' }>();
-  const signOutState = signOut?.owner === session ? signOut?.state : undefined;
-  const signOutBrowser = async (): Promise<void> => {
-    if (session?.kind !== 'browser' || currentSession() !== session || pendingSignOut.current) return;
-    pendingSignOut.current = session;
-    const startedAt = browserSignOutStartedAt();
-    setSignOut({ owner: session, state: 'pending' });
-    try {
-      const reply = await sendBrowserPost('/admin/api/v1/session/logout', undefined, AbortSignal.timeout(5_000));
-      if (currentSession() !== session) return;
-      if (reply.status === 204) {
-        setSignOut(undefined);
-        confirmBrowserSignOut(startedAt);
-      } else setSignOut({ owner: session, state: 'unconfirmed' });
-    } catch {
-      if (currentSession() === session) setSignOut({ owner: session, state: 'unconfirmed' });
-    } finally {
-      pendingSignOut.current = undefined;
-    }
-  };
+  const heading = JSON.stringify([path, view]);
+  useLayoutEffect(() => {
+    document.title = titleOf(place);
+    if (!moved.current) return;
+    moved.current = false;
+    window.scrollTo(0, 0);
+    // The most specific heading that is on the page now names it for a screen reader.
+    (main.current?.querySelector<HTMLElement>('h2[tabindex]') ?? main.current?.querySelector<HTMLElement>('h1') ?? main.current)?.focus({ preventScroll: true });
+  }, [heading]);
 
-  const endWith = (next: Gate): void => {
-    setGate(next);
-    void logout();
-  };
-
-  const openDestination = (id: NavigationEntry['id']): void => {
-    if (id === 'workbench') { void openWorkbench(); return; }
-    setPage(DESTINATIONS.find(entry => entry.id === id)!.browser);
-  };
-
-  const titleBar = appearanceTitleBar<ComponentChildren>((tag, attrs, ...children) => h(tag, attrs, ...children), page === 'help' ? 'AIRK Help' : 'AIRK Management', undefined,
-    session !== null ? <button type="button" class="sign-out" aria-describedby="browser-sign-out-note"
-      disabled={signOutState === 'pending'} onClick={() => void signOutBrowser()}>
-      {signOutState === 'pending' ? 'Signing out…' : 'Sign out'}
-    </button> : null);
-
-  return (
-    <>{titleBar}<div class="layout admin-console wk-theme browser-management">
-      <header class="admin-mobile-menu">
-        <button class="secondary console-menu" type="button" aria-controls="console-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>Menu</button>
-      </header>
-      <nav id="console-navigation" class={'wk-navigation' + (menuOpen ? ' menu-open' : '')} aria-label="AIRK main navigation">
-        {session === null && <p class="muted small">Open a session to use these pages.</p>}
-        {BROWSER_GROUPS.map(group => <section class="console-nav-group" key={group.title} aria-label={group.title}>
-          <h2>{group.title}</h2>
-          {group.entries.map(({ id, label, icon }) => <button key={id} type="button" title={label} aria-label={label}
-            class={`nav${id === currentDestination ? ' current' : ''}${id === 'help' ? ' nav-help' : ''}`}
-            aria-current={id === currentDestination ? 'page' : undefined}
-            aria-describedby={id === 'workbench' && workbenchReason ? 'overview-workbench-reason' : undefined}
-            disabled={(session === null && id !== 'overview' && id !== 'help') || (id === 'workbench' && Boolean(workbenchReason))}
-            onClick={() => { openDestination(id); setMenuOpen(false); content.current?.focus(); }}>
-            <svg class="destination-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"
-              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icon} /></svg><span class="nav-label">{label}</span>
-          </button>)}
-          {group.title === 'Open' && workbenchReason && <p class="muted small" id="overview-workbench-reason">{workbenchReason}</p>}
-        </section>)}
-      </nav>
-      <main ref={content} tabIndex={-1} aria-label={session === null ? 'Management session' : 'Admin workspace'}>
-        {session !== null && <div class="admin-sign-out-note" id="browser-sign-out-note">
-          Signing out ends access in every AIRK tab in this browser. Run <code>airk open</code> to open AIRK again.
-          {signOutState === 'unconfirmed' && <p class="alert" role="alert">AIRK could not confirm sign-out. Choose Sign out to try again.</p>}
-        </div>}
-        {session === null ? page === 'help'
-          ? <BundledHelp params={route.params} seq={route.seq} onNavigate={navigateHelp}
-            destinations={{ management: { open: () => setPage('overview') }, report: {
-              label: 'Report a problem', instruction: 'Open a project in Workbench, then open Help and choose Report a problem to prepare a draft.',
-            } }} />
-          : <>
-            <section class="panel gate admin-session-gate" aria-label="AIRK session">
-              <SessionNotice gate={gate} service={lifecycle?.service} onHelp={() => setPage('help')} onRetry={() => gate.kind === 'service-unreachable' ? window.location.reload() : setPage('overview')} />
-            </section>
-            {lifecycle && <BrowserLifecycleStatus observation={lifecycle} />}
-          </>
-          : <div key={sessionOwner.current.generation}>
-        {pageTitle && !ownHead ? <h1>{pageTitle}</h1> : null}
-        {workbenchAttempt?.route === route && (workbenchAttempt.state === 'checking'
-          ? <p role="status">Checking projects for Workbench…</p>
-          : <p class="alert" role="alert">AIRK could not check your projects. Choose Open Workbench to try again or{' '}
-            <button type="button" class="link" onClick={() => navigateProjects()}>open Projects</button>.</p>)}
-        {origin && <p><a href={browserPath({ space: origin, area: 'manage', view: 'overview' })}>
-          Back to {originName?.id === origin ? originName.name : 'project'}
-        </a></p>}
-        {page !== 'help' && <>
-          {lifecycle && <BrowserLifecycleStatus observation={lifecycle} showService={page !== 'service'} />}
-          <PreparedActions recoveryInPage={page === 'service' && lifecycle?.unknown
-            ? preparationOf(lifecycle.result)?.preparation.preparation : undefined} />
+  const area = areaOf(place);
+  useEffect(() => { if (area !== 'workbench') setOpening(null); }, [area]);
+  return <>
+    <a class="skip" href="#main" onClick={event => { event.preventDefault(); main.current?.focus(); }}>Skip to the page</a>
+    <header class="bar">
+      <Link to={pathOf('workbench')} go={go} look="brand"><Logo /><span>AIRK</span></Link>
+      <nav aria-label="AIRK"><Link to={pathOf('workbench')} go={go} current={area === 'workbench'}>Workbench</Link><Link to={pathOf('folders')} go={go} current={area === 'admin'}>Admin</Link><Link to={pathOf('help')} go={go} current={area === 'help'}>Help</Link></nav>
+      <span class="grow" />
+      <span class={`service ${stopped || gate === 'signed_out' ? 'away' : ''}`} role="status">{stopped ? 'Local service stopped' : gate === 'signed_out' ? 'Signed out' : gate === 'opening' ? 'Connecting' : 'Local service running'}</span>
+      <AppearanceMenu appearance={appearance} />
+    </header>
+    {stopped && gate === 'ready' && area !== 'help' && <Stopped checking={checking} check={() => look('retry')} />}
+    <main id="main" ref={main} tabIndex={-1} class={area === 'workbench' && gate === 'ready' ? 'fill' : undefined}>
+      {place.page === 'help' ? <HelpPage topic={place.topic} go={go} />
+        : place.page === 'unknown' ? <Panel title="This page does not exist"><p>The address may come from an earlier version of AIRK.</p><p><Link to={pathOf('folders')} go={go} look="button primary"><span>Open Admin</span></Link></p></Panel>
+        : gate === 'signed_out' ? <SignedOut unsaved={end === 'logged_out_unsaved'} page={place.page === 'workbench' || place.page === 'landing' ? 'workbench' : place.page === 'diagnostics' ? 'diagnostics' : 'admin'} />
+        : gate === 'stopped' ? <Panel title="AIRK is not running"><p>Your folders and indexes are safe. Start the local service, and this page continues by itself:</p><Command>airk service start</Command>
+          <div class="actions"><Button busy={checking} onClick={() => void look('retry')}>Check again</Button><Link to={pathOf('help') + '/troubleshooting'} go={go} look="button link"><span>Troubleshooting</span></Link></div></Panel>
+        : gate === 'opening' || place.page === 'landing' ? <div class="page"><p class="muted" role="status">Opening AIRK…</p></div>
+        : <>
+          {covered && <Panel title="Checking access"><p role="status">AIRK was asked to sign out all browsers. This page continues when AIRK confirms that this browser is still signed in.</p></Panel>}
+          <div class="content" hidden={covered}>
+            {place.page !== 'workbench' ? <AdminPage page={place.page} view={view} show={show} go={go} epoch={epoch + seen} doubted={returned} signOut={{ state: signingOut, send: () => void signOut(), clear: () => setSigningOut('none') }} />
+              : opened ? <WorkbenchPage key={epoch} go={go} opening={opening} hold={hold} /> : <div class="page"><p class="muted" role="status">Opening your search…</p></div>}
+          </div>
         </>}
-        {destinationOf(page) === 'agents' ? <div class="actions" aria-label="Agents views">{(['agents', 'agent-settings'] as const).map(id =>
-          <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
-        {view('overview', <Overview onIndexes={() => setPage('index-library')} onActivity={() => setPage('activity')}
-          onService={() => setPage('service')} onAgents={() => setPage('agents')} onOpenIndex={index => navigateCatalogItem({ index })}
-          onWorkbench={() => void openWorkbench()}
-          onWorkbenchReason={setWorkbenchReason}
-          onAddFolder={() => {
-            setRoute(current => ({ page: 'index-library', params: new URLSearchParams({ view: 'add' }), seq: current.seq + 1 }));
-            window.history.pushState(null, '', destination('index-library'));
-          }} />)}
-        {view('projects', <ProjectsPage wanted={pageRoute('projects').params.get('project')} seq={pageRoute('projects').seq}
-          preferred={rememberedProject()} workbench={workbench} onOpenIndex={index => navigateCatalogItem({ index })}
-          onChanged={() => setProjectChanges(value => value + 1)} onAddFolder={() => {
-            setRoute(current => ({ page: 'index-library', params: new URLSearchParams({ view: 'add' }), seq: current.seq + 1 }));
-            window.history.pushState(null, '', destination('index-library'));
-          }} />)}
-        {view('index-library', <IndexLibrary params={pageRoute('index-library').params} seq={pageRoute('index-library').seq}
-          workbench={workbench} onProjects={navigateProjects} changes={projectChanges} preferred={rememberedProject()}
-          onActivity={job => job ? navigateJobs('jobs', { job }) : setPage('activity')} onOpenItem={navigateCatalogItem} />)}
-        {view('activity', <JobsAndLogs tab={jobsTab} initialJob={jobsTab === 'jobs' ? logId('job') : undefined} target={{ job: logId('job'), project: logId('project'), label: jobRoute.logLabel }}
-          onTab={navigateJobs} usage={<Usage />} />)}
-        {view('agents', <Agents showInventory />)}
-        {setting && <>
-          <PageHead title={pageName('settings')}><button type="button" class="secondary" onClick={() => readSettings(value => value + 1)}>Refresh</button></PageHead>
-          <PageTabs label="Settings views" tabs={SETTINGS} current={setting} choose={id => setPage(id)} />
-        </>}
-        {view('workspace-switching', <WorkspaceDefaults reload={settingsRead} />)}
-        {view('agent-settings', <AdminAgentProfiles onAgents={() => setPage('agents')} />)}
-        {view('service', <ServiceWorkspace tab={serviceTab} onTab={tab => setPage(serviceTabRoutes[tab])}
-          openingHealth={props.openingHealth?.owner === session ? props.openingHealth.observation : undefined}
-          serviceObservation={lifecycleSession === session && observeUntilStopped && lifecycle
-            ? { state: lifecycle.service, lastSeenRunningAt: lifecycle.lastSeenRunningAt } : undefined}
-          onLifecycle={action => endWith({ kind: action === 'stop' ? 'stopped' : 'restarted' })}
-          lifecyclePending={lifecycleSession === session && observeUntilStopped}
-          onBrowserLifecycle={session.kind === 'browser' ? (action, result, unknown, accepted) =>
-            setLifecycle(previous => ({ session, action, result, unknown, accepted, at: Date.now(), service: 'checking',
-              lastSeenRunningAt: previous?.session === session ? previous.lastSeenRunningAt ?? props.serviceObservedAt : props.serviceObservedAt,
-            })) : undefined}
-        />)}
-        {page === 'records' && <div key={settingsRead}><BrowserRecordSettings /><BrowserProjects purpose="records" /></div>}
-        {view('search', <BrowserProjects purpose={isBrowserReviewRoute(pageRoute('search').params.get('tool')) ? 'review' : 'search'}
-          tool={pageRoute('search').params.get('tool')} />)}
-        {view('help', <BrowserServiceHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp}
-          destinations={{ ...browserHelpDestinations(), report: { open: () => {
-            setFeedbackProjects(true);
-            requestAnimationFrame(() => document.getElementById('help-report-draft')?.focus());
-          } } }}
-          reportPanel={page === 'help' && feedbackProjects ? <section id="help-report-draft" class="panel" tabIndex={-1}>
-            <h2>Report a problem</h2><BrowserProjects purpose="feedback" />
-          </section> : undefined} />)}
-          </div>}
-      </main>
-    </div></>
-  );
+    </main>
+  </>;
+}
+const areaOf = ({ page }: Place): 'workbench' | 'admin' | 'help' | null =>
+  page === 'workbench' || page === 'help' ? page : page === 'landing' || page === 'unknown' ? null : 'admin';
+
+const Panel = ({ title, children }: { title: string; children: ComponentChildren }): JSX.Element =>
+  <div class="page"><section class="card panel"><h1 tabIndex={-1}>{title}</h1>{children}</section></div>;
+
+/** `unsaved`: the service could not write the sign-out down, so it holds only until the service restarts. */
+function SignedOut({ page, unsaved }: { page: string; unsaved: boolean }): JSX.Element {
+  const [state, setState] = useState<'open' | 'busy' | 'failed' | 'saved'>('open'), { drafts, unsure } = discardedAtEnd();
+  const save = async () => { setState('busy'); const reply = await signOutBrowsers(); setState(reply === 'saved' || reply === 'ended' ? 'saved' : 'failed'); };
+  return <Panel title="Sign in to AIRK">
+    {unsaved && (state === 'saved' ? <Notice tone="good">The sign-out of all browsers is saved.</Notice>
+      : <Notice tone="bad" action={<Button look="link" busy={state === 'busy'} onClick={() => void save()}>Save the sign-out</Button>}>All browsers are signed out, but AIRK could not save that. After a restart of the service, an old sign-in of another browser could work again.{state === 'failed' && ' AIRK still could not save it.'}</Notice>)}
+    <p>This browser is signed out. Run this command to open the page again:</p><Command>{`airk open ${page}`}</Command>
+    {drafts && <p>What you had typed and not saved was discarded.</p>}
+    {unsure.length > 0 && <p>It is not known whether AIRK finished: {unsure.join(', ')}. Look at the page after you sign in.</p>}
+  </Panel>;
+}
+
+function Stopped({ checking, check }: { checking: boolean; check(): Promise<void> }): JSX.Element {
+  return <div class="stopped"><Notice tone="bad" action={<Button look="link" busy={checking} onClick={() => void check()}>Check again</Button>}>
+    <strong>AIRK does not answer.</strong> What you see may be out of date. Start the service, and this page continues by itself. <Command>airk service start</Command></Notice></div>;
+}
+
+const NAMES: Record<Appearance, string> = { system: 'Follow system', light: 'Light', dark: 'Dark' };
+export function AppearanceMenu({ appearance }: { appearance: BrowserAppearance }): JSX.Element {
+  const [choice, setChoice] = useState(appearance.read()), [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
+  useEffect(() => appearance.subscribe(setChoice), []);
+  useLayoutEffect(() => applyAppearance(document.documentElement, choice), [choice]);
+  useLayoutEffect(() => { if (open) box.current?.querySelector<HTMLElement>('[aria-checked=true]')?.focus(); }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: Event) => { if (event.target instanceof Node && !box.current?.contains(event.target)) setOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [open]);
+  const close = () => { setOpen(false); button.current?.focus(); };
+  const keys = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && open) { event.preventDefault(); close(); return; }
+    if (event.key === 'Tab') { setOpen(false); return; }
+    const items = [...box.current!.querySelectorAll<HTMLElement>('[role=menuitemradio]')], at = items.indexOf(document.activeElement as HTMLElement);
+    const next = event.key === 'ArrowDown' ? (at + 1) % items.length : event.key === 'ArrowUp' ? (at + items.length - 1) % items.length : event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : -1;
+    if (!open || next < 0) return;
+    event.preventDefault(); items[next]!.focus();
+  };
+  return <div class="appearance" ref={box} onKeyDown={keys}>
+    <button ref={button} type="button" aria-haspopup="menu" aria-expanded={open ? 'true' : 'false'} aria-label={`Appearance: ${NAMES[choice]}`} onClick={() => setOpen(now => !now)}><Icon name="sun" /><span>{NAMES[choice]}</span><Icon name="chevron" size={14} /></button>
+    {open && <div class="menu"><p id="appearance-title">Appearance</p>
+      <div role="menu" aria-labelledby="appearance-title" aria-describedby="appearance-note">{APPEARANCES.map(item => <button key={item} type="button" role="menuitemradio" tabIndex={-1} aria-checked={item === choice ? 'true' : 'false'}
+        onClick={() => { appearance.write(item); setChoice(item); close(); }}><Icon name="check" /><span>{NAMES[item]}</span></button>)}</div>
+      <p id="appearance-note" class="muted">Applies to AIRK in this browser. High contrast takes priority.</p></div>}
+  </div>;
 }

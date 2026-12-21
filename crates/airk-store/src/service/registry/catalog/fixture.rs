@@ -81,6 +81,8 @@ pub(super) fn reserve(
             owner: true,
         }],
         setup_watch: false,
+        exclusions: vec![],
+        moves: None,
     })
 }
 
@@ -115,8 +117,40 @@ pub(super) fn complete(
             prepared_digest: prepared.preparation.context("preparation")?.digest,
             expected_catalog_revision: prepared.catalog_revision,
             expected_source_revision: prepared.source_revision,
+            exclusions: None,
         },
+        None,
     )
+}
+
+/// The reviewed request that purges the retained index of a removed folder.
+pub(super) fn purge_request(
+    registry: &mut ServiceRegistry,
+    index: IndexId,
+    nonce: u8,
+) -> Result<CatalogRequest> {
+    let (namespace, epoch) = registry.saved_request_epoch()?;
+    Ok(CatalogRequest {
+        caller: Incarnation::from_bytes([90; 16]),
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([nonce; 16]),
+        },
+        expected_catalog_revision: state(&registry.connection)?.revision,
+        operation: CatalogOperation::PurgeIndex {
+            id: index,
+            expected_definition_revision: operations::index_record(&registry.connection, index)?
+                .definition_revision,
+        },
+    })
+}
+
+/// The user purges what a removed folder left; the removal owner deletes it.
+pub(super) fn purge(registry: &mut ServiceRegistry, index: IndexId) -> Result<CatalogReceipt> {
+    let request = purge_request(registry, index, 91)?;
+    let preview = registry.catalog_preview(&request)?.identity()?;
+    registry.catalog_apply(&request, preview)
 }
 
 /// One registered folder with a single source root at a real directory.

@@ -74,7 +74,7 @@ impl crate::FileStore {
 }
 
 /// Idle verification observers must not pin Windows files during derived-state
-/// disposal or data-root relocation. No active request gates are released here.
+/// disposal. No active request gates are released here.
 pub(crate) fn release_lexical_cache() {
     lexical::cache::clear();
 }
@@ -370,39 +370,6 @@ pub(crate) fn decode_head(bytes: &[u8], scope: &CurrentScope) -> Result<CurrentH
         "foreign or noncanonical current head"
     );
     Ok(head)
-}
-
-/// Relocation already holds the exclusive root lifecycle lock. Read the
-/// committed plain snapshot without acquiring another lifecycle lease.
-pub(crate) fn frozen_roots(
-    directory: &std::path::Path,
-) -> Result<std::collections::BTreeMap<String, String>> {
-    use anyhow::Context;
-    let store = crate::FileStore::new(directory);
-    ensure!(
-        !directory.join("current.sqlite3").try_exists()?,
-        crate::index::IncompatibleIndex
-    );
-    let scope = database::owned_scope(directory)?;
-    let path = directory.join(crate::index::DATABASE_FILE);
-    ensure!(path.try_exists()?, "current relocation index missing");
-    crate::managed_collection::reject_file_aliases(&path, &std::fs::symlink_metadata(&path)?)?;
-    let read = store.plain_read()?;
-    ensure!(
-        store.collection_id()? == scope.collection
-            && read.scope() == &scope
-            && read.reader().meta(plain::SCOPE_KEY)? == Some(serde_json::to_vec(&scope)?),
-        "foreign or noncanonical current head"
-    );
-    let state = read
-        .collection_state()?
-        .context("current relocation configuration missing")?;
-    let mut roots = crate::roots::RootConfig::load(directory, &scope.root)?.roots;
-    roots.insert(String::new(), scope.root);
-    for (alias, path) in state.configuration.roots {
-        roots.insert(format!("published:{alias}"), path);
-    }
-    Ok(roots)
 }
 
 #[cfg(test)]

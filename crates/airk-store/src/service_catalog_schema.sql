@@ -252,8 +252,13 @@ CREATE TABLE index_definitions(
  CHECK(active_registration IS NULL OR active_registration=legacy_binding),
  CHECK((policy_epoch=0 AND policy_digest IS NULL) OR (policy_epoch>0 AND policy_digest IS NOT NULL)),
  UNIQUE(data_root,namespace,collection)) WITHOUT ROWID;
-CREATE TRIGGER index_definition_identity BEFORE UPDATE OF id,legacy_binding,backing_root,data_root,namespace,collection ON index_definitions
+CREATE TRIGGER index_definition_identity BEFORE UPDATE OF id,backing_root,namespace,collection ON index_definitions
  BEGIN SELECT RAISE(ABORT,'index backing identity is immutable'); END;
+-- A reviewed move gives an index another storage folder. The registration names
+-- its storage, so both change together, and never at the same source revision.
+CREATE TRIGGER index_definition_storage BEFORE UPDATE OF legacy_binding,data_root ON index_definitions
+ WHEN NEW.legacy_binding=OLD.legacy_binding OR NEW.data_root=OLD.data_root OR NEW.source_revision<=OLD.source_revision
+ BEGIN SELECT RAISE(ABORT,'index storage changes only with a move'); END;
 
 CREATE TABLE index_sources(
  id TEXT PRIMARY KEY CHECK(substr(id,1,4)='src_' AND length(id)=36 AND substr(id,5) NOT GLOB '*[^0-9a-f]*'),

@@ -1,107 +1,79 @@
 // SPDX-License-Identifier: Apache-2.0
-// Capture the installed browser Workbench for the fixture project through private Edge over CDP.
+// Captures Admin and the Workbench of an installed AIRK in a private Chromium,
+// with the fictional payout folder. capture.py starts it with one JSON file:
+// signInAirk, fixtureRoot, folder, query, file, forbidden and staging.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { openPrivateEdge, privateContext } from '../integrated-suite/browser-edge.mjs';
-import { mintBrowserEntry, navigateEntry, withoutEntry } from '../integrated-suite/browser-signin.mjs';
-import { browserStep, command, HarnessFailure } from '../integrated-suite/browser-common.mjs';
-import { searchWorkbench } from '../integrated-suite/browser-workbench.mjs';
+import { createInterface } from 'node:readline';
+import { pathToFileURL } from 'node:url';
+import { person } from '../../packages/admin/test/person.mjs';
+import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
+import { adminSteps } from '../ui-review/admin-steps.mjs';
+import { workbenchSteps } from '../ui-review/workbench-steps.mjs';
 import visibleText from './visibleText.cjs';
 
-async function shoot(page, input, surface, name) {
-  await browserStep(surface + ' fonts', () => page.evaluate(() => document.fonts.ready));
-  const text = await browserStep(surface + ' privacy guard', () => page.evaluate(visibleText.captureText));
-  visibleText.assertPublicText(text, input.forbidden, surface);
-  await browserStep(surface + ' screenshot', () => page.screenshot({path:join(input.staging,name),type:'png'}));
-}
+const { assertPublicText, captureText } = visibleText;
+const ENTRY = /^http:\/\/127\.0\.0\.1:[1-9][0-9]*\/admin\/enter\?l=[a-f0-9]{64}$/;
+/** The sign-in proof never reaches a file or a message. */
+const withoutEntry = value => String(value).replace(/\/admin\/enter\?[^\s"'<>]*/g, '/admin/enter');
 
-async function retainFailure(page, directory) {
-  let snapshot;
+/** One sign-in address of the test-support client, which waits until the browser has used it. */
+async function withEntry(airk, cwd, use) {
+  const client = spawn(airk, ['--test-browser-entry', 'open'], { cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  const lines = createInterface({ input: client.stdout }), closed = once(client, 'close');
   try {
-    snapshot = await browserStep('Read the failed web capture page', () => page.evaluate(() => ({
-      text: document.body?.innerText ?? '',
-      dom: document.documentElement.outerHTML,
-    })), 5_000);
-  } catch (cause) {
-    const unavailable = 'Page observation unavailable. ' + withoutEntry(cause.message);
-    snapshot = {text:unavailable,dom:unavailable};
-  }
-  await browserStep('Retain private web failure evidence', () => Promise.all([
-    writeFile(join(directory,'web-failure.txt'),withoutEntry(snapshot.text),{flag:'wx'}),
-    writeFile(join(directory,'web-failure.html'),withoutEntry(snapshot.dom),{flag:'wx'}),
-  ]));
+    const [entry] = await Promise.race([once(lines, 'line', { signal: AbortSignal.timeout(30_000) }), closed.then(() => [])]);
+    assert.ok(ENTRY.test(entry ?? ''), 'The test-support client gave no sign-in address');
+    await use(entry);
+  } finally { lines.close(); client.kill(); await closed; }
 }
 
-async function openProjectPage(page, path) {
-  const reply = await browserStep('Open ' + path.pathname, () => page.goto(path.href,{waitUntil:'domcontentloaded'}));
-  if (!reply?.ok() || page.url() !== path.href) {
-    throw new HarnessFailure('Could not open the expected fixture route ' + path.pathname + ' (HTTP ' + (reply?.status() ?? 'unknown') + ')');
+/** `open` brings the signed-in browser to Admin. */
+export async function captureWeb(browser, input, open) {
+  const user = person(browser), admin = adminSteps(user), work = workbenchSteps(user, browser), saved = [];
+  async function shoot(name) {
+    await browser.evaluate('document.fonts.ready.then(() => true)');
+    const clean = async () => assertPublicText(await browser.evaluate(`(${captureText})()`), input.forbidden, name, [input.fixtureRoot]);
+    await clean();
+    const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
+    await clean();
+    await writeFile(join(input.staging, name), Buffer.from(data, 'base64'), { flag: 'wx' });
+    saved.push(name);
   }
-}
-
-export async function captureWebScreenshots(page, input, signIn) {
-  const {origin, project, projectName, index, query, staging} = input;
   try {
-    if (!/^prj_[a-f0-9]{32}$/.test(project) || !/^payout-demo-[a-f0-9]{6}$/.test(projectName)) {
-      throw new HarnessFailure('Web captures require the exact disposable fixture project');
-    }
-    const base = '/admin/spaces/' + project;
-    await browserStep('Set browser light appearance', () => page.emulateMedia({colorScheme:'light'}));
-    await browserStep('Sign in to the private Admin page', signIn, 25_000);
-    await openProjectPage(page, new URL(base + '/manage/overview',origin));
-    const folders = page.getByRole('region',{name:'Folders in this project',exact:true})
-      .filter({has:page.getByRole('heading',{name:projectName,exact:true,level:2})});
-    await browserStep('Wait for the fixture project folders', () => folders.waitFor({state:'visible'}));
-
-    await openProjectPage(page, new URL(base + '/manage/records',origin));
-    const records = page.getByRole('region',{name:'Browse project records',exact:true});
-    await browserStep('Show the installed project Records page', () => records.waitFor({state:'visible'}));
-    await browserStep('Scroll to the fixture records', () => records.evaluate(el => el.scrollIntoView({block:'start'})));
-    await shoot(page,input,'Admin project Records','airk-admin-web.png');
-
-    await openProjectPage(page, new URL(base + '/workbench/search',origin));
-    const c = {page,record:async () => null,capture:async () => {}};
-    await browserStep('Search the fixture in Workbench', () => searchWorkbench(c,
-      {id:'fixture',query},{member:index,compare:false}),30_000);
-    await browserStep('Wait for the fixture payout source', () => page.getByText('payout_export.py').first().waitFor({state:'visible'}));
-    await browserStep('Collapse the fixture project tree', () => page.locator('.wk-project-tree details[open]')
-      .evaluateAll(branches => { for (const branch of branches) branch.open = false; }));
-    await shoot(page,input,'Workbench web','airk-workbench-web.png');
-  } catch (cause) {
-    try { await retainFailure(page,dirname(staging)); }
-    catch (error) { console.error('Could not retain private web failure evidence. ' + withoutEntry(error.message)); }
-    throw cause;
+    await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    await open();
+    await user.see(`location.pathname !== '/admin/enter'`);
+    await admin.page('Admin');
+    await user.see(`[...document.querySelectorAll('.card h3')].some(node => node.innerText.startsWith(${JSON.stringify(input.folder)}) && node.innerText.includes('Ready'))`);
+    await shoot('airk-admin-web.png');
+    await admin.page('Workbench');
+    await user.see(`document.querySelector('.ev')`);
+    if (await browser.evaluate(`document.querySelector('.ev-where-name strong')?.innerText`) !== input.folder) await work.choose(input.folder);
+    await work.find(input.query);
+    await work.see(input.file);
+    await shoot('airk-workbench-web.png');
+    return saved;
+  } catch (error) {
+    // The run folder is private. It keeps what the page showed.
+    const shown = await browser.evaluate('document.body.innerText').catch(cause => `The page could not be read. ${cause.message}`);
+    await writeFile(join(dirname(input.staging), 'web-failure.txt'), withoutEntry(shown), { flag: 'wx' });
+    throw Error(withoutEntry(error.message));
   }
 }
 
-async function main() {
-  const input = JSON.parse(await readFile(process.argv[2],'utf8'));
-  const forbidden = JSON.parse(await readFile(input.forbidden,'utf8'));
-  const bookmark = await command(input.airk,['admin','url','--page','overview','--output','json'],input.fixtureRoot);
-  if (bookmark.code !== 0) throw new HarnessFailure('Installed AIRK did not report its Admin address');
-  const origin = new URL(JSON.parse(bookmark.stdout).url).origin;
-  if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/.test(origin)) throw new HarnessFailure('Admin is not on IPv4 loopback');
-
-  const edge = await openPrivateEdge({profile:input.profile, edge:input.edge});
-  let context, ticket;
+async function main(file) {
+  const input = JSON.parse(await readFile(file, 'utf8'));
+  input.forbidden = JSON.parse(await readFile(input.forbidden, 'utf8'));
+  const browser = await browserHarness();
   try {
-    context = await browserStep('Open the private Edge context', () => privateContext(edge.browser,origin,{denyTurn:true}));
-    const page = await browserStep('Open the private Edge page', () => context.newPage());
-    await captureWebScreenshots(page,{...input,origin,forbidden},async () => {
-      ticket = await mintBrowserEntry({signInAirk:input.signInAirk,origin,cwd:input.fixtureRoot},'admin');
-      await navigateEntry(page,ticket.entry,origin);
+    await withEntry(input.signInAirk, input.fixtureRoot, async entry => {
+      await captureWeb(browser, input, () => browser.call('Page.navigate', { url: entry }));
     });
-  } finally {
-    try {
-      try {
-        if (context) await browserStep('Close the private Edge context', () => context.close(),12_000);
-      } finally {
-        if (ticket) await browserStep('Close the browser entry process', () => ticket.close());
-      }
-    } finally {
-      await edge.close();
-    }
-  }
+  } finally { await browser.close(); }
 }
-
-if (import.meta.main) await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv[2]);

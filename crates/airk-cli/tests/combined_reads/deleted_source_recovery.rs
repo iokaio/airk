@@ -47,6 +47,7 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
     let retirement = policy_draft(&f, 232, SourceMutationSelection::RetireIndex).await?;
     let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     apply_policy(&f, &retirement).await?;
+    purge_retained_index(&f, 234).await?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         if ServiceRegistry::open_saved(&f.control)?.project_was_removed(old.binding)? {
@@ -97,6 +98,7 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
         collection: "fresh-api-only".into(),
         additional_roots: vec![],
         setup_watch: false,
+        exclusions: vec![],
     };
     let response = crate::common::registry::request(
         &f.control,
@@ -501,6 +503,7 @@ async fn deleted_ancestor_case(data_lost: bool, policy_bearing: bool) -> Result<
         evidence.index.tombstone && evidence.index.backing == registration,
         "retirement changed the selected backing"
     );
+    purge_retained_index(&f, 145).await?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         let registry = ServiceRegistry::open_saved(&f.control)?;
@@ -684,6 +687,7 @@ async fn post_p14_individual_file_removal_keeps_healthy_index_and_reconciles_ret
     let retirement = policy_draft(&f, 153, SourceMutationSelection::RetireIndex).await?;
     let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     apply_policy(&f, &retirement).await?;
+    purge_retained_index(&f, 154).await?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         if ServiceRegistry::open_saved(&f.control)?
@@ -814,6 +818,7 @@ async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_h
     let retirement = policy_draft(&f, 162, SourceMutationSelection::RetireIndex).await?;
     let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     apply_policy(&f, &retirement).await?;
+    purge_retained_index(&f, 163).await?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         let registry = ServiceRegistry::open_saved(&f.control)?;
@@ -1496,6 +1501,7 @@ async fn retire_and_check_fixed_window(
     );
     let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     apply_policy(f, &retirement).await?;
+    purge_retained_index(f, 224).await?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         let registry = ServiceRegistry::open_saved(&f.control)?;
@@ -1758,6 +1764,7 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
         collection: "disposable-registry".into(),
         additional_roots: vec![],
         setup_watch: false,
+        exclusions: vec![],
     };
     let response = crate::common::registry::request(
         &f.control,
@@ -1855,6 +1862,8 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
         }
     }
     assert_eq!(published_sibling_search(&f).await?, healthy_before);
+    // The restart has to finish the deletion that this purge begins.
+    purge_retained_index(&f, 216).await?;
     request_deletion_shutdown(&f).await?;
     stop(service).await??;
 

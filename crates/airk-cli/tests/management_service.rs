@@ -87,20 +87,6 @@ impl Browser {
         )
     }
 
-    fn call_in_project(
-        &self,
-        project: airk_core::index_catalog::QueryProjectId,
-        operation: &str,
-        value: &Value,
-    ) -> Result<(u16, Option<Value>)> {
-        self.call_at(
-            &format!("/admin/api/v1/spaces/{project}/call/{operation}"),
-            value,
-            true,
-            &self.bearer,
-        )
-    }
-
     fn call_at(
         &self,
         path: &str,
@@ -625,10 +611,6 @@ fn project_log_parity(
     let (status, ungranted) = editor.call(operation, &read(project))?;
     assert_eq!(status, 409);
     assert_eq!(ungranted["error"]["code"], "admin_scope_not_granted");
-    assert_eq!(
-        browser.call(operation, &read(project), true)?,
-        (status, Some(ungranted))
-    );
 
     assert_eq!(editor.call("search.select_scope", &grant)?.0, 200);
 
@@ -678,22 +660,19 @@ fn project_log_parity(
         editor.call(operation, &read(project))?,
         (200, expected.clone())
     );
-    assert_eq!(
-        browser.call_in_project(scope.project_id, operation, &read(project))?,
-        (200, Some(expected.clone()))
-    );
+    let (status, unknown) = browser.call(operation, &read(project), true)?;
+    let unknown = unknown.context("the browser got no refusal")?;
+    assert_eq!(status, 404, "{unknown}");
+    assert_eq!(unknown["error"]["code"], "admin_operation_unknown");
+    assert!(unknown.get("result").is_none());
 
     let (status, outside) = editor.call(operation, &read(other))?;
     assert_eq!(status, 409);
     assert_eq!(outside["error"]["code"], "scoped_read_unavailable");
     assert!(outside.get("result").is_none());
-    assert_eq!(
-        browser.call_in_project(scope.project_id, operation, &read(other))?,
-        (status, Some(outside))
-    );
 
     // A real registry writer owns the WAL write lock throughout these calls.
-    // All four readers must deliver the same previously committed log page.
+    // All three readers must deliver the same previously committed log page.
     let writer = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
     let mode: String = writer.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
     assert_eq!(mode, "wal");
@@ -702,10 +681,6 @@ fn project_log_parity(
     assert_eq!(
         serde_json::to_value(service.request(method()?)?)?,
         expected_result
-    );
-    assert_eq!(
-        browser.call_in_project(scope.project_id, operation, &read(project))?,
-        (200, Some(expected.clone()))
     );
     assert_eq!(editor.call(operation, &read(project))?, (200, expected));
     assert_eq!(public(control, &command)?, expected_page);
@@ -911,13 +886,23 @@ fn recovery_parity(
     let plan = observe(service, browser, editor, "recovery.plan", &request)?;
     assert_eq!(plan["plan"]["id"], id);
     assert_eq!(plan["plan"]["operation"], "verify");
-    let items = observe(
-        service,
-        browser,
-        editor,
-        "recovery.plan_items",
-        &json!({"plan_items":{"id":id,"after":null,"limit":1}}),
-    )?;
+    // The worker reports its last progress after the plan is ready. The item is
+    // compared once that report is in it, because each read shows what is stored.
+    let request = json!({"plan_items":{"id":id,"after":null,"limit":1}});
+    loop {
+        let page =
+            serde_json::to_value(service.request(serde_json::from_value(request.clone())?)?)?;
+        let progress = &page["page"]["items"][0]["progress"]["progress"];
+        if progress["phase"] == "finished" {
+            break;
+        }
+        ensure!(
+            Instant::now() < until,
+            "the verification never reported its end: {progress}"
+        );
+        thread::yield_now();
+    }
+    let items = observe(service, browser, editor, "recovery.plan_items", &request)?;
     assert_eq!(items["page"]["items"][0]["project"], json!(binding));
     Ok(())
 }

@@ -41,12 +41,12 @@ history. It may be used once during its 60-second lifetime. The service sends
 omits its URL from logs. If the cookie is missing or invalid, navigation returns
 a static 401 page with the exact `airk open` command and a copy button.
 
-Under decision 142, **Sign out** expires the cookie for this browser profile.
-All AIRK tabs using it need `airk open` for protected requests again. Success
-returns 204 with the original cookie name, path and attributes and `Max-Age=0`.
-An admission refusal sets no cookie. The service keeps its secret, other browser
-profiles keep their cookies, and Bearer clients, MCP and work already accepted
-continue normally.
+**Updated for 1.10.** **Sign out all browsers** ends the cookies of every
+browser of the account, and each needs `airk open` again. The service keeps its
+secret, and Bearer clients, MCP and running work continue normally. The HTTP
+contract (`crates/airk-https/src/admin_plane/CONTRACT.md`) states the replies.
+In 1.9 a sign-out expired the cookie of one browser profile only (decision
+142).
 
 The MCP and tool listener routes keep their tokenless agent session. They
 require the same-account socket peer and apply `Sec-Fetch-Site`,

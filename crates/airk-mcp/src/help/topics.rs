@@ -7,8 +7,8 @@ pub(super) const TOPICS: &[Topic] = &[
         id: "overview",
         title: "What AIRK does",
         text: r#"AIRK indexes local code and documents so you can find passages and open their original locations. Each passage identifies the indexed revision. AIRK reads the original files and stores its index separately.
-The local service hosts indexes and watches source folders. The browser and VS Code provide Management, Workbench and Help. Use Management to configure indexes and clients, and Workbench to read evidence or reopen saved records.
-Ask a question in Help before choosing a project. If the local service is unavailable, browse the installed release guides."#,
+The local service builds the indexes and watches the source folders. The browser and VS Code show Workbench for reading evidence, and Folders, Groups, Agent setup and Diagnostics for managing AIRK. The terminal and connected agents read the same evidence.
+Help needs no folder and no running service."#,
     },
     Topic {
         id: "topics",
@@ -20,19 +20,13 @@ Ask a question in Help before choosing a project. If the local service is unavai
         title: "CLI scope and invocation",
         text: r#"Use `airk --help` to list public commands or append `--help` to a command for its options. Name the folder or group with `--in` when you request evidence.
 Run `airk help --all` for every command and guide. Help needs no folder and no running service. Use `airk overview`, `airk search`, `airk map`, `airk read` and `airk verify` to inspect indexed evidence, and add `--json` for one complete JSON document.
-A read or a change can start an exited service if the installed pair is verified. A saved Stop stays in effect until you start it. Version, status checks and `airk doctor` leave a stopped service alone. If you lose a change's reply, run `airk doctor --request` with its request ID before trying again."#,
+A read or a change can start an exited service if the installed pair is verified. A saved Stop stays in effect until you start it. Version, status checks and `airk doctor` leave a stopped service alone. If you lose a change's reply, run `airk doctor --request` with its request ID before trying again.
+`airk version` shows the versions of the command and of the installation. `airk completion <shell>` prints a completion script for PowerShell, bash, zsh or fish."#,
     },
     Topic {
         id: "commands",
         title: "Public CLI command catalog",
         text: "The command paths come from the current AIRK parser. Read an exact command's help for its current flags, defaults and requirements.",
-    },
-    Topic {
-        id: "mcp",
-        title: "MCP connections and response modes",
-        text: r#"Agents connect to the local HTTP tool address at `127.0.0.1`. The address takes no token and there is no certificate to trust. A local program can reach the service without a credential helper.
-To read a folder, the agent uses the index or set chosen when it was connected, or the default for its open workspace folder. If neither is set, connect again with the intended folders or save a workspace default.
-The connection offers `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document`. Reconnect if the client still shows an older catalog. Detailed replies include source locations, scope, coverage and readiness."#,
     },
     Topic {
         id: "tools",
@@ -43,9 +37,9 @@ The terminal does not call these tools. Its own commands read the same indexed e
     Topic {
         id: "glossary",
         title: "Terminology",
-        text: r#"An index holds searchable evidence from selected folders. An index set groups indexes under a name. Removing a set leaves the indexes it grouped. An indexed revision identifies the searchable evidence at the time AIRK published it.
-The service manages indexes. Search coverage shows which folders supplied evidence. Freshness says whether an index accounts for the saved files in its folder, and when that was last checked. Check the original file when it matters whether one passage is current.
-An overview says what a folder or a group holds, with citations. Covering tests are files that reference or exercise a piece of code. Agent settings control which tools and observations are available.
-A receipt records an action's observed outcome. If AIRK could not confirm a change, check the original request before repeating it."#,
+        text: r#"An index is the searchable copy of one folder. A group is a name for several folders, or for parts of them. Deleting a group keeps its folders and their indexes. An indexed revision identifies the evidence at the time when AIRK published it.
+The service builds the indexes and answers every reader. Coverage shows which folders supplied evidence. Freshness says whether an index accounts for the saved files in its folder, and when that was last checked. A citation names a passage, its location and its revision, so that you can verify it later.
+A project overview describes what a folder or group contains. A change map shows what a change touches. A skill is a guide that an agent can follow.
+A preview shows a change before anything happens. A receipt records what the change did. If AIRK could not confirm a change, check the original request before you repeat it."#,
     },
 ];

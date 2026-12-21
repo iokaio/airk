@@ -262,9 +262,27 @@ pub struct IndexDefinition {
     /// digest input is the pre-U105 one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// What is still stored of a removed folder's index. Left out for every
+    /// folder that is not removed, and once nothing is left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_data: Option<RemovedIndexData>,
+}
+
+/// The index files of a removed folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovedIndexData {
+    /// Kept until the user purges them.
+    Retained,
+    /// Being deleted.
+    Purging,
 }
 impl IndexDefinition {
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.tombstone || self.index_data.is_none(),
+            "only a removed folder can have retained index files"
+        );
         label(&self.name)?;
         description(self.description.as_deref())?;
         self.backing.validate()

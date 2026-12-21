@@ -3,7 +3,7 @@
 use crate::contract::{ErrorLine, ExitClass};
 use airk_core::service_http::EndpointDescriptor;
 use airk_ipc::{
-    http_access::{self, LaunchReply, LaunchRequest},
+    http_access::{self, LaunchReply, LaunchRequest, MAX_LAUNCH_BODY, Opening},
     tcp_peer,
 };
 use std::{
@@ -29,6 +29,7 @@ pub(super) fn url(
     control: &Path,
     endpoint: &EndpointDescriptor,
     target: &str,
+    opening: Option<&Opening>,
 ) -> Result<String, ErrorLine> {
     let failure = || {
         ErrorLine::new(
@@ -40,9 +41,10 @@ pub(super) fn url(
     };
     let body = serde_json::to_vec(&LaunchRequest {
         target: target.into(),
+        opening: opening.cloned(),
     })
     .map_err(|_| failure())?;
-    if body.len() > 512 {
+    if body.len() as u64 > MAX_LAUNCH_BODY {
         return Err(failure());
     }
     let bytes = post(

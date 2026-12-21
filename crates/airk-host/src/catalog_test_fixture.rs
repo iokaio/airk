@@ -169,6 +169,8 @@ pub fn reviewed_folder(
         registration: registration.clone(),
         sources: sources.clone(),
         setup_watch: false,
+        exclusions: vec![],
+        moves: None,
     };
     let reserved = registry.reserve_index_setup(&request)?;
     let native = NativeIndexPreparation::from_validated_native_review(
@@ -200,7 +202,9 @@ pub fn reviewed_folder(
                 .digest,
             expected_catalog_revision: prepared.catalog_revision,
             expected_source_revision: prepared.source_revision,
+            exclusions: None,
         },
+        None,
     )?;
     Ok(ReviewedFolder {
         index_id: ready.index_id,

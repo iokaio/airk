@@ -11,7 +11,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact
 import { PageVisible } from './pageVisibility';
 import { currentSession } from './session';
 import { call, type CallResult } from './api';
-import { body, OPS } from './operations';
+import { body, CALLS } from './operations';
 import { presentError } from '../../ui/src/errorCatalog';
 
 export type FolderEntry = {
@@ -64,7 +64,7 @@ export function listingOf(result: CallResult): { listing: FolderListing } | { er
 }
 
 export async function browse(path: string | null, showHidden: boolean, after: string | null) {
-  return listingOf(await call(OPS.filesBrowse, body.folderBrowse(path, showHidden, after)));
+  return listingOf(await call(CALLS.filesBrowse, body.folderBrowse(path, showHidden, after)));
 }
 
 /** Show enough of a named folder to distinguish it from the other visible choices. */

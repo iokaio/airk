@@ -6,11 +6,6 @@ use contract::{EventStreamRequest, StreamLine, StreamResync};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
-mod workbench_stream;
-use contract::workbench_events::{WorkbenchStreamLine, WorkbenchStreamResync};
-use workbench_stream::Watch;
-pub(super) use workbench_stream::open_workbench;
-
 pub(super) type Wait = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 struct Permit {
@@ -40,34 +35,23 @@ impl Drop for Permit {
     }
 }
 
-enum StreamEnd {
-    Management(StreamResync),
-    Workbench(WorkbenchStreamResync),
-}
+type Terminal = Arc<Mutex<Option<StreamResync>>>;
 
-type Terminal = Arc<Mutex<Option<StreamEnd>>>;
-
-fn record_terminal(terminal: &Terminal, reason: StreamEnd) {
+fn record_terminal(terminal: &Terminal, reason: StreamResync) {
     terminal
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .get_or_insert(reason);
 }
 
-impl StreamEnd {
-    fn frame(self) -> Frame<Bytes> {
-        Frame::data(match self {
-            Self::Management(reason) => line(StreamLine::Resync { reason }),
-            Self::Workbench(reason) => line(WorkbenchStreamLine::Resync { reason }),
-        })
-    }
+fn resync(reason: StreamResync) -> Frame<Bytes> {
+    Frame::data(line(StreamLine::Resync { reason }))
 }
 
 struct StreamBody {
     receiver: mpsc::Receiver<Bytes>,
     queued: Arc<AtomicUsize>,
     terminal: Terminal,
-    workbench: Option<Watch>,
     permit: Option<Permit>,
     clock: Clock,
     task: tokio::task::AbortHandle,
@@ -81,19 +65,15 @@ fn line(line: impl serde::Serialize) -> Bytes {
 }
 
 impl StreamBody {
-    fn revocation(&self) -> Option<StreamEnd> {
+    fn revocation(&self) -> Option<StreamResync> {
         let permit = self.permit.as_ref()?;
         guarded(&permit.secrets, permit.selection.as_ref())
             .sessions
             .stream_live(&permit.cookie, (self.clock)());
-        let state = permit.lease.load(Ordering::SeqCst);
-        if let Some(watch) = &self.workbench {
-            return watch.end(state).map(StreamEnd::Workbench);
-        }
-        match state {
-            1 => Some(StreamEnd::Management(StreamResync::SessionExpired)),
-            2 => Some(StreamEnd::Management(StreamResync::SessionEnded)),
-            3 => Some(StreamEnd::Management(StreamResync::ServiceRestarted)),
+        match permit.lease.load(Ordering::SeqCst) {
+            1 => Some(StreamResync::SessionExpired),
+            2 => Some(StreamResync::SessionEnded),
+            3 => Some(StreamResync::ServiceRestarted),
             _ => None,
         }
     }
@@ -117,7 +97,7 @@ impl Body for StreamBody {
                 self.task.abort();
                 self.receiver.close();
                 self.stage = 2;
-                return Poll::Ready(Some(Ok(reason.frame())));
+                return Poll::Ready(Some(Ok(resync(reason))));
             }
             match received {
                 Poll::Ready(Some(bytes)) => {
@@ -133,7 +113,7 @@ impl Body for StreamBody {
                         .take();
                     if let Some(reason) = reason {
                         self.stage = 2;
-                        return Poll::Ready(Some(Ok(reason.frame())));
+                        return Poll::Ready(Some(Ok(resync(reason))));
                     }
                 }
             }
@@ -215,7 +195,6 @@ pub(super) fn open(
         receiver,
         queued,
         terminal,
-        workbench: None,
         permit: Some(permit),
         clock: plane.clock.clone(),
         task: task.abort_handle(),
@@ -246,7 +225,7 @@ struct Source {
 
 impl Source {
     fn stop(&self, reason: StreamResync) {
-        record_terminal(&self.terminal, StreamEnd::Management(reason));
+        record_terminal(&self.terminal, reason);
     }
     fn live(&self) -> bool {
         guarded(&self.secrets, self.selection.as_ref())

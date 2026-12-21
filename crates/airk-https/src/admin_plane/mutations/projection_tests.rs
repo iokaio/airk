@@ -163,6 +163,8 @@ fn r18_actual_setup_review_apply_receipt_and_unknown_preserve_public_evidence() 
             owner: true,
         }],
         setup_watch: false,
+        exclusions: vec![],
+        moves: None,
     };
     let request_digest = request.identity().unwrap();
     let draft = IndexSetupDraft::new(

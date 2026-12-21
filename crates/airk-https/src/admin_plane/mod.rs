@@ -4,6 +4,7 @@ mod access;
 mod assets;
 mod confirm;
 mod events;
+mod evidence;
 mod local;
 mod mutations;
 mod native;
@@ -12,16 +13,16 @@ mod peer;
 mod secrets;
 #[cfg(test)]
 mod tests;
-mod workbench;
 
 #[cfg(test)]
 pub(crate) use access::TEST_SECRET;
 /// The embedded admin bundle's I4 digests `(inventory, bundle)` (split Phase 7).
 pub use assets::digests as embedded_asset_digests;
-pub use local::{BrowserCatalog, BrowserWorkbench};
+pub use evidence::{BrowserEvidence, BrowserEvidenceRead};
+pub(crate) use evidence::{ReplyDelivery, SessionHolds};
+pub use local::BrowserCatalog;
 pub use native::{NativeDelivery, NativeDispatch, NativeDispatchCheck, NativeServiceLive};
 pub(crate) use peer::ConnectionPeer;
-pub use workbench::{BrowserEventSource, WorkbenchEventSource, WorkbenchRead};
 
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
@@ -93,7 +94,6 @@ pub struct SelectionAuthority {
 pub enum SelectedReadCaller {
     Browser,
     BrowserIndexStatus,
-    BrowserDetail(airk_core::workbench_records::reads::WorkReadRef),
     NativeOwner,
 }
 
@@ -153,7 +153,6 @@ impl Drop for AdminRequestPermit {
 #[derive(Clone)]
 pub struct AdminPlane {
     dispatch: Dispatch,
-    usage_document: Option<Dispatch>,
     instance: Incarnation,
     clock: Clock,
     random: Random,
@@ -167,11 +166,9 @@ pub struct AdminPlane {
     /// Without it a search under an A2 grant answers `not_yet_served`.
     selection_reader: Option<SelectionReader>,
     scoped_log_reader: Option<ScopedLogReader>,
-    scoped_log_catalog: Option<BrowserCatalog>,
     browser_access: access::BrowserAccess,
     browser_catalog: Option<BrowserCatalog>,
-    browser_workbench: Option<BrowserWorkbench>,
-    browser_event_source: Option<BrowserEventSource>,
+    browser_evidence: Option<BrowserEvidence>,
     delivery_guard_factory: Option<airk_mcp::read_attempt::ReadDeliveryGuardFactory>,
     read_parent: Option<airk_mcp::read_attempt::ReadAttemptContext>,
 }
@@ -301,7 +298,6 @@ impl AdminPlane {
     ) -> Self {
         Self {
             dispatch,
-            usage_document: None,
             instance,
             clock,
             random,
@@ -317,20 +313,12 @@ impl AdminPlane {
             selection: None,
             selection_reader: None,
             scoped_log_reader: None,
-            scoped_log_catalog: None,
             browser_access: access::BrowserAccess::default(),
             browser_catalog: None,
-            browser_workbench: None,
-            browser_event_source: None,
+            browser_evidence: None,
             delivery_guard_factory: None,
             read_parent: None,
         }
-    }
-
-    /// Use the instance's canonical UsageDocument handler without an I1 hop.
-    pub fn with_usage_document(mut self, dispatch: Dispatch) -> Self {
-        self.usage_document = Some(dispatch);
-        self
     }
 
     /// Internal service policy factory; no browser or native request can supply it.
@@ -352,13 +340,8 @@ impl AdminPlane {
     }
 
     /// Serve searches under A2 grants (selection authority S2).
-    pub fn with_scoped_log_reader(
-        mut self,
-        reader: ScopedLogReader,
-        catalog: BrowserCatalog,
-    ) -> Self {
+    pub fn with_scoped_log_reader(mut self, reader: ScopedLogReader) -> Self {
         self.scoped_log_reader = Some(reader);
-        self.scoped_log_catalog = Some(catalog);
         self
     }
 
@@ -430,74 +413,67 @@ impl AdminPlane {
             contract::PathMatch::Route { route } => Some(route),
             _ => None,
         };
-        let scoped = contract::local::route(&facts.target);
         let launch = facts.target == airk_ipc::http_access::LAUNCH_PATH;
         let enter = request.uri().path() == airk_ipc::http_access::ENTER_PATH;
         let is_api = if launch || enter {
             Some(launch)
         } else {
-            scoped
-                .as_ref()
-                .map(contract::local::LocalRoute::is_api)
-                .or_else(|| route.as_ref().map(Route::is_api))
+            route.as_ref().map(Route::is_api)
         };
         let transport = local::transport_facts(&facts, request.uri(), peer.as_ref());
         if let Err(code) = contract::local::admit_transport(&transport, is_api) {
             return refusal(code);
         }
-        let secret = match self.browser_access.secret().await {
-            Ok(secret) => secret,
+        if enter {
+            return self.browser_access.enter(request.uri(), &self.clock).await;
+        }
+        let access = match self.browser_access.access().await {
+            Ok(access) => access,
             Err(code) => return refusal(code),
         };
-        if enter {
-            return self.browser_access.enter(request.uri(), &secret);
-        }
-        let credential = access::credential(request.headers(), &secret);
+        let credential = access::credential(request.headers(), &access, (self.clock)());
         if launch {
             return if draining {
                 refusal(AdminCode::ServiceDraining)
             } else if credential == Ok(access::Credential::Bearer) {
                 self.browser_access
-                    .launch(request.into_body(), &secret)
+                    .launch(request.into_body(), &access.token)
                     .await
             } else {
                 refusal(AdminCode::AdminBearerRefused)
             };
         }
-        if let Err(code) = credential {
-            return if !request.headers().contains_key(http::header::AUTHORIZATION)
-                && access::is_bookmark(&facts.target)
-            {
-                access::locked(&facts.target)
-            } else {
-                refusal(code)
-            };
-        }
-        if matches!(scoped, Some(contract::local::LocalRoute::Logout)) {
-            return if credential == Ok(access::Credential::Cookie) {
-                access::logout(request.into_body()).await
-            } else {
-                refusal(AdminCode::AdminSessionInvalid)
-            };
-        }
-        if facts.target.starts_with("/admin/spaces/")
-            || facts.target.starts_with("/admin/api/v1/spaces/")
-            || matches!(
-                scoped,
-                Some(contract::local::LocalRoute::Call {
-                    operation: contract::local::RESULT_EXPORT_OPERATION,
-                    ..
-                })
-            )
-        {
-            let (Some(peer), Some(scoped)) = (peer.as_ref(), scoped) else {
-                return refusal(AdminCode::AdminPeerRefused);
-            };
-            return self.handle_project(request, peer, scoped, draining).await;
-        }
         let Some(route) = route else {
             return refusal(AdminCode::AdminNotFound);
         };
+        let session = match (credential, &route) {
+            (Ok(access::Credential::Bearer), _) => None,
+            (Ok(access::Credential::Cookie(cookie)), _) => {
+                Some(self.browser_access.watch(cookie, &self.clock))
+            }
+            // A browser that has just signed out has no cookie left. It may ask
+            // again that the sign-out is saved.
+            (Err(AdminCode::AdminSessionInvalid), Route::Logout) => {
+                return self.browser_access.logout(request.into_body(), None).await;
+            }
+            // Nothing of the old address is served or carried over.
+            (Err(_), Route::Retired) => return respond_retired(),
+            (Err(_), Route::Page { page })
+                if !request.headers().contains_key(http::header::AUTHORIZATION) =>
+            {
+                return access::locked(*page);
+            }
+            (Err(code), _) => return refusal(code),
+        };
+        if route == Route::Logout {
+            return match &session {
+                Some(session) => {
+                    let body = request.into_body();
+                    self.browser_access.logout(body, Some(session)).await
+                }
+                None => refusal(AdminCode::AdminSessionInvalid),
+            };
+        }
         if draining && route.is_api() {
             return refusal(AdminCode::ServiceDraining);
         }
@@ -510,14 +486,9 @@ impl AdminPlane {
             None
         };
         match route {
-            Route::Redirect | Route::Shell => {
-                let mut response = respond(308, ResponseKind::Redirect, None, Bytes::new());
-                response.headers_mut().insert(
-                    http::header::LOCATION,
-                    http::HeaderValue::from_static(contract::local::PROJECT_PICKER),
-                );
-                response
-            }
+            Route::Page { .. } => static_asset(assets::SHELL, ResponseKind::Shell),
+            Route::Retired => respond_retired(),
+            Route::Logout => refusal(AdminCode::AdminInternal),
             Route::Asset { name } => static_asset(&name, ResponseKind::Asset),
             Route::Call { operation }
                 if operation == contract::local::CLIENT_INVENTORY_OPERATION =>
@@ -534,6 +505,36 @@ impl AdminPlane {
                 match read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await {
                     Ok(body) => self.index_status(&body).await.unwrap_or_else(refusal),
                     Err(code) => refusal(code),
+                }
+            }
+            // Only a signed-in browser: the bearer of the access secret is a
+            // program, and it has the pipe.
+            Route::Opening | Route::Call { .. } if session.is_none() && needs_session(&route) => {
+                refusal(AdminCode::AdminSessionInvalid)
+            }
+            Route::Opening => {
+                match (
+                    read_body(request.into_body(), contract::MAX_OPENING_BODY_BYTES).await,
+                    session,
+                ) {
+                    (Ok(body), Some(session)) => {
+                        self.opening(&body, session).await.unwrap_or_else(refusal)
+                    }
+                    (Err(code), _) => refusal(code),
+                    (_, None) => refusal(AdminCode::AdminSessionInvalid),
+                }
+            }
+            Route::Call { operation } if is_evidence(&operation) => {
+                match (
+                    read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await,
+                    session,
+                ) {
+                    (Ok(body), Some(session)) => self
+                        .evidence(&operation, &body, session)
+                        .await
+                        .unwrap_or_else(refusal),
+                    (Err(code), _) => refusal(code),
+                    (_, None) => refusal(AdminCode::AdminSessionInvalid),
                 }
             }
             Route::Call { operation } => {
@@ -594,7 +595,7 @@ impl AdminPlane {
         if caller != SelectedReadCaller::NativeOwner && browser_owner_policy(operation) {
             return Ok(settings_owner_required(operation));
         }
-        if cookie == Some(secrets::SERVICE_SPACE) && operation == "search.select_scope" {
+        if caller != SelectedReadCaller::NativeOwner && retired_for_browsers(operation) {
             return Err(AdminCode::AdminOperationUnknown);
         }
         let table = operations::table().map_err(|_| AdminCode::AdminInternal)?;
@@ -1144,18 +1145,9 @@ impl AdminPlane {
             }
             (_, method) => method,
         };
-        let response = match (&self.usage_document, &self.read_parent) {
-            (Some(dispatch), Some(parent)) if matches!(method, ControlMethod::UsageDocument { .. }) => {
-                let context = parent.clone().for_call(operation);
-                tokio::select! {
-                    biased;
-                    _ = context.cancellation().cancelled() => return Err(AdminCode::AdminInternal),
-                    _ = tokio::time::sleep_until(context.deadline().into()) => return Err(AdminCode::AdminInternal),
-                    response = dispatch(method) => response,
-                }
-            }
-            _ => (self.dispatch)(method).await,
-        }.map_err(|_| AdminCode::AdminInternal)?;
+        let response = (self.dispatch)(method)
+            .await
+            .map_err(|_| AdminCode::AdminInternal)?;
         Ok(native_request(operation, response, None, identity))
     }
 
@@ -1635,6 +1627,35 @@ fn static_asset(name: &str, kind: ResponseKind) -> HttpResponse {
         }
         None => refusal(AdminCode::AdminNotFound),
     }
+}
+
+/// An address of an earlier release, answered with the landing page.
+fn respond_retired() -> HttpResponse {
+    respond(303, ResponseKind::Redirect, None, Bytes::new())
+}
+
+fn is_evidence(operation: &str) -> bool {
+    matches!(
+        operation,
+        contract::local::EVIDENCE_READ_OPERATION | contract::local::EVIDENCE_LOCATIONS_OPERATION
+    )
+}
+
+fn needs_session(route: &Route) -> bool {
+    match route {
+        Route::Opening => true,
+        Route::Call { operation } => is_evidence(operation),
+        _ => false,
+    }
+}
+
+/// Rows that only the private native entry still serves. T13 removes them with
+/// their last caller.
+fn retired_for_browsers(operation: &str) -> bool {
+    matches!(
+        operation,
+        "search.call" | "search.select_scope" | "usage.document" | "logs.project_recent"
+    )
 }
 
 fn browser_owner_policy(operation: &str) -> bool {

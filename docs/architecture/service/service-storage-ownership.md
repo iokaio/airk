@@ -12,7 +12,7 @@ The kernel selects quota ownership from the exact managed collection layout. The
 
 Service usage accounting and shared model-file accounting use service-owned ledgers. Recovery preserves durable allowances after process handles disappear. Legacy reservation cleanup and grant discovery cannot retire service allowances, even when both families have the same collection ID and grant identity. Private staging is created and reclaimed only inside the selected family's collection. Cross-family quota writers fail before creating a destination.
 
-Legacy relocation refuses roots containing service-owned collections or quota metadata before writing a relocation intent. Service relocation, default CLI cutover and the complete platform qualification remain tracked by the [completion checklist](../../history/service-implementation-checklist.md). Existing development service databases whose WAL allowances were written to a legacy ledger are not migrated or silently adopted; they require an explicit fresh service rebuild. Sources and unknown state remain preserved.
+An index moves to other storage by a rebuild there ([registry contract](../../../crates/airk-store/src/service/registry/CONTRACT.md)). The default CLI cutover and the complete platform qualification remain tracked by the [completion checklist](../../history/service-implementation-checklist.md). Existing development service databases whose WAL allowances were written to a legacy ledger are not migrated or silently adopted; they require an explicit fresh service rebuild. Sources and unknown state remain preserved.
 
 ## 1.8 integrity foundation
 

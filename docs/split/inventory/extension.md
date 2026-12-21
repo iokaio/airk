@@ -910,8 +910,8 @@ equivalent observations and their documented wrappers before claiming parity;
 the TypeScript contract alone does not establish those result semantics.
 
 The initial read-pilot preparation included an unadopted
-[native adapter draft](../../../packages/ui/src/nativePilot.ts),
-[browser adapter](../../../packages/ui/src/browserPilot.ts) using the existing
+[native adapter draft](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/nativePilot.ts),
+[browser adapter](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/browserPilot.ts) using the existing
 I3 constructors, and a [pure presentation tree](../../../packages/ui/src/pilotPresentation.ts).
 The tree has fixed tags/text children and accepts its rendering factory from the
 host, avoiding a second Preact or hooks instance. It currently displays context,

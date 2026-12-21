@@ -28,7 +28,8 @@
    "expect": {
     "match": "route",
     "route": {
-     "kind": "redirect"
+     "kind": "page",
+     "page": "landing"
     }
    }
   },
@@ -37,7 +38,151 @@
    "expect": {
     "match": "route",
     "route": {
-     "kind": "shell"
+     "kind": "page",
+     "page": "landing"
+    }
+   }
+  },
+  {
+   "target": "/admin/workbench",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "page",
+     "page": "workbench"
+    }
+   }
+  },
+  {
+   "target": "/admin/manage/folders",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "page",
+     "page": "folders"
+    }
+   }
+  },
+  {
+   "target": "/admin/manage/groups",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "page",
+     "page": "groups"
+    }
+   }
+  },
+  {
+   "target": "/admin/manage/diagnostics",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "page",
+     "page": "diagnostics"
+    }
+   }
+  },
+  {
+   "target": "/admin/manage/agents",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "page",
+     "page": "agents"
+    }
+   }
+  },
+  {
+   "target": "/admin/help",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "page",
+     "page": "help"
+    }
+   }
+  },
+  {
+   "target": "/admin/help/service.stopped",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "page",
+     "page": "help"
+    }
+   }
+  },
+  {
+   "target": "/admin/help/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "page",
+     "page": "help"
+    }
+   }
+  },
+  {
+   "target": "/admin/spaces/service/manage/index-library",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "retired"
+    }
+   }
+  },
+  {
+   "target": "/admin/spaces/",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "retired"
+    }
+   }
+  },
+  {
+   "target": "/admin/spaces/x/workbench/search",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "retired"
+    }
+   }
+  },
+  {
+   "target": "/admin/spaces",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "retired"
+    }
+   }
+  },
+  {
+   "target": "/admin/spaces?q=x",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "retired"
+    }
+   }
+  },
+  {
+   "target": "/admin/spaces/a?b",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "retired"
+    }
+   }
+  },
+  {
+   "target": "/admin/spaces/x/workbench/search?q=a%20b&open=1",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "retired"
     }
    }
   },
@@ -81,6 +226,24 @@
    "target": "/admin/api/v1/session",
    "expect": {
     "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/session/logout",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "logout"
+    }
+   }
+  },
+  {
+   "target": "/admin/api/v1/session/opening",
+   "expect": {
+    "match": "route",
+    "route": {
+     "kind": "opening"
+    }
    }
   },
   {
@@ -148,6 +311,114 @@
   },
   {
    "target": "/admin/api/v1/workbench/renew?credential=synthetic",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/workbench/",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/workbench?q=x",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/workbench#open=x",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/manage",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/manage/",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/manage/usage",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/manage/folders/x",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/help/",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/help/A",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/help/a/b",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/help/..",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/help/a..b",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/help/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/spacesuit",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/spaces.old/a",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/spaces/%2e%2e/x",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/spaces/x/events",
+   "expect": {
+    "match": "not_found"
+   }
+  },
+  {
+   "target": "/admin/api/v1/session/opening/",
    "expect": {
     "match": "not_found"
    }

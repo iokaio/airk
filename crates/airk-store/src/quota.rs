@@ -206,7 +206,7 @@ pub fn ensure_current_root(root: &Path) -> Result<()> {
 }
 
 pub(crate) fn lifecycle_lease(root: &Path, exclusive: bool) -> Result<File> {
-    acquire_lifecycle(root, exclusive, false, Namespace::Legacy.lifecycle())
+    acquire_lifecycle(root, exclusive, Namespace::Legacy.lifecycle())
 }
 
 /// Keep a storage root stable while execution slots are owned by a kernel.
@@ -214,34 +214,16 @@ pub fn indexing_lifecycle_lease(root: &Path) -> Result<File> {
     lifecycle_lease(root, false)
 }
 
-/// Only the initial relocation root lock may wait; callers hold no other locks.
-pub(crate) fn relocation_lifecycle_lease(root: &Path) -> Result<RelocationLease> {
-    acquire_lifecycle(root, true, true, Namespace::Legacy.lifecycle()).map(RelocationLease)
-}
-
-/// The exclusive lease belongs to this operation, not to incidental descriptors
-/// inherited by another thread's child between fork and exec. Closing alone can
-/// leave flock held until that child closes its duplicate open file description.
-pub(crate) struct RelocationLease(File);
-
-impl Drop for RelocationLease {
-    fn drop(&mut self) {
-        // File close remains the fallback if unlock fails. Do not introduce a
-        // retry for shared entrants: they must reject an active relocation.
-        let _ = self.0.unlock();
-    }
-}
-
 pub(crate) fn service_lifecycle_lease(root: &Path, exclusive: bool) -> Result<File> {
-    acquire_lifecycle(root, exclusive, false, Namespace::Service.lifecycle())
+    acquire_lifecycle(root, exclusive, Namespace::Service.lifecycle())
 }
 
-/// Noncreating shared relocation exclusion for bounded native-owner observation.
+/// Noncreating shared exclusion of a retirement for bounded native-owner observation.
 pub(crate) fn existing_service_lifecycle_lease(root: &Path) -> Result<File> {
     ensure_current_root(root)?;
     let file = crate::store_fs::open_existing_ownership_file(root, Namespace::Service.lifecycle())?;
     file.try_lock_shared()
-        .context("data root relocation in progress")?;
+        .context("data root is being retired")?;
     ensure_current_root(root)?;
     Ok(file)
 }
@@ -250,12 +232,7 @@ pub fn service_indexing_lifecycle_lease(root: &Path) -> Result<File> {
     service_lifecycle_lease(root, false)
 }
 
-fn acquire_lifecycle(
-    root: &Path,
-    exclusive: bool,
-    retry_readers: bool,
-    name: &str,
-) -> Result<File> {
+fn acquire_lifecycle(root: &Path, exclusive: bool, name: &str) -> Result<File> {
     let path = root.join(name);
     if fs::symlink_metadata(&path).is_ok() {
         unlinked(&path)?;
@@ -267,29 +244,13 @@ fn acquire_lifecycle(
         .truncate(false)
         .open(path)?;
     if exclusive {
-        // Briefly waiting here cannot invert collection/worker lock order. On
-        // Unix, a concurrently forked child can inherit another thread's reader
-        // descriptor until exec closes CLOEXEC descriptors, even after that
-        // original reader exits. Shared acquisition below must stay fail-fast.
-        let started = Instant::now();
-        loop {
-            match file.try_lock() {
-                Ok(()) => break,
-                Err(std::fs::TryLockError::WouldBlock)
-                    if retry_readers && started.elapsed() < Duration::from_millis(250) =>
-                {
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                Err(error) => {
-                    return Err(anyhow::Error::from(error)
-                        .context("data root has active allocation writers"));
-                }
-            }
-        }
+        file.try_lock().map_err(|error| {
+            anyhow::Error::from(error).context("data root has active allocation writers")
+        })?;
         crate::current::release_lexical_cache();
     } else {
         file.try_lock_shared()
-            .context("data root relocation in progress")?;
+            .context("data root is being retired")?;
     }
     Ok(file)
 }
@@ -691,7 +652,6 @@ impl Quota {
         let lifecycle = Arc::new(acquire_lifecycle(
             &self.root,
             false,
-            false,
             self.namespace.lifecycle(),
         )?);
         ensure_current_root(&self.root)?;
@@ -805,36 +765,6 @@ impl Quota {
     /// Root reservations expose charge accounting only, not collection writers.
     pub fn reserve_root(&self, bytes: u64) -> Result<Reservation> {
         self.reserve_before("", bytes, None, false)
-    }
-    /// Caller holds lifecycle EX, so no participating allocation can race this
-    /// check. Recovery markers retain that exclusion after a crashed relocation.
-    pub(crate) fn relocation_capacity(
-        &self,
-        additional_root_bytes: u64,
-        copies: &BTreeMap<String, u64>,
-    ) -> Result<()> {
-        let policy = self.read_policy()?;
-        let records = self.live_records()?;
-        ensure!(
-            records.is_empty(),
-            "active quota reservations prevent relocation"
-        );
-        let status = self.measure(&policy, &records, None)?;
-        ensure!(
-            checked_add(status.used_bytes, additional_root_bytes)? <= policy.root_bytes,
-            "relocation copy exceeds root quota headroom"
-        );
-        for (collection, bytes) in copies {
-            let existing = status
-                .collections
-                .get(collection)
-                .map_or(0, |item| item.used_bytes);
-            ensure!(
-                checked_add(existing, *bytes)? <= policy.limit(collection),
-                "relocation copy exceeds collection quota headroom"
-            );
-        }
-        Ok(())
     }
     /// Best-effort recording uses no lock wait and a deadline between filesystem
     /// observations. Individual operating-system I/O calls cannot be preempted.
@@ -1754,50 +1684,6 @@ mod tests {
         drop(lock);
         assert!(quota.try_reserve("fixture", 1, Duration::ZERO).is_err());
         assert_eq!(quota.status()?.active_reservations, 0);
-        Ok(())
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn relocation_unlocks_even_while_an_inherited_description_remains_open() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let exclusive = relocation_lifecycle_lease(root.path())?;
-        // dup and fork share the same open file description on Unix. Keeping
-        // this duplicate alive deterministically models a child before exec.
-        let inherited = exclusive.0.try_clone()?;
-        assert!(lifecycle_lease(root.path(), false).is_err());
-        drop(exclusive);
-        let shared = lifecycle_lease(root.path(), false)?;
-        drop(shared);
-        drop(inherited);
-        Ok(())
-    }
-
-    #[test]
-    fn exclusive_lifecycle_retries_short_readers_but_shared_entry_fails_fast() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let shared = lifecycle_lease(root.path(), false)?;
-        let path = root.path().to_owned();
-        let started = Arc::new(std::sync::Barrier::new(2));
-        let child_started = started.clone();
-        let child = std::thread::spawn(move || {
-            child_started.wait();
-            relocation_lifecycle_lease(&path)
-        });
-        started.wait();
-        // Model the short lifetime of an inherited reader descriptor. No other
-        // lock is held by the exclusive waiter while this reader exits.
-        std::thread::sleep(Duration::from_millis(25));
-        drop(shared);
-        let exclusive = child.join().expect("exclusive waiter thread")?;
-        let start = Instant::now();
-        assert!(lifecycle_lease(root.path(), false).is_err());
-        assert!(
-            start.elapsed() < Duration::from_millis(200),
-            "shared entrants must not use the exclusive retry path"
-        );
-        drop(exclusive);
-        lifecycle_lease(root.path(), false)?;
         Ok(())
     }
 

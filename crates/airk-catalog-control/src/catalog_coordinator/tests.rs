@@ -638,6 +638,8 @@ fn independent_pending_setup_does_not_wedge_unaffected_issuance_after_prepare_re
             owner: true,
         }],
         setup_watch: false,
+        exclusions: vec![],
+        moves: None,
     };
     let reserved = registry.reserve_index_setup(&setup)?;
     assert_eq!(reserved.stage, SetupStage::Reserved);

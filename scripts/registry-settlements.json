@@ -16,6 +16,7 @@
   "catalog_context": "Observe",
   "catalog_detail": "Observe",
   "catalog_host_context": "Observe",
+  "catalog_index_move_draft": "Observe",
   "catalog_index_retirement_evidence": "Observe",
   "catalog_index_setup_apply": "Status",
   "catalog_index_setup_draft": "Observe",

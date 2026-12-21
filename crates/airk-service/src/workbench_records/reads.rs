@@ -60,7 +60,6 @@ pub(crate) fn not_indexed(args: Map<String, Value>) -> Result<Value> {
 pub(crate) enum Caller {
     Loopback,
     Browser,
-    BrowserDetail(WorkReadRef),
     Owner,
     OwnerWindow(Incarnation),
 }
@@ -226,9 +225,6 @@ impl Owner {
         };
         live()?;
         let operation = airk_core::tool_names::operation(tool);
-        if matches!(caller, Caller::BrowserDetail(_)) && operation != READ_WORK_TOOL {
-            bail!("Browser detail requires a single saved record");
-        }
         let result = match operation {
             TRAIL_SESSIONS_TOOL => {
                 if !caller.can_browse_project() {
@@ -264,15 +260,6 @@ impl Owner {
                         (access, Some(policy))
                     }
                     Caller::Browser => (WorkAccess::BrowserTitles, None),
-                    Caller::BrowserDetail(reference)
-                        if matches!(&request, NativeReadWorkRequest::Legacy(ReadWorkRequest::Record(request))
-                            if request.reference == reference
-                                && request.view == Some(WorkView::Detail)
-                                && request.cursor.is_none()) =>
-                    {
-                        (WorkAccess::BrowserDetail { reference }, None)
-                    }
-                    Caller::BrowserDetail(_) => bail!("Browser detail scope changed"),
                     Caller::Owner | Caller::OwnerWindow(_) => (WorkAccess::OwnerPrivate, None),
                 };
                 let project = |access| {

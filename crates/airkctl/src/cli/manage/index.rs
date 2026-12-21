@@ -5,7 +5,7 @@ use super::{
     super::{Context, Selection, reads},
     Answer, Catalog, Folder, InScope, JsonOutput, Native, Outcome, Scope, connect, finish,
     internal, job, refusal, refused,
-    review::mint,
+    review::{self, Change, Edit, ReviewOptions, Step, Terminal, mint},
     uncertain, value,
 };
 use crate::contract::{
@@ -14,7 +14,9 @@ use crate::contract::{
     reply::{CliFailure, NativeData},
 };
 use airk_core::{
+    catalog_management::{CatalogOperation, CatalogRequest},
     identity::{Incarnation, Sha256Digest},
+    index_catalog::RemovedIndexData,
     index_freshness::FolderFreshness,
     read_attempt::ReadAttemptBudget,
     service::{
@@ -76,6 +78,8 @@ pub(in crate::cli) enum IndexCommand {
         #[command(flatten)]
         output: JsonOutput,
     },
+    /// Delete the stored index and the usage counts of a removed folder. Your files stay.
+    Purge(PurgeIndex),
     /// Keep one folder's index current after edits, or stop doing so.
     Watch {
         #[arg(value_parser = ["on", "off"])]
@@ -85,6 +89,17 @@ pub(in crate::cli) enum IndexCommand {
         #[command(flatten)]
         output: JsonOutput,
     },
+}
+
+#[derive(clap::Args)]
+pub(in crate::cli) struct PurgeIndex {
+    /// The removed folder: its stable ID, or a name that no other removed folder has.
+    #[arg(long = "in", value_name = "REMOVED-FOLDER")]
+    folder: String,
+    #[command(flatten)]
+    review: ReviewOptions,
+    #[command(flatten)]
+    output: JsonOutput,
 }
 
 #[derive(Clone, Debug, Default, clap::Args)]
@@ -138,6 +153,11 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: &Selection, command: Inde
                 rebuild(&native, &folder, wait.wait.then_some(until), &mut pause)
             });
             finish(cx, "index rebuild", output, outcome)
+        }
+        IndexCommand::Purge(command) => {
+            let output = command.output;
+            let outcome = purge(cx, selection, &command);
+            finish(cx, "index purge", output, outcome)
         }
         IndexCommand::Pause { scope, output } => {
             let outcome = scope
@@ -745,6 +765,76 @@ pub(super) fn set_watch(native: &dyn Native, folder: &Folder, enabled: bool) -> 
             if enabled { "on" } else { "off" }
         ),
     )
+}
+
+fn purge(cx: &mut Context, selection: &Selection, command: &PurgeIndex) -> Outcome {
+    let step = command.review.step(super::can_ask(cx, command.output))?;
+    let native = connect(selection)?;
+    let mut terminal = Terminal {
+        input: cx.io.stdin,
+        output: cx.io.stdout,
+    };
+    purge_index(&native, step, &mut terminal, &command.folder)
+}
+
+/// Review and delete what a removed folder left on disk.
+fn purge_index(native: &dyn Native, step: Step, terminal: &mut Terminal, folder: &str) -> Outcome {
+    let previewed = step == Step::Preview;
+    let change = Change {
+        command: "index purge",
+        typed: json!({"folder": folder}),
+    };
+    let mut answer = review::catalog(native, &change, step, terminal, |library, _| {
+        let index = library.removed(folder)?;
+        Ok(Edit::Operation(CatalogOperation::PurgeIndex {
+            id: index.id,
+            expected_definition_revision: index.definition_revision,
+        }))
+    })?;
+    if !previewed {
+        answer
+            .text
+            .push_str("\nAIRK deletes the index and this folder's usage counts in the background.");
+    }
+    Ok(answer)
+}
+
+/// What a folder that was just removed still takes on disk, and the command
+/// that deletes it. Nothing when its index is already gone.
+pub(super) fn kept(native: &dyn Native, folder: &str) -> String {
+    let stored = || -> Result<Option<String>, CliFailure> {
+        let library = Catalog::read(native)?;
+        let index = library.removed(folder)?;
+        if index.index_data != Some(RemovedIndexData::Retained) {
+            return Ok(None);
+        }
+        let response = native.ask(ControlMethod::CatalogPreview {
+            request: CatalogRequest {
+                caller: crate::journal::mint()?,
+                key: mint(native)?,
+                expected_catalog_revision: library.revision,
+                operation: CatalogOperation::PurgeIndex {
+                    id: index.id,
+                    expected_definition_revision: index.definition_revision,
+                },
+            },
+        })?;
+        let ControlResponse::CatalogPreview { preview, .. } = &response else {
+            return Err(refusal(&response));
+        };
+        let mut text = String::from("\nIts index is still stored in");
+        for kept in &preview.retained_index {
+            text.push_str(&format!("\n  {}", review::stored_text(kept)));
+        }
+        Ok(Some(format!(
+            "{text}\nTo delete it: airk index purge --in {}",
+            index.id
+        )))
+    };
+    match stored() {
+        Ok(text) => text.unwrap_or_default(),
+        Err(_) => "\nIts index is still stored. To delete it, use airk index purge.".into(),
+    }
 }
 
 #[cfg(test)]

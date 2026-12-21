@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit native filesystem preparation after an exact catalog reservation.
 //! No evidence read, indexing job, watcher or model setup is performed here.
+use crate::catalog_source_change_control::resolved_selector;
 use airk_core::{
     catalog_setup::{IndexSetupReceipt, IndexSetupRequest, SetupStage, SetupStorageAction},
     identity::{Incarnation, Sha256Digest, framed_digest},
@@ -144,13 +145,19 @@ fn review_inner(
             "index setup is already ready; read its saved receipt"
         );
     } else {
-        registry
-            .preflight_index_setup_name(request)
-            .context(IndexSetupReviewRejected)?;
+        if request.moves.is_some() {
+            registry.preflight_index_move(request)
+        } else {
+            registry.preflight_index_setup_name(request)
+        }
+        .context(IndexSetupReviewRejected)?;
         if state.revision != request.expected_catalog_revision {
             return Err(anyhow::Error::new(IndexSetupConflict::StaleRevision)
                 .context(IndexSetupReviewRejected));
         }
+        registry
+            .preflight_index_setup_storage(request)
+            .context(IndexSetupReviewRejected)?;
         if legacy_adoption.is_none() {
             // Refuse a source or data root inside AIRK-private locations at
             // review time. The reservation repeats this in its transaction.
@@ -180,6 +187,21 @@ fn review_filesystem(
     reserved: bool,
 ) -> Result<NativeSetupReview> {
     validate_request(&control, request)?;
+    if !reserved && request.moves.is_none() {
+        // The review and the approval both see the exclusions as the source
+        // spells them. After the reservation they are lexical rules, and so
+        // are those of an index that moves.
+        for exclusion in &request.exclusions {
+            ensure!(
+                resolved_selector(
+                    Path::new(&exclusion.source),
+                    exclusion.kind,
+                    &exclusion.path
+                )? == exclusion.path,
+                "native setup exclusion differs from its source"
+            );
+        }
+    }
     let metadata_plan =
         airk_store::service::registry::catalog::setup::validate_setup_metadata_plan(
             &control, request,

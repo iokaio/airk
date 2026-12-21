@@ -19,7 +19,7 @@ INSTALLERS = {
     "x86_64-unknown-linux-gnu": "airk-1.10.0-x86_64-unknown-linux-gnu-installer.tar.gz",
 }
 PORTABLES = {target: f"airk-1.10.0-{target}-portable.zip" for target in TARGETS}
-SCREENSHOTS = ("airk-admin-web.png", "airk-workbench-web.png", "airk-workbench-vscode.png", "airk-workbench-console.png")
+SCREENSHOTS = ("airk-admin-web.png", "airk-workbench-web.png", "airk-workbench-vscode.png", "airk-admin-vscode.png")
 # The same 32 files in both channels.
 PACKAGES = {
     *VSIXES.values(), *(name + "-manifest.json" for name in VSIXES.values()),

@@ -196,6 +196,14 @@
    ]
   },
   {
+   "id": "help-index-purge",
+   "argv": [
+    "index",
+    "purge",
+    "--help"
+   ]
+  },
+  {
    "id": "help-index-rebuild",
    "argv": [
     "index",

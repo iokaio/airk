@@ -27,7 +27,6 @@ mod managed_collection;
 pub mod model_objects;
 mod normalized;
 pub mod quota;
-pub mod relocation;
 pub mod reset;
 pub use reset::IndexFormat;
 pub mod retention;

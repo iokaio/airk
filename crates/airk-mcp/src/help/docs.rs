@@ -176,18 +176,18 @@ mod tests {
     fn help_search_ranks_everyday_questions() {
         // Each expected guide explains the action or setting named in the question.
         for (question, expected) in [
-            ("add an index", "index-folder"),
-            ("How do I make a folder searchable?", "index-folder"),
-            ("reindex", "index-rebuild"),
-            ("connect an agent", "connect-agent"),
-            ("stop the service", "service-start-stop"),
-            ("records export", "workbench-transfer-records"),
-            ("workspace trust", "workbench-workspace-trust"),
-            ("set of indexes", "index-sets"),
-            ("update AIRK", "upgrade-airk"),
-            ("search from the terminal", "find-cli"),
-            ("airk refs", "old-tools-gone"),
-            ("remove the hooks", "hooks-what"),
+            ("index a folder", "indexing"),
+            ("move an index to another drive", "index-move"),
+            ("free disk space", "index-remove"),
+            ("connect an agent", "agents"),
+            ("stop the service", "service"),
+            ("search several folders together", "groups"),
+            ("exclude Markdown from a search", "search-hide-files"),
+            ("ignore all pdf files", "ignore-files"),
+            ("update to a new version", "upgrades"),
+            ("uninstall AIRK", "uninstall-airk"),
+            ("what does this change touch", "map-change"),
+            ("old command names in my scripts", "moving-to-1-10"),
         ] {
             let ranked: Vec<_> = search(question)
                 .iter()

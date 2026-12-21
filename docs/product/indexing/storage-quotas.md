@@ -54,7 +54,7 @@ The small `.quota-1.2` control ledger is separately bounded rather than charged 
 
 Managed current-version writers participate in this protocol; raw filesystem changes and older binaries cannot be made safe by an in-process reservation API. Protect the data directory accordingly. Tests cover shared root/collection admission, concurrent growth, sparse-write refusal, SQLite page exhaustion, root-only service allocations, nonblocking optional admission, native capacity observation, missing-directory read-only probes and child-process crash cleanup. Full-disk races, hostile filesystem, power-loss and platform qualification remain release work.
 
-See [collection retention](collections.md#retention-and-removal) and [transactional relocation](storage-relocation.md).
+See [collection retention](collections.md#retention-and-removal) and [moving an index](collections.md#moving-an-index-to-other-storage).
 
 Read the configured collection and shared limits with `airk settings project quota_policy`. Use `airk settings project quota_status` to inspect capacity. Lowering a quota may first clean the selected collection. Saving refuses limits below live allocations. No disk space is preallocated.
 For new plain indexes in 1.9, these configured limits do not cap growth. Monitor the volume as well as the reported quota status.

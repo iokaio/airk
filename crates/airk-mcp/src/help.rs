@@ -565,14 +565,11 @@ mod tests {
     fn a_plain_question_finds_the_documents_that_answer_it() {
         // Literal expectations: the words people use, not the ids.
         for (question, expected) in [
-            ("How do I install the hooks for Claude Code?", "hooks-what"),
-            ("which index does my agent read", "scope-which-index"),
-            (
-                "restore a setting to its default in Admin",
-                "settings-restore",
-            ),
+            ("which folders can my agent read", "sharing"),
+            ("where is my data stored", "privacy"),
+            ("my agent shows no tools", "ts-agent-no-tools"),
             ("the service is not running", "ts-service-down"),
-            ("how do I connect codex", "connect-agent"),
+            ("how do I connect codex", "agents"),
         ] {
             let value = answer(args(json!({"question": question}))).unwrap();
             let ids: Vec<&str> = value["documents"]
@@ -595,12 +592,12 @@ mod tests {
             answer(args(json!({"question": " "}))),
             Err("invalid_help_question")
         );
-        let read = answer(args(json!({"topic": "hooks-what"}))).unwrap();
+        let read = answer(args(json!({"topic": "groups"}))).unwrap();
         assert!(
             read["content"]
                 .as_str()
                 .unwrap()
-                .contains("no longer installs, checks or repairs hooks")
+                .starts_with("A group is a name for a set of folders")
         );
     }
     #[test]

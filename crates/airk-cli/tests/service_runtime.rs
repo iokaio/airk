@@ -2021,7 +2021,7 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
     let help = session.request(
         4,
         "tools/call",
-        serde_json::json!({"name":"airk_help","arguments":{"topic":"workbench-feedback"}}),
+        serde_json::json!({"name":"airk_help","arguments":{"topic":"map-change"}}),
     )?;
     let body: serde_json::Value = serde_json::from_str(
         help["result"]["content"][0]["text"]
@@ -2030,7 +2030,7 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
     )?;
     assert_ne!(help["result"]["isError"], true, "{help}");
     assert_eq!(help["result"]["structuredContent"], body);
-    assert_eq!(body["topic"], "workbench-feedback");
+    assert_eq!(body["topic"], "map-change");
     assert!(
         body["content"]
             .as_str()

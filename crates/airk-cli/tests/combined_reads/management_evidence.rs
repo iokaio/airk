@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! WB-MGMT-EVIDENCE on a disposable I4 service. The browser adapter posts to the
-//! actual bookmarked Project endpoint.
+//! WB-MGMT-EVIDENCE on a disposable I4 service, through the private Admin
+//! session, an MCP window and the terminal.
 use super::super::*;
 use airk_core::service::ToolResponseMode;
-use bytes::Bytes;
 use common::i4_fixture::{I4Fixture, I4Service};
-use http_body_util::{BodyExt, Full};
-use hyper::client::conn::http1;
-use hyper_util::rt::TokioIo;
 use sha2::{Digest, Sha256};
 
 pub(crate) fn write_documents_and_citations(root: &Path) -> Result<()> {
@@ -47,62 +43,11 @@ const OFFICE_DOCUMENT: &[u8] =
 const UNSUPPORTED_PDF: &[u8] =
     include_bytes!("../../../../fixtures/split/agent_document/policy.pdf");
 
-struct Browser {
-    port: u16,
-    host: String,
-    token: String,
-}
-
-impl Browser {
-    async fn new(control: &Path) -> Result<Self> {
-        let listener = http::HttpMcpSession::start(control, http::Scope::none())?;
-        let port = listener.endpoint.url.port();
-        let token = airk_ipc::http_access::load(control, &listener.endpoint)?;
-        Ok(Self {
-            port,
-            host: format!("127.0.0.1:{port}"),
-            token,
-        })
-    }
-
-    async fn read(
-        &mut self,
-        project: QueryProjectId,
-        selection: &Value,
-        tool: &str,
-        args: &Value,
-    ) -> Result<Value> {
-        let stream =
-            tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, self.port)).await?;
-        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
-        let request = hyper::Request::post(format!("/admin/api/v1/spaces/{project}/call/search.call"))
-            .header("host", &self.host)
-            .header("connection", "close")
-            .header("origin", format!("http://{}", self.host))
-            .header("authorization", format!("Bearer {}", self.token))
-            .header("x-airk-request", "1")
-            .header("content-type", "application/json")
-            .body(Full::new(Bytes::from(serde_json::to_vec(&json!({
-                "selection":selection,
-                "method":{"tools_call":{"tool":tool,"arguments":args,"selection":"admin","response_mode":"full","usage_client":"unknown"}}
-            }))?)))?;
-        let response = async move {
-            let reply = sender.send_request(request).await?;
-            let status = reply.status();
-            Ok((status, reply.into_body().collect().await?.to_bytes()))
-        };
-        let ((status, bytes), ()) = tokio::try_join!(response, connection)?;
-        let envelope: Value = serde_json::from_slice(&bytes)?;
-        ensure!(
-            status.is_success() && envelope["result"]["status"] == "tool_result",
-            "{tool} browser refusal {status}: {envelope}"
-        );
-        Ok(envelope["result"]["result"].clone())
-    }
-}
 struct Comparison<'a> {
     service: &'a I4Service,
-    browser: Browser,
+    admin: pipe::NativeAdmin,
+    /// The selection that `admin` holds. A cursor lives as long as its grant.
+    granted: Value,
     native: pipe::Window,
     selection: Value,
     project: QueryProjectId,
@@ -128,7 +73,8 @@ impl<'a> Comparison<'a> {
         let selection = serde_json::to_value(&native.selection)?;
         Ok(Self {
             service,
-            browser: Browser::new(control).await?,
+            admin: pipe::NativeAdmin::open(control).await?,
+            granted: Value::Null,
             native,
             selection,
             project,
@@ -152,58 +98,82 @@ impl<'a> Comparison<'a> {
         pipe::renew(&self.service.installation().control, &self.native).await?;
         let canonical = format!("airk_{tool}");
         let tool = canonical.as_str();
-        let mut browser_scope = self.selection.clone();
+        let mut admin_scope = self.selection.clone();
         if tool != "airk_query_scope" && explicit_subset {
             args["project_ids"] = json!([self.project]);
             if args["index_ids"].is_null() {
                 args["index_ids"] = json!(self.indexes);
             }
             args["member_availability"] = json!("report");
-            browser_scope["index_ids"] = args["index_ids"].clone();
+            admin_scope["index_ids"] = args["index_ids"].clone();
         }
-        let mut browser_args = args.clone();
+        let mut admin_args = args.clone();
         if args.get("cursor").is_some() {
-            let [native, browser] = self.cursors.take().context("no per-owner continuation")?;
+            let [native, admin] = self.cursors.take().context("no per-owner continuation")?;
             args["cursor"] = json!(native);
-            browser_args["cursor"] = json!(browser);
+            admin_args["cursor"] = json!(admin);
         }
-        let browser = self
-            .browser
-            .read(self.project, &browser_scope, tool, &browser_args)
-            .await?;
-        let ControlResponse::ToolResult { result: native } =
-            self.service.request(ControlMethod::ToolsCall {
-                tool: tool.into(),
-                selection: self.native.tool_selection(),
-                arguments: args.as_object().context("evidence arguments")?.clone(),
-                usage_client: airk_core::usage::ClientFamily::Cli,
-                response_mode: ToolResponseMode::Full,
-                read_attempt: None,
-            })?
-        else {
-            anyhow::bail!("{tool} did not reach the native tool handler");
-        };
-        self.receipts.push(
-            json!({"tool":tool,"arguments":args,"browser_arguments":browser_args,"selection":browser_scope,
-            "browser":browser,"service":native}),
-        );
-        let native = body(&native)?;
-        let browser = body(&browser)?;
-        self.cursors = match (cursor(&native), cursor(&browser)) {
-            (Some(native), Some(browser)) => Some([native, browser].map(str::to_owned)),
-            (None, None) => None,
-            _ => anyhow::bail!("{tool}: transports differed on native continuation availability"),
-        };
-        let expected = owner_neutral(&native)?;
-        let observed = owner_neutral(&browser)?;
-        if let Some(difference) = first_difference(&expected, &observed, "") {
-            anyhow::bail!("{tool} browser I3 differs at {difference}");
+        if self.granted != admin_scope {
+            let grant = self.admin.select(&admin_scope).await?;
+            ensure!(grant["ok"] == true, "{tool} native Admin scope: {grant}");
+            self.granted.clone_from(&admin_scope);
         }
-        ensure!(
-            native["error"]["code"] != "UNKNOWN_TOOL",
-            "{tool}: the canonical tool was refused as unknown"
-        );
-        Ok(native)
+        let method = json!({"tools_call":{"tool":tool,"arguments":admin_args,"selection":"admin",
+            "response_mode":"full","usage_client":"unknown"}});
+        // The service takes up the state of a folder while it runs, and that can
+        // happen between the two reads of a pair. Such a pair is read once more.
+        let mut again = args.get("cursor").is_none();
+        loop {
+            let envelope = self.admin.call("search.call", &method).await?;
+            ensure!(
+                envelope["result"]["status"] == "tool_result",
+                "{tool} native Admin refusal: {envelope}"
+            );
+            let admin = envelope["result"]["result"].clone();
+            let ControlResponse::ToolResult { result: native } =
+                self.service.request(ControlMethod::ToolsCall {
+                    tool: tool.into(),
+                    selection: self.native.tool_selection(),
+                    arguments: args.as_object().context("evidence arguments")?.clone(),
+                    usage_client: airk_core::usage::ClientFamily::Cli,
+                    response_mode: ToolResponseMode::Full,
+                    read_attempt: None,
+                })?
+            else {
+                anyhow::bail!("{tool} did not reach the native tool handler");
+            };
+            self.receipts.push(
+                json!({"tool":tool,"arguments":args,"admin_arguments":admin_args,"selection":admin_scope,
+                "admin":admin,"service":native}),
+            );
+            let native = body(&native)?;
+            let admin = body(&admin)?;
+            self.cursors = match (cursor(&native), cursor(&admin)) {
+                (Some(native), Some(admin)) => Some([native, admin].map(str::to_owned)),
+                (None, None) => None,
+                _ => {
+                    anyhow::bail!("{tool}: transports differed on native continuation availability")
+                }
+            };
+            let expected = owner_neutral(&native)?;
+            let observed = owner_neutral(&admin)?;
+            if let Some(difference) = first_difference(&expected, &observed, "") {
+                if std::mem::take(&mut again) && difference.contains("/freshness/") {
+                    continue;
+                }
+                anyhow::bail!("{tool} native Admin differs at {difference}");
+            }
+            ensure!(
+                native["error"]["code"] != "UNKNOWN_TOOL",
+                "{tool}: the canonical tool was refused as unknown"
+            );
+            return Ok(native);
+        }
+    }
+
+    async fn close(self) -> Result<()> {
+        let window = pipe::close_window(&self.service.installation().control, &self.native).await;
+        self.admin.close().await.and(window)
     }
 
     fn retain(&self) -> Result<()> {
@@ -983,7 +953,7 @@ async fn exercise_published_evidence(
         Comparison::start(service, fixture.projects[0], vec![fixture.indexes[1]]).await?;
     let refused = compare_partial_corpus(fixture, &mut comparison, &mut singleton).await;
     comparison.receipts.append(&mut singleton.receipts);
-    pipe::close_window(&service.installation().control, &singleton.native).await?;
+    singleton.close().await?;
     let result = run_roster(&mut comparison, rename_hash, rename_artifact).await;
     let mut full =
         Comparison::start(service, fixture.projects[2], vec![fixture.indexes[2]]).await?;
@@ -1186,9 +1156,8 @@ async fn exercise_published_evidence(
         Ok(())
     }.await;
     comparison.retain()?;
-    let close_comparison =
-        pipe::close_window(&service.installation().control, &comparison.native).await;
-    let close_full = pipe::close_window(&service.installation().control, &full.native).await;
+    let close_comparison = comparison.close().await;
+    let close_full = full.close().await;
     refused
         .and(result)
         .and(full_result)
@@ -1328,7 +1297,13 @@ async fn run_roster(
         let mut args = args;
         if matches!(
             operation,
-            "file_info" | "read_file" | "context" | "outline" | "imports" | "relationships"
+            "find_code"
+                | "file_info"
+                | "read_file"
+                | "context"
+                | "outline"
+                | "imports"
+                | "relationships"
         ) {
             args["index_ids"] = json!([comparison.indexes[0]]);
         }
@@ -1367,10 +1342,9 @@ async fn run_roster(
                     }
                 }
                 if operation == "find_code" {
-                    probe_publication =
-                        result["publication_vector"]["members"][0]["publication"]["token"]
-                            .as_str()
-                            .map(str::to_owned);
+                    probe_publication = result["status"]["members"][0]["revision"]
+                        .as_str()
+                        .map(str::to_owned);
                 }
                 if let Err(error) = verify_observation(operation, &args, &result) {
                     failures.push(format!("{operation} observation: {error:#}"));

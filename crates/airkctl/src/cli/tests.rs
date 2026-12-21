@@ -47,7 +47,7 @@ fn portable_open_with_a_missing_endpoint_never_uses_a_verified_managed_pair() ->
         || {
             let probe = crate::service::request(&control, ControlMethod::Health, VERSION);
             assert!(probe.is_err_and(|line| line.class == ExitClass::ServiceMissing));
-            manage::open::open(&control, &command)
+            manage::open::open(&control, &command, None)
         },
     );
     let Err(failure) = outcome else {

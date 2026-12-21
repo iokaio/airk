@@ -44,10 +44,14 @@ def refuse(status, code):
 
 
 PEER_REFUSED = refuse(403, "admin_peer_refused")
-SHELL, REDIRECT = {"kind": "shell"}, {"kind": "redirect"}
+RETIRED = {"kind": "retired"}
 EXCHANGE = {"kind": "exchange"}
 EVENTS = {"kind": "events"}
 LIVE = {"created_at_ms": NOW - 60_000, "last_used_at_ms": NOW - 1_000, "same_instance": True, "token_matches": True}
+
+
+def PAGE(page):
+    return {"kind": "page", "page": page}
 
 
 def api(target, **fields):
@@ -81,14 +85,24 @@ def route(value):
 def path_cases():
     gone = {"match": "not_found"}
     other = {"match": "not_admin"}
-    yield path("/admin", route(REDIRECT))
-    yield path("/admin/", route(SHELL))
+    yield path("/admin", route(PAGE("landing")))
+    yield path("/admin/", route(PAGE("landing")))
+    for target, page in (("/admin/workbench", "workbench"), ("/admin/manage/folders", "folders"),
+                         ("/admin/manage/groups", "groups"), ("/admin/manage/diagnostics", "diagnostics"),
+                         ("/admin/manage/agents", "agents"), ("/admin/help", "help"),
+                         ("/admin/help/service.stopped", "help"), ("/admin/help/" + "a" * 64, "help")):
+        yield path(target, route(PAGE(page)))
+    # Addresses of an earlier release: one redirect, no handler behind it.
+    for target in ("/admin/spaces/service/manage/index-library", "/admin/spaces/", "/admin/spaces/x/workbench/search",
+                   "/admin/spaces", "/admin/spaces?q=x", "/admin/spaces/a?b", "/admin/spaces/x/workbench/search?q=a%20b&open=1"):
+        yield path(target, route(RETIRED))
     yield path("/admin/launch", gone)
     yield path("/admin/assets/app.3f2a9c.js", route({"kind": "asset", "name": "app.3f2a9c.js"}))
     yield path("/admin/assets/inter-latin_400.woff2", route({"kind": "asset", "name": "inter-latin_400.woff2"}))
     yield path("/admin/assets/" + "a" * 128, route({"kind": "asset", "name": "a" * 128}))
     yield path("/admin/api/v1/session", gone)
-    # Browser logout is in the scoped Rust-owned local_trust_cases.json.
+    yield path("/admin/api/v1/session/logout", route({"kind": "logout"}))
+    yield path("/admin/api/v1/session/opening", route({"kind": "opening"}))
     yield path("/admin/api/v1/call/storage.purge", route({"kind": "call", "operation": "storage.purge"}))
     yield path("/admin/api/v1/call/catalog.index_setup_draft",
                route({"kind": "call", "operation": "catalog.index_setup_draft"}))
@@ -100,6 +114,11 @@ def path_cases():
     yield path("/admin/api/v1/workbench/bootstrap#synthetic", gone)
     yield path("/admin/api/v1/workbench/bootstrap/", gone)
     yield path("/admin/api/v1/workbench/renew?credential=synthetic", gone)
+    for target in ("/admin/workbench/", "/admin/workbench?q=x", "/admin/workbench#open=x", "/admin/manage",
+                   "/admin/manage/", "/admin/manage/usage", "/admin/manage/folders/x", "/admin/help/", "/admin/help/A",
+                   "/admin/help/a/b", "/admin/help/..", "/admin/help/a..b", "/admin/help/" + "a" * 65, "/admin/spacesuit",
+                   "/admin/spaces.old/a", "/admin/spaces/%2e%2e/x", "/admin/api/v1/spaces/x/events", "/admin/api/v1/session/opening/"):
+        yield path(target, gone)
     for target in ("/admin//", "/admin/launch/", "/admin/launch?c=x", "/admin/launch#c=x", "/admin/assets/",
                    "/admin/assets/../secret", "/admin/assets/.hidden", "/admin/assets/app.js.", "/admin/assets/a..b.js",
                    "/admin/assets/App.js", "/admin/assets/sub/app.js", "/admin/assets/%2e%2e/x", "/admin/%2e%2e/mcp",
@@ -445,6 +464,7 @@ KEYS = {
     "service.restart": ("generate", "caller", "key"),
     "catalog.preview": ("generate", "request.caller", "request.key"),
     "catalog.index_setup_draft": ("generate", None, "selection.key"),
+    "catalog.index_move_draft": ("generate", None, "selection.key"),
     "catalog.source_draft": ("generate", None, "selection.key"),
     "catalog.apply": ("review", "request.caller", "request.key"),
     "catalog.index_setup_apply": ("review", "draft.request.caller", "draft.request.key"),
@@ -474,6 +494,8 @@ def operations():
         ("indexes.prepare_configuration", "PrepareConfiguration", MGMT), ("catalog.page", "CatalogPage", ALL4),
         ("catalog.detail", "CatalogDetail", ALL4), ("catalog.preview", "CatalogPreview", MGMT),
         ("catalog.receipt", "CatalogReceipt", MGMT), ("catalog.index_setup_draft", "CatalogIndexSetupDraft", MGMT),
+        # The storage of an index; approval and receipt are those of a setup.
+        ("catalog.index_move_draft", "CatalogIndexMoveDraft", MGMT),
         ("catalog.index_setup_receipt", "CatalogIndexSetupReceipt", MGMT),
         ("catalog.retirement_evidence", "CatalogIndexRetirementEvidence", MGMT),
         ("catalog.policy_status", "CatalogPolicyStatus", ALL4), ("events.page", "Events", ALL4),
@@ -512,6 +534,9 @@ def operations():
               "read", "read", read_m, local_read=True)
     yield row("workbench.client_inventory", "WorkbenchClientInventory", "management", ["admin"],
               "read", "read", read_m, local_read=True)
+    # The signed-in browser reads as the owner: no other loopback route may name a base.
+    for operation, method in (("evidence.read", "EvidenceRead"), ("evidence.locations", "LocationTree")):
+        yield row(operation, method, "evidence", ["admin"], "read", "read", read_e, local_read=True)
     yield row("search.select_scope", "AdminScopeGrant", "evidence", ["admin"], "mutation", "natural", natural)
     management_operations = [
         ("indexes.prepare_storage", "PrepareStorage", MGMT, "mutation", "natural", natural),

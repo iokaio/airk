@@ -77,7 +77,88 @@ pub async fn clock(control: &Path) -> Result<airk_core::service::CatalogClock> {
         .context("service has no catalog clock")
 }
 
-/// W1 then W4 at the service's current catalog revision.
+/// One private native Admin session of the owner. Every reply is the complete
+/// envelope, also of a refused call. A grant lives until `close`.
+pub struct NativeAdmin {
+    control: PathBuf,
+    session: airk_core::native_admin::NativeAdminSessionSecret,
+    calls: u64,
+}
+
+impl NativeAdmin {
+    pub async fn open(control: &Path) -> Result<Self> {
+        let deadline_ns = native_deadline()?;
+        let opened =
+            super::registry::request(control, ControlMethod::AdminNativeOpen { deadline_ns })
+                .await?;
+        let ControlResponse::AdminNativeOpened { session, .. } = opened else {
+            bail!(
+                "native Admin did not open: {}",
+                serde_json::to_string(&opened)?
+            );
+        };
+        Ok(Self {
+            control: control.into(),
+            session,
+            calls: 0,
+        })
+    }
+
+    pub async fn call(
+        &mut self,
+        operation: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.calls += 1;
+        let mut id = [0; 16];
+        id[8..].copy_from_slice(&self.calls.to_be_bytes());
+        let request_id = Incarnation::from_bytes(id);
+        let mut assembly = airk_core::native_admin::NativeAdminAssembly::default();
+        let mut method = ControlMethod::AdminNativeCall {
+            session: self.session.clone(),
+            request_id,
+            operation: operation.into(),
+            body: serde_json::value::RawValue::from_string(body.to_string())?,
+            deadline_ns: native_deadline()?,
+        };
+        loop {
+            let response = super::registry::request(&self.control, method).await?;
+            let ControlResponse::AdminNativeChunk { chunk } = response else {
+                bail!("{operation} refused: {}", serde_json::to_string(&response)?);
+            };
+            let offset = chunk.validate()?;
+            if let Some(envelope) = assembly.push(&chunk)? {
+                return Ok(envelope);
+            }
+            method = ControlMethod::AdminNativeRead {
+                session: self.session.clone(),
+                request_id,
+                offset,
+            };
+        }
+    }
+
+    /// The envelope of the grant for `selection`, which the next reads use.
+    pub async fn select(&mut self, selection: &serde_json::Value) -> Result<serde_json::Value> {
+        let grant = serde_json::json!({"admin_scope_grant":{"selection":selection}});
+        self.call("search.select_scope", &grant).await
+    }
+
+    pub async fn close(self) -> Result<()> {
+        let method = ControlMethod::AdminNativeClose {
+            session: self.session,
+        };
+        super::registry::request(&self.control, method).await?;
+        Ok(())
+    }
+}
+
+fn native_deadline() -> Result<u64> {
+    airk_process::monotonic::now_ns()?
+        .checked_add(30_000_000_000)
+        .context("native Admin deadline")
+}
+
 pub async fn open_window(
     control: &Path,
     label: &str,

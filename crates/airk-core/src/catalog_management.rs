@@ -83,6 +83,32 @@ mod confirmation_tests {
             name: "Docs".into(),
         };
         assert_eq!(rename.confirmation_target(), None);
+        let purge: CatalogOperation = serde_json::from_value(serde_json::json!({
+            "operation": "purge_index", "id": index.to_string(),
+            "expected_definition_revision": 4}))
+        .unwrap();
+        assert_eq!(
+            purge.confirmation_target(),
+            Some(ConfirmationTarget::IndexName(index))
+        );
+        assert!(purge.changes_derived_files());
+        assert!(!purge.requires_authority_fence() && !purge.requires_worker_drain());
+        // A removal that the user asked for deletes nothing any more.
+        for (reason, deletes) in [
+            (serde_json::json!({"reason": "explicit"}), false),
+            (
+                serde_json::json!({"reason": "confirmed_missing_source",
+                    "registration_epoch": 1, "configuration_epoch": 1}),
+                true,
+            ),
+        ] {
+            let retire: CatalogOperation = serde_json::from_value(serde_json::json!({
+                "operation": "retire_index", "id": index.to_string(),
+                "expected_definition_revision": 1, "expected_source_revision": 1,
+                "reason": reason}))
+            .unwrap();
+            assert_eq!(retire.changes_derived_files(), deletes);
+        }
         let create = CatalogOperation::CreateGroup {
             id: set,
             name: "Docs".into(),
@@ -163,6 +189,12 @@ pub enum CatalogOperation {
         expected_source_revision: CatalogRevision,
         reason: crate::catalog_source_change::IndexRetirementReason,
     },
+    /// Delete the index files that a removed folder left behind. Source files
+    /// are never touched.
+    PurgeIndex {
+        id: IndexId,
+        expected_definition_revision: CatalogRevision,
+    },
     SetProjectDefaults {
         project_id: QueryProjectId,
         expected_defaults_revision: CatalogRevision,
@@ -197,9 +229,15 @@ pub enum CatalogOperation {
 impl CatalogOperation {
     /// Whether this operation schedules changes to derived index files.
     pub fn changes_derived_files(&self) -> bool {
+        use crate::catalog_source_change::IndexRetirementReason;
         matches!(
             self,
-            Self::RetireIndex { .. } | Self::ChangeIndexPolicy { .. }
+            // Removing a folder keeps its index until the user purges it.
+            Self::RetireIndex {
+                reason: IndexRetirementReason::ConfirmedMissingSource { .. },
+                ..
+            } | Self::PurgeIndex { .. }
+                | Self::ChangeIndexPolicy { .. }
         )
     }
 
@@ -229,6 +267,7 @@ impl CatalogOperation {
         match self {
             Self::DeleteProject { id, .. } => Some(ConfirmationTarget::ProjectName(*id)),
             Self::RetireIndex { id, .. }
+            | Self::PurgeIndex { id, .. }
             | Self::ChangeIndexPolicy { id, .. }
             | Self::BeginIndexSourceChange { id, .. } => Some(ConfirmationTarget::IndexName(*id)),
             Self::DeleteContext { id, .. } => Some(ConfirmationTarget::Id(id.to_string())),
@@ -395,6 +434,23 @@ pub struct CatalogPreview {
     pub source_policy_impact: Option<crate::catalog_policy::PolicyImpact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub availability_impact: Option<AvailabilityImpact>,
+    /// What a purge deletes, one entry for each storage folder. A folder that
+    /// was removed before its moved index was complete still has the index it
+    /// left as well. Left out for every other operation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retained_index: Vec<RetainedIndex>,
+}
+
+/// One stored index of a removed folder, as it was when it was counted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetainedIndex {
+    pub data_root: String,
+    pub collection: String,
+    pub files: u64,
+    pub bytes: u64,
+    /// `false` when counting stopped early, so both numbers are lower bounds.
+    pub complete: bool,
 }
 impl CatalogPreview {
     pub fn identity(&self) -> Result<Sha256Digest> {

@@ -58,14 +58,6 @@ and any committed plain database intact.
 
 ## Plain-owner administrative observation
 
-Relocation reads the committed plain scope and roots under its existing
-root and writer exclusion. The scope must match the owner header and
-collection directory. Both saved and published roots still block a
-relocation that would place source inside the data roots. A collection
-with only the retired current database returns `IncompatibleIndex`. Mixed
-plain and retired databases also refuse. A plain database without its
-owner header is classified before any predecessor metadata query.
-
 Native integrity admission and recovery recognize a plain selection
 before choosing a database reader. They preserve the existing strict-read
 boundary when the private native capability is unavailable.

@@ -154,7 +154,8 @@ impl ServiceRegistry {
 /// committed (its registration is gone, or kept unregistered with its cleanup
 /// guard cleared) and `service_removed_projects` holds its exact cleanup
 /// identity. It keeps any definition still named by a context default, a
-/// source policy or an enabled source. A group rule keeps its own record of
+/// source policy or an enabled source, and one whose former storage still waits
+/// for its deletion. A group rule keeps its own record of
 /// the folder and its review reason, so it does not hold the definition. Its sources, aliases and description go with it, and so does a
 /// retained registration that nothing else refers to. Returns how many were
 /// deleted.
@@ -184,7 +185,7 @@ pub(super) fn delete_retired_definitions(db: &Connection) -> Result<usize> {
             [&id],
             |row| row.get(0),
         )?;
-        if referenced {
+        if referenced || super::super::project_removal::left_storage(db, index_id)? {
             continue;
         }
         let index = index_record(db, index_id)?;

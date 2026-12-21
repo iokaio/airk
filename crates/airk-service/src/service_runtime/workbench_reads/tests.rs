@@ -43,6 +43,7 @@ fn fixture() -> CatalogListing {
         tombstone: false,
         source_import: SourceImportState::Complete,
         description: None,
+        index_data: None,
     };
     let membership = |project, index, subtrees: &[_]| {
         airk_host::catalog_test_fixture::subtree_member(project, index, revision, subtrees)

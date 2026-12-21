@@ -455,7 +455,7 @@ const INVALID_REGISTRY_REQUEST: &str = "invalid_registry_request";
 fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
     use airk_store::service::registry::{
         RegistryWalRefusal,
-        catalog::{IndexNameConflict, source_change::SourceFoldersFixed},
+        catalog::{IndexNameConflict, IndexPurgeRefused, source_change::SourceFoldersFixed},
     };
     if let Some(refusal) = error.downcast_ref::<RegistryWalRefusal>() {
         return ControlResponse::Failure {
@@ -466,6 +466,11 @@ fn failure_response(error: &anyhow::Error, read_only: bool) -> ControlResponse {
         return ControlResponse::CatalogIndexNameConflict {
             code: IndexNameConflict::CODE.into(),
             index_id: conflict.index_id,
+        };
+    }
+    if let Some(refused) = error.downcast_ref::<IndexPurgeRefused>() {
+        return ControlResponse::Failure {
+            code: refused.code().into(),
         };
     }
     // An index setup review that refused its folders names why (missing,
@@ -1237,6 +1242,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::Connect { .. }
         | ControlMethod::NativeRead { .. }
         | ControlMethod::CatalogIndexSetupDraft { .. }
+        | ControlMethod::CatalogIndexMoveDraft { .. }
         | ControlMethod::CatalogSourceMutationDraft { .. }
         | ControlMethod::CatalogSourceChangeObservation { .. }
         | ControlMethod::CatalogPendingSourceChange { .. }
@@ -2265,6 +2271,7 @@ mod tests {
                     collection: "held-maintenance".into(),
                     additional_roots: vec![],
                     setup_watch: false,
+                    exclusions: vec![],
                 },
             })
             .await;

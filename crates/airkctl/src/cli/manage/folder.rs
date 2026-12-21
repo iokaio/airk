@@ -7,7 +7,7 @@ use super::{
         reads,
     },
     Answer, Catalog, JsonOutput, Native, Outcome, Pages, connect, finish, index, internal, refused,
-    review::{self, Change, Edit, ReviewOptions, Terminal},
+    review::{self, Change, Edit, ReviewOptions, SetupChange, Step, Terminal},
     shown_path, value,
 };
 use crate::contract::{
@@ -18,7 +18,7 @@ use crate::contract::{
 use airk_core::{
     agent_availability::AgentAvailability,
     catalog_management::{CatalogOperation, CatalogSource},
-    catalog_setup::IndexSetupSelection,
+    catalog_setup::{IndexMoveSelection, IndexSetupSelection, SetupExclusionSelection},
     catalog_source_draft::SourceMutationSelection,
     index_catalog::{IndexDefinition, PathScope, SourceRootId, label},
     location_selection::Location,
@@ -51,9 +51,10 @@ pub(in crate::cli) enum FolderCommand {
     ///
     /// AIRK keeps the index current after edits unless --watch is off.
     Add(AddFolder),
-    /// Change one thing about a folder: its name, watching, an excluded path or MCP access.
+    /// Change one thing about a folder: its name, watching, an excluded path, the
+    /// storage of its index or MCP access.
     Edit(Box<EditFolder>),
-    /// Remove a folder from the library. Your files and the index data stay on disk.
+    /// Remove a folder from the library. Your files and the stored index stay on disk.
     Remove {
         /// The folder's name or stable ID.
         folder: String,
@@ -76,6 +77,9 @@ pub(in crate::cli) struct AddFolder {
     /// Where AIRK keeps the index (default: the installation's data folder).
     #[arg(long, value_name = "PATH")]
     storage: Option<PathBuf>,
+    /// Leave this path of the folder out of the index (repeatable). End it with / for a directory.
+    #[arg(long, value_name = "PATH")]
+    exclude: Vec<String>,
     /// Keep the index current after edits.
     #[arg(long, value_parser = ["on", "off"], default_value = "on")]
     watch: String,
@@ -109,6 +113,9 @@ pub(in crate::cli) struct EditFolder {
     /// Leave this path out of the index. End it with / for a directory.
     #[arg(long, value_name = "PATH")]
     exclude: Option<String>,
+    /// Keep the index in this empty or new folder. AIRK builds it again there.
+    #[arg(long, value_name = "PATH")]
+    storage: Option<PathBuf>,
     /// Keep the index current after edits. Needs no review.
     #[arg(long, value_parser = ["on", "off"])]
     watch: Option<String>,
@@ -348,11 +355,17 @@ fn add(cx: &mut Context, selection: &Selection, command: AddFolder) -> Outcome {
         .as_deref()
         .map(|path| absolute("--storage", path))
         .transpose()?;
+    let exclusions = command
+        .exclude
+        .iter()
+        .map(|path| setup_exclusion(path))
+        .collect::<Result<Vec<_>, _>>()?;
     let step = command.review.step(super::can_ask(cx, command.output))?;
     let change = Change {
         command: "folder add",
         typed: json!({
             "path": root, "name": command.name, "storage": storage, "watch": command.watch,
+            "exclude": command.exclude,
         }),
     };
     let (native, data_root) = match storage {
@@ -372,23 +385,58 @@ fn add(cx: &mut Context, selection: &Selection, command: AddFolder) -> Outcome {
         output: cx.io.stdout,
     };
     review::setup(&native, &change, step, &mut terminal, |key, revision| {
-        IndexSetupSelection {
-            key,
-            expected_catalog_revision: revision,
-            collection: collection_from(&command.name),
-            name: command.name,
-            primary_root: root,
-            data_root,
-            additional_roots: Vec::new(),
-            setup_watch: command.watch == "on",
-        }
+        Ok(SetupChange {
+            method: ControlMethod::CatalogIndexSetupDraft {
+                selection: IndexSetupSelection {
+                    key,
+                    expected_catalog_revision: revision,
+                    collection: collection_from(&command.name),
+                    name: command.name,
+                    primary_root: root,
+                    data_root,
+                    additional_roots: Vec::new(),
+                    setup_watch: command.watch == "on",
+                    exclusions,
+                },
+            },
+            from: None,
+        })
     })
+}
+
+/// A path that a new folder leaves out from the start. The service checks it
+/// against the folder on disk.
+fn setup_exclusion(path: &str) -> Result<SetupExclusionSelection, CliFailure> {
+    let below = spelled("--exclude", path)?;
+    if below.contains(['*', '?']) {
+        return Err(CliFailure::usage(
+            "invalid_location",
+            "--exclude takes the exact path of one file or directory. Patterns belong in a .airkignore file.",
+        )
+        .with_hint("airk help index-exclude"));
+    }
+    Ok(SetupExclusionSelection {
+        root: None,
+        kind: reach(path),
+        path: below.to_owned(),
+    })
+}
+
+/// A path that ends with `/` is a directory with everything below it.
+fn reach(path: &str) -> PathScope {
+    if path.ends_with('/') {
+        PathScope::Subtree
+    } else {
+        PathScope::Exact
+    }
 }
 
 /// The one change an edit makes.
 enum FolderEdit {
     Rename(String),
     Exclude(String),
+    /// The absolute path of the new storage.
+    Storage(String),
     Watch(bool),
     Mcp {
         enabled: Option<bool>,
@@ -404,12 +452,13 @@ impl EditFolder {
             || !self.mcp_remove_exclusion.is_empty();
         let kinds = usize::from(self.rename.is_some())
             + usize::from(self.exclude.is_some())
+            + usize::from(self.storage.is_some())
             + usize::from(self.watch.is_some())
             + usize::from(mcp);
         if kinds != 1 {
             return Err(CliFailure::usage(
                 "invalid_argument",
-                "Make one change at a time: --rename, --exclude, --watch, or the --mcp options together.",
+                "Make one change at a time: --rename, --exclude, --storage, --watch, or the --mcp options together.",
             )
             .with_hint("airk folder edit <folder> --rename <name> --preview"));
         }
@@ -420,6 +469,9 @@ impl EditFolder {
         if let Some(path) = &self.exclude {
             spelled("--exclude", path)?;
             return Ok(FolderEdit::Exclude(path.clone()));
+        }
+        if let Some(path) = &self.storage {
+            return absolute("--storage", path).map(FolderEdit::Storage);
         }
         if let Some(watch) = &self.watch {
             if self.review.given() {
@@ -495,12 +547,17 @@ fn edit(cx: &mut Context, selection: &Selection, command: EditFolder) -> Outcome
         return index::set_watch(&native, &folder, on);
     }
     let step = command.review.step(super::can_ask(cx, command.output))?;
+    let storage = match &kind {
+        FolderEdit::Storage(path) => Some(path.clone()),
+        _ => None,
+    };
     let change = Change {
         command: "folder edit",
         typed: json!({
             "folder": command.folder,
             "rename": command.rename,
             "exclude": command.exclude,
+            "storage": storage,
             "mcp": command.mcp,
             "mcp_exclude": command.mcp_exclude,
             "mcp_remove_exclusion": command.mcp_remove_exclusion,
@@ -511,8 +568,48 @@ fn edit(cx: &mut Context, selection: &Selection, command: EditFolder) -> Outcome
         input: cx.io.stdin,
         output: cx.io.stdout,
     };
+    if let Some(data_root) = storage {
+        return move_index(
+            &native,
+            &change,
+            step,
+            &mut terminal,
+            &command.folder,
+            data_root,
+        );
+    }
     review::catalog(&native, &change, step, &mut terminal, |library, _| {
         folder_edit(&native, library, &command.folder, kind)
+    })
+}
+
+/// Give the index of one folder other storage. The service answers with a
+/// setup review, as for a new folder.
+fn move_index(
+    native: &dyn Native,
+    change: &Change,
+    step: Step,
+    terminal: &mut Terminal,
+    folder: &str,
+    data_root: String,
+) -> Outcome {
+    review::setup(native, change, step, terminal, |key, revision| {
+        let library = Catalog::read(native)?;
+        if library.revision != revision {
+            return Err(review::review_changed());
+        }
+        let folder = library.folder(folder)?;
+        Ok(SetupChange {
+            from: Some(folder.backing.data_root.clone()),
+            method: ControlMethod::CatalogIndexMoveDraft {
+                selection: IndexMoveSelection {
+                    key,
+                    expected_catalog_revision: revision,
+                    index_id: folder.id,
+                    data_root,
+                },
+            },
+        })
     })
 }
 
@@ -526,7 +623,9 @@ fn folder_edit(
     let folder = library.folder(name)?;
     let mut pages = Pages::at(native, library.revision);
     Ok(match edit {
-        FolderEdit::Watch(_) => return Err(internal("watching takes no review")),
+        FolderEdit::Watch(_) | FolderEdit::Storage(_) => {
+            return Err(internal("this edit is not a catalog change"));
+        }
         FolderEdit::Rename(name) => Edit::Operation(CatalogOperation::RenameIndex {
             id: folder.id,
             expected_definition_revision: folder.definition_revision,
@@ -539,11 +638,7 @@ fn folder_edit(
                 folder.id,
                 SourceMutationSelection::TrimPath {
                     source_root_id,
-                    kind: if path.ends_with('/') {
-                        PathScope::Subtree
-                    } else {
-                        PathScope::Exact
-                    },
+                    kind: reach(&path),
                     path: below,
                 },
             )
@@ -612,12 +707,31 @@ fn remove(
         input: cx.io.stdin,
         output: cx.io.stdout,
     };
-    review::catalog(&native, &change, step, &mut terminal, |library, _| {
-        Ok(Edit::Source(
-            library.folder(folder)?.id,
-            SourceMutationSelection::RetireIndex,
-        ))
-    })
+    remove_folder(&native, &change, step, &mut terminal, folder)
+}
+
+/// Remove one folder, and say what its index still takes on disk.
+fn remove_folder(
+    native: &dyn Native,
+    change: &Change,
+    step: Step,
+    terminal: &mut Terminal,
+    folder: &str,
+) -> Outcome {
+    let previewed = step == Step::Preview;
+    let removed = std::cell::Cell::new(None);
+    let mut answer = review::catalog(native, change, step, terminal, |library, _| {
+        let id = library.folder(folder)?.id;
+        removed.set(Some(id));
+        Ok(Edit::Source(id, SourceMutationSelection::RetireIndex))
+    })?;
+    if !previewed {
+        // The folder is removed. A failure to count its files changes nothing
+        // about that, so the answer then only names the next command.
+        let removed = (removed.get()).map_or_else(|| folder.to_owned(), |id| id.to_string());
+        answer.text.push_str(&index::kept(native, &removed));
+    }
+    Ok(answer)
 }
 
 /// The command that [`tree`] runs.

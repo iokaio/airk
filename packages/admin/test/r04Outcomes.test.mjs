@@ -55,6 +55,7 @@ const bundled = await build({
     plugin.onResolve({ filter: /^\.\/session$/ }, args => /(?:api\.ts|catalogChange\.tsx|addFolder\.tsx|indexPage\.tsx)$/.test(args.importer)
       ? { path: 'session', namespace: 'r04-session' } : undefined);
     plugin.onLoad({ filter: /.*/, namespace: 'r04-session' }, () => ({ contents: `
+      export function announceChange(){}
       export function currentSession(){return globalThis.__airkR04Session;}
       export function dropSession(){globalThis.__airkR04Session=null;}
     ` }));

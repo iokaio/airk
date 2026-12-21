@@ -228,7 +228,7 @@ impl Attempts {
 const DELIVERY: Duration = airk_core::read_attempt::READ_DELIVERY_OVERHEAD;
 
 /// The parts of a native request that a command or a batch fixes once.
-pub(super) struct Target {
+pub(in crate::cli) struct Target {
     pub base: EvidenceBase,
     pub locations: airk_core::location_selection::LocationRequest,
 }

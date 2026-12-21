@@ -37,6 +37,32 @@ impl std::fmt::Display for IndexNameConflict {
 
 impl std::error::Error for IndexNameConflict {}
 
+/// Why the retained index of a folder cannot be purged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexPurgeRefused {
+    NotRemoved,
+    Pending,
+    AlreadyPurged,
+}
+
+impl IndexPurgeRefused {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::NotRemoved => "index_not_removed",
+            Self::Pending => "index_purge_pending",
+            Self::AlreadyPurged => "index_already_purged",
+        }
+    }
+}
+
+impl std::fmt::Display for IndexPurgeRefused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.code())
+    }
+}
+
+impl std::error::Error for IndexPurgeRefused {}
+
 fn require_index_name_available(
     db: &Connection,
     name: &str,

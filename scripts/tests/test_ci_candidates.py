@@ -435,8 +435,8 @@ class ReleaseCandidateTests(unittest.TestCase):
         }[path]
 
     def test_signed_archive_accepts_exact_catalog_and_refuses_substitution(self):
-        names = RELEASE_ASSETS | {"SHA256SUMS", "release.json", "release-notes.md", "airk-admin-web.png",
-                                  "airk-workbench-console.png", "airk-workbench-vscode.png", "airk-workbench-web.png"}
+        names = RELEASE_ASSETS | {"SHA256SUMS", "release.json", "release-notes.md", "airk-admin-vscode.png",
+                                  "airk-admin-web.png", "airk-workbench-vscode.png", "airk-workbench-web.png"}
         self.assertEqual(len(names), 39)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -611,7 +611,7 @@ class SplitCatalogTests(unittest.TestCase):
             published += [dict(id=901, name="release-notes.md", size=1, digest="sha256:" + "1" * 64),
                           dict(id=902, name="SHA256SUMS", size=1, digest="sha256:" + "2" * 64),
                           *(dict(id=910 + index, name=name, size=1, digest="sha256:" + "3" * 64) for index, name in enumerate(
-                              ("airk-admin-web.png", "airk-workbench-console.png", "airk-workbench-vscode.png",
+                              ("airk-admin-vscode.png", "airk-admin-web.png", "airk-workbench-vscode.png",
                                "airk-workbench-web.png")))]
             def api(path, paginate=False):
                 if path == "releases/tags/v1.10.0":

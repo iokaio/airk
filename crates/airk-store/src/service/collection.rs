@@ -26,6 +26,9 @@ pub(crate) use setup::initial_metadata as initial_setup_metadata;
 mod cleanup;
 pub mod integrity;
 mod purge;
+#[cfg(test)]
+pub(crate) use purge::held::STEPS as REMOVAL_STEPS;
+pub(crate) use purge::held::reached as removal_step;
 
 mod settings_capture;
 pub use settings_capture::CapturedCollectionSettings;
@@ -253,6 +256,15 @@ pub struct RetirementReport {
 }
 
 fn retirement_inventory(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    retirement_inventory_of(directory, |_, _| Ok(()))
+}
+
+/// `seen` gets each directory before its entries are read, and each file, with
+/// whether it is a directory.
+fn retirement_inventory_of(
+    directory: &Path,
+    mut seen: impl FnMut(&Path, bool) -> Result<()>,
+) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let mut pending = vec![(directory.to_path_buf(), 0usize)];
     let mut files = Vec::new();
     let mut directories = Vec::new();
@@ -260,6 +272,7 @@ fn retirement_inventory(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)
     while let Some((path, depth)) = pending.pop() {
         ensure!(depth <= 4, "retirement directory depth exceeded");
         ensure!(plain(&path)?.is_dir(), "invalid retirement directory");
+        seen(&path, true)?;
         directories.push(path.clone());
         for entry in fs::read_dir(&path)? {
             visited += 1;
@@ -320,6 +333,7 @@ fn retirement_inventory(directory: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)
             if metadata.is_dir() {
                 pending.push((path, depth + 1));
             } else {
+                seen(&path, false)?;
                 files.push(path);
                 if files.len() > 4096 {
                     // The retired receipt and exclusion already prove this

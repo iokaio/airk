@@ -2,7 +2,14 @@
 use super::super::tests::*;
 use super::*;
 use crate::contract::ExitClass;
-use airk_core::location_tree::LocationTreeReply;
+use airk_core::{
+    catalog_setup::{
+        IndexSetupDraft, IndexSetupRequest, SetupMove, SetupSource, SetupStorageAction,
+    },
+    identity::{Incarnation, Sha256Digest},
+    location_tree::LocationTreeReply,
+    service::{ProjectRegistration, RequestKey},
+};
 use clap::Parser;
 
 fn payments_row() -> Value {
@@ -131,6 +138,7 @@ fn an_edit_makes_one_valid_change() {
         (&[][..], "invalid_argument"),
         (&["--rename", "A", "--watch", "on"], "invalid_argument"),
         (&["--exclude", "a", "--mcp", "off"], "invalid_argument"),
+        (&["--storage", "new", "--exclude", "a"], "invalid_argument"),
         (&["--watch", "on", "--preview"], "invalid_argument"),
         (&["--rename", "a\nb"], "invalid_name"),
         (&["--exclude", "../private"], "invalid_location"),
@@ -143,6 +151,206 @@ fn an_edit_makes_one_valid_change() {
             "{arguments:?}"
         );
     }
+}
+
+/// A new folder can leave out paths from the start, as `folder edit` does.
+#[test]
+fn a_new_folder_leaves_out_exact_paths() {
+    let FolderCommand::Add(add) = parsed(&[
+        "add",
+        "work",
+        "--name",
+        "Work",
+        "--exclude",
+        "docs/old/",
+        "--exclude",
+        "notes.md",
+    ]) else {
+        panic!("an add")
+    };
+    let exclusions: Vec<_> = (add.exclude.iter())
+        .map(|path| setup_exclusion(path).unwrap())
+        .collect();
+    assert_eq!(
+        serde_json::to_value(exclusions).unwrap(),
+        json!([
+            {"root": null, "kind": "subtree", "path": "docs/old"},
+            {"root": null, "kind": "exact", "path": "notes.md"},
+        ])
+    );
+    for refused in ["*.log", "../private", "Docs:specs", "/etc/"] {
+        assert_eq!(
+            refusal_of(setup_exclusion(refused)),
+            (ExitClass::Usage, "invalid_location".into()),
+            "{refused}"
+        );
+    }
+}
+
+/// One `airk folder edit Docs --storage <to>`. The service drafts the move.
+fn move_docs(native: &Library, step: Step, input: &str) -> (Outcome, String) {
+    let root = |name: &str| {
+        if cfg!(windows) {
+            format!("C:\\{name}")
+        } else {
+            format!("/{name}")
+        }
+    };
+    let to = root("new");
+    let mut shown = Vec::new();
+    let change = Change {
+        command: "folder edit",
+        typed: json!({"folder": "Docs", "storage": to}),
+    };
+    let docs = native.indexes.borrow()[1].clone();
+    let key = match &step {
+        Step::Apply { id, .. } => id.key.clone(),
+        _ => RequestKey {
+            namespace: Incarnation::from_bytes([0x0d; 16]),
+            epoch: 1,
+            nonce: Incarnation::from_bytes([0x51; 16]),
+        },
+    };
+    let request = IndexSetupRequest {
+        caller: Incarnation::from_bytes([0x44; 16]),
+        key,
+        expected_catalog_revision: revision(9),
+        name: docs.name.clone(),
+        registration: ProjectRegistration::new(root("work"), to.clone(), "default".into()).unwrap(),
+        sources: vec![SetupSource {
+            canonical_path: root("work"),
+            aliases: Vec::new(),
+            owner: true,
+        }],
+        setup_watch: true,
+        exclusions: Vec::new(),
+        moves: Some(SetupMove {
+            index_id: docs.id,
+            from: docs.backing.binding,
+            definition_revision: docs.definition_revision,
+            source_revision: docs.source_revision,
+        }),
+    };
+    native.push(
+        "catalog_index_move_draft",
+        Ok(ControlResponse::CatalogIndexSetupDraft {
+            request_digest: request.identity().unwrap(),
+            draft: IndexSetupDraft::new(
+                request,
+                SetupStorageAction::CreateMissingLeaf,
+                Sha256Digest::from_bytes([6; 32]),
+            )
+            .unwrap(),
+            likely_omitted: None,
+        }),
+    );
+    let outcome = move_index(
+        native,
+        &change,
+        step,
+        &mut Terminal {
+            input: &mut input.as_bytes(),
+            output: &mut shown,
+        },
+        "docs",
+        to,
+    );
+    (outcome, String::from_utf8(shown).unwrap())
+}
+
+/// A move is reviewed like a new folder. It says what stops, what is deleted
+/// and what goes back to the default, and asks for no name.
+#[test]
+fn a_move_is_reviewed_and_then_applied() {
+    let native = Library::new();
+    let (declined, shown) = move_docs(&native, Step::Ask, "n\n");
+    assert_eq!(refusal_of(declined).1, "review_declined");
+    assert!(native.changes.borrow().is_empty());
+    let to = if cfg!(windows) { "C:\\new" } else { "/new" };
+    assert_eq!(
+        shown,
+        format!(
+            "Move the index of folder Docs\n  From: /airk/Docs\n  To: {to}\n  AIRK builds the index again there. Until it is ready, searches and the Workbench cannot read the folder.\n  AIRK then deletes the old index and this folder's usage counts there.\n  Limits that were set only for this folder return to the default.\n  Your files stay.\nApply this change? [y/N] "
+        )
+    );
+    let (moved, _) = move_docs(&native, Step::Ask, "yes\n");
+    let moved = moved.unwrap();
+    assert!(
+        moved.text.starts_with(&format!(
+            "The index of Docs ({DOCS}) moves to {to}. AIRK builds it there in the background. The old index stays until the new one is ready.\n"
+        )),
+        "{}",
+        moved.text
+    );
+    let sent = native.changes.borrow();
+    let request = &sent[0]["catalog_index_setup_apply"]["draft"]["request"];
+    assert_eq!(sent.len(), 1);
+    assert_eq!(request["moves"]["index_id"], DOCS);
+}
+
+/// The library can change between the two reads of a move.
+#[test]
+fn a_move_of_another_library_is_not_asked_for() {
+    let native = Library::new();
+    let (outcome, _) = move_docs(&native, Step::Preview, "");
+    let id = data(outcome)["request_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    native.revision.set(10);
+    let apply = Step::Apply {
+        id: Box::new(id),
+        confirm: None,
+    };
+    assert_eq!(
+        refusal_of(move_docs(&native, apply, "").0),
+        (ExitClass::Refused, "review_changed".into())
+    );
+    assert!(native.changes.borrow().is_empty());
+}
+
+/// The person learns that the index is still there, how large it is and which
+/// command deletes it.
+#[test]
+fn a_removal_names_the_index_that_it_leaves() {
+    let native = Library::new();
+    let removal = |step: Step, input: &str| {
+        remove_folder(
+            &native,
+            &Change {
+                command: "folder remove",
+                typed: json!({"folder": "Docs"}),
+            },
+            step,
+            &mut Terminal {
+                input: &mut input.as_bytes(),
+                output: &mut Vec::new(),
+            },
+            "Docs",
+        )
+    };
+    let shown = removal(Step::Preview, "").unwrap();
+    assert!(!shown.text.contains("airk index purge --in"));
+    let id = data(Ok(shown))["request_id"].as_str().unwrap().to_owned();
+    let expected = format!(
+        "\nIts index is still stored in\n  /airk/Docs (512 bytes in 1 file)\n  /old/Docs (at least 5.5 MiB in 1200 files)\nTo delete it: airk index purge --in {DOCS}"
+    );
+    assert_eq!(
+        removal(Step::Ask, "Docs\n").unwrap().text,
+        format!("Applied.{expected}")
+    );
+    // The same request again finds its receipt, and the folder by its name.
+    let again = Step::Apply {
+        id: Box::new(id.parse().unwrap()),
+        confirm: Some("Docs".into()),
+    };
+    assert_eq!(
+        refusal_of(removal(again, "")).1,
+        "review_changed",
+        "another request removed the folder"
+    );
+    assert_eq!(native.count("catalog_apply"), 1);
 }
 
 /// Each edit as the service gets it.

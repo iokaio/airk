@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#[cfg(windows)]
-mod boundary;
-#[cfg(windows)]
-mod browser_pair;
+mod browser_evidence;
 mod scoped_logs;
 use super::*;
 use airk_core::{
@@ -531,7 +528,7 @@ async fn browser_launch_and_rotation_cross_real_loopback() -> anyhow::Result<()>
     let serve = tokio::spawn(async move { gateway.run(held, stop).await });
 
     let client = async {
-        let bookmark = airk_endpoint::admin_contract::local::PROJECT_PICKER;
+        let bookmark = "/admin/manage/folders";
         let body = serde_json::json!({"target":bookmark}).to_string();
         let headers = format!("Origin: http://127.0.0.1:{port}\r\nX-AIRK-Request: 1\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\n");
         let launched = request(port, "POST", http_access::LAUNCH_PATH, &headers, &body).await?;
@@ -554,7 +551,7 @@ async fn browser_launch_and_rotation_cross_real_loopback() -> anyhow::Result<()>
         http_access::rotate(root, &f.endpoint)?;
         let after_rotation = request(port, "GET", bookmark, &cookie, "").await?;
         anyhow::ensure!(after_rotation.starts_with("HTTP/1.1 401"), "old cookie survived rotation");
-        anyhow::ensure!(after_rotation.contains("airk open --path"), "locked page omitted its open command");
+        anyhow::ensure!(after_rotation.contains(">airk open admin<"), "locked page omitted its open command");
         println!("rotated_cookie: {}", after_rotation.lines().next().unwrap_or_default());
         Ok::<_, anyhow::Error>(())
     }.await;
@@ -565,32 +562,17 @@ async fn browser_launch_and_rotation_cross_real_loopback() -> anyhow::Result<()>
 
 #[cfg(windows)]
 #[tokio::test]
-async fn admin_local_trust_admits_project_bookmarks_on_real_loopback() -> anyhow::Result<()> {
+async fn admin_local_trust_holds_on_real_loopback() -> anyhow::Result<()> {
     use crate::admin_plane::AdminPlane;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    const PROJECT: &str = "prj_01010101010101010101010101010101";
     let held = BoundEndpoint::bind(None)?;
     let port = held.port()?;
     let f = fixture(port)?;
-    f.gateway.set_admin(Arc::new(
-        AdminPlane::new(
-            Arc::new(|_| Box::pin(async { anyhow::bail!("unexpected native dispatch") })),
-            Incarnation::from_bytes([5; 16]),
-        )
-        .with_browser_catalog(Arc::new(|| {
-            Box::pin(async {
-                Ok(airk_core::agent_scope::CatalogListing {
-                    namespace: Incarnation::from_bytes([6; 16]),
-                    revision: Some(CatalogRevision::INITIAL),
-                    indexes: vec![],
-                    projects: vec![],
-                    memberships: vec![],
-                    sources: vec![],
-                })
-            })
-        })),
-    ));
+    f.gateway.set_admin(Arc::new(AdminPlane::new(
+        Arc::new(|_| Box::pin(async { anyhow::bail!("unexpected native dispatch") })),
+        Incarnation::from_bytes([5; 16]),
+    )));
 
     let shutdown = CancellationToken::new();
     let stop = shutdown.clone();
@@ -600,13 +582,13 @@ async fn admin_local_trust_admits_project_bookmarks_on_real_loopback() -> anyhow
         let authority = format!("localhost:{port}");
         let origin = format!("Origin: http://{authority}\r\n");
         let cross_alias = format!("Origin: http://127.0.0.1:{port}\r\n");
-        let path = format!("/admin/api/v1/spaces/{PROJECT}/call/project.describe");
+        let path = "/admin/api/v1/call/workbench.client_inventory";
         for (method, path, host, origin, status, expected) in [
-            ("GET", "/admin/", authority.as_str(), "", "308", "/admin/spaces/service/manage/index-library"),
-            ("POST", path.as_str(), authority.as_str(), origin.as_str(), "200", "\"state\":\"not_found\""),
-            ("POST", path.as_str(), authority.as_str(), cross_alias.as_str(), "403", "admin_origin_refused"),
-            ("POST", path.as_str(), authority.as_str(), "", "403", "admin_origin_refused"),
-            ("POST", path.as_str(), "other.invalid", origin.as_str(), "403", "admin_host_refused"),
+            ("GET", "/admin/", authority.as_str(), "", "200", "/admin/assets/app."),
+            ("POST", path, authority.as_str(), origin.as_str(), "200", "\"operation\":\"workbench.client_inventory\""),
+            ("POST", path, authority.as_str(), cross_alias.as_str(), "403", "admin_origin_refused"),
+            ("POST", path, authority.as_str(), "", "403", "admin_origin_refused"),
+            ("POST", path, "other.invalid", origin.as_str(), "403", "admin_host_refused"),
         ] {
             let mut socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
             let (headers, body) = if method == "POST" {
@@ -685,13 +667,13 @@ async fn request_deadline_and_cancellation_fence_actual_bytes_until_close() -> a
         // The production stack over plain TCP: Hyper writes into
         // `FlushTrackedIo`, every socket effect goes through `FencedIo`.
         let mut server = FlushTrackedIo {
-            inner: FencedIo {
-                inner: CountWrites {
+            inner: FencedIo::new(
+                CountWrites {
                     inner: server_socket,
                     bytes: bytes.clone(),
                 },
-                delivery: delivery.clone(),
-            },
+                delivery.clone(),
+            ),
             delivery: delivery.clone(),
         };
         let dropped = Arc::new(AtomicUsize::new(0));
@@ -817,13 +799,13 @@ async fn real_http_scope_refusal_preserves_fresh_403_and_fences_old_unsent_evide
         let (old_socket, old_peer) = tokio::io::duplex(65536);
         // The old connection's production stack over plain TCP.
         let mut old_server = FlushTrackedIo {
-            inner: FencedIo {
-                inner: CountWrites {
+            inner: FencedIo::new(
+                CountWrites {
                     inner: old_socket,
                     bytes: bytes.clone(),
                 },
-                delivery: delivery.clone(),
-            },
+                delivery.clone(),
+            ),
             delivery: delivery.clone(),
         };
         // Use the actual native gateway dispatch to bind the old validated read
@@ -1098,17 +1080,11 @@ async fn catalog_close_stops_actual_partial_socket_writes_and_buffered_flush() -
         let task = tokio::spawn(async move {
             if flush {
                 let buffered = tokio::io::BufWriter::with_capacity(32, writer);
-                let mut io = FencedIo {
-                    inner: buffered,
-                    delivery: fenced,
-                };
+                let mut io = FencedIo::new(buffered, fenced);
                 io.write_all(b"abcdefgh").await?;
                 io.flush().await
             } else {
-                let mut io = FencedIo {
-                    inner: writer,
-                    delivery: fenced,
-                };
+                let mut io = FencedIo::new(writer, fenced);
                 io.write_all(b"abcdefgh").await
             }
         });
@@ -1283,8 +1259,8 @@ async fn native_policy_fences_unsent_bytes_at_actual_write_poll() -> anyhow::Res
         let policy = Arc::new(Mutex::new(1u64));
         let armed = Arc::new(AtomicBool::new(false));
         let mut server = FlushTrackedIo {
-            inner: FencedIo {
-                inner: PolicyIo {
+            inner: FencedIo::new(
+                PolicyIo {
                     inner: CountWrites {
                         inner: socket,
                         bytes: bytes.clone(),
@@ -1292,8 +1268,8 @@ async fn native_policy_fences_unsent_bytes_at_actual_write_poll() -> anyhow::Res
                     policy: policy.clone(),
                     armed: armed.clone(),
                 },
-                delivery: delivery.clone(),
-            },
+                delivery.clone(),
+            ),
             delivery: delivery.clone(),
         };
         let context = ReadAttemptContext::new(

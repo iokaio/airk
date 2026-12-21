@@ -44,6 +44,8 @@ async fn a_draft_is_answered_unchanged_beside_its_counts() -> Result<()> {
             owner: true,
         }],
         setup_watch: true,
+        exclusions: vec![],
+        moves: None,
     };
     let response = ControlResponse::CatalogIndexSetupDraft {
         request_digest: request.identity()?,

@@ -129,9 +129,9 @@ class Render(unittest.TestCase):
             schema = root / "fixture.schema.json"
             schema.write_text(json.dumps({"title": "fixture", contract + "_contract": 1,
                 "$defs": {"A": {"type": "array", "items": {"type": ["string", "null"]}}},
-                "workbench_routes": [
-                    {"rail": "Search", "area": "workbench", "view": "search", "accepts_id": False},
-                    {"rail": "Help", "area": "manage", "view": "help", "accepts_id": False},
+                "browser_pages": [
+                    {"page": "workbench", "path": "/admin/workbench"},
+                    {"page": "help", "path": "/admin/help"},
                 ]}), encoding="utf-8")
             with mock.patch.dict(TYPES.CONTRACTS, {contract: schema}), mock.patch.object(TYPES, "ROOT", root):
                 self.assertEqual(TYPES.main([contract, "--write"]), 0)
@@ -140,16 +140,16 @@ class Render(unittest.TestCase):
                 self.assertEqual(alias.read_bytes(), canonical.read_bytes())
                 self.assertEqual(TYPES.main([contract, "--check"]), 0)
                 runtime = root / "i3.routes.ts"
-                prefix = "export const WORKBENCH_ROUTES = "
+                prefix = "export const BROWSER_PAGES = "
                 source = runtime.read_text(encoding="utf-8")
                 self.assertIn("Do not edit.", source)
                 payload = source.split(prefix, 1)[1].removesuffix(" as const;\n")
                 self.assertEqual(json.loads(payload), [
-                    {"rail": "Search", "area": "workbench", "view": "search", "accepts_id": False},
-                    {"rail": "Help", "area": "manage", "view": "help", "accepts_id": False},
+                    {"page": "workbench", "path": "/admin/workbench"},
+                    {"page": "help", "path": "/admin/help"},
                 ])
                 self.assertNotIn(prefix, alias.read_text(encoding="utf-8"))
-                runtime.write_text(source.replace('"search"', '"unknown"'), encoding="utf-8")
+                runtime.write_text(source.replace('"help"', '"unknown"'), encoding="utf-8")
                 self.assertEqual(TYPES.main([contract, "--check"]), 1)
                 self.assertEqual(TYPES.main([contract, "--write"]), 0)
                 self.assertEqual(TYPES.main([contract, "--check"]), 0)
@@ -166,7 +166,7 @@ class Render(unittest.TestCase):
             with mock.patch.dict(TYPES.CONTRACTS, {"i3": schema}), mock.patch.object(TYPES, "ROOT", root):
                 with mock.patch("sys.stderr") as stderr:
                     self.assertEqual(TYPES.main(["i3", "--write"]), 1)
-                self.assertIn("requires a nonempty workbench_routes roster",
+                self.assertIn("requires a nonempty browser_pages list",
                               "".join(call.args[0] for call in stderr.write.call_args_list))
                 self.assertFalse((root / "i3.routes.ts").exists())
 

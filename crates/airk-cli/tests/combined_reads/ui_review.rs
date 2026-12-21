@@ -1,58 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Capture the review surfaces while the test owns the I4 service and its catalog.
+//! Native reads of the review fixture, whose service and catalog the test owns.
 use super::super::*;
 use common::i4_fixture::I4Fixture;
-use std::os::windows::process::CommandExt;
-
-#[test]
-#[ignore = "writes requested UI review captures with a disposable Windows I4 install"]
-fn capture_ui_review() -> Result<()> {
-    let node = std::env::var_os("AIRK_TEST_UI_NODE").context("select the review Node runtime")?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let (install, fixture) = review_fixture()?;
-    let service = install.start()?;
-    let capture = (|| -> Result<()> {
-        let installed = service.installation();
-        let project = fixture.projects[2];
-        let entry = airkctl::admin::browser_entry_for_fixture(
-            &installed.control,
-            env!("CARGO_PKG_VERSION"),
-            "/admin/spaces/service/manage/index-library",
-        )
-        .map_err(|error| anyhow::anyhow!("Browser launch refused: {}", error.code))?;
-        let mut driver = fixture_child_command(node);
-        let status = driver
-            .creation_flags(0x0800_0000)
-            .current_dir(&root)
-            .arg("scripts/ui-review/capture.mjs")
-            .arg(project.to_string())
-            .arg(&installed.airkctl)
-            .arg(&installed.control)
-            .arg(&fixture.registrations[2].root)
-            .arg(fixture.owner.path())
-            .env("AIRK_UI_REVIEW_ENTRY", entry)
-            .status()?;
-        ensure!(status.success(), "UI capture exited with {status}");
-        Ok(())
-    })();
-    service.shutdown()?;
-    capture
-}
 
 #[tokio::test]
-async fn browser_code_search_preserves_the_review_fixture_citation() -> Result<()> {
+async fn native_admin_code_search_preserves_the_review_fixture_citation() -> Result<()> {
     let (install, fixture) = review_fixture()?;
     let service = install.start()?;
     let outcome = async {
-        let endpoint = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
         let clock = pipe::clock(&fixture.control).await?;
         let project = fixture.projects[2];
         let index = fixture.indexes[2];
-        let envelope = surface_closure::browser(
+        let envelope = surface_closure::admin_call(
             &fixture,
-            &endpoint.endpoint,
-            project,
-            "search.call",
             json!({
                 "selection": {
                     "namespace": clock.namespace,

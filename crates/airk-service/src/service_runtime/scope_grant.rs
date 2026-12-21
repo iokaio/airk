@@ -231,6 +231,7 @@ mod tests {
             tombstone,
             source_import: SourceImportState::Complete,
             description: None,
+            index_data: None,
         };
         let project = |byte: u8| QueryProject {
             id: project_id(byte),

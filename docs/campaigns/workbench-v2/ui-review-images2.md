@@ -2217,27 +2217,24 @@ Each table describes the dated baseline in the [UI review inventory](ui-review-i
 | Footer · text (1428, 996) | Design mock · illustrative data | [not applicable (illustrative signature)][app] | [not applicable (illustrative signature)][vs] |
 
 [admin]: ../../../packages/admin/src/app.tsx
-[app]: ../../../packages/admin/src/BrowserProjectPage.tsx
+[app]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/BrowserProjectPage.tsx
 [service-pages]: ../../../packages/admin/src/app.tsx
 [ar]: ../../../packages/admin/src/browserRoutes.ts
 [aw]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchSearchScreen.tsx
-[ae]: ../../../packages/admin/src/WorkbenchEvidenceScreen.tsx
-[ai]: ../../../packages/admin/src/impact/BrowserImpact.tsx
+[ae]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchEvidenceScreen.tsx
+[ai]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/impact/BrowserImpact.tsx
 [ac]: https://github.com/iokaio/airk/blob/a0944e8dc3aaf59d7a97da45ce7a86ac5356daa6/packages/admin/src/BrowserComposer.tsx
 [ax]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/ComposerContext.tsx
-[rec]: ../../../packages/admin/src/ProjectRecords.tsx
-[tr]: ../../../packages/admin/src/WorkbenchRecordTransfer.tsx
-[wr]: ../../../packages/admin/src/WorkbenchRecipes.tsx
+[rec]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/ProjectRecords.tsx
+[tr]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchRecordTransfer.tsx
+[wr]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchRecipes.tsx
 [wi]: ../../../packages/ui/src/workbench/instructions.ts
 [ag]: ../../../packages/admin/src/agents.tsx
 [cat]: ../../../packages/admin/src/indexLibrary.tsx
-[pages]: ../../../packages/admin/src/pages.tsx
 [activity]: ../../../packages/admin/src/activity.tsx
 [au]: ../../../packages/admin/src/usage.tsx
-[set]: ../../../packages/admin/src/settings.tsx
-[help]: ../../../packages/admin/src/browserServiceHelp.tsx
-[f]: ../../../packages/admin/src/BrowserFeedback.tsx
-[trail]: ../../../packages/admin/src/ProjectRunActivity.tsx
+[f]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/BrowserFeedback.tsx
+[trail]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/ProjectRunActivity.tsx
 [rguide]: ../../../packages/ui/src/workbench/search.ts
 [vs]: ../../../packages/vscode/src/workbench/webview.ts
 [vp]: ../../../packages/vscode/src/workbench/panel.ts
@@ -2259,6 +2256,6 @@ Each table describes the dated baseline in the [UI review inventory](ui-review-i
 [cli]: ../../../crates/airkctl/src/cli.rs
 [alt]: design/alt-airk.md
 [opts]: ../../../packages/ui/src/workbench/composeDraft.ts
-[gp]: ../../../packages/admin/src/AgentTrailSessions.tsx
+[gp]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/AgentTrailSessions.tsx
 [vr]: ../../../packages/vscode/src/management/serviceWebview.ts
 [ch]: https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench/host/children.rs

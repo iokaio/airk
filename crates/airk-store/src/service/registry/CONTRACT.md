@@ -30,8 +30,9 @@ The native response `catalog_index_name_conflict` carries code
 `index_name_conflict` and `index_id` for the existing owner. Admin and the CLI
 keep it in their existing refusal envelopes. Other Apply refusals keep the
 `ControlResponse::Failure` shape. `catalog_revision_changed` means stale
-revision, `index_setup_storage_occupied` means occupied storage, and
-`index_setup_already_registered` means an existing identity or registration for
+revision, `index_setup_storage_occupied` means occupied storage,
+`index_setup_storage_retained` means storage that still holds the index of a
+removed folder, and `index_setup_already_registered` means an existing identity or registration for
 the requested binding. Draft retains its path and alias refusal codes.
 
 A source policy names the canonical source folders of its index and stays after
@@ -55,6 +56,126 @@ The response includes an observed receipt only when both the saved request and
 digest match. An exact replay of a ready operation returns its saved receipt.
 For an unknown outcome, reconcile with `CatalogIndexSetupReceipt` using the
 original identity. The index list can show whether the index is present.
+
+### Exclusions in a setup
+
+`IndexSetupRequest.exclusions` holds the subfolders and files that the first
+index leaves out, each with its source folder. The list has one order, names
+only source folders of the request and joins the request digest. An empty list
+is left out of the wire form and of the digest, so a request without
+exclusions keeps the identity that it had before.
+
+The reservation computes the resulting source policy. The policy job is
+admitted before any index job, and the index starts only after the policy is
+applied. A failed policy job therefore keeps the folder unindexed until the job
+is retried. No excluded file is read for the index at any time. The existing
+rule for the source folders of an index with a policy applies from the start.
+
+Tests: `setup_with_exclusions_admits_its_policy_before_any_index_job`,
+`a_folder_starts_with_its_reviewed_exclusions` and
+`stored_exclusions_have_one_order_and_name_a_known_source`.
+
+### No group with a new folder
+
+A completed setup leaves one folder and no group. Every reader accepts the
+folder itself, and AIRK creates no group that nobody asked for. A person can
+give a group the name of a folder. The plain name is then ambiguous, and
+`folder:` or `group:` settles it. Test: `setup_leaves_the_folder_and_no_group`.
+
+### Moving an index to other storage
+
+A move is a reviewed setup with `IndexSetupRequest.moves`:
+`{index_id, from, definition_revision, source_revision}`. `from` is the binding
+of the present registration. The member joins the request digest. It is left out
+of the wire form and of the digest of an ordinary setup. The service builds the
+request from the index as it is: its name, sources, exclusions and watching. The
+caller chooses only the new storage folder.
+
+- **Review.** A move of an index to its present storage is refused with
+  `index_move_same_storage`. An unfinished setup, an exclusion change
+  that is not applied yet, or files of the last move that AIRK has not deleted
+  refuse it with `index_move_busy`, so an index leaves one storage at a time.
+  More than 64 exclusions are refused with `index_setup_too_many_exclusions`. The storage
+  refusals of an ordinary setup apply.
+- **Completion.** One transaction gives the index its new registration and a new
+  source revision, admits the exclusions as a policy job before any index job,
+  schedules the first build, keeps a pause, and ends the old registration. The
+  index keeps its ID, its place in groups, its availability and its source IDs.
+  Settings that belonged to the old registration only (scan limits, detail,
+  extraction, usage and quota) return to their defaults. The request epoch ends.
+- **Reads until the build.** The index has no publication at its new storage. A
+  read is refused with `scoped_read_unavailable` while the policy job runs, as for
+  every policy that is not applied, and then finds an unpublished member.
+- **Old storage.** The row of the old registration holds the guard
+  `framed_digest("airk/moved-index/1", index_id)`. Its files are deleted only
+  after a job has read every source and published the result at the new storage:
+  a succeeded `index`, `reconcile` or `rebuild` job that names its revision. A
+  publication, the progress of a scan and a job of another kind prove nothing.
+  The transaction that settles this job decides it, for this one registration,
+  and the row then holds `framed_digest("airk/left-index/1", index_id)` until
+  the deletion is complete. Later pruning of the job takes nothing away from the
+  decision. An index that is removed when the job settles decides nothing.
+- **Deletion.** Each turn lists the files with their identities before it takes
+  anything, and removes a file only through the held folder and only when it
+  still has that identity. A file that takes a name after the list ends the turn
+  and leaves the storage pending. No identity is kept between turns: in storage
+  that the owner record gives to this registration, a plain file under a name of
+  AIRK's index is AIRK's, and the next turn deletes it. A file under any other
+  name stops the deletion. The storage ends on a later turn that finds nothing
+  left of it. When one turn first finds files and then none, it decides nothing.
+- **Removal before the build.** Removing the folder deletes neither storage. Both
+  stay retained, the purge lists both with their paths and sizes, and only the
+  purge deletes them.
+- **What goes with the files.** The record of the exclusions, the owner file and
+  the usage counts, unlike with a removed folder, which keeps the record. A file
+  that AIRK does not know stops the deletion.
+  A move writes no row in `service_removed_projects`.
+- **Old drive.** If the old data folder does not exist, for example because the
+  drive is not connected, the deletion waits for it. A volume that is mounted in
+  an ordinary folder looks like an empty folder while it is offline. The deletion
+  then ends, and the files of the old index stay on that volume. Nothing else is
+  deleted. This is a stated limit.
+- **Schema.** `index_definition_identity` now protects the ID, root, namespace and
+  collection. The trigger `index_definition_storage` lets the storage and its
+  binding change only together and only with a higher source revision. That the
+  new storage is the reviewed one is checked in Rust: the transaction of the move
+  compares the root, storage and collection of the registration with the request.
+  The schema number stays 14, because no release had schema 14.
+
+Tests: `a_complete_build_decides_about_the_old_storage_before_its_receipt_can_go`,
+`a_replaced_file_in_a_held_slot_survives_the_removal_and_leaves_it_pending`,
+`a_moved_index_keeps_what_the_owner_decided_and_leaves_its_files_until_it_is_built`,
+`a_folder_removed_before_its_moved_index_is_built_keeps_both_storages_until_the_purge`,
+`a_move_takes_the_exclusions_along_and_waits_for_a_change_that_is_not_applied`,
+`the_storage_of_an_index_changes_only_with_its_registration_and_a_new_source_revision`
+and `an_index_moves_to_other_storage_after_a_review_and_only_once`.
+
+## Removed folders and their stored index
+
+A reviewed `RetireIndex` ends the registration and leaves the index files in
+place. The registration row holds the cleanup guard
+`framed_digest("airk/removed-index-retained/1")`. Source files are never
+touched. The catalog detail of the folder then reports `retained`.
+
+A reviewed `PurgeIndex` with the folder's typed name exchanges that guard for
+the ordinary cleanup guard, and the removal owner deletes the index files and
+the usage counts. One turn opens the directories before it reads what is in them,
+checks that their paths still name them, and deletes through these handles. A
+directory that takes the place of one of them keeps its files, and the guard stays. The
+detail reports `purging` until the removal receipt exists. The preview counts
+the stored files without opening one and says when the count is a lower bound.
+Refusals are `index_not_removed`, `index_purge_pending` and
+`index_already_purged`.
+
+The automatic removal of a folder whose source is confirmed missing
+(`ConfirmedMissingSource`) does not change: its index files are deleted without
+a purge. Storage with a retained or half-deleted index accepts no new folder,
+and the setup refuses with `index_setup_storage_retained`. The same storage is
+free again after the purge.
+
+Tests: `a_removed_folder_keeps_its_index_until_a_reviewed_purge`,
+`a_folder_that_is_gone_from_the_disk_is_cleaned_up_without_a_purge` and
+`retained_storage_refuses_a_new_folder_until_it_is_purged`.
 
 ## Worker recovery accounting
 
@@ -585,6 +706,7 @@ schema changes; only rows and dead files are deleted.
   is acknowledged: its complete `RetireIndex` fence is applied, no fence is
   pending, its registration is gone or kept unregistered with its cleanup guard
   cleared, and `service_removed_projects` holds its exact cleanup identity. A
+  folder whose index is retained keeps its row until the purge is complete. A
   definition still named by a context default, a source policy or an enabled
   source stays. A group rule does not keep it: the rule stays as
   `folder_removed` after the definition is gone. Its sources, aliases,

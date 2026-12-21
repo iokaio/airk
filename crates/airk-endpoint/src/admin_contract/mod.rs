@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 pub mod local;
 mod schema;
 pub use schema::document as schema_document;
-pub mod workbench_events;
 
 /// The I3 contract version this build implements (path version `v1`).
 pub const I3_CONTRACT: u32 = 1;
@@ -27,6 +26,8 @@ pub const ENVELOPE_SCHEMA: &str = "airk-admin/1";
 const LEGACY_COOKIE_NAME: &str = "airk_admin";
 pub const MAX_SESSIONS: usize = 16;
 pub const MAX_REQUEST_BODY_BYTES: u64 = 64 * 1024;
+/// One opening name: 32 hexadecimal characters in a closed object.
+pub const MAX_OPENING_BODY_BYTES: u64 = 128;
 pub const MAX_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_STREAMS_PER_SESSION: usize = 2;
 pub const MAX_STREAMS: usize = 16;
@@ -619,14 +620,32 @@ pub fn peer_proof(observation: &PeerObservation) -> PeerProof {
     }
 }
 
-/// An admin route (§4.2).
+/// The browser pages. Each address serves the same shell document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Page {
+    /// `/admin` and `/admin/`. The page reads the folder list and moves on.
+    Landing,
+    Workbench,
+    Folders,
+    Groups,
+    Diagnostics,
+    Agents,
+    /// `/admin/help`, or a bundled topic below it.
+    Help,
+}
+
+/// An admin route (§4.2). An address never carries a query, a folder, a path
+/// or a selection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Route {
-    /// `/admin` → 308 `/admin/`.
-    Redirect,
-    /// `/admin/`: the one shell document.
-    Shell,
+    Page {
+        page: Page,
+    },
+    /// An address of an earlier release: 303 to `/admin/`, with nothing of it
+    /// carried over. Browsers may still remember a permanent redirect to one.
+    Retired,
     Asset {
         name: String,
     },
@@ -634,11 +653,25 @@ pub enum Route {
         operation: String,
     },
     Events,
+    /// Take the scope and query the CLI handed over, once.
+    Opening,
+    Logout,
 }
 
 impl Route {
     pub fn is_api(&self) -> bool {
-        matches!(self, Self::Call { .. } | Self::Events)
+        matches!(
+            self,
+            Self::Call { .. } | Self::Events | Self::Opening | Self::Logout
+        )
+    }
+
+    pub fn body_limit(&self) -> u64 {
+        match self {
+            Self::Logout => 0,
+            Self::Opening => MAX_OPENING_BODY_BYTES,
+            _ => MAX_REQUEST_BODY_BYTES,
+        }
     }
 }
 
@@ -657,22 +690,43 @@ pub enum PathMatch {
 /// Allowlist match on the raw request-target bytes (L1). Every target that
 /// starts with `/admin` belongs to the admin plane; only `[A-Za-z0-9/._-]`
 /// can match, so encodings, queries, parameters, backslashes, NUL and
-/// non-ASCII bytes are never routed.
+/// non-ASCII bytes are never routed. Only a retired address may carry a query.
 pub fn route(target: &[u8]) -> PathMatch {
     if !target.starts_with(b"/admin") {
         return PathMatch::NotAdmin;
     }
     let allowed = |byte: &u8| byte.is_ascii_alphanumeric() || b"/._-".contains(byte);
+    // A bookmark of an earlier release may carry a query. Nothing reads it.
+    let path = target
+        .split(|byte| *byte == b'?')
+        .next()
+        .unwrap_or_default();
+    if path.iter().all(allowed)
+        && path
+            .strip_prefix(local::RETIRED_PAGES.as_bytes())
+            .is_some_and(|below| below.is_empty() || below.starts_with(b"/"))
+    {
+        return PathMatch::Route {
+            route: Route::Retired,
+        };
+    }
     let path = match std::str::from_utf8(target) {
         Ok(path) if target.iter().all(allowed) => path,
         _ => return PathMatch::NotFound,
     };
     let route = match path {
-        "/admin" => Some(Route::Redirect),
-        "/admin/" => Some(Route::Shell),
+        "/admin" | "/admin/" => Some(Route::Page {
+            page: Page::Landing,
+        }),
         "/admin/api/v1/events" => Some(Route::Events),
+        local::SESSION_OPENING => Some(Route::Opening),
+        local::SESSION_LOGOUT => Some(Route::Logout),
         _ => {
-            if let Some(name) = path.strip_prefix("/admin/assets/") {
+            if let Some(row) = local::BROWSER_PAGES.iter().find(|row| row.path == path) {
+                Some(Route::Page { page: row.page })
+            } else if let Some(topic) = path.strip_prefix("/admin/help/") {
+                local::is_help_topic(topic).then_some(Route::Page { page: Page::Help })
+            } else if let Some(name) = path.strip_prefix("/admin/assets/") {
                 is_asset_name(name).then(|| Route::Asset {
                     name: name.to_owned(),
                 })
@@ -960,11 +1014,7 @@ pub fn validate_table(rows: &[OperationRow], never: &[NeverOverHttp]) -> Result<
         if surface(Surface::Admin) != (local || local_read) || (local && local_read) {
             return Err("authorization_admin");
         }
-        if local_read
-            && (row.effect != Effect::Read
-                || row.plane != Plane::Management
-                || row.request_key.is_some())
-        {
+        if local_read && (row.effect != Effect::Read || row.request_key.is_some()) {
             return Err("authorization_admin_local_read");
         }
         if (surface(Surface::Pipe) || surface(Surface::Airkctl) || surface(Surface::Session))

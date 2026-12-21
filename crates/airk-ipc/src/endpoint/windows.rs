@@ -618,11 +618,10 @@ pub(super) fn create_private_file(path: &Path) -> Result<std::fs::File> {
             std::ptr::null_mut(),
         )
     };
-    ensure!(
-        handle != INVALID_HANDLE_VALUE,
-        "private file creation failed: {}",
-        io::Error::last_os_error()
-    );
+    if handle == INVALID_HANDLE_VALUE {
+        let error = io::Error::last_os_error();
+        return Err(anyhow::Error::new(error).context("private file creation failed"));
+    }
     // SAFETY: successful CreateFileW returns a fresh owned handle.
     Ok(unsafe { std::fs::File::from_raw_handle(handle) })
 }

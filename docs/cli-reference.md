@@ -27,6 +27,7 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk help`](#airk-help)
 - [`airk index`](#airk-index)
 - [`airk index pause`](#airk-index-pause)
+- [`airk index purge`](#airk-index-purge)
 - [`airk index rebuild`](#airk-index-rebuild)
 - [`airk index refresh`](#airk-index-refresh)
 - [`airk index resume`](#airk-index-resume)
@@ -201,8 +202,8 @@ Commands:
   list    List every folder in the library
   show    Show one folder, its source roots and what MCP clients may read
   add     Add a folder to the library and index it
-  edit    Change one thing about a folder: its name, watching, an excluded path or MCP access
-  remove  Remove a folder from the library. Your files and the index data stay on disk
+  edit    Change one thing about a folder: its name, watching, an excluded path, the storage of its index or MCP access
+  remove  Remove a folder from the library. Your files and the stored index stay on disk
   tree    Show the indexed directories and repositories of a scope
 
 Options:
@@ -230,6 +231,9 @@ Options:
       --storage <PATH>
           Where AIRK keeps the index (default: the installation's data folder)
 
+      --exclude <PATH>
+          Leave this path of the folder out of the index (repeatable). End it with / for a directory
+
       --watch <WATCH>
           Keep the index current after edits
 
@@ -255,7 +259,7 @@ Options:
 ## airk folder edit
 
 ```text
-Change one thing about a folder: its name, watching, an excluded path or MCP access
+Change one thing about a folder: its name, watching, an excluded path, the storage of its index or MCP access
 
 Usage: airk folder edit [OPTIONS] <FOLDER>
 
@@ -269,6 +273,9 @@ Options:
 
       --exclude <PATH>
           Leave this path out of the index. End it with / for a directory
+
+      --storage <PATH>
+          Keep the index in this empty or new folder. AIRK builds it again there
 
       --watch <WATCH>
           Keep the index current after edits. Needs no review
@@ -320,7 +327,7 @@ Options:
 ## airk folder remove
 
 ```text
-Remove a folder from the library. Your files and the index data stay on disk
+Remove a folder from the library. Your files and the stored index stay on disk
 
 Usage: airk folder remove [OPTIONS] <FOLDER>
 
@@ -643,6 +650,7 @@ Commands:
   rebuild  Build one folder's index again from its files. The old index answers until then
   pause    Stop indexing until it is resumed. Reads keep working
   resume   Resume indexing
+  purge    Delete the stored index and the usage counts of a removed folder. Your files stay
   watch    Keep one folder's index current after edits, or stop doing so
 
 Options:
@@ -660,6 +668,33 @@ Usage: airk index pause [OPTIONS] --in <FOLDER-OR-GROUP>
 Options:
       --in <FOLDER-OR-GROUP>
           The folder or group: NAME, folder:NAME, group:NAME or a stable ID
+
+      --json
+          Write one airk.cli/1 JSON document to stdout
+
+  -h, --help
+          Print help
+```
+
+## airk index purge
+
+```text
+Delete the stored index and the usage counts of a removed folder. Your files stay
+
+Usage: airk index purge [OPTIONS] --in <REMOVED-FOLDER>
+
+Options:
+      --in <REMOVED-FOLDER>
+          The removed folder: its stable ID, or a name that no other removed folder has
+
+      --preview
+          Print the proposal and its request ID. Changes nothing
+
+      --apply <REQUEST-ID>
+          Apply the proposal with this request ID, if it is still the same
+
+      --confirm <NAME>
+          The current name, when the proposal asks for it
 
       --json
           Write one airk.cli/1 JSON document to stdout
@@ -1113,7 +1148,7 @@ Options:
 ```text
 Open AIRK in the browser
 
-Usage: airk open [OPTIONS] [PAGE]
+Usage: airk open [OPTIONS] [PAGE] [QUERY]...
 
 Arguments:
   [PAGE]
@@ -1125,7 +1160,22 @@ Arguments:
           - diagnostics: Service, jobs, storage and logs
           - help:        The bundled Help
 
+  [QUERY]...
+          Search for this in the Workbench
+
 Options:
+      --in <FOLDER-OR-GROUP>
+          The folder or group to read: NAME, folder:NAME, group:NAME or a stable ID
+
+      --path <DIRECTORY>
+          Include an indexed subtree, relative to its folder; qualify as FOLDER:PATH (repeatable)
+
+      --repo <DIRECTORY>
+          Include one detected repository up to its nested repositories; . is the folder itself (repeatable)
+
+      --exclude-path <DIRECTORY>
+          Subtract a subtree from every inclusion (repeatable)
+
       --url
           Print the address instead of opening it. The browser must already be signed in to AIRK
 

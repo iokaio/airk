@@ -11,7 +11,6 @@ use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Copy)]
 pub(super) enum Read {
-    Quota,
     Health,
     Workers,
     Progress,
@@ -19,7 +18,6 @@ pub(super) enum Read {
 impl Read {
     fn operation(self) -> &'static str {
         match self {
-            Self::Quota => "usage.document",
             Self::Health => "service.health",
             Self::Workers => "service.workers",
             Self::Progress => "indexes.progress",
@@ -85,9 +83,6 @@ pub(super) fn retained(
             let args: &[&str] = match read {
                 Read::Health => &["service", "health"],
                 Read::Workers | Read::Progress => &["service", "rpc", "--stdin"],
-                // The metadata relay refuses usage documents, so no command
-                // prints this one.
-                Read::Quota => return Ok(()),
             };
             let (code, rows) = cli(&control, discovery, args, &input)?;
             ensure!(
@@ -166,9 +161,8 @@ pub(super) fn retained(
                 };
                 write_message(&mut connection, &reply, deadline).await?;
             }
-            // No command prints a usage document, so only the editor asks for it.
             ensure!(
-                calls == 1 && (reads >= 1) != matches!(read, Read::Quota),
+                calls == 1 && reads >= 1,
                 "missing framed or CLI {op} read: {calls} framed, {reads} native"
             );
             Ok(())

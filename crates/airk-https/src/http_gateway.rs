@@ -16,7 +16,7 @@ use airk_mcp::{
     },
     response::ResponseMode,
 };
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 use http::{Request, Response, StatusCode};
 use http_body::{Body, Frame, SizeHint};
 use http_body_util::{BodyExt, Full};
@@ -231,10 +231,7 @@ impl Gateway {
         let delivery = ConnectionFence::new(gateway.0.native_gate.clone());
         // Fence the actual socket: every byte Hyper writes or flushes passes
         // the delivery fence before it reaches the TCP stream.
-        let socket = FencedIo {
-            inner: socket,
-            delivery: delivery.clone(),
-        };
+        let socket = FencedIo::new(socket, delivery.clone());
         let disconnected = gateway.0.closed.child_token();
         let cleanup = CancelOnDrop {
             token: disconnected.clone(),
@@ -366,7 +363,16 @@ impl Gateway {
                 ),
             };
             cleanup.armed = false;
-            let (parts, body) = response.into_parts();
+            let (mut parts, body) = response.into_parts();
+            if let Some(reply) = parts
+                .extensions
+                .remove::<crate::admin_plane::ReplyDelivery>()
+            {
+                if let Some(deadline) = reply.deadline {
+                    context = context.narrowed(deadline);
+                }
+                delivery.withhold(reply.withheld, reply.holds);
+            }
             return Response::from_parts(
                 parts,
                 OutputBody::new(body, self.0.output.clone(), OUTPUT_BYTES, context)
@@ -664,10 +670,21 @@ struct RequestDeliveryState {
     closed: bool,
     active: Option<RequestDelivery>,
 }
+struct Withheld {
+    frame: Bytes,
+    holds: crate::admin_plane::SessionHolds,
+}
 struct RequestDelivery {
     context: ReadAttemptContext,
     deadline: Instant,
     body_complete: bool,
+    /// The reply belongs to a browser session: a socket that stays blocked does
+    /// not hold it past its deadline.
+    timed: bool,
+    /// What leaves instead when access ends before the first byte.
+    withheld: Option<Withheld>,
+    /// The handler has given its reply to Hyper.
+    answered: bool,
 }
 impl ConnectionFence {
     fn new(gate: NativeCatalogAdmission) -> Self {
@@ -697,6 +714,9 @@ impl ConnectionFence {
                         deadline: context.deadline(),
                         context,
                         body_complete: false,
+                        timed: false,
+                        withheld: None,
+                        answered: false,
                     });
                     return Ok(());
                 }
@@ -719,7 +739,45 @@ impl ConnectionFence {
             active.body_complete = true;
         }
     }
-    fn tighten_output_deadline(&self, deadline: Instant) {
+    fn withhold(&self, frame: Bytes, holds: crate::admin_plane::SessionHolds) {
+        let mut state = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(active) = state.active.as_mut() {
+            active.timed = true;
+            active.withheld = Some(Withheld { frame, holds });
+        }
+    }
+    /// How to ask for the access of a reply that has not started yet.
+    fn unstarted(&self) -> Option<crate::admin_plane::SessionHolds> {
+        let state = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+        let withheld = state.active.as_ref()?.withheld.as_ref()?;
+        Some(withheld.holds.clone())
+    }
+    /// Until when the reply of a browser session may leave.
+    fn due(&self) -> Option<Instant> {
+        let state = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+        let active = state.active.as_ref()?;
+        (active.timed && active.answered).then_some(active.deadline)
+    }
+    /// The reply has started. From here on a lost access cuts it off.
+    fn started(&self) {
+        let mut state = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(active) = state.active.as_mut() {
+            active.withheld = None;
+        }
+    }
+    /// A request is at work and has no reply yet.
+    fn waiting(&self) -> bool {
+        let state = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+        state.active.as_ref().is_some_and(|active| !active.answered)
+    }
+    /// The refusal of a reply that may not start, and until when it may leave.
+    fn take_withheld(&self) -> Option<(Bytes, Instant)> {
+        let mut state = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+        let active = state.active.as_mut()?;
+        Some((active.withheld.take()?.frame, active.deadline))
+    }
+    /// The reply starts its way out, within `deadline`.
+    fn answered(&self, deadline: Instant) {
         if let Some(active) = self
             .requests
             .lock()
@@ -728,6 +786,7 @@ impl ConnectionFence {
             .as_mut()
         {
             active.deadline = active.deadline.min(deadline);
+            active.answered = true;
         }
     }
     fn complete_flush(&self) {
@@ -1004,6 +1063,120 @@ fn poll_custody<T>(
 struct FencedIo<S> {
     inner: S,
     delivery: ConnectionFence,
+    refusal: Option<Refusal>,
+    /// The last look at the access of a reply, before its first byte.
+    check: Option<Pin<Box<dyn Future<Output = bool> + Send>>>,
+    /// Runs only while the reply of a browser session, or its refusal, waits for
+    /// the socket.
+    timer: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+/// The fixed refusal on its way out. The protected reply never left, and the
+/// connection ends with this response.
+struct Refusal {
+    frame: Bytes,
+    deadline: Instant,
+}
+impl<S: AsyncWrite + Unpin> FencedIo<S> {
+    fn new(inner: S, delivery: ConnectionFence) -> Self {
+        Self {
+            inner,
+            delivery,
+            refusal: None,
+            check: None,
+            timer: None,
+        }
+    }
+    /// Ends a delivery that is still blocked at its deadline. The error closes the
+    /// connection, which releases everything that the request holds.
+    fn timed<T>(
+        &mut self,
+        cx: &mut Context<'_>,
+        result: Poll<std::io::Result<T>>,
+    ) -> Poll<std::io::Result<T>> {
+        let due = match &self.refusal {
+            Some(refusal) => Some(refusal.deadline),
+            None => self.delivery.due(),
+        };
+        let (Poll::Pending, Some(due)) = (&result, due) else {
+            self.timer = None;
+            return result;
+        };
+        let timer = self
+            .timer
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep_until(due.into())));
+        match timer.as_mut().poll(cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(()) => Poll::Ready(Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the reply was not taken in time",
+            ))),
+        }
+    }
+    /// One write of a reply. If access ended before its first byte, the whole
+    /// refusal leaves in its place.
+    fn write(
+        &mut self,
+        cx: &mut Context<'_>,
+        mut write: impl FnMut(Pin<&mut S>, &mut Context<'_>) -> Poll<std::io::Result<usize>>,
+    ) -> Poll<std::io::Result<usize>> {
+        if self.refusal.is_none() {
+            // An attempt that the socket did not take is followed by a new look.
+            if let Some(holds) = self.delivery.unstarted() {
+                let check = self.check.get_or_insert_with(|| holds());
+                let Poll::Ready(holds) = check.as_mut().poll(cx) else {
+                    return Poll::Pending;
+                };
+                self.check = None;
+                if !holds && let Some((frame, deadline)) = self.delivery.take_withheld() {
+                    self.refusal = Some(Refusal { frame, deadline });
+                    return self.refuse(cx);
+                }
+            }
+            let written = self.delivery.poll(|| write(Pin::new(&mut self.inner), cx));
+            match written {
+                Poll::Ready(Ok(count)) if count > 0 => self.delivery.started(),
+                Poll::Ready(Err(error)) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                    let Some((frame, deadline)) = self.delivery.take_withheld() else {
+                        return Poll::Ready(Err(error));
+                    };
+                    self.refusal = Some(Refusal { frame, deadline });
+                    return self.refuse(cx);
+                }
+                _ => {}
+            }
+            return written;
+        }
+        self.refuse(cx)
+    }
+    /// Ends in an error, so that nothing of the protected reply follows.
+    fn refuse(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<usize>> {
+        let ended = |kind, text: &'static str| Poll::Ready(Err(std::io::Error::new(kind, text)));
+        let Some(refusal) = self.refusal.as_mut() else {
+            return ended(std::io::ErrorKind::Other, "no refusal to deliver");
+        };
+        while !refusal.frame.is_empty() {
+            if io_now() >= refusal.deadline {
+                return ended(std::io::ErrorKind::TimedOut, "refusal delivery expired");
+            }
+            match Pin::new(&mut self.inner).poll_write(cx, &refusal.frame) {
+                Poll::Ready(Ok(0)) => {
+                    return ended(std::io::ErrorKind::WriteZero, "refusal was not written");
+                }
+                Poll::Ready(Ok(count)) => refusal.frame.advance(count),
+                Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+        match Pin::new(&mut self.inner).poll_shutdown(cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Err(error)) => Poll::Ready(Err(error)),
+            Poll::Ready(Ok(())) => ended(
+                std::io::ErrorKind::PermissionDenied,
+                "access ended before the reply",
+            ),
+        }
+    }
 }
 
 /// Observe Hyper's flush boundary while enforcement stays at the socket
@@ -1078,8 +1251,8 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for FencedIo<S> {
         bytes: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         let this = self.get_mut();
-        this.delivery
-            .poll(|| Pin::new(&mut this.inner).poll_write(cx, bytes))
+        let written = this.write(cx, |inner, cx| inner.poll_write(cx, bytes));
+        this.timed(cx, written)
     }
     fn poll_write_vectored(
         self: Pin<&mut Self>,
@@ -1087,21 +1260,36 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for FencedIo<S> {
         bytes: &[std::io::IoSlice<'_>],
     ) -> Poll<std::io::Result<usize>> {
         let this = self.get_mut();
-        this.delivery
-            .poll(|| Pin::new(&mut this.inner).poll_write_vectored(cx, bytes))
+        let written = this.write(cx, |inner, cx| inner.poll_write_vectored(cx, bytes));
+        this.timed(cx, written)
     }
     fn is_write_vectored(&self) -> bool {
         self.inner.is_write_vectored()
     }
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
-        this.delivery
-            .poll(|| Pin::new(&mut this.inner).poll_flush(cx))
+        let flushed = this
+            .delivery
+            .poll(|| Pin::new(&mut this.inner).poll_flush(cx));
+        let flushed = match flushed {
+            // Hyper also flushes while the handler still works. That flush
+            // carries nothing, and without access the handler refuses itself.
+            Poll::Ready(Err(error))
+                if error.kind() == std::io::ErrorKind::PermissionDenied
+                    && this.delivery.waiting() =>
+            {
+                Pin::new(&mut this.inner).poll_flush(cx)
+            }
+            flushed => flushed,
+        };
+        this.timed(cx, flushed)
     }
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
-        this.delivery
-            .poll(|| Pin::new(&mut this.inner).poll_shutdown(cx))
+        let ended = this
+            .delivery
+            .poll(|| Pin::new(&mut this.inner).poll_shutdown(cx));
+        this.timed(cx, ended)
     }
 }
 struct CancelOnDrop {
@@ -1195,7 +1383,7 @@ impl OutputBody {
         }
     }
     fn with_delivery(mut self, delivery: ConnectionFence) -> Self {
-        delivery.tighten_output_deadline(self.deadline.deadline().into_std());
+        delivery.answered(self.deadline.deadline().into_std());
         self.delivery = Some(delivery);
         if self.inner.is_end_stream() {
             self.complete();

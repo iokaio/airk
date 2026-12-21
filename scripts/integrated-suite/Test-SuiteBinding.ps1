@@ -86,7 +86,7 @@ Write-Host 'Service health controls passed (9 cases).'
 $version = @{installation=@{pair='exact';install_id=$id}}
 Assert-DisposableVersion $version $id
 Refuses { Assert-DisposableVersion $version ('c' * 32) } 'disposable_install_id_mismatch'
-foreach ($name in 'Integrated','Extension','Browser','KeepData') {
+foreach ($name in 'Integrated','Extension','KeepData') {
     $params = (Get-Command (Join-Path $PSScriptRoot "Invoke-${name}Suite.ps1")).Parameters
     foreach ($key in 'Airk','DisposableInstallId') {
         if (!$params[$key].Attributes.Mandatory) { throw "Missing mandatory $key in $name" }
@@ -269,12 +269,16 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
     $doctor = @{ storage=@{ state='available'; inventory=@{ locations=@('program','data','state','cache','logs' | ForEach-Object { @{ kind=$_; path="C:\store\$_" } }) } } }
     $retire = @{ request_id='req_6'; confirm=$smokeName; preview=@{ request_digest='gone'; next_revision=9; operation=@{ operation='retire_index'; id=$folder } } }
     $gone = @{ request_id='req_6'; receipt=@{ request_digest='gone'; catalog_revision=9 } }
-    function Removal-Replies { Folders @($row); Answer 'doctor' $doctor; Answer 'folder remove' $retire; Answer 'folder remove' $gone }
+    $drop = @{ request_id='req_7'; confirm=$smokeName; preview=@{ request_digest='drop'; next_revision=10
+        operation=@{ operation='purge_index'; id=$folder }; retained_index=@(@{ data_root='C:\store\data\x'; collection='x'; files=1; bytes=1; complete=$true }) } }
+    $dropped = @{ request_id='req_7'; receipt=@{ request_digest='drop'; catalog_revision=10 } }
+    function Retirement-Replies { Folders @($row); Answer 'doctor' $doctor; Answer 'folder remove' $retire; Answer 'folder remove' $gone }
+    function Removal-Replies { Retirement-Replies; Answer 'index purge' $drop; Answer 'index purge' $dropped }
 
     Folders @(); Groups @(); Answer 'folder add' $draftReply; Answer 'folder add' @{ request_id='req_5'; receipt=$setupReceipt }; Removal-Replies
     $used = [Collections.Generic.List[string]]::new()
     Use-SmokeFolder '4.7' { param($smokeId) $used.Add($smokeId) }
-    if (($used -join '|') -cne $folder -or ($waits -join '|') -cne "$folder 9 C:\store\state") { throw 'The fixture folder was not used and removed by its receipt.' }
+    if (($used -join '|') -cne $folder -or ($waits -join '|') -cne "$folder 10 C:\store\state") { throw 'The fixture folder was not used and removed by its receipt.' }
     Clear-Record
 
     # A failing use still removes the folder. An uncertain setup is settled by its exact request.
@@ -332,6 +336,8 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
     $other = @{kind='index'; value=@{id=('idx_' + 'b' * 32); tombstone=$false}}
     $foreign = @{kind='index'; value=@{id=('idx_' + 'c' * 32); tombstone=$true}}
     $tombstone = @{kind='index'; value=@{id=$indexId; tombstone=$true}}
+    $purging = @{kind='index'; value=@{id=$indexId; tombstone=$true; index_data='purging'}}
+    $retained = @{kind='index'; value=@{id=$indexId; tombstone=$true; index_data='retained'}}
     $active = @{kind='index'; value=@{id=$indexId; tombstone=$false}}
     $retirement = @{key=@{namespace='n'}; catalog_revision=12}
     $pages = [Collections.Generic.Queue[object]]::new()
@@ -367,12 +373,12 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
     # Another folder's tombstone says nothing about this one.
     $pages.Enqueue((Catalog-At @($other, $foreign)))
     Wait-Fixture
+    $pages.Enqueue((Catalog-At @($other, $purging)))
     $pages.Enqueue((Catalog-At @($other, $tombstone)))
-    $pages.Enqueue((Catalog-At @($other)))
     Wait-Fixture
     if ($settled.Count -ne 2 -or $settled[0].polls -ne 1 -or $settled[1].polls -ne 2 -or
         $settled[1].index_id -ne $indexId -or $settled[1].catalog_revision -ne 12 -or $pages.Count) {
-        throw 'The settled retirement must prove the exact index absent after fully reading the catalog.'
+        throw 'The settled retirement must prove that nothing is stored of the exact index after fully reading the catalog.'
     }
 
     # A catalog of 40 folders needs two pages of one revision. The fixture can be on the last one.
@@ -387,9 +393,9 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
     if (($asked -join '|') -cne "/|12/$($cursor.id)" -or $settled[2].definitions -ne 40) { throw "Wrong catalog walk: $($asked -join '|')" }
     Two-Pages @($active)
     Refuses { Wait-Fixture } 'fixture index is still active'
-    Two-Pages @($tombstone); Two-Pages @()
+    Two-Pages @($purging); Two-Pages @()
     Wait-Fixture
-    if ($settled[3].polls -ne 4) { throw 'A tombstone on the last page is not a settled retirement.' }
+    if ($settled[3].polls -ne 4) { throw 'A purge that still runs on the last page is not a settled retirement.' }
     Two-Pages @() 13
     Refuses { Wait-Fixture } 'belong to different revisions'
     # A catalog change between two pages starts the walk again.
@@ -401,6 +407,8 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
 
     $pages.Enqueue((Catalog-At @($other, $active)))
     Refuses { Wait-Fixture } 'fixture index is still active'
+    $pages.Enqueue((Catalog-At @($other, $retained)))
+    Refuses { Wait-Fixture } 'purge left the stored index'
     $pages.Enqueue((Catalog-At @($other, $other)))
     Refuses { Wait-Fixture } 'each index definition once'
     $pages.Enqueue((Catalog-At @($other) 11))
@@ -415,7 +423,7 @@ function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
         Refuses { Wait-Fixture } 'Expected one page of the index roster'
     }
     if ($settled.Count -ne 5 -or $pages.Count) { throw 'Unproven absence cannot settle retirement.' }
-    Write-Host 'Smoke-index retirement controls passed (15 cases).'
+    Write-Host 'Smoke-index retirement controls passed (16 cases).'
 }
 
 # The synthetic workbook and the read of one of its cells.

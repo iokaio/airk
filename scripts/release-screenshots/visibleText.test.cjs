@@ -12,3 +12,9 @@ test('release captures reject visible local paths and allow only the fictional p
             { message: 'Fixture shows another catalog entry or a local path. Capture refused.' });
     }
 });
+
+test('a folder that the capture made may be shown, but nothing below or beside it', () => {
+    const check = text => assertPublicText(text, [], 'Fixture', ['D:\\shots (1)\\payout']);
+    for (const text of ['D:\\shots (1)\\payout', 'Exporter\nD:\\shots (1)\\payout\nReady', 'Folder: D:/shots (1)/payout.']) assert.doesNotThrow(() => check(text), text);
+    for (const text of ['D:\\shots (1)\\payout\\index', 'D:\\shots (1)\\payout-2', 'D:\\shots (1)', 'D:\\shots 1\\payout', 'D:\\shots (1)\\payout\nD:\\other']) assert.throws(() => check(text), /Capture refused/, text);
+});

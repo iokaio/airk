@@ -4,6 +4,8 @@ The browser Admin and VS Code views use these modules to render typed results an
 use AIRK’s Light and Dark palettes. Each host supplies its own preference adapter
 and the operations available in that view.
 
+- `evidence/` is [the Workbench](evidence/README.md) that the browser and VS Code
+  both show.
 - `appearance.ts` renders the title bar and connects the radio control to the
   host’s preference. `workbench/palette.css` and `density.css` supply the colors
   and dimensions.

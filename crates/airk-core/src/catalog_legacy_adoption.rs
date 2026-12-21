@@ -201,6 +201,8 @@ mod tests {
                     owner: true,
                 }],
                 setup_watch: false,
+                exclusions: vec![],
+                moves: None,
             },
             original_registration,
             origin_sha256: digest,

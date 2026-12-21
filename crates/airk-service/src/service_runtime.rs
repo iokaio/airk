@@ -19,6 +19,7 @@ use tokio::{
 mod agent_plane;
 mod agent_settings;
 mod agents;
+mod browser_evidence;
 mod browser_workbench;
 mod case_receipts;
 pub(crate) mod checkpoint;
@@ -354,9 +355,6 @@ fn admin_selection_reader(
             let caller = match read.caller {
                 airk_https::admin_plane::SelectedReadCaller::Browser => {
                     crate::workbench_records::reads::Caller::Browser
-                }
-                airk_https::admin_plane::SelectedReadCaller::BrowserDetail(reference) => {
-                    crate::workbench_records::reads::Caller::BrowserDetail(reference)
                 }
                 airk_https::admin_plane::SelectedReadCaller::NativeOwner => {
                     crate::workbench_records::reads::Caller::OwnerWindow(
@@ -849,6 +847,7 @@ fn canonical_control(
         if let Some(locations) = &state.portable_locations {
             let data_root = match &method {
                 ControlMethod::CatalogIndexSetupDraft { selection } => Some(&selection.data_root),
+                ControlMethod::CatalogIndexMoveDraft { selection } => Some(&selection.data_root),
                 ControlMethod::CatalogIndexSetupApply { draft } => {
                     Some(&draft.request.registration.data_root)
                 }
@@ -1811,39 +1810,19 @@ async fn run_resident(
     // The A2 read runs in process; `State` is bound once it exists.
     let reader_state: Arc<std::sync::OnceLock<std::sync::Weak<State>>> =
         Arc::new(std::sync::OnceLock::new());
-    let usage_state = reader_state.clone();
     let admin = airk_https::admin_plane::AdminPlane::new(
         admin_dispatch(root.canonicalize()?, instance, Some(log.clone())),
         instance,
     )
-    .with_usage_document(Arc::new(move |method| {
-        let state = usage_state.get().and_then(std::sync::Weak::upgrade);
-        Box::pin(async move {
-            let Some(state) =
-                state.filter(|state| !state.draining.load(std::sync::atomic::Ordering::Acquire))
-            else {
-                return Ok(ControlResponse::Failure {
-                    code: "service_draining".into(),
-                });
-            };
-            let ControlMethod::UsageDocument { project, read } = method else {
-                anyhow::bail!("expected a usage document read");
-            };
-            Ok(usage::document(&state.control_root, project, read).await)
-        })
-    }))
     .with_scope_check(admin_scope_check(root.canonicalize()?));
-    let log_catalog = root.canonicalize()?;
     let log_state = reader_state.clone();
-    let admin = admin.with_scoped_log_reader(
-        Arc::new(move |request, selection, grant, context| {
+    let admin =
+        admin.with_scoped_log_reader(Arc::new(move |request, selection, grant, context| {
             let state = log_state.get().and_then(std::sync::Weak::upgrade);
             Box::pin(scoped_logs::read_selected(
                 state, request, selection, grant, context,
             ))
-        }),
-        Arc::new(move || Box::pin(open_reads::listing_for_logs(log_catalog.clone()))),
-    );
+        }));
     let catalog_state = reader_state.clone();
     let admin = admin.with_browser_catalog(Arc::new(move || {
         let state = catalog_state.get().and_then(std::sync::Weak::upgrade);
@@ -1852,8 +1831,18 @@ async fn run_resident(
             open_reads::listing(&state, true).await
         })
     }));
-    let admin =
-        admin.with_browser_workbench(browser_workbench::admin_handler(reader_state.clone()));
+    let evidence_state = reader_state.clone();
+    let admin = admin.with_browser_evidence(Arc::new(move |read, context| {
+        let state = evidence_state.get().and_then(std::sync::Weak::upgrade);
+        Box::pin(async move {
+            match state {
+                Some(state) => browser_evidence::response(&state, read, context).await,
+                None => ControlResponse::Failure {
+                    code: "service_draining".into(),
+                },
+            }
+        })
+    }));
     let policy_state = reader_state.clone();
     let admin = admin.with_delivery_guard_factory(Arc::new(move |context| {
         let state = policy_state

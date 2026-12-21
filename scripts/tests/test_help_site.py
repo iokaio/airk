@@ -162,7 +162,7 @@ class HelpSiteTests(unittest.TestCase):
                     self.assertTrue((root/target).is_file(),(name,value))
                     if link.fragment and target in pages:self.assertIn(unquote(link.fragment),pages[target].ids,(name,value))
 
-    def test_workbench_citation_parity_for_the_frozen_no_project_guide(self):
+    def test_guide_parity_for_the_frozen_question_without_a_folder(self):
         repository = Path(__file__).resolve().parents[2]
         fixture = json.loads((repository / 'fixtures/split/workbench_help/no-project.json').read_text())
         encoded = (repository / 'packages/ui/generated/help-manifest.json').read_bytes()
@@ -179,7 +179,7 @@ class HelpSiteTests(unittest.TestCase):
             self.assertIn(f'Product {version}', article)
             parser = Tags()
             parser.feed((root / 'index.html').read_text(encoding='utf-8'))
-            inputs = Path(temporary) / 'workbench-search.json'
+            inputs = Path(temporary) / 'guide-search.json'
             inputs.write_text(json.dumps({
                 'question': fixture['question'],
                 'href': f"/help/topics/{fixture['topic']}.html",
@@ -188,7 +188,7 @@ class HelpSiteTests(unittest.TestCase):
             with self.subTest(check='browser observer'):
                 self.run_search_observer(root / 'search.js', inputs)
         topic['body'] = topic['body'].replace(fixture['heading'], 'Different section')
-        with self.assertRaisesRegex(ValueError, 'Published Workbench citation source differs'):
+        with self.assertRaisesRegex(ValueError, 'Published Help guide differs from its source'):
             HELP.manifest_bytes(json.dumps(release).encode(), release['productVersion'])
 
     def run_search_observer(self, source, *arguments):
@@ -206,7 +206,7 @@ class HelpSiteTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('full-content search and article focus passed', result.stdout)
         if arguments:
-            self.assertIn('frozen Workbench search passed', result.stdout)
+            self.assertIn('frozen guide search passed', result.stdout)
 
     def test_generated_search_matches_full_content_and_moves_article_focus(self):
         with tempfile.TemporaryDirectory() as temporary:

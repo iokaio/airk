@@ -75,6 +75,8 @@ pub(super) const MAPPINGS: &[(&str, Served)] = &[
     ("LogsExport", Served::Equivalent("Logs")),
     ("WorkbenchClientInventory", Served::ClientInventory),
     ("IndexStatus", Served::Local),
+    ("EvidenceRead", Served::Local),
+    ("LocationTree", Served::Local),
 ];
 
 /// How the row whose table `method` is `method` is served.

@@ -21,9 +21,36 @@ const EPOCH_BUDGET: Duration = Duration::from_secs(15);
 
 /// What to do about a change that needs its own review.
 pub fn refusal_guidance(code: &str) -> Option<&'static str> {
-    (code == "source_change_review_required").then_some(
-        "This change to a folder needs a review. Use 'airk folder edit' or 'airk folder remove', or make the change in AIRK Management.",
-    )
+    Some(match code {
+        "source_change_review_required" => {
+            "This change to a folder needs a review. Use 'airk folder edit' or 'airk folder remove', or make the change in AIRK Management."
+        }
+        "index_setup_exclusion_invalid" => {
+            "AIRK cannot leave out one of these paths. Name a file or a directory inside the folder."
+        }
+        "index_setup_exclusion_kind" => {
+            "One of the excluded paths is a file, or a directory without / at its end. End a directory with / and write a file without it."
+        }
+        "index_setup_too_many_exclusions" => {
+            "A folder with more than 64 exclusions cannot be set up in one step. Add the others with 'airk folder edit --exclude'. To move an index, combine some of them first."
+        }
+        "index_setup_storage_retained" => {
+            "The storage folder still holds the index of a removed folder. Delete that index with 'airk index purge', or choose another folder."
+        }
+        "index_setup_storage_occupied" => {
+            "The storage folder already holds other files. Choose an empty or new folder."
+        }
+        "index_move_same_storage" => "The index is already in this folder.",
+        "index_move_busy" => {
+            "Another change to this folder is not finished. After a move, wait until the new index is complete and AIRK has deleted the old one. Then try again."
+        }
+        "index_not_removed" => {
+            "This folder is still in the library. Remove it with 'airk folder remove' before you delete its index."
+        }
+        "index_purge_pending" => "AIRK is already deleting this index.",
+        "index_already_purged" => "AIRK has already deleted this index.",
+        _ => return None,
+    })
 }
 
 fn refused(code: &str, message: String) -> ErrorLine {

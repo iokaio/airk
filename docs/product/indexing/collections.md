@@ -30,6 +30,8 @@ Use the same source root, data directory and collection for all agents. Writers 
 
 Only current evidence and durable pending work own retained objects. Publication attempts bounded cleanup; a `maintain` job (`airk service requests prepare --service-project <binding> --kind maintain`, then `airk service requests retry <nonce>`) repeats it and reports removed files/bytes and pending work. Historical retention, generation pruning, checkpoints and rollback are unsupported. Removal acquires writer, lifecycle, usage and current-request exclusion and deletes only the selected managed collection. Sources remain untouched.
 
-## Relocating a data root
+## Moving an index to other storage
 
-Use `airk --data-dir OLD storage plan NEW` to preview an explicit move and `storage relocate NEW` to perform it. The destination must be a new directory with sufficient quota headroom. Active workers, writers, usage transactions or active current requests prevent relocation. The service verifies file hashes before activation, keeps old managed payloads, and records recoverable markers so ordinary clients cannot reopen retired or incomplete roots. `airk --data-dir OLD storage recover` resumes the recorded operation. Update client configuration explicitly after success; the storage picker does not silently migrate collections. See [relocation and recovery](storage-relocation.md) for boundaries and retained-copy capacity planning.
+AIRK moves the index of one folder by building it again in the new storage. Nothing is copied. The folder keeps its name, sources, groups, exclusions, sharing with AI agents and watching. In AIRK Admin, open the folder and choose **Move index**. The review names the old and the new storage.
+
+After the approval, searches of the folder report that it is still building until the first index is ready in the new storage. AIRK deletes the old index only then. If the build fails, the old files stay, and a retry or a move back needs no copy. Limits that were set only for this folder return to the defaults.

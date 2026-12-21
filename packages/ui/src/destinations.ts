@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Every page a user can open in AIRK Management, with its one name. A host that
 // has the page says where it opens; a host that does not has no entry for it.
-// `airk open --page` names the browser pages, and a test compares the two lists.
 
 import workbenchPageTitles from './workbench-page-titles.json';
 

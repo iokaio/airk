@@ -410,6 +410,7 @@ test('boundary actual parent selection wins before child unmount while a legitim
       ` }));
       plugin.onResolve({ filter: /^\.\/session$/ }, () => ({ path: 'session', namespace: 'r19-session' }));
       plugin.onLoad({ filter: /.*/, namespace: 'r19-session' }, () => ({ contents: `
+        export function announceChange(){}
         export function currentSession(){return globalThis.__airkR19Session;}
         export function dropSession(){globalThis.__airkR19Session=null;}
       ` }));

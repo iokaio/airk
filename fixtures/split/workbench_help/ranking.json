@@ -1,8 +1,10 @@
 [
-  {"question":"retention settings","topic":"workbench-record-settings"},
-  {"question":"Which indexed roots were missing from the Workbench search?","topic":"workbench-search"},
-  {"question":"Show the exact attachment and destination before I send the turn","topic":"workbench-preview"},
-  {"question":"How do I read a trail when command completion is unknown?","topic":"workbench-run-activity"},
-  {"question":"Can read_work return full text without conversation prompts?","topic":"workbench-read-record"},
-  {"question":"How do browser events resume after the page reports a gap?","topic":"workbench-browser-events"}
+  {"question":"How do I exclude Markdown files from a search?","topic":"search-hide-files"},
+  {"question":"leave node_modules out of the index","topic":"index-exclude"},
+  {"question":"Which folders can my agents read?","topic":"sharing"},
+  {"question":"Show me the consumers and tests before editing a function","topic":"map-change"},
+  {"question":"Why is this result out of date?","topic":"ts-stale"},
+  {"question":"read one sheet of an Excel workbook","topic":"read-document"},
+  {"question":"extract a newer portable ZIP","topic":"upgrade-portable"},
+  {"question":"delete the stored index of a removed folder","topic":"index-remove"}
 ]

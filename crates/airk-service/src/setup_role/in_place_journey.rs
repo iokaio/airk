@@ -3449,7 +3449,7 @@ async fn refused_purge_journey(retire: bool, already_admitted: bool) -> Result<(
     let message = format!("{refusal:#}");
     assert!(message.contains("uninstall-source"));
     assert!(message.contains("separately-selected-index"));
-    assert!(message.contains("Indexes and sources"));
+    assert!(message.contains("open Storage and removal"));
     assert_eq!(fs::read(source.join("source.txt"))?, b"keep my source");
 
     if retire {

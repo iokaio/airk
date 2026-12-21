@@ -120,6 +120,17 @@ def split_installer_payload(files, target, version, artifact, admin=None, layout
     return payload
 
 
+def use_own_screenshots(case, *tools):
+    """The images of a release are captured shortly before it, so a test brings its own."""
+    folder = tempfile.TemporaryDirectory()
+    case.addCleanup(folder.cleanup)
+    source = write_screenshots(Path(folder.name))
+    for tool in tools:
+        replaced = patch.object(tool, "SCREENSHOT_SOURCE", source)
+        replaced.start()
+        case.addCleanup(replaced.stop)
+
+
 class MainReleaseFixture(unittest.TestCase):
     def setUp(self):
         # These retained fixtures describe main producers. A manual campaign CI
@@ -127,6 +138,7 @@ class MainReleaseFixture(unittest.TestCase):
         environment = patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main"})
         environment.start()
         self.addCleanup(environment.stop)
+        use_own_screenshots(self, release)
 
 
 class ServicePairReleaseContracts(MainReleaseFixture):
@@ -453,7 +465,7 @@ def split_producer():
 
 # The four product screenshots a 1.9.0 release publishes beside release.json, written out
 # rather than read from the publication contract.
-SCREENSHOT_NAMES = ("airk-admin-web.png", "airk-workbench-console.png", "airk-workbench-vscode.png", "airk-workbench-web.png")
+SCREENSHOT_NAMES = ("airk-admin-vscode.png", "airk-admin-web.png", "airk-workbench-vscode.png", "airk-workbench-web.png")
 
 
 def screenshot_png(marker):

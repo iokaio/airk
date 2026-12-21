@@ -29,5 +29,5 @@ if (process.argv[3]) {
   listener();
   const guide = rows.find(row => row.href === fixture.href);
   assert.ok(guide && !guide.hidden, 'frozen query finds the exact published guide');
-  console.log('frozen Workbench search passed');
+  console.log('frozen guide search passed');
 }

@@ -23,7 +23,7 @@ const bundle = await build({ stdin: { contents: `export {Service} from './servic
     ` }));
     plugin.onResolve({ filter: /(?:^|\/)session$/ }, () => ({ path: 'session', namespace: 'lifecycle' }));
     plugin.onLoad({ filter: /^session$/, namespace: 'lifecycle' }, () => ({ contents: `export function currentSession(){return globalThis.__lifecycleSession;}export function dropSession(){globalThis.__lifecycleSession=null;}
-      export function onSessionChange(){return()=>{};}export async function logout(){dropSession();}export function takeInitialRoute(){return null;}` }));
+      export function announceChange(){}export function onSessionChange(){return()=>{};}export async function logout(){dropSession();}export function takeInitialRoute(){return null;}` }));
   } }],
 });
 const actual = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);

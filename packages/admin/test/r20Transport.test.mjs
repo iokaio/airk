@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Actual adapter/session/bootstrap source with injected fetch and host observations.
+// Actual adapter and session source with injected fetch and host observations.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
-import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const src = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
 let instance = 0;
-async function actual(bootstrap = false) {
+async function actual() {
   const result = await build({
-    stdin: { contents: bootstrap ? `export * from './main'; export {currentSession} from './session';` : `export * from './api'; export * from './session'; export { useCall } from './render';`,
+    stdin: { contents: `export * from './api'; export * from './session'; export { useCall } from './render';`,
       resolveDir: src, sourcefile: `r20-${instance++}.ts` },
     bundle: true, write: false, format: 'esm', platform: 'node', target: 'node24', jsx: 'automatic', jsxImportSource: 'preact',
     plugins: [{ name: 'r20-host', setup(plugin) {
@@ -22,21 +21,6 @@ async function actual(bootstrap = false) {
         export function useEffect(){}
 
       ` }));
-      if (bootstrap) {
-        plugin.onResolve({ filter: /^preact\/jsx-runtime$/ }, () => ({ path: 'jsx', namespace: 'r20' }));
-        plugin.onLoad({ filter: /^jsx$/, namespace: 'r20' }, () => ({ contents: 'export {Fragment} from "preact"; export function jsx(type,props){return {type,props};} export {jsx as jsxs};' }));
-        plugin.onResolve({ filter: /^\.\/app$/ }, () => ({ path: 'app', namespace: 'r20' }));
-        plugin.onLoad({ filter: /^app$/, namespace: 'r20' }, () => ({ contents: 'export function App(){}' }));
-        plugin.onResolve({ filter: /^\.\/BrowserProjectPage$/ }, () => ({ path: 'project-page', namespace: 'r20' }));
-        plugin.onLoad({ filter: /^project-page$/, namespace: 'r20' }, () => ({ contents: 'export function BrowserProjectPage(){}' }));
-        plugin.onResolve({ filter: /^preact$/ }, () => ({ path: 'preact', namespace: 'r20' }));
-        plugin.onLoad({ filter: /^preact$/, namespace: 'r20' }, () => ({ contents:
-          'export const Fragment=Symbol("Fragment"); export function h(type,props,...children){return {type,props:{...props,children}};} export function render(tree,root){globalThis.__r20Render(tree,root);}',
-        }));
-        plugin.onLoad({ filter: /main\.tsx$/ }, async args => ({
-          contents: (await readFile(args.path, 'utf8')).replace('} else void mount();', '}\nexport const boot = mount();'), loader: 'tsx', resolveDir: src,
-        }));
-      }
     } }],
   });
   // Distinct module state per test, including session identity.
@@ -94,36 +78,38 @@ for (const operation of ['service.health', 'catalog.policy_resume']) {
   });
 }
 
-test('a browser refusal retains the bookmark and the observed HTTP status', async () => {
+test('a 401 without a readable body ends the session, and another refusal without one does not', async () => {
   const host = environment();
   try {
-    const module = await actual();
+    const module = await actual(), ends = [];
+    module.onSessionChange((session, end) => ends.push([session === null, end]));
     serviceView(module);
     const view = module.currentSession();
+    globalThis.fetch = async () => brokenBody(503);
+    assert.equal((await module.call('service.health', {})).status, 503);
+    assert.equal(module.currentSession(), view);
     globalThis.fetch = async () => brokenBody(401);
     const result = await module.call('service.health', {});
-    assert.equal(result.kind, 'transport');
-    assert.equal(result.status, 401);
-    assert.equal(module.currentSession(), view);
-    assert.equal(host.storage.size, 0);
+    assert.deepEqual([result.kind, result.status], ['transport', 401]);
+    assert.equal(module.currentSession(), null);
+    assert.deepEqual(ends, [[false, undefined], [true, 'expired']]);
   } finally { host.close(); }
 });
 
-test('a direct service bookmark loads its shell even when Health does not answer', async () => {
+test('a whole reply of an earlier session never reaches the page', async () => {
   const host = environment();
   try {
-    const requests = [];
-    globalThis.fetch = async (path, options) => { requests.push([path, options]); return brokenBody(503); };
-    const module = await actual(true);
-    await module.boot;
-    assert.deepEqual(host.rendered.map(tree => [tree.props.browserView, tree.props.initialGate.kind]),
-      [['overview', 'opening'], ['overview', 'service-unreachable']]);
-    assert.equal(module.currentSession(), null);
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0][0], '/admin/api/v1/call/service.health');
-    assert.equal(requests[0][1].credentials, 'same-origin');
-    assert.deepEqual(requests[0][1].headers, { 'Content-Type': 'application/json', 'X-AIRK-Request': '1' });
-    assert.equal(host.storage.size, 0);
+    const module = await actual();
+    for (const next of [() => serviceView(module), () => module.dropSession('logged_out')]) {
+      let release;
+      serviceView(module);
+      globalThis.fetch = async () => ({ status: 200, text: () => new Promise(resolve => { release = resolve; }) });
+      const pending = module.call('evidence.read', { op: 'search' });
+      await new Promise(done => setImmediate(done));
+      next();
+      release(JSON.stringify(envelope('evidence.read', { rows: ['settlement'] })));
+      assert.deepEqual(await pending, { kind: 'no_session' });
+    }
   } finally { host.close(); }
 });
 
@@ -176,20 +162,5 @@ test('browser policy changes are refused before issuing an HTTP request', async 
     const result = await module.call('agents.settings_apply', {});
     assert.equal(result.kind, 'failed');
     assert.equal(result.envelope.error.code, 'settings_owner_required');
-  } finally { host.close(); }
-});
-
-test('an unclean bookmark fails before request dispatch if history cannot be replaced', async () => {
-  const host = environment();
-  try {
-    let calls = 0;
-    globalThis.fetch = async () => { calls++; assert.fail('cleanup failure must precede network admission'); };
-    window.location.hash = '#private-fragment';
-    window.history.replaceState = () => { throw new Error('private-history-diagnostic'); };
-    const module = await actual(true);
-    await module.boot;
-    assert.equal(calls, 0);
-    assert.deepEqual(host.rendered[0].props, { browserView: 'overview', initialGate: { kind: 'startup-error' } });
-    assert.doesNotMatch(JSON.stringify(host.rendered[0]), /private-fragment|private-history-diagnostic/);
   } finally { host.close(); }
 });

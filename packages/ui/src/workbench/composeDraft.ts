@@ -158,7 +158,8 @@ export function signInCommand(statusLabel: string | undefined): string | undefin
   return /\bRun `([^`]+)`/.exec(statusLabel ?? '')?.[1];
 }
 
-export const helperCommand = (projectId: string): string => 'airk workbench --web --project ' + projectId;
+/** Opens the Workbench in the browser. The command takes no project. */
+export const WORKBENCH_COMMAND = 'airk open workbench';
 
 export type ComposerFacts = {
   host: 'browser' | 'vscode';
@@ -193,7 +194,7 @@ export function composerReadiness(facts: ComposerFacts): ComposerReadiness {
   if (!facts.agentsChecked) return blocked('Checking agents…');
   if (facts.helperMissing) {
     return blocked('Agent chat in the browser needs the Workbench helper. Run this in a terminal and keep it open.',
-      'command', helperCommand(facts.projectId));
+      'command', WORKBENCH_COMMAND);
   }
   if (!facts.agentCount) return blocked('Install an agent, then press Refresh agents.', 'agents');
   if (!facts.agent) return blocked('Choose an agent.');

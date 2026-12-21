@@ -29,10 +29,8 @@ A continuation names a visible session and grants no read authority. Each
 page takes a current snapshot.
 
 The verified owner CLI and editor call the Workbench records owner. The
-authenticated browser uses the project-selected read `workbench_trail_sessions`.
-The browser inherits the whole-root membership and original deadline checks
-used by `trail_query`. The roster is outside the advertised MCP tool catalog
-and loopback callers cannot use it.
+roster is outside the advertised MCP tool catalog. The browser and loopback
+callers cannot use it.
 
 ## trail_query
 
@@ -193,12 +191,8 @@ updates. If the revision changed while assembling the first page,
 reproject using the current mode before releasing any result. A stale
 continuation returns cursor_expired. Authenticated owner-private CLI and
 I2 sessions receive full text from verified same-human scope without the
-loopback setting. Admin web discovery and ordinary record views use
-titles-only projection, independently of the MCP setting. The admitted
-I3 record expander can request the saved text of one exact record in Detail
-mode. The native projection binds this access to its class and identity and
-rejects a different record, a trace, or a continuation. No public input
-selects the owner-private caller. [I3 disclosure boundary](../../../../docs/campaigns/workbench-v2/local-trust.md#browser-record-disclosure)
+loopback setting. The browser reads no saved record: neither a list nor the
+text of one record. No public input selects the owner-private caller.
 
 Full text includes the admitted class-specific body fields, save time
 and retention. The root record carries its original locator or
@@ -258,12 +252,9 @@ and expired rows are absent in every mode. A class switch applies to
 new writes. It does not hide still-retained records. List results never
 follow linked bodies.
 
-The cookieless browser list is always `titles_only` with null
-`full_text`, regardless of the MCP setting. A browser detail action
-must explicitly name one record and the browser's direct full-text
-adapter requires whole-index coverage. CLI and VS Code receive `full_text`
-through the verified owner channel. MCP uses the current decision 8
-policy, with titles only by default. The list adds no advertised tool.
+The browser has no record list and no record detail. CLI and VS Code
+receive `full_text` through the verified owner channel. MCP uses the
+current decision 8 policy, with titles only by default. The list adds no advertised tool.
 Use the same native result for every transport with matching input,
 scope, disclosure and snapshot.
 

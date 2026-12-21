@@ -438,7 +438,6 @@ impl AdminPlane {
         });
         let view = Self {
             dispatch: guarded,
-            usage_document: None,
             instance: self.instance,
             clock: self.clock.clone(),
             random: self.random.clone(),
@@ -448,11 +447,9 @@ impl AdminPlane {
             selection: self.selection.clone(),
             selection_reader,
             scoped_log_reader: self.scoped_log_reader.clone(),
-            scoped_log_catalog: None,
             browser_access: Default::default(),
-            browser_catalog: None,
-            browser_workbench: None,
-            browser_event_source: None,
+            browser_catalog: self.browser_catalog.clone(),
+            browser_evidence: None,
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(read_context.clone()),
             native_admission: Some(Arc::new(move || {
@@ -470,15 +467,19 @@ impl AdminPlane {
             })),
         };
         let prepared = async {
-            let response = view
-                .call(
+            // This read has its own request type, so the generic call has no handler for it.
+            let reply = if operation == contract::local::INDEX_STATUS_OPERATION {
+                view.index_status(body.get().as_bytes()).await
+            } else {
+                view.call(
                     &operation,
                     Some(session.cookie()),
                     http_body_util::Full::new(Bytes::copy_from_slice(body.get().as_bytes())),
                     SelectedReadCaller::NativeOwner,
                 )
                 .await
-                .unwrap_or_else(refusal);
+            };
+            let response = reply.unwrap_or_else(refusal);
             if phase.load(Ordering::Acquire) >= 2 || now().is_none_or(|now| now >= deadline_ns) {
                 return None;
             }

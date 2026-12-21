@@ -1,5 +1,5 @@
 {
-  "description": "The service's answer to a Management review, or its confirmation, that names an older revision of the catalog (decision 155). The owner is the test a_review_of_an_older_catalog_says_that_the_catalog_changed in crates/airk-cli/tests/catalog_management/stale_reviews.rs, which compares this file with a running service. packages/admin/test/managementOtherProject.dom.test.mjs refuses with these answers.",
+  "description": "The service's answer to a Management review, or its confirmation, that names an older revision of the catalog (decision 155). The owner is the test a_review_of_an_older_catalog_says_that_the_catalog_changed in crates/airk-cli/tests/catalog_management/stale_reviews.rs, which compares this file with a running service.",
   "answers": [
     {
       "review": "rename_project",

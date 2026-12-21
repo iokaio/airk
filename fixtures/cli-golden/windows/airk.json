@@ -62,7 +62,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Add a folder to the library and index it.\n\nAIRK keeps the index current after edits unless --watch is off.\n\nUsage: airk folder add [OPTIONS] --name <NAME> <PATH>\n\nArguments:\n  <PATH>\n          The folder on disk\n\nOptions:\n      --name <NAME>\n          The name shown in AIRK\n\n      --storage <PATH>\n          Where AIRK keeps the index (default: the installation's data folder)\n\n      --watch <WATCH>\n          Keep the index current after edits\n          \n          [default: on]\n          [possible values: on, off]\n\n      --preview\n          Print the proposal and its request ID. Changes nothing\n\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
+   "stdout": "Add a folder to the library and index it.\n\nAIRK keeps the index current after edits unless --watch is off.\n\nUsage: airk folder add [OPTIONS] --name <NAME> <PATH>\n\nArguments:\n  <PATH>\n          The folder on disk\n\nOptions:\n      --name <NAME>\n          The name shown in AIRK\n\n      --storage <PATH>\n          Where AIRK keeps the index (default: the installation's data folder)\n\n      --exclude <PATH>\n          Leave this path of the folder out of the index (repeatable). End it with / for a directory\n\n      --watch <WATCH>\n          Keep the index current after edits\n          \n          [default: on]\n          [possible values: on, off]\n\n      --preview\n          Print the proposal and its request ID. Changes nothing\n\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -77,7 +77,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Add a folder to the library and index it.\n\nAIRK keeps the index current after edits unless --watch is off.\n\nUsage: airk folder add [OPTIONS] --name <NAME> <PATH>\n\nArguments:\n  <PATH>\n          The folder on disk\n\nOptions:\n      --name <NAME>\n          The name shown in AIRK\n\n      --storage <PATH>\n          Where AIRK keeps the index (default: the installation's data folder)\n\n      --watch <WATCH>\n          Keep the index current after edits\n          \n          [default: on]\n          [possible values: on, off]\n\n      --preview\n          Print the proposal and its request ID. Changes nothing\n\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
+   "stdout": "Add a folder to the library and index it.\n\nAIRK keeps the index current after edits unless --watch is off.\n\nUsage: airk folder add [OPTIONS] --name <NAME> <PATH>\n\nArguments:\n  <PATH>\n          The folder on disk\n\nOptions:\n      --name <NAME>\n          The name shown in AIRK\n\n      --storage <PATH>\n          Where AIRK keeps the index (default: the installation's data folder)\n\n      --exclude <PATH>\n          Leave this path of the folder out of the index (repeatable). End it with / for a directory\n\n      --watch <WATCH>\n          Keep the index current after edits\n          \n          [default: on]\n          [possible values: on, off]\n\n      --preview\n          Print the proposal and its request ID. Changes nothing\n\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -91,7 +91,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Permanent exclusions belong to one index. In Management open Indexes and select the index and its sources, select a source root, an exact file or a directory subtree, review the complete operation and apply it. A subtree also blocks future files under it. An exclusion wins over includes and ignore rules, and evidence already published for it is removed. Original files are untouched.\n\nIn a terminal, run `airk folder edit FOLDER --exclude PATH`. End the path with `/` for a directory. An exclusion names one exact path. For patterns, use the ignore files in your source folder.\n\nA path filter in Search applies to the current query. Another index covering the same folder has its own policy.\n",
+   "stdout": "An exclusion belongs to a folder that you added. AIRK does not index what it names, now or later. To hide something for one search only, use `airk help search-hide-files`.\n\n**When you add a folder,** open **Exclusions** and choose a subfolder or a file. In a terminal repeat `--exclude`:\n\n```\nairk folder add ./exporter --name Exporter --exclude target/ --exclude docs/drafts/\n```\n\n**For a folder you already added,** open **Admin**, then **Folders**, choose the folder and select **Exclusions**. In a terminal:\n\n```\nairk folder edit Exporter --exclude docs/drafts/\n```\n\n- Give a path inside the folder and use `/` between its parts. A slash at the end names a subfolder with everything in it.\n- An exclusion names one path. It does not accept wildcards such as `*.pdf`. For patterns use an ignore file: `airk help ignore-files`.\n- Indexed text of an excluded path leaves the index. Your files stay as they are.\n- An exclusion always wins over an ignore file.\n\nTo keep a subfolder searchable for yourself but closed to agents, use an exception instead: `airk help sharing`.\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -105,7 +105,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Permanent exclusions belong to one index. In Management open Indexes and select the index and its sources, select a source root, an exact file or a directory subtree, review the complete operation and apply it. A subtree also blocks future files under it. An exclusion wins over includes and ignore rules, and evidence already published for it is removed. Original files are untouched.\n\nIn a terminal, run `airk folder edit FOLDER --exclude PATH`. End the path with `/` for a directory. An exclusion names one exact path. For patterns, use the ignore files in your source folder.\n\nA path filter in Search applies to the current query. Another index covering the same folder has its own policy.\n",
+   "stdout": "An exclusion belongs to a folder that you added. AIRK does not index what it names, now or later. To hide something for one search only, use `airk help search-hide-files`.\n\n**When you add a folder,** open **Exclusions** and choose a subfolder or a file. In a terminal repeat `--exclude`:\n\n```\nairk folder add ./exporter --name Exporter --exclude target/ --exclude docs/drafts/\n```\n\n**For a folder you already added,** open **Admin**, then **Folders**, choose the folder and select **Exclusions**. In a terminal:\n\n```\nairk folder edit Exporter --exclude docs/drafts/\n```\n\n- Give a path inside the folder and use `/` between its parts. A slash at the end names a subfolder with everything in it.\n- An exclusion names one path. It does not accept wildcards such as `*.pdf`. For patterns use an ignore file: `airk help ignore-files`.\n- Indexed text of an excluded path leaves the index. Your files stay as they are.\n- An exclusion always wins over an ignore file.\n\nTo keep a subfolder searchable for yourself but closed to agents, use an exception instead: `airk help sharing`.\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -233,7 +233,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Add, list and change the folders AIRK indexes\n\nUsage: airk folder <COMMAND>\n\nCommands:\n  list    List every folder in the library\n  show    Show one folder, its source roots and what MCP clients may read\n  add     Add a folder to the library and index it\n  edit    Change one thing about a folder: its name, watching, an excluded path or MCP access\n  remove  Remove a folder from the library. Your files and the index data stay on disk\n  tree    Show the indexed directories and repositories of a scope\n\nOptions:\n  -h, --help  Print help\n",
+   "stdout": "Add, list and change the folders AIRK indexes\n\nUsage: airk folder <COMMAND>\n\nCommands:\n  list    List every folder in the library\n  show    Show one folder, its source roots and what MCP clients may read\n  add     Add a folder to the library and index it\n  edit    Change one thing about a folder: its name, watching, an excluded path, the storage of its index or MCP access\n  remove  Remove a folder from the library. Your files and the stored index stay on disk\n  tree    Show the indexed directories and repositories of a scope\n\nOptions:\n  -h, --help  Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -247,7 +247,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Add, list and change the folders AIRK indexes\n\nUsage: airk folder <COMMAND>\n\nCommands:\n  list    List every folder in the library\n  show    Show one folder, its source roots and what MCP clients may read\n  add     Add a folder to the library and index it\n  edit    Change one thing about a folder: its name, watching, an excluded path or MCP access\n  remove  Remove a folder from the library. Your files and the index data stay on disk\n  tree    Show the indexed directories and repositories of a scope\n\nOptions:\n  -h, --help  Print help\n",
+   "stdout": "Add, list and change the folders AIRK indexes\n\nUsage: airk folder <COMMAND>\n\nCommands:\n  list    List every folder in the library\n  show    Show one folder, its source roots and what MCP clients may read\n  add     Add a folder to the library and index it\n  edit    Change one thing about a folder: its name, watching, an excluded path, the storage of its index or MCP access\n  remove  Remove a folder from the library. Your files and the stored index stay on disk\n  tree    Show the indexed directories and repositories of a scope\n\nOptions:\n  -h, --help  Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -262,7 +262,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Add a folder to the library and index it.\n\nAIRK keeps the index current after edits unless --watch is off.\n\nUsage: airk folder add [OPTIONS] --name <NAME> <PATH>\n\nArguments:\n  <PATH>\n          The folder on disk\n\nOptions:\n      --name <NAME>\n          The name shown in AIRK\n\n      --storage <PATH>\n          Where AIRK keeps the index (default: the installation's data folder)\n\n      --watch <WATCH>\n          Keep the index current after edits\n          \n          [default: on]\n          [possible values: on, off]\n\n      --preview\n          Print the proposal and its request ID. Changes nothing\n\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
+   "stdout": "Add a folder to the library and index it.\n\nAIRK keeps the index current after edits unless --watch is off.\n\nUsage: airk folder add [OPTIONS] --name <NAME> <PATH>\n\nArguments:\n  <PATH>\n          The folder on disk\n\nOptions:\n      --name <NAME>\n          The name shown in AIRK\n\n      --storage <PATH>\n          Where AIRK keeps the index (default: the installation's data folder)\n\n      --exclude <PATH>\n          Leave this path of the folder out of the index (repeatable). End it with / for a directory\n\n      --watch <WATCH>\n          Keep the index current after edits\n          \n          [default: on]\n          [possible values: on, off]\n\n      --preview\n          Print the proposal and its request ID. Changes nothing\n\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -277,7 +277,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Add a folder to the library and index it.\n\nAIRK keeps the index current after edits unless --watch is off.\n\nUsage: airk folder add [OPTIONS] --name <NAME> <PATH>\n\nArguments:\n  <PATH>\n          The folder on disk\n\nOptions:\n      --name <NAME>\n          The name shown in AIRK\n\n      --storage <PATH>\n          Where AIRK keeps the index (default: the installation's data folder)\n\n      --watch <WATCH>\n          Keep the index current after edits\n          \n          [default: on]\n          [possible values: on, off]\n\n      --preview\n          Print the proposal and its request ID. Changes nothing\n\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
+   "stdout": "Add a folder to the library and index it.\n\nAIRK keeps the index current after edits unless --watch is off.\n\nUsage: airk folder add [OPTIONS] --name <NAME> <PATH>\n\nArguments:\n  <PATH>\n          The folder on disk\n\nOptions:\n      --name <NAME>\n          The name shown in AIRK\n\n      --storage <PATH>\n          Where AIRK keeps the index (default: the installation's data folder)\n\n      --exclude <PATH>\n          Leave this path of the folder out of the index (repeatable). End it with / for a directory\n\n      --watch <WATCH>\n          Keep the index current after edits\n          \n          [default: on]\n          [possible values: on, off]\n\n      --preview\n          Print the proposal and its request ID. Changes nothing\n\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -292,7 +292,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Change one thing about a folder: its name, watching, an excluded path or MCP access\n\nUsage: airk folder edit [OPTIONS] <FOLDER>\n\nArguments:\n  <FOLDER>  The folder's name or stable ID\n\nOptions:\n      --rename <NAME>\n          Give the folder a new name\n      --exclude <PATH>\n          Leave this path out of the index. End it with / for a directory\n      --watch <WATCH>\n          Keep the index current after edits. Needs no review [possible values: on, off]\n      --mcp <MCP>\n          Let MCP clients read this folder [possible values: on, off]\n      --mcp-exclude <DIRECTORY>\n          Withhold this directory from MCP clients (repeatable)\n      --mcp-remove-exclusion <DIRECTORY>\n          Stop withholding this directory from MCP clients (repeatable)\n      --preview\n          Print the proposal and its request ID. Changes nothing\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n      --json\n          Write one airk.cli/1 JSON document to stdout\n  -h, --help\n          Print help\n",
+   "stdout": "Change one thing about a folder: its name, watching, an excluded path, the storage of its index or MCP access\n\nUsage: airk folder edit [OPTIONS] <FOLDER>\n\nArguments:\n  <FOLDER>  The folder's name or stable ID\n\nOptions:\n      --rename <NAME>\n          Give the folder a new name\n      --exclude <PATH>\n          Leave this path out of the index. End it with / for a directory\n      --storage <PATH>\n          Keep the index in this empty or new folder. AIRK builds it again there\n      --watch <WATCH>\n          Keep the index current after edits. Needs no review [possible values: on, off]\n      --mcp <MCP>\n          Let MCP clients read this folder [possible values: on, off]\n      --mcp-exclude <DIRECTORY>\n          Withhold this directory from MCP clients (repeatable)\n      --mcp-remove-exclusion <DIRECTORY>\n          Stop withholding this directory from MCP clients (repeatable)\n      --preview\n          Print the proposal and its request ID. Changes nothing\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n      --json\n          Write one airk.cli/1 JSON document to stdout\n  -h, --help\n          Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -307,7 +307,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Change one thing about a folder: its name, watching, an excluded path or MCP access\n\nUsage: airk folder edit [OPTIONS] <FOLDER>\n\nArguments:\n  <FOLDER>  The folder's name or stable ID\n\nOptions:\n      --rename <NAME>\n          Give the folder a new name\n      --exclude <PATH>\n          Leave this path out of the index. End it with / for a directory\n      --watch <WATCH>\n          Keep the index current after edits. Needs no review [possible values: on, off]\n      --mcp <MCP>\n          Let MCP clients read this folder [possible values: on, off]\n      --mcp-exclude <DIRECTORY>\n          Withhold this directory from MCP clients (repeatable)\n      --mcp-remove-exclusion <DIRECTORY>\n          Stop withholding this directory from MCP clients (repeatable)\n      --preview\n          Print the proposal and its request ID. Changes nothing\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n      --json\n          Write one airk.cli/1 JSON document to stdout\n  -h, --help\n          Print help\n",
+   "stdout": "Change one thing about a folder: its name, watching, an excluded path, the storage of its index or MCP access\n\nUsage: airk folder edit [OPTIONS] <FOLDER>\n\nArguments:\n  <FOLDER>  The folder's name or stable ID\n\nOptions:\n      --rename <NAME>\n          Give the folder a new name\n      --exclude <PATH>\n          Leave this path out of the index. End it with / for a directory\n      --storage <PATH>\n          Keep the index in this empty or new folder. AIRK builds it again there\n      --watch <WATCH>\n          Keep the index current after edits. Needs no review [possible values: on, off]\n      --mcp <MCP>\n          Let MCP clients read this folder [possible values: on, off]\n      --mcp-exclude <DIRECTORY>\n          Withhold this directory from MCP clients (repeatable)\n      --mcp-remove-exclusion <DIRECTORY>\n          Stop withholding this directory from MCP clients (repeatable)\n      --preview\n          Print the proposal and its request ID. Changes nothing\n      --apply <REQUEST-ID>\n          Apply the proposal with this request ID, if it is still the same\n      --confirm <NAME>\n          The current name, when the proposal asks for it\n      --json\n          Write one airk.cli/1 JSON document to stdout\n  -h, --help\n          Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -352,7 +352,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Remove a folder from the library. Your files and the index data stay on disk\n\nUsage: airk folder remove [OPTIONS] <FOLDER>\n\nArguments:\n  <FOLDER>  The folder's name or stable ID\n\nOptions:\n      --preview             Print the proposal and its request ID. Changes nothing\n      --apply <REQUEST-ID>  Apply the proposal with this request ID, if it is still the same\n      --confirm <NAME>      The current name, when the proposal asks for it\n      --json                Write one airk.cli/1 JSON document to stdout\n  -h, --help                Print help\n",
+   "stdout": "Remove a folder from the library. Your files and the stored index stay on disk\n\nUsage: airk folder remove [OPTIONS] <FOLDER>\n\nArguments:\n  <FOLDER>  The folder's name or stable ID\n\nOptions:\n      --preview             Print the proposal and its request ID. Changes nothing\n      --apply <REQUEST-ID>  Apply the proposal with this request ID, if it is still the same\n      --confirm <NAME>      The current name, when the proposal asks for it\n      --json                Write one airk.cli/1 JSON document to stdout\n  -h, --help                Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -367,7 +367,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Remove a folder from the library. Your files and the index data stay on disk\n\nUsage: airk folder remove [OPTIONS] <FOLDER>\n\nArguments:\n  <FOLDER>  The folder's name or stable ID\n\nOptions:\n      --preview             Print the proposal and its request ID. Changes nothing\n      --apply <REQUEST-ID>  Apply the proposal with this request ID, if it is still the same\n      --confirm <NAME>      The current name, when the proposal asks for it\n      --json                Write one airk.cli/1 JSON document to stdout\n  -h, --help                Print help\n",
+   "stdout": "Remove a folder from the library. Your files and the stored index stay on disk\n\nUsage: airk folder remove [OPTIONS] <FOLDER>\n\nArguments:\n  <FOLDER>  The folder's name or stable ID\n\nOptions:\n      --preview             Print the proposal and its request ID. Changes nothing\n      --apply <REQUEST-ID>  Apply the proposal with this request ID, if it is still the same\n      --confirm <NAME>      The current name, when the proposal asks for it\n      --json                Write one airk.cli/1 JSON document to stdout\n  -h, --help                Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -677,7 +677,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Check, refresh, rebuild, pause and watch indexes\n\nUsage: airk index <COMMAND>\n\nCommands:\n  status   Show what is indexed, how current it is, and what runs now\n  refresh  Index the changes in each folder. Prints the job of each\n  rebuild  Build one folder's index again from its files. The old index answers until then\n  pause    Stop indexing until it is resumed. Reads keep working\n  resume   Resume indexing\n  watch    Keep one folder's index current after edits, or stop doing so\n\nOptions:\n  -h, --help  Print help\n",
+   "stdout": "Check, refresh, rebuild, pause and watch indexes\n\nUsage: airk index <COMMAND>\n\nCommands:\n  status   Show what is indexed, how current it is, and what runs now\n  refresh  Index the changes in each folder. Prints the job of each\n  rebuild  Build one folder's index again from its files. The old index answers until then\n  pause    Stop indexing until it is resumed. Reads keep working\n  resume   Resume indexing\n  purge    Delete the stored index and the usage counts of a removed folder. Your files stay\n  watch    Keep one folder's index current after edits, or stop doing so\n\nOptions:\n  -h, --help  Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -691,7 +691,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Check, refresh, rebuild, pause and watch indexes\n\nUsage: airk index <COMMAND>\n\nCommands:\n  status   Show what is indexed, how current it is, and what runs now\n  refresh  Index the changes in each folder. Prints the job of each\n  rebuild  Build one folder's index again from its files. The old index answers until then\n  pause    Stop indexing until it is resumed. Reads keep working\n  resume   Resume indexing\n  watch    Keep one folder's index current after edits, or stop doing so\n\nOptions:\n  -h, --help  Print help\n",
+   "stdout": "Check, refresh, rebuild, pause and watch indexes\n\nUsage: airk index <COMMAND>\n\nCommands:\n  status   Show what is indexed, how current it is, and what runs now\n  refresh  Index the changes in each folder. Prints the job of each\n  rebuild  Build one folder's index again from its files. The old index answers until then\n  pause    Stop indexing until it is resumed. Reads keep working\n  resume   Resume indexing\n  purge    Delete the stored index and the usage counts of a removed folder. Your files stay\n  watch    Keep one folder's index current after edits, or stop doing so\n\nOptions:\n  -h, --help  Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -722,6 +722,36 @@
    "exit": 0,
    "stdout_encoding": "utf-8",
    "stdout": "Stop indexing until it is resumed. Reads keep working\n\nUsage: airk index pause [OPTIONS] --in <FOLDER-OR-GROUP>\n\nOptions:\n      --in <FOLDER-OR-GROUP>  The folder or group: NAME, folder:NAME, group:NAME or a stable ID\n      --json                  Write one airk.cli/1 JSON document to stdout\n  -h, --help                  Print help\n",
+   "stderr_encoding": "utf-8",
+   "stderr": ""
+  },
+  {
+   "id": "help-index-purge",
+   "argv": [
+    "index",
+    "purge",
+    "--help"
+   ],
+   "stdin": null,
+   "error_format": false,
+   "exit": 0,
+   "stdout_encoding": "utf-8",
+   "stdout": "Delete the stored index and the usage counts of a removed folder. Your files stay\n\nUsage: airk index purge [OPTIONS] --in <REMOVED-FOLDER>\n\nOptions:\n      --in <REMOVED-FOLDER>  The removed folder: its stable ID, or a name that no other removed folder has\n      --preview              Print the proposal and its request ID. Changes nothing\n      --apply <REQUEST-ID>   Apply the proposal with this request ID, if it is still the same\n      --confirm <NAME>       The current name, when the proposal asks for it\n      --json                 Write one airk.cli/1 JSON document to stdout\n  -h, --help                 Print help\n",
+   "stderr_encoding": "utf-8",
+   "stderr": ""
+  },
+  {
+   "id": "help-index-purge",
+   "argv": [
+    "index",
+    "purge",
+    "--help"
+   ],
+   "stdin": null,
+   "error_format": true,
+   "exit": 0,
+   "stdout_encoding": "utf-8",
+   "stdout": "Delete the stored index and the usage counts of a removed folder. Your files stay\n\nUsage: airk index purge [OPTIONS] --in <REMOVED-FOLDER>\n\nOptions:\n      --in <REMOVED-FOLDER>  The removed folder: its stable ID, or a name that no other removed folder has\n      --preview              Print the proposal and its request ID. Changes nothing\n      --apply <REQUEST-ID>   Apply the proposal with this request ID, if it is still the same\n      --confirm <NAME>       The current name, when the proposal asks for it\n      --json                 Write one airk.cli/1 JSON document to stdout\n  -h, --help                 Print help\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1271,7 +1301,7 @@
    "error_format": false,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Open AIRK in the browser\n\nUsage: airk open [OPTIONS] [PAGE]\n\nArguments:\n  [PAGE]\n          The page to open (default: the start page)\n\n          Possible values:\n          - admin:       Folders, groups and settings\n          - workbench:   Search and read in the browser\n          - diagnostics: Service, jobs, storage and logs\n          - help:        The bundled Help\n\nOptions:\n      --url\n          Print the address instead of opening it. The browser must already be signed in to AIRK\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
+   "stdout": "Open AIRK in the browser\n\nUsage: airk open [OPTIONS] [PAGE] [QUERY]...\n\nArguments:\n  [PAGE]\n          The page to open (default: the start page)\n\n          Possible values:\n          - admin:       Folders, groups and settings\n          - workbench:   Search and read in the browser\n          - diagnostics: Service, jobs, storage and logs\n          - help:        The bundled Help\n\n  [QUERY]...\n          Search for this in the Workbench\n\nOptions:\n      --in <FOLDER-OR-GROUP>\n          The folder or group to read: NAME, folder:NAME, group:NAME or a stable ID\n\n      --path <DIRECTORY>\n          Include an indexed subtree, relative to its folder; qualify as FOLDER:PATH (repeatable)\n\n      --repo <DIRECTORY>\n          Include one detected repository up to its nested repositories; . is the folder itself (repeatable)\n\n      --exclude-path <DIRECTORY>\n          Subtract a subtree from every inclusion (repeatable)\n\n      --url\n          Print the address instead of opening it. The browser must already be signed in to AIRK\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },
@@ -1285,7 +1315,7 @@
    "error_format": true,
    "exit": 0,
    "stdout_encoding": "utf-8",
-   "stdout": "Open AIRK in the browser\n\nUsage: airk open [OPTIONS] [PAGE]\n\nArguments:\n  [PAGE]\n          The page to open (default: the start page)\n\n          Possible values:\n          - admin:       Folders, groups and settings\n          - workbench:   Search and read in the browser\n          - diagnostics: Service, jobs, storage and logs\n          - help:        The bundled Help\n\nOptions:\n      --url\n          Print the address instead of opening it. The browser must already be signed in to AIRK\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
+   "stdout": "Open AIRK in the browser\n\nUsage: airk open [OPTIONS] [PAGE] [QUERY]...\n\nArguments:\n  [PAGE]\n          The page to open (default: the start page)\n\n          Possible values:\n          - admin:       Folders, groups and settings\n          - workbench:   Search and read in the browser\n          - diagnostics: Service, jobs, storage and logs\n          - help:        The bundled Help\n\n  [QUERY]...\n          Search for this in the Workbench\n\nOptions:\n      --in <FOLDER-OR-GROUP>\n          The folder or group to read: NAME, folder:NAME, group:NAME or a stable ID\n\n      --path <DIRECTORY>\n          Include an indexed subtree, relative to its folder; qualify as FOLDER:PATH (repeatable)\n\n      --repo <DIRECTORY>\n          Include one detected repository up to its nested repositories; . is the folder itself (repeatable)\n\n      --exclude-path <DIRECTORY>\n          Subtract a subtree from every inclusion (repeatable)\n\n      --url\n          Print the address instead of opening it. The browser must already be signed in to AIRK\n\n      --json\n          Write one airk.cli/1 JSON document to stdout\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
    "stderr_encoding": "utf-8",
    "stderr": ""
   },

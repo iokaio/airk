@@ -5,6 +5,14 @@ existing Admin session owner, operation table, confirmation, native-key custody,
 A2 grants and complete I3 result projection. They create no HTTP peer or Origin
 proof. Browser HTTP admission remains in `admin_contract`.
 
+The native session serves the rows of the operation table with these
+differences. `search.call`, `search.select_scope`, `usage.document` and
+`logs.project_recent` are served here only, until T13 removes them.
+`indexes.status` gives the same reply as in the browser, from the same handler.
+`evidence.read` and `evidence.locations` are served to the page only and
+answer `admin_malformed_request` here. A native client uses the owner pipe's
+own `EvidenceRead`.
+
 The Core `native_admin` contract owns secrets, chunks and size/deadline limits.
 Only the Rust native client receives cookie/CSRF secrets. Neither an I2 frame nor
 an editor message receives them. Each call receives the original absolute

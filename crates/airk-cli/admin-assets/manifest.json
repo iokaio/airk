@@ -1,16 +1,16 @@
 {
   "files": {
-    "app.327ea5eb.css": {
-      "content_type": "text/css; charset=utf-8",
-      "sha256": "327ea5ebb53b2d0c4cc60a37be3ab52d2cdff8be9479ebe7f8e5fde63f116b0f"
-    },
-    "app.dc0675a7.js": {
+    "app.45dfb642.js": {
       "content_type": "text/javascript; charset=utf-8",
-      "sha256": "dc0675a734f9205815688a54f611f5698f3aa3130172f4b227bde01f59858a0a"
+      "sha256": "45dfb642297ded2de8ab0d5ff9df62acd42dbe1bb0d6a51caee465ba5ab41d6f"
+    },
+    "app.f5f1c6f3.css": {
+      "content_type": "text/css; charset=utf-8",
+      "sha256": "f5f1c6f34219777d0a885949075233250772f26895a6c8a54dd9d4a687e5f158"
     },
     "index.html": {
       "content_type": "text/html; charset=utf-8",
-      "sha256": "1795b690858ebe57dc1da44d2bbc36c3eea2a49f360590c0a683ec6ff794cd90"
+      "sha256": "5b56924b3c62d032a25d3487384ee2a56f63f7387f642b5e68805dc81be4fb40"
     }
   },
   "schema": "airk-admin-assets/1"

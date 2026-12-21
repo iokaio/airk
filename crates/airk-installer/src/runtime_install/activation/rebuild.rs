@@ -1048,6 +1048,8 @@ fn prepare_index_observing(
                 })
                 .collect(),
             setup_watch: false,
+            exclusions: vec![],
+            moves: None,
         };
         request.validate()?;
         journal.indexes[position].request = Some(request);
@@ -1107,12 +1109,14 @@ fn prepare_index_observing(
                 .context("rebuild catalog missing")?
                 .revision,
             expected_source_revision: prepared.source_revision,
+            exclusions: None,
         };
         registry.complete_index_setup(
             request.caller,
             &request.key,
             request.identity()?,
             &completion,
+            None,
         )?;
         observe(IndexBoundary::SetupComplete)?;
     }

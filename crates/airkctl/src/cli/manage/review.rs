@@ -33,9 +33,9 @@ use airk_core::{
     catalog_fences::FenceObservation,
     catalog_management::{
         CatalogKind, CatalogOperation, CatalogPreview, CatalogRequest, CatalogRevisionChanged,
-        CatalogSource, ConfirmationTarget,
+        CatalogSource, ConfirmationTarget, RetainedIndex,
     },
-    catalog_setup::{IndexSetupDraft, IndexSetupSelection, SetupStage, SetupStorageAction},
+    catalog_setup::{IndexSetupDraft, SetupStage, SetupStorageAction},
     catalog_source_draft::{SourceMutationDraftSelection, SourceMutationSelection},
     group_rules::GroupRuleDraft,
     identity::{Incarnation, Sha256Digest, framed_digest},
@@ -245,7 +245,7 @@ pub(super) fn mint(native: &dyn Native) -> Result<RequestKey, CliFailure> {
     })
 }
 
-fn review_changed() -> CliFailure {
+pub(super) fn review_changed() -> CliFailure {
     refused(
         "review_changed",
         "The folder library changed after this preview. Nothing was changed. Preview the change again.",
@@ -507,10 +507,19 @@ fn apply(native: &dyn Native, method: &ControlMethod, id: &RequestId, budget: Du
         }
         ControlResponse::CatalogIndexSetupApplied { receipt } => Answer::new(
             json!({"request_id": id.to_string(), "receipt": value(receipt)?}),
-            format!(
-                "Added {} ({}). Indexing starts in the background.\nCheck it with: airk index status --in {}",
-                receipt.request.name, receipt.index_id, receipt.index_id
-            ),
+            match &receipt.request.moves {
+                None => format!(
+                    "Added {} ({}). Indexing starts in the background.\nCheck it with: airk index status --in {}",
+                    receipt.request.name, receipt.index_id, receipt.index_id
+                ),
+                Some(_) => format!(
+                    "The index of {} ({}) moves to {}. AIRK builds it there in the background. The old index stays until the new one is ready.\nCheck it with: airk index status --in {}",
+                    receipt.request.name,
+                    receipt.index_id,
+                    shown_path(&receipt.request.registration.data_root),
+                    receipt.index_id
+                ),
+            },
         ),
         ControlResponse::CatalogOutcomeUnknown {
             observation: Some(accepted),
@@ -739,13 +748,20 @@ pub(in crate::cli) fn receipt(native: &dyn Native, id: &RequestId) -> Result<Sav
     Ok(saved)
 }
 
-/// Preview or apply a new folder.
+/// The setup that one command asks the service to review.
+pub(in crate::cli) struct SetupChange {
+    pub method: ControlMethod,
+    /// The storage that the index of an existing folder leaves.
+    pub from: Option<String>,
+}
+
+/// Preview or apply a new folder, or new storage for an existing one.
 pub(in crate::cli) fn setup(
     native: &dyn Native,
     change: &Change,
     step: Step,
     terminal: &mut Terminal,
-    select: impl FnOnce(RequestKey, CatalogRevision) -> IndexSetupSelection,
+    select: impl FnOnce(RequestKey, CatalogRevision) -> Result<SetupChange, CliFailure>,
 ) -> Outcome {
     let applying = matches!(step, Step::Apply { .. });
     let (key, revision) = match &step {
@@ -763,9 +779,9 @@ pub(in crate::cli) fn setup(
             (mint(native)?, revision)
         }
     };
-    let response = native.ask(ControlMethod::CatalogIndexSetupDraft {
-        selection: select(key.clone(), revision),
-    })?;
+    let SetupChange { method, from } = select(key.clone(), revision)?;
+    let from = from.as_deref();
+    let response = native.ask(method)?;
     let ControlResponse::CatalogIndexSetupDraft {
         draft,
         request_digest,
@@ -805,12 +821,12 @@ pub(in crate::cli) fn setup(
             }
             return Answer::new(
                 document,
-                setup_proposal(draft) + &next(&id, None, Shell::host()),
+                setup_proposal(draft, from) + &next(&id, None, Shell::host()),
             );
         }
         Step::Apply { id: expected, .. } if *expected != id => return Err(review_changed()),
         Step::Apply { .. } => {}
-        Step::Ask => terminal.agrees(&setup_proposal(draft), None)?,
+        Step::Ask => terminal.agrees(&setup_proposal(draft, from), None)?,
     }
     let method = ControlMethod::CatalogIndexSetupApply {
         draft: draft.clone(),
@@ -850,14 +866,57 @@ fn next(id: &RequestId, confirm: Option<&str>, shell: Shell) -> String {
     }
 }
 
-fn setup_proposal(draft: &IndexSetupDraft) -> String {
+fn setup_proposal(draft: &IndexSetupDraft, from: Option<&str>) -> String {
     let request = &draft.request;
-    format!(
-        "Add folder {}\n  Path: {}\n  Storage: {}\n  Watching: {}\n",
+    let to = shown_path(&request.registration.data_root);
+    if let Some(from) = from {
+        return format!(
+            "Move the index of folder {}\n  From: {}\n  To: {to}\n  AIRK builds the index again there. Until it is ready, searches and the Workbench cannot read the folder.\n  AIRK then deletes the old index and this folder's usage counts there.\n  Limits that were set only for this folder return to the default.\n  Your files stay.\n",
+            request.name,
+            shown_path(from),
+        );
+    }
+    let mut text = format!(
+        "Add folder {}\n  Path: {}\n  Storage: {to}\n  Watching: {}\n",
         request.name,
         shown_path(&request.registration.root),
-        shown_path(&request.registration.data_root),
         if request.setup_watch { "on" } else { "off" },
+    );
+    for exclusion in &request.exclusions {
+        text.push_str(&format!(
+            "  Left out: {}{}\n",
+            exclusion.path,
+            match exclusion.kind {
+                PathScope::Exact => "",
+                PathScope::Subtree => " and everything below it",
+            }
+        ));
+    }
+    text
+}
+
+/// One stored index and its size. A count that stopped early is a lower bound.
+pub(super) fn stored_text(kept: &RetainedIndex) -> String {
+    let bytes = match kept.bytes {
+        bytes @ 0..1024 => format!("{bytes} bytes"),
+        bytes => {
+            let mut size = bytes as f64 / 1024.0;
+            let mut unit = "KiB";
+            for larger in ["MiB", "GiB", "TiB"] {
+                if size < 1024.0 {
+                    break;
+                }
+                (size, unit) = (size / 1024.0, larger);
+            }
+            format!("{size:.1} {unit}")
+        }
+    };
+    format!(
+        "{} ({}{bytes} in {} {})",
+        shown_path(&kept.data_root),
+        if kept.complete { "" } else { "at least " },
+        kept.files,
+        if kept.files == 1 { "file" } else { "files" },
     )
 }
 
@@ -963,9 +1022,19 @@ fn proposal(
             format!("Rename folder {} to {name}\n", library.name_of(*id))
         }
         CatalogOperation::RetireIndex { id, .. } => format!(
-            "Remove folder {} from the library. AIRK stops indexing and searching it.\n  Your files stay.\n  The index data stays on disk until you clean it up separately.\n",
+            "Remove folder {} from the library. AIRK stops indexing and searching it.\n  Your files stay.\n  The stored index stays on disk until you delete it with airk index purge.\n",
             library.name_of(*id)
         ),
+        CatalogOperation::PurgeIndex { id, .. } => {
+            let mut text = format!(
+                "Delete the index and the usage counts of the removed folder {}\n",
+                library.name_of(*id)
+            );
+            for kept in &preview.retained_index {
+                text.push_str(&format!("  Stored in: {}\n", stored_text(kept)));
+            }
+            text + "  Your files stay. To search the folder again, add it, and AIRK builds a new index.\n"
+        }
         CatalogOperation::ChangeIndexPolicy {
             id,
             change: PolicyChange::Trim { selector, .. },

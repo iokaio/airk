@@ -69,7 +69,7 @@ fn no_words_shows_the_overview_and_all_lists_everything() {
     }
     let (all, text) = shown(&[], true);
     assert_eq!(all["topic"], "topics");
-    assert!(all["topics"].as_array().unwrap().len() > 50);
+    assert!(all["topics"].as_array().unwrap().len() > 40);
     assert!(text.contains("\n  airk folder add\n"));
     // Hidden families are not advertised.
     assert!(!text.contains("airk editor") && !text.contains("airk session"));
@@ -79,16 +79,16 @@ fn no_words_shows_the_overview_and_all_lists_everything() {
 #[test]
 fn a_topic_is_found_by_its_id() {
     for words in [
-        &["what-is-airk"][..],
-        &["What", "is", "AIRK"],
-        &["what_is_airk"],
+        &["getting-started"][..],
+        &["Getting", "started"],
+        &["getting_started"],
     ] {
         let words: Vec<_> = words.iter().map(|word| (*word).to_owned()).collect();
         let page = page(&words, false)
             .map_err(|failure| failure.error.message)
             .unwrap();
-        assert_eq!(page.topic, "what-is-airk");
-        assert_eq!(page.address, "what-is-airk");
+        assert_eq!(page.topic, "getting-started");
+        assert_eq!(page.address, "getting-started");
         assert_eq!(page.command, None);
         assert!(!page.content.is_empty());
     }
@@ -102,9 +102,9 @@ fn a_topic_is_found_by_its_id() {
 #[test]
 fn a_question_shows_the_best_guide_and_names_others() {
     for (words, best) in [
-        (&["stop the service"][..], "service-start-stop"),
-        (&["remove", "the", "hooks"], "hooks-what"),
-        (&["agents", "connect"], "connect-agent"),
+        (&["stop the service"][..], "service"),
+        (&["remove", "a", "folder"], "index-remove"),
+        (&["agents", "connect"], "agents"),
     ] {
         let (document, text) = shown(words, false);
         assert_eq!(document["topic"], best, "{words:?}");

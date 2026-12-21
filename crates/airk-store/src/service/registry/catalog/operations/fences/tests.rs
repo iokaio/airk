@@ -824,6 +824,8 @@ fn independent_reserved_setup_does_not_block_exact_absence_after_known_rejection
             owner: true,
         }],
         setup_watch: false,
+        exclusions: vec![],
+        moves: None,
     };
     let reserved = registry.reserve_index_setup(&setup)?;
     assert_eq!(reserved.stage, SetupStage::Reserved);

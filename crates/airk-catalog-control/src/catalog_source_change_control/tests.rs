@@ -646,7 +646,8 @@ fn native_retirement_draft_remains_available_after_accepted_source_change() -> R
         instance,
         Sha256Digest::from_bytes([2; 32]),
     )?;
-    assert!(retirement.preview.file_data_changes);
+    // Removing a folder keeps its files and its index, so nothing on the disk changes.
+    assert!(!retirement.preview.file_data_changes);
     assert_wrong_file_change_flag_refused(&retirement)?;
     assert_wrong_file_change_flag_refused(&retirement)?;
     assert!(
@@ -702,6 +703,7 @@ fn fixture() -> Result<(tempfile::TempDir, PathBuf, IndexReview)> {
         tombstone: false,
         source_import: SourceImportState::Complete,
         description: None,
+        index_data: None,
     };
     let sources = vec![
         CatalogSource {

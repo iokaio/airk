@@ -758,7 +758,12 @@ mod tests {
         let derived = matches!(configuration, "prepare_cleanup" | "delete_cleanup");
         if derived {
             let transaction = registry.connection.transaction()?;
-            super::super::unregistration::retire(&transaction, project.binding, None)?;
+            super::super::unregistration::retire(
+                &transaction,
+                project.binding,
+                None,
+                airk_core::index_catalog::RemovedIndexData::Purging,
+            )?;
             transaction.commit()?;
         }
         let accepted_key = key(&mut registry, 1)?;

@@ -94,40 +94,6 @@ pub(crate) fn exclusive(path: &Path) -> Result<Option<File>> {
     }
 }
 
-/// Collection removal must acquire every lease before deleting any evidence.
-pub fn exclusive_collection_leases(directory: &Path) -> Result<Vec<File>> {
-    let mut paths = generations(directory)?;
-    for token in crate::history::lease_tokens(&crate::FileStore::new(directory))? {
-        let path = directory
-            .join("generations")
-            .join(token.revision.to_string());
-        if !paths.contains(&path) {
-            paths.push(path);
-        }
-    }
-    for revision in crate::maintenance::legacy_intent_revisions(directory)? {
-        let path = directory.join("generations").join(revision);
-        if !paths.contains(&path) {
-            paths.push(path);
-        }
-    }
-    for token in crate::maintenance::intent_tokens(directory)? {
-        let path = directory
-            .join("generations")
-            .join(token.revision.to_string());
-        if !paths.contains(&path) {
-            paths.push(path);
-        }
-    }
-    paths
-        .iter()
-        .map(|path| {
-            exclusive(path)?
-                .context("collection is in use by a reader; disconnect clients before removal")
-        })
-        .collect()
-}
-
 /// Caller holds the collection writer lock from active-ID lookup through completion.
 pub fn prune(directory: &Path, active: &str, dry_run: bool) -> Result<PruneReport> {
     if directory.join("index.sqlite3").exists()
@@ -357,7 +323,6 @@ mod tests {
             prune(&collection, &active, false)?.pinned,
             vec![stale.clone()]
         );
-        assert!(exclusive_collection_leases(&collection).is_err());
         drop(lease);
         let preview = prune(&collection, &active, true)?;
         assert!(preview.reclaimable_bytes > 0);

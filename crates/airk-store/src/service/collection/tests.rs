@@ -4237,3 +4237,86 @@ fn selected_plain_collection_retains_both_extraction_contract_markers() -> Resul
     assert_eq!(fs::read(source)?, b"unchanged source");
     Ok(())
 }
+
+/// A slot that another directory replaces is not deleted under its old path,
+/// whether that happens before the last check or after it.
+#[test]
+fn a_replaced_slot_survives_the_removal_and_leaves_it_pending() -> Result<()> {
+    for step in ["slot inventory", "slot admitted"] {
+        let (_temporary, collection, registry, _bound, lease, store, _scope) = integrity_fixture()?;
+        let registration = registry.get(lease.identity().0)?.registration;
+        let slot = store.directory().canonicalize()?;
+        drop(store);
+        let stored = fs::read_dir(&slot)?.count();
+        assert!(slot.join("index.sqlite3").is_file() && stored > 1);
+        let away = slot
+            .parent()
+            .context("incarnations")?
+            .join("..")
+            .join("away");
+        let target = away.clone();
+        super::REMOVAL_STEPS.set(Some(Box::new(move |reached, path| {
+            if reached == step {
+                fs::rename(path, &target)?;
+                fs::create_dir(path)?;
+                fs::write(path.join("index.sqlite3"), b"not ours")?;
+            }
+            Ok(())
+        })));
+        let turn = Collection::purge_removed_turn(&registration, &lease);
+        super::REMOVAL_STEPS.set(None);
+        let error = turn
+            .err()
+            .with_context(|| format!("{step}: a replaced slot"))?;
+        assert_eq!(
+            fs::read(slot.join("index.sqlite3"))?,
+            b"not ours",
+            "{step}: {error:#}"
+        );
+        assert_eq!(fs::read_dir(&slot)?.count(), 1);
+        // Only a slot that was checked loses its files, wherever its path is.
+        let left: Vec<_> = fs::read_dir(&away)?
+            .map(|entry| Ok(entry?.file_name()))
+            .collect::<Result<_>>()?;
+        if step == "slot inventory" {
+            assert!(left.len() >= stored, "{left:?}");
+        } else {
+            // The turn stops before the owner record, which goes last.
+            assert_eq!(left, ["current-owner.json"]);
+        }
+        assert!(collection.directory.join("service-owner.json").is_file());
+    }
+    Ok(())
+}
+
+/// The same holds for one file in a slot that stays where it is.
+#[test]
+fn a_replaced_file_in_a_held_slot_survives_the_removal_and_leaves_it_pending() -> Result<()> {
+    let (_temporary, collection, registry, _bound, lease, store, _scope) = integrity_fixture()?;
+    let registration = registry.get(lease.identity().0)?.registration;
+    let slot = store.directory().canonicalize()?;
+    drop(store);
+    let away = collection.directory.with_extension("away");
+    let target = away.clone();
+    super::REMOVAL_STEPS.set(Some(Box::new(move |reached, path| {
+        if reached == "slot admitted" {
+            fs::rename(path.join("index.sqlite3"), &target)?;
+            fs::write(path.join("index.sqlite3"), b"not ours")?;
+        }
+        Ok(())
+    })));
+    let turn = Collection::purge_removed_turn(&registration, &lease);
+    super::REMOVAL_STEPS.set(None);
+    let error = turn.err().context("a replaced file was deleted")?;
+    assert!(
+        format!("{error:#}").contains("removal file changed"),
+        "{error:#}"
+    );
+    assert_eq!(fs::read(slot.join("index.sqlite3"))?, b"not ours");
+    assert!(away.is_file() && collection.directory.join("service-owner.json").is_file());
+    // With its own file back, the removal goes on.
+    fs::rename(&away, slot.join("index.sqlite3"))?;
+    while !Collection::purge_removed_turn(&registration, &lease)? {}
+    assert!(!collection.directory.try_exists()?);
+    Ok(())
+}

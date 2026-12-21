@@ -264,6 +264,7 @@ fn backing_keeps_busy_replies_and_refuses_unadmitted_indexes() -> anyhow::Result
         tombstone: false,
         source_import: SourceImportState::Complete,
         description: None,
+        index_data: None,
     };
     let detail = |namespace, revision, item| ControlResponse::CatalogDetail {
         detail: CatalogDetail {

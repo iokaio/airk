@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Project-bound relay on the connection opened by a user-started helper.
+//! Registration of a user-started helper. Its browser pages are retired, so
+//! the service only holds the registration until the helper leaves.
 use super::{State, local_ipc, new_instance_id, open_reads, scope_grant};
 use airk_catalog_control::catalog_admission::NativeCatalogAdmission;
 use airk_core::{
@@ -15,28 +16,17 @@ use airk_core::{
         WorkbenchOwnerRequest, WorkbenchOwnerRequestFrame,
     },
 };
-use airk_endpoint::admin_contract::local::workbench::{
-    BrowserWorkbenchCall,
-    feedback::{BrowserFeedbackRequest, BrowserFeedbackResult},
-};
 use airk_ipc::workbench::{
     HELPER_FRAME_DEADLINE, HELPER_REPLY_BYTES, HELPER_REQUEST_BYTES, owner_reply_budget,
     read_helper_frame,
 };
 use anyhow::{Context, Result, ensure};
-use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex, OnceLock, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::Ordering},
 };
-use tokio::{
-    io::AsyncWrite,
-    sync::{mpsc, oneshot},
-};
+use tokio::{io::AsyncWrite, sync::mpsc};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(test)]
@@ -45,22 +35,7 @@ mod tests;
 const MAX_HELPERS: usize = 8;
 const NO_HELPER: &str = "workbench_helper_unavailable";
 const SHIFTED: &str = "workbench_packet_binding_mismatch";
-const TURNS_RETIRED: &str = "workbench_agent_turns_retired";
 type Rejected = &'static str;
-
-fn project_skill_result(outcome: WorkbenchOwnerOutcome) -> Result<Value, Rejected> {
-    use airk_core::workbench_skills::SkillMutationResult;
-    let result = match outcome {
-        WorkbenchOwnerOutcome::SkillsReviewed { inventory } => {
-            SkillMutationResult::Inventory(inventory)
-        }
-        WorkbenchOwnerOutcome::SkillRefused { skill_error } => {
-            SkillMutationResult::Refused { skill_error }
-        }
-        _ => return Err("workbench_skill_profile_unavailable"),
-    };
-    serde_json::to_value(result).map_err(|_| "workbench_skill_profile_unavailable")
-}
 
 #[derive(Default)]
 pub(super) struct Registry {
@@ -71,15 +46,6 @@ pub(super) struct Registry {
 impl Registry {
     pub(super) fn close(&self) {
         self.closed.cancel();
-    }
-
-    fn lookup(&self, project: QueryProjectId) -> Option<Arc<Helper>> {
-        self.entries
-            .lock()
-            .ok()?
-            .get(&project)
-            .filter(|helper| helper.ready.load(Ordering::Acquire) && !helper.closed.is_cancelled())
-            .cloned()
     }
 
     fn reserve(
@@ -123,60 +89,7 @@ impl Drop for Registration<'_> {
 
 struct Helper {
     generation: Incarnation,
-    ready: AtomicBool,
     closed: CancellationToken,
-    requests: mpsc::Sender<Command>,
-}
-
-struct Command {
-    request: WorkbenchOwnerRequest,
-    reply: oneshot::Sender<WorkbenchOwnerOutcome>,
-}
-
-pub(super) fn admin_handler(
-    state: Arc<OnceLock<Weak<State>>>,
-) -> airk_https::admin_plane::BrowserWorkbench {
-    Arc::new(move |project, request| {
-        let state = state.clone();
-        Box::pin(async move {
-            let request = match request {
-                BrowserWorkbenchCall::Prepare(_)
-                | BrowserWorkbenchCall::Confirm(_)
-                | BrowserWorkbenchCall::Read(_)
-                | BrowserWorkbenchCall::Stop(_)
-                | BrowserWorkbenchCall::DecidePermission(_) => return Err(TURNS_RETIRED),
-                retained => retained,
-            };
-            let state = state
-                .get()
-                .and_then(Weak::upgrade)
-                .ok_or("service_draining")?;
-            if let BrowserWorkbenchCall::Scope(selection) = request {
-                let scope = observe(&state, project, &selection).await?;
-                let observation = scope.resolved.observation().map_err(|_| SHIFTED)?;
-                return serde_json::to_value(observation).map_err(|_| SHIFTED);
-            }
-            if let BrowserWorkbenchCall::Disposition(input) = request {
-                return super::record_transfer::project_disposition(&state, project, *input, None)
-                    .await;
-            }
-            if let BrowserWorkbenchCall::Recipe(input) = request {
-                return super::record_transfer::browser_recipe(&state, project, *input).await;
-            }
-            let Some(helper) = state.browser_workbench.lookup(project) else {
-                #[cfg(target_os = "linux")]
-                if matches!(&request, BrowserWorkbenchCall::Capabilities)
-                    && airk_process::unix_peer::require_socket_peer_proof().is_err_and(|error| {
-                        error.is::<airk_process::unix_peer::SocketPeerProofUnavailable>()
-                    })
-                {
-                    return Err("recording_peer_proof_unavailable");
-                }
-                return Err(NO_HELPER);
-            };
-            helper.call(request).await
-        })
-    })
 }
 
 pub(super) async fn register(
@@ -197,16 +110,10 @@ pub(super) async fn register(
         Err(code) => return refusal(&mut stream, code).await,
     };
     let registry = &state.browser_workbench;
-    let (requests, commands) = mpsc::channel(2);
     let closed = registry.closed.child_token();
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let live_peer = peer.expect("native helper peer verified");
-    let helper = Arc::new(Helper {
-        generation,
-        requests,
-        ready: AtomicBool::new(false),
-        closed,
-    });
+    let helper = Arc::new(Helper { generation, closed });
     let registration = match registry.reserve(project, helper.clone()) {
         Ok(registration) => registration,
         Err(code) => return refusal(&mut stream, code).await,
@@ -218,14 +125,14 @@ pub(super) async fn register(
     )
     .await?;
     #[cfg(windows)]
-    let result = drive(stream, &helper, commands).await;
+    let result = drive(stream, &helper).await;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let result = tokio::select! {
-        result = drive(stream, &helper, commands) => result,
+        result = drive(stream, &helper) => result,
         _ = observe_helper_exit(&live_peer) => Ok(()),
     };
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    let result = drive(stream, &helper, commands).await;
+    let result = drive(stream, &helper).await;
     drop(registration);
     result
 }
@@ -338,7 +245,6 @@ fn project_at(
 async fn drive(
     stream: impl tokio::io::AsyncRead + AsyncWrite + Unpin + Send + 'static,
     helper: &Helper,
-    mut commands: mpsc::Receiver<Command>,
 ) -> Result<()> {
     let (mut input, mut output) = tokio::io::split(stream);
     let (frames, mut incoming) = mpsc::channel(1);
@@ -359,7 +265,6 @@ async fn drive(
             protocol: 1, owner_kind: WorkbenchOwnerKind::BrowserPage
         }).await?;
         ensure!(matches!(hello, WorkbenchOwnerOutcome::Hello { protocol: 1, owner_id, lease_ms: 0 } if owner_id == helper.generation), "helper hello mismatch");
-        helper.ready.store(true, Ordering::Release);
         loop {
             tokio::select! {
                 biased;
@@ -367,11 +272,6 @@ async fn drive(
                 frame = incoming.recv() => {
                     if frame.is_none() { break; }
                     ensure!(matches!(frame, Some(WorkbenchOwnerOutputFrame::Event(_))), "unsolicited Workbench reply");
-                }
-                command = commands.recv() => {
-                    let Some(command) = command else { break };
-                    let outcome = relay(&mut output, &mut incoming, command.request).await?;
-                    let _ = command.reply.send(outcome);
                 }
             }
         }
@@ -480,85 +380,4 @@ pub(super) async fn observe(
         reference,
         resolved,
     }))
-}
-
-impl Helper {
-    async fn request(
-        &self,
-        request: WorkbenchOwnerRequest,
-    ) -> Result<WorkbenchOwnerOutcome, Rejected> {
-        let (reply, response) = oneshot::channel();
-        self.requests
-            .try_send(Command { request, reply })
-            .map_err(|_| NO_HELPER)?;
-        tokio::select! {
-            _ = self.closed.cancelled() => Err(NO_HELPER),
-            outcome = response => outcome.map_err(|_| NO_HELPER),
-        }
-    }
-
-    async fn feedback(&self, action: BrowserFeedbackRequest) -> Result<Value, Rejected> {
-        if action
-            .generation()
-            .is_some_and(|generation| generation != self.generation)
-        {
-            return Err("feedback_review_stale");
-        }
-        let reply = self.request(action.into_owner()).await?;
-        let public = BrowserFeedbackResult::from_owner(self.generation, reply)?;
-        serde_json::to_value(public).map_err(|_| "feedback_unavailable")
-    }
-
-    async fn call(&self, call: BrowserWorkbenchCall) -> Result<Value, Rejected> {
-        match call {
-            BrowserWorkbenchCall::Capabilities => {
-                let WorkbenchOwnerOutcome::Capabilities { clients } =
-                    self.request(WorkbenchOwnerRequest::Capabilities {}).await?
-                else {
-                    return Err(NO_HELPER);
-                };
-                Ok(
-                    json!({"status":"capabilities","owner_generation":self.generation,"clients":clients}),
-                )
-            }
-            BrowserWorkbenchCall::Feedback(action) => self.feedback(action).await,
-            BrowserWorkbenchCall::ReviewSkills { agent } => {
-                self.skills(WorkbenchOwnerRequest::ReviewSkills { agent })
-                    .await
-            }
-            BrowserWorkbenchCall::ChangeSkill(change) => {
-                self.skills(WorkbenchOwnerRequest::ChangeSkill(change))
-                    .await
-            }
-            BrowserWorkbenchCall::ReviewPermission(query) => {
-                self.permission(WorkbenchOwnerRequest::ReviewPermission(query))
-                    .await
-            }
-            BrowserWorkbenchCall::UpdatePermission(update) => {
-                self.permission(WorkbenchOwnerRequest::UpdatePermission(update))
-                    .await
-            }
-            BrowserWorkbenchCall::Scope(_)
-            | BrowserWorkbenchCall::Recipe(_)
-            | BrowserWorkbenchCall::Disposition(_) => Err(SHIFTED),
-            BrowserWorkbenchCall::Prepare(_)
-            | BrowserWorkbenchCall::Confirm(_)
-            | BrowserWorkbenchCall::Read(_)
-            | BrowserWorkbenchCall::Stop(_)
-            | BrowserWorkbenchCall::DecidePermission(_) => Err(TURNS_RETIRED),
-        }
-    }
-
-    async fn skills(&self, request: WorkbenchOwnerRequest) -> Result<Value, Rejected> {
-        project_skill_result(self.request(request).await?)
-    }
-
-    async fn permission(&self, request: WorkbenchOwnerRequest) -> Result<Value, Rejected> {
-        match self.request(request).await? {
-            WorkbenchOwnerOutcome::PermissionReviewed { review } => {
-                serde_json::to_value(review).map_err(|_| "workbench_permission_policy_unavailable")
-            }
-            _ => Err("workbench_permission_policy_unavailable"),
-        }
-    }
 }

@@ -10,11 +10,13 @@ Run the focused case with `cargo nextest run --profile ci -p airk-cli --test com
 Windows foreground cases require the debug `airk-cli/test-i4-fixture`
 feature and an absolute `AIRK_ISOLATED_FIXTURE_CLIENT` path to the checked
 debug I4 client from this worktree. The fixture holds the service, CLI and
-native reads to its private install pointer and control root. Inference cases
-also use the verified MiniLM cache and enable `airk-cli/local-inference`.
-The model-free case `model_free_full_reads_preserve_native_order_and_scope`
-uses only `test-i4-fixture`. It compares the owner pipe, CLI and authenticated
-Admin and checks the Trim loopback refusals.
+native reads to its private install pointer and control root.
+`model_free_full_reads_preserve_native_order_and_scope` compares the owner
+pipe, CLI and authenticated Admin and checks the Trim loopback refusals.
+
+Removing a folder keeps its stored index. The retirement cases therefore wait
+for the removal, check that the index is still there, and then delete it with
+the reviewed purge (`purge_retained_index`).
 
 Source fixtures use an owner-only directory outside every Git checkout.
 On Windows, set `TEMP` and `TMP` to a private directory under the user's
@@ -29,9 +31,9 @@ controls and refuses the linked worktree's `.git` file because it points to
 a separate Git directory. Each owned fixture supplies its own Git
 configuration and empty excludes file to the native service and its children.
 
-The Windows project-free Help case uses the disposable I4 helper and enters
-the authenticated browser route before any project registration. It compares
-native control, CLI, browser-cookie I3 and public MCP responses.
+The Windows project-free Help case uses the disposable I4 helper before any
+folder is registered. It compares native control, CLI, the private Admin
+session and public MCP responses.
 Set `AIRK_TEST_I4_AIRKCTL` to the checked companion built in the same
 worktree. Select `management_help_matches_the_project_free_i4_service`
 with Nextest, `-p airk-cli --test combined_reads` and the `test-i4-fixture`
@@ -47,8 +49,8 @@ working directory. It asks for a folder when several cover it or none does.
 The Windows recording case uses the debug-only I4 fixture. It inserts
 independent console evidence through the native recording registry and
 compares the retained outline through the owner
-pipe and authenticated project HTTP API. Loopback
-MCP refuses access to the retained witness.
+pipe and the private Admin session. Loopback MCP refuses access to the
+retained witness.
 Run with `test-i4-fixture` and select
 `test(recording_retains_failed_console_witness_across_real_transports)`.
 

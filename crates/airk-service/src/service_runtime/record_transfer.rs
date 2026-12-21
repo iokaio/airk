@@ -8,8 +8,7 @@ mod project;
 mod recipe;
 
 pub(super) use browser::{BROWSER_DETAIL, BROWSER_PREVIEW, browser_read};
-pub(super) use disposition::project_disposition;
-pub(super) use recipe::browser_recipe;
+use disposition::project_disposition;
 
 use super::{State, open_reads};
 use crate::workbench_records::{Lookup, RecordScope, WriteResult, bind, reads::Scope};

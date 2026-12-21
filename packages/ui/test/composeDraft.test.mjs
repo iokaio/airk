@@ -49,7 +49,7 @@ test('composerReadiness returns the first unmet condition, its way out and butto
     }],
     ['browser helper missing', { ...ready, helperMissing: true }, {
       message: 'Agent chat in the browser needs the Workbench helper. Run this in a terminal and keep it open.',
-      way: 'command', command: 'airk workbench --web --project prj_0123456789abcdef0123456789abcdef', preview: false, send: false,
+      way: 'command', command: 'airk open workbench', preview: false, send: false,
     }],
     ['no agent installed', { ...ready, agentCount: 0, agent: undefined }, {
       message: 'Install an agent, then press Refresh agents.', way: 'agents', command: undefined, preview: false, send: false,

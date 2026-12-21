@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+// What Admin and Help ask of the program that shows them. The browser is the
+// default. An editor sets its own host once, before the first render. Moves to
+// another page are not here: each page gets `go` from its caller, and `placeAt`
+// in address.ts tells what a path names.
+import type { Opening } from '../../ui/src/evidence/host';
+import type { Shell } from '../../ui/src/evidence/host';
+import { pathOf } from './address';
+import type { Go } from './navigation';
+import { openWorkbenchWith } from './workbenchOpening';
+
+export type PageHost = {
+  /** An editor has no browser sign-in, and its links have no address. */
+  kind: 'browser' | 'editor';
+  /** Shows the Workbench with this folder or group chosen. */
+  openWorkbench(opening: Opening, go: Go): void;
+  /** False when nothing was copied. The page then selects the text for the person. */
+  copy(text: string): Promise<boolean>;
+  /** False when the file was not saved, also when the person cancelled. */
+  saveText(name: string, text: string): Promise<boolean>;
+};
+
+const browser: PageHost = {
+  kind: 'browser',
+  openWorkbench(opening, go) { openWorkbenchWith(opening); go(pathOf('workbench')); },
+  async copy(text) { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } },
+  async saveText(name, text) {
+    const link = document.createElement('a'), address = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    link.href = address; link.download = name; link.click();
+    setTimeout(() => URL.revokeObjectURL(address), 60_000);
+    return true;
+  },
+};
+
+/** The shell for which this computer's commands are quoted. */
+export const thisShell = (): Shell => /Windows/i.test(navigator.userAgent) ? 'powershell' : 'posix';
+
+let host = browser;
+export const pageHost = (): PageHost => host;
+export function setPageHost(next: PageHost): void { host = next; }

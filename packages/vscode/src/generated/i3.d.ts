@@ -17,11 +17,6 @@ export type AcknowledgedMutationCall = {
  */
 export type AdminCode = "admin_host_refused" | "admin_origin_refused" | "admin_bearer_refused" | "admin_not_found" | "admin_operation_unknown" | "admin_method_not_allowed" | "admin_upgrade_refused" | "admin_malformed_request" | "admin_request_too_large" | "admin_stream_limit" | "admin_internal" | "not_yet_served" | "service_draining" | "admin_peer_refused" | "admin_preflight_refused" | "admin_session_invalid" | "upgrade_in_progress" | "cookie_on_bearer_plane" | "admin_review_unknown" | "admin_review_capacity" | "admin_confirmation_mismatch";
 
-/**
- * The legacy shape and its stream contract stay separate.
- */
-export type AdminEventStreamRequest = EventStreamRequest | WorkbenchEventStreamRequest;
-
 export type AgentCatalogRow = {
     aliases: Array<string>;
     connect_client?: ConnectClient | null;
@@ -132,143 +127,6 @@ export type Binding = {
     arg: string;
     from: string;
     select: string;
-};
-
-export type BlockReason = "stale_preview" | "invalid_draft" | "oversized_pins" | "request_too_large";
-
-export type BrowserConfirmTurn = {
-    click_id: Incarnation;
-    conversation_id: Incarnation;
-    send_anyway?: boolean;
-};
-
-export type BrowserFeedbackRequest = {
-    action: "form";
-} | {
-    action: "prepare";
-    fields: Array<string>;
-    include_diagnostics: boolean;
-    kind: WorkbenchFeedbackKind;
-    owner_generation: Incarnation;
-    title: string;
-} | {
-    action: "request_review";
-    owner_generation: Incarnation;
-    review_id: Incarnation;
-} | {
-    action: "status";
-    owner_generation: Incarnation;
-    review_id: Incarnation;
-};
-
-export type BrowserFeedbackResult = {
-    field_limit: number;
-    owner_generation: Incarnation;
-    report_types: Array<WorkbenchFeedbackKindForm>;
-    status: "form";
-    title_limit: number;
-} | {
-    body: string;
-    destination: string;
-    notice: string;
-    owner_generation: Incarnation;
-    redactions: Array<WorkbenchFeedbackRedaction>;
-    review_id: Incarnation;
-    status: "prepared";
-    title: string;
-} | {
-    review_id: Incarnation;
-    status: "pending";
-} | {
-    handoff?: WorkbenchFeedbackHandoff | null;
-    issue_url?: string | null;
-    message: string;
-    outcome: string;
-    review_id: Incarnation;
-    status: "finished";
-};
-
-export type BrowserPermissionDecision = {
-    choice_id: string;
-    click_id: Incarnation;
-    conversation_id: Incarnation;
-    owner_generation: Incarnation;
-    permission_id: Incarnation;
-};
-
-export type BrowserPermissionOutcome = {
-    permission_id: Incarnation;
-    status: "permission_relayed";
-};
-
-export type BrowserPrepareTurn = {
-    adapter_id: string;
-    conversation_id: Incarnation;
-    draft: TurnDraft;
-    edit_mode: EditMode;
-    history: History;
-    permission_revision?: string | null;
-    selection: WindowScopeSelection;
-    turn_kind: TurnKind;
-    viewed_revision: Incarnation;
-    working_directory: string;
-};
-
-export type BrowserPreview = {
-    binding: BrowserPreviewBinding;
-    click_id?: Incarnation | null;
-    evidence_warnings: Array<WorkbenchEvidenceWarning>;
-    outcome: BrowserPreviewOutcome;
-    owner_generation: Incarnation;
-};
-
-export type BrowserPreviewBinding = {
-    adapter_id: string;
-    adapter_version: string;
-    destination: string;
-    effective_edit_mode: EditMode;
-    intended_write_folder?: string | null;
-    permission_revision?: string | null;
-    turn_kind: TurnKind;
-    working_directory: string;
-};
-
-export type BrowserPreviewOutcome = {
-    attachment_utf8: string;
-    receipt: PacketReceipt;
-    status: "ready";
-} | {
-    attachment_budget_bytes?: number | null;
-    omissions: Array<Omission>;
-    pin_ids: Array<Incarnation>;
-    reason: BlockReason;
-    required_bytes?: number | null;
-    status: "blocked";
-};
-
-export type BrowserRecipeRequest = {
-    request: RecipeMutation;
-    selection: WindowScopeSelection;
-};
-
-export type BrowserTurnAddress = {
-    click_id: Incarnation;
-    conversation_id: Incarnation;
-    owner_generation: Incarnation;
-};
-
-export type BrowserTurnConfirmation = {
-    phase: WorkbenchTurnPhase;
-    status: "turn";
-    stop_status: WorkbenchStopStatus;
-} | {
-    code: string;
-    status: "refused";
-} | {
-    sources: Array<WorkbenchSnapshotWarning>;
-    status: "snapshot_warning";
-} | {
-    status: "unknown";
 };
 
 export type Budgets = {
@@ -471,27 +329,6 @@ export type FailureEnvelope = {
     schema: "airk-admin/1";
 };
 
-export type History = {
-    kind: "fresh";
-} | {
-    kind: "resume";
-    vendor_session_id: string;
-};
-
-export type HistoryChoice = "keep" | "exclude";
-
-export type HistoryDraft = {
-    choice: HistoryChoice;
-    entry: HistoryEntry;
-};
-
-export type HistoryEntry = {
-    role: HistoryRole;
-    text: string;
-};
-
-export type HistoryRole = "user" | "assistant";
-
 /**
  * `Copilot` is GitHub Copilot's CLI and its VS Code agent, which share one user
  * hook configuration.
@@ -579,13 +416,12 @@ export type MutationPreparation = {
     receipt_operation?: string | null;
 };
 
-export type Omission = {
-    item_id: Incarnation;
-    reason: OmissionReason;
-    secret_rule: SecretRule | null;
+/**
+ * The page takes the opening that `/admin/enter` named in the address.
+ */
+export type OpeningRequest = {
+    open: string;
 };
-
-export type OmissionReason = "user_removed" | "secret_redaction" | "budget";
 
 export type OperationRow = {
     authorization: Array<Authorization>;
@@ -613,18 +449,6 @@ export type OperationRow = {
 export type Output = {
     max_bytes?: number;
     view?: string;
-};
-
-export type PacketReceipt = {
-    attachment_budget_bytes: number;
-    attachment_bytes: number;
-    context_enabled: boolean;
-    destination: string;
-    draft_revision: Incarnation;
-    included_item_ids: Array<Incarnation>;
-    omissions: Array<Omission>;
-    packet_id: Incarnation;
-    packet_sha256: Sha256Digest;
 };
 
 /**
@@ -824,14 +648,6 @@ export type RecipeMutation = {
 
 export type RecordClass = "conversation" | "brief" | "decision" | "selected_evidence" | "change_report" | "review_note" | "activity" | "saved_query" | "reusable_read_plan";
 
-/**
- * The fixed Detail operation accepts one saved record in one project member.
- */
-export type RecordDetailsRequest = {
-    index_id: string;
-    ref: WorkReadRef;
-};
-
 export type RecordLineRange = {
     first: number;
     last: number;
@@ -1013,8 +829,6 @@ export type ScreenOperation = "review_changes" | "covering_tests" | "related_cod
 
 export type SearchSkipReason = "invalid_folder" | "current_directory" | "non_local_folder" | "folder_limit" | "lookup_timed_out" | "saved_user_path_unavailable" | "shell_unsupported" | "shell_not_trusted" | "shell_terminal_present" | "shell_timed_out" | "shell_failed" | "shell_output_not_usable";
 
-export type SecretRule = "sensitive_path" | "private_key_marker" | "credential_key" | "credential_prefix";
-
 /**
  * One change: a key with its new value, or with none to restore its default.
  */
@@ -1171,10 +985,6 @@ export type SkillMutationResult = AgentSkillInventory | {
     skill_error: SkillFailure;
 };
 
-export type SkillQuery = {
-    agent: AgentCli;
-};
-
 export type SkillRow = {
     actions: Array<SkillAction>;
     activity: string;
@@ -1245,28 +1055,9 @@ export type SuccessEnvelope = {
 
 export type Surface = "pipe" | "airkctl" | "session" | "admin";
 
-export type TurnDraft = {
-    attachment_budget_bytes: number | null;
-    context_enabled: boolean;
-    destination: string;
-    evidence: Array<EvidenceDraft>;
-    history: Array<HistoryDraft>;
-    prompt: string;
-    read_scope_id: Sha256Digest;
-    revision: Incarnation;
-    skill: VisibleSkill | null;
-};
-
-export type TurnKind = "work" | "read_only";
-
 export type VerificationMode = "off" | "report" | "require";
 
 export type VerificationScope = "response" | "steps";
-
-export type VisibleSkill = {
-    name: string;
-    text: string;
-};
 
 /**
  * What a W4 grant selects: existing indexes of the current catalog
@@ -1353,48 +1144,6 @@ export type WorkbenchClientInventory = {
 
 export type WorkbenchEditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
-export type WorkbenchEventResume = {
-    cursor: string;
-    scope: WorkbenchEventScope;
-};
-
-export type WorkbenchEventScope = {
-    click_id: string;
-    conversation_id: string;
-    kind: "turn";
-} | {
-    index_id: string;
-    kind: "trail";
-    session_id: string;
-};
-
-export type WorkbenchEventSnapshot = {
-    kind: "turn";
-    turn: WorkbenchTurnSnapshot;
-} | {
-    kind: "trail";
-    through_sequence: number;
-};
-
-export type WorkbenchEventStart = {
-    scope: WorkbenchEventScope;
-    start_at?: WorkbenchReplayStart | null;
-};
-
-/**
- * This wrapper is mutually exclusive with the legacy top-level cursor request.
- */
-export type WorkbenchEventStreamRequest = {
-    workbench: WorkbenchEventSubscription;
-};
-
-export type WorkbenchEventSubscription = WorkbenchEventResume | WorkbenchEventStart;
-
-export type WorkbenchEvidenceWarning = {
-    item_id: Incarnation;
-    status: SnapshotStatus;
-};
-
 export type WorkbenchExportFormat = "json" | "markdown";
 
 export type WorkbenchExportKind = "evidence" | "records" | "catalog";
@@ -1423,38 +1172,7 @@ export type WorkbenchExportSelection = {
     rows?: Array<string> | null;
 };
 
-export type WorkbenchFeedbackField = {
-    label: string;
-    required: boolean;
-};
-
-export type WorkbenchFeedbackHandoff = {
-    prefilled_url?: string | null;
-    tracker_url: string;
-};
-
-export type WorkbenchFeedbackKind = "bug" | "feature" | "feedback";
-
-export type WorkbenchFeedbackKindForm = {
-    fields: Array<WorkbenchFeedbackField>;
-    kind: WorkbenchFeedbackKind;
-    title: string;
-};
-
-export type WorkbenchFeedbackRedaction = {
-    field: string;
-    rule: SecretRule;
-};
-
 export type WorkbenchId = string;
-
-export type WorkbenchNativeEvent = {
-    event: WorkbenchOwnerEvent;
-    kind: "owner";
-} | {
-    kind: "trail";
-    notice: WorkbenchTrailNotice;
-};
 
 export type WorkbenchOwnerEvent = {
     cursor: WorkbenchTurnCursor;
@@ -1510,8 +1228,6 @@ export type WorkbenchRecordingAddress = {
     write_folder_outside_project?: boolean;
 };
 
-export type WorkbenchReplayStart = "retained" | "current";
-
 export type WorkbenchSnapshotWarning = {
     index_id: IndexId;
     status: SnapshotStatus;
@@ -1519,41 +1235,7 @@ export type WorkbenchSnapshotWarning = {
 
 export type WorkbenchStopStatus = "not_started" | "running" | "stopping" | "stopped" | "stop_unconfirmed";
 
-export type WorkbenchStreamLine = {
-    cursor: string;
-    event: WorkbenchNativeEvent;
-    kind: "event";
-} | {
-    cursor: string;
-    kind: "checkpoint";
-    snapshot: WorkbenchEventSnapshot;
-} | {
-    kind: "resync";
-    reason: WorkbenchStreamResync;
-} | {
-    kind: "closing";
-};
-
-export type WorkbenchStreamResync = "overflow" | "cursor_unavailable" | "native_gap" | "scope_ended" | "owner_ended" | "session_expired" | "session_ended" | "service_restarted";
-
 export type WorkbenchTerminalKind = "completed" | "failed" | "cancelled" | "refused";
-
-/**
- * Content-free projection of a committed, admitted 1D trail row.
- */
-export type WorkbenchTrailNotice = {
-    event_id: string;
-    index_id: string;
-    observation_kind: WorkbenchTrailObservationKind;
-    sequence: number;
-    session_id: string;
-    status: WorkbenchTrailStatus;
-    turn_id: string | null;
-};
-
-export type WorkbenchTrailObservationKind = "mcp_read" | "command_launch" | "command_exit" | "agent_statement" | "agent_decision" | "output_assertion" | "file_action" | "test_receipt" | "gap" | "workspace_change" | "workspace_change_coverage";
-
-export type WorkbenchTrailStatus = "observed" | "asserted";
 
 export type WorkbenchTurnCursor = {
     click_id: string;

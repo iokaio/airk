@@ -511,6 +511,7 @@ fn expired_projection_fixture() -> Result<(
                 tombstone: false,
                 source_import: SourceImportState::Complete,
                 description: None,
+                index_data: None,
             },
             authority,
             sources: vec![],

@@ -18,6 +18,15 @@ allow entry for the current user. Unix requires mode `0600` in a `0700` director
 First start publishes without clobber. Explicit rotation serializes replacements
 and increments the record generation. Typed file refusals contain no secret.
 
+The optional member `browser_sessions` counts the saved sign-outs of the
+browsers. It is an unsigned integer, and only an absent member is 0. A member
+that cannot be read refuses the whole file, as any other damaged member does.
+So does the highest number, because no sign-out could follow it.
+`end_browser_sessions` raises it under the lock that rotation takes, and
+replaces the file whole with the same owner and access. A rotation keeps the
+number and never lowers it. No client, log, diagnostic report or error shows
+it. A writer that meets another writer waits for the lock within its limit.
+
 `tcp_peer` observes either end of the held loopback connection. An opener uses
 it to verify the listener account before sending a credential. Windows holds a
 process handle while repeating the socket lookup. Linux repeats the UID and

@@ -9,7 +9,7 @@
 `store_fs` is the leaf module for the Store's filesystem and lock layer:
 
 - **ownership files:** the empty, process-lifetime lock files that own a
-  service namespace, project, collection manifest or relocation;
+  service namespace, project or collection manifest;
 - **the setup directory handle:** `SetupDirectory`, a retained directory
   object whose every mutation is relative to that object, never to a logical
   path. It has a Unix (`openat`/`renameat2`/`renameatx_np`) and a Windows

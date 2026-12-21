@@ -46,8 +46,8 @@ export function person(browser, { between = async () => {} } = {}) {
     let spot = at();
     if (spot.y < 0 || spot.y > innerHeight || spot.x < 0 || spot.x > innerWidth) node.scrollIntoView({ block: 'center', inline: 'nearest' });
     let top = document.elementFromPoint((spot = at()).x, spot.y);
-    if (top !== node && !node.contains(top) && !top?.contains(node) && !top?.closest('label')?.contains(node)) {
-      // Something fixed can cover a control at the edge of the window; a person scrolls it clear.
+    if (top !== node && !node.contains(top) && !top?.closest('label')?.contains(node)) {
+      // Something fixed, or the edge of a list that scrolls, can cover a control inside the window; a person scrolls it clear.
       node.scrollIntoView({ block: 'center', inline: 'nearest' });
       top = document.elementFromPoint((spot = at()).x, spot.y);
     }

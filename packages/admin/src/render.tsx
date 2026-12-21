@@ -61,7 +61,7 @@ export type CallState<Name extends string = Operation, Value = unknown> =
 type CallOptions = { publicInput?: unknown };
 type RunCall<Name extends string> = (operation: Name, body: unknown, options?: CallOptions) => Promise<CallResult>;
 
-export function useCall(invoke: typeof call = call): [CallState, RunCall<Operation>] {
+export function useCall(invoke: (operation: Operation, body: unknown) => Promise<CallResult> = call): [CallState, RunCall<Operation>] {
   return useNamedCall(invoke);
 }
 

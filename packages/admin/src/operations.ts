@@ -12,7 +12,51 @@
 // (contracts §4.3b, U98) omit exactly the fields at the rule's paths: a
 // "generate" row is sent as the bare method and answers a `review` token; a
 // "review" row is sent as a ReviewedCall (api.ts `reviewedCall`) naming it.
+import type { Operation } from '../../vscode/src/adminUiContract';
+/** The table of the editor's Management pages. T13 deletes this export with them. */
 export { OPS, type Operation } from '../../vscode/src/adminUiContract';
+
+/** Every operation that the browser pages call. */
+export const CALLS = {
+  evidenceRead: 'evidence.read',
+  evidenceLocations: 'evidence.locations',
+  health: 'service.health',
+  serviceStop: 'service.stop',
+  serviceRestart: 'service.restart',
+  loginStatus: 'service.login_startup_status',
+  loginInstall: 'service.login_startup_install',
+  loginUninstall: 'service.login_startup_uninstall',
+  indexStatus: 'indexes.status',
+  indexProgress: 'indexes.progress',
+  indexPause: 'indexes.pause',
+  indexWatch: 'indexes.watch',
+  indexWatchState: 'indexes.watch_state',
+  jobsEnqueue: 'jobs.enqueue',
+  jobsGet: 'jobs.get',
+  jobsCancel: 'jobs.cancel',
+  catalogPage: 'catalog.page',
+  catalogPreview: 'catalog.preview',
+  catalogApply: 'catalog.apply',
+  catalogReceipt: 'catalog.receipt',
+  setupDraft: 'catalog.index_setup_draft',
+  moveDraft: 'catalog.index_move_draft',
+  setupApply: 'catalog.index_setup_apply',
+  setupReceipt: 'catalog.index_setup_receipt',
+  sourceDraft: 'catalog.source_draft',
+  policyStatus: 'catalog.policy_status',
+  recoveryPlan: 'recovery.plan',
+  recoveryPlanCreate: 'recovery.plan_create',
+  recoveryPlanExecute: 'recovery.plan_execute',
+  storageInventory: 'storage.inventory',
+  storagePurgePlan: 'storage.purge_plan',
+  storagePurge: 'storage.purge',
+  filesBrowse: 'files.browse',
+  logsRecent: 'logs.recent',
+  logsExport: 'logs.export',
+  scopeDefaults: 'scope.defaults',
+  scopeDefault: 'scope.default',
+} as const;
+export type BrowserOperation = Operation | (typeof CALLS)[keyof typeof CALLS];
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX32 = /^[0-9a-f]{32}$/;
@@ -78,7 +122,11 @@ export type IndexSetupSelectionBody = {
   collection: string;
   additional_roots: { alias: string; path: string }[];
   setup_watch: boolean;
+  /** Left out when empty. */
+  exclusions?: SetupExclusion[];
 };
+/** One folder or file that is never indexed. `root` null is the main folder, otherwise the alias of an added one. */
+export type SetupExclusion = { root: string | null; kind: 'subtree' | 'exact'; path: string };
 
 /** SourceMutationSelection (tag `operation`). */
 export type SourceMutationSelection =
@@ -131,6 +179,7 @@ export const body = {
   indexesPause: (project: string, paused: boolean) => ({ pause: { project, paused } }),
   /** U103: live progress of one registered index (ControlMethod Progress). */
   indexesProgress: (project: string) => ({ progress: { project } }),
+  indexesWatch: (project: string, enabled: boolean) => ({ configure_watch: { project, enabled } }),
   indexesWatchState: (project: string) => ({ watch: { project } }),
   /** CatalogPageRequest; limit ≤ MAX_SELECTION (32), max_bytes ≤ 48 KiB. */
   catalogIndexes: (expectedRevision: number | null) => catalogPage('indexes', {}, null, expectedRevision),
@@ -146,6 +195,10 @@ export const body = {
   }),
   catalogReceipt: () => ({ catalog_receipt: {} }),
   indexSetupDraft: (selection: IndexSetupSelectionBody) => ({ catalog_index_setup_draft: { selection } }),
+  /** The storage folder of an index. The service answers with a setup draft. */
+  indexMoveDraft: (revision: number, index: string, storage: string) => ({
+    catalog_index_move_draft: { selection: { expected_catalog_revision: revision, index_id: index, data_root: storage } },
+  }),
   /** `draft` exactly as catalog.index_setup_draft returned it (identity removed). */
   indexSetupApply: (draft: unknown) => ({ catalog_index_setup_apply: { draft } }),
   indexSetupReceipt: () => ({ catalog_index_setup_receipt: {} }),
@@ -174,6 +227,12 @@ export const body = {
   eventsPage: (project: string | null, cursor: unknown, limit: number) => ({
     events: { project, cursor: cursor ?? null, limit },
   }),
+  /** Generate row: the service fills `caller`/`key`. */
+  jobsEnqueue: (project: string) => ({ enqueue: { project, kind: 'index' } }),
+  /** Generate row: the service fills `caller`/`key`. */
+  rebuildPlan: (project: string) => ({ plan_create: { request: { selection: { selected: [project] }, operation: 'rebuild' } } }),
+  /** Destructive row: send inside `reviewedCall` with the start of the plan's id. */
+  rebuildRun: (id: string, preview: string) => ({ plan_execute: { id, preview, allow_fallback: false } }),
   jobsGet: (id: string) => ({ job: { id } }),
   jobsRetry: (id: string) => ({ retry: { id } }),
   jobsCancel: (id: string) => ({ cancel: { id } }),

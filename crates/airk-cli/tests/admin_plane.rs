@@ -219,7 +219,8 @@ fn open_prints_a_clean_bookmark_when_the_desktop_is_unavailable() -> Result<()> 
 }
 
 #[test]
-fn management_usage_preserves_reports_and_refusals_over_http_and_i2() -> Result<()> {
+fn management_usage_keeps_reports_and_refusals_in_the_editor_and_out_of_the_browser() -> Result<()>
+{
     use airk_core::{
         identity::Incarnation,
         native_admin::{NativeAdminAssembly, NativeAdminChunk},
@@ -309,15 +310,17 @@ fn management_usage_preserves_reports_and_refusals_over_http_and_i2() -> Result<
         let mut observe = |operation: &str, body: Value| -> Result<(u16, Value)> {
             assert_eq!(recorded()?, at_rest, "before {operation} for {body}");
             let browser = http(operation, &body)?;
-            assert_eq!(recorded()?, at_rest, "after the browser's {operation}");
+            assert_eq!(browser.status, 404, "{}", browser.json());
+            assert_eq!(browser.code(), "admin_operation_unknown");
             let (target, mut outcome) = request(json!({"admin_call":{
                 "operation":operation,"body":body,"deadline_ms":15000
             }}))?;
             let mut assembly = NativeAdminAssembly::default();
+            let mut status = None;
             let result = loop {
                 assert_eq!(outcome["status"], "admin_chunk", "{outcome}");
                 let chunk: NativeAdminChunk = serde_json::from_value(outcome["chunk"].clone())?;
-                assert_eq!(chunk.http_status, browser.status, "{operation}");
+                assert_eq!(*status.get_or_insert(chunk.http_status), chunk.http_status);
                 if let Some(result) = assembly.push(&chunk)? {
                     break result;
                 }
@@ -325,13 +328,8 @@ fn management_usage_preserves_reports_and_refusals_over_http_and_i2() -> Result<
                     "target":target,"offset":chunk.validate()?
                 }}))?;
             };
-            assert_eq!(
-                result,
-                browser.json(),
-                "complete {operation} response for {body}"
-            );
             assert_eq!(recorded()?, at_rest, "after the editor's {operation}");
-            Ok((browser.status, result))
+            Ok((status.context("editor status")?, result))
         };
 
         let binding = service.project.binding.to_string();
@@ -341,6 +339,11 @@ fn management_usage_preserves_reports_and_refusals_over_http_and_i2() -> Result<
             assert_eq!(status, 200, "{native}");
             let document = &native["result"]["document"];
             assert_eq!(document.is_object(), format == "json", "{native}");
+            let owner = service.usage_document(airk_core::service::UsageDocumentRead::Report {
+                days: 30,
+                format: serde_json::from_value(json!(format))?,
+            })?;
+            assert_eq!(*document, owner, "the {format} report of the owner's pipe");
         }
 
         let input = json!({"usage_document":{"project":binding,"read":{"report":{"days":31,"format":"json"}}}});
@@ -401,11 +404,11 @@ fn management_agent_settings_preserve_full_reads_and_owner_revision() -> Result<
     service.shutdown()
 }
 
-/// A native editor grant and a browser request offer the same ordinary read
-/// and both refuse an unknown operation through the actual service.
+/// The private editor session reads with its grant and refuses an unknown
+/// tool. The browser has no route for either call.
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 #[test]
-fn unknown_read_refuses_across_admin_transports() -> Result<()> {
+fn unknown_read_refuses_in_the_editor_session() -> Result<()> {
     let airkctl = std::env::var_os("AIRK_TEST_I4_AIRKCTL")
         .context("set AIRK_TEST_I4_AIRKCTL to the locally built companion")?;
     let parent = std::env::temp_dir().canonicalize()?;
@@ -440,19 +443,14 @@ fn unknown_read_refuses_across_admin_transports() -> Result<()> {
         deadline()?,
     )?;
     assert_eq!(grant["result"]["status"], "admin_scope_granted", "{grant}");
-    let project = trail.selection["project_ids"][0]
-        .as_str()
-        .context("fixture project")?;
-    let path = format!("/admin/api/v1/spaces/{project}/call/search.call");
-    let read = |id, tool: &str, arguments: Value| -> Result<[Value; 2]> {
+    let call = |id, tool: &str, arguments: Value| -> Result<Value> {
         let method = json!({"tools_call": {"tool": tool, "arguments": arguments,
             "selection": "admin", "response_mode": "full", "usage_client": "unknown"}});
-        let input = json!({"selection": trail.selection, "method": method});
         let browser = exchange(
             port,
             http_request(
                 "POST",
-                &path,
+                "/admin/api/v1/call/search.call",
                 &[
                     ("Host", &host),
                     ("Origin", &origin),
@@ -461,39 +459,38 @@ fn unknown_read_refuses_across_admin_transports() -> Result<()> {
                     ("X-AIRK-Request", "1"),
                     ("Content-Type", "application/json"),
                 ],
-                &input.to_string(),
+                &method.to_string(),
             ),
         )?;
-        let editor = native_admin_call_with(
+        assert_eq!(browser.status, 404, "{}", browser.json());
+        assert_eq!(browser.code(), "admin_operation_unknown");
+        native_admin_call_with(
             &request,
             &session,
             id,
             "search.call",
             method.to_string(),
             deadline()?,
-        )?;
-        Ok([browser.json(), editor])
+        )
     };
-    for reply in read(0x52, "airk_query_scope", json!({"view": "projects"}))? {
-        assert_eq!(reply["ok"], true, "{reply}");
-        assert_eq!(reply["result"]["status"], "tool_result", "{reply}");
-    }
-    for reply in read(0x53, "unknown_read", json!({}))? {
-        assert_eq!(reply["result"]["status"], "tool_result", "{reply}");
-        let refusal = &reply["result"]["result"];
-        assert_eq!(refusal["isError"], true, "{refusal}");
-        assert_eq!(
-            refusal["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
-            "{refusal}"
-        );
-        let text = refusal["content"][0]["text"]
-            .as_str()
-            .context("tool refusal text")?;
-        assert_eq!(
-            serde_json::from_str::<Value>(text)?,
-            refusal["structuredContent"]
-        );
-    }
+    let reply = call(0x52, "airk_query_scope", json!({"view": "projects"}))?;
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["result"]["status"], "tool_result", "{reply}");
+    let reply = call(0x53, "unknown_read", json!({}))?;
+    assert_eq!(reply["result"]["status"], "tool_result", "{reply}");
+    let refusal = &reply["result"]["result"];
+    assert_eq!(refusal["isError"], true, "{refusal}");
+    assert_eq!(
+        refusal["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
+        "{refusal}"
+    );
+    let text = refusal["content"][0]["text"]
+        .as_str()
+        .context("tool refusal text")?;
+    assert_eq!(
+        serde_json::from_str::<Value>(text)?,
+        refusal["structuredContent"]
+    );
     assert!(
         std::fs::read_dir(service.installation().root.join("trail-source"))?
             .next()
@@ -593,12 +590,12 @@ fn compare_agent_management_transports(
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
     let bearer = admin_bearer_from(control, request(ControlMethod::HttpEndpoint)?)?;
-    let http_call = |path: &str, input: &Value| {
+    let http = |operation: &str, input: &Value| {
         exchange(
             port,
             http_request(
                 "POST",
-                path,
+                &format!("/admin/api/v1/call/{operation}"),
                 &[
                     ("Host", &host),
                     ("Origin", &origin),
@@ -610,9 +607,6 @@ fn compare_agent_management_transports(
                 &input.to_string(),
             ),
         )
-    };
-    let http = |operation: &str, input: &Value| {
-        http_call(&format!("/admin/api/v1/call/{operation}"), input)
     };
     let deadline = || -> Result<u64> {
         airk_process::monotonic::now_ns()?
@@ -685,21 +679,15 @@ fn compare_agent_management_transports(
         "selection":"unselected", "response_mode":"terse", "usage_client":"unknown"}});
     let compare_help = |call_id| -> Result<Value> {
         let native = serde_json::to_value(request(serde_json::from_value(help_body.clone())?)?)?;
-        let response = http("search.call", &help_body)?;
-        assert_eq!(response.status, 200, "{}", response.json());
-        let admin = response.json();
-        assert_eq!(admin["result"], native);
-        assert_eq!(
-            native_admin_call_with(
-                &request,
-                &session,
-                call_id,
-                "search.call",
-                help_body.to_string(),
-                deadline()?
-            )?,
-            admin
-        );
+        let editor = native_admin_call_with(
+            &request,
+            &session,
+            call_id,
+            "search.call",
+            help_body.to_string(),
+            deadline()?,
+        )?;
+        assert_eq!(editor["result"], native, "{editor}");
         Ok(serde_json::from_str(
             native["result"]["content"][0]["text"]
                 .as_str()
@@ -773,27 +761,36 @@ fn compare_agent_management_transports(
     assert_eq!(std::fs::read(&path)?, saved);
     assert_eq!(compare_read(0xe4, "")?, applied);
 
-    let project = trail.selection["project_ids"][0]
-        .as_str()
-        .context("project fixture")?;
-    let browser_list = |arguments: &Value| {
-        http_call(
-            &format!("/admin/api/v1/spaces/{project}/call/search.call"),
-            &json!({
-                "selection": trail.selection,
-                "method": {"tools_call": {"tool":"workbench_trail_sessions", "arguments":arguments,
-                    "selection":"admin","response_mode":"full","usage_client":"unknown"}}
-            }),
+    let grant = native_admin_call_with(
+        &request,
+        &session,
+        0xd0,
+        "search.select_scope",
+        json!({"admin_scope_grant": {"selection": trail.selection}}).to_string(),
+        deadline()?,
+    )?;
+    assert_eq!(grant["result"]["status"], "admin_scope_granted", "{grant}");
+    let next = std::cell::Cell::new(0xd1);
+    let editor_list = |arguments: &Value| {
+        native_admin_call_with(
+            &request,
+            &session,
+            next.replace(next.get() + 1),
+            "search.call",
+            json!({"tools_call": {"tool":"workbench_trail_sessions", "arguments":arguments,
+                "selection":"admin","response_mode":"full","usage_client":"unknown"}})
+            .to_string(),
+            deadline()?,
         )
     };
-    compare_activity_management_transports(trail, &request, &browser_list)
+    compare_activity_management_transports(trail, &request, &editor_list)
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 fn compare_activity_management_transports(
     trail: &ManagementTrail,
     request: &impl Fn(ControlMethod) -> Result<ControlResponse>,
-    browser: &impl Fn(&Value) -> Result<Reply>,
+    editor: &impl Fn(&Value) -> Result<Value>,
 ) -> Result<()> {
     use airk_core::workbench_records::{
         trail_management::{TRAIL_SESSIONS_SCHEMA, TrailSessionsQuery},
@@ -816,12 +813,10 @@ fn compare_activity_management_transports(
             anyhow::bail!("owner roster unavailable");
         };
         assert_eq!(result, expected);
-        let response = browser(&serde_json::to_value(query)?)?;
-        assert_eq!(response.status, 200, "{}", response.json());
-        let body = response.json();
+        let body = editor(&serde_json::to_value(query)?)?;
         let tool = body
             .pointer("/result/result")
-            .context("browser roster result")?;
+            .with_context(|| format!("editor roster result: {body}"))?;
         let text = tool["content"][0]["text"].as_str().context("text mirror")?;
         assert_eq!(serde_json::from_str::<Value>(text)?, expected);
         assert_eq!(
@@ -919,12 +914,8 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
             "",
         ),
     )?;
-    assert_eq!(shell.status, 308);
-    assert_eq!(
-        shell.header("location"),
-        Some("/admin/spaces/service/manage/index-library")
-    );
-    assert_eq!(shell.header("cache-control"), Some("no-store"));
+    assert_eq!(shell.status, 200);
+    assert!(shell.header("set-cookie").is_none());
     let bearer = exchange(
         port,
         http_request(
@@ -939,17 +930,21 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
         (401, "admin_bearer_refused")
     );
 
-    let shell = exchange(
+    // An address of an earlier release leads to Admin, without its own words.
+    let moved = exchange(
         port,
         http_request(
             "GET",
-            "/admin/spaces/service/manage/index-library",
+            "/admin/spaces/service/manage/index-library?q=private",
             &[("Host", host.as_str()), authenticated[0]],
             "",
         ),
     )?;
-    assert_eq!(shell.status, 200);
-    assert!(shell.header("set-cookie").is_none());
+    assert_eq!(
+        (moved.status, moved.header("location")),
+        (303, Some("/admin/"))
+    );
+    assert!(moved.header("set-cookie").is_none());
     for target in [
         "/admin/api/v1/session",
         "/admin/api/v1/workbench/bootstrap",
@@ -968,7 +963,7 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
     let entry = airkctl::admin::browser_entry_for_fixture(
         &control,
         env!("CARGO_PKG_VERSION"),
-        "/admin/spaces/service/manage/overview",
+        "/admin/manage/folders",
     )
     .map_err(|error| anyhow::anyhow!("CLI browser entry refused: {}", error.code))?;
     let entry = entry
@@ -1166,17 +1161,20 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
     )?;
     assert_eq!(response["result"]["status"], "admin_scope_granted");
 
-    let project_api = |screen: &str| {
-        format!(
-            "/admin/api/v1/spaces/{}/call/{screen}",
+    let retired = api(
+        &format!(
+            "/admin/api/v1/spaces/{}/call/project.describe",
             selection.project_id
-        )
-    };
-    assert_eq!(
-        api(&project_api("project.describe"), &authenticated, "{}")?.status,
-        200
-    );
-    let owner_policy = api(&project_api("agents.settings_apply"), &authenticated, "{}")?;
+        ),
+        &authenticated,
+        "{}",
+    )?;
+    assert_eq!(retired.status, 404, "{}", retired.json());
+    let owner_policy = api(
+        "/admin/api/v1/call/agents.settings_apply",
+        &authenticated,
+        "{}",
+    )?;
     assert_eq!(
         (owner_policy.status, owner_policy.code().as_str()),
         (409, "settings_owner_required")
@@ -1238,489 +1236,4 @@ fn native_admin_call_with(
             offset: next,
         })?;
     }
-}
-
-#[cfg(windows)]
-fn compare_chromium_bookmark(input: Value) -> Result<()> {
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-
-    let script =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/admin/test/nativeBookmark.mjs");
-    let mut browser = Command::new("node")
-        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .arg(script)
-        .stdin(Stdio::piped())
-        .spawn()
-        .context("start the isolated Chromium bookmark check")?;
-    let stdin = browser.stdin.take().context("browser fixture stdin")?;
-    let sent = serde_json::to_writer(stdin, &input);
-    let status = browser.wait()?;
-    sent?;
-    ensure!(status.success(), "Chromium bookmark comparison failed");
-    Ok(())
-}
-
-#[cfg(windows)]
-#[test]
-fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Result<()> {
-    use airk_core::{
-        identity::Incarnation,
-        index_catalog::QueryProjectId,
-        service::{JobKind, JobState},
-        workbench_records::{Authority, RecordBody, RecordDraft, WorkbenchId},
-    };
-    use airk_service::workbench_records::{RecordScope, WriteResult};
-
-    let source = tempfile::tempdir()?;
-    let data = tempfile::tempdir()?;
-    let service = common::Service::reviewed(source.path(), data.path(), "wb-browser-pair");
-    let scope = service.reviewed_scope();
-    let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
-        anyhow::bail!("health unavailable");
-    };
-    let clock = observation.catalog_clock.context("catalog clock")?;
-    let record: WorkbenchId = "50505050505050505050505050505050".parse()?;
-    let private_text = "Decision text retained for the explicit record expansion";
-    let store = airk_service::workbench_records::bind(&service.control)?;
-    assert!(matches!(
-        store.save_record(
-            &RecordScope::new(scope.index_id, []),
-            RecordDraft {
-                id: record,
-                index_id: scope.index_id,
-                body: RecordBody::Decision {
-                    text: private_text.into(),
-                    decided_by: "Fixture owner".into(),
-                    authority: Authority::Unverified,
-                    scope: "Isolated project".into(),
-                    corrects: None,
-                    references: vec![],
-                },
-            }
-        )?,
-        WriteResult::Accepted(_)
-    ));
-    let url = admin_url(&service.control)?;
-    let port = bookmark_port(&url);
-    let host = format!("127.0.0.1:{port}");
-    let origin = format!("http://{host}");
-    let project = scope.project_id;
-    let shell = format!("/admin/spaces/{project}/workbench/records");
-    let locked = exchange(port, http_request("GET", &shell, &[("Host", &host)], ""))?;
-    assert_eq!(locked.status, 401);
-    assert!(locked.header("set-cookie").is_none());
-    assert!(String::from_utf8_lossy(&locked.body).contains("airk open --path"));
-
-    let entry = airkctl::admin::browser_entry_for_fixture(
-        &service.control,
-        env!("CARGO_PKG_VERSION"),
-        &shell,
-    )
-    .map_err(|error| anyhow::anyhow!("CLI browser entry refused: {}", error.code))?;
-    let entry = entry
-        .strip_prefix(&origin)
-        .context("CLI launch changed the listener")?;
-    let get_entry = || {
-        http_request(
-            "GET",
-            entry,
-            &[("Host", &host), ("Sec-Fetch-Site", "none")],
-            "",
-        )
-    };
-    let admitted = exchange(port, get_entry())?;
-    assert_eq!(admitted.status, 303);
-    assert_eq!(admitted.header("location"), Some(shell.as_str()));
-    let cookie_value = admitted
-        .header("set-cookie")
-        .context("CLI launch returned no browser cookie")?;
-    for attribute in ["HttpOnly", "SameSite=Strict", "Path=/admin"] {
-        assert!(cookie_value.split(';').any(|item| item.trim() == attribute));
-    }
-    let (cookie, _) = cookie_value
-        .split_once(';')
-        .context("cookie attributes missing")?;
-    let repeated = exchange(port, get_entry())?;
-    assert_eq!(repeated.status, 401);
-    assert!(repeated.header("set-cookie").is_none());
-    for _ in 0..2 {
-        let response = exchange(
-            port,
-            http_request(
-                "GET",
-                &shell,
-                &[
-                    ("Host", &host),
-                    ("Cookie", cookie),
-                    ("Sec-Fetch-Site", "none"),
-                ],
-                "",
-            ),
-        )?;
-        assert_eq!(response.status, 200);
-        assert!(response.header("set-cookie").is_none());
-        assert!(String::from_utf8_lossy(&response.body).contains("/admin/assets/app."));
-    }
-
-    let post = |target: &str, body: Value, host: &str, origin: &str, site: &str, marker: &str| {
-        exchange(
-            port,
-            http_request(
-                "POST",
-                target,
-                &[
-                    ("Host", host),
-                    ("Origin", origin),
-                    ("Cookie", cookie),
-                    ("Sec-Fetch-Site", site),
-                    ("X-AIRK-Request", marker),
-                    ("Content-Type", "application/json"),
-                ],
-                &body.to_string(),
-            ),
-        )
-    };
-
-    let call_at = |space: QueryProjectId,
-                   operation: &str,
-                   body: Value,
-                   authority: &str,
-                   from: &str,
-                   site: &str,
-                   marker: &str| {
-        post(
-            &format!("/admin/api/v1/spaces/{space}/call/{operation}"),
-            body,
-            authority,
-            from,
-            site,
-            marker,
-        )
-    };
-    let call = |operation: &str, body: Value| {
-        call_at(project, operation, body, &host, &origin, "same-origin", "1")
-    };
-    for (authority, from, site, marker, expected) in [
-        (
-            "other.invalid",
-            origin.as_str(),
-            "same-origin",
-            "1",
-            "admin_host_refused",
-        ),
-        (
-            host.as_str(),
-            "http://localhost:1",
-            "same-origin",
-            "1",
-            "admin_origin_refused",
-        ),
-        (
-            host.as_str(),
-            origin.as_str(),
-            "cross-site",
-            "1",
-            "admin_origin_refused",
-        ),
-        (
-            host.as_str(),
-            origin.as_str(),
-            "same-origin",
-            "0",
-            "admin_malformed_request",
-        ),
-    ] {
-        let refused = call_at(
-            project,
-            "project.describe",
-            json!({}),
-            authority,
-            from,
-            site,
-            marker,
-        )?;
-        assert_eq!(refused.code(), expected);
-    }
-    let reference = json!({"class":"decision","id":record});
-    let summary_request = json!({
-        "selection":{"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-                     "index_ids":[scope.index_id],"project_ids":[project]},
-        "method":{"tools_call":{"tool":"read_work","arguments":{"ref":reference,"view":"detail"},
-                  "selection":"admin","response_mode":"full","usage_client":"unknown"}}
-    });
-    let summary = call("search.call", summary_request.clone())?;
-    assert_eq!(summary.status, 200, "{}", summary.json());
-    let value = summary.json();
-    let work = value
-        .pointer("/result/result/structuredContent/result")
-        .context("saved work summary")?;
-    assert_eq!(work["status"], "found");
-    assert_eq!(work["record"]["title"], "Decision");
-    assert!(work["record"]["full_text"].is_null());
-    assert!(!String::from_utf8_lossy(&summary.body).contains(private_text));
-    let expand_request = json!({"index_id":scope.index_id,"ref":reference});
-    let expanded = call("workbench.record.details", expand_request.clone())?;
-    assert_eq!(expanded.status, 200, "{}", expanded.json());
-    assert_eq!(
-        expanded
-            .json()
-            .pointer("/result/result/record/full_text/body/text"),
-        Some(&json!(private_text))
-    );
-
-    if std::env::var_os("AIRK_TEST_NATIVE_BOOKMARK_BROWSER").as_deref() == Some("1".as_ref()) {
-        let browser_entry = airkctl::admin::browser_entry_for_fixture(
-            &service.control,
-            env!("CARGO_PKG_VERSION"),
-            &shell,
-        )
-        .map_err(|error| anyhow::anyhow!("Browser launch refused: {}", error.code))?;
-        compare_chromium_bookmark(json!({
-            "entry": browser_entry,
-            "bookmark": format!("{origin}{shell}"),
-            "calls": [
-                {"operation": "search.call", "request": summary_request, "expected": value},
-                {"operation": "workbench.record.details", "request": expand_request, "expected": expanded.json()}
-            ],
-        }))?;
-    }
-
-    let generation = Incarnation::from_bytes([0x71; 16]);
-    let conversation = Incarnation::from_bytes([0x74; 16]);
-    let click = Incarnation::from_bytes([0x75; 16]);
-    let address =
-        json!({"owner_generation":generation, "conversation_id":conversation, "click_id":click});
-    let selected = summary_request["selection"].clone();
-    let scoped = call("workbench.scope", selected.clone())?;
-    assert_eq!(scoped.status, 200, "{}", scoped.json());
-    let scope_result = scoped.json();
-    let read_scope = scope_result["result"]["selection"]["scope_identity"]
-        .as_str()
-        .context("admitted browser scope identity")?;
-    let draft = json!({
-        "selection":selected, "conversation_id":conversation,
-        "draft":{"revision":click,"read_scope_id":read_scope,"destination":"local fixture",
-            "prompt":"This retired request must not leave Admin.", "history":[],"skill":null,
-            "context_enabled":false,"attachment_budget_bytes":null,"evidence":[]},
-        "viewed_revision":click, "adapter_id":"codex", "working_directory":source.path(),
-        "history":{"kind":"fresh"}, "turn_kind":"read_only", "edit_mode":"read_only"
-    });
-    let mut permission = address.clone();
-    permission["permission_id"] = json!(Incarnation::from_bytes([0x76; 16]));
-    permission["choice_id"] = json!("deny");
-    let retired = [
-        ("workbench.prepare_turn", draft),
-        (
-            "workbench.admission.claim",
-            json!({"conversation_id":conversation,"click_id":click}),
-        ),
-        ("workbench.turn.read", address.clone()),
-        ("workbench.turn.stop", address),
-        ("workbench.permission.decide", permission),
-    ];
-    let check_retired = || -> Result<()> {
-        for (operation, request) in &retired {
-            let reply = call(operation, request.clone())?;
-            let envelope = reply.json();
-            assert_eq!(reply.status, 409, "{operation}: {envelope}");
-            assert_eq!(envelope["schema"], "airk-admin/1");
-            assert_eq!(envelope["ok"], false);
-            assert_eq!(envelope["error"]["class"], "refused");
-            assert_eq!(envelope["error"]["code"], "workbench_agent_turns_retired");
-            assert_eq!(envelope["error"]["retryable"], false);
-            assert_eq!(
-                envelope["error"]["native"],
-                json!({
-                    "status":"failure", "code":"workbench_agent_turns_retired"
-                })
-            );
-            assert!(envelope.get("result").is_none());
-        }
-        let events = post(
-            &format!("/admin/api/v1/spaces/{project}/events"),
-            json!({"workbench":{"scope":{"kind":"turn","conversation_id":conversation,"click_id":click}}}),
-            &host,
-            &origin,
-            "same-origin",
-            "1",
-        )?;
-        assert_eq!(events.status, 503, "{}", events.json());
-        assert_eq!(events.json()["error"]["class"], "unavailable");
-        assert_eq!(events.code(), "not_yet_served");
-        assert!(
-            !events
-                .header("content-type")
-                .unwrap_or_default()
-                .contains("ndjson")
-        );
-        assert!(events.json().get("result").is_none());
-        Ok(())
-    };
-    let roster = || -> Result<Value> {
-        let reply = call(
-            "search.call",
-            json!({
-                "selection":selected,
-                "method":{"tools_call":{"tool":"workbench_trail_sessions","arguments":{},
-                    "selection":"admin","response_mode":"full","usage_client":"unknown"}}
-            }),
-        )?;
-        assert_eq!(reply.status, 200, "{}", reply.json());
-        let roster = reply.json()["result"]["result"]["structuredContent"].clone();
-        assert_eq!(roster["schema"], "airk.workbench.trail-sessions/1");
-        assert_eq!(roster["index_id"], json!(scope.index_id));
-        assert_eq!(roster["sessions"], json!([]));
-        assert_eq!(roster["next_after"], Value::Null);
-        assert_eq!(roster["scan_limited"], false);
-        Ok(roster)
-    };
-    let before = roster()?;
-    check_retired()?;
-    let malformed = call("workbench.prepare_turn", json!({}))?;
-    assert_eq!(malformed.code(), "admin_malformed_request");
-    let foreign = call_at(
-        project,
-        retired[0].0,
-        retired[0].1.clone(),
-        &host,
-        "http://localhost:1",
-        "same-origin",
-        "1",
-    )?;
-    assert_eq!(foreign.code(), "admin_origin_refused");
-
-    let control = service.control.clone();
-    let folder = source.path().canonicalize()?;
-    let (closed, stop_helper) = tokio::sync::oneshot::channel();
-    let helper = std::thread::spawn(move || -> Result<()> {
-        use airk_core::{
-            service::{ControlRequest, PROTOCOL_VERSION},
-            workbench_owner::{WorkbenchOwnerRequest, WorkbenchOwnerRequestFrame},
-        };
-        use airk_ipc::{
-            endpoint,
-            workbench::{HELPER_FRAME_DEADLINE, HELPER_REQUEST_BYTES, read_helper_frame},
-        };
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
-        runtime.block_on(async {
-            let mut stream = endpoint::connect(&endpoint::endpoint(&control, "control")?).await?;
-            endpoint::write_message(&mut stream, &ControlRequest {
-                protocol: PROTOCOL_VERSION,
-                expected_instance: Some(observation.instance),
-                method: ControlMethod::WorkbenchRegisterHelper {
-                    project: Some(project), working_directory: folder.to_string_lossy().into_owned(),
-                    owner_id: generation,
-                },
-            }, HELPER_FRAME_DEADLINE).await?;
-            let response: ControlResponse = endpoint::read_message(&mut stream, HELPER_FRAME_DEADLINE)
-                .await?.context("helper registration response")?;
-            ensure!(matches!(response, ControlResponse::WorkbenchHelperRegistered {project: received, port: active }
-                if received == project && active == port), "helper registration refused");
-            let mut stop_helper = stop_helper;
-            loop {
-                let frame: WorkbenchOwnerRequestFrame = tokio::select! {
-                    _ = &mut stop_helper => break,
-                    frame = read_helper_frame(&mut stream, HELPER_REQUEST_BYTES) => frame?.context("helper proof connection closed")?,
-                };
-                let result = match serde_json::from_str::<WorkbenchOwnerRequest>(frame.request.get())? {
-                    WorkbenchOwnerRequest::Hello { .. } => json!({"status":"hello","protocol":1,"owner_id":generation,"lease_ms":0}),
-                    WorkbenchOwnerRequest::Capabilities {} => json!({"status":"capabilities","clients":[]}),
-                    _ => anyhow::bail!("browser observation tried to start work"),
-                };
-                endpoint::write_message(&mut stream, &json!({"id":frame.id,"outcome":result}), HELPER_FRAME_DEADLINE).await?;
-            }
-            Ok(())
-        })
-    });
-    let connected = (|| -> Result<()> {
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
-        loop {
-            let response = call("workbench.capabilities", json!({}))?;
-            if response.status == 200 {
-                assert_eq!(
-                    response.json()["result"]["owner_generation"],
-                    json!(generation)
-                );
-                break;
-            }
-            ensure!(
-                response.code() == "workbench_helper_unavailable"
-                    && std::time::Instant::now() < deadline,
-                "helper capability observation failed: {}",
-                response.json()
-            );
-            std::thread::yield_now();
-        }
-        let foreign = QueryProjectId::from_identity(Incarnation::from_bytes([0x72; 16]));
-        let refused = call_at(
-            foreign,
-            "workbench.capabilities",
-            json!({}),
-            &host,
-            &origin,
-            "same-origin",
-            "1",
-        )?;
-        assert_eq!(refused.code(), "workbench_helper_unavailable");
-        // The retained helper responds only to Hello and capabilities.
-        // A turn frame sent to it would fail this fixture.
-        check_retired()?;
-        assert_eq!(roster()?, before);
-        let after = call("search.call", summary_request.clone())?;
-        assert_eq!(after.status, 200, "{}", after.json());
-        assert_eq!(
-            after
-                .json()
-                .pointer("/result/result/structuredContent/result"),
-            Some(work),
-            "the scoped record read changed after retired calls"
-        );
-
-        let binding = service.project.binding;
-        assert!(matches!(
-            service.request(ControlMethod::Pause {
-                project: binding,
-                paused: true
-            }),
-            ControlResponse::Registered { .. }
-        ));
-        let ControlResponse::Job { job } = service.request(ControlMethod::Enqueue {
-            project: binding,
-            caller: Incarnation::from_bytes([0x77; 16]),
-            key: service.key(),
-            kind: JobKind::Index,
-        }) else {
-            anyhow::bail!("fixture cancellation job was not accepted");
-        };
-        assert_eq!(job.state, JobState::Pending);
-        let ControlResponse::Job { job: canceled } =
-            service.request(ControlMethod::CancelPending { id: job.id })
-        else {
-            anyhow::bail!("fixture cancellation was refused");
-        };
-        assert_eq!(canceled.id, job.id);
-        assert_eq!(canceled.state, JobState::Canceled);
-        assert!(matches!(
-            service.request(ControlMethod::Job { id: job.id }),
-            ControlResponse::Job { job: observed }
-                if observed.state == JobState::Canceled && observed.id == job.id
-        ));
-        if std::env::var_os("AIRK_TEST_BROWSER_INSPECT").is_some() {
-            eprintln!(
-                "Browser fixture {origin}{shell} index={} record={record}",
-                scope.index_id
-            );
-            let _ = std::io::stdin().read_line(&mut String::new())?;
-        }
-        Ok(())
-    })();
-    let _ = closed.send(());
-    let helper_result = helper.join().expect("registered helper fixture panicked");
-    let shutdown = service.shutdown_reviewed();
-    connected?;
-    helper_result?;
-    shutdown
 }

@@ -363,7 +363,7 @@ impl Kernel {
         let directory = data_dir.unwrap_or_else(|| root.join(".airk"));
         #[cfg(windows)]
         let directory = managed_data_path(directory)?;
-        airk_store::relocation::check_root(&directory)?;
+        airk_store::quota::ensure_current_root(&directory)?;
         ensure!(
             directory != root,
             "data directory must not be the workspace root"

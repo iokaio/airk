@@ -3604,6 +3604,16 @@ impl Setup {
             let external = !storage.starts_with(&data);
             if external && !registry.project_removal_complete(registration.binding)? {
                 if !registry.is_registered(registration.binding)? {
+                    if let Some(index) =
+                        registry.retained_index_for_binding(registration.binding)?
+                    {
+                        bail!(
+                            "purge_refused: The folder {} was removed from AIRK, but its index is still stored in {}. Your source files stay in place.\nTo delete that index, open AIRK Admin, find the folder under Removed folders, and choose Review and delete.\nYou can also run this command.\nairk index purge --in {}\nLet AIRK finish deleting the index before trying again.",
+                            display_path(Path::new(&registration.root)),
+                            display_path(&storage),
+                            index.id
+                        );
+                    }
                     bail!(
                         "purge_refused: AIRK is still cleaning up the index for the project at {}. Its storage is at {}. Wait for cleanup to finish, then try again.",
                         display_path(Path::new(&registration.root)),
@@ -3627,7 +3637,7 @@ impl Setup {
                 );
                 let shell = if cfg!(windows) { " in PowerShell" } else { "" };
                 bail!(
-                    "purge_refused: The project at {} has an index stored in {}.\nWhen retirement finishes successfully, AIRK deletes the index files it made in that folder. Your source files stay in place.\nIn AIRK Management, open the index in Indexes and sources. Under Settings > Advanced, choose Check what will change, then Review retirement.\nYou can also run these commands{shell}. The first shows what will change and prints the request_id for the second.\nairk folder remove {id} --preview --json\nairk folder remove {id} --apply <request_id> --confirm={name}\nLet retirement finish before trying again.",
+                    "purge_refused: The project at {} has an index stored in {}.\nRemove the folder from AIRK, then delete its stored index. Your source files stay in place.\nIn AIRK Admin, open Folders, choose the folder and open Storage and removal. Choose Review removal, then Review and delete.\nYou can also run these commands{shell}. The first shows what will change and prints the request_id for the second.\nairk folder remove {id} --preview --json\nairk folder remove {id} --apply <request_id> --confirm={name}\nairk index purge --in {id}\nLet AIRK finish deleting the index before trying again.",
                     display_path(Path::new(&registration.root)),
                     display_path(&storage)
                 );

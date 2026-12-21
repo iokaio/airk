@@ -249,13 +249,13 @@ Each input type holds everything that changes the answer: query, match mode, kin
 | Registry observation class | Not a registry observation. Add it beside `ToolsCall` in `airk-service/src/service_management.rs:1241` |
 | Console metadata relay | Refused with `console_method_not_reviewed`, beside `ToolsCall` (`airk-core/src/service.rs:601`) |
 | Session relay | `relay_rule` passes `EvidenceRead` and `LocationTree` as reads of the owner, and no other new method. The frame holds the native request without `usage_client` and `read_attempt`. A frame of either method that supplies one of them is `session_invalid_request` and reaches nothing. The session adds the attempt to both, from its own clock, the frame's request ID and the operation's native allowance, counted from the receipt of the frame. It adds `usage_client: vscode` only to `EvidenceRead`. No member names an audience or a grant. Closing the request or the session cancels the native read. When the service is replaced, every read without an answer ends at once with the retryable `service_restarted`, and its native read is canceled. Only the reply of the same operation is passed on; any other is `unexpected_response`. A reply that was cut off arrives as a failure |
-| Loopback HTTP | No route. Evidence stays refused until T15 |
+| Loopback HTTP | `POST /admin/api/v1/call/evidence.read` and `/admin/api/v1/call/evidence.locations`, only with an admitted browser session. A Bearer is refused there. `/mcp` and `/api/v1` have no route for either method, so evidence stays refused there until T15 |
 
 T07 writes independent wire examples by hand for each base, each operation, both replies and each refusal in this table.
 
 ### One executor for every adapter
 
-**Admission.** Only a direct CLI connection on the protected pipe may name a base, and it reads as the owner. Every other adapter enters the same executor in process with the authority it already holds: the window grant, the Admin grant, the project binding, the worker's member authority or the agent audience. That authority is a Rust argument and never a request field. The request can only narrow it.
+**Admission.** Two adapters may name a base: a direct CLI connection on the protected pipe, and the two Admin routes `evidence.read` and `evidence.locations` for an admitted browser session of the same account. Both read as the owner. The Admin adapter sets that audience as a Rust argument; no member of the request sets or widens it, and the session is checked again before the first byte and at each write. Every other adapter enters the same executor in process with the authority it already holds: the window grant, the Admin grant, the project binding, the worker's member authority or the agent audience. That authority is a Rust argument and never a request field. The request can only narrow it.
 
 **Execution.** The executor resolves access, selection and publications before discovery. It applies one compiled predicate and one ranking, and produces one `ReadStatus`. It accepts no scope that an adapter compiled.
 

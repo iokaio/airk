@@ -194,6 +194,7 @@ impl CatalogApplyOutcomeUnknown {
         if request.validate().is_err()
             || error.downcast_ref::<Self>().is_some()
             || error.is::<airk_store::service::registry::catalog::IndexNameConflict>()
+            || error.is::<airk_store::service::registry::catalog::IndexPurgeRefused>()
             || error
                 .downcast_ref::<CatalogApplyRejectedNoEffects>()
                 .is_some()

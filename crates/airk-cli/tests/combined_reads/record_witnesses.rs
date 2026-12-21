@@ -3,15 +3,12 @@
 
 use super::super::{
     Fixture, McpSession, assert_record_mcp_refused, http, loopback_full_text, open_selection,
-    owner_read, pipe,
-    surface_closure::{browser, browser_read},
-    window_read,
+    owner_read, pipe, surface_closure::admin_read, window_read,
 };
 use airk_core::{
     combined_reads::{MemberPublication, PublicationVector},
     identity::{Incarnation, Sha256Digest},
     index_catalog::{CatalogRevision, IndexId, QueryProjectId, SourceRootId},
-    service_http::EndpointDescriptor,
     workbench_records::{
         Action, ActivityState, CaseWitness, Client, ExcerptState, Gap, GapKind, McpOutcome,
         McpReadWitness, McpRefusal, Observation, RECORD_SCHEMA, RecordBody, RecordDraft,
@@ -257,7 +254,6 @@ struct Reads<'a> {
     fixture: &'a Fixture,
     project: QueryProjectId,
     indexes: [IndexId; 2],
-    endpoint: &'a EndpointDescriptor,
     selection: Value,
 }
 
@@ -277,43 +273,29 @@ impl Reads<'_> {
         let windowed = window_read(self.fixture, window, "read_work", &list).await?;
         assert_eq!(owner, windowed);
 
-        let titles = browser_read(
-            self.fixture,
-            self.endpoint,
-            self.project,
-            &self.selection,
-            "read_work",
-            &list,
-        )
-        .await?;
+        let admin = admin_read(self.fixture, &self.selection, "read_work", &list).await?;
+        assert_eq!(owner, admin);
         let owner_page = &owner["result"];
-        let title_page = &titles["result"];
-        for (page, disclosure) in [(owner_page, "full_text"), (title_page, "titles_only")] {
-            assert_eq!(page["disclosure"], disclosure);
-            assert_eq!(page["next_cursor"], Value::Null);
-            assert_eq!(
-                page["records"]
-                    .as_array()
-                    .context("two visible records")?
-                    .len(),
-                2
-            );
-        }
+        assert_eq!(owner_page["disclosure"], "full_text");
+        assert_eq!(owner_page["next_cursor"], Value::Null);
+        assert_eq!(
+            owner_page["records"]
+                .as_array()
+                .context("two visible records")?
+                .len(),
+            2
+        );
         let expected_witnesses = json!([{"event_id":id(30)}]);
-        let mut packets = vec![owner.clone(), windowed, titles.clone()];
+        let mut packets = vec![owner.clone(), windowed, admin];
         for (offset, (key, class)) in [(10, "activity"), (11, "selected_evidence")]
             .into_iter()
             .enumerate()
         {
             let reference = json!({"class": class, "id": id(key)});
             let read_owner = &owner_page["records"][offset];
-            let read_titles = &title_page["records"][offset];
-            for row in [read_owner, read_titles] {
-                assert_eq!(row["status"], "found");
-                assert_eq!(row["ref"], reference);
-                assert_eq!(row["index_id"], json!(self.indexes[0]));
-            }
-            assert_eq!(read_titles["record"]["full_text"], Value::Null);
+            assert_eq!(read_owner["status"], "found");
+            assert_eq!(read_owner["ref"], reference);
+            assert_eq!(read_owner["index_id"], json!(self.indexes[0]));
             assert_eq!(
                 read_owner["record"]["full_text"]["body"]["witnesses"],
                 expected_witnesses
@@ -324,18 +306,9 @@ impl Reads<'_> {
                 owner_read(self.fixture, one_folder.clone(), "read_work", &detail).await?;
             let window_detail =
                 window_read(self.fixture, detail_window, "read_work", &detail).await?;
-            let browser_detail = browser(
-                self.fixture,
-                self.endpoint,
-                self.project,
-                "workbench.record.details",
-                json!({"index_id": self.indexes[0], "ref": reference}),
-            )
-            .await?;
             assert_eq!(owner_detail, window_detail);
-            assert_eq!(browser_detail, owner_detail);
-            assert_eq!(browser_detail["result"]["record"], read_owner["record"]);
-            packets.extend([owner_detail, window_detail, browser_detail]);
+            assert_eq!(owner_detail["result"]["record"], read_owner["record"]);
+            packets.extend([owner_detail, window_detail]);
         }
         Ok(packets)
     }
@@ -398,12 +371,10 @@ async fn record_witnesses_cannot_change_list_or_exact_detail_across_transports()
     )
     .await?;
     let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([indexes[0]]))?;
-    let endpoint = mcp.transport.endpoint.clone();
     let reads = Reads {
         fixture: &fixture,
         project,
         indexes,
-        endpoint: &endpoint,
         selection,
     };
     let before = reads

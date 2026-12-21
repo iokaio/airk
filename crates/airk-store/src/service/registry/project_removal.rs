@@ -2,12 +2,309 @@
 //! Durable removal after unregister: owned files first, minimal historical identity last.
 use super::{ServiceRegistry, bump};
 use crate::service::ProjectLease;
-use airk_core::service::{ProjectBinding, ProjectRegistration};
+use airk_core::{
+    catalog_management::RetainedIndex,
+    identity::{Sha256Digest, framed_digest},
+    index_catalog::{IndexId, RemovedIndexData},
+    service::{ProjectBinding, ProjectRegistration},
+};
 use anyhow::{Context, Result, ensure};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use std::path::Path;
 
 pub(super) const GUARD: &str = "e0e5e65940513f67a827c7b9d9549e8d277459ae0eb2bd99c271d9d16430ad47";
+/// The guard of a removed folder whose index files stay until the user purges
+/// them: `framed_digest("airk/removed-index-retained/1")`. Purging replaces it
+/// with [`GUARD`], and the removal owner below then deletes the files.
+pub(super) const RETAINED: &str =
+    "8d58ecff65e37016ddbd077d79940f078e458a591a3ebe160ea1eb494143863c";
+
+/// The guard of storage that an index has moved away from. These files stay until
+/// the index is built completely in its present storage, so a move that fails
+/// never leaves the folder without both. Removing the folder does not change
+/// that: the files then stay until the user purges them.
+pub(super) fn moved_guard(index: IndexId) -> String {
+    framed_digest(b"airk/moved-index/1", &[index.to_string().as_bytes()]).to_string()
+}
+/// The guard of storage that an index left and that the removal owner deletes:
+/// a complete build replaced it, or the user purged it. The transaction that
+/// settles the build or the purge writes it, so the deletion never depends on a
+/// job row, which the pruning of old receipts can take away.
+fn left_guard(index: IndexId) -> String {
+    framed_digest(b"airk/left-index/1", &[index.to_string().as_bytes()]).to_string()
+}
+
+/// Whether an index still waits for the deletion of storage that it left.
+pub(super) fn left_storage(db: &rusqlite::Connection, index: IndexId) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE registered=0 AND cleanup_guard IN(?1,?2))",
+        [moved_guard(index), left_guard(index)],
+        |row| row.get(0),
+    )?)
+}
+
+/// The storage that an index left without a complete build in its present one.
+/// An index cannot move again before it is gone, so there is one at most. A review
+/// names this one, and only this one is then deleted.
+fn unreplaced_storage(
+    db: &rusqlite::Connection,
+    index: IndexId,
+) -> Result<Option<ProjectRegistration>> {
+    db.query_row(
+        "SELECT substr(payload,1,20481) FROM projects WHERE registered=0 AND cleanup_guard=?1 ORDER BY binding LIMIT 1",
+        [moved_guard(index)],
+        |row| row.get::<_, Vec<u8>>(0),
+    )
+    .optional()?
+    .map(|payload| Ok(super::decode(&payload, 0, false)?.registration))
+    .transpose()
+}
+
+/// Decides in the transaction that settles a job whether it replaced the storage
+/// that its index left. An index or reconcile job succeeds only with the record
+/// of a complete scan, and a rebuild only with its switch. A publication alone
+/// proves nothing: a scan that stops has published its first batches, and a
+/// recovery returns them. A removed folder keeps both storages until its purge.
+pub(super) fn settle_build(db: &rusqlite::Connection, job: Sha256Digest) -> Result<()> {
+    let built: Option<String> = db
+        .query_row(
+            "SELECT i.id FROM service_jobs j JOIN index_definitions i ON i.legacy_binding=j.project AND i.tombstone=0
+             WHERE j.id=?1 AND j.state='succeeded' AND j.kind IN('index','reconcile','rebuild')
+             AND json_extract(CAST(j.outcome AS TEXT),'$.revision') IS NOT NULL",
+            [job.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(index) = built else {
+        return Ok(());
+    };
+    let index = index.parse()?;
+    if let Some(left) = unreplaced_storage(db, index)? {
+        leave(db, index, left.binding)?;
+        bump(db)?;
+    }
+    Ok(())
+}
+
+/// Lets the removal owner delete exactly this storage, which the index left.
+fn leave(db: &rusqlite::Connection, index: IndexId, left: ProjectBinding) -> Result<()> {
+    ensure!(
+        db.execute(
+            "UPDATE projects SET cleanup_guard=?1 WHERE binding=?2 AND registered=0 AND cleanup_guard=?3",
+            params![left_guard(index), left.to_string(), moved_guard(index)],
+        )? == 1,
+        "the storage that the index left changed"
+    );
+    Ok(())
+}
+
+/// Inactive storage that the removal owner may delete now.
+#[derive(Debug, PartialEq, Eq)]
+struct Removal {
+    guard: String,
+    /// An index that is still in use left this storage, or a purge names it.
+    moved: bool,
+}
+
+fn removal(db: &rusqlite::Connection, project: ProjectBinding) -> Result<Option<Removal>> {
+    let row: Option<(String, Vec<u8>)> = db
+        .query_row(
+            "SELECT cleanup_guard,substr(payload,1,20481) FROM projects WHERE binding=?1 AND registered=0 AND cleanup_guard IS NOT NULL",
+            [project.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((guard, payload)) = row else {
+        return Ok(None);
+    };
+    if guard == GUARD {
+        return Ok(Some(Removal {
+            guard,
+            moved: false,
+        }));
+    }
+    if guard == RETAINED || !super::catalog::admitted(db)? {
+        return Ok(None);
+    }
+    let left = super::decode(&payload, 0, false)?.registration;
+    // The barrier of a derived cleanup belongs to its own job.
+    Ok(leaver(db, &left, &guard)?
+        .filter(|index| guard == left_guard(*index))
+        .map(|_| Removal { guard, moved: true }))
+}
+
+/// The index that left this storage.
+fn leaver(
+    db: &rusqlite::Connection,
+    left: &ProjectRegistration,
+    guard: &str,
+) -> Result<Option<IndexId>> {
+    let mut statement = db.prepare("SELECT id FROM index_definitions WHERE backing_root=?1 AND collection=?2 AND legacy_binding<>?3 ORDER BY id")?;
+    let mut rows = statement.query(params![
+        left.root,
+        left.collection,
+        left.binding.to_string()
+    ])?;
+    while let Some(row) = rows.next()? {
+        let index = row.get::<_, String>(0)?.parse()?;
+        if guard == moved_guard(index) || guard == left_guard(index) {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+/// The removed index that still has files in this storage until the user purges
+/// them: it is its own storage, or the storage that it left too early.
+pub(super) fn retaining_index(
+    db: &rusqlite::Connection,
+    binding: ProjectBinding,
+) -> Result<Option<IndexId>> {
+    let own: Option<String> = db
+        .query_row(
+            "SELECT id FROM index_definitions WHERE legacy_binding=?1 AND tombstone=1",
+            [binding.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(own) = own {
+        return Ok(Some(own.parse()?));
+    }
+    let left: Option<(String, Vec<u8>)> = db
+        .query_row(
+            "SELECT cleanup_guard,substr(payload,1,20481) FROM projects WHERE binding=?1 AND registered=0 AND cleanup_guard IS NOT NULL",
+            [binding.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((guard, payload)) = left else {
+        return Ok(None);
+    };
+    let left = super::decode(&payload, 0, false)?.registration;
+    Ok(leaver(db, &left, &guard)?.filter(|index| guard == moved_guard(*index)))
+}
+
+/// What is still stored for a removed folder, from its registration rows.
+pub(super) fn removed_index_data(
+    db: &rusqlite::Connection,
+    index: IndexId,
+    project: ProjectBinding,
+) -> Result<Option<RemovedIndexData>> {
+    let guard: Option<Option<String>> = db
+        .query_row(
+            "SELECT cleanup_guard FROM projects WHERE binding=?1 AND registered=0",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let guard = guard.flatten();
+    Ok(
+        if guard.as_deref() == Some(RETAINED) || unreplaced_storage(db, index)?.is_some() {
+            Some(RemovedIndexData::Retained)
+        } else if guard.is_some() || left_storage(db, index)? {
+            Some(RemovedIndexData::Purging)
+        } else {
+            None
+        },
+    )
+}
+
+/// Every storage folder whose index files a purge deletes, as it is now. An
+/// index that was moved and never built there has files in two places.
+pub(super) fn retained_storage(
+    db: &rusqlite::Connection,
+    index: IndexId,
+    backing: &ProjectRegistration,
+) -> Result<Vec<RetainedIndex>> {
+    let kept: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1 AND registered=0 AND cleanup_guard=?2)",
+        params![backing.binding.to_string(), RETAINED],
+        |row| row.get(0),
+    )?;
+    let left = unreplaced_storage(db, index)?;
+    Ok(kept
+        .then_some(backing)
+        .into_iter()
+        .chain(&left)
+        .map(count_retained)
+        .collect())
+}
+
+/// Hands the retained files of a removed folder to the removal owner: exactly the
+/// registrations that [`retained_storage`] names for the review of this purge.
+pub(super) fn begin_purge(
+    db: &rusqlite::Connection,
+    index: IndexId,
+    project: ProjectBinding,
+) -> Result<()> {
+    let kept = db.execute(
+        "UPDATE projects SET cleanup_guard=?1 WHERE binding=?2 AND registered=0 AND cleanup_guard=?3",
+        params![GUARD, project.to_string(), RETAINED],
+    )?;
+    let left = unreplaced_storage(db, index)?;
+    if let Some(left) = &left {
+        leave(db, index, left.binding)?;
+    }
+    ensure!(kept > 0 || left.is_some(), "retained index changed");
+    bump(db)
+}
+
+const MAX_COUNTED_ENTRIES: usize = 20_000;
+
+/// Counts the stored index files without following a link or opening a file.
+/// Anything that cannot be counted makes the result a lower bound.
+fn count_retained(registration: &ProjectRegistration) -> RetainedIndex {
+    let data_root = Path::new(&registration.data_root);
+    let directory = data_root
+        .join("collections-1.4")
+        .join(&registration.collection);
+    let mut result = RetainedIndex {
+        data_root: registration.data_root.clone(),
+        collection: registration.collection.clone(),
+        files: 0,
+        bytes: 0,
+        complete: data_root.is_dir()
+            && crate::managed_collection::validate_ancestors(&directory).is_ok(),
+    };
+    if !result.complete {
+        return result;
+    }
+    let mut remaining = MAX_COUNTED_ENTRIES;
+    let mut pending = vec![directory.clone()];
+    while let Some(path) = pending.pop() {
+        let entries = match std::fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(error) => {
+                // An index without files has no directory of its own.
+                result.complete &=
+                    path == directory && error.kind() == std::io::ErrorKind::NotFound;
+                continue;
+            }
+        };
+        for entry in entries {
+            // `DirEntry::metadata` does not follow links.
+            let counted = entry.and_then(|entry| Ok((entry.path(), entry.metadata()?)));
+            let (Some(left), Ok((path, metadata))) = (remaining.checked_sub(1), counted) else {
+                result.complete = false;
+                if remaining == 0 {
+                    return result;
+                }
+                continue;
+            };
+            remaining = left;
+            if metadata.is_dir() {
+                pending.push(path);
+            } else if metadata.is_file() {
+                result.files += 1;
+                result.bytes = result.bytes.saturating_add(metadata.len());
+            } else {
+                result.complete = false;
+            }
+        }
+    }
+    result
+}
+
 impl ServiceRegistry {
     pub fn source_was_removed(&self, root: &str) -> Result<bool> {
         Ok(self.connection.query_row(
@@ -43,20 +340,21 @@ impl ServiceRegistry {
         limit: usize,
     ) -> Result<Vec<ProjectRegistration>> {
         ensure!((1..=32).contains(&limit), "invalid removal page budget");
-        let mut statement = self.connection.prepare("SELECT binding FROM projects WHERE registered=0 AND cleanup_guard=?1 AND binding>?2 ORDER BY binding LIMIT ?3")?;
-        let ids = statement
-            .query_map(
-                params![
-                    GUARD,
-                    after.map(|id| id.to_string()).unwrap_or_default(),
-                    limit as i64
-                ],
-                |row| row.get::<_, String>(0),
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        ids.into_iter()
-            .map(|id| Ok(self.retained_project(id.parse()?)?.registration))
-            .collect()
+        let mut statement = self.connection.prepare("SELECT binding FROM projects WHERE registered=0 AND cleanup_guard<>?1 AND binding>?2 ORDER BY binding")?;
+        let mut rows = statement.query(params![
+            RETAINED,
+            after.map(|id| id.to_string()).unwrap_or_default(),
+        ])?;
+        let mut removals = Vec::new();
+        while removals.len() < limit
+            && let Some(row) = rows.next()?
+        {
+            let project = row.get::<_, String>(0)?.parse()?;
+            if removal(&self.connection, project)?.is_some() {
+                removals.push(self.retained_project(project)?.registration);
+            }
+        }
+        Ok(removals)
     }
 
     /// Runs only in the supervised metadata/source child. The OS lease excludes
@@ -75,11 +373,12 @@ impl ServiceRegistry {
             }
             Err(error) => return Err(error),
         };
-        let eligible: bool = self.connection.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1 AND registered=0 AND cleanup_guard=?2)", params![project.to_string(), GUARD], |row| row.get(0))?;
-        if !eligible {
+        let Some(removal) = removal(&self.connection, project)? else {
             return Ok(true);
+        };
+        if !removal.moved {
+            super::catalog::source_change::require_retired(&self.connection, project)?;
         }
-        super::catalog::source_change::require_retired(&self.connection, project)?;
         let registration = self.retained_project(project)?.registration;
         let policy = super::catalog::policy::retired_for_binding(&self.connection, project)?;
         let directory = Path::new(&registration.data_root)
@@ -139,6 +438,14 @@ impl ServiceRegistry {
             None
         };
         if present {
+            // The first look saw the collection. If it is not there now, its
+            // directory is being renamed or replaced, and nothing is decided.
+            crate::service::collection::removal_step("collection seen", &directory)?;
+            let Some(held) =
+                crate::service::collection::Collection::admit_removed(&registration, &lease)?
+            else {
+                return Ok(false);
+            };
             super::super::data_scope::check(
                 Path::new(&registration.data_root),
                 &self.root,
@@ -151,6 +458,7 @@ impl ServiceRegistry {
                 policy.collections.remove(&registration.collection);
                 quota.configure_if_current(policy, Some(&previous))?;
             }
+            held.check()?;
             if let Some(snapshot) = &policy {
                 // Stable ownership must also make old readers refuse a reset
                 // collection whose inner publication has already been removed.
@@ -182,7 +490,14 @@ impl ServiceRegistry {
                     }
                 }
             }
-            if !crate::service::collection::Collection::purge_removed_turn(&registration, &lease)? {
+            if !crate::service::collection::Collection::purge_held_turn(&registration, held)? {
+                return Ok(false);
+            }
+            if removal.moved {
+                // The index keeps its exclusions where it is now, and the user
+                // may move it back here. The next turn proves that the whole
+                // directory is gone, and only then forgets the registration.
+                crate::service::collection::Collection::purge_left_policy(&registration, &lease)?;
                 return Ok(false);
             }
         }
@@ -191,11 +506,7 @@ impl ServiceRegistry {
             "purge_removed_project_turn",
         )?;
         ensure!(
-            tx.query_row(
-                "SELECT registered=0 AND cleanup_guard=?1 FROM projects WHERE binding=?2",
-                params![GUARD, project.to_string()],
-                |row| row.get::<_, bool>(0)
-            )?,
+            self::removal(&tx, project)?.as_ref() == Some(&removal),
             "removal ownership changed"
         );
         if let Some(absent) = &absent_data {
@@ -260,14 +571,17 @@ impl ServiceRegistry {
             "DELETE FROM service_recovery_budget WHERE scope=?1 OR scope=?2 OR scope=?3 OR scope=?4 OR scope=?5 OR scope=?6",
             params![format!("source:{project}"), format!("work:{project}"), format!("scan:{project}"), format!("integrity:{project}"), format!("integrity_damage:{project}"), format!("owner_session:{project}")],
         )?;
-        tx.execute(
-            "INSERT OR REPLACE INTO service_removed_projects VALUES(?1,?2,?3)",
-            params![
-                project.to_string(),
-                removed_root_identity(&registration.root).to_string(),
-                i64::try_from(super::maintenance::clock_ms()?)?
-            ],
-        )?;
+        // The source of a moved index is still in use.
+        if !removal.moved {
+            tx.execute(
+                "INSERT OR REPLACE INTO service_removed_projects VALUES(?1,?2,?3)",
+                params![
+                    project.to_string(),
+                    removed_root_identity(&registration.root).to_string(),
+                    i64::try_from(super::maintenance::clock_ms()?)?
+                ],
+            )?;
+        }
         let retained_catalog_index: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 AND active_registration=?1 AND tombstone=1)",
             [project.to_string()],

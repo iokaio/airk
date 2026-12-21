@@ -77,17 +77,6 @@
         }
       ]
     },
-    "AdminEventStreamRequest": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/EventStreamRequest"
-        },
-        {
-          "$ref": "#/$defs/WorkbenchEventStreamRequest"
-        }
-      ],
-      "description": "The legacy shape and its stream contract stay separate."
-    },
     "AgentCatalogRow": {
       "additionalProperties": false,
       "properties": {
@@ -571,626 +560,6 @@
         "select"
       ],
       "type": "object"
-    },
-    "BlockReason": {
-      "enum": [
-        "stale_preview",
-        "invalid_draft",
-        "oversized_pins",
-        "request_too_large"
-      ],
-      "type": "string"
-    },
-    "BrowserConfirmTurn": {
-      "additionalProperties": false,
-      "properties": {
-        "click_id": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "conversation_id": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "send_anyway": {
-          "default": false,
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "conversation_id",
-        "click_id"
-      ],
-      "type": "object"
-    },
-    "BrowserFeedbackRequest": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "action": {
-              "const": "form",
-              "type": "string"
-            }
-          },
-          "required": [
-            "action"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "action": {
-              "const": "prepare",
-              "type": "string"
-            },
-            "fields": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "include_diagnostics": {
-              "type": "boolean"
-            },
-            "kind": {
-              "$ref": "#/$defs/WorkbenchFeedbackKind"
-            },
-            "owner_generation": {
-              "$ref": "#/$defs/Incarnation"
-            },
-            "title": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "action",
-            "owner_generation",
-            "kind",
-            "title",
-            "fields",
-            "include_diagnostics"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "action": {
-              "const": "request_review",
-              "type": "string"
-            },
-            "owner_generation": {
-              "$ref": "#/$defs/Incarnation"
-            },
-            "review_id": {
-              "$ref": "#/$defs/Incarnation"
-            }
-          },
-          "required": [
-            "action",
-            "owner_generation",
-            "review_id"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "action": {
-              "const": "status",
-              "type": "string"
-            },
-            "owner_generation": {
-              "$ref": "#/$defs/Incarnation"
-            },
-            "review_id": {
-              "$ref": "#/$defs/Incarnation"
-            }
-          },
-          "required": [
-            "action",
-            "owner_generation",
-            "review_id"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "BrowserFeedbackResult": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "field_limit": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "owner_generation": {
-              "$ref": "#/$defs/Incarnation"
-            },
-            "report_types": {
-              "items": {
-                "$ref": "#/$defs/WorkbenchFeedbackKindForm"
-              },
-              "type": "array"
-            },
-            "status": {
-              "const": "form",
-              "type": "string"
-            },
-            "title_limit": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "status",
-            "owner_generation",
-            "report_types",
-            "title_limit",
-            "field_limit"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "body": {
-              "type": "string"
-            },
-            "destination": {
-              "type": "string"
-            },
-            "notice": {
-              "type": "string"
-            },
-            "owner_generation": {
-              "$ref": "#/$defs/Incarnation"
-            },
-            "redactions": {
-              "items": {
-                "$ref": "#/$defs/WorkbenchFeedbackRedaction"
-              },
-              "type": "array"
-            },
-            "review_id": {
-              "$ref": "#/$defs/Incarnation"
-            },
-            "status": {
-              "const": "prepared",
-              "type": "string"
-            },
-            "title": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "owner_generation",
-            "review_id",
-            "notice",
-            "destination",
-            "title",
-            "body",
-            "redactions"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "review_id": {
-              "$ref": "#/$defs/Incarnation"
-            },
-            "status": {
-              "const": "pending",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "review_id"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "handoff": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/WorkbenchFeedbackHandoff"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "issue_url": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "message": {
-              "type": "string"
-            },
-            "outcome": {
-              "type": "string"
-            },
-            "review_id": {
-              "$ref": "#/$defs/Incarnation"
-            },
-            "status": {
-              "const": "finished",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "review_id",
-            "outcome",
-            "message"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "BrowserPermissionDecision": {
-      "additionalProperties": false,
-      "properties": {
-        "choice_id": {
-          "type": "string"
-        },
-        "click_id": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "conversation_id": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "owner_generation": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "permission_id": {
-          "$ref": "#/$defs/Incarnation"
-        }
-      },
-      "required": [
-        "owner_generation",
-        "conversation_id",
-        "click_id",
-        "permission_id",
-        "choice_id"
-      ],
-      "type": "object"
-    },
-    "BrowserPermissionOutcome": {
-      "oneOf": [
-        {
-          "properties": {
-            "permission_id": {
-              "$ref": "#/$defs/Incarnation"
-            },
-            "status": {
-              "const": "permission_relayed",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "permission_id"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "BrowserPrepareTurn": {
-      "additionalProperties": false,
-      "properties": {
-        "adapter_id": {
-          "type": "string"
-        },
-        "conversation_id": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "draft": {
-          "$ref": "#/$defs/TurnDraft"
-        },
-        "edit_mode": {
-          "$ref": "#/$defs/EditMode"
-        },
-        "history": {
-          "$ref": "#/$defs/History"
-        },
-        "permission_revision": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "selection": {
-          "$ref": "#/$defs/WindowScopeSelection"
-        },
-        "turn_kind": {
-          "$ref": "#/$defs/TurnKind"
-        },
-        "viewed_revision": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "working_directory": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "selection",
-        "conversation_id",
-        "draft",
-        "viewed_revision",
-        "adapter_id",
-        "working_directory",
-        "history",
-        "turn_kind",
-        "edit_mode"
-      ],
-      "type": "object"
-    },
-    "BrowserPreview": {
-      "properties": {
-        "binding": {
-          "$ref": "#/$defs/BrowserPreviewBinding"
-        },
-        "click_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Incarnation"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "evidence_warnings": {
-          "items": {
-            "$ref": "#/$defs/WorkbenchEvidenceWarning"
-          },
-          "type": "array"
-        },
-        "outcome": {
-          "$ref": "#/$defs/BrowserPreviewOutcome"
-        },
-        "owner_generation": {
-          "$ref": "#/$defs/Incarnation"
-        }
-      },
-      "required": [
-        "owner_generation",
-        "binding",
-        "outcome",
-        "evidence_warnings"
-      ],
-      "type": "object"
-    },
-    "BrowserPreviewBinding": {
-      "properties": {
-        "adapter_id": {
-          "type": "string"
-        },
-        "adapter_version": {
-          "type": "string"
-        },
-        "destination": {
-          "type": "string"
-        },
-        "effective_edit_mode": {
-          "$ref": "#/$defs/EditMode"
-        },
-        "intended_write_folder": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "permission_revision": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "turn_kind": {
-          "$ref": "#/$defs/TurnKind"
-        },
-        "working_directory": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "adapter_id",
-        "adapter_version",
-        "destination",
-        "working_directory",
-        "turn_kind",
-        "effective_edit_mode"
-      ],
-      "type": "object"
-    },
-    "BrowserPreviewOutcome": {
-      "oneOf": [
-        {
-          "properties": {
-            "attachment_utf8": {
-              "type": "string"
-            },
-            "receipt": {
-              "$ref": "#/$defs/PacketReceipt"
-            },
-            "status": {
-              "const": "ready",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "receipt",
-            "attachment_utf8"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "attachment_budget_bytes": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "omissions": {
-              "items": {
-                "$ref": "#/$defs/Omission"
-              },
-              "type": "array"
-            },
-            "pin_ids": {
-              "items": {
-                "$ref": "#/$defs/Incarnation"
-              },
-              "type": "array"
-            },
-            "reason": {
-              "$ref": "#/$defs/BlockReason"
-            },
-            "required_bytes": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "status": {
-              "const": "blocked",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "reason",
-            "pin_ids",
-            "omissions"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "BrowserRecipeRequest": {
-      "additionalProperties": false,
-      "properties": {
-        "request": {
-          "$ref": "#/$defs/RecipeMutation"
-        },
-        "selection": {
-          "$ref": "#/$defs/WindowScopeSelection"
-        }
-      },
-      "required": [
-        "selection",
-        "request"
-      ],
-      "type": "object"
-    },
-    "BrowserTurnAddress": {
-      "additionalProperties": false,
-      "properties": {
-        "click_id": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "conversation_id": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "owner_generation": {
-          "$ref": "#/$defs/Incarnation"
-        }
-      },
-      "required": [
-        "owner_generation",
-        "conversation_id",
-        "click_id"
-      ],
-      "type": "object"
-    },
-    "BrowserTurnConfirmation": {
-      "oneOf": [
-        {
-          "properties": {
-            "phase": {
-              "$ref": "#/$defs/WorkbenchTurnPhase"
-            },
-            "status": {
-              "const": "turn",
-              "type": "string"
-            },
-            "stop_status": {
-              "$ref": "#/$defs/WorkbenchStopStatus"
-            }
-          },
-          "required": [
-            "status",
-            "phase",
-            "stop_status"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "code": {
-              "type": "string"
-            },
-            "status": {
-              "const": "refused",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "code"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "sources": {
-              "items": {
-                "$ref": "#/$defs/WorkbenchSnapshotWarning"
-              },
-              "type": "array"
-            },
-            "status": {
-              "const": "snapshot_warning",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "sources"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "status": {
-              "const": "unknown",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "Budgets": {
       "additionalProperties": false,
@@ -2010,86 +1379,6 @@
       ],
       "type": "object"
     },
-    "History": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "fresh",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "resume",
-              "type": "string"
-            },
-            "vendor_session_id": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "vendor_session_id"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "HistoryChoice": {
-      "enum": [
-        "keep",
-        "exclude"
-      ],
-      "type": "string"
-    },
-    "HistoryDraft": {
-      "additionalProperties": false,
-      "properties": {
-        "choice": {
-          "$ref": "#/$defs/HistoryChoice"
-        },
-        "entry": {
-          "$ref": "#/$defs/HistoryEntry"
-        }
-      },
-      "required": [
-        "entry",
-        "choice"
-      ],
-      "type": "object"
-    },
-    "HistoryEntry": {
-      "additionalProperties": false,
-      "properties": {
-        "role": {
-          "$ref": "#/$defs/HistoryRole"
-        },
-        "text": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "role",
-        "text"
-      ],
-      "type": "object"
-    },
-    "HistoryRole": {
-      "enum": [
-        "user",
-        "assistant"
-      ],
-      "type": "string"
-    },
     "HookClient": {
       "description": "`Copilot` is GitHub Copilot's CLI and its VS Code agent, which share one user\nhook configuration.",
       "enum": [
@@ -2384,40 +1673,19 @@
       ],
       "type": "object"
     },
-    "Omission": {
+    "OpeningRequest": {
       "additionalProperties": false,
+      "description": "The page takes the opening that `/admin/enter` named in the address.",
       "properties": {
-        "item_id": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "reason": {
-          "$ref": "#/$defs/OmissionReason"
-        },
-        "secret_rule": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SecretRule"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "open": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
         }
       },
       "required": [
-        "item_id",
-        "reason",
-        "secret_rule"
+        "open"
       ],
       "type": "object"
-    },
-    "OmissionReason": {
-      "enum": [
-        "user_removed",
-        "secret_redaction",
-        "budget"
-      ],
-      "type": "string"
     },
     "OperationRow": {
       "additionalProperties": false,
@@ -2505,60 +1773,6 @@
           "type": "string"
         }
       },
-      "type": "object"
-    },
-    "PacketReceipt": {
-      "additionalProperties": false,
-      "properties": {
-        "attachment_budget_bytes": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "attachment_bytes": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "context_enabled": {
-          "type": "boolean"
-        },
-        "destination": {
-          "type": "string"
-        },
-        "draft_revision": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "included_item_ids": {
-          "items": {
-            "$ref": "#/$defs/Incarnation"
-          },
-          "type": "array"
-        },
-        "omissions": {
-          "items": {
-            "$ref": "#/$defs/Omission"
-          },
-          "type": "array"
-        },
-        "packet_id": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "packet_sha256": {
-          "$ref": "#/$defs/Sha256Digest"
-        }
-      },
-      "required": [
-        "packet_id",
-        "draft_revision",
-        "destination",
-        "packet_sha256",
-        "attachment_bytes",
-        "attachment_budget_bytes",
-        "context_enabled",
-        "included_item_ids",
-        "omissions"
-      ],
       "type": "object"
     },
     "PermissionChange": {
@@ -3466,24 +2680,6 @@
       ],
       "type": "string"
     },
-    "RecordDetailsRequest": {
-      "additionalProperties": false,
-      "description": "The fixed Detail operation accepts one saved record in one project member.",
-      "properties": {
-        "index_id": {
-          "pattern": "^idx_[0-9a-f]{32}$",
-          "type": "string"
-        },
-        "ref": {
-          "$ref": "#/$defs/WorkReadRef"
-        }
-      },
-      "required": [
-        "index_id",
-        "ref"
-      ],
-      "type": "object"
-    },
     "RecordLineRange": {
       "additionalProperties": false,
       "properties": {
@@ -4112,15 +3308,6 @@
       ],
       "type": "string"
     },
-    "SecretRule": {
-      "enum": [
-        "sensitive_path",
-        "private_key_marker",
-        "credential_key",
-        "credential_prefix"
-      ],
-      "type": "string"
-    },
     "SettingChange": {
       "additionalProperties": false,
       "description": "One change: a key with its new value, or with none to restore its default.",
@@ -4492,18 +3679,6 @@
         }
       ]
     },
-    "SkillQuery": {
-      "additionalProperties": false,
-      "properties": {
-        "agent": {
-          "$ref": "#/$defs/AgentCli"
-        }
-      },
-      "required": [
-        "agent"
-      ],
-      "type": "object"
-    },
     "SkillRow": {
       "additionalProperties": false,
       "properties": {
@@ -4771,75 +3946,6 @@
       ],
       "type": "string"
     },
-    "TurnDraft": {
-      "additionalProperties": false,
-      "properties": {
-        "attachment_budget_bytes": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "context_enabled": {
-          "type": "boolean"
-        },
-        "destination": {
-          "type": "string"
-        },
-        "evidence": {
-          "items": {
-            "$ref": "#/$defs/EvidenceDraft"
-          },
-          "type": "array"
-        },
-        "history": {
-          "items": {
-            "$ref": "#/$defs/HistoryDraft"
-          },
-          "type": "array"
-        },
-        "prompt": {
-          "type": "string"
-        },
-        "read_scope_id": {
-          "$ref": "#/$defs/Sha256Digest"
-        },
-        "revision": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "skill": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VisibleSkill"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "revision",
-        "read_scope_id",
-        "destination",
-        "prompt",
-        "history",
-        "skill",
-        "context_enabled",
-        "attachment_budget_bytes",
-        "evidence"
-      ],
-      "type": "object"
-    },
-    "TurnKind": {
-      "enum": [
-        "work",
-        "read_only"
-      ],
-      "type": "string"
-    },
     "VerificationMode": {
       "enum": [
         "off",
@@ -4854,22 +3960,6 @@
         "steps"
       ],
       "type": "string"
-    },
-    "VisibleSkill": {
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "text": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "text"
-      ],
-      "type": "object"
     },
     "WindowScopeSelection": {
       "additionalProperties": false,
@@ -5195,171 +4285,6 @@
       ],
       "type": "string"
     },
-    "WorkbenchEventResume": {
-      "additionalProperties": false,
-      "properties": {
-        "cursor": {
-          "pattern": "^[0-9a-f]{32}$",
-          "type": "string"
-        },
-        "scope": {
-          "$ref": "#/$defs/WorkbenchEventScope"
-        }
-      },
-      "required": [
-        "scope",
-        "cursor"
-      ],
-      "type": "object"
-    },
-    "WorkbenchEventScope": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "click_id": {
-              "type": "string"
-            },
-            "conversation_id": {
-              "type": "string"
-            },
-            "kind": {
-              "const": "turn",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "conversation_id",
-            "click_id"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "index_id": {
-              "type": "string"
-            },
-            "kind": {
-              "const": "trail",
-              "type": "string"
-            },
-            "session_id": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "index_id",
-            "session_id"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "WorkbenchEventSnapshot": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "description": "The latest complete 1C turn snapshot observed under the original owner.",
-          "properties": {
-            "kind": {
-              "const": "turn",
-              "type": "string"
-            },
-            "turn": {
-              "$ref": "#/$defs/WorkbenchTurnSnapshot"
-            }
-          },
-          "required": [
-            "kind",
-            "turn"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "trail",
-              "type": "string"
-            },
-            "through_sequence": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "kind",
-            "through_sequence"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "WorkbenchEventStart": {
-      "additionalProperties": false,
-      "properties": {
-        "scope": {
-          "$ref": "#/$defs/WorkbenchEventScope"
-        },
-        "start_at": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WorkbenchReplayStart"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "scope"
-      ],
-      "type": "object"
-    },
-    "WorkbenchEventStreamRequest": {
-      "additionalProperties": false,
-      "description": "This wrapper is mutually exclusive with the legacy top-level cursor request.",
-      "properties": {
-        "workbench": {
-          "$ref": "#/$defs/WorkbenchEventSubscription"
-        }
-      },
-      "required": [
-        "workbench"
-      ],
-      "type": "object"
-    },
-    "WorkbenchEventSubscription": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/WorkbenchEventResume"
-        },
-        {
-          "$ref": "#/$defs/WorkbenchEventStart"
-        }
-      ]
-    },
-    "WorkbenchEvidenceWarning": {
-      "additionalProperties": false,
-      "properties": {
-        "item_id": {
-          "$ref": "#/$defs/Incarnation"
-        },
-        "status": {
-          "$ref": "#/$defs/SnapshotStatus"
-        }
-      },
-      "required": [
-        "item_id",
-        "status"
-      ],
-      "type": "object"
-    },
     "WorkbenchExportFormat": {
       "enum": [
         "json",
@@ -5462,129 +4387,9 @@
         }
       ]
     },
-    "WorkbenchFeedbackField": {
-      "additionalProperties": false,
-      "properties": {
-        "label": {
-          "type": "string"
-        },
-        "required": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "label",
-        "required"
-      ],
-      "type": "object"
-    },
-    "WorkbenchFeedbackHandoff": {
-      "additionalProperties": false,
-      "properties": {
-        "prefilled_url": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "tracker_url": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "tracker_url"
-      ],
-      "type": "object"
-    },
-    "WorkbenchFeedbackKind": {
-      "enum": [
-        "bug",
-        "feature",
-        "feedback"
-      ],
-      "type": "string"
-    },
-    "WorkbenchFeedbackKindForm": {
-      "additionalProperties": false,
-      "properties": {
-        "fields": {
-          "items": {
-            "$ref": "#/$defs/WorkbenchFeedbackField"
-          },
-          "type": "array"
-        },
-        "kind": {
-          "$ref": "#/$defs/WorkbenchFeedbackKind"
-        },
-        "title": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "kind",
-        "title",
-        "fields"
-      ],
-      "type": "object"
-    },
-    "WorkbenchFeedbackRedaction": {
-      "additionalProperties": false,
-      "properties": {
-        "field": {
-          "type": "string"
-        },
-        "rule": {
-          "$ref": "#/$defs/SecretRule"
-        }
-      },
-      "required": [
-        "field",
-        "rule"
-      ],
-      "type": "object"
-    },
     "WorkbenchId": {
       "pattern": "^(0{0}[1-9a-f][0-9a-f]{31}|0{1}[1-9a-f][0-9a-f]{30}|0{2}[1-9a-f][0-9a-f]{29}|0{3}[1-9a-f][0-9a-f]{28}|0{4}[1-9a-f][0-9a-f]{27}|0{5}[1-9a-f][0-9a-f]{26}|0{6}[1-9a-f][0-9a-f]{25}|0{7}[1-9a-f][0-9a-f]{24}|0{8}[1-9a-f][0-9a-f]{23}|0{9}[1-9a-f][0-9a-f]{22}|0{10}[1-9a-f][0-9a-f]{21}|0{11}[1-9a-f][0-9a-f]{20}|0{12}[1-9a-f][0-9a-f]{19}|0{13}[1-9a-f][0-9a-f]{18}|0{14}[1-9a-f][0-9a-f]{17}|0{15}[1-9a-f][0-9a-f]{16}|0{16}[1-9a-f][0-9a-f]{15}|0{17}[1-9a-f][0-9a-f]{14}|0{18}[1-9a-f][0-9a-f]{13}|0{19}[1-9a-f][0-9a-f]{12}|0{20}[1-9a-f][0-9a-f]{11}|0{21}[1-9a-f][0-9a-f]{10}|0{22}[1-9a-f][0-9a-f]{9}|0{23}[1-9a-f][0-9a-f]{8}|0{24}[1-9a-f][0-9a-f]{7}|0{25}[1-9a-f][0-9a-f]{6}|0{26}[1-9a-f][0-9a-f]{5}|0{27}[1-9a-f][0-9a-f]{4}|0{28}[1-9a-f][0-9a-f]{3}|0{29}[1-9a-f][0-9a-f]{2}|0{30}[1-9a-f][0-9a-f]{1}|0{31}[1-9a-f][0-9a-f]{0})$",
       "type": "string"
-    },
-    "WorkbenchNativeEvent": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "description": "A validated 1C owner event, including the original turn cursor.",
-          "properties": {
-            "event": {
-              "$ref": "#/$defs/WorkbenchOwnerEvent"
-            },
-            "kind": {
-              "const": "owner",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "trail",
-              "type": "string"
-            },
-            "notice": {
-              "$ref": "#/$defs/WorkbenchTrailNotice"
-            }
-          },
-          "required": [
-            "kind",
-            "notice"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "WorkbenchOwnerEvent": {
       "oneOf": [
@@ -5839,13 +4644,6 @@
       ],
       "type": "object"
     },
-    "WorkbenchReplayStart": {
-      "enum": [
-        "retained",
-        "current"
-      ],
-      "type": "string"
-    },
     "WorkbenchSnapshotWarning": {
       "additionalProperties": false,
       "properties": {
@@ -5872,168 +4670,12 @@
       ],
       "type": "string"
     },
-    "WorkbenchStreamLine": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "cursor": {
-              "pattern": "^[0-9a-f]{32}$",
-              "type": "string"
-            },
-            "event": {
-              "$ref": "#/$defs/WorkbenchNativeEvent"
-            },
-            "kind": {
-              "const": "event",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "cursor",
-            "event"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "cursor": {
-              "pattern": "^[0-9a-f]{32}$",
-              "type": "string"
-            },
-            "kind": {
-              "const": "checkpoint",
-              "type": "string"
-            },
-            "snapshot": {
-              "$ref": "#/$defs/WorkbenchEventSnapshot"
-            }
-          },
-          "required": [
-            "kind",
-            "cursor",
-            "snapshot"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "resync",
-              "type": "string"
-            },
-            "reason": {
-              "$ref": "#/$defs/WorkbenchStreamResync"
-            }
-          },
-          "required": [
-            "kind",
-            "reason"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "closing",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "type": "object"
-        }
-      ]
-    },
-    "WorkbenchStreamResync": {
-      "enum": [
-        "overflow",
-        "cursor_unavailable",
-        "native_gap",
-        "scope_ended",
-        "owner_ended",
-        "session_expired",
-        "session_ended",
-        "service_restarted"
-      ],
-      "type": "string"
-    },
     "WorkbenchTerminalKind": {
       "enum": [
         "completed",
         "failed",
         "cancelled",
         "refused"
-      ],
-      "type": "string"
-    },
-    "WorkbenchTrailNotice": {
-      "additionalProperties": false,
-      "description": "Content-free projection of a committed, admitted 1D trail row.",
-      "properties": {
-        "event_id": {
-          "type": "string"
-        },
-        "index_id": {
-          "type": "string"
-        },
-        "observation_kind": {
-          "$ref": "#/$defs/WorkbenchTrailObservationKind"
-        },
-        "sequence": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "session_id": {
-          "type": "string"
-        },
-        "status": {
-          "$ref": "#/$defs/WorkbenchTrailStatus"
-        },
-        "turn_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "event_id",
-        "index_id",
-        "session_id",
-        "turn_id",
-        "sequence",
-        "status",
-        "observation_kind"
-      ],
-      "type": "object"
-    },
-    "WorkbenchTrailObservationKind": {
-      "enum": [
-        "mcp_read",
-        "command_launch",
-        "command_exit",
-        "agent_statement",
-        "agent_decision",
-        "output_assertion",
-        "file_action",
-        "test_receipt",
-        "gap",
-        "workspace_change",
-        "workspace_change_coverage"
-      ],
-      "type": "string"
-    },
-    "WorkbenchTrailStatus": {
-      "enum": [
-        "observed",
-        "asserted"
       ],
       "type": "string"
     },
@@ -6902,17 +5544,42 @@
       }
     ]
   },
+  "browser_pages": [
+    {
+      "page": "workbench",
+      "path": "/admin/workbench"
+    },
+    {
+      "page": "folders",
+      "path": "/admin/manage/folders"
+    },
+    {
+      "page": "groups",
+      "path": "/admin/manage/groups"
+    },
+    {
+      "page": "diagnostics",
+      "path": "/admin/manage/diagnostics"
+    },
+    {
+      "page": "agents",
+      "path": "/admin/manage/agents"
+    },
+    {
+      "page": "help",
+      "path": "/admin/help"
+    }
+  ],
   "i3_contract": 1,
   "roots": [
     "Envelope",
     "AdminCode",
     "StreamLine",
     "EventStreamRequest",
-    "RecordDetailsRequest",
+    "OpeningRequest",
     "WorkbenchExportRequest",
     "IndexStatusRequest",
     "WorkbenchClientInventory",
-    "SkillQuery",
     "AgentSkillInventory",
     "SkillMutationResult",
     "SkillFailure",
@@ -6920,21 +5587,16 @@
     "PermissionQuery",
     "PermissionReview",
     "PermissionUpdate",
-    "BrowserPrepareTurn",
     "ProjectDispositionOutcome",
     "ProjectDispositionRequest",
-    "BrowserRecipeRequest",
-    "BrowserConfirmTurn",
-    "BrowserTurnAddress",
-    "BrowserFeedbackRequest",
-    "BrowserFeedbackResult",
-    "BrowserPermissionDecision",
-    "BrowserPermissionOutcome",
-    "BrowserPreview",
-    "BrowserTurnConfirmation",
-    "AdminEventStreamRequest",
-    "WorkbenchEventStreamRequest",
-    "WorkbenchStreamLine",
+    "RecipeMutation",
+    "QualifiedOrigin",
+    "WorkbenchAgentFailure",
+    "WorkbenchOwnerEvent",
+    "WorkbenchTurnSnapshot",
+    "EvidenceDraft",
+    "ScreenOperation",
+    "WorkReadRef",
     "OperationRow",
     "ScopedLogRequest",
     "ScopedLogPage",
@@ -6954,55 +5616,5 @@
     "AgentEvidence",
     "IndexWatchState"
   ],
-  "title": "airk admin I3 contract",
-  "workbench_routes": [
-    {
-      "accepts_id": false,
-      "area": "workbench",
-      "rail": "Search",
-      "view": "search"
-    },
-    {
-      "accepts_id": false,
-      "area": "workbench",
-      "rail": "Evidence",
-      "view": "evidence"
-    },
-    {
-      "accepts_id": false,
-      "area": "workbench",
-      "rail": "Context",
-      "view": "context"
-    },
-    {
-      "accepts_id": false,
-      "area": "workbench",
-      "rail": "Activity",
-      "view": "activity"
-    },
-    {
-      "accepts_id": true,
-      "area": "workbench",
-      "rail": "Records",
-      "view": "records"
-    },
-    {
-      "accepts_id": false,
-      "area": "manage",
-      "rail": "Management",
-      "view": "overview"
-    },
-    {
-      "accepts_id": false,
-      "area": "manage",
-      "rail": "Help",
-      "view": "help"
-    },
-    {
-      "accepts_id": true,
-      "area": "workbench",
-      "rail": null,
-      "view": "compose"
-    }
-  ]
+  "title": "airk admin I3 contract"
 }

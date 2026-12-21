@@ -390,6 +390,31 @@
    }
   },
   {
+   "operation": "catalog.index_move_draft",
+   "method": "CatalogIndexMoveDraft",
+   "plane": "management",
+   "surfaces": [
+    "pipe",
+    "airkctl",
+    "admin"
+   ],
+   "authorization": [
+    "owner_pipe",
+    "admin_local"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ],
+   "request_key": {
+    "mode": "generate",
+    "key": "selection.key"
+   }
+  },
+  {
    "operation": "catalog.index_setup_receipt",
    "method": "CatalogIndexSetupReceipt",
    "plane": "management",
@@ -993,6 +1018,46 @@
    "conformance": [
     "P3",
     "P5",
+    "P8"
+   ]
+  },
+  {
+   "operation": "evidence.read",
+   "method": "EvidenceRead",
+   "plane": "evidence",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P6",
+    "P7",
+    "P8"
+   ]
+  },
+  {
+   "operation": "evidence.locations",
+   "method": "LocationTree",
+   "plane": "evidence",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P6",
+    "P7",
     "P8"
    ]
   },

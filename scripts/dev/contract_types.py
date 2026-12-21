@@ -258,15 +258,15 @@ def main(argv=None):
     if args.contract == "i3":
         schema = CONTRACTS["i3"]
         document = json.loads(schema.read_text(encoding="utf-8"))
-        routes = document.get("workbench_routes")
+        routes = document.get("browser_pages")
         if not isinstance(routes, list) or not routes:
-            print(f"{schema.relative_to(ROOT).as_posix()} requires a nonempty workbench_routes roster",
+            print(f"{schema.relative_to(ROOT).as_posix()} requires a nonempty browser_pages list",
                   file=sys.stderr)
             return 1
         routes_target = schema.with_name("i3.routes.ts")
         routes_source = HEADER.format(schema=schema.relative_to(ROOT).as_posix(),
                                       title=document["title"])
-        routes_source += ("export const WORKBENCH_ROUTES = "
+        routes_source += ("export const BROWSER_PAGES = "
                           + json.dumps(routes, indent=4)
                           + " as const;\n")
         if args.write:

@@ -129,6 +129,23 @@ impl ServiceRegistry {
         Ok(states)
     }
 
+    /// The removed folder whose index is still stored under this binding, until
+    /// the user purges it.
+    pub fn retained_index_for_binding(
+        &self,
+        binding: ProjectBinding,
+    ) -> Result<Option<IndexDefinition>> {
+        let read = self.read_transaction()?;
+        validate_existing(&read)?;
+        let Some(id) = super::super::project_removal::retaining_index(&read, binding)? else {
+            return Ok(None);
+        };
+        let index = index_record(&read, id)?;
+        Ok(Some(index).filter(|index| {
+            index.index_data == Some(airk_core::index_catalog::RemovedIndexData::Retained)
+        }))
+    }
+
     /// Current native backing only. Administrative inactive/tombstoned entries
     /// remain available through the canonical catalog detail contract.
     pub fn catalog_index_for_binding(

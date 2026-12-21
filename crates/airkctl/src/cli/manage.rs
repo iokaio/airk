@@ -293,6 +293,38 @@ impl Catalog {
         self.listing.indexes.iter().filter(|index| !index.tombstone)
     }
 
+    /// The removed folder that `name` means: its ID, or a name that exactly one
+    /// removed folder has.
+    pub fn removed(&self, name: &str) -> Result<&IndexDefinition, CliFailure> {
+        let name = name.strip_prefix("folder:").unwrap_or(name);
+        let named: Vec<_> = (self.listing.indexes.iter())
+            .filter(|index| index.tombstone && (index.id.to_string() == name || index.name == name))
+            .collect();
+        match named[..] {
+            [index] => Ok(index),
+            [] if self.folder(name).is_ok() => Err(refused(
+                "index_not_removed",
+                "This folder is still in the library. Remove it before you delete its index.",
+            )
+            .with_hint(&format!("airk folder remove {name:?} --preview"))),
+            [] => Err(refused(
+                open_refusal::SCOPE_NAME_UNKNOWN,
+                "No removed folder has the given name or ID.",
+            )
+            .with_hint("airk folder list")),
+            _ => {
+                let ids: Vec<_> = named.iter().map(|index| index.id.to_string()).collect();
+                Err(refused(
+                    open_refusal::SCOPE_NAME_AMBIGUOUS,
+                    &format!(
+                        "More than one removed folder has this name. Use one of these IDs: {}.",
+                        ids.join(", ")
+                    ),
+                ))
+            }
+        }
+    }
+
     pub fn entry(&self, index: &IndexDefinition) -> Folder {
         Folder {
             id: index.id,
@@ -317,9 +349,11 @@ impl Catalog {
         self.folders().find(|index| index.id == id)
     }
 
-    /// A folder's name for text, or its ID when it left the library.
+    /// A folder's name for text, also of a removed one, or its ID when the
+    /// library does not know it.
     pub fn name_of(&self, id: IndexId) -> String {
-        self.by_id(id)
+        (self.listing.indexes.iter())
+            .find(|index| index.id == id)
             .map_or_else(|| id.to_string(), |index| index.name.clone())
     }
 

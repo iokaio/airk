@@ -699,3 +699,96 @@ fn a_status_without_a_file_count_names_it_unknown() {
     let shown = status(&native, &folders_of(&native, "Docs"), &attempt()).unwrap();
     assert!(shown.text.starts_with("Docs\n  Files: unknown\n"));
 }
+
+fn purged(native: &Library, folder: &str, step: Step, input: &str) -> (Outcome, String) {
+    let mut shown = Vec::new();
+    let mut terminal = Terminal {
+        input: &mut input.as_bytes(),
+        output: &mut shown,
+    };
+    let outcome = purge_index(native, step, &mut terminal, folder);
+    (outcome, String::from_utf8(shown).unwrap())
+}
+
+/// A library whose folder Docs was removed and left its index.
+fn removed_docs() -> Library {
+    let native = Library::new();
+    let mut indexes = native.indexes.borrow_mut();
+    indexes[1].tombstone = true;
+    indexes[1].index_data = Some(RemovedIndexData::Retained);
+    drop(indexes);
+    native
+}
+
+/// The purge names every storage folder with its size, and wants the name of
+/// the folder before it sends anything.
+#[test]
+fn a_purge_shows_what_it_deletes_and_asks_for_the_name() {
+    let native = removed_docs();
+    let proposal = "Delete the index and the usage counts of the removed folder Docs\n  Stored in: /airk/Docs (512 bytes in 1 file)\n  Stored in: /old/Docs (at least 5.5 MiB in 1200 files)\n  Your files stay. To search the folder again, add it, and AIRK builds a new index.\n";
+    let (declined, shown) = purged(&native, "Docs", Step::Ask, "yes\n");
+    assert!(shown.starts_with(proposal), "{shown}");
+    assert!(shown.ends_with("Type \"Docs\" to apply this change: "));
+    assert_eq!(refusal_of(declined).1, "review_declined");
+
+    let previewed = data(purged(&native, DOCS, Step::Preview, "").0);
+    assert_eq!(previewed["confirm"], "Docs");
+    assert_eq!(
+        previewed["preview"]["retained_index"][1]["complete"], false,
+        "a script sees that the second size is a lower bound"
+    );
+    let apply = |confirm: Option<&str>| Step::Apply {
+        id: Box::new(previewed["request_id"].as_str().unwrap().parse().unwrap()),
+        confirm: confirm.map(str::to_owned),
+    };
+    for wrong in [None, Some("docs"), Some(DOCS)] {
+        assert_eq!(
+            refusal_of(purged(&native, DOCS, apply(wrong), "").0),
+            (ExitClass::Refused, "confirmation_mismatch".into())
+        );
+    }
+    assert!(native.changes.borrow().is_empty());
+
+    let done = purged(&native, DOCS, apply(Some("Docs")), "").0.unwrap();
+    assert_eq!(
+        done.text,
+        "Applied.\nAIRK deletes the index and this folder's usage counts in the background."
+    );
+    {
+        let sent = native.changes.borrow();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0]["catalog_apply"]["request"]["operation"],
+            json!({"operation": "purge_index", "id": DOCS, "expected_definition_revision": 3})
+        );
+    }
+    // The same command again finds its receipt and deletes nothing twice.
+    let again = purged(&native, DOCS, apply(Some("Docs")), "").0.unwrap();
+    assert!(again.text.starts_with("Already applied."));
+    assert_eq!(native.count("catalog_apply"), 1);
+}
+
+/// A name must mean exactly one removed folder. A folder in the library keeps
+/// its index.
+#[test]
+fn a_purge_takes_only_a_removed_folder() {
+    let native = removed_docs();
+    for (folder, code) in [
+        ("Payments", "index_not_removed"),
+        (PAYMENTS, "index_not_removed"),
+        ("Letters", "scope_name_unknown"),
+        ("Everything", "scope_name_unknown"),
+    ] {
+        let refusal = refusal_of(purged(&native, folder, Step::Preview, "").0);
+        assert_eq!(refusal, (ExitClass::Refused, code.into()), "{folder}");
+    }
+    let mut indexes = native.indexes.borrow_mut();
+    indexes[0].tombstone = true;
+    indexes[0].name = "Docs".into();
+    drop(indexes);
+    let failure = purged(&native, "Docs", Step::Preview, "").0.err().unwrap();
+    assert_eq!(failure.error.code, "scope_name_ambiguous");
+    assert!(failure.error.message.contains(DOCS) && failure.error.message.contains(PAYMENTS));
+    assert!(purged(&native, DOCS, Step::Preview, "").0.is_ok());
+    assert!(native.changes.borrow().is_empty());
+}

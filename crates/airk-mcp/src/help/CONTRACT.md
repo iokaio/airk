@@ -115,86 +115,24 @@ user on 28 November 2026.
   `MCP_TOOLS`). The bare spelling `help` selects nothing. It reads no
   collection, so it answers without an index.
 
-## Workbench v2 Help (proposal)
+## Help on each surface (1.10)
 
-This amendment is for WB-4-HELP review. The [Help plan](../../../../docs/campaigns/workbench-v2/help-plan.md)
-lists the proposed guides, the surface owners that supply coverage inputs and the
-acceptance evidence. The
-[Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md) govern
-shipping behavior, including the executable rename.
-
-### Release guides and citations
-
-- Build the service-owned Help index from the validated release Help
-  publication. Admit only release-authored topics and generated release
-  references. Give the index its own identity and keep it out of project
-  scope selection, ingestion, refresh, and record import. Project data,
-  prompts and queries, paths, conversation text, packets, and trail and record
-  content never become Help documents or ranking inputs other than the
-  current question as a query. A project path in a question is search text.
-- Each task guide has a stable topic ID, a plain-language question and
-  search terms, applicability, prerequisites, short steps, and an observable
-  success condition. Cite the release publication, topic ID and section.
-  Opening a citation resolves that exact published section or reports it
-  unavailable. A compatible guide from another publication may be offered
-  with its own identity. Open-screen links resolve in the supported host.
-- Workbench guide search and exact reads use the same native owner and
-  publication as CLI and `airk_help`. Keep selector validation,
-  continuation, response budgets, and exact generated command/tool
-  descriptions. Browser and IDE-native VS Code expose guide search before
-  project or agent setup, including offline use.
-  The browser uses the local `airksvc` service. VS Code uses `airk` over I2
-  for native reads. Distinguish an unavailable service from an empty search
-  and identify the publication whenever bundled Help is served.
-- Keep one generated `extension/out/help-manifest.json` in the VSIX.
-  Decision 13 keeps the IDE UI in the VSIX, and the verified VSIX already
-  supplies the static Help publisher and verifier. This data-only copy
-  supports bundled Help and comes from the same validated release corpus as
-  the service index. Check packaged bytes and
-  exact section citations across the service, VSIX and static Help.
-- Every released Workbench screen, operation and public command path has a
-  task guide with a working route or selector. This includes contextual
-  controls, CLI equivalents and all advertised MCP
-  functions. The actual parser and operation catalogs supply exact
-  reference text. Make the independent roster comparison a required
-  repository and package build check using the invocation in the Help
-  plan. Require a negative control with an uncovered item that is still
-  shipped and a control for an item missing from both discovery and Help.
-  The no-project check uses a frozen independent question and asserts
-  topic, section and visible success on every Help surface.
-
-### Record disclosure guidance
-
-The `read_work` guide documents Decision 8. Tokenless loopback defaults to
-record existence, class, title, status, owner, citations and locators with
-revisions. An off-by-default full-text setting warns that local programs
-running as the user can read saved records. The option applies inside the
-admitted scope. Authenticated CLI, browser and VS Code reads return admitted
-record full text independently of the loopback setting. Every `read_work`
-surface excludes conversation prompts, replies, attachments and hashes.
-Verify the exact fields, setting warning and revocation with matched
-inputs against the [native read contract](../workbench_reads/CONTRACT.md).
-
-No schema, digest or persisted-format change is authorized by this
-proposal. Resolve any required metadata or transport change with the
-owning contract before implementing it. Retain existing Help selector,
-budget and continuation regressions and update affected guide assertions
-for reviewed replacements. The Help plan defines the separate release
-coverage, top-three and no-project checks.
-
-## Workbench Management delivery
-
-Browser Admin submits an authenticated, unselected `search.call` for
-`airk_help`. VS Code Management Help submits the same tool and arguments
-through the verified I2 session without a Window scope. The CLI has no tool
-call: `airk help` reads the bundled content.
-
-These adapters retain the complete native result and display its version,
-selector, continuation and any refusal. The VSIX supplies the sole packaged
-Help manifest to the standalone editor panel so guides are readable before
-native execution or a project is available. The browser and stand-alone editor share a Help reader with native question
-search and an explicitly labeled installed-guide filter. The editor can read
-its bundled release before native execution or project setup. The reader uses topic identities
-internally, displays the release and bounded continuation, and renders only
-guidance and recovery actions. Exact topic, tool and command selectors remain
-available through native interfaces.
+- **One corpus.** The Help page of the browser, the Help panel of the editor,
+  `airk help` and the `airk_help` tool show the topics of `docs.md` with the
+  generated command and tool reference. No surface holds text of its own. A
+  topic ends with the terminal command that prints it.
+- **No service call.** The browser and the editor read
+  `packages/ui/generated/help-manifest.json`, which is part of their bundle, and
+  search it with the word lists that the native owner emits. The browser has no
+  route for `airk_help`. Reading Help needs no folder, no group and no agent.
+- **Sections.** `packages/ui/src/manual.ts` puts each authored topic into one
+  section and names the common questions. A topic in no section, or in two, is an
+  error of its test.
+- **Coverage.** `fixtures/split/workbench_help/coverage.json` names the topic for
+  each public command, MCP tool, page and message. The checker compares it with
+  the generated catalogs and the page roster in both directions, so a new item
+  without a topic fails, and so does a topic for an item that is gone.
+- **Skills.** The topic `skills` is the one place where the released guides
+  appear. Help holds no skill text, name or count of its own.
+- **Privacy.** Help holds release text only. A question is a query against that
+  text. It is not sent to the service, saved or logged.

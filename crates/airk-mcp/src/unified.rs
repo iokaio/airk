@@ -1303,9 +1303,9 @@ mod tests {
             };
             assert_eq!(call(&u, "help", args).await, expected);
         }
-        let normalized = call(&u, "help", json!({"topic":"INDEX_HEALTH"})).await;
+        let normalized = call(&u, "help", json!({"topic":"INDEX_WATCHING"})).await;
         assert_ne!(normalized["isError"], true);
-        assert_eq!(body(&normalized).unwrap()["topic"], "index-health");
+        assert_eq!(body(&normalized).unwrap()["topic"], "index-watching");
         for args in [
             json!({"topic":"TOOLS","tool":"airk_search","max_bytes":32768}),
             json!({"topic":"COMMANDS","command":"folder add"}),
@@ -1375,7 +1375,7 @@ mod tests {
             call(
                 &u,
                 "help",
-                json!({"topic":"workbench-what","response_mode":"full"})
+                json!({"topic":"getting-started","response_mode":"full"})
             )
             .await["isError"],
             true

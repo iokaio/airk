@@ -2301,17 +2301,16 @@ fn purge_accepts_a_retired_catalog_index_with_a_retained_exclusion() -> Result<(
     assert!(initial.contains("separately-selected-index"), "{initial}");
     assert!(!initial.contains(r"\\?\"), "{initial}");
     assert!(
-        initial.contains("When retirement finishes successfully, AIRK deletes the index files it made in that folder. Your source files stay in place."),
+        initial.contains("Remove the folder from AIRK, then delete its stored index. Your source files stay in place."),
         "{initial}"
     );
-    assert!(initial.contains("Settings > Advanced"), "{initial}");
     assert!(
-        initial.contains("Check what will change, then Review retirement"),
+        initial.contains("Choose Review removal, then Review and delete."),
         "{initial}"
     );
     assert!(
         initial.contains(&format!(
-            "\nairk folder remove {index} --preview --json\nairk folder remove {index} --apply <request_id> --confirm='External review fixture'\n",
+            "\nairk folder remove {index} --preview --json\nairk folder remove {index} --apply <request_id> --confirm='External review fixture'\nairk index purge --in {index}\n",
         )),
         "{initial}"
     );
@@ -2333,6 +2332,29 @@ fn purge_accepts_a_retired_catalog_index_with_a_retained_exclusion() -> Result<(
     apply(&mut registry, &request)?;
     assert!(!registry.is_registered(registration.binding)?);
     assert!(!registry.project_was_removed(registration.binding)?);
+    // The user removed the folder, so its index waits for a purge.
+    let retained =
+        super::super::Setup::validate_purge_locations(locations, Some(&control)).unwrap_err();
+    let retained = format!("{retained:#}");
+    for expected in [
+        "its index is still stored in".to_owned(),
+        "separately-selected-index".to_owned(),
+        format!("airk index purge --in {index}\n"),
+    ] {
+        assert!(retained.contains(&expected), "{retained}");
+    }
+    (request.key.namespace, request.key.epoch) = registry.saved_request_epoch()?;
+    request.key.nonce = Incarnation::from_bytes([0x7c; 16]);
+    request.expected_catalog_revision = registry
+        .catalog_state()?
+        .context("fixture catalog")?
+        .revision;
+    request.operation = CatalogOperation::PurgeIndex {
+        id: index,
+        expected_definition_revision: definition.definition_revision.next()?,
+    };
+    let preview = registry.catalog_preview(&request)?.identity()?;
+    registry.catalog_apply(&request, preview)?;
     let unfinished =
         super::super::Setup::validate_purge_locations(locations, Some(&control)).unwrap_err();
     let unfinished = format!("{unfinished:#}");

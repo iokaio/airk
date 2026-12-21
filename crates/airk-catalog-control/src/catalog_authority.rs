@@ -879,6 +879,7 @@ mod tests {
                     tombstone: false,
                     source_import: SourceImportState::Complete,
                     description: None,
+                    index_data: None,
                 },
                 projects: vec![QueryProject {
                     id: project_id,

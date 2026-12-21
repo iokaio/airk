@@ -53,7 +53,7 @@ async function start() {
 
 async function enter() {
   if (!extra) throw Error('Name the debug test-support client');
-  const child = spawn(extra, ['--test-browser-entry', 'open', '--page', 'overview'],
+  const child = spawn(extra, ['--test-browser-entry', 'open'],
     { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   const [entry] = await Promise.race([

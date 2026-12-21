@@ -907,7 +907,7 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
     // MCP offers no help tool (27 November 2026): `Session::call` asserts the
     // MCP refusal under either negotiated protocol and returns the service's
     // answer, which keeps help with its own structured refusal.
-    let invalid_help = json!({"topic":"workbench","detail":"full"});
+    let invalid_help = json!({"topic":"searching","detail":"full"});
     let refused = session.call(200, "help", invalid_help.clone())?;
     assert_eq!(refused["result"]["isError"], true);
     let canonical = open_call(

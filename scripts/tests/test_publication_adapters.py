@@ -49,7 +49,7 @@ class PublicationAdapters(unittest.TestCase):
     def release_metadata(self, document):
         encoded=json.dumps(document).encode();tag=document['tag']
         names=set(document['assets'])|{'release.json','release-notes.md','SHA256SUMS','airk-admin-web.png',
-                                       'airk-workbench-web.png','airk-workbench-vscode.png','airk-workbench-console.png'}
+                                       'airk-workbench-web.png','airk-workbench-vscode.png','airk-admin-vscode.png'}
         release={'tag_name':tag,'draft':False,'prerelease':document['channel']=='preview','published_at':'2026-11-14T00:00:00Z',
                  'assets':[{'id':number+1,'name':name,'state':'uploaded','size':len(encoded) if name=='release.json' else 1234,
                             'digest':'sha256:'+(SITE.hashlib.sha256(encoded).hexdigest() if name=='release.json' else document['assets'].get(name,'0'*64)),

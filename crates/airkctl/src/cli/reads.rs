@@ -379,7 +379,11 @@ fn refresh_ends(cx: &Context, timeout: Option<Duration>) -> Result<Option<Instan
 /// The scope's base and locations for `command`. A session window holds its own
 /// scope, so a read there names its scope instead of taking the working
 /// directory's.
-fn target(cx: &Context, command: &str, scope: &ScopeRequest) -> Result<Target, CliFailure> {
+pub(super) fn target(
+    cx: &Context,
+    command: &str,
+    scope: &ScopeRequest,
+) -> Result<Target, CliFailure> {
     if scope.base.is_none() && cx.io.window_scope {
         return Err(CliFailure::new(
             ExitClass::Refused,

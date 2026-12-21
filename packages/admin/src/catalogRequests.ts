@@ -2,7 +2,7 @@
 // CatalogList's request/state procedure and IndexDetail's retained-detail projection.
 // Accepted pages belong to one rendered scope and one native observation.
 import type { CallResult } from './api';
-import { body, OPS, type CatalogKind, type Operation } from './operations';
+import { body, CALLS, type CatalogKind, type Operation } from './operations';
 type Rec = Record<string, unknown>;
 const rec = (value: unknown): Rec | null =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Rec) : null;
@@ -109,7 +109,7 @@ export function createCatalogRequests(callbacks: CatalogCallbacks) {
     problem = null; lastCall = context;
     const filter = { indexId: context.indexId, projectId: context.projectId };
     const input = body.catalogPage(context.kind, filter, after, expected);
-    const result = await run(OPS.catalogPage, input);
+    const result = await run(CALLS.catalogPage, input);
     if (!live()) return;
     if (result.kind !== 'ok') {
       if (after !== null && result.kind === 'failed') {

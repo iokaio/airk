@@ -7,7 +7,7 @@ import { presentationComponents } from '../../ui/src/presentation';
 import { counted } from '../../ui/src/searchCounts';
 import { blocks, helpSections } from '../../ui/src/helpMarkdown';
 import { helpHits, helpObject, nativeHelpContent } from '../../ui/src/nativeHelp';
-import { helpExcerpt, installedHelpScorer } from '../../ui/src/helpSearch';
+import { installedHelpScorer } from '../../ui/src/helpSearch';
 import {
   formatHelpLocation, GUIDE_ACTIONS, GUIDE_RELATIONS, HELP_PROBLEMS, HELP_STARTING_TASKS,
   HELP_TOPICS, WORKBENCH_ROLE_GUIDES, isHelpGuide, parseHelpLocation, type HelpAction, type HelpLocation,
@@ -328,12 +328,9 @@ export function ServiceHelp({ read, manifest, params, seq, onNavigate, destinati
         {hits.length ? <><section class="help-box help-results" aria-label="Search results">
           <h2>{counted(hits.length, 'matching guide')}{search?.truncated ? ' shown' : ''}</h2>
           <ol>{hits.map(hit => {
-            const excerpt = manifest ? helpExcerpt(manifest.native,
-              installed ? manifest.native.version : search?.version ?? '', hit.id, hit.text) : undefined;
             return <li key={hit.id}>
               <button type="button" data-guide={hit.id} onClick={() => open(hit.id, { hit, version: search?.version, fromResults: true })}><Text value={hit.title} /></button>
               {AREAS.has(hit.id) ? <small>{AREAS.get(hit.id)}</small> : null}
-              {excerpt ? <p><Text value={excerpt} /></p> : null}
             </li>;
           })}</ol>
           {search?.truncated ? <p class="help-notice">More guides are available. Try a narrower phrase.</p> : null}

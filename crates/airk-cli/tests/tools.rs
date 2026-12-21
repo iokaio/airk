@@ -217,13 +217,11 @@ fn the_tool_catalog_answers_without_a_folder_and_exposes_live_schemas() {
         .collect();
     assert_eq!(
         topics,
-        [
-            "overview", "topics", "cli", "commands", "mcp", "tools", "glossary"
-        ]
+        ["overview", "topics", "cli", "commands", "tools", "glossary"]
     );
     let documents = help["documents"].as_array().unwrap();
     assert!(documents.len() >= 25);
-    for id in ["workbench-what", "hooks-what", "scope-which-index"] {
+    for id in ["searching", "agents", "index-exclude", "mcp"] {
         assert!(documents.iter().any(|document| document == id), "{id}");
     }
     let help = bare_help(&service, json!({"command":"airk mcp connect"})).unwrap();
@@ -460,7 +458,7 @@ fn tool_calls_preserve_evidence_scope_and_argument_errors() {
 #[test]
 fn native_help_reports_the_detail_selector_field_without_a_folder() {
     let service = common::BareService::start();
-    let args = json!({"topic":"workbench","detail":"full"});
+    let args = json!({"topic":"searching","detail":"full"});
     let result = bare_help_reply(&service, args.clone()).unwrap();
     assert_eq!(result["isError"], true);
     assert_eq!(
@@ -1552,6 +1550,7 @@ async fn delayed_fixture_catalog_detail_observes_the_retained_registration() -> 
             tombstone: false,
             source_import: SourceImportState::Complete,
             description: None,
+            index_data: None,
         })),
     };
     let request = Method::CatalogDetail {

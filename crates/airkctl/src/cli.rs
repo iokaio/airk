@@ -1270,8 +1270,10 @@ fn run_portable(cx: &mut Context, cli: Cli, options: &GlobalOptions) -> u8 {
     };
     match cli.command {
         Command::Open(command) => {
-            let outcome = manage::open::portable(&package.control(), &command, || {
-                crate::start::start_portable(&package, VERSION).map(drop)
+            let outcome = command.opening(cx).and_then(|opening| {
+                manage::open::portable(&package.control(), &command, opening.as_ref(), || {
+                    crate::start::start_portable(&package, VERSION).map(drop)
+                })
             });
             manage::finish(cx, "open", command.output, outcome)
         }

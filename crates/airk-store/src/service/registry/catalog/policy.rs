@@ -5,9 +5,10 @@ use super::{ServiceRegistry, operations::index_record};
 use airk_core::{
     catalog_management::{CatalogOperation, CatalogRequest},
     catalog_policy::{PolicyImpact, PolicySnapshot, SourcePolicyApplyReport},
+    catalog_setup::{IndexSetupReceipt, setup_policy_configuration},
     catalog_source_change::SourceChangeBusy,
     identity::{Incarnation, Sha256Digest},
-    index_catalog::{IndexId, MAX_SOURCE_ROOTS, encoded_size},
+    index_catalog::{CatalogRevision, IndexId, MAX_SOURCE_ROOTS, encoded_size},
     scoped_reads::SourceDescriptor,
     service::{JobKind, JobOutcome, JobState, ProjectBinding, RequestKey},
     service_configuration::{ConfigurationWork, ProjectConfiguration},
@@ -273,25 +274,53 @@ pub(super) fn mutate(db: &Connection, request: &CatalogRequest) -> Result<()> {
         policy.as_ref() == &after && *work_operation == operation_id,
         "source policy job differs from reviewed canonical transition"
     );
+    admit(
+        db,
+        &ConfigurationWork {
+            engine: *engine_identity,
+            request: configuration.as_ref().clone(),
+        },
+        (request.caller, &request.key),
+        *expected_source_revision,
+        *expected_policy_epoch,
+    )?;
+    super::super::watch::ensure_row(db, index.backing.binding)?;
+    ensure!(db.execute("UPDATE service_watch SET configuration_epoch=configuration_epoch+1,roots_observed=0,native_roots=0,backend=CASE WHEN enabled=1 THEN 'periodic_fallback' ELSE 'disabled' END,failure='metadata_unavailable' WHERE project=?1 AND configuration_epoch<9223372036854775807",[index.backing.binding.to_string()])? == 1,
+        "source policy watcher revision exhausted");
+    Ok(())
+}
+
+/// Store the accepted policy, its fence and its one job. An index job of this
+/// index waits until that job is done.
+fn admit(
+    db: &Connection,
+    work: &ConfigurationWork,
+    (caller, key): (Incarnation, &RequestKey),
+    source_revision: CatalogRevision,
+    previous_epoch: u64,
+) -> Result<Sha256Digest> {
+    let ProjectConfiguration::ApplySourcePolicy {
+        policy,
+        operation_id,
+    } = &work.request.configuration
+    else {
+        anyhow::bail!("source policy configuration missing");
+    };
     super::record_policy_contract(db)?;
     super::super::jobs::require_request_capacity(db)?;
-    let work = ConfigurationWork {
-        engine: *engine_identity,
-        request: configuration.as_ref().clone(),
-    };
     let job = super::super::jobs::insert_new_job(
         db,
-        index.backing.binding,
-        request.caller,
-        &request.key,
+        policy.owner_binding,
+        caller,
+        key,
         JobKind::Configure,
-        Some(&work),
+        Some(work),
     )?;
-    super::super::jobs::insert_request_receipt(db, request.caller, &request.key, job)?;
+    super::super::jobs::insert_request_receipt(db, caller, key, job)?;
     let value = PolicySnapshot {
         schema: 1,
-        operation_id,
-        policy: after,
+        operation_id: *operation_id,
+        policy: policy.as_ref().clone(),
         job,
         application: None,
         application_job: None,
@@ -300,11 +329,47 @@ pub(super) fn mutate(db: &Connection, request: &CatalogRequest) -> Result<()> {
     let digest = value.policy.identity()?;
     write_snapshot(db, &value)?;
     ensure!(db.execute("UPDATE index_definitions SET policy_epoch=?1,policy_digest=?2 WHERE id=?3 AND source_revision=?4 AND policy_epoch=?5",
-        params![i64::try_from(value.policy.epoch.get())?,digest.to_string(),id.to_string(),i64::try_from(expected_source_revision.get())?,i64::try_from(*expected_policy_epoch)?])? == 1,
+        params![i64::try_from(value.policy.epoch.get())?,digest.to_string(),value.policy.index_id.to_string(),i64::try_from(source_revision.get())?,i64::try_from(previous_epoch)?])? == 1,
         "source policy review changed");
-    super::super::watch::ensure_row(db, index.backing.binding)?;
-    ensure!(db.execute("UPDATE service_watch SET configuration_epoch=configuration_epoch+1,roots_observed=0,native_roots=0,backend=CASE WHEN enabled=1 THEN 'periodic_fallback' ELSE 'disabled' END,failure='metadata_unavailable' WHERE project=?1 AND configuration_epoch<9223372036854775807",[index.backing.binding.to_string()])? == 1,
-        "source policy watcher revision exhausted");
+    Ok(job)
+}
+
+/// The first policy of a folder that was added with exclusions. The caller's
+/// transaction also makes the folder ready, so there is no moment in which an
+/// index job could read an excluded file.
+pub(super) fn admit_setup(
+    db: &Connection,
+    receipt: &IndexSetupReceipt,
+    work: Option<&ConfigurationWork>,
+) -> Result<()> {
+    let admission = receipt
+        .completion
+        .as_ref()
+        .and_then(|completion| completion.exclusions.as_ref());
+    let (admission, work) = match (admission, work) {
+        (None, None) => return Ok(()),
+        (Some(admission), Some(work)) => (admission, work),
+        _ => anyhow::bail!("index setup exclusions lack their policy job"),
+    };
+    ensure!(
+        setup_policy_configuration(
+            &receipt.request,
+            &receipt.source_ids,
+            work.request.incarnation,
+            work.request.settings,
+        )?
+        .as_ref()
+            == Some(&work.request),
+        "source policy job differs from the reviewed setup"
+    );
+    let job = admit(
+        db,
+        work,
+        (receipt.request.caller, &receipt.request.key),
+        receipt.source_revision,
+        0,
+    )?;
+    ensure!(job == admission.job, "index setup names another policy job");
     Ok(())
 }
 
@@ -337,6 +402,21 @@ pub(in crate::service::registry) fn require_claim(
             && current.policy == **policy,
         "source policy job differs from exact admitted operation"
     );
+    if let Some(receipt) = super::setup::completed(db, *operation_id)? {
+        ensure!(
+            receipt.index_id == policy.index_id
+                && setup_policy_configuration(
+                    &receipt.request,
+                    &receipt.source_ids,
+                    work.request.incarnation,
+                    work.request.settings,
+                )?
+                .as_ref()
+                    == Some(&work.request),
+            "source policy job differs from the setup that admitted it"
+        );
+        return Ok(true);
+    }
     let parent:Option<(String,Vec<u8>)> = db.query_row("SELECT stage,substr(payload,1,16385) FROM index_operation_receipts WHERE id=?1 AND kind='catalog_management_fenced'", [operation_id.to_string()], |row|Ok((row.get(0)?,row.get(1)?))).optional()?;
     let (stage, bytes) = parent.context("source policy native fence unavailable")?;
     ensure!(

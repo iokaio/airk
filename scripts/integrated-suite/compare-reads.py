@@ -1,24 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare retained CLI and I3 bodies and sample the installed MCP transport."""
+"""Compare retained read replies of the command line, the browser and the editor."""
 
 from copy import deepcopy
 import json
-import math
 from pathlib import Path
 import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from combined_evidence import HEADER_REFERENCE, HEADER_SCHEMA, header_templates, member_result  # noqa: E402
-from http_fixture import (  # noqa: E402
-    McpClient,
-    is_read_refusal,
-    parity_envelope,
-    parity_value,
-    read_endpoint,
-    scope_value,
-    validate_native_identity,
-)
+from http_fixture import parity_value  # noqa: E402
 
 
 def load(path):
@@ -144,57 +135,6 @@ def cli_comparison_copy(raw):
     return parity_value(value)
 
 
-SCORING_META = "airk.workbench.search-scoring/1"
-
-
-def normalize_upgrade_scoring(envelope):
-    scoring = (envelope.get("_meta") or {}).get(SCORING_META)
-    if not isinstance(scoring, dict) or scoring.get("state") != "scored":
-        return
-    if not isinstance(scoring.get("profile_sha256"), str):
-        raise ValueError("Scored Search did not advertise a profile digest.")
-    owner_digest(scoring, "profile_sha256")
-    count = scoring["ordinary_count"]
-    ranks = [row["ordinary_rank"] for row in scoring["scored"]]
-    if (type(count) is not int or not all(type(rank) is int and 1 <= rank <= count for rank in ranks)
-            or len(set(ranks)) != len(ranks)):
-        raise ValueError("Search scoring does not refer to distinct retained ordinary ranks.")
-    for row in scoring["scored"]:
-        score = row.get("score")
-        if type(score) not in (int, float) or not math.isfinite(score):
-            raise ValueError("Search scoring omitted a finite score for a retained rank.")
-        row["score"] = "<score-for-profile>"
-
-
-def upgrade_comparison_copy(envelope):
-    """Compare one read before and after an upgrade or service restart.
-
-    The scope fingerprint and the saved-source verification digests hash the
-    in-memory grant, which carries the service instance and grant nonce
-    (`SelectionScopeRef`), so a new service draws new values for an unchanged
-    scope. They keep their digest-shape check and become the same owner
-    placeholder as in text mode. Selection identity, catalog revision,
-    members, publication and results stay exact.
-    """
-    value = parity_envelope(envelope)
-    if isinstance(value, dict):
-        normalize_upgrade_scoring(value)
-    for block in value.get("content", []) if isinstance(value, dict) else []:
-        if isinstance(block, dict) and isinstance(block.get("text"), dict):
-            normalize_cli_member(block["text"])
-    if isinstance(value, dict) and isinstance(value.get("structuredContent"), dict):
-        normalize_cli_member(value["structuredContent"])
-    return value
-
-
-def check_same(paths):
-    before, after = (upgrade_comparison_copy(load(path)) for path in paths)
-    if before != after:
-        differences = ", ".join(difference_paths(before, after))
-        raise ValueError(f"Complete result changed across upgrade at: {differences}")
-    print("Complete results match across upgrade after timing and read-owner normalization.")
-
-
 def difference_paths(left, right, path=""):
     if isinstance(left, dict) and isinstance(right, dict):
         for key in sorted(left.keys() | right.keys()):
@@ -217,126 +157,6 @@ def check_text(argv):
     if differences:
         raise ValueError("Native bodies differ at: " + ", ".join(differences))
     print("Complete native bodies match after read-owner and timing normalization.")
-
-
-def search_citations(envelope):
-    """Return the ordered citation identity visible in a scored CLI or browser read."""
-    payload = body(envelope)
-    if envelope.get("isError") or payload.get("error"):
-        raise ValueError("Search did not complete successfully.")
-    if payload.get("schema") == "airk.combined-read/1":
-        hits = []
-        for ranked in payload["ranking"]:
-            value = payload
-            pointer = ranked["result_pointer"]
-            if not pointer.startswith("/"):
-                raise ValueError("Search rank has an invalid result pointer.")
-            for part in pointer[1:].split("/"):
-                key = part.replace("~1", "/").replace("~0", "~")
-                value = value[int(key)] if isinstance(value, list) else value[key]
-            origin = ranked.get("origin") or {}
-            reference = origin.get("publication_ref", {}).get("member")
-            publication = origin.get("publication") or ranked.get("publication")
-            if reference is not None:
-                publication = payload["publication_vector"]["members"][reference]["publication"]
-            hits.append((value, publication or {}))
-    else:
-        hits = [(row, payload.get("publication") or {}) for row in payload["hits"]]
-    scoring = (envelope.get("_meta") or {}).get(SCORING_META, {})
-    if scoring.get("state") == "scored":
-        positions = [row["ordinary_rank"] - 1 for row in scoring["scored"]]
-        if len(set(positions)) != len(positions) or not all(0 <= pos < len(hits) for pos in positions):
-            raise ValueError("Search scoring does not refer to the retained ordinary ranks.")
-        positions += [pos for pos in range(len(hits)) if pos not in positions]
-        hits = [hits[pos] for pos in positions]
-    return [
-        (citation["path"], citation["start_line"], citation["end_line"],
-         citation.get("content_hash"), citation.get("source_revision") or
-         (publication.get("token") if isinstance(publication, dict) else publication))
-        for hit, publication in hits
-        for citation in [hit["citation"]]
-    ]
-
-
-def check_health(paths):
-    before, after = (parity_envelope(load(path)) for path in paths)
-    uptimes = [reply.pop("uptime_ms") for reply in (before, after)]
-    if not all(type(value) is int and value >= 0 for value in uptimes) or uptimes[0] > uptimes[1]:
-        raise ValueError("Health observations have invalid or decreasing uptime.")
-    if before != after:
-        raise ValueError("Health observations differ after normalizing timing.")
-    print("Complete health observations match after timing normalization.")
-
-
-def check_citations(paths):
-    left, right = (search_citations(load(path)) for path in paths)
-    if left != right:
-        raise ValueError(f"Ordered citation path, lines, hash or revision differ ({len(left)} CLI, {len(right)} browser).")
-    print(f"Ordered citation path, lines, hash and revision match ({len(left)} citations).")
-
-
-def workbench_search_copy(envelope, owner):
-    """Compare the canonical Search page before human presentation ordering."""
-    payload = body(envelope)
-    if envelope.get("isError") or payload.get("schema") != "airk.combined-read/1":
-        raise ValueError("Search did not return a successful combined page.")
-    value = json.loads(json.dumps(envelope))
-    selection = payload["selection"]["selection"]
-    if selection["owner"] != owner:
-        raise ValueError(f"Search did not use its expected {owner} selection.")
-    meta = value.get("_meta", {})
-    if SCORING_META in meta:
-        annotation = meta.pop(SCORING_META)
-        if owner != "admin":
-            raise ValueError("Ordinary agent Search returned human scoring metadata.")
-        if annotation["scope"] != selection:
-            raise ValueError("Browser scoring identifies a different search selection.")
-        if annotation["state"] == "scored":
-            if annotation["ordinary_count"] != len(payload["ranking"]):
-                raise ValueError("Browser scoring counts a different set of ordinary hits.")
-            search_citations(envelope)  # Verify the annotated ranks refer to the canonical page.
-        elif annotation["state"] != "ordinary" or not annotation.get("reason"):
-            raise ValueError("Browser scoring omitted its ordinary retrieval reason.")
-        if not meta:
-            value.pop("_meta")
-    bodies = []
-    for block in value["content"]:
-        if block.get("type") == "text":
-            block["text"] = json.loads(block["text"])
-            bodies.append(block["text"])
-    if "structuredContent" in value:
-        bodies.append(value["structuredContent"])
-    for raw in bodies:
-        materialize_headers(raw)
-        normalize_combined_cursor(raw)
-        combined = raw["selection"]
-        combined["selection"]["owner"] = "<read-owner-plane>"
-        owner_digest(combined["selection"], "scope_identity")
-        owner_digest(combined, "identity")
-        for member in raw["members"]:
-            member_body = member.get("result") or {}
-            scope = member_body.get("structuredContent", member_body).get("scope_observation")
-            if scope:
-                member_selection = scope["selection"]
-                if member_selection != selection:
-                    raise ValueError("A Search member used a different selection.")
-                member_selection["owner"] = "<read-owner-plane>"
-                owner_digest(member_selection, "scope_identity")
-        normalized = cli_comparison_copy(raw)
-        raw.clear()
-        raw.update(normalized)
-    return parity_value(value)
-
-
-def check_workbench_search(paths):
-    from itertools import islice
-
-    cli, browser = (workbench_search_copy(load(path), owner)
-                    for path, owner in zip(paths, ("agent", "admin"), strict=True))
-    differences = list(islice(difference_paths(cli, browser), 12))
-    if differences:
-        raise ValueError("Complete ordinary Search results differ at: " + ", ".join(differences))
-    print("Complete ordinary Search results match across agent and browser selections.")
 
 
 def public_data(document):
@@ -465,123 +285,11 @@ def check_evidence_text(argv):
     print("The text form shows every result, place and passage of the JSON reply, and nothing else.")
 
 
-READ_PLANES = {"agent", "admin", "window"}
-
-
-def plane_neutral_body(body):
-    """Neutralize the read-owner plane identity of one complete read body.
-
-    Each transport admits a read under its own selection owner plane
-    (`SelectionOwnerKind`: W4 window, A2 admin, U105 open agent; see
-    crates/airk-core/src/scope_records.rs and the A2 grant in
-    crates/airk-https/src/admin_plane/CONTRACT.md). The plane, the plane's
-    `scope_identity` and the scope fingerprint over that grant are owner
-    identities, normalized exactly as the reviewed native parity check does
-    (crates/airk-cli/tests/combined_reads/management_evidence.rs
-    `owner_neutral`). The open route's `read_scope` is the scope-resolution
-    observation that route adds (U110, open_reads.rs `with_scope`); per
-    docs/product/interfaces/read-interface-parity.md such interface-added scope observations are
-    retained when present and distinguished from indexed evidence, so it must
-    name exactly the read's members before it is set aside. Members,
-    memberships, revisions, publication and results stay exact.
-    """
-    if not isinstance(body, dict):
-        return
-    scope = body.get("scope_observation")
-    if isinstance(scope, dict) and scope.get("schema") == 1:
-        selection = scope.get("selection") or {}
-        if selection.get("owner") not in READ_PLANES:
-            raise ValueError("Scope observation names an unknown read owner plane.")
-        selection["owner"] = "<read-owner-plane>"
-        owner_digest(selection, "scope_identity")
-        owner_digest(scope, "fingerprint")
-    if "read_scope" in body:
-        read_scope = body.pop("read_scope")
-        members = sorted(member["index_id"] for member in (scope or {}).get("members", []))
-        if not isinstance(read_scope, dict) or sorted(read_scope.get("index_ids") or []) != members:
-            raise ValueError("The open route's read_scope does not name the read's member indexes.")
-
-
-def plane_neutral(envelope):
-    value = parity_envelope(envelope)
-    bodies = [block.get("text") for block in value.get("content", []) if isinstance(block, dict)]
-    bodies.append(value.get("structuredContent"))
-    selections = [dict(body["scope_observation"]["selection"]) for body in bodies
-                  if isinstance(body, dict) and isinstance(body.get("scope_observation"), dict)]
-    # The scoring disclosure repeats the read's selection observation; it must
-    # be that same observation before both are neutralized.
-    scoring = ((value.get("_meta") or {}).get(SCORING_META) or {}).get("scope")
-    if isinstance(scoring, dict):
-        if not selections or any(scoring != selection for selection in selections):
-            raise ValueError("The scoring disclosure names a different selection than the read.")
-        scoring["owner"] = "<read-owner-plane>"
-        owner_digest(scoring, "scope_identity")
-    for body in bodies:
-        plane_neutral_body(body)
-    return value
-
-
-def check_routes(cli_envelope, i3_envelope, mcp_envelope):
-    """CLI and I3 answer alike; loopback MCP refuses evidence until T15 protects it."""
-    for reply in (cli_envelope, i3_envelope):
-        if reply.get("isError") or not reply.get("content"):
-            raise ValueError("The CLI or I3 omitted a successful result.")
-        body = reply.get("structuredContent") or json.loads(reply["content"][0]["text"])
-        if body.get("schema") != "airk.agent.find/2" or not body["result"]["output"]["results"]:
-            raise ValueError("The CLI or I3 returned no Find results.")
-    if plane_neutral(i3_envelope) != plane_neutral(cli_envelope):
-        raise ValueError("Complete result differs from CLI for I3")
-    if not is_read_refusal(mcp_envelope):
-        raise ValueError("Loopback MCP did not answer the evidence read with the fixed refusal alone.")
-
-
-def check_parity(argv):
-    control, health, cli, admin = argv
-    saved = load(admin)
-    endpoint = read_endpoint(control)
-    validate_native_identity(endpoint, load(health)["observation"])
-    scope = (scope_value(index_set_ids=[saved["project_id"]]) if saved.get("project_id")
-             else scope_value(index_ids=[saved["index_id"]]))
-    client = McpClient(endpoint, control, timeout=25, scope=scope)
-    try:
-        initialize = {
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-11-25", "capabilities": {},
-                "clientInfo": {"name": "airk-installed-suite", "version": "1"},
-            },
-        }
-        client.send(initialize)
-        client.receive(1)
-        client.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        request = {
-            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": saved.get("mcp_tool", saved["tool"]), "arguments": saved["arguments"]},
-        }
-        client.send(request)
-        received = client.receive(2)
-    finally:
-        client.close()
-    cli_envelope = load(cli)
-    i3_envelope = saved["i3"]["body"]["result"]["result"]
-    mcp_envelope = received["result"]
-    print(json.dumps({
-        "request": client.with_scope(request), "reply": received,
-        "normalizer": "scripts/integrated-suite/compare-reads.py:plane_neutral",
-    }), flush=True)
-    check_routes(cli_envelope, i3_envelope, mcp_envelope)
-
-
 if __name__ == "__main__":
     mode, *paths = sys.argv[1:]
     if mode == "text" and len(paths) == 2:
         try:
             check_text(paths)
-        except (KeyError, OSError, TypeError, ValueError) as error:
-            raise SystemExit(str(error)) from None
-    elif mode == "same" and len(paths) == 2:
-        try:
-            check_same(paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
     elif mode == "evidence" and len(paths) == 3:
@@ -594,30 +302,5 @@ if __name__ == "__main__":
             check_evidence_text(paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
-    elif mode == "health" and len(paths) == 2:
-        try:
-            check_health(paths)
-        except (KeyError, OSError, TypeError, ValueError) as error:
-            raise SystemExit(str(error)) from None
-    elif mode == "citations" and len(paths) == 2:
-        try:
-            check_citations(paths)
-        except (IndexError, KeyError, OSError, TypeError, ValueError) as error:
-            raise SystemExit(str(error)) from None
-    elif mode == "workbench-search" and len(paths) == 2:
-        try:
-            check_workbench_search(paths)
-        except (KeyError, OSError, TypeError, ValueError) as error:
-            raise SystemExit(str(error)) from None
-    elif mode == "parity" and len(paths) == 4:
-        try:
-            check_parity(paths)
-        except (KeyError, OSError, TypeError, ValueError) as error:
-            raise SystemExit(str(error)) from None
     else:
-        raise SystemExit(
-            "Expected text TEXT JSON, same BEFORE AFTER, "
-            "evidence NAME CLI BROWSER, evidence-text TEXT JSON, "
-            "health CLI BROWSER, citations CLI BROWSER, workbench-search CLI BROWSER "
-            "or parity CONTROL HEALTH CLI ADMIN."
-        )
+        raise SystemExit("Expected text TEXT JSON, evidence NAME CLI BROWSER or evidence-text TEXT JSON.")

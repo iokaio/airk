@@ -25,7 +25,7 @@ POSITIVE=re.compile(r'[1-9][0-9]*')
 # Product screenshots published beside release.json from 1.9.0. They are listing
 # media for the downloads page and the Marketplace README, not packages, so
 # release.json's asset inventory and digests stay unchanged; SHA256SUMS covers them.
-SCREENSHOTS=('airk-admin-web.png','airk-workbench-web.png','airk-workbench-vscode.png','airk-workbench-console.png')
+SCREENSHOTS=('airk-admin-web.png','airk-workbench-web.png','airk-workbench-vscode.png','airk-admin-vscode.png')
 SCREENSHOT_VERSION=(1,9,0)
 RECORD_FILES=('release.json','release-notes.md','SHA256SUMS')
 # From 1.9.0 the Marketplace README and the GitHub release notes show the

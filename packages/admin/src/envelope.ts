@@ -9,7 +9,9 @@ export type ParsedResponse =
   | { kind: 'ok'; status: number; envelope: SuccessEnvelope }
   | { kind: 'failed'; status: number; envelope: FailureEnvelope }
   /** No envelope: network failure, or hyper's bare 431/400 (review L5). */
-  | { kind: 'transport'; status: number | null; message: string };
+  | { kind: 'transport'; status: number | null; message: string;
+      /** The time that the request itself allows had passed. The service then ends the connection without a word. */
+      expired?: true };
 
 function isErrorBody(value: unknown): value is ErrorBody {
   if (typeof value !== 'object' || value === null) return false;

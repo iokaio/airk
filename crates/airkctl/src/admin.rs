@@ -10,6 +10,7 @@ use airk_core::{
     service::{ControlMethod, ControlResponse},
     service_http::EndpointDescriptor,
 };
+use airk_ipc::http_access::Opening;
 use std::{ffi::OsString, path::Path};
 
 fn failed(code: &str, message: &str) -> ErrorLine {
@@ -124,14 +125,16 @@ fn browse(url: &str) -> Result<(), ErrorLine> {
     }
 }
 
-/// Open `path` through a one-time entry address. `false` means the private
+/// Open `path` through a one-time entry address. `opening` is what the Workbench
+/// shows first; it goes to the service and not into the address. `false` means the private
 /// pipe fixture took that address instead of the desktop.
 pub(crate) fn open(
     control: &Path,
     endpoint: &EndpointDescriptor,
     path: &str,
+    opening: Option<&Opening>,
 ) -> Result<bool, ErrorLine> {
-    let entry = browser_entry(control, endpoint, path)?;
+    let entry = browser_entry(control, endpoint, path, opening)?;
     #[cfg(all(windows, debug_assertions, feature = "test-support"))]
     if FIXTURE_BROWSER_ENTRY.load(std::sync::atomic::Ordering::Relaxed) {
         use std::io::Write;
@@ -175,12 +178,13 @@ fn browser_entry(
     control: &Path,
     endpoint: &EndpointDescriptor,
     path: &str,
+    opening: Option<&Opening>,
 ) -> Result<String, ErrorLine> {
     local_desktop(
         |name| std::env::var_os(name),
         cfg!(all(unix, not(target_os = "macos"))),
     )?;
-    launch::url(control, endpoint, path)
+    launch::url(control, endpoint, path, opening)
 }
 
 /// Exercise the CLI launch proof and HTTP admission with a fixture-owned client.
@@ -190,7 +194,7 @@ pub fn browser_entry_for_fixture(
     version: &str,
     path: &str,
 ) -> Result<String, ErrorLine> {
-    launch::url(control, &endpoint(control, version)?, path)
+    launch::url(control, &endpoint(control, version)?, path, None)
 }
 
 #[cfg(test)]

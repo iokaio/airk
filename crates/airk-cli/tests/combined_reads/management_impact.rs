@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Live review and agent facts through the I4-owned service and real I1 and I3 boundaries.
+//! Live review and agent facts through the I4-owned service, in a window and in native Admin.
 use super::super::*;
 use airk_core::{
     agent_assist::settings::{SettingChange, SettingsApply},
     scoped_reads::{ScopeObservation, SelectionOwnerKind},
     service::ToolResponseMode,
-    service_http::EndpointDescriptor,
 };
-use bytes::Bytes;
 use common::i4_fixture::{I4Fixture, I4Service};
-use http_body_util::{BodyExt, Full};
-use hyper::client::conn::http1;
-use hyper_util::rt::TokioIo;
 
 const PATTERN: &str = "workbench.review.testPathPattern";
 
@@ -81,59 +76,36 @@ fn management_impact_compares_live_i4_transports() -> Result<()> {
 
 struct Transports<'a> {
     control: &'a Path,
-    project: QueryProjectId,
     window: pipe::Window,
-    endpoint: &'a EndpointDescriptor,
+    admin: pipe::NativeAdmin,
+    /// The envelope of the grant that `admin` holds.
+    grant: Value,
 }
 
 impl<'a> Transports<'a> {
     async fn new(
         fixture: &'a Fixture,
-        endpoint: &'a EndpointDescriptor,
         project: QueryProjectId,
         indexes: Vec<IndexId>,
     ) -> Result<Self> {
         let control = &fixture.control;
         let window = pipe::open_window(control, "Impact fixture", indexes, vec![project]).await?;
+        let mut admin = pipe::NativeAdmin::open(control).await?;
+        let grant = admin
+            .select(&serde_json::to_value(&window.selection)?)
+            .await?;
+        ensure!(grant["ok"] == true, "native Admin scope: {grant}");
         Ok(Self {
             control,
-            project,
             window,
-            endpoint,
+            admin,
+            grant,
         })
     }
 
-    async fn request(&self, operation: &str, input: &Value) -> Result<Value> {
-        let token = airk_ipc::http_access::load(self.control, self.endpoint)?;
-        let port = self.endpoint.url.port();
-        let host = format!("127.0.0.1:{port}");
-        let peer = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-        let (mut client, connection) = http1::handshake(TokioIo::new(peer)).await?;
-        let connection = tokio::spawn(connection);
-        let reply = client
-            .send_request(
-                hyper::Request::post(format!(
-                    "/admin/api/v1/spaces/{}/call/{operation}",
-                    self.project
-                ))
-                .header("host", &host)
-                .header("origin", format!("http://{host}"))
-                .header("authorization", format!("Bearer {token}"))
-                .header("x-airk-request", "1")
-                .header("content-type", "application/json")
-                .body(Full::new(Bytes::from(input.to_string())))?,
-            )
-            .await?;
-        let status = reply.status();
-        let envelope: Value =
-            serde_json::from_slice(&reply.into_body().collect().await?.to_bytes())?;
-        drop(client);
-        connection.await??;
-        ensure!(
-            status.is_success() && envelope["ok"] == true && envelope["operation"] == operation,
-            "I3 {operation} refused: {envelope}"
-        );
-        Ok(envelope["result"].clone())
+    async fn close(self) -> Result<()> {
+        self.admin.close().await?;
+        pipe::close_window(self.control, &self.window).await
     }
 
     async fn observe(
@@ -143,10 +115,10 @@ impl<'a> Transports<'a> {
         disabled: bool,
         receipts: &mut Vec<Value>,
     ) -> Result<Value> {
-        let input = json!({"selection":self.window.selection,"method":{"tools_call":{
+        let input = json!({"tools_call":{
             "tool":tool,"arguments":args,"selection":"admin","response_mode":"full","usage_client":"unknown"
-        }}});
-        let browser = self.request("search.call", &input).await?;
+        }});
+        let admin = self.admin.call("search.call", &input).await?["result"].clone();
         let native = crate::common::registry::request(
             self.control,
             ControlMethod::ToolsCall {
@@ -166,17 +138,17 @@ impl<'a> Transports<'a> {
             );
         };
         receipts.push(
-            json!({"operation":tool,"arguments":args,"browser_request":input,"browser":browser,"native":native}),
+            json!({"operation":tool,"arguments":args,"admin_request":input,"admin":admin,"native":native}),
         );
         ensure!(
-            browser["status"] == "tool_result",
-            "{tool} I3 denied: {browser}"
+            admin["status"] == "tool_result",
+            "{tool} native Admin refused: {admin}"
         );
         if disabled {
             assert_eq!(body(&native)?["error"]["code"], "tool_disabled", "{native}");
         }
         let expected = comparison(&native, SelectionOwnerKind::Window)?;
-        let actual = comparison(&browser["result"], SelectionOwnerKind::Admin)?;
+        let actual = comparison(&admin["result"], SelectionOwnerKind::Admin)?;
         if let Some(difference) = first_difference(
             &expected["structuredContent"],
             &actual["structuredContent"],
@@ -184,7 +156,7 @@ impl<'a> Transports<'a> {
         )
         .or_else(|| first_difference(&expected, &actual, ""))
         {
-            anyhow::bail!("{tool} I3 differs at {difference}");
+            anyhow::bail!("{tool} native Admin differs at {difference}");
         }
         Ok(native)
     }
@@ -380,14 +352,7 @@ async fn settings(control: &Path, key: &str, value: Value, refusal: Option<&str>
 
 async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Value>) -> Result<()> {
     assert_eq!(fixture.control, service.installation().control);
-    let http = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
-    let mut read = Transports::new(
-        fixture,
-        &http.endpoint,
-        fixture.projects[2],
-        vec![fixture.indexes[2]],
-    )
-    .await?;
+    let mut read = Transports::new(fixture, fixture.projects[2], vec![fixture.indexes[2]]).await?;
     for (tool, key, args) in [
         (
             "covering_tests",
@@ -487,11 +452,10 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
     assert_eq!(tests["files"][0]["reads"].as_array().unwrap().len(), 2);
     assert_eq!(tests["files"][1]["test_candidate"], true);
     assert_eq!(tests["tests_executed"], 0);
-    let mut retained = Vec::new();
     for (view, input) in [("impact", manual), ("impact", diff), ("impact", editor)] {
         let args = json!({"view":view,"input":input});
         let result = read
-            .observe("review_changes", args.clone(), false, receipts)
+            .observe("review_changes", args, false, receipts)
             .await?;
         let report = impact_body(&result)?;
         assert_eq!(report["test_path_pattern"], r"_spec\.ts$");
@@ -506,7 +470,6 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
         assert_eq!(report["files"][0]["change"]["dirty"], editor);
         assert_eq!(report["files"][0]["change"]["staged"], editor);
         assert_eq!(report["files"][0]["change"]["unstaged"], editor);
-        retained.push(json!({"request":args,"response":result}));
     }
     let paths = (0..16)
         .map(|n| format!("api/paged_{n:02}.md"))
@@ -529,19 +492,6 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
             report["files"].as_array().unwrap().len(),
             if offset == 0 { 16 } else { 2 }
         );
-    }
-    for selection in [
-        json!({"mode":"complete"}),
-        json!({"mode":"subset","filter":"","rows":["1:/files/1"]}),
-    ] {
-        for format in ["json", "markdown"] {
-            let input = json!({"schema":"airk.workbench.export-request/1","kind":"evidence","format":format,
-                "selection":selection, "pages":retained});
-            let web = read.request("workbench.result.export", &input).await?;
-            let document = web["document"].as_str().context("I3 export bytes")?;
-            assert!(document.contains("api/probe.rs"), "{document}");
-            receipts.push(json!({"export_request":input,"document":web["document"]}));
-        }
     }
     let owner = airk_service::workbench_records::bind(&fixture.control)?;
     let mut event = airk_core::workbench_records::TrailEvent::decode(
@@ -568,10 +518,9 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
     );
     let root = Path::new(&fixture.registrations[2].root);
     assert!(!root.join("test-executed").try_exists()?);
-    pipe::close_window(&fixture.control, &read.window).await?;
+    read.close().await?;
     let mut partial = Transports::new(
         fixture,
-        &http.endpoint,
         fixture.projects[0],
         vec![fixture.indexes[0], fixture.indexes[1]],
     )
@@ -618,8 +567,7 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
         receipts
             .push(json!({"open_related_arguments":args,"public":open_mcp,"open_native":open_pipe}));
     }
-    pipe::close_window(&fixture.control, &partial.window).await?;
-    Ok(())
+    partial.close().await
 }
 
 async fn verify_screen_context(
@@ -632,28 +580,21 @@ async fn verify_screen_context(
         EvidenceDraft, ScreenOperation, TurnDraft, TurnOutcome, freeze_turn,
     };
 
-    let browser = read
-        .request(
-            "workbench.scope",
-            &serde_json::to_value(&read.window.selection)?,
-        )
-        .await?;
-    let browser_scope: Sha256Digest =
-        serde_json::from_value(browser["selection"]["scope_identity"].clone())?;
-    let browser_read = receipts.last().context("live comparison receipt")?;
+    let admin_scope: Sha256Digest =
+        serde_json::from_value(read.grant["result"]["scope_identity"].clone())?;
+    let admin_read = receipts.last().context("live comparison receipt")?;
     assert_eq!(
-        browser_read.pointer(
-            "/browser/result/structuredContent/scope_observation/selection/scope_identity"
-        ),
-        Some(&json!(browser_scope))
+        admin_read
+            .pointer("/admin/result/structuredContent/scope_observation/selection/scope_identity"),
+        Some(&json!(admin_scope))
     );
     let editor_scope = read.window.scope_identity;
-    assert_eq!(browser_scope, editor_scope);
+    assert_eq!(admin_scope, editor_scope);
     let item_id = Incarnation::from_bytes([41; 16]);
     let text = serde_json::to_string_pretty(screen)?;
     let mut draft = TurnDraft {
         revision: Incarnation::from_bytes([42; 16]),
-        read_scope_id: browser_scope,
+        read_scope_id: admin_scope,
         destination: "I4 preparation only".into(),
         prompt: "Inspect the covering tests.".into(),
         history: vec![],
@@ -663,7 +604,7 @@ async fn verify_screen_context(
         evidence: vec![EvidenceDraft::screen(
             item_id,
             ScreenOperation::CoveringTests,
-            browser_scope,
+            admin_scope,
             text.clone(),
         )?],
     };
@@ -671,14 +612,14 @@ async fn verify_screen_context(
     let TurnOutcome::Ready { request, receipt } =
         freeze_turn(&draft, draft.revision, packet_id).outcome
     else {
-        anyhow::bail!("live Browser screen scope did not prepare");
+        anyhow::bail!("live native Admin screen scope did not prepare");
     };
     request.validate_with_origins(|_| false)?;
     assert_eq!(receipt.included_item_ids, [item_id]);
     let attachment: Value = serde_json::from_slice(request.attachment_bytes())?;
     assert_eq!(
         attachment["items"][0]["origin"]["screen_context"]["read_scope_id"],
-        json!(browser_scope)
+        json!(admin_scope)
     );
     let different = pipe::open_window(
         read.control,
@@ -688,7 +629,7 @@ async fn verify_screen_context(
     )
     .await?;
     draft.read_scope_id = different.scope_identity;
-    assert_ne!(draft.read_scope_id, browser_scope);
+    assert_ne!(draft.read_scope_id, admin_scope);
     assert!(matches!(
         freeze_turn(&draft, draft.revision, packet_id).outcome,
         TurnOutcome::Blocked { .. }
@@ -709,8 +650,8 @@ async fn verify_screen_context(
     request.validate_with_origins(|_| false)?;
     assert_eq!(receipt.included_item_ids, [item_id]);
     receipts.push(
-        json!({"screen_context_browser_scope":browser,"screen_context_window_receipt":receipt,
-        "rebound_browser_item":"refused"}),
+        json!({"screen_context_admin_scope":read.grant,"screen_context_window_receipt":receipt,
+        "rebound_admin_item":"refused"}),
     );
     Ok(())
 }

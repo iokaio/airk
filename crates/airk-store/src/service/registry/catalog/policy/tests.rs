@@ -936,6 +936,7 @@ fn retirement_materializes_a_pending_deny_and_preserves_its_exact_status_job() -
     };
     apply(&mut registry, &retire)?;
     assert_eq!(registry.job(before.job)?.state, JobState::Canceled);
+    super::super::fixture::purge(&mut registry, id)?;
     let mut complete = false;
     for _ in 0..8 {
         if registry.purge_removed_project_turn(registration.binding)? {

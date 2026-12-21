@@ -1,7 +1,7 @@
 # Workbench v2 Help and skills plan
 
 **Proposal · WB-4-HELP, step 1 · 2 December 2026.** The
-[native Help contract](../../../crates/airk-mcp/src/help/CONTRACT.md#workbench-v2-help-proposal)
+[native Help contract](../../../crates/airk-mcp/src/help/CONTRACT.md)
 defines the release boundary. This plan proposes content and acceptance
 cases for review at base `9ec34f593161b8a6268ceaef6ed4f3f8488a40fb`. It
 uses the [Phase 0 inventory](phase0/surface-inventory.md#62-native-help-topics-cratesairk-mcpsrchelp-and-vs-code-explorer-help-packagesvscodesrcexplorerhelp),

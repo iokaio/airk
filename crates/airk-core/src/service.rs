@@ -193,6 +193,11 @@ pub enum ControlMethod {
     CatalogIndexSetupDraft {
         selection: crate::catalog_setup::IndexSetupSelection,
     },
+    /// Reviews another storage folder for an existing index. The reply is a
+    /// `CatalogIndexSetupDraft`, applied and recovered as one.
+    CatalogIndexMoveDraft {
+        selection: crate::catalog_setup::IndexMoveSelection,
+    },
     CatalogIndexSetupApply {
         draft: crate::catalog_setup::IndexSetupDraft,
     },
@@ -638,6 +643,7 @@ impl ControlMethod {
             | Self::CatalogIndexRetirementEvidence { .. }
             | Self::CatalogSourceChangeResolve { .. }
             | Self::CatalogIndexSetupDraft { .. }
+            | Self::CatalogIndexMoveDraft { .. }
             | Self::CatalogIndexSetupApply { .. }
             | Self::CatalogIndexSetupReceipt { .. }
             | Self::CatalogPreview { .. }
@@ -891,6 +897,7 @@ impl ControlMethod {
                 | Self::CatalogPolicyResumeReceipt { .. }
                 | Self::CatalogIndexRetirementEvidence { .. }
                 | Self::CatalogIndexSetupDraft { .. }
+                | Self::CatalogIndexMoveDraft { .. }
                 | Self::CatalogIndexSetupReceipt { .. }
                 | Self::Job { .. }
                 | Self::RequestReceipt { .. }

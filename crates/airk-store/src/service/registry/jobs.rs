@@ -237,6 +237,7 @@ fn settle_reconciled_job(
         ],
     )?;
     if settled == 1 {
+        super::project_removal::settle_build(transaction, refresh.job_id)?;
         transaction.execute(
             "UPDATE service_watch SET indexed=max(indexed,s.revision),last_reconciled_ms=?1
              FROM service_job_source s WHERE s.job=?2 AND service_watch.project=?3
@@ -1212,6 +1213,7 @@ impl ServiceRegistry {
             })?;
             transaction.execute("UPDATE service_jobs SET state='succeeded',outcome=?1 WHERE id=?2 AND project=?3 AND kind IN('rebuild','repair') AND state='running' AND epoch<>?4",
                 params![outcome,receipt.job.to_string(),lease.binding.to_string(),i64::try_from(epoch)?])?;
+            super::project_removal::settle_build(&transaction, receipt.job)?;
         }
         match scan {
             CommittedScan::Read(Some(proof)) => {
@@ -1607,6 +1609,7 @@ impl ServiceRegistry {
             "UPDATE service_jobs SET state=?1,outcome=?2 WHERE id=?3",
             params![state, bytes, id.to_string()],
         )?;
+        super::project_removal::settle_build(&transaction, id)?;
         let source_revision: Option<i64> = transaction
             .query_row(
                 "SELECT revision FROM service_job_source WHERE job=?1",

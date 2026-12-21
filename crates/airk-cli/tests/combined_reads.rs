@@ -437,7 +437,17 @@ impl AgentParitySession {
         Ok(frame["outcome"].clone())
     }
 
+    /// The envelope of one call that succeeds.
     fn admin(&mut self, operation: &str, body: Value) -> Result<Value> {
+        let (status, envelope) = self.admin_reply(operation, body)?;
+        ensure!(
+            status == 200,
+            "{operation} was refused: {status} {envelope}"
+        );
+        Ok(envelope)
+    }
+
+    fn admin_reply(&mut self, operation: &str, body: Value) -> Result<(u16, Value)> {
         let result = self
             .call(json!({"admin_call":{"operation":operation,"body":body,"deadline_ms":15000}}))?;
         ensure!(
@@ -447,12 +457,8 @@ impl AgentParitySession {
         let chunk: airk_core::native_admin::NativeAdminChunk =
             serde_json::from_value(result["chunk"].clone())?;
         chunk.validate()?;
-        ensure!(
-            chunk.done && chunk.http_status == 200,
-            "I3 fixture needs a complete success frame: {}",
-            chunk.http_status
-        );
-        Ok(serde_json::from_slice(&chunk.data)?)
+        ensure!(chunk.done, "the I3 fixture needs a complete frame");
+        Ok((chunk.http_status, serde_json::from_slice(&chunk.data)?))
     }
 }
 
@@ -7707,15 +7713,11 @@ fn assert_management_scope_parity(
     Ok(())
 }
 
-/// W4, native Admin and the bookmarked browser use the same scope grant at the
-/// same revision, even when one registered member has no indexed publication.
+/// W4 and native Admin use the same scope grant at the same revision, even
+/// when one registered member has no indexed publication.
 #[tokio::test]
-async fn management_scope_switches_through_browser_window_and_admin() -> Result<()> {
+async fn management_scope_switches_through_window_and_admin() -> Result<()> {
     use airk_core::service::WindowScopeSelection;
-    use bytes::Bytes;
-    use http_body_util::{BodyExt, Full};
-    use hyper::client::conn::http1;
-    use hyper_util::rt::TokioIo;
 
     let f = Fixture::new(false)?;
     let first_root = &f.registrations[0];
@@ -7739,14 +7741,6 @@ async fn management_scope_switches_through_browser_window_and_admin() -> Result<
     let _service = f.start().await?;
     let clock = pipe::clock(&f.control).await?;
     let mut i2 = AgentParitySession::with_full_responses(&f, true)?;
-    let listener = http::HttpMcpSession::start(&f.control, http::Scope::none())?;
-    let token = airk_ipc::http_access::load(&f.control, &listener.endpoint)?;
-    let port = listener.endpoint.url.port();
-    let host = format!("127.0.0.1:{port}");
-    let origin = format!("http://{host}");
-    let socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-    let (mut browser, connection) = http1::handshake(TokioIo::new(socket)).await?;
-    let connection = tokio::spawn(connection);
     let mut previous = None;
     for (indexes, project) in [
         (vec![f.indexes[0]], f.projects[0]),
@@ -7794,53 +7788,30 @@ async fn management_scope_switches_through_browser_window_and_admin() -> Result<
         let method = json!({"tools_call":{"tool":"airk_list_files","arguments":arguments,
             "selection":"admin","response_mode":"full","usage_client":"unknown"}});
         let admin_result = i2.admin("search.call", method.clone())?;
-        let target = format!("/admin/api/v1/spaces/{project}/call/search.call");
-        let browser_request = |selection: &WindowScopeSelection, method: &Value| {
-            hyper::Request::post(&target)
-                .header("host", &host)
-                .header("origin", &origin)
-                .header("authorization", format!("Bearer {token}"))
-                .header("sec-fetch-site", "same-origin")
-                .header("x-airk-request", "1")
-                .header("content-type", "application/json")
-                .body(Full::new(Bytes::from(
-                    json!({"selection":selection,"method":method}).to_string(),
-                )))
-        };
-        let response = browser
-            .send_request(browser_request(&selection, &method)?)
-            .await?;
-        assert_eq!(response.status(), 200);
-        let browser_result: Value =
-            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
-        let browser_body = body(&browser_result["result"]["result"])?;
+        assert_eq!(admin_result["ok"], true, "{admin_result}");
+        let admin_body = body(&admin_result["result"]["result"])?;
         assert_eq!(
-            browser_body["selection"]["selection"]["scope_identity"],
+            admin_body["selection"]["selection"]["scope_identity"],
             grant["scope_identity"]
         );
         assert_eq!(
-            browser_body["selection"]["selection"]["catalog_revision"],
+            admin_body["selection"]["selection"]["catalog_revision"],
             grant["catalog_revision"]
         );
         assert_management_scope_parity(
-            "same bookmarked browser and framed native Admin read",
-            ("admin", &browser_body),
-            ("admin", &body(&admin_result["result"]["result"])?),
-        )?;
-        assert_management_scope_parity(
             "same granted selection through W4 and A2",
             ("window", &window_result),
-            ("admin", &browser_body),
+            ("admin", &admin_body),
         )?;
         assert_eq!(
-            browser_body["members"]
+            admin_body["members"]
                 .as_array()
                 .context("member observations")?
                 .len(),
             indexes.len()
         );
         if indexes.len() > 1 {
-            let missing = browser_body["members"]
+            let missing = admin_body["members"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -7851,11 +7822,7 @@ async fn management_scope_switches_through_browser_window_and_admin() -> Result<
         if let Some(cursor) = previous.take() {
             let mut foreign = method.clone();
             foreign["tools_call"]["arguments"]["cursor"] = cursor;
-            let response = browser
-                .send_request(browser_request(&selection, &foreign)?)
-                .await?;
-            let refused: Value =
-                serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+            let (_, refused) = i2.admin_reply("search.call", foreign)?;
             assert_eq!(
                 refused
                     .pointer("/result/result/structuredContent/error/code")
@@ -7867,53 +7834,19 @@ async fn management_scope_switches_through_browser_window_and_admin() -> Result<
         if indexes.as_slice() == [f.indexes[0]] {
             let mut first_page = method.clone();
             first_page["tools_call"]["arguments"]["limit_per_index"] = json!(1);
-            let response = browser
-                .send_request(browser_request(&selection, &first_page)?)
-                .await?;
-            assert_eq!(response.status(), 200);
-            let paged: Value =
-                serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
-            let page_body = body(&paged["result"]["result"])?;
-            let cursor = page_body["cursor"]
+            // The native Admin session holds one grant, so its pages continue.
+            let held = i2.admin("search.call", first_page.clone())?;
+            let held = body(&held["result"]["result"])?;
+            let cursor = held["cursor"]
                 .as_str()
                 .context("published member did not produce a continuation")?;
             stable_cursor(cursor)?;
-            assert_eq!(
-                page_body["members"][0]["result"]["paths"],
-                json!(["api/policy.md"])
-            );
-            // A continuation belongs to the grant that admitted its first
-            // page. Each browser request is admitted by itself, so a second
-            // one cannot continue it, although it selects the same folder.
-            first_page["tools_call"]["arguments"]["cursor"] = json!(cursor);
-            let response = browser
-                .send_request(browser_request(&selection, &first_page)?)
-                .await?;
-            assert_eq!(response.status(), 200);
-            let refused: Value =
-                serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
-            assert_eq!(refused["result"]["result"]["isError"], true, "{refused}");
-            let refused = body(&refused["result"]["result"])?;
-            assert_eq!(
-                refused["error"],
-                json!({"code":"combined_cursor_expired","query_replay_safe":false,
-                    "query_submitted":false,"retryable":false}),
-                "{refused}"
-            );
-            assert!(refused.get("members").is_none(), "{refused}");
-            // The native Admin session holds one grant, so its pages continue.
-            first_page["tools_call"]["arguments"]
-                .as_object_mut()
-                .context("page arguments")?
-                .remove("cursor");
-            let held = i2.admin("search.call", first_page.clone())?;
-            let held = body(&held["result"]["result"])?;
             assert_eq!(
                 held["members"][0]["result"]["paths"],
                 json!(["api/policy.md"]),
                 "{held}"
             );
-            first_page["tools_call"]["arguments"]["cursor"] = held["cursor"].clone();
+            first_page["tools_call"]["arguments"]["cursor"] = json!(cursor);
             let next = i2.admin("search.call", first_page.clone())?;
             let next = body(&next["result"]["result"])?;
             assert_eq!(
@@ -7930,16 +7863,14 @@ async fn management_scope_switches_through_browser_window_and_admin() -> Result<
                 airk_core::index_catalog::CatalogRevision::try_from(u64::from(clock.revision) + 1)?;
             let reply = i2.call(json!({"scope_select":{"selection":stale}}))?;
             assert_eq!(reply["code"], "scoped_read_unavailable", "{reply}");
-            let response = browser
-                .send_request(browser_request(&stale, &method)?)
-                .await?;
-            let refused: Value =
-                serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+            let (status, refused) = i2.admin_reply(
+                "search.select_scope",
+                json!({"admin_scope_grant":{"selection":stale}}),
+            )?;
+            assert_eq!(status, 409, "{refused}");
             assert_eq!(refused["error"]["code"], reply["code"], "{refused}");
         }
     }
-    drop(browser);
-    connection.await??;
 
     let folder = f.registrations[0].root.as_str();
     let group = f.projects[0].to_string();
@@ -7988,7 +7919,7 @@ async fn management_workspace_defaults_cross_browser_cookie_native_and_cli() -> 
     let port = listener.endpoint.url.port();
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
-    let bookmark = "/admin/spaces/service/manage/agents";
+    let bookmark = "/admin/manage/agents";
     let open = || async {
         let socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
         let (mut client, connection) = http1::handshake(TokioIo::new(socket)).await?;
@@ -8360,36 +8291,24 @@ mod surface_closure {
     use hyper::client::conn::http1;
     use hyper_util::rt::TokioIo;
 
-    pub(super) async fn browser(
+    /// One operation of the service that needs no folder, over the loopback listener.
+    async fn service_call(
         fixture: &Fixture,
         endpoint: &airk_core::service_http::EndpointDescriptor,
-        project: QueryProjectId,
         operation: &str,
         input: Value,
     ) -> Result<Value> {
-        browser_call(fixture, endpoint, Some(project), operation, input).await
-    }
-
-    async fn browser_call(
-        fixture: &Fixture,
-        endpoint: &airk_core::service_http::EndpointDescriptor,
-        project: Option<QueryProjectId>,
-        operation: &str,
-        input: Value,
-    ) -> Result<Value> {
-        let (status, envelope) =
-            browser_exchange(fixture, endpoint, project, operation, input).await?;
+        let (status, envelope) = service_exchange(fixture, endpoint, operation, input).await?;
         ensure!(
             status == 200 && envelope["ok"] == true && envelope["operation"] == operation,
-            "browser {operation} refused: {envelope}"
+            "{operation} refused: {envelope}"
         );
         Ok(envelope["result"].clone())
     }
 
-    pub(super) async fn browser_exchange(
+    pub(super) async fn service_exchange(
         fixture: &Fixture,
         endpoint: &airk_core::service_http::EndpointDescriptor,
-        project: Option<QueryProjectId>,
         operation: &str,
         input: Value,
     ) -> Result<(hyper::StatusCode, Value)> {
@@ -8400,11 +8319,7 @@ mod surface_closure {
         let (mut client, connection) =
             http1::handshake(TokioIo::new(tokio::net::TcpStream::connect(address).await?)).await?;
         let connection = tokio::spawn(connection);
-        let path = project.map_or_else(
-            || format!("/admin/api/v1/call/{operation}"),
-            |project| format!("/admin/api/v1/spaces/{project}/call/{operation}"),
-        );
-        let request = hyper::Request::post(path)
+        let request = hyper::Request::post(format!("/admin/api/v1/call/{operation}"))
             .header("host", &host)
             .header("origin", format!("http://{host}"))
             .header("authorization", format!("Bearer {token}"))
@@ -8420,30 +8335,64 @@ mod surface_closure {
         Ok((status, envelope))
     }
 
-    pub(super) async fn browser_read(
+    /// `{"selection", "method"}` in one private native Admin session. The
+    /// reply is the complete envelope of the grant when that is refused, else
+    /// the envelope of the read.
+    async fn admin_exchange(fixture: &Fixture, request: Value) -> Result<Value> {
+        let mut admin = pipe::NativeAdmin::open(&fixture.control).await?;
+        let mut envelope = admin.select(&request["selection"]).await?;
+        if envelope["ok"] == true {
+            envelope = admin.call("search.call", &request["method"]).await?;
+        }
+        admin.close().await?;
+        Ok(envelope)
+    }
+
+    pub(super) async fn admin_call(fixture: &Fixture, request: Value) -> Result<Value> {
+        let envelope = admin_exchange(fixture, request).await?;
+        ensure!(
+            envelope["ok"] == true && envelope["operation"] == "search.call",
+            "native Admin read refused: {envelope}"
+        );
+        Ok(envelope["result"].clone())
+    }
+
+    pub(super) async fn admin_read(
         fixture: &Fixture,
-        endpoint: &airk_core::service_http::EndpointDescriptor,
-        project: QueryProjectId,
         selection: &Value,
         tool: &str,
         arguments: &Value,
     ) -> Result<Value> {
-        let result = browser(
-            fixture,
-            endpoint,
-            project,
-            "search.call",
-            json!({"selection":selection, "method":{"tools_call":{
-                "tool":tool,"arguments":arguments,"selection":"admin",
-                "response_mode":"full","usage_client":"unknown"
-            }}}),
-        )
-        .await?;
+        let mut admin = granted_admin(fixture, selection).await?;
+        let result = held_read(&mut admin, tool, arguments).await;
+        admin.close().await?;
+        result
+    }
+
+    /// A native Admin session that holds a grant for `selection`. A record
+    /// cursor belongs to the session's grant, so a list pages in one session.
+    async fn granted_admin(fixture: &Fixture, selection: &Value) -> Result<pipe::NativeAdmin> {
+        let mut admin = pipe::NativeAdmin::open(&fixture.control).await?;
+        let grant = admin.select(selection).await?;
+        ensure!(grant["ok"] == true, "native Admin grant refused: {grant}");
+        Ok(admin)
+    }
+
+    async fn held_read(
+        admin: &mut pipe::NativeAdmin,
+        tool: &str,
+        arguments: &Value,
+    ) -> Result<Value> {
+        let method = json!({"tools_call":{
+            "tool":tool,"arguments":arguments,"selection":"admin",
+            "response_mode":"full","usage_client":"unknown"
+        }});
+        let envelope = admin.call("search.call", &method).await?;
         ensure!(
-            result["status"] == "tool_result",
-            "browser {tool} refused: {result}"
+            envelope["result"]["status"] == "tool_result",
+            "native Admin {tool} refused: {envelope}"
         );
-        body(&result["result"])
+        body(&envelope["result"]["result"])
     }
 
     fn set_scope_fixture(agent_code: bool) -> Result<Fixture> {
@@ -8711,8 +8660,8 @@ mod surface_closure {
     }
 
     #[tokio::test]
-    async fn stale_editor_membership_page_refuses_before_a_browser_can_read_the_fresh_set()
-    -> Result<()> {
+    async fn stale_editor_membership_page_refuses_before_admin_can_read_the_fresh_set() -> Result<()>
+    {
         let fixture = set_scope_fixture(false)?;
         let project = fixture.projects[0];
         let _service = fixture.start().await?;
@@ -8734,10 +8683,9 @@ mod surface_closure {
         };
         assert_eq!(page.items.len(), 2);
         let transport = McpSession::start_scope(&fixture, http::Scope::none())?;
-        let catalog = browser_call(
+        let catalog = service_call(
             &fixture,
             &transport.transport.endpoint,
-            None,
             "catalog.page",
             serde_json::to_value(page_request(clock.revision, project))?,
         )
@@ -8746,15 +8694,7 @@ mod surface_closure {
         let ids = &fixture.indexes[..2];
         let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
             "index_ids":ids,"project_ids":[project]});
-        let result = browser_read(
-            &fixture,
-            &transport.transport.endpoint,
-            project,
-            &selection,
-            "airk_status",
-            &json!({}),
-        )
-        .await?;
+        let result = admin_read(&fixture, &selection, "airk_status", &json!({})).await?;
         if result["error"]["code"] == "combined_status_timeout" {
             match airk_host::service_logs::export_raw(&fixture.control) {
                 Ok(raw) => {
@@ -8801,10 +8741,9 @@ mod surface_closure {
                     .await?;
                 }
             }
-            let reply = browser_call(
+            let reply = service_call(
                 &fixture,
                 endpoint,
-                None,
                 "indexes.status",
                 json!({"index_id":index}),
             )
@@ -8867,10 +8806,9 @@ mod surface_closure {
         }
         let _service = fixture.start().await?;
         let endpoint = McpSession::start_scope(&fixture, http::Scope::none())?;
-        let reply = browser_call(
+        let reply = service_call(
             &fixture,
             &endpoint.transport.endpoint,
-            None,
             "indexes.status",
             json!({"index_id": index}),
         )
@@ -8888,10 +8826,9 @@ mod surface_closure {
         let _service = fixture.start().await?;
         let index = fixture.indexes[1];
         let endpoint = McpSession::start_scope(&fixture, http::Scope::none())?;
-        let reply = browser_call(
+        let reply = service_call(
             &fixture,
             &endpoint.transport.endpoint,
-            None,
             "indexes.status",
             json!({"index_id": index}),
         )
@@ -8910,7 +8847,7 @@ mod surface_closure {
     }
 
     #[tokio::test]
-    async fn exhausted_worker_refusal_matches_native_browser_and_mcp() -> Result<()> {
+    async fn exhausted_worker_refusal_matches_native_admin_and_mcp() -> Result<()> {
         let fixture = Fixture::with_agent_code(true, false)?;
         let index = fixture.indexes[2];
         let project = fixture.projects[2];
@@ -8958,11 +8895,8 @@ mod surface_closure {
         scope_arguments["index_ids"] = json!([index]);
         scope_arguments["project_ids"] = json!([project]);
         scope_arguments["member_availability"] = json!("report");
-        let response = browser(
+        let response = admin_call(
             &fixture,
-            &mcp.transport.endpoint,
-            project,
-            "search.call",
             json!({
                 "selection":{"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
                     "index_ids":[index],"project_ids":[project]},
@@ -8972,7 +8906,7 @@ mod surface_closure {
         )
         .await?;
         assert_eq!(response["status"], "tool_result", "{response}");
-        check("Admin browser", &response["result"])?;
+        check("native Admin", &response["result"])?;
         fixture.assert_sources_unchanged()
     }
 
@@ -9039,7 +8973,6 @@ mod surface_closure {
         )
         .await?;
         let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([*second]))?;
-        let endpoint = mcp.transport.endpoint.clone();
         let request = ProjectWorkList {
             view: ProjectWorkListView::ProjectList,
             project_id: project,
@@ -9051,18 +8984,14 @@ mod surface_closure {
         };
         let mut empty_roster = selection.clone();
         empty_roster["index_ids"] = json!([]);
-        let (status, refusal) = browser_exchange(
+        let refusal = admin_exchange(
             &fixture,
-            &endpoint,
-            Some(project),
-            "search.call",
             json!({"selection":empty_roster, "method":{"tools_call":{
                 "tool":READ_WORK_TOOL,"arguments":request,"selection":"admin",
                 "response_mode":"full","usage_client":"unknown"
             }}}),
         )
         .await?;
-        assert_eq!(status, 409);
         assert_eq!(
             refusal["error"],
             json!({
@@ -9094,9 +9023,10 @@ mod surface_closure {
             assert_eq!(member["state"] == "published", published, "{member}");
         }
 
+        let mut held = granted_admin(&fixture, &selection).await?;
         let mut open_cursor = None;
         let mut window_cursor = None;
-        let mut browser_cursor = None;
+        let mut admin_cursor = None;
         for (position, (index, id, note_text)) in
             [first_note?, second_note?].into_iter().enumerate()
         {
@@ -9133,21 +9063,13 @@ mod surface_closure {
             } else {
                 assert_eq!(owner, owner_window);
             }
-            let browser_request = page(browser_cursor.take())?;
-            let browser = browser_read(
-                &fixture,
-                &endpoint,
-                project,
-                &selection,
-                READ_WORK_TOOL,
-                &browser_request,
-            )
-            .await?;
+            let admin_request = page(admin_cursor.take())?;
+            let admin = held_read(&mut held, READ_WORK_TOOL, &admin_request).await?;
             let owner_page = &owner["result"];
-            let browser_page = &browser["result"];
-            for (page, disclosure) in [(owner_page, "full_text"), (browser_page, "titles_only")] {
+            let admin_page = &admin["result"];
+            for page in [owner_page, admin_page] {
                 assert_eq!(page["project_id"], json!(project));
-                assert_eq!(page["disclosure"], disclosure);
+                assert_eq!(page["disclosure"], "full_text");
                 let rows = page["records"].as_array().context("Records page")?;
                 assert_eq!(rows.len(), 1);
                 let row = &rows[0];
@@ -9157,15 +9079,15 @@ mod surface_closure {
                 assert_eq!(row["status"], "found");
                 assert_eq!(page["next_cursor"].is_string(), position == 0);
             }
-            let mut owner_row = owner_page["records"][0].clone();
+            let owner_row = &owner_page["records"][0];
             assert_eq!(owner_row["record"]["full_text"]["body"]["text"], note_text);
-            owner_row["record"]["full_text"] = Value::Null;
-            assert_eq!(browser_page["records"][0], owner_row);
+            assert_eq!(&admin_page["records"][0], owner_row);
             let cursor = |page: &Value| page["next_cursor"].as_str().map(str::to_owned);
             open_cursor = cursor(owner_page);
             window_cursor = cursor(&owner_window["result"]);
-            browser_cursor = cursor(browser_page);
+            admin_cursor = cursor(admin_page);
         }
+        held.close().await?;
         // The loopback transport intentionally exposes only the single-index
         // Records view, even when the caller requests a set or a native view.
         let refused = mcp.request(
@@ -9266,7 +9188,6 @@ mod surface_closure {
         )
         .await?;
         let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([*first]))?;
-        let endpoint = mcp.transport.endpoint.clone();
         let project_text = project.to_string();
         let open = open_selection(&[], &[&project_text]);
         let mut input = json!({"view":"project_list","project_id":project,"limit":3});
@@ -9276,16 +9197,9 @@ mod surface_closure {
             with_scoped_record_cursor(&owner)?,
             with_scoped_record_cursor(&selected)?
         );
-        let browser = browser_read(
-            &fixture,
-            &endpoint,
-            project,
-            &selection,
-            "read_work",
-            &input,
-        )
-        .await?;
-        let expected = |index, slot: usize, full_text| {
+        let mut held = granted_admin(&fixture, &selection).await?;
+        let admin = held_read(&mut held, "read_work", &input).await?;
+        let expected = |index, slot: usize, full_text: &Value| {
             let locator = &located[slot];
             json!({
                 "status":"found","index_id":index,"ref":{"class":"selected_evidence","id":id(7)},
@@ -9295,28 +9209,31 @@ mod surface_closure {
         };
         let denied = json!({"status":"omitted","reason":"outside_scope"});
         let unverifiable = json!({"status":"omitted","reason":"scope_unverifiable"});
-        assert_eq!(browser["schema"], "airk.workbench.read-work-list/2");
-        assert_eq!(browser["result"]["disclosure"], "titles_only");
+        assert_eq!(admin["schema"], "airk.workbench.read-work-list/2");
         assert_eq!(
-            browser["result"]["records"],
-            json!([denied, unverifiable, expected(first, 0, Value::Null)])
+            with_scoped_record_cursor(&admin)?,
+            with_scoped_record_cursor(&owner)?
+        );
+        assert_eq!(admin["result"]["disclosure"], "full_text");
+        let full_text = &admin["result"]["records"][2]["record"]["full_text"];
+        assert_eq!(
+            full_text["body"]["excerpt"],
+            "Private fixture excerpt from index 0"
+        );
+        assert_eq!(
+            admin["result"]["records"],
+            json!([denied, unverifiable, expected(first, 0, full_text)])
         );
         let owner_cursor = record_cursor(&owner)?;
         let window_cursor = record_cursor(&selected)?;
-        let browser_cursor = record_cursor(&browser)?;
-        input["cursor"] = json!(browser_cursor);
+        let admin_cursor = record_cursor(&admin)?;
+        input["cursor"] = json!(admin_cursor);
+        let admin_next = held_read(&mut held, "read_work", &input).await?;
+        let full_text = &admin_next["result"]["records"][0]["record"]["full_text"];
         assert_eq!(
-            browser_read(
-                &fixture,
-                &endpoint,
-                project,
-                &selection,
-                "read_work",
-                &input
-            )
-            .await?,
+            admin_next,
             json!({"schema":"airk.workbench.read-work-list/2","result":{"project_id":project,
-                "disclosure":"titles_only","records":[expected(second, 1, Value::Null)],
+                "disclosure":"full_text","records":[expected(second, 1, full_text)],
                 "next_cursor":null}})
         );
         let next = |cursor: &str| {
@@ -9330,6 +9247,7 @@ mod surface_closure {
             owner,
             window_read(&fixture, &window, "read_work", &window_next).await?
         );
+        assert_eq!(owner, admin_next);
         let fresh = json!({"view":"project_list","project_id":project,"limit":4});
         let fresh = owner_read(&fixture, open.clone(), "read_work", &fresh).await?;
         let fresh_result = &fresh["result"];
@@ -9361,17 +9279,9 @@ mod surface_closure {
         let filtered_owner =
             owner_read(&fixture, open.clone(), "read_work", &filter_request).await?;
         let filtered_window = window_read(&fixture, &window, "read_work", &filter_request).await?;
-        let filtered_browser = browser_read(
-            &fixture,
-            &endpoint,
-            project,
-            &selection,
-            "read_work",
-            &filter_request,
-        )
-        .await?;
+        let filtered_admin = held_read(&mut held, "read_work", &filter_request).await?;
         let expected_omissions = json!([denied, unverifiable]);
-        for page in [&filtered_owner, &filtered_window, &filtered_browser] {
+        for page in [&filtered_owner, &filtered_window, &filtered_admin] {
             assert_eq!(page["result"]["records"], expected_omissions);
         }
         filter_request["cursor"] = json!(record_cursor(&filtered_owner)?);
@@ -9382,26 +9292,18 @@ mod surface_closure {
             terminal_owner,
             window_read(&fixture, &window, "read_work", &filter_request).await?
         );
-        filter_request["cursor"] = json!(record_cursor(&filtered_browser)?);
-        let terminal = |disclosure| {
+        filter_request["cursor"] = json!(record_cursor(&filtered_admin)?);
+        assert_eq!(
+            terminal_owner,
             json!({
                 "schema":"airk.workbench.read-work-list/2","result":{
-                    "project_id":project,"disclosure":disclosure,"records":[],"next_cursor":null
+                    "project_id":project,"disclosure":"full_text","records":[],"next_cursor":null
                 }
             })
-        };
-        assert_eq!(terminal_owner, terminal("full_text"));
+        );
         assert_eq!(
-            browser_read(
-                &fixture,
-                &endpoint,
-                project,
-                &selection,
-                "read_work",
-                &filter_request
-            )
-            .await?,
-            terminal("titles_only")
+            held_read(&mut held, "read_work", &filter_request).await?,
+            terminal_owner
         );
 
         let expired = json!({"schema":"airk.workbench.read-work-list/2","result":{"reason":"cursor_expired"}});
@@ -9480,45 +9382,21 @@ mod surface_closure {
             expired
         );
 
-        let blocked = browser_read(
-            &fixture,
-            &endpoint,
-            project,
-            &selection,
-            "read_work",
-            &owner_next,
-        )
-        .await?;
+        let blocked = admin_read(&fixture, &selection, "read_work", &owner_next).await?;
         assert_eq!(blocked["result"], json!({"reason":"cursor_expired"}));
 
         let mut narrow = selection.clone();
         narrow["index_ids"] = json!([first]);
-        let stale_scope =
-            browser_read(&fixture, &endpoint, project, &narrow, "read_work", &input).await?;
+        let stale_scope = admin_read(&fixture, &narrow, "read_work", &input).await?;
         assert_eq!(stale_scope["result"], json!({"reason":"cursor_expired"}));
         let mut changed_filter = input.clone();
         changed_filter["classes"] = json!(["decision"]);
-        let stale_filter = browser_read(
-            &fixture,
-            &endpoint,
-            project,
-            &selection,
-            "read_work",
-            &changed_filter,
-        )
-        .await?;
+        let stale_filter = held_read(&mut held, "read_work", &changed_filter).await?;
         assert_eq!(stale_filter["result"], json!({"reason":"cursor_expired"}));
+        held.close().await?;
         for (class, retention) in [("decision", "days_90"), ("brief", "until_removed")] {
             let filtered = json!({"view":"project_list","project_id":project,"classes":[class],"retention":retention});
-            let filtered = browser_read(
-                &fixture,
-                &endpoint,
-                project,
-                &selection,
-                "read_work",
-                &filtered,
-            )
-            .await?;
+            let filtered = admin_read(&fixture, &selection, "read_work", &filtered).await?;
             assert_eq!(filtered["result"]["records"], json!([denied, unverifiable]));
             assert_eq!(filtered["result"]["next_cursor"], Value::Null);
         }
@@ -9580,14 +9458,13 @@ mod surface_closure {
         let mut revised = selection.clone();
         revised["expected_catalog_revision"] = json!(pipe::clock(&fixture.control).await?.revision);
         assert_ne!(revised, selection);
-        let replay =
-            browser_read(&fixture, &endpoint, project, &revised, "read_work", &input).await?;
+        let replay = admin_read(&fixture, &revised, "read_work", &input).await?;
         assert_eq!(replay["result"], json!({"reason":"cursor_expired"}));
         Ok(())
     }
 
     #[tokio::test]
-    async fn browser_and_open_find_code_keep_the_same_group_membership() -> Result<()> {
+    async fn admin_and_open_find_code_keep_the_same_group_membership() -> Result<()> {
         let fixture = Fixture::with_agent_code(true, true)?;
         let _service = fixture.start().await?;
         at_rest(&fixture, &[2]).await?;
@@ -9596,7 +9473,6 @@ mod surface_closure {
         let set = project.to_string();
         let clock = pipe::clock(&fixture.control).await?;
         let mut mcp = McpSession::start_configured(&fixture, &set)?;
-        let endpoint = mcp.transport.endpoint.clone();
         let arguments = json!({"query":"wb_probe","kind":"definition","response_mode":"full"});
         let owner = read_envelope(
             &fixture,
@@ -9606,7 +9482,7 @@ mod surface_closure {
         )
         .await?;
         http::assert_open_read_refused(&mcp.call_mcp(2, "find_code", arguments.clone())?)?;
-        let admin = browser(&fixture, &endpoint, project, "search.call", json!({
+        let admin = admin_call(&fixture, json!({
             "selection":{"namespace":clock.namespace, "expected_catalog_revision":clock.revision,
                 "index_ids":[index],"project_ids":[project]},
             "method":{"tools_call":{"tool":"airk_find_code","arguments":arguments,
@@ -9708,7 +9584,7 @@ mod surface_closure {
 
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     #[test]
-    fn isolated_i4_recipe_routes_compare_browser_and_window() -> Result<()> {
+    fn isolated_i4_guides_compare_native_admin_and_window() -> Result<()> {
         let owner = source_fixture_owner()?;
         let mut i4 =
             common::i4_fixture::I4Fixture::prepare(owner.path(), &std::env::current_exe()?)?;
@@ -9732,37 +9608,32 @@ mod surface_closure {
             },
         )?;
         let service = i4.start()?;
-        let result = common::block_on(compare_recipe_routes(&fixture));
+        let result = common::block_on(compare_guide_routes(&fixture));
         let cleanup = service.shutdown();
         result.and(cleanup)
     }
 
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    async fn compare_recipe_routes(fixture: &Fixture) -> Result<()> {
+    async fn compare_guide_routes(fixture: &Fixture) -> Result<()> {
         let index = fixture.indexes[2];
         let project = fixture.projects[2];
         let clock = pipe::clock(&fixture.control).await?;
         let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
             "index_ids":[index],"project_ids":[project]});
-        let native = McpSession::start_scope(fixture, http::Scope::indexes([index]))?;
-        let endpoint = native.transport.endpoint.clone();
+        let mut admin = pipe::NativeAdmin::open(&fixture.control).await?;
         let mut crossed = selection.clone();
         crossed["index_ids"] = json!([fixture.indexes[0]]);
-        let refused = browser(fixture, &endpoint, project, "workbench.scope", crossed).await;
-        ensure!(
-            refused.is_err(),
-            "the browser granted an index outside its Project"
+        let refused = admin.select(&crossed).await?;
+        assert_eq!(
+            refused["error"]["code"], "scoped_read_unavailable",
+            "{refused}"
         );
-        let admin_grant = browser(
-            fixture,
-            &endpoint,
-            project,
-            "workbench.scope",
-            selection.clone(),
-        )
-        .await?;
-        assert_eq!(admin_grant["index_ids"], json!([index]));
-        assert_eq!(admin_grant["project_ids"], json!([project]));
+        let admin_grant = admin.select(&selection).await?["result"].clone();
+        admin.close().await?;
+        assert_eq!(
+            admin_grant["status"], "admin_scope_granted",
+            "{admin_grant}"
+        );
         let window = fixture
             .window_for(&SessionScope {
                 project_ids: vec![project],
@@ -9770,257 +9641,6 @@ mod surface_closure {
             })
             .await?;
 
-        fn compare(label: &str, left: &Value, right: &Value) -> Result<()> {
-            let left = parity_comparison_copy(left)?;
-            let right = parity_comparison_copy(right)?;
-            ensure!(
-                first_difference(&left, &right, "").is_none(),
-                "{label}: {:?}",
-                first_difference(&left, &right, "")
-            );
-            Ok(())
-        }
-
-        let saved_query: Result<()> = async {
-        let id = "71717171717171717171717171717171";
-        let recipe = json!({"title":"Filtered local query","capture":"full_text",
-            "inputs":{"query":"wb_probe","path_prefix":"api/","exclude_path_prefix":"api/generated/",
-                "mode":"lexical","language":"rust","evidence_kind":"code","limit":7,"max_bytes":8127,"full_chunks":true}});
-        let request = json!({"operation":"save_query","id":id,"recipe":recipe});
-        let browser_receipt = browser(
-            fixture,
-            &endpoint,
-            project,
-            "workbench.record.recipe",
-            json!({"selection":selection,"request":request}),
-        )
-        .await
-        .context("save filtered query through Admin")?;
-        let owner = crate::common::registry::request(
-            &fixture.control,
-            serde_json::from_value(json!({"workbench_records_owner":{"request":{
-                "action":"recipe","scope":{"index_id":index,"roots":[]},"request":request
-            }}}))?,
-        )
-        .await?;
-        let ControlResponse::WorkbenchRecords { result: owner } = owner else {
-            anyhow::bail!("owner save refused: {}", serde_json::to_string(&owner)?);
-        };
-        ensure!(
-            browser_receipt == owner && browser_receipt["status"] == "saved",
-            "browser and owner returned different save receipts"
-        );
-        let reference = json!({"class":"saved_query","id":id});
-        let list = json!({"view":"list","project_id":project,"classes":["saved_query"]});
-        let listed =
-            browser_read(fixture, &endpoint, project, &selection, "read_work", &list).await?;
-        assert_eq!(listed["result"]["disclosure"], "titles_only");
-        assert_eq!(listed["result"]["records"][0]["ref"], reference);
-        assert!(listed["result"]["records"][0]["record"]["full_text"].is_null());
-        let mut project_list = list.clone();
-        project_list["view"] = json!("project_list");
-        let owner_list = window_read(fixture, &window, "read_work", &project_list).await?;
-        assert_eq!(owner_list["result"]["disclosure"], "full_text");
-        assert_eq!(owner_list["result"]["records"][0]["ref"], reference);
-        assert_eq!(
-            owner_list["result"]["records"][0]["record"]["full_text"]["body"],
-            json!({"class":"saved_query","recipe":recipe})
-        );
-        assert_eq!(
-            owner_list,
-            owner_read(
-                fixture,
-                open_selection(&[&index.to_string()], &[]),
-                "read_work",
-                &project_list,
-            )
-            .await?
-        );
-        let saved = window_read(
-            fixture,
-            &window,
-            "read_work",
-            &json!({"ref":reference,"view":"detail"}),
-        )
-        .await?;
-        let expanded = browser(
-            fixture,
-            &endpoint,
-            project,
-            "workbench.record.details",
-            json!({"index_id":index,"ref":reference}),
-        )
-        .await?;
-        ensure!(
-            saved == expanded,
-            "browser and window returned different complete saved queries"
-        );
-        ensure!(
-            saved["result"]["record"]["full_text"]["body"]
-                == json!({"class":"saved_query","recipe":recipe}),
-            "saved query lost arguments"
-        );
-
-        let review = browser(fixture, &endpoint, project, "workbench.record.recipe",
-            json!({"selection":selection,"request":{"operation":"preview_removal","id":id,"class":"saved_query"}})).await?;
-        let snapshot = &review["preview"]["snapshot"];
-        ensure!(
-            snapshot.is_string(),
-            "removal preview returned no snapshot: {review}"
-        );
-        let exported = browser(fixture, &endpoint, project, "workbench.record.recipe",
-            json!({"selection":selection,"request":{"operation":"export_record","id":id,"class":"saved_query","expected_snapshot":snapshot}})).await?;
-        let bundle = exported["bundle"]
-            .as_str()
-            .context("recipe bundle missing")?;
-        let class_export = browser(fixture, &endpoint, project, "workbench.record.recipe",
-            json!({"selection":selection,"request":{"operation":"export_classes","classes":["saved_query"]}})).await?;
-        assert_eq!(
-            class_export["manifest"]["entries"],
-            exported["manifest"]["entries"]
-        );
-        assert_eq!(class_export["manifest"]["classes"], json!(["saved_query"]));
-        assert_eq!(class_export["capture_counts"]["full_text"], 1);
-        assert_eq!(class_export["omissions"], json!([]));
-        let destination = fixture.projects[0];
-        let destination_index = fixture.indexes[1];
-        let destination_scope = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-            "index_ids":[destination_index],"project_ids":[destination]});
-        for (code, bad) in [
-            (
-                "unsupported_bundle_version: airk.workbench.transfer/1 is unsupported; supported format: airk.workbench.transfer/3",
-                json!({"schema":"airk.workbench.transfer/1"}).to_string(),
-            ),
-            ("bundle_limit", " ".repeat(60 * 1024 + 1)),
-        ] {
-            let refused = browser(fixture, &endpoint, destination, "workbench.record.recipe",
-                json!({"selection":destination_scope,"request":{"operation":"preview_bundle","bundle":bad,"classes":["saved_query"]}})).await;
-            let Err(refused) = refused else {
-                anyhow::bail!("browser accepted invalid transfer; expected {code}");
-            };
-            ensure!(
-                refused
-                    .to_string()
-                    .contains(&format!("\"code\":\"{code}\"")),
-                "expected {code}, got {refused:#}"
-            );
-        }
-        let incoming = browser(fixture, &endpoint, destination, "workbench.record.recipe",
-            json!({"selection":destination_scope,"request":{"operation":"preview_bundle","bundle":bundle,"classes":["saved_query"]}})).await?;
-        ensure!(
-            incoming["plan"]["items"][0]["outcome"] == "imported",
-            "bundle preview changed: {incoming}"
-        );
-        let accepted = browser(fixture, &endpoint, destination, "workbench.record.recipe",
-            json!({"selection":destination_scope,"request":{"operation":"apply_bundle","bundle":bundle,"review":incoming["review"]}})).await?;
-        ensure!(
-            accepted["result"]["items"][0]["outcome"] == "imported",
-            "bundle apply changed: {accepted}"
-        );
-        let duplicate = browser(fixture, &endpoint, destination, "workbench.record.recipe",
-            json!({"selection":destination_scope,"request":{"operation":"preview_bundle","bundle":bundle,"classes":["saved_query"]}})).await?;
-        assert_eq!(duplicate["plan"]["items"][0]["outcome"], "already_imported");
-        let decoded_bundle: Value = serde_json::from_str(bundle)?;
-        let args = &decoded_bundle["items"][0]["payload"]["body"]["recipe"]["inputs"];
-        ensure!(
-            args == &recipe["inputs"],
-            "transfer lost exact search arguments"
-        );
-        // The record keeps its retired exclusion, and running it is refused by
-        // name instead of searching more than the saved search did.
-        let refused = browser_read(
-            fixture,
-            &endpoint,
-            destination,
-            &destination_scope,
-            "airk_search",
-            args,
-        )
-        .await?;
-        ensure!(
-            refused["error"]["code"] == "recipe_filter_unsupported"
-                && refused["error"]["retryable"] == false
-                && refused.get("hits").is_none(),
-            "a saved exclusion was not refused: {refused}"
-        );
-        let runnable = |inputs: &Value| -> Result<Value> {
-            let mut inputs = inputs.clone();
-            inputs
-                .as_object_mut()
-                .context("saved inputs")?
-                .remove("exclude_path_prefix")
-                .context("saved exclusion")?;
-            Ok(inputs)
-        };
-        let mut destination_read = browser_read(
-            fixture,
-            &endpoint,
-            destination,
-            &destination_scope,
-            "airk_search",
-            &runnable(args)?,
-        )
-        .await?;
-        ensure!(
-            destination_read["execution"]["served_mode"] == "lexical"
-                && destination_read["scope_observation"]["members"][0]["index_id"]
-                    == json!(destination_index)
-                && destination_read["publication"]["token"].is_string(),
-            "imported search did not execute on the destination member: {destination_read}"
-        );
-        let mut regrouped = browser_read(
-            fixture,
-            &endpoint,
-            destination,
-            &destination_scope,
-            "airk_search",
-            &runnable(&recipe["inputs"])?,
-        )
-        .await?;
-        for response in [&mut destination_read, &mut regrouped] {
-            use airk_core::scoped_reads::{ScopeObservation, SelectionOwnerKind};
-            let observed: ScopeObservation =
-                serde_json::from_value(response["scope_observation"].clone())?;
-            observed.validate()?;
-            assert_eq!(observed.selection.owner, SelectionOwnerKind::Admin);
-            assert_eq!(observed.selection.catalog_revision, clock.revision);
-            assert_eq!(observed.members.len(), 1);
-            assert_eq!(observed.members[0].index_id, destination_index);
-            assert_eq!(observed.members[0].memberships[0].project_id, destination);
-            let verified: airk_core::verification::VerificationReceipt =
-                serde_json::from_value(response["source_verification"].clone())?;
-            ensure!(
-                verified.selection_digest == airk_kernel::verification::selection_digest(response)?,
-                "unbound destination verification"
-            );
-            // Each HTTP call issues independent delivery authority. Retain
-            // the exact membership, roots, revisions and publication.
-            response["scope_observation"]["fingerprint"] = json!("<admin-request>");
-            response["scope_observation"]["selection"]["scope_identity"] = json!("<admin-request>");
-            response["source_verification"]["selection_digest"] =
-                json!(airk_kernel::verification::selection_digest(response)?);
-            common::native::drop_freshness_report_time(
-                response.as_object_mut().context("destination read")?,
-            );
-        }
-        compare(
-            "imported and original search arguments",
-            &destination_read,
-            &regrouped,
-        )?;
-        let removed = browser(fixture, &endpoint, project, "workbench.record.recipe",
-            json!({"selection":selection,"request":{"operation":"remove","id":id,"class":"saved_query","expected_snapshot":snapshot}})).await?;
-        ensure!(
-            removed["status"] == "removed",
-            "source recipe was not removed"
-        );
-
-        eprintln!("native owner, browser and window saved-query comparison completed");
-        Ok(())
-        }.await;
-        if let Err(error) = &saved_query {
-            eprintln!("saved query comparison failed: {error:#}");
-        }
         use airk_core::scoped_reads::{ScopeObservation, SelectionOwnerKind};
         let compare_plan = |raw: &Value, owner| -> Result<Value> {
             let admitted_index = |value: &mut Value| -> Result<()> {
@@ -10043,7 +9663,7 @@ mod surface_closure {
                     "guide observation crossed its admitted Project"
                 );
                 let authority = match owner {
-                    SelectionOwnerKind::Admin => admin_grant["selection"]["scope_identity"].clone(),
+                    SelectionOwnerKind::Admin => admin_grant["scope_identity"].clone(),
                     SelectionOwnerKind::Window => json!(window.scope_identity),
                     _ => Value::Null,
                 };
@@ -10089,13 +9709,13 @@ mod surface_closure {
             body["payload_bytes"] = json!(workbench_step_payload_bytes(&body)?);
             Ok(body)
         };
-        let compare_guides = |guide: &str, browser: &Value, owner: &Value| -> Result<()> {
-            let browser = compare_plan(browser, SelectionOwnerKind::Admin)?;
+        let compare_guides = |guide: &str, admin: &Value, owner: &Value| -> Result<()> {
+            let admin = compare_plan(admin, SelectionOwnerKind::Admin)?;
             let owner = compare_plan(owner, SelectionOwnerKind::Window)?;
             ensure!(
-                browser == owner,
+                admin == owner,
                 "{guide}: {:?}",
-                first_difference(&browser, &owner, "")
+                first_difference(&admin, &owner, "")
             );
             Ok(())
         };
@@ -10114,15 +9734,7 @@ mod surface_closure {
         ] {
             let request = json!({"schema":"airk.parse.request/1","mode":"prepare","verification":"off",
                 "recipe":{"id":guide,"parameters":parameters},"path_prefix":"api/"});
-            let preview = browser_read(
-                fixture,
-                &endpoint,
-                project,
-                &selection,
-                "airk_parse",
-                &request,
-            )
-            .await?;
+            let preview = admin_read(fixture, &selection, "airk_parse", &request).await?;
             ensure!(
                 preview["status"] == "prepared",
                 "{guide} preview: {preview}"
@@ -10136,58 +9748,21 @@ mod surface_closure {
 
             let execute = json!({"schema":"airk.parse.request/1","mode":"execute","plan":preview["plan"],
                 "expected_digest":preview["plan"]["digest"]});
-            let browser = browser_read(
-                fixture,
-                &endpoint,
-                project,
-                &selection,
-                "airk_parse",
-                &execute,
-            )
-            .await?;
-            assert_eq!(browser["executed"], true, "{browser}");
-            assert_eq!(browser["plan"], preview["plan"]);
-            assert_eq!(browser["steps"][0]["tool"], "status");
+            let admin = admin_read(fixture, &selection, "airk_parse", &execute).await?;
+            assert_eq!(admin["executed"], true, "{admin}");
+            assert_eq!(admin["plan"], preview["plan"]);
+            assert_eq!(admin["steps"][0]["tool"], "status");
             let selected = window_read(fixture, &window, "airk_parse", &execute).await?;
-            compare_guides(guide, &browser, &selected)?;
-            eprintln!("complete {guide} preview and execution compared across browser and window");
+            compare_guides(guide, &admin, &selected)?;
+            eprintln!(
+                "complete {guide} preview and execution compared across native Admin and the window"
+            );
             if guide == "airk.core/explain" {
-                explained = Some((request, preview, execute, browser));
+                explained = Some((preview, execute));
             }
         }
 
-        let (request, preview, execute, receipt) = explained.context("Explain receipt missing")?;
-        let pages = json!([
-            {"request":request,"response":preview},
-            {"request":execute,"response":receipt}
-        ]);
-        for format in ["json", "markdown"] {
-            let export = json!({"schema":"airk.workbench.export-request/1","kind":"evidence",
-                "format":format,"selection":{"mode":"complete"},"pages":pages});
-            let web = browser(
-                fixture,
-                &endpoint,
-                project,
-                "workbench.result.export",
-                export,
-            )
-            .await?;
-            let document = web["document"].as_str().context("guide export document")?;
-            if format == "json" {
-                let rendered: Value = serde_json::from_str(document)?;
-                for offset in 0..2 {
-                    assert_eq!(
-                        rendered["pages"][offset]["request"],
-                        pages[offset]["request"]
-                    );
-                    assert_eq!(
-                        rendered["pages"][offset]["response"],
-                        pages[offset]["response"]
-                    );
-                }
-            }
-        }
-
+        let (preview, execute) = explained.context("Explain receipt missing")?;
         let mut inputs = preview["plan"].as_object().context("Explain plan")?.clone();
         for nonportable in [
             "schema",
@@ -10200,22 +9775,6 @@ mod surface_closure {
         ] {
             inputs.remove(nonportable);
         }
-        let id = "72727272727272727272727272727272";
-        let saved = browser(fixture, &endpoint, project, "workbench.record.recipe",
-            json!({"selection":selection,"request":{"operation":"save_read_plan","id":id,
-                "recipe":{"title":"Explain source fixture","capture":"full_text","inputs":inputs}}})).await?;
-        assert_eq!(saved["status"], "saved", "{saved}");
-        let details = browser(
-            fixture,
-            &endpoint,
-            project,
-            "workbench.record.details",
-            json!({"index_id":index,"ref":{"class":"reusable_read_plan","id":id}}),
-        )
-        .await?;
-        let saved_inputs = &details["result"]["record"]["full_text"]["body"]["recipe"]["inputs"];
-        assert_eq!(saved_inputs, &Value::Object(inputs));
-
         {
             let path = Path::new(&fixture.registrations[2].root).join("api/probe.rs");
             let mut edited = fs::read(&path)?;
@@ -10227,223 +9786,29 @@ mod surface_closure {
             let latest = pipe::clock(&fixture.control).await?;
             let refreshed = json!({"namespace":latest.namespace,"expected_catalog_revision":latest.revision,
                 "index_ids":[index],"project_ids":[project]});
-            let old = browser_read(
-                fixture,
-                &endpoint,
-                project,
-                &refreshed,
-                "airk_parse",
-                &execute,
-            )
-            .await?;
+            let old = admin_read(fixture, &refreshed, "airk_parse", &execute).await?;
             assert_eq!(old["status"], "publication_changed", "{old}");
             assert_eq!(old["executed"], false);
-            let mut plan = saved_inputs
-                .as_object()
-                .context("saved portable inputs")?
-                .clone();
+            let mut plan = inputs.clone();
             plan.insert("schema".into(), json!("airk.parse.plan/1"));
             let reprepare = json!({"schema":"airk.parse.request/1","mode":"prepare","plan":plan});
-            let prepared = browser_read(
-                fixture,
-                &endpoint,
-                project,
-                &refreshed,
-                "airk_parse",
-                &reprepare,
-            )
-            .await?;
+            let prepared = admin_read(fixture, &refreshed, "airk_parse", &reprepare).await?;
             assert_eq!(prepared["status"], "prepared", "{prepared}");
             assert_ne!(
                 prepared["plan"]["publication"],
                 preview["plan"]["publication"]
             );
-            assert_eq!(prepared["plan"]["steps"], saved_inputs["steps"]);
-            assert_eq!(prepared["plan"]["budgets"], saved_inputs["budgets"]);
+            assert_eq!(prepared["plan"]["steps"], inputs["steps"]);
+            assert_eq!(prepared["plan"]["budgets"], inputs["budgets"]);
             let execute_new = json!({"schema":"airk.parse.request/1","mode":"execute",
                 "plan":prepared["plan"],"expected_digest":prepared["plan"]["digest"]});
-            let replay = browser_read(
-                fixture,
-                &endpoint,
-                project,
-                &refreshed,
-                "airk_parse",
-                &execute_new,
-            )
-            .await?;
+            let replay = admin_read(fixture, &refreshed, "airk_parse", &execute_new).await?;
             assert_eq!(replay["executed"], true, "{replay}");
             assert_eq!(
                 replay["plan"]["publication"],
                 prepared["plan"]["publication"]
             );
             eprintln!("portable plan re-prepared and executed after fixture publication changed");
-        }
-        saved_query
-    }
-
-    #[tokio::test]
-    async fn retained_exports_keep_their_pages_rows_and_refusals() -> Result<()> {
-        let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
-        let _service = fixture.start().await?;
-        let index = fixture.indexes[2];
-        let project = fixture.projects[2];
-        let clock = pipe::clock(&fixture.control).await?;
-        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
-            "index_ids":[index],"project_ids":[project]});
-        let native = McpSession::start_scope(&fixture, http::Scope::indexes([index]))?;
-        let endpoint = native.transport.endpoint.clone();
-        let namespace = clock.namespace;
-        let cursor = json!({"namespace":namespace,"revision":clock.revision,"after":"first"});
-        let catalog = |after: &Value, expected: Value, rows: Value, next: Value| {
-            json!({
-              "request":{"catalog_page":{"request":{"kind":"indexes","index_id":null,"project_id":null,
-                "after":after,"expected_catalog_revision":expected}}},
-              "response":{"status":"catalog_page","page":{"namespace":namespace,"revision":clock.revision,
-                  "items":rows,"continuation":next}}
-            })
-        };
-        let catalog_pages = [
-            catalog(
-                &Value::Null,
-                Value::Null,
-                json!([{"kind":"index","value":{"id":"first","name":"Primary"}}]),
-                cursor.clone(),
-            ),
-            catalog(
-                &cursor,
-                json!(clock.revision),
-                json!([{"kind":"index","value":{"id":"second","name":"Secondary"}}]),
-                Value::Null,
-            ),
-        ];
-        let mut evidence = Vec::new();
-        for name in ["wb_probe", "wb_trace_entry"] {
-            let input = json!({"query":name,"mode":"lexical","limit":4,"verification":"off",
-                "project_ids":[project],"index_ids":[index]});
-            let request = json!({"selection":selection,"method":{"tools_call":{
-                "tool":"airk_search","arguments":input,"selection":"admin",
-                "response_mode":"full","usage_client":"unknown"
-            }}});
-            let response =
-                browser(&fixture, &endpoint, project, "search.call", request.clone()).await?;
-            assert_eq!(response["status"], "tool_result", "{response}");
-            assert_eq!(
-                response["result"]["structuredContent"]["schema"], "airk.combined-read/1",
-                "{response}"
-            );
-            evidence.push(json!({"request":request,"response":response}));
-        }
-        evidence.push(
-            json!({"request":{"tool":"find_code","arguments":{"cursor":"retained-cursor"}},
-            "response":{"status":"failure","code":"stale_continuation","retryable":false}}),
-        );
-
-        let records = bind(&fixture.control)?;
-        let id: WorkbenchId = "64646464646464646464646464646464".parse()?;
-        assert!(matches!(
-            records.save_record(
-                &RecordScope::new(index, []),
-                RecordDraft {
-                    id,
-                    index_id: index,
-                    body: RecordBody::Decision {
-                        text: "Retained export decision".into(),
-                        decided_by: "Fixture owner".into(),
-                        authority: Authority::Unverified,
-                        scope: "Smoke fixture".into(),
-                        corrects: None,
-                        references: vec![]
-                    },
-                }
-            )?,
-            WriteResult::Accepted(_)
-        ));
-        let input = json!({"index_id":index,"ref":{"class":"decision","id":id}});
-        let record = browser(
-            &fixture,
-            &endpoint,
-            project,
-            "workbench.record.details",
-            input.clone(),
-        )
-        .await?;
-        let record_pages = [json!({"request":input,"response":record})];
-
-        for (kind, pages, filter) in [
-            ("catalog", catalog_pages.as_slice(), "primary"),
-            ("evidence", evidence.as_slice(), "probe"),
-            ("records", record_pages.as_slice(), "decision"),
-        ] {
-            let mut request = json!({"schema":"airk.workbench.export-request/1","kind":kind,"format":"json",
-                "selection":{"mode":"complete"},"pages":pages});
-            let export_space = (kind != "catalog").then_some(project);
-            let complete = browser_call(
-                &fixture,
-                &endpoint,
-                export_space,
-                "workbench.result.export",
-                request.clone(),
-            )
-            .await?;
-            let document: Value =
-                serde_json::from_str(complete["document"].as_str().context("complete document")?)?;
-            let row = document["pages"][0]["rows"][0]["id"]
-                .as_str()
-                .context("first retained export row")?;
-            for how in [
-                json!({"mode":"complete"}),
-                json!({"mode":"subset","rows":[row],"filter":filter}),
-            ] {
-                request["selection"] = how;
-                for format in ["json", "markdown"] {
-                    request["format"] = json!(format);
-                    let browser = browser_call(
-                        &fixture,
-                        &endpoint,
-                        export_space,
-                        "workbench.result.export",
-                        if kind == "catalog" {
-                            let mut wrapped = request.clone();
-                            for page in wrapped["pages"].as_array_mut().context("catalog pages")? {
-                                let result = page["response"].take();
-                                page["response"] = json!({"kind":"ok","status":200,"envelope":{
-                                    "schema":"airk-admin/1","operation":"catalog.page","ok":true,
-                                    "result":result
-                                }});
-                            }
-                            wrapped
-                        } else {
-                            request.clone()
-                        },
-                    )
-                    .await?;
-                    let rendered = browser["document"]
-                        .as_str()
-                        .context("rendered export document")?;
-                    if format == "json" {
-                        let projection: Value = serde_json::from_str(rendered)?;
-                        if kind == "catalog" {
-                            assert_eq!(projection["complete"], true);
-                            assert!(projection["continuation"].is_null());
-                            if request["selection"]["mode"] == "subset" {
-                                assert_eq!(projection["loaded_rows"], 2);
-                                assert_eq!(projection["omitted_rows"], 1);
-                            }
-                        } else if kind == "evidence" && request["selection"]["mode"] == "subset" {
-                            assert!(
-                                projection["pages"][0]["rows"][0]["origin"]["publication"]["token"]
-                                    .is_string(),
-                                "missing retained publication for the selected evidence row: {}",
-                                projection["pages"][0]
-                            );
-                            assert_eq!(
-                                projection["pages"][2]["observations"]["refusal"]["code"],
-                                "stale_continuation"
-                            );
-                        }
-                    }
-                }
-            }
         }
         Ok(())
     }
@@ -10513,20 +9878,12 @@ mod surface_closure {
         assert!(
             matches!(applied, ControlResponse::Failure { ref code } if code == "settings_unknown_key")
         );
-        for bookmark in [None, Some(project)] {
-            let (status, refusal) = browser_exchange(
-                &fixture,
-                &endpoint,
-                bookmark,
-                "workbench.scoring_status",
-                json!({}),
-            )
-            .await?;
-            assert_eq!(
-                (status.as_u16(), &refusal["error"]["code"]),
-                (404, &json!("admin_operation_unknown"))
-            );
-        }
+        let (status, refusal) =
+            service_exchange(&fixture, &endpoint, "workbench.scoring_status", json!({})).await?;
+        assert_eq!(
+            (status.as_u16(), &refusal["error"]["code"]),
+            (404, &json!("admin_operation_unknown"))
+        );
 
         for (id, tool, input) in [
             (
@@ -10551,11 +9908,8 @@ mod surface_closure {
                 "find_code"
             };
             let public = mcp.call_mcp(id, public_tool, input.clone())?["result"].clone();
-            let admin = browser(
+            let admin = admin_call(
                 &fixture,
-                &endpoint,
-                project,
-                "search.call",
                 json!({
                     "selection":selection, "method":{"tools_call":{"tool":name,"arguments":input,
                         "selection":"admin","response_mode":"full","usage_client":"unknown"}}
@@ -10705,7 +10059,7 @@ mod surface_closure {
     }
 
     #[tokio::test]
-    async fn workbench_surface_closure_compares_native_browser_and_mcp() -> Result<()> {
+    async fn workbench_surface_closure_compares_native_admin_and_mcp() -> Result<()> {
         let fixture = Fixture::with_runtime_topology(true, 3, None, false, false, true)?;
         let _service = fixture.start().await?;
         at_rest(&fixture, &[2]).await?;
@@ -10727,7 +10081,6 @@ mod surface_closure {
         let open = open_selection(&[&index_name], &[]);
 
         let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([index]))?;
-        let endpoint = mcp.transport.endpoint.clone();
         let mut advertised = listed_tools(&mcp.request(2, "tools/list", json!({}))?)?;
         advertised.sort_unstable();
         assert_eq!(
@@ -10742,10 +10095,6 @@ mod surface_closure {
             ]
         );
 
-        let browser_project =
-            browser(&fixture, &endpoint, project, "project.describe", json!({})).await?;
-        assert_eq!(browser_project["project_id"], json!(project));
-        assert_eq!(browser_project["members"][0]["index_id"], json!(index));
         let shown =
             common::ctl::data(&public(&fixture, &["group", "show", &project_id, "--json"]).await?)?;
         assert_eq!(shown["group"]["id"], json!(project), "{shown}");
@@ -10776,17 +10125,8 @@ mod surface_closure {
         ));
         let reference = json!({"class":"decision","id":record});
         let detail = json!({"ref":reference,"view":"detail"});
-        let published = browser(
-            &fixture,
-            &endpoint,
-            project,
-            "workbench.record.details",
-            json!({"index_id":index,"ref":reference}),
-        )
-        .await?;
         let selected = window_read(&fixture, &window, "read_work", &detail).await?;
         let owner_record = owner_read(&fixture, open.clone(), "read_work", &detail).await?;
-        assert_eq!(published, selected);
         assert_eq!(selected, owner_record);
         assert_eq!(
             owner_record["result"]["record"]["full_text"]["body"]["text"],
@@ -10807,18 +10147,10 @@ mod surface_closure {
             owner.append(&admitted, event)?,
             WriteResult::Accepted(_)
         ));
-        let browser_trail = browser_read(
-            &fixture,
-            &endpoint,
-            project,
-            &selection,
-            "trail_query",
-            &trail,
-        )
-        .await?;
+        let admin_trail = admin_read(&fixture, &selection, "trail_query", &trail).await?;
         let selected = window_read(&fixture, &window, "trail_query", &trail).await?;
         let owner_trail = owner_read(&fixture, open.clone(), "trail_query", &trail).await?;
-        assert_eq!(browser_trail, owner_trail);
+        assert_eq!(admin_trail, owner_trail);
         assert_eq!(selected, owner_trail);
         assert_eq!(owner_trail["result"]["events"].as_array().unwrap().len(), 1);
 
@@ -10847,11 +10179,10 @@ mod surface_closure {
             if matches!(advertised, "find_code" | "related_code") {
                 use airk_core::scoped_reads::{ScopeObservation, SelectionOwnerKind};
 
-                let mut web =
-                    browser_read(&fixture, &endpoint, project, &selection, native, &input).await?;
+                let mut admin = admin_read(&fixture, &selection, native, &input).await?;
                 let mut selected = window_read(&fixture, &window, native, &input).await?;
                 if advertised == "find_code" {
-                    for found in [&web, &selected] {
+                    for found in [&admin, &selected] {
                         assert_found(
                             &fixture,
                             found,
@@ -10860,14 +10191,14 @@ mod surface_closure {
                             &[(2, "api/probe.rs", 2, "definition", Some("wb_probe"))],
                         )?;
                     }
-                    assert_parity("Find Code in the browser and a window", &web, &selected)?;
+                    assert_parity("Find Code in native Admin and a window", &admin, &selected)?;
                     continue;
                 }
                 // Admin and Window admit this Project under different owners.
                 // Check the typed observations before normalizing their
                 // identities. Keep every membership and root in the comparison.
                 for (value, kind) in [
-                    (&mut web, SelectionOwnerKind::Admin),
+                    (&mut admin, SelectionOwnerKind::Admin),
                     (&mut selected, SelectionOwnerKind::Window),
                 ] {
                     let scope: ScopeObservation =
@@ -10883,15 +10214,19 @@ mod surface_closure {
                     value["scope_observation"]["selection"]["scope_identity"] =
                         json!("<owner-scope>");
                 }
-                assert_parity(&format!("{native} browser and window"), &web, &selected)?;
+                assert_parity(
+                    &format!("{native} native Admin and window"),
+                    &admin,
+                    &selected,
+                )?;
             }
         }
-        let help = json!({"topic":"workbench-feedback"});
+        let help = json!({"topic":"searching"});
         let scoped_help = mcp.call_mcp(50, "airk_help", help.clone())?;
         http::assert_open_read_refused(&scoped_help)?;
         let mut release_help = McpSession::start_scope(&fixture, http::Scope::none())?;
         let guide = workbench_mcp(&mut release_help, 50, "airk_help", &help)?;
-        assert_eq!(guide["topic"], "workbench-feedback");
+        assert_eq!(guide["topic"], "searching");
         assert_eq!(
             guide,
             owner_read(

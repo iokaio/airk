@@ -202,6 +202,73 @@ async fn apply_policy(f: &Fixture, draft: &SourceMutationDraft) -> Result<()> {
     Ok(())
 }
 
+/// The reviewed purge of removed folder 2. Its removal alone must have kept the
+/// index files and their storage record; only the purge deletes both.
+async fn purge_retained_index(f: &Fixture, nonce: u8) -> Result<()> {
+    use airk_core::{
+        catalog_management::{CatalogEntity, CatalogItem, CatalogRequest},
+        index_catalog::RemovedIndexData,
+    };
+    let id = f.indexes[2];
+    let mut registry = ServiceRegistry::open_saved(&f.control)?;
+    ensure!(
+        !registry.project_was_removed(f.registrations[2].binding)?,
+        "the removal deleted the index files without a purge"
+    );
+    let detail = registry.catalog_detail(&CatalogEntity::Index { id }, None)?;
+    drop(registry);
+    let Some(CatalogItem::Index(index)) = detail.item else {
+        anyhow::bail!("the removed folder lost its definition before the purge");
+    };
+    assert!(index.tombstone, "{index:?}");
+    assert_eq!(index.index_data, Some(RemovedIndexData::Retained));
+
+    let request = CatalogRequest {
+        caller: Incarnation::from_bytes([nonce; 16]),
+        key: policy_key(f, nonce).await?,
+        expected_catalog_revision: detail.revision,
+        operation: CatalogOperation::PurgeIndex {
+            id,
+            expected_definition_revision: index.definition_revision,
+        },
+    };
+    let review = crate::common::registry::request(
+        &f.control,
+        ControlMethod::CatalogPreview {
+            request: request.clone(),
+        },
+    )
+    .await?;
+    let ControlResponse::CatalogPreview {
+        preview,
+        preview_digest,
+    } = review
+    else {
+        anyhow::bail!("purge review refused: {}", serde_json::to_string(&review)?);
+    };
+    let kept: Vec<_> = preview
+        .retained_index
+        .iter()
+        .map(|kept| (&kept.data_root, &kept.collection))
+        .collect();
+    let registration = &f.registrations[2];
+    assert_eq!(kept, [(&registration.data_root, &registration.collection)]);
+    let applied = crate::common::registry::request(
+        &f.control,
+        ControlMethod::CatalogApply {
+            request,
+            preview_digest,
+        },
+    )
+    .await?;
+    ensure!(
+        matches!(applied, ControlResponse::CatalogApplied { .. }),
+        "purge refused: {}",
+        serde_json::to_string(&applied)?
+    );
+    Ok(())
+}
+
 fn policy_parity(label: &str, left: &Value, right: &Value) -> Result<()> {
     // Authenticate each actual transport body before normalizing its documented
     // request/timing identities. Source text and complete logical data stay literal.
@@ -365,6 +432,7 @@ async fn retire_policy_index(
 ) -> Result<()> {
     let draft = policy_draft(f, nonce, SourceMutationSelection::RetireIndex).await?;
     apply_policy(f, &draft).await?;
+    purge_retained_index(f, !nonce).await?;
     let registration = &f.registrations[2];
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {

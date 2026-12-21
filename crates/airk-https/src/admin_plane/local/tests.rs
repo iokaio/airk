@@ -5,9 +5,7 @@ use http_body_util::Full;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const PROJECT: &str = "prj_01010101010101010101010101010101";
-const OTHER: &str = "prj_02020202020202020202020202020202";
 const INDEX: &str = "idx_03030303030303030303030303030303";
-const RECORD: &str = "04040404040404040404040404040404";
 const PORT: u16 = 9332;
 
 fn fixture() -> CatalogListing {
@@ -140,20 +138,16 @@ async fn admin_client_inventory_retains_passive_installations_and_requires_local
 async fn retired_scoring_pages_and_operations_refuse_without_dispatch() {
     const ORIGIN: &str = "http://localhost:9332";
     let plane = plane();
-    let peer = || Some(ConnectionPeer::workbench_fixture());
-    for path in [
-        "/admin/api/v1/call/workbench.scoring_status".to_owned(),
-        format!("/admin/api/v1/spaces/{PROJECT}/call/workbench.scoring_status"),
-    ] {
-        let reply = plane
-            .handle(post(path, ORIGIN, json!({})), peer(), PORT, false)
-            .await;
-        assert_eq!(reply.status(), 404);
-        let body: Value =
-            serde_json::from_slice(&reply.into_body().collect().await.unwrap().to_bytes()).unwrap();
-        assert_eq!(body["error"]["code"], "admin_operation_unknown");
-    }
-    let path = "/admin/spaces/service/manage/scoring";
+    let peer = || Some(ConnectionPeer::proven(PeerProof::SameUser));
+    let path = "/admin/api/v1/call/workbench.scoring_status";
+    let reply = plane
+        .handle(post(path.into(), ORIGIN, json!({})), peer(), PORT, false)
+        .await;
+    assert_eq!(reply.status(), 404);
+    let body: Value =
+        serde_json::from_slice(&reply.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["error"]["code"], "admin_operation_unknown");
+    let path = "/admin/manage/scoring";
     let mut request = post(path.into(), ORIGIN, Value::Null);
     *request.method_mut() = hyper::Method::GET;
     let reply = plane.handle(request, peer(), PORT, false).await;
@@ -164,208 +158,7 @@ async fn retired_scoring_pages_and_operations_refuse_without_dispatch() {
 }
 
 #[tokio::test]
-async fn project_scope_describes_the_selected_bookmark_with_bearer() {
-    let plane = plane();
-    for (project, state) in [(PROJECT, "unindexed"), (OTHER, "not_found")] {
-        let request = post(
-            format!("/admin/api/v1/spaces/{project}/call/project.describe"),
-            "http://localhost:9332",
-            json!({}),
-        );
-        let response = plane
-            .handle(
-                request,
-                Some(ConnectionPeer::proven(PeerProof::SameUser)),
-                PORT,
-                false,
-            )
-            .await;
-        assert_eq!(response.status(), 200);
-        let response: Value =
-            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
-                .unwrap();
-        assert_eq!(response["result"]["state"], state);
-        assert_eq!(response["result"]["project_id"], project);
-    }
-}
-
-#[test]
-fn project_bookmark_keeps_its_identity_when_the_registered_root_moves() {
-    use airk_core::{
-        catalog_management::CatalogSource, index_catalog::IndexDefinition,
-        service::ProjectRegistration,
-    };
-    let project: QueryProjectId = PROJECT.parse().unwrap();
-    let index: IndexId = INDEX.parse().unwrap();
-    let root = "src_05050505050505050505050505050505".parse().unwrap();
-    let mut listing = fixture();
-    let old = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("absent-project-source");
-    let current = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let old = old.to_str().unwrap().to_owned();
-    let current = current.to_str().unwrap().to_owned();
-    listing.indexes.push(IndexDefinition {
-        id: index,
-        name: "Project index".into(),
-        backing: ProjectRegistration::new(old.clone(), old.clone(), "fixture".into()).unwrap(),
-        definition_revision: CatalogRevision::INITIAL,
-        source_revision: CatalogRevision::INITIAL,
-        policy: None,
-        tombstone: false,
-        source_import: SourceImportState::Complete,
-        description: None,
-    });
-    listing
-        .memberships
-        .push(airk_host::catalog_test_fixture::subtree_member(
-            project,
-            index,
-            CatalogRevision::INITIAL,
-            &[(root, "")],
-        ));
-    listing.sources.push(CatalogSource {
-        id: root,
-        index_id: index,
-        canonical_path: old,
-        owner: true,
-        enabled: true,
-        aliases: vec![],
-    });
-    let missing = describe(&listing, project);
-    assert_eq!(missing["state"], "partial");
-    assert_eq!(missing["members"][0]["roots"][0]["state"], "missing");
-    listing.sources[0].canonical_path = current.clone();
-    let moved = describe(&listing, project);
-    assert_eq!(moved["project_id"], PROJECT);
-    assert_eq!(moved["state"], "catalogued");
-    assert_eq!(moved["members"][0]["roots"][0]["path"], current);
-    listing.indexes[0].source_import = SourceImportState::PendingMetadata;
-    assert_eq!(describe(&listing, project)["state"], "unindexed");
-    assert_eq!(moved["members"][0]["roots"][0]["state"], "present");
-}
-
-#[tokio::test]
-async fn project_evidence_cursor_cannot_recover_an_old_grant() {
-    let admissions = Arc::new(AtomicUsize::new(0));
-    let revoked = Arc::new(AtomicUsize::new(0));
-    let plane = plane()
-        .with_scope_check(Arc::new(|_, _| {
-            Box::pin(async { Ok((Sha256Digest::from_bytes([6; 32]), CatalogRevision::INITIAL)) })
-        }))
-        .with_selection_authority(SelectionAuthority {
-            register: Arc::new({
-                let admissions = admissions.clone();
-                move |_| admissions.fetch_add(1, Ordering::SeqCst) == 0
-            }),
-            revoke: Arc::new({
-                let revoked = revoked.clone();
-                move |nonces| {
-                    revoked.fetch_add(nonces.len(), Ordering::SeqCst);
-                }
-            }),
-        })
-        .with_selection_reader(Arc::new(|read| {
-            assert!(read.arguments.get("cursor").is_none());
-            Box::pin(async {
-                ControlResponse::ToolResult {
-                    result: json!({"isError":false,"structuredContent":{"cursor":"issued evidence cursor"}}),
-                }
-            })
-        }));
-    let request = |arguments| {
-        post(
-            format!("/admin/api/v1/spaces/{PROJECT}/call/search.call"),
-            "http://localhost:9332",
-            json!({
-                "selection":{"namespace":Incarnation::from_bytes([8;16]),
-                    "expected_catalog_revision":1,"index_ids":[INDEX],"project_ids":[PROJECT]},
-                "method":{"tools_call":{"tool":"list_files","selection":"admin",
-                    "arguments":arguments,"response_mode":"full","usage_client":"unknown"}}
-            }),
-        )
-    };
-    let call = |args| {
-        plane.handle(
-            request(args),
-            Some(ConnectionPeer::proven(PeerProof::SameUser)),
-            PORT,
-            false,
-        )
-    };
-    let response = call(json!({})).await;
-    assert_eq!(response.status(), 200);
-    let body: Value =
-        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(
-        body["result"]["result"]["structuredContent"]["cursor"],
-        "issued evidence cursor"
-    );
-    assert_eq!(revoked.load(Ordering::SeqCst), 1);
-
-    let response = call(json!({"cursor":"issued evidence cursor"})).await;
-    let body: Value =
-        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(body["error"]["code"], "scoped_read_unavailable", "{body}");
-    assert_eq!(admissions.load(Ordering::SeqCst), 2);
-    assert_eq!(revoked.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn project_search_derives_browser_caller_from_http_even_with_cli_usage_label() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed = calls.clone();
-    let plane = plane()
-        .with_scope_check(Arc::new(|_, _| {
-            Box::pin(async { Ok((Sha256Digest::from_bytes([6; 32]), CatalogRevision::INITIAL)) })
-        }))
-        .with_selection_authority(SelectionAuthority {
-            register: Arc::new(|_| true),
-            revoke: Arc::new(|_| {}),
-        })
-        .with_selection_reader(Arc::new(move |read| {
-            assert_eq!(read.caller, SelectedReadCaller::Browser);
-            assert_eq!(read.client, airk_core::usage::ClientFamily::Cli);
-            observed.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async {
-                ControlResponse::Failure {
-                    code: "titles_selected".into(),
-                }
-            })
-        }));
-    let request = post(
-        format!("/admin/api/v1/spaces/{PROJECT}/call/search.call"),
-        "http://localhost:9332",
-        json!({
-            "selection":{
-                "namespace":Incarnation::from_bytes([8;16]),
-                "expected_catalog_revision":1,
-                "index_ids":[INDEX],
-                "project_ids":[PROJECT]
-            },
-            "method":{"tools_call":{
-                "selection":"admin",
-                "tool":"read_work",
-                "arguments":{"ref":{"class":"decision","id":RECORD}},
-                "response_mode":"full",
-                "usage_client":"cli"
-            }}
-        }),
-    );
-    let response = plane
-        .handle(
-            request,
-            Some(ConnectionPeer::proven(PeerProof::SameUser)),
-            PORT,
-            false,
-        )
-        .await;
-    let body: Value =
-        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(body["error"]["code"], "titles_selected");
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn scoped_web_policy_gate_refuses_before_dispatch_and_explains_owner_channel() {
+async fn the_web_policy_gate_refuses_before_dispatch_and_names_the_owner_channel() {
     let plane = plane();
     for (operation, status, code) in [
         ("agents.settings_apply", 409, "settings_owner_required"),
@@ -377,14 +170,14 @@ async fn scoped_web_policy_gate_refuses_before_dispatch_and_explains_owner_chann
         ("workbench.not_an_operation", 404, "admin_operation_unknown"),
     ] {
         let request = post(
-            format!("/admin/api/v1/spaces/{PROJECT}/call/{operation}"),
+            format!("/admin/api/v1/call/{operation}"),
             "http://localhost:9332",
             json!({"prepared":"01010101010101010101010101010101"}),
         );
         let response = plane
             .handle(
                 request,
-                Some(ConnectionPeer::workbench_fixture()),
+                Some(ConnectionPeer::proven(PeerProof::SameUser)),
                 PORT,
                 false,
             )
@@ -401,100 +194,6 @@ async fn scoped_web_policy_gate_refuses_before_dispatch_and_explains_owner_chann
             );
         }
     }
-}
-
-#[tokio::test]
-async fn project_detail_requires_retained_peer_and_binds_non_owner_single_record() {
-    let scopes = Arc::new(AtomicUsize::new(0));
-    let registers = scopes.clone();
-    let revokes = scopes.clone();
-    let plane = plane()
-        .with_scope_check(Arc::new(|selection, _| {
-            assert_eq!(
-                selection.project_ids,
-                vec![PROJECT.parse::<QueryProjectId>().unwrap()]
-            );
-            assert_eq!(selection.index_ids, vec![INDEX.parse::<IndexId>().unwrap()]);
-            Box::pin(async { Ok((Sha256Digest::from_bytes([6; 32]), CatalogRevision::INITIAL)) })
-        }))
-        .with_selection_authority(SelectionAuthority {
-            register: Arc::new(move |_| {
-                registers.fetch_add(1, Ordering::SeqCst);
-                true
-            }),
-            revoke: Arc::new(move |ids| {
-                assert_eq!(ids.len(), 1);
-                revokes.fetch_sub(1, Ordering::SeqCst);
-            }),
-        })
-        .with_selection_reader(Arc::new(|read| {
-            let SelectedReadCaller::BrowserDetail(reference) = read.caller else {
-                panic!("detail did not carry a browser-only single-record audience")
-            };
-            assert_eq!(reference.id.to_string(), RECORD);
-            assert_eq!(read.tool, "read_work");
-            assert_eq!(read.arguments["view"], "detail");
-            assert!(read.arguments["cursor"].is_null());
-            use airk_core::workbench_records::reads::{
-                WorkDisclosureLevel, WorkPage, WorkStatus, WorkView,
-            };
-            Box::pin(async move {
-                let result = ReadWorkResult::from_page(WorkPage {
-                    status: WorkStatus::NotFound,
-                    view: WorkView::Detail,
-                    reference,
-                    disclosure: WorkDisclosureLevel::FullText,
-                    record: None,
-                    references: vec![],
-                    next_cursor: None,
-                });
-                ControlResponse::ToolResult {
-                    result: airk_mcp::unified::success(serde_json::to_value(result).unwrap()),
-                }
-            })
-        }));
-    let request = |origin| {
-        post(
-            format!("/admin/api/v1/spaces/{PROJECT}/call/workbench.record.details"),
-            origin,
-            json!({"index_id":INDEX,"ref":{"class":"decision","id":RECORD}}),
-        )
-    };
-    let foreign = plane
-        .handle(
-            request("http://127.0.0.1:9332"),
-            Some(ConnectionPeer::workbench_fixture()),
-            PORT,
-            false,
-        )
-        .await;
-    assert_eq!(foreign.status(), 403);
-    let missing = plane
-        .handle(
-            request("http://localhost:9332"),
-            Some(ConnectionPeer::proven(PeerProof::SameUser)),
-            PORT,
-            false,
-        )
-        .await;
-    assert_eq!(missing.status(), 403);
-    assert_eq!(scopes.load(Ordering::SeqCst), 0);
-    let response = plane
-        .handle(
-            request("http://localhost:9332"),
-            Some(ConnectionPeer::workbench_fixture()),
-            PORT,
-            false,
-        )
-        .await;
-    assert_eq!(scopes.load(Ordering::SeqCst), 1);
-    let outcome: Value =
-        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(outcome["result"]["schema"], "airk.workbench.read-work/1");
-    assert_eq!(outcome["result"]["result"]["ref"]["id"], RECORD);
-    assert_eq!(outcome["result"]["result"]["status"], "not_found");
-    assert!(outcome["result"].get("structuredContent").is_none());
-    assert_eq!(scopes.load(Ordering::SeqCst), 0);
 }
 
 const INDEX_STATUS_PATH: &str = "/admin/api/v1/call/indexes.status";
@@ -728,4 +427,55 @@ async fn index_status_without_a_catalog_revision_is_a_scope_refusal() {
     assert_eq!(reply["ok"], false);
     assert_eq!(reply["error"]["code"], "registry_busy");
     assert_eq!(reply["error"]["retryable"], true);
+}
+
+#[tokio::test]
+async fn index_status_gives_the_editor_session_the_reply_of_the_browser() {
+    use airk_core::service::ControlResponse;
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let held = Arc::new(AtomicUsize::new(0));
+    let plane = index_status_plane(
+        json!({"index_state": "available", "files": 7, "freshness": {"state": "current", "checked_unix_ms": 1}}),
+        Ok(()),
+        reads.clone(),
+        held.clone(),
+    );
+    let deadline = || airk_process::monotonic::now_ns().unwrap() + 60_000_000_000;
+    let ControlResponse::AdminNativeOpened { session, .. } = plane.native_open(deadline()) else {
+        panic!("the editor session did not open");
+    };
+    let call = async |number: u8, body: Value| {
+        let reply = plane
+            .native_call(
+                session.clone(),
+                Incarnation::from_bytes([number; 16]),
+                "indexes.status".into(),
+                serde_json::value::RawValue::from_string(body.to_string()).unwrap(),
+                deadline(),
+                Arc::new(|_, _| {
+                    Box::pin(async { panic!("the status read is not a control call") })
+                }),
+                Arc::new(|| true),
+            )
+            .await;
+        let ControlResponse::AdminNativeChunk { chunk } = reply else {
+            panic!("the editor got no reply");
+        };
+        assert!(chunk.done);
+        (
+            chunk.http_status,
+            serde_json::from_slice::<Value>(&chunk.data).unwrap(),
+        )
+    };
+
+    let browser = index_status_reply(&plane, json!({"index_id": INDEX})).await;
+    assert_eq!(browser.0, 200);
+    assert_eq!(call(1, json!({"index_id": INDEX})).await, browser);
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+
+    let (status, reply) = call(2, json!({"index_id": INDEX, "tool": "airk_search"})).await;
+    assert_eq!(status, 400);
+    assert_eq!(reply["error"]["code"], "admin_malformed_request");
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
 }

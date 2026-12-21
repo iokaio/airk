@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Management reads through the authenticated browser route, framed editor session and operator CLI.
 mod actions;
-mod journey;
 mod snapshot;
 mod stale_reviews;
 use super::{
@@ -67,6 +66,11 @@ fn catalog_observation(
         } else if operation == "catalog.receipt" && registry_unknown(envelope) {
             // A receipt can disclose uncertainty about the original mutation.
             Duration::from_millis(25)
+        } else if operation == "indexes.status"
+            && let Some(retry) = common::read_retry::classify(&envelope["result"]["result"])
+        {
+            // A busy index asks for the same request again.
+            retry.delay
         } else {
             return Ok(reply);
         };
@@ -469,7 +473,7 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
         let entry = airkctl::admin::browser_entry_for_fixture(
             &service.control,
             env!("CARGO_PKG_VERSION"),
-            "/admin/spaces/service/manage/index-library",
+            "/admin/manage/folders",
         )
         .map_err(|error| anyhow::anyhow!("Admin launch refused: {}", error.code))?;
         let path = entry
@@ -649,6 +653,7 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             // An empty first publication is available before its files are.
             if shown["index_state"] == "available"
                 && shown["discovery_readiness"]["state"] == "ready"
+                && shown["files"] != 0
             {
                 break shown.clone();
             }
@@ -724,10 +729,6 @@ fn catalog_pages_and_project_settings_match_across_transports() -> Result<()> {
     let data = tempfile::tempdir()?;
     let extra = tempfile::tempdir()?;
     let new_root = tempfile::tempdir()?;
-    let browser_setup = tempfile::tempdir()?;
-    std::fs::create_dir(browser_setup.path().join("source"))?;
-    std::fs::create_dir(browser_setup.path().join("data"))?;
-    std::fs::create_dir(browser_setup.path().join("additional"))?;
     let browse_root = tempfile::tempdir()?;
     let new_data = tempfile::tempdir()?;
     let second_source = tempfile::tempdir()?;
@@ -757,14 +758,6 @@ fn catalog_pages_and_project_settings_match_across_transports() -> Result<()> {
         catalog.catalog_pages()?;
         catalog.create_set_and_recover()?;
         service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(120))?;
-        if let Some(cli) = std::env::var_os("AIRK_TEST_CATALOG_UI_CLI") {
-            journey::run(
-                &catalog,
-                &service,
-                Path::new(&cli),
-                journey::View::Management(browser_setup.path()),
-            )?;
-        }
         let binding = service.project.binding.to_string();
         snapshot::retained(
             &mut catalog,
@@ -795,78 +788,23 @@ fn catalog_pages_and_project_settings_match_across_transports() -> Result<()> {
         ] {
             let input =
                 json!({"usage_document":{"project":binding,"read":{"settings":{"view":view}}}});
-            if view == "quota_status" {
-                snapshot::retained(&mut catalog, &service, snapshot::Read::Quota, input)?;
-                continue;
-            }
-            let (status, envelope) = catalog.both("usage.document", &input)?;
-            ensure!(status == 200, "settings {view}: {envelope}");
+            // The page asks for no usage document, so only the editor gets one.
+            let (status, envelope) = catalog.editor.call("usage.document", &input)?;
+            ensure!(
+                status == 200 && envelope["ok"] == true,
+                "settings {view}: {envelope}"
+            );
+            let (status, refused) = catalog.browser("usage.document", &input)?;
+            ensure!(
+                status == 404 && refused["error"]["code"] == "admin_operation_unknown",
+                "settings {view} in the browser: {refused}"
+            );
         }
         std::fs::write(extra.path().join("additional.md"), "Independent source.\n")?;
         catalog.before_setup(browse_root.path())?;
         catalog.source_changes(&service, extra.path())?;
         catalog.index_setup(new_root.path(), new_data.path())?;
         Ok(())
-    })();
-    service.shutdown_reviewed()?;
-    result
-}
-
-#[test]
-#[ignore = "requires the sealed management-parity export bundle and independent headless client"]
-fn catalog_exports_after_reload_and_source_movement() -> Result<()> {
-    let cli =
-        std::env::var_os("AIRK_TEST_CATALOG_UI_CLI").context("isolated operator CLI required")?;
-    let source = tempfile::tempdir()?;
-    let data = tempfile::tempdir()?;
-    let extra = tempfile::tempdir()?;
-    std::fs::write(
-        source.path().join("original.md"),
-        "Two-page catalog export fixture.\n",
-    )?;
-    std::fs::write(extra.path().join("extra.md"), "Source movement.\n")?;
-    let service = common::Service::reviewed(source.path(), data.path(), "catalog-export");
-    let result = (|| -> Result<()> {
-        let folder = service.folder();
-        for n in 0..33 {
-            let name = format!("Export {} {n:02}", if n % 5 == 0 { "keep" } else { "set" });
-            service
-                .review(&["group", "create", &name, "--member", &folder], None)
-                .with_context(|| format!("fixture group {n}"))?;
-        }
-        let url = admin_url(&service.control)?;
-        let mut catalog = Catalog {
-            service: &service,
-            port: bookmark_port(&url),
-            bearer: admin_bearer(&service)?,
-            editor: Editor::open(&service.control, service.fixture_discovery())?,
-        };
-        service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(120))?;
-        let revision = catalog
-            .revision()?
-            .as_u64()
-            .context("catalog revision before movement")?;
-        journey::run(
-            &catalog,
-            &service,
-            Path::new(&cli),
-            journey::View::Exports(revision),
-        )?;
-        catalog.source_changes(&service, extra.path())?;
-        let moved = catalog
-            .revision()?
-            .as_u64()
-            .context("catalog revision after movement")?;
-        ensure!(
-            moved > revision,
-            "fixture source movement left catalog revision unchanged"
-        );
-        journey::run(
-            &catalog,
-            &service,
-            Path::new(&cli),
-            journey::View::Exports(moved),
-        )
     })();
     service.shutdown_reviewed()?;
     result

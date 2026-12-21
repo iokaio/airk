@@ -38,6 +38,7 @@ fn index(byte: u8, name: &str, tombstone: bool) -> IndexDefinition {
         tombstone,
         source_import: SourceImportState::Complete,
         description: None,
+        index_data: None,
     }
 }
 fn set(byte: u8, name: &str) -> QueryProject {

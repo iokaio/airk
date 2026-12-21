@@ -66,7 +66,7 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: &Selection, command: &Hel
         }
         let target = format!("/admin/help/{}", page.address);
         let control = open::serving(selection, true)?;
-        open::show(&control, "help", target.trim_end_matches('/'), false)
+        open::show(&control, "help", target.trim_end_matches('/'), false, None)
     });
     finish(cx, "help", command.output, outcome)
 }

@@ -40,6 +40,7 @@ fn listing() -> CatalogListing {
             source_revision: revision,
             policy: None,
             tombstone: false,
+            index_data: None,
             source_import: SourceImportState::Complete,
             description: None,
         }],

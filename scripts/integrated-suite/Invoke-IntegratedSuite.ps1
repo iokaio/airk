@@ -909,14 +909,16 @@ function Remove-SmokeSet($Applied, $Review, [string[]]$Create, [string[]]$Indexe
     })
 }
 
-# The registry contract deletes the definition after cleanup is acknowledged. A
-# tombstone can be visible before that point, and airk folder list hides it. The
-# service's own catalog pages show both. Read them all at one catalog revision.
+# A removed folder keeps its definition, and index_data says what is still stored of
+# its index: "purging" while the service deletes it, and nothing afterwards. Later the
+# service can drop the definition too. airk folder list hides all of it. The service's
+# own catalog pages show it. Read them all at one catalog revision.
 function Wait-RetiredSmokeIndex([string]$IndexId, $Retirement, [string]$Control, [string]$Prefix = '4.7') {
     $deadlineMs = 120000
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $sample = 0
     $walk = $null
+    $stored = 'unknown'
     if ($WhatIf) { $Control = '<state folder>' }
     while ($clock.ElapsedMilliseconds -lt $deadlineMs) {
         $walk = @{ revision = $null; after = $null; definitions = [Collections.Generic.List[object]]::new() }
@@ -961,13 +963,15 @@ function Wait-RetiredSmokeIndex([string]$IndexId, $Retirement, [string]$Control,
         if (!$read.data.changed) {
             $found = @($walk.definitions | Where-Object id -ceq $IndexId)
             Require (!$found.Count -or $found[0].tombstone) 'The retired fixture index is still active.'
-            if (!$found.Count) { break }
+            $stored = if ($found.Count) { $found[0].index_data }
+            Require ($null -eq $stored -or $stored -ceq 'purging') 'The purge left the stored index of the fixture.'
+            if ($null -eq $stored) { break }
         }
         $remainingMs = [Math]::Max(0, $deadlineMs - $clock.ElapsedMilliseconds)
         Start-Sleep -Milliseconds ([Math]::Min(1000 * $PollSeconds, $remainingMs))
     }
-    Need-Pass (Observe "$Prefix-retired" 'Verify the settled retirement removed the fixture index definition' {
-        Require (!$read.data.changed -and $IndexId -cnotin @($walk.definitions.id)) 'Fixture retirement did not settle within 120 seconds.'
+    Need-Pass (Observe "$Prefix-retired" 'Verify that nothing is stored of the fixture index' {
+        Require (!$read.data.changed -and $null -eq $stored) 'Fixture retirement did not settle within 120 seconds.'
         @{ index_id = $IndexId; catalog_revision = $walk.revision; polls = $sample; definitions = $walk.definitions.Count }
     })
 }
@@ -997,7 +1001,19 @@ function Remove-SmokeFolder([string]$Prefix, $Applied, $Draft, [string[]]$Add) {
     $retirement = Apply-Review "$Prefix-retire" $command $preview $smokeName
     $retired = Read-ChangeReceipt "$Prefix-retire-receipt" $retirement $preview $command $smokeName
     Require ($WhatIf -or $retired) 'The service did not remove the fixture folder.'
-    Wait-RetiredSmokeIndex $folderId $retired $(if (!$WhatIf) { Get-StoragePath $inventory.data 'state' }) $Prefix
+    # The removal keeps the index files. A second reviewed change deletes them.
+    $command = @('index','purge','--in',$folderId)
+    $preview = Air "$Prefix-purge-preview" ($command + '--preview') $empty {
+        param($d)
+        $kept = @($d.preview.retained_index)
+        Require ($d.preview.operation.operation -ceq 'purge_index' -and $d.preview.operation.id -ceq $folderId -and
+            $d.confirm -ceq $smokeName -and $kept.Count -eq 1 -and $kept[0].data_root) 'The preview does not delete the stored index of the fixture folder alone.'
+    }
+    Need-Pass $preview
+    $purge = Apply-Review "$Prefix-purge" $command $preview $smokeName
+    $purged = Read-ChangeReceipt "$Prefix-purge-receipt" $purge $preview $command $smokeName
+    Require ($WhatIf -or $purged) 'The service did not accept the purge of the fixture index.'
+    Wait-RetiredSmokeIndex $folderId $purged $(if (!$WhatIf) { Get-StoragePath $inventory.data 'state' }) $Prefix
 }
 
 # A workbook whose cell B2 differs from every cell beside it.

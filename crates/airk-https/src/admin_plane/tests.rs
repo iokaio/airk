@@ -7,7 +7,6 @@ mod scoped_log_cases;
 mod session_permit;
 mod ui_pilot_cases;
 mod watch_state;
-mod workbench_delivery;
 use super::*;
 use airk_endpoint::admin_contract::MAX_SESSIONS;
 use http_body_util::Full;
@@ -44,72 +43,6 @@ fn plane(instance: u8) -> (AdminPlane, Arc<AtomicU64>) {
         Arc::new(move || Some([counter.fetch_add(1, Ordering::SeqCst) + 1; 32])),
     );
     (plane, now)
-}
-
-#[tokio::test(start_paused = true)]
-async fn usage_document_uses_the_browser_deadline_without_a_nested_i1_call() {
-    use std::time::Duration;
-
-    let (plane, _) = plane(91);
-    let project = airk_core::identity::Sha256Digest::from_bytes([7; 32]);
-    let request = || ControlMethod::UsageDocument {
-        project,
-        read: airk_core::service::UsageDocumentRead::Settings {
-            view: airk_core::native_reads::SettingsView::ExtractionPolicy,
-        },
-    };
-    let plane = plane.with_usage_document(Arc::new(move |method| {
-        Box::pin(async move {
-            assert!(matches!(
-                method,
-                ControlMethod::UsageDocument { project: observed, read: airk_core::service::UsageDocumentRead::Settings { view: airk_core::native_reads::SettingsView::ExtractionPolicy } }
-                    if observed == project
-            ));
-            // A paged document can finish after the old forwarding ceiling.
-            tokio::time::sleep(Duration::from_secs(6)).await;
-            Ok(ControlResponse::UsageDocument { document: json!({"retained":true}) })
-        })
-    }));
-    let parent = |seconds| {
-        airk_mcp::read_attempt::ReadAttemptContext::new(
-            (tokio::time::Instant::now() + Duration::from_secs(seconds)).into_std(),
-            Default::default(),
-        )
-    };
-    let reply = plane
-        .with_read_parent(parent(20))
-        .read(
-            "usage.document",
-            None,
-            request(),
-            None,
-            SelectedReadCaller::Browser,
-        )
-        .await
-        .unwrap();
-    assert_eq!(reply.status().as_u16(), 200);
-    let document: Value = serde_json::from_slice(
-        &http_body_util::BodyExt::collect(reply.into_body())
-            .await
-            .unwrap()
-            .to_bytes(),
-    )
-    .unwrap();
-    assert_eq!(document["result"]["document"], json!({"retained":true}));
-
-    let started = tokio::time::Instant::now();
-    let result = plane
-        .with_read_parent(parent(6))
-        .read(
-            "usage.document",
-            None,
-            request(),
-            None,
-            SelectedReadCaller::Browser,
-        )
-        .await;
-    assert!(matches!(result, Err(AdminCode::AdminInternal)));
-    assert_eq!(started.elapsed(), Duration::from_secs(6));
 }
 
 #[test]
@@ -376,7 +309,8 @@ async fn answer(
                     &operation,
                     Some(&slot),
                     request.into_body(),
-                    SelectedReadCaller::Browser,
+                    // The private slot is a native owner session.
+                    SelectedReadCaller::NativeOwner,
                 )
                 .await
                 .unwrap_or_else(refusal)
@@ -432,7 +366,7 @@ async fn static_routes_require_a_local_credential_and_carry_the_contract_headers
     );
     let (status, headers, body) = answer(
         &plane,
-        request("GET", contract::local::PROJECT_PICKER, &[HOST], ""),
+        request("GET", "/admin/manage/folders", &[HOST], ""),
         PeerProof::SameUser,
     )
     .await;
@@ -449,7 +383,7 @@ async fn static_routes_require_a_local_credential_and_carry_the_contract_headers
             &plane,
             request(
                 "GET",
-                contract::local::PROJECT_PICKER,
+                "/admin/manage/folders",
                 &[("host", &localhost_host), ("origin", origin)],
                 "",
             ),
@@ -477,18 +411,6 @@ async fn static_routes_require_a_local_credential_and_carry_the_contract_headers
         );
         assert!(!headers.contains_key("set-cookie"));
     }
-    for path in ["/admin", "/admin/"] {
-        let (status, headers, _) = answer(
-            &plane,
-            request("GET", path, &[HOST], ""),
-            PeerProof::SameUser,
-        )
-        .await;
-        assert_eq!(
-            (status, headers["location"].to_str().unwrap()),
-            (308, "/admin/spaces/service/manage/index-library")
-        );
-    }
     let (status, _, body) = answer(
         &plane,
         request("GET", "/admin/assets/missing.js", &[HOST], ""),
@@ -510,20 +432,32 @@ async fn static_routes_require_a_local_credential_and_carry_the_contract_headers
 }
 
 #[tokio::test]
-async fn service_records_bookmark_observes_the_owner_and_origin_fences() {
+async fn every_page_is_the_shell_and_observes_the_owner_and_origin_fences() {
     let (plane, _) = plane(1);
-    let path = "/admin/spaces/service/manage/records";
-    let (status, headers, body) = answer(
-        &plane,
-        request("GET", path, &[HOST, ORIGIN], ""),
-        PeerProof::SameUser,
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(&body[..], assets::find(assets::SHELL).unwrap().bytes);
-    for (name, value) in contract::response_headers(ResponseKind::Shell) {
-        assert_eq!(headers[name], value);
+    for path in [
+        "/admin",
+        "/admin/",
+        "/admin/workbench",
+        "/admin/manage/folders",
+        "/admin/manage/groups",
+        "/admin/manage/diagnostics",
+        "/admin/manage/agents",
+        "/admin/help",
+        "/admin/help/getting-started",
+    ] {
+        let (status, headers, body) = answer(
+            &plane,
+            request("GET", path, &[HOST, ORIGIN], ""),
+            PeerProof::SameUser,
+        )
+        .await;
+        assert_eq!(status, 200, "{path}");
+        assert_eq!(&body[..], assets::find(assets::SHELL).unwrap().bytes);
+        for (name, value) in contract::response_headers(ResponseKind::Shell) {
+            assert_eq!(headers[name], value);
+        }
     }
+    let path = "/admin/manage/folders";
     for (peer, headers, code) in [
         (
             PeerProof::OtherUser,
@@ -549,6 +483,75 @@ async fn service_records_bookmark_observes_the_owner_and_origin_fences() {
         let (status, _, body) = answer(&plane, request("GET", path, &headers, ""), peer).await;
         assert!(matches!(status, 401 | 403), "{path} {status}");
         assert_eq!(code_of(&body), code);
+    }
+}
+
+/// A bookmark of an earlier release opens the landing page once. Nothing of
+/// the old address is kept, and a browser may ask again later.
+#[tokio::test]
+async fn an_address_of_an_earlier_release_leads_to_the_landing_page() {
+    let (plane, _) = plane(1);
+    for path in [
+        "/admin/spaces/service/manage/index-library",
+        "/admin/spaces/prj_11111111111111111111111111111111/workbench/records",
+        "/admin/spaces/prj_11111111111111111111111111111111/workbench/search?q=payout%20window",
+        "/admin/spaces",
+    ] {
+        for credential in [("authorization", ""), ("cookie", "airk_local=wrong")] {
+            let mut headers = vec![HOST];
+            if credential.0 == "cookie" {
+                headers.push(credential);
+            }
+            let (status, headers, body) = answer(
+                &plane,
+                request("GET", path, &headers, ""),
+                PeerProof::SameUser,
+            )
+            .await;
+            assert_eq!((status, body.len()), (303, 0), "{path}");
+            assert_eq!(headers["location"], "/admin/");
+            assert!(!headers.contains_key("set-cookie"));
+        }
+        let (status, _, body) = answer(
+            &plane,
+            request("GET", path, &[HOST], ""),
+            PeerProof::OtherUser,
+        )
+        .await;
+        assert_eq!(
+            (status, code_of(&body).as_str()),
+            (403, "admin_peer_refused")
+        );
+    }
+}
+
+/// The browser lost these reads with the pages that used them. The editor
+/// still calls them through its own protected entry.
+#[tokio::test]
+async fn a_browser_cannot_call_the_reads_of_the_removed_pages() {
+    let (plane, _) = plane(1);
+    for operation in [
+        "search.call",
+        "search.select_scope",
+        "usage.document",
+        "logs.project_recent",
+    ] {
+        let (status, _, body) = answer(
+            &plane,
+            request(
+                "POST",
+                &format!("/admin/api/v1/call/{operation}"),
+                &[HOST, ORIGIN, JSON],
+                "{}",
+            ),
+            PeerProof::SameUser,
+        )
+        .await;
+        assert_eq!(
+            (status, code_of(&body).as_str()),
+            (404, "admin_operation_unknown"),
+            "{operation}"
+        );
     }
 }
 
@@ -804,13 +807,23 @@ async fn custody_envelope(
 async fn admin_cannot_apply_workbench_owner_settings() {
     let (plane, sent, _) = scripted_plane(Vec::new());
     let (cookie, csrf) = private_slot(&plane);
-    for change in [
-        json!({"key":"workbench.childLimit","value":8}),
-        json!({"key":"workbench.childLimitCautionAcceptedFor","value":8}),
-        json!({"key":"tools.related.enabled","value":true}),
-        json!({"key":"workbench.records.activity.capture","value":"full_text"}),
-        json!({"key":"workbench.records.reviewNote.retention"}),
-        json!({"key":"workbench.readWork.loopbackFullText","value":true}),
+    let owner = "settings_owner_required";
+    let removed = "settings_unknown_key";
+    for (change, code) in [
+        (json!({"key":"workbench.childLimit","value":8}), removed),
+        (json!({"key":"tools.related.enabled","value":true}), owner),
+        (
+            json!({"key":"workbench.records.activity.capture","value":"full_text"}),
+            owner,
+        ),
+        (
+            json!({"key":"workbench.records.reviewNote.retention"}),
+            owner,
+        ),
+        (
+            json!({"key":"workbench.readWork.loopbackFullText","value":true}),
+            owner,
+        ),
     ] {
         let (status, reply) = envelope(
             &plane,
@@ -827,7 +840,7 @@ async fn admin_cannot_apply_workbench_owner_settings() {
         )
         .await;
         assert_eq!(status, ErrorClass::Refused.status(), "{reply}");
-        assert_eq!(error_code(&reply), "settings_owner_required");
+        assert_eq!(error_code(&reply), code);
     }
     assert!(sent.lock().unwrap().is_empty());
 }
@@ -1051,10 +1064,12 @@ fn grants_end_with_their_session_and_never_cross_instances() {
 #[test]
 fn rows_without_a_control_method_follow_the_reviewed_mapping() {
     use operations::{MAPPINGS, Served, served};
-    let expected: [(&str, Served); 3] = [
+    let expected: [(&str, Served); 5] = [
         ("LogsExport", Served::Equivalent("Logs")),
         ("WorkbenchClientInventory", Served::ClientInventory),
         ("IndexStatus", Served::Local),
+        ("EvidenceRead", Served::Local),
+        ("LocationTree", Served::Local),
     ];
     assert_eq!(MAPPINGS, expected);
     // A name is a `ControlMethod` variant when decoding it fails for a
@@ -1085,7 +1100,13 @@ fn rows_without_a_control_method_follow_the_reviewed_mapping() {
                 assert!(!is_variant(&row.method), "{}", row.operation);
                 assert_eq!(row.operation, contract::local::CLIENT_INVENTORY_OPERATION);
             }
-            Served::Local => assert!(!is_variant(&row.method), "{}", row.operation),
+            // The evidence rows name native methods, but only their own route may call them.
+            Served::Local => assert_eq!(
+                is_variant(&row.method),
+                row.operation.starts_with("evidence."),
+                "{}",
+                row.operation
+            ),
         }
     }
 }
@@ -2241,6 +2262,8 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
             owner: true,
         }],
         setup_watch: false,
+        exclusions: vec![],
+        moves: None,
     };
     let request_digest = request.identity().unwrap();
     let draft = IndexSetupDraft::new(
@@ -2427,6 +2450,108 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
         sent[3],
         json!({"catalog_index_setup_receipt": {"caller": "c1".repeat(16),
         "key": {"namespace": "0a".repeat(16), "epoch": 7, "nonce": "05".repeat(16)}}})
+    );
+}
+
+#[tokio::test]
+async fn a_reviewed_move_reaches_the_service_with_the_index_that_it_keeps() {
+    use airk_core::catalog_setup::{
+        IndexSetupDraft, IndexSetupRequest, SetupMove, SetupSource, SetupStorageAction,
+    };
+    use airk_core::service::{ProjectRegistration, RequestKey};
+    let place = |data: &str| {
+        ProjectRegistration::new("/fiction/docs".into(), data.into(), "docs".into()).unwrap()
+    };
+    let (from, to) = (place("/fiction/index"), place("/fiction/larger"));
+    let request = IndexSetupRequest {
+        caller: "c1".repeat(16).parse().unwrap(),
+        key: RequestKey {
+            namespace: "0a".repeat(16).parse().unwrap(),
+            epoch: 7,
+            nonce: "05".repeat(16).parse().unwrap(),
+        },
+        expected_catalog_revision: CatalogRevision::try_from(3).unwrap(),
+        name: "Docs".into(),
+        registration: to.clone(),
+        sources: vec![SetupSource {
+            canonical_path: "/fiction/docs".into(),
+            aliases: vec![],
+            owner: true,
+        }],
+        setup_watch: true,
+        exclusions: vec![],
+        moves: Some(SetupMove {
+            index_id: format!("idx_{}", "0b".repeat(16)).parse().unwrap(),
+            from: from.binding,
+            definition_revision: CatalogRevision::try_from(4).unwrap(),
+            source_revision: CatalogRevision::try_from(6).unwrap(),
+        }),
+    };
+    let request_digest = request.identity().unwrap();
+    let draft = IndexSetupDraft::new(
+        request,
+        SetupStorageAction::CreateMissingLeaf,
+        Sha256Digest::from_bytes([0x3d; 32]),
+    )
+    .unwrap();
+    let moves = json!({"index_id": format!("idx_{}", "0b".repeat(16)), "from": from.binding,
+        "definition_revision": 4, "source_revision": 6});
+    let public_draft = json!({"schema": 1, "storage_action": "create_missing_leaf", "review_digest": "3d".repeat(32),
+        "request": {"expected_catalog_revision": 3, "name": "Docs",
+            "registration": {"binding": to.binding, "root": "/fiction/docs", "data_root": "/fiction/larger", "collection": "docs"},
+            "sources": [{"canonical_path": "/fiction/docs", "aliases": [], "owner": true}], "setup_watch": true, "moves": moves}});
+    let (plane, sent, _) = r04_recovery_plane(vec![
+        Some(epoch(7)),
+        Some(ControlResponse::CatalogIndexSetupDraft {
+            draft,
+            request_digest,
+            likely_omitted: None,
+        }),
+        Some(ControlResponse::Failure {
+            code: "index_move_busy".into(),
+        }),
+    ]);
+    let (cookie, csrf) = private_slot(&plane);
+    let selection = json!({"catalog_index_move_draft": {"selection": {"expected_catalog_revision": 3,
+        "index_id": format!("idx_{}", "0b".repeat(16)), "data_root": "/fiction/larger"}}});
+    let (status, reviewed) = envelope(
+        &plane,
+        api_call(
+            &cookie,
+            &csrf,
+            "catalog.index_move_draft",
+            &selection.to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{reviewed}");
+    assert_eq!(reviewed["result"]["draft"], public_draft);
+    let apply = json!({"method": {"catalog_index_setup_apply": {"draft": public_draft}},
+        "review": reviewed["review"]});
+    let (status, refused) = envelope(
+        &plane,
+        api_call(
+            &cookie,
+            &csrf,
+            "catalog.index_setup_apply",
+            &apply.to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(
+        (status, &refused["error"]["code"]),
+        (409, &json!("index_move_busy")),
+        "{refused}"
+    );
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(
+        sent[1]["catalog_index_move_draft"]["selection"]["data_root"],
+        "/fiction/larger"
+    );
+    assert_eq!(
+        sent[2]["catalog_index_setup_apply"]["draft"]["request"]["moves"],
+        moves
     );
 }
 

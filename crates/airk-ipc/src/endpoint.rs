@@ -467,8 +467,12 @@ pub fn create_private_file_at(
     let file = parent.create_file_with(name, |path| {
         #[cfg(windows)]
         {
-            platform::create_private_file(path)
-                .map_err(|error| std::io::Error::other(error.to_string()))
+            // A caller tells a name that is taken from a refused creation.
+            platform::create_private_file(path).map_err(|error| {
+                error
+                    .downcast::<std::io::Error>()
+                    .unwrap_or_else(|error| std::io::Error::other(error.to_string()))
+            })
         }
         #[cfg(unix)]
         {

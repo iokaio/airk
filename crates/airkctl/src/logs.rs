@@ -9,12 +9,12 @@
 use airk_core::install_record::Locations;
 use airk_core::service_logs::{
     LOG_DIRECTORY, LOG_FILES, LOG_OWNER, LogPage, MAX_LOG_FILE_BYTES, MAX_RETAINED_LOG_BYTES,
-    RAW_LOG_DIRECTORY, RAW_LOG_OWNER, RECENT_READ_BYTES, finish, owner_digest, read_tail,
+    RAW_LOG_OWNER, RECENT_READ_BYTES, finish, owner_digest, read_tail,
 };
 use anyhow::{Context, Result, ensure};
 use std::{
     fs::File,
-    io::{Read, Seek, SeekFrom, Write},
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -89,24 +89,14 @@ fn managed_sibling(control: &Path) -> Result<PathBuf> {
     Ok(control.to_path_buf())
 }
 
-/// The ring folder after its ownership proof, or `None` when the ring and its
-/// record are both absent and `absent_is_empty`. The ownership record names
-/// the control root wherever the rings are.
-fn owned_folder(
-    control: &Path,
-    parent: &Path,
-    directory: &str,
-    owner: &str,
-    absent_is_empty: bool,
-) -> Result<Option<PathBuf>> {
-    if absent_is_empty && !exists(&parent.join(owner))? && !exists(&parent.join(directory))? {
-        return Ok(None);
-    }
-    prove_owner(control, parent, owner)?;
-    let folder = parent.join(directory);
+/// The log folder after its ownership proof. The ownership record names the
+/// control root wherever the rings are.
+fn owned_folder(control: &Path, parent: &Path) -> Result<PathBuf> {
+    prove_owner(control, parent, LOG_OWNER)?;
+    let folder = parent.join(LOG_DIRECTORY);
     ensure!(exists(&folder)?, "diagnostic log directory missing");
     airk_ipc::endpoint::require_existing_root(&folder)?;
-    Ok(Some(folder))
+    Ok(folder)
 }
 
 /// `parent` holds `owner`, a ring ownership receipt naming exactly `control`.
@@ -169,8 +159,7 @@ fn read_retained(
     read_bytes: usize,
     output_bytes: usize,
 ) -> Result<LogPage> {
-    let directory = owned_folder(control, parent, LOG_DIRECTORY, LOG_OWNER, false)?
-        .context("diagnostic log directory missing")?;
+    let directory = owned_folder(control, parent)?;
     let stored_bytes = preflight(&directory)?;
     let mut page = LogPage {
         schema: 1,
@@ -219,53 +208,6 @@ pub fn export(control: &Path, parent: &Path) -> Result<LogPage> {
         MAX_RETAINED_LOG_BYTES as usize,
         MAX_RETAINED_LOG_BYTES as usize + (1 << 20),
     )
-}
-
-/// The raw job-error ring's exact bytes, oldest file first; files are
-/// newline-delimited. Returns the bytes written.
-pub fn export_raw_to(control: &Path, parent: &Path, output: &mut impl Write) -> Result<u64> {
-    let Some(directory) = owned_folder(control, parent, RAW_LOG_DIRECTORY, RAW_LOG_OWNER, true)?
-    else {
-        return Ok(0);
-    };
-    preflight(&directory)?;
-    let mut total = 0u64;
-    for name in LOG_FILES.into_iter().rev() {
-        let path = directory.join(name);
-        if !exists(&path)? {
-            continue;
-        }
-        safe_file(&path)?;
-        let mut file = File::open(&path)?;
-        let mut remaining = file.metadata()?.len();
-        ensure!(
-            remaining <= MAX_LOG_FILE_BYTES,
-            "raw diagnostic file exceeds bound"
-        );
-        let mut block = [0u8; 65536];
-        let mut last = None;
-        while remaining > 0 {
-            let length = remaining.min(block.len() as u64) as usize;
-            let count = file.read(&mut block[..length])?;
-            if count == 0 {
-                break;
-            }
-            total += count as u64;
-            ensure!(
-                total <= MAX_RETAINED_LOG_BYTES + LOG_FILES.len() as u64,
-                "raw diagnostic capture exceeds retention bound"
-            );
-            output.write_all(&block[..count])?;
-            last = block.get(count - 1).copied();
-            remaining -= count as u64;
-        }
-        // Preserve an interrupted record's exact bytes and delimit files.
-        if last.is_some_and(|byte| byte != b'\n') {
-            output.write_all(b"\n")?;
-            total += 1;
-        }
-    }
-    Ok(total)
 }
 
 #[cfg(test)]

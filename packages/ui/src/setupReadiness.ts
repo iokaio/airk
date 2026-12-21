@@ -2,7 +2,7 @@
 import { textIndexCounts } from './indexProgress';
 // What is set up, what is next and what nobody has read yet. Each host supplies facts from its own reads
 // and handles the actions; the order and the words are the same everywhere.
-import { helperCommand, signInCommand } from './workbench/composeDraft';
+import { WORKBENCH_COMMAND, signInCommand } from './workbench/composeDraft';
 
 export type SetupRowId = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6' | 'R8' | 'R9' | 'R10' | 'R11' | 'R12';
 export type SetupState = 'done' | 'next' | 'waiting' | 'not_known';
@@ -69,7 +69,7 @@ export function setupReadiness(facts: SetupFacts): SetupRow[] {
   if (browser) {
     add('R11', 'Browser chat helper is running', either(facts.helperRunning, 'the Workbench helper', 'The Workbench helper is running.',
       'Agent chat in the browser needs the Workbench helper. Run this in a terminal and keep it open.',
-      facts.projectId ? copy(helperCommand(facts.projectId)) : undefined), true);
+      copy(WORKBENCH_COMMAND)), true);
   }
   return rows;
 }

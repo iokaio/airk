@@ -390,9 +390,11 @@ async fn a_portable_address_comes_from_the_running_service() {
                 unreachable!()
             };
             let command: OpenCommand = command;
-            portable(&control, &command, || panic!("an address starts nothing"))
-                .map(|answer| answer.text)
-                .map_err(|failure| failure.error.code)
+            portable(&control, &command, None, || {
+                panic!("an address starts nothing")
+            })
+            .map(|answer| answer.text)
+            .map_err(|failure| failure.error.code)
         }
     });
     let mut received = Vec::new();

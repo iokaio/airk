@@ -28,6 +28,9 @@ universal = load("universal_fixtures", Path(__file__).with_name("test_package_ex
 
 
 class PromotionContracts(unittest.TestCase):
+    def setUp(self):
+        fixtures.use_own_screenshots(self, release, fixtures.release)
+
     def signed_bundle(self, root):
         fixture = fixtures.SplitReleaseContracts()
         inputs, producer = fixture.split_inputs(root, "stable")
@@ -76,7 +79,7 @@ class PromotionContracts(unittest.TestCase):
                         # Each published screenshot is read back; the reader has its own tests.
                         self.assertEqual({call.args[1]["name"] for call in screenshot.call_args_list},
                                          {"airk-admin-web.png", "airk-workbench-web.png", "airk-workbench-vscode.png",
-                                          "airk-workbench-console.png"})
+                                          "airk-admin-vscode.png"})
                         self.assertEqual(sorted(p.name for p in output.iterdir()),
                                          ["darwin-arm64", "darwin-x64", "linux-x64", "win32-x64"])
 

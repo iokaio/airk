@@ -94,7 +94,6 @@ def external_rust_inputs(root):
                 )
             elif relative == "fixtures/split/i3":
                 found.update({
-                    "fixtures/split/i3/browser_feedback_cases.json",
                     "fixtures/split/i3/browser_feedback_owner_cases.json",
                 })
             elif relative == "fixtures/vector-engine-predecessor":
@@ -137,7 +136,8 @@ def admin_source_inputs(root):
 
 def relative_frontend_inputs(root, entrypoints=()):
     """Follow local imports and CSS asset references, including erased TS types."""
-    pending = [*entrypoints, *(root / "packages/admin/src").rglob("*.ts*")]
+    # The page is what its entry points reach. Without one, follow every source.
+    pending = list(entrypoints) or list((root / "packages/admin/src").rglob("*.ts*"))
     # esbuild uses this package's browser map, while tsc consumes the generated
     # declaration. Seal both products plus their single canonical producer.
     codec = root / "packages/vscode/src/nativeMetadataCodec"
@@ -403,8 +403,11 @@ std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         pathspec = builder.FRONTEND_INPUTS
         unsealed = {name for name in needed if not any(name == source or name.startswith(source + "/") for source in pathspec)}
         self.assertEqual(unsealed, set())
-        self.assertIn("packages/vscode/src/uiPilotContract.ts", needed)
-        self.assertIn("packages/vscode/src/generated/i2.ts", needed)
+        self.assertIn("packages/admin/src/manage/AdminPage.tsx", needed)
+        self.assertIn("packages/ui/src/evidence/controller.ts", needed)
+        # The pages carry nothing that they do not reach.
+        self.assertEqual({name for name in admitted if name.startswith(("packages/admin/src/", "packages/ui/src/"))} - needed
+                         - external_rust_inputs(ROOT), set())
         with tempfile.TemporaryDirectory() as temporary:
             stage = Path(temporary)
             self.copy_source_stage_inputs(stage, needed, before_run=("python3 scripts/build-admin-assets.py",))
@@ -415,7 +418,7 @@ std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         rules = (ROOT / ".dockerignore").read_text().splitlines()
         metadata = "packages/vscode/src/generated/readBudget.ts"
         fixture = "fixtures/split/i2/transport_budget.json"
-        self.assertIn(metadata, relative_frontend_inputs(ROOT))
+        self.assertIn(metadata, external_rust_inputs(ROOT))
         for name in (metadata, fixture):
             with self.subTest(required=name):
                 self.assertIn(name, manifest["files"])

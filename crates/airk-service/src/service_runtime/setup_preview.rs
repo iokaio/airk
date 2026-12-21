@@ -36,13 +36,15 @@ impl Drop for Waiting {
     }
 }
 
-/// Add the counts to a setup draft. Every other response passes unchanged.
+/// Add the counts to the draft of a new folder. Every other response passes
+/// unchanged, also the draft of an index that moves with its sources.
 pub(super) async fn attach(mut response: ControlResponse) -> ControlResponse {
     if let ControlResponse::CatalogIndexSetupDraft {
         draft,
         likely_omitted,
         ..
     } = &mut response
+        && draft.request.moves.is_none()
     {
         let roots = draft
             .request

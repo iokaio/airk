@@ -51,6 +51,7 @@ fn settlement(method: &Method) -> Settlement {
         | Method::CatalogPolicyResumeReceipt { .. }
         | Method::CatalogIndexRetirementEvidence { .. }
         | Method::CatalogIndexSetupDraft { .. }
+        | Method::CatalogIndexMoveDraft { .. }
         | Method::CatalogIndexSetupReceipt { .. }
         | Method::CatalogPreview { .. }
         | Method::CatalogReceipt { .. }

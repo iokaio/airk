@@ -265,14 +265,15 @@ is refused with `scope_name_ambiguous`. The whole catalog is read at one
 revision. A page of another revision is refused.
 
 **Reviewed changes.** `folder add`, `edit` (with the exception of `--watch`)
-and `remove`, and `group create`, `edit` and `remove`, are reviewed:
+and `remove`, `index purge`, and `group create`, `edit` and `remove`, are
+reviewed. `batch` runs none of them:
 
 | Step | Form | Result |
 |---|---|---|
 | Preview | `--preview` | The native preview and a `request_id`. Nothing changes |
 | Apply | the same command and arguments with `--apply <request_id>` | The service reviews the change again. It is applied only if the review digest is unchanged |
-| Confirm | `--confirm <current name>` with `--apply` | Required when the preview's `confirm` is not null: a removal, or an exclusion from a folder |
-| Terminal | the command alone | Shows the change and asks. Only `y` or `yes` applies it. A removal asks for the name: the question shows a hidden character as an escape, and the answer must be the exact name, with only its line ending removed |
+| Confirm | `--confirm <current name>` with `--apply` | Required when the preview's `confirm` is not null: a removal, a purge, or an exclusion from a folder |
+| Terminal | the command alone | Shows the change and asks. Only `y` or `yes` applies it. A removal and a purge ask for the name: the question shows a hidden character as an escape, and the answer must be the exact name, with only its line ending removed |
 | No terminal | the command alone | `review_required` (exit 1), before any service contact |
 
 `request_id` is `req_` and lower-case hexadecimal digits: the kind of
@@ -308,9 +309,36 @@ resubmits. `folder edit` takes one kind of change in each call.
 At a terminal, the proposal of an exclusion shows its source root, the
 relative path, and whether it is one file or a directory with everything
 below it. The proposal of `folder remove` says that the folder leaves the
-library, that its files stay, and that the index data stays until a separate
-cleanup. An answer of more than 4,096 bytes, or one without a line end, is
+library, that its files stay, and that the stored index stays until
+`airk index purge`. After the change the text names each storage folder of that
+index with its size, and the exact purge command. These sizes come from the
+purge preview of the service. If it fails, the text names only the command, and
+the exit code stays 0, because the folder is removed. An answer of more than 4,096 bytes, or one without a line end, is
 declined.
+
+`folder add --exclude <path>` repeats and takes one relative path each time. A `/`
+at the end means a directory with everything below it. A wildcard, an absolute
+path and a folder name before the path are refused with `invalid_location`
+before the service is asked. The service checks the kind on disk
+(`index_setup_exclusion_kind`).
+
+`folder edit --storage <path>` gives the index of a folder other storage. It is a
+setup review (`CatalogIndexMoveDraft`, then the apply and the receipt of a new
+folder), so its `request_id` has the setup kind and no name is asked for. The
+proposal says that reads of the folder stop until the first build has ended, that
+the old index and the usage counts there are deleted after it, and that limits set
+only for this folder return to the default. Its refusals include
+`index_move_same_storage`, `index_move_busy` and
+`index_setup_too_many_exclusions`. `index_move_busy` also holds until the files of
+the last move are deleted, and its text says so.
+
+`index purge --in <removed folder>` deletes what a removed folder left: the index
+and this folder's usage counts, in every storage folder that
+`preview.retained_index` names. `--in` takes the stable ID, or a name that exactly
+one removed folder has. Two are `scope_name_ambiguous` with their IDs in the
+message, and a folder that is still in the library is `index_not_removed`. The
+deletion runs in the service after the change is applied. A second purge is
+`index_purge_pending` or `index_already_purged`.
 
 **Index work and jobs.** `index status`, `refresh`, `pause` and `resume` need
 `--in`. A group must hold whole folders only. Otherwise the command is refused
@@ -379,8 +407,15 @@ records of the installed AIRK prove which copies are its own.
 **Browser.** `airk open` and its page names open the Admin and Workbench
 pages with a sign-in proof in the address, which only the operating system's
 URL handler receives. `data` holds the page and its path, never the proof.
-`--url` prints the plain address, starts nothing and takes no other option.
+`--url` prints the plain address and starts nothing.
 A page that this command opens starts a stopped service.
+
+`airk open workbench` also takes `--in`, the location options of a read and the
+words of a query. They become the `opening` of the
+[launch request](../../../airk-https/src/admin_plane/CONTRACT.md#pages-and-the-opening) and are given only to the browser
+session that this sign-in creates. They are not in the address, and not in `data`.
+A query without `--in` uses the working directory, as a read does. `--url` and the
+other pages refuse them (`invalid_argument`) before the service is asked.
 
 | Command | Path |
 |---|---|

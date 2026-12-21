@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `airk open`: AIRK in the browser. A page is one fixed address; no scope,
-//! query or filter travels with it.
+//! `airk open`: AIRK in the browser. A page is one fixed address. The scope and
+//! the query of the Workbench go through the one-time sign-in of this account
+//! and never stand in an address.
 use super::{
-    super::{Context, Located, Selection, VERSION, installed_exact},
+    super::{Context, Located, Selection, VERSION, installed_exact, reads},
     Answer, JsonOutput, Outcome, finish,
 };
 use crate::contract::{
     ErrorLine,
+    reads::ScopeOptions,
     reply::{CliFailure, NativeData},
 };
+use airk_core::evidence_read::SearchInput;
+use airk_ipc::http_access::Opening;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
@@ -53,6 +57,11 @@ pub(in crate::cli) struct OpenCommand {
     /// The page to open (default: the start page).
     #[arg(value_enum)]
     page: Option<Page>,
+    /// Search for this in the Workbench.
+    #[arg(value_name = "QUERY")]
+    query: Vec<String>,
+    #[command(flatten)]
+    scope: ScopeOptions,
     /// Print the address instead of opening it. The browser must already be signed in to AIRK.
     #[arg(long)]
     pub url: bool,
@@ -60,8 +69,53 @@ pub(in crate::cli) struct OpenCommand {
     pub output: JsonOutput,
 }
 
+impl OpenCommand {
+    /// What the Workbench shows first, checked before any service contact.
+    pub(in crate::cli) fn opening(&self, cx: &Context) -> Result<Option<Opening>, CliFailure> {
+        let query = self.query.join(" ");
+        let scope = self.scope.parse()?;
+        let named = scope.base.is_some() || scope.narrows();
+        if !named && self.query.is_empty() {
+            return Ok(None);
+        }
+        let refused = |message: &str| {
+            CliFailure::usage("invalid_argument", message)
+                .with_hint("airk open workbench --in <folder-or-group> <query>")
+        };
+        if self.page != Some(Page::Workbench) {
+            return Err(refused(
+                "Only the Workbench opens with a folder, a group or a query.",
+            ));
+        }
+        if self.url {
+            return Err(refused(
+                "An address carries no folder, group or query. Leave out --url, or leave them out.",
+            ));
+        }
+        let search = if self.query.is_empty() {
+            None
+        } else {
+            let input: SearchInput = serde_json::from_value(json!({"query": query}))
+                .map_err(|error| refused(&format!("The query is not usable: {error}.")))?;
+            input
+                .check_terms()
+                .map_err(|_| refused("The query has too many different words."))?;
+            Some(input)
+        };
+        let target = reads::target(cx, "open workbench", &scope)?;
+        Ok(Some(Opening {
+            base: Some(target.base),
+            locations: target.locations,
+            search,
+        }))
+    }
+}
+
 pub(in crate::cli) fn run(cx: &mut Context, selection: &Selection, command: &OpenCommand) -> u8 {
-    let outcome = serving(selection, !command.url).and_then(|control| open(&control, command));
+    let outcome = command.opening(cx).and_then(|opening| {
+        let control = serving(selection, !command.url)?;
+        open(&control, command, opening.as_ref())
+    });
     finish(cx, "open", command.output, outcome)
 }
 
@@ -83,25 +137,37 @@ pub(super) fn serving(selection: &Selection, start: bool) -> Result<PathBuf, Cli
 pub(in crate::cli) fn portable(
     control: &Path,
     command: &OpenCommand,
+    opening: Option<&Opening>,
     start: impl FnOnce() -> Result<(), ErrorLine>,
 ) -> Outcome {
     if !command.url {
         start()?;
     }
-    open(control, command)
+    open(control, command, opening)
 }
 
 /// Open or print a page of the service at `control`.
-pub(in crate::cli) fn open(control: &Path, command: &OpenCommand) -> Outcome {
+pub(in crate::cli) fn open(
+    control: &Path,
+    command: &OpenCommand,
+    opening: Option<&Opening>,
+) -> Outcome {
     show(
         control,
         Page::name(command.page),
         Page::target(command.page),
         command.url,
+        opening,
     )
 }
 
-pub(super) fn show(control: &Path, page: &str, target: &str, url: bool) -> Outcome {
+pub(super) fn show(
+    control: &Path,
+    page: &str,
+    target: &str,
+    url: bool,
+    opening: Option<&Opening>,
+) -> Outcome {
     let endpoint = crate::admin::endpoint(control, VERSION)?;
     let address = crate::admin::address(&endpoint, target);
     if url {
@@ -110,7 +176,7 @@ pub(super) fn show(control: &Path, page: &str, target: &str, url: bool) -> Outco
             address,
         );
     }
-    match crate::admin::open(control, &endpoint, target) {
+    match crate::admin::open(control, &endpoint, target, opening) {
         Ok(shown) => Answer::new(
             json!({"page": page, "target": target, "opened": true}),
             // The fixture already wrote the one-time address to its pipe.

@@ -3,15 +3,15 @@
 import { endsSession, parseEnvelope, type ParsedResponse } from './envelope';
 import type { ApiResult } from '../../ui/src/apiPort';
 import { isNativeUiSession, nativeLifetimeOf } from '../../ui/src/nativeSessionLifetime';
-import { projectId, type Operation } from './operations';
-import { currentSession, dropSession, type BrowserSession, type Session } from './session';
+import { projectId, type BrowserOperation, type Operation } from './operations';
+import { announceChange, currentSession, dropSession, type BrowserSession, type Session } from './session';
 import { createPreparedMutations, preparationAdmissionRefused, preparationOf, preparationScope, preparedUnresolved, preparesMutation } from './preparedMutations';
 export { bindPreparationScope, preparationAdmissionRefused, preparationOf, recoverPreparedResult } from './preparedMutations';
 
 const CALL_PREFIX = '/admin/api/v1/call/';
 
 export const NOT_RUNNING =
-  'The service did not answer. If it is stopped, start it with airk service start, then reload this bookmark.';
+  'AIRK did not answer. If its service is stopped, start it with airk service start.';
 
 export type CallResult = ApiResult;
 
@@ -105,7 +105,7 @@ export function receiptAcknowledges(result: CallResult, operation: Operation, me
 
 /** Sends a ReviewedCall for a review-mode or destructive row. */
 export function callReviewed(
-  operation: Operation,
+  operation: BrowserOperation,
   method: unknown,
   review: string | null,
   confirmText?: string | null,
@@ -113,11 +113,15 @@ export function callReviewed(
   return call(operation, reviewedCall(method, review, confirmText));
 }
 
-export async function call(operation: Operation, body: unknown): Promise<CallResult> {
+/**
+ * `signal` ends a read. A change that was sent is never ended by the page. `limit` is the time in milliseconds that the
+ * request allows the service for its reply.
+ */
+export async function call(operation: BrowserOperation, body: unknown, signal?: AbortSignal, limit?: number): Promise<CallResult> {
   const session = currentSession();
   if (session === null) return { kind: 'no_session' };
   if (session.kind === 'browser' && operation === 'agents.settings_apply') return ownerSettingsOnly();
-  if (preparesMutation(operation)) {
+  if (preparesMutation(operation as Operation)) {
     let instance = serviceInstanceOf(session);
     if (!instance && session.kind === 'browser') {
       const health = await postBrowserForSession(session, CALL_PREFIX + 'service.health', 'health');
@@ -126,9 +130,9 @@ export async function call(operation: Operation, body: unknown): Promise<CallRes
       if (instance) observedInstances.set(session, instance);
     }
     if (!instance) return { kind: 'transport', status: null, message: 'Service identity is unavailable. Reload before submitting an action.' };
-    return preparations(session, instance).run(operation, body, preparationScope(body));
+    return preparations(session, instance).run(operation as Operation, body, preparationScope(body));
   }
-  return send(session, operation, body);
+  return send(session, operation, body, false, signal, limit);
 }
 
 const observedInstances = new WeakMap<Session, string>();
@@ -168,18 +172,23 @@ export function acknowledgePreparation(handle: string): Promise<CallResult> {
   return currentPreparations()?.acknowledge(handle) ?? Promise.resolve({ kind: 'no_session' });
 }
 
-async function send(session: Session, operation: Operation, body: unknown, acknowledgment = false): Promise<CallResult> {
+/** Calls that change what another tab of this browser shows. */
+const CHANGES: ReadonlySet<string> = new Set(['catalog.apply', 'catalog.index_setup_apply', 'jobs.enqueue', 'jobs.cancel', 'indexes.watch', 'indexes.pause', 'recovery.plan_execute', 'scope.default']);
+
+async function send(session: Session, operation: BrowserOperation, body: unknown, acknowledgment = false, signal?: AbortSignal, limit?: number): Promise<CallResult> {
   if (currentSession() !== session) return { kind: 'no_session' };
   if (isNativeUiSession(session)) {
     const owner = nativeLifetimeOf(session);
     if (!owner) return { kind: 'no_session' };
-    const result = await owner.call(operation, body);
+    const result = await owner.call(operation as Operation, body);
     if (result.kind !== 'no_session' && endsSession(result) && currentSession() === session) dropSession('expired');
     return result;
   }
   const lifecycle = operation === 'service.stop' || operation === 'service.restart';
-  return postBrowserForSession(session, CALL_PREFIX + operation, body, acknowledgment,
-    lifecycle ? AbortSignal.timeout(15_000) : undefined);
+  const result = await postBrowserForSession(session, CALL_PREFIX + operation, body, acknowledgment,
+    lifecycle ? AbortSignal.timeout(15_000) : signal, limit);
+  if (CHANGES.has(operation) && result.kind !== 'no_session') announceChange();
+  return result;
 }
 
 function ownerSettingsOnly(): CallResult {
@@ -242,6 +251,22 @@ export async function exportRetainedResult(project: string | undefined, request:
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
+/** Whether the service answered this page. Of two answers, the one to the later request counts. */
+let answering = true, asked = 0, known = 0;
+const reach = new Set<(answering: boolean) => void>();
+export const serviceAnswers = (): boolean => answering;
+export function onServiceReach(listener: (answering: boolean) => void): () => void {
+  reach.add(listener);
+  return () => { reach.delete(listener); };
+}
+function reached(now: boolean, request: number): void {
+  if (request < known) return;
+  known = request;
+  if (now === answering) return;
+  answering = now;
+  for (const listener of reach) listener(now);
+}
+
 export function sendBrowserPost(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
   return fetch(path, {
     method: 'POST',
@@ -256,22 +281,31 @@ export function sendBrowserPost(path: string, body: unknown, signal?: AbortSigna
 }
 
 async function postBrowserForSession(
-  session: BrowserSession, path: string, body: unknown, acknowledgment = false, signal?: AbortSignal,
-): Promise<ParsedResponse> {
-  const result = await postBrowser(path, body, acknowledgment, signal);
-  // Keep an unreadable reply available to the caller as an unconfirmed transport outcome.
-  if (result.kind === 'failed' && endsSession(result) && currentSession() === session) dropSession('expired');
+  session: BrowserSession, path: string, body: unknown, acknowledgment = false, signal?: AbortSignal, limit?: number,
+): Promise<CallResult> {
+  const result = await postBrowser(path, body, acknowledgment, signal, { limit, counts: () => currentSession() === session });
+  // Nothing of an earlier session reaches the page, also when the reply arrived whole.
+  if (currentSession() !== session) return { kind: 'no_session' };
+  // A 401 ends the session even when its body says nothing readable.
+  if (endsSession(result)) dropSession('expired');
   return result;
 }
 
-async function postBrowser(path: string, body: unknown, acknowledgment = false, signal?: AbortSignal): Promise<ParsedResponse> {
+/** `counts` is false once the session of this request has ended. Its answer then says nothing about the service. */
+async function postBrowser(path: string, body: unknown, acknowledgment = false, signal?: AbortSignal,
+  { limit, counts = () => true }: { limit?: number; counts?(): boolean } = {}): Promise<ParsedResponse> {
   let response: Response;
+  const request = ++asked, began = performance.now(), expired = () => limit !== undefined && performance.now() - began >= limit;
   const controller = acknowledgment ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), 15_000) : null;
   try {
     response = await sendBrowserPost(path, body, controller?.signal ?? signal);
+    if (counts()) reached(true, request);
   } catch {
     if (timer !== null) clearTimeout(timer);
+    if (!signal?.aborted && expired()) return { kind: 'transport', status: null, message: 'The time for this read ended.', expired: true };
+    // A request that the page itself ended says nothing about the service.
+    if (!signal?.aborted || (signal.reason as { name?: unknown } | undefined)?.name === 'TimeoutError') { if (counts()) reached(false, request); }
     return { kind: 'transport', status: null, message: NOT_RUNNING };
   }
   let text: string;
@@ -279,7 +313,30 @@ async function postBrowser(path: string, body: unknown, acknowledgment = false, 
     text = await response.text();
   } catch {
     return { kind: 'transport', status: response.status,
-      message: `HTTP ${response.status}: the response body could not be read. The request outcome is unconfirmed.` };
+      message: `HTTP ${response.status}: the response body could not be read. The request outcome is unconfirmed.`, ...(expired() ? { expired: true } : {}) };
   } finally { if (timer !== null) clearTimeout(timer); }
   return parseEnvelope(response.status, text);
+}
+
+/** A CLI opening, once. It grants nothing: each read that it leads to is admitted on its own. */
+export async function takeOpening(name: string): Promise<unknown> {
+  const reply = await postBrowser('/admin/api/v1/session/opening', { open: name });
+  return reply.kind === 'ok' ? record(reply.envelope.result)?.opening ?? null : null;
+}
+
+/**
+ * Ends the sign-in of every browser of this account. `unsaved`: every session of the running service ended, but the
+ * service could not write that down. The same call then tries it again, without a session. `ended`: there was no session
+ * and nothing left to write. `unknown`: the answer was lost.
+ */
+export type SignOut = 'saved' | 'unsaved' | 'ended' | 'unknown';
+/** How long an answer to a sign-out can take. After that its outcome is unknown. */
+export const SIGN_OUT_MS = 10_000;
+export async function signOutBrowsers(): Promise<SignOut> {
+  try {
+    const response = await sendBrowserPost('/admin/api/v1/session/logout', undefined, AbortSignal.timeout(SIGN_OUT_MS));
+    if (response.status === 204) return 'saved';
+    const reply = parseEnvelope(response.status, await response.text());
+    return endsSession(reply) ? 'ended' : reply.kind === 'ok' && record(reply.envelope.result)?.saved === false ? 'unsaved' : 'unknown';
+  } catch { return 'unknown'; }
 }

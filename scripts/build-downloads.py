@@ -57,17 +57,17 @@ PLACEHOLDER = "screenshot-placeholder.svg"
 # Published name -> (heading, description, alt text). Names are the release-asset names too.
 SCREENSHOTS = {
     "airk-admin-web.png": ("Admin in the browser",
-                           "Index library, activity, scoring and service status, opened with airk open.",
-                           "AIRK Management in the browser showing a fictional fixture index"),
+                           "Approved folders, groups, what AI agents may read, and diagnostics. Open it with airk open admin.",
+                           "AIRK Admin in the browser with one fictional indexed folder"),
     "airk-workbench-web.png": ("Workbench in the browser",
-                               "Search indexed evidence, preview exactly what an agent will receive, then Send.",
+                               "Search your folders, read each result in place and copy its citation. Open it with airk open.",
                                "AIRK Workbench in the browser with cited search results from a fictional fixture"),
     "airk-workbench-vscode.png": ("Workbench in VS Code",
-                                  "The same Workbench, built for the editor, beside your code.",
+                                  "The same Workbench beside your code.",
                                   "AIRK Workbench in VS Code with cited search results from a fictional fixture"),
-    "airk-workbench-console.png": ("Workbench console",
-                                   "The same flow in the terminal.",
-                                   "AIRK Workbench console in a terminal with search results from a fictional fixture"),
+    "airk-admin-vscode.png": ("Admin in VS Code",
+                              "The same Admin in an editor tab.",
+                              "AIRK Admin in VS Code with one fictional indexed folder"),
 }
 
 

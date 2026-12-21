@@ -20,11 +20,6 @@ use std::sync::{
 };
 use subtle::ConstantTimeEq;
 
-enum StoredCursor {
-    Management(airk_core::service_events::EventCursor),
-    Workbench(airk_core::service_events::workbench::WorkbenchEventPosition),
-}
-
 /// Internal custody selector for the bookmarkable service space. No native
 /// token or HTTP request supplies this key.
 pub(super) const SERVICE_SPACE: &str = "service";
@@ -131,7 +126,7 @@ struct Session {
     preparations: Vec<PreparedMutation>,
     acknowledgments: VecDeque<(Incarnation, String)>,
     streams: Vec<Arc<AtomicU8>>,
-    event_cursors: VecDeque<(Incarnation, StoredCursor)>,
+    event_cursors: VecDeque<(Incarnation, airk_core::service_events::EventCursor)>,
 }
 
 struct SessionLife(Arc<AtomicBool>);
@@ -205,7 +200,6 @@ pub(super) struct Sessions {
     instance: Incarnation,
     sessions: VecDeque<Session>,
     service_space: Option<Session>,
-    project_spaces: VecDeque<(airk_core::index_catalog::QueryProjectId, Session)>,
     /// The selection nonces of the grants dropped since the last
     /// [`Self::take_dropped`]: by replacement, logout, expiry, eviction, a
     /// store that found its session gone, or service end (§3.3, N4). The
@@ -219,7 +213,6 @@ impl Sessions {
             instance,
             sessions: VecDeque::new(),
             service_space: Some(Session::new(instance, [0; 32], [0; 32], 0)),
-            project_spaces: VecDeque::new(),
             dropped: Vec::new(),
         }
     }
@@ -240,9 +233,6 @@ impl Sessions {
     /// Service end: every session and its grant ends.
     pub(super) fn end(&mut self) {
         if let Some(space) = self.service_space.take() {
-            space.end_streams(3);
-        }
-        for (_, space) in self.project_spaces.drain(..) {
             space.end_streams(3);
         }
         while let Some(session) = self.sessions.pop_front() {
@@ -277,13 +267,6 @@ impl Sessions {
         if cookie == SERVICE_SPACE {
             return self.service_space.as_ref();
         }
-        if let Ok(project) = cookie.parse::<airk_core::index_catalog::QueryProjectId>() {
-            return self
-                .project_spaces
-                .iter()
-                .find(|(id, _)| *id == project)
-                .map(|(_, slot)| slot);
-        }
         let digest = digest(cookie);
         self.sessions
             .iter()
@@ -293,13 +276,6 @@ impl Sessions {
     fn find_mut(&mut self, cookie: &str) -> Option<&mut Session> {
         if cookie == SERVICE_SPACE {
             return self.service_space.as_mut();
-        }
-        if let Ok(project) = cookie.parse::<airk_core::index_catalog::QueryProjectId>() {
-            return self
-                .project_spaces
-                .iter_mut()
-                .find(|(id, _)| *id == project)
-                .map(|(_, slot)| slot);
         }
         let digest = digest(cookie);
         let instance = self.instance;
@@ -665,54 +641,6 @@ impl Sessions {
         }
     }
 
-    /// Keep at most sixteen project cursor tables, evicting only idle tables.
-    pub(super) fn observe_space(
-        &mut self,
-        project: airk_core::index_catalog::QueryProjectId,
-    ) -> Result<(), AdminCode> {
-        if self.service_space.is_none() {
-            return Err(AdminCode::ServiceDraining);
-        }
-        if self.project_spaces.iter().any(|(id, _)| *id == project) {
-            return Ok(());
-        }
-        if self.project_spaces.len() >= airk_endpoint::admin_contract::MAX_STREAMS {
-            let idle = self
-                .project_spaces
-                .iter()
-                .position(|(_, space)| space.streams.is_empty())
-                .ok_or(AdminCode::AdminStreamLimit)?;
-            self.project_spaces.remove(idle);
-        }
-        self.project_spaces
-            .push_back((project, Session::new(self.instance, [0; 32], [0; 32], 0)));
-        Ok(())
-    }
-
-    pub(super) fn workbench_cursor(
-        &self,
-        space: &str,
-        token: Incarnation,
-    ) -> Option<airk_core::service_events::workbench::WorkbenchEventPosition> {
-        self.find(space)?
-            .event_cursors
-            .iter()
-            .find_map(|(id, cursor)| match cursor {
-                StoredCursor::Workbench(position) if *id == token => Some(position.clone()),
-                _ => None,
-            })
-    }
-
-    pub(super) fn store_workbench_cursor(
-        &mut self,
-        space: &str,
-        token: Incarnation,
-        cursor: airk_core::service_events::workbench::WorkbenchEventPosition,
-        now_ms: u64,
-    ) -> Result<(), AdminCode> {
-        self.store_cursor(space, token, StoredCursor::Workbench(cursor), now_ms)
-    }
-
     pub(super) fn reserve_stream(
         &mut self,
         cookie: &str,
@@ -746,10 +674,8 @@ impl Sessions {
             session
                 .event_cursors
                 .iter()
-                .find_map(|(stored, cursor)| match cursor {
-                    StoredCursor::Management(cursor) if *stored == token => Some(cursor.clone()),
-                    _ => None,
-                })
+                .find(|(stored, _)| *stored == token)
+                .map(|(_, cursor)| cursor.clone())
         });
         let lost = cursor.is_some() && native.is_none();
         let lease = Arc::new(AtomicU8::new(0));
@@ -773,16 +699,6 @@ impl Sessions {
         cookie: &str,
         token: Incarnation,
         cursor: airk_core::service_events::EventCursor,
-        now_ms: u64,
-    ) -> Result<(), AdminCode> {
-        self.store_cursor(cookie, token, StoredCursor::Management(cursor), now_ms)
-    }
-
-    fn store_cursor(
-        &mut self,
-        cookie: &str,
-        token: Incarnation,
-        cursor: StoredCursor,
         now_ms: u64,
     ) -> Result<(), AdminCode> {
         self.purge(now_ms);

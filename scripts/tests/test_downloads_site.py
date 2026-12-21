@@ -115,7 +115,7 @@ class ReleaseFiles(unittest.TestCase):
 
     def test_release_asset_set_is_exact_including_the_four_screenshots(self):
         complete = PACKAGES | {"release.json", "release-notes.md", "SHA256SUMS", *SCREENSHOTS}
-        for names, reason in ((complete - {"airk-workbench-console.png"}, "incomplete"),
+        for names, reason in ((complete - {"airk-admin-vscode.png"}, "incomplete"),
                               (complete - {PORTABLES["x86_64-apple-darwin"]}, "incomplete"),
                               (complete - {VSIXES["x86_64-unknown-linux-gnu"]}, "incomplete"),
                               (complete - {INSTALLERS["aarch64-apple-darwin"]}, "incomplete"),
@@ -182,7 +182,7 @@ class BuiltPage(unittest.TestCase):
             for number, name in enumerate(SCREENSHOTS):
                 self.assertEqual((output / "screenshots" / name).read_bytes(), captured[name])
                 self.assertIn(f'<img src="./screenshots/{name}" width="{1440 + number}" height="{900 + number}" alt="', html)
-            for heading in ("Admin in the browser", "Workbench in the browser", "Workbench in VS Code", "Workbench console"):
+            for heading in ("Admin in the browser", "Workbench in the browser", "Workbench in VS Code", "Admin in VS Code"):
                 self.assertIn(f"<strong>{heading}</strong>", html)
             self.assertNotIn("<!-- RELEASE_DOWNLOADS -->", html)
             self.assertNotIn("<!-- PRODUCT_SCREENSHOTS -->", html)
@@ -241,7 +241,7 @@ class BuiltPage(unittest.TestCase):
         self.assertIn("AIRK 1.10 is on its way", html)
         self.assertNotIn("/releases/download/", html)
         self.assertEqual(html.count('src="./screenshots/screenshot-placeholder.svg"'), 4)
-        self.assertIn('alt="Placeholder for the Workbench console screenshot"', html)
+        self.assertIn('alt="Placeholder for the Admin in VS Code screenshot"', html)
 
     def test_source_preview_rejects_invalid_checkout_screenshots(self):
         for screenshots, reason in (({"airk-admin-web.png": b"GIF89a fictional"}, "not a PNG"),

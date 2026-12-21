@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! One mixed-index save through the project browser and the owner pipe.
+//! One mixed-index save through the owner pipe.
 use super::super::*;
 use crate::common::i4_fixture::I4Fixture;
 
@@ -19,13 +19,33 @@ pub(super) fn record_owner(control: &Path, request: Value) -> Result<Value> {
     }
 }
 
+/// One disposition of the group on the owner pipe.
+fn disposition(fixture: &Fixture, project: QueryProjectId, request: &Value) -> Result<Value> {
+    record_owner(
+        &fixture.control,
+        json!({"action":"project_disposition","project":project,"request":request}),
+    )
+}
+
+/// What the private native Admin session grants for `selection`.
+async fn admin_grant(fixture: &Fixture, selection: &Value) -> Result<Value> {
+    let mut admin = pipe::NativeAdmin::open(&fixture.control).await?;
+    let envelope = admin.select(selection).await?;
+    admin.close().await?;
+    ensure!(
+        envelope["ok"] == true,
+        "native Admin grant refused: {envelope}"
+    );
+    Ok(envelope["result"].clone())
+}
+
 #[test]
-fn project_disposition_returns_the_same_receipt_on_browser_and_owner_routes() -> Result<()> {
+fn project_disposition_saves_reopens_and_refuses_on_the_owner_pipe() -> Result<()> {
     with_project(|fixture| common::block_on(compare(fixture)))
 }
 
 #[test]
-fn workbench_transfer_v3_on_project_admin_and_owner_routes() -> Result<()> {
+fn workbench_transfer_v3_on_native_admin_and_owner_routes() -> Result<()> {
     with_project(|fixture| common::block_on(transfer_records(fixture)))
 }
 
@@ -37,21 +57,16 @@ async fn transfer_records(fixture: &Fixture) -> Result<()> {
         "project_ids":[project],"index_ids":selected});
     let mut narrow = selection.clone();
     narrow["index_ids"] = json!([selected[0]]);
-    let session = McpSession::start_scope(fixture, http::Scope::indexes([selected[0]]))?;
-    let endpoint = &session.transport.endpoint;
     let note = Incarnation::from_bytes([76; 16]);
     let evidence = published_evidence(fixture, [0, 1, 3]).await?;
-    let saved = surface_closure::browser(
+    let saved = disposition(
         fixture,
-        endpoint,
         project,
-        "workbench.record.disposition",
-        json!({"id":note,"index_id":selected[0],"selection":selection,"request":{
+        &json!({"id":note,"index_id":selected[0],"selection":selection,"request":{
             "action":"save","disposition":"hold_sign_off","author":"Fixture reviewer",
             "text":"The foreign evidence must not cross the narrowed export.",
             "evidence":evidence}}),
-    )
-    .await?;
+    )?;
     assert_eq!(saved["status"], "saved");
 
     let owner = |selection: &Value, request: Value| -> Result<Value> {
@@ -61,33 +76,21 @@ async fn transfer_records(fixture: &Fixture) -> Result<()> {
                 "request":request}),
         )
     };
-    let grant = surface_closure::browser(
-        fixture,
-        endpoint,
-        project,
-        "workbench.scope",
-        narrow.clone(),
-    )
-    .await?;
-    let scope_identity = &grant["selection"]["scope_identity"];
+    let grant = admin_grant(fixture, &narrow).await?;
+    let scope_identity = &grant["scope_identity"];
     ensure!(scope_identity.is_string(), "missing Admin scope identity");
-    let browser_preview = surface_closure::browser_read(
+    let admin_preview = surface_closure::admin_read(
         fixture,
-        endpoint,
-        project,
         &narrow,
         "workbench_records_preview",
         &json!({"class":"review_note","scope_identity":scope_identity}),
     )
     .await?;
-    let preview = &browser_preview["items"][0];
+    let preview = &admin_preview["items"][0];
     assert_eq!(preview["id"], json!(note));
-    let browser_export = surface_closure::browser_read(
-        fixture, endpoint, project, &narrow, "workbench_record_export",
-        &json!({"class":"review_note","scope_identity":scope_identity,"id":note,"index_id":selected[0],
-            "kind":"record","snapshot":preview["snapshot"]}),
-    ).await?;
-    let bytes = browser_export["bundle"]
+    let admin_export = surface_closure::admin_read(fixture, &narrow, "workbench_record_export", &json!({"class":"review_note","scope_identity":scope_identity,"id":note,"index_id":selected[0],
+            "kind":"record","snapshot":preview["snapshot"]})).await?;
+    let bytes = admin_export["bundle"]
         .as_str()
         .context("Admin portable record")?;
     let partial = airk_core::workbench_records::transfer::Bundle::decode(bytes.as_bytes())?;
@@ -102,7 +105,7 @@ async fn transfer_records(fixture: &Fixture) -> Result<()> {
         omissions[0]["citations"][2],
         json!({"ordinal":2,"reason":"outside_scope"})
     );
-    for projection in [browser_preview.to_string(), browser_export.to_string()] {
+    for projection in [admin_preview.to_string(), admin_export.to_string()] {
         assert!(!projection.contains("The foreign evidence must not cross the narrowed export."));
         for foreign in &evidence[1..] {
             assert!(!projection.contains(foreign["locator"]["source_root_id"].as_str().unwrap()));
@@ -247,7 +250,7 @@ async fn transfer_records(fixture: &Fixture) -> Result<()> {
         "{refusal}"
     );
     assert!(!refusal.contains("The foreign evidence must not cross the narrowed export."));
-    retained_workspace_change(fixture, endpoint, project, &selection, &narrow, &owner).await
+    retained_workspace_change(fixture, &selection, &narrow, &owner).await
 }
 
 #[test]
@@ -332,14 +335,17 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(90);
     for (position, setup) in [first, second].iter().enumerate() {
         let path = "policy.md";
+        let window = pipe::open_window(
+            &fixture.control,
+            "added folder",
+            vec![setup.index_id],
+            vec![project],
+        )
+        .await?;
         let read = loop {
-            let response = owner_read(
-                fixture,
-                open_selection(&[&setup.index_id.to_string()], &[]),
-                "airk_file_info",
-                &json!({"path":path}),
-            )
-            .await;
+            // No agent may read a folder that was just added; the user can.
+            let response =
+                window_read(fixture, &window, "airk_file_info", &json!({"path":path})).await;
             if let Ok(response) = &response {
                 let info = response
                     .get("content")
@@ -354,6 +360,7 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
                 .await
                 .with_context(|| format!("waiting for setup publication: {response:?}"))?;
         };
+        pipe::close_window(&fixture.control, &window).await?;
         let publication = read
             .pointer("/read/publication/token")
             .or(read.pointer("/publication/token"))
@@ -363,16 +370,13 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
             "source_relative_path":path,"content_sha256":read["content_hash"],"lines":null}}));
     }
 
-    let saved = surface_closure::browser(
+    let saved = disposition(
         fixture,
-        endpoint,
         project,
-        "workbench.record.disposition",
-        json!({"id":Incarnation::from_bytes([101;16]),"index_id":ids[0],"selection":selection,
+        &json!({"id":Incarnation::from_bytes([101;16]),"index_id":ids[0],"selection":selection,
                "request":{"action":"save","disposition":"hold_sign_off","author":"Fixture reviewer",
                           "text":"Review both isolated fixture sources.","evidence":evidence}}),
-    )
-    .await?;
+    )?;
     assert_eq!(saved["status"], "saved", "{saved}");
 
     let owner = |request: Value| record_owner(&fixture.control, request);
@@ -421,14 +425,13 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
         set_name,
     )
     .await?;
-    delete_generated_transfer_set(fixture, ids[0], names[0]).await?;
     let mut reader = ServiceRegistry::open(&fixture.control, clock.namespace)?;
     let (_, previous_epoch) = reader.saved_request_epoch()?;
     let before = reader.catalog_detail(&CatalogEntity::Index { id: ids[0] }, None)?;
     assert!(matches!(before.item, Some(CatalogItem::Index(row)) if !row.tombstone));
 
     // The removal is accepted under one saved request. Its outcome can still be
-    // settling, so the receipt is read again after the cleanup finished.
+    // settling, so the receipt is read again after the purge finished.
     let folder = ids[0].to_string();
     let retire = ["folder", "remove", &folder];
     let preview = [&retire[..], &["--preview", "--json"]].concat();
@@ -445,6 +448,25 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
         "folder removal: {applied:?}"
     );
     let deadline = Instant::now() + Duration::from_secs(90);
+    // The removal keeps the stored index until its own reviewed purge.
+    loop {
+        let row = reader.catalog_detail(&CatalogEntity::Index { id: ids[0] }, None)?;
+        if let Some(CatalogItem::Index(row)) = row.item
+            && row.tombstone
+        {
+            assert_eq!(
+                row.index_data,
+                Some(airk_core::index_catalog::RemovedIndexData::Retained)
+            );
+            break;
+        }
+        changes
+            .changed(deadline)
+            .await
+            .context("waiting for the folder removal")?;
+    }
+    assert!(!reader.project_was_removed(bindings[0])?);
+    removed(fixture, &["index", "purge", "--in", &folder], names[0]).await?;
     while !reader.project_was_removed(bindings[0])? {
         changes
             .changed(deadline)
@@ -469,7 +491,6 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
             || matches!(after.item, Some(CatalogItem::Index(row)) if row.tombstone)
     );
 
-    delete_generated_transfer_set(fixture, ids[1], names[1]).await?;
     let revision = pipe::clock(&fixture.control).await?.revision;
     let (namespace, epoch) = reader.saved_request_epoch()?;
     assert!(epoch > previous_epoch);
@@ -489,8 +510,8 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
     )?;
     draft.validate()?;
 
-    let (status, draft) = surface_closure::browser_exchange(
-        fixture, endpoint, None, "catalog.source_draft",
+    let (status, draft) = surface_closure::service_exchange(
+        fixture, endpoint, "catalog.source_draft",
         json!({"catalog_source_mutation_draft":{"selection":{
             "expected_catalog_revision":revision,"index_id":ids[1],"change":{"operation":"retire_index"}}}}),
     ).await?;
@@ -511,10 +532,9 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
     let next_revision = reviewed["preview"]["next_revision"]
         .as_u64()
         .context("I3 retirement next revision")?;
-    let (status, applied) = surface_closure::browser_exchange(
+    let (status, applied) = surface_closure::service_exchange(
         fixture,
         endpoint,
-        None,
         "catalog.apply",
         json!({"review":draft["review"],"confirm_text":names[1],"method":{"catalog_apply":{
             "request":reviewed["request"],"preview_digest":reviewed["preview_digest"]}}}),
@@ -539,10 +559,9 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
         );
         let observed = tokio::time::timeout_at(
             deadline.into(),
-            surface_closure::browser_exchange(
+            surface_closure::service_exchange(
                 fixture,
                 endpoint,
-                None,
                 "catalog.receipt",
                 json!({"review":draft["review"],"method":{"catalog_receipt":{}}}),
             ),
@@ -585,39 +604,8 @@ async fn retire_after_transfer(fixture: &Fixture) -> Result<()> {
     Ok(())
 }
 
-async fn delete_generated_transfer_set(fixture: &Fixture, id: IndexId, name: &str) -> Result<()> {
-    use airk_core::catalog_management::{
-        CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES,
-    };
-
-    let mut registry =
-        airk_store::service::registry::ServiceRegistry::open_saved(&fixture.control)?;
-    let page = registry.catalog_page(&CatalogPageRequest {
-        kind: CatalogKind::Memberships,
-        index_id: Some(id),
-        project_id: None,
-        after: None,
-        expected_catalog_revision: None,
-        limit: 8,
-        max_bytes: MAX_PAGE_BYTES,
-    })?;
-    drop(registry);
-    let [CatalogItem::Membership(set)] = page.items.as_slice() else {
-        anyhow::bail!("expected the generated set: {:?}", page.items);
-    };
-    removed(
-        fixture,
-        &["group", "remove", &set.project_id.to_string()],
-        name,
-    )
-    .await?;
-    Ok(())
-}
-
 async fn retained_workspace_change(
     fixture: &Fixture,
-    endpoint: &airk_core::service_http::EndpointDescriptor,
-    project: QueryProjectId,
     selection: &Value,
     narrow: &Value,
     owner: &impl Fn(&Value, Value) -> Result<Value>,
@@ -666,19 +654,10 @@ async fn retained_workspace_change(
         anyhow::bail!("stored workspace witness was unavailable")
     };
     assert_eq!(reopened.event, event);
-    let grant = surface_closure::browser(
+    let grant = admin_grant(fixture, selection).await?;
+    let identity = &grant["scope_identity"];
+    let preview = surface_closure::admin_read(
         fixture,
-        endpoint,
-        project,
-        "workbench.scope",
-        selection.clone(),
-    )
-    .await?;
-    let identity = &grant["selection"]["scope_identity"];
-    let preview = surface_closure::browser_read(
-        fixture,
-        endpoint,
-        project,
         selection,
         "workbench_records_preview",
         &json!({"class":"activity","scope_identity":identity}),
@@ -692,21 +671,19 @@ async fn retained_workspace_change(
         .find(|r| r["id"] == json!(id))
         .context("workspace change in project export preview")?;
     let key = json!({"id":id,"index_id":index,"kind":"trail_event","class":"activity","snapshot":witness["snapshot"]});
-    let mut browser_request = key.clone();
-    browser_request["scope_identity"] = identity.clone();
-    let reply = surface_closure::browser_read(
+    let mut admin_request = key.clone();
+    admin_request["scope_identity"] = identity.clone();
+    let reply = surface_closure::admin_read(
         fixture,
-        endpoint,
-        project,
         selection,
         "workbench_record_export",
-        &browser_request,
+        &admin_request,
     )
     .await?;
-    let browser_bundle = Bundle::decode(
+    let admin_bundle = Bundle::decode(
         reply["bundle"]
             .as_str()
-            .context("browser workspace witness bundle")?
+            .context("native Admin workspace witness bundle")?
             .as_bytes(),
     )?;
     let output = fixture.owner.path().join("record-workspace-change.json");
@@ -719,10 +696,10 @@ async fn retained_workspace_change(
     let (item, _) = file_bundle.items().next().unwrap();
     assert_eq!(
         item.bytes()?,
-        browser_bundle
+        admin_bundle
             .items()
             .next()
-            .context("browser exported witness")?
+            .context("native Admin exported witness")?
             .0
             .bytes()?
     );
@@ -797,78 +774,33 @@ async fn compare(f: &Fixture) -> Result<()> {
     let selected = indices.map(|n| f.indexes[n]);
     let clock = pipe::clock(&f.control).await?;
     let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,"project_ids":[project],"index_ids":selected});
-    let native = McpSession::start_scope(f, http::Scope::indexes([selected[0]]))?;
-    let endpoint = native.transport.endpoint.clone();
     let evidence = published_evidence(f, indices).await?;
     let note = Incarnation::from_bytes([75; 16]);
     let input = json!({"id":note,"index_id":selected[0],"selection":selection,"request":{
         "action":"save","disposition":"hold_sign_off","author":"QA reviewer","text":"Retest the archive output.","evidence":evidence}});
-    let browser = surface_closure::browser(
-        f,
-        &endpoint,
-        project,
-        "workbench.record.disposition",
-        input.clone(),
-    )
-    .await?;
-    assert_eq!(browser["status"], "saved", "{browser}");
-    assert_eq!(browser["evidence"].as_array().unwrap().len(), 3);
-    let owner = |draft: &Value| {
-        record_owner(
-            &f.control,
-            json!({"action":"project_disposition","project":project,"request":draft}),
-        )
-    };
-    assert_eq!(owner(&input)?, browser);
+    let saved_note = disposition(f, project, &input)?;
+    assert_eq!(saved_note["status"], "saved", "{saved_note}");
+    assert_eq!(saved_note["evidence"].as_array().unwrap().len(), 3);
     let mut reopened = input.clone();
     reopened["request"] = json!({"action":"reopen"});
-    let open = surface_closure::browser(
-        f,
-        &endpoint,
-        project,
-        "workbench.record.disposition",
-        reopened.clone(),
-    )
-    .await?;
+    let open = disposition(f, project, &reopened)?;
     assert_eq!(open["citations"].as_array().unwrap().len(), 3);
     assert!(open.get("text").is_none());
     reopened["selection"]["index_ids"] = json!([selected[0], selected[2]]);
-    let narrowed = surface_closure::browser(
-        f,
-        &endpoint,
-        project,
-        "workbench.record.disposition",
-        reopened.clone(),
-    )
-    .await?;
+    let narrowed = disposition(f, project, &reopened)?;
     assert_eq!(
         narrowed["citations"][1],
         json!({"status":"unavailable","id":evidence[1]["id"],"reason":"out_of_scope"})
     );
     reopened["request"] = json!({"action":"read_detail","record_id":note});
-    let detail = surface_closure::browser(
-        f,
-        &endpoint,
-        project,
-        "workbench.record.disposition",
-        reopened.clone(),
-    )
-    .await?;
+    let detail = disposition(f, project, &reopened)?;
     assert_eq!(
         detail,
         json!({"status":"note_detail","id":note,"text":"Retest the archive output."})
     );
     let mut refused = input.clone();
     refused["selection"] = reopened["selection"].clone();
-    let outcome = surface_closure::browser(
-        f,
-        &endpoint,
-        project,
-        "workbench.record.disposition",
-        refused,
-    )
-    .await
-    .unwrap_err();
+    let outcome = disposition(f, project, &refused).unwrap_err();
     assert!(
         outcome
             .to_string()
@@ -888,25 +820,10 @@ async fn compare(f: &Fixture) -> Result<()> {
         refused["id"] = json!(id);
         citation["id"] = json!(Incarnation::from_bytes([byte + 20; 16]));
         refused["request"]["evidence"] = json!([citation]);
-        let denied = surface_closure::browser(
-            f,
-            &endpoint,
-            project,
-            "workbench.record.disposition",
-            refused.clone(),
-        )
-        .await
-        .unwrap_err();
+        let denied = disposition(f, project, &refused).unwrap_err();
         assert!(denied.to_string().contains(code), "{denied:#}");
         refused["request"] = json!({"action":"reopen"});
-        let reopened = surface_closure::browser(
-            f,
-            &endpoint,
-            project,
-            "workbench.record.disposition",
-            refused,
-        )
-        .await?;
+        let reopened = disposition(f, project, &refused)?;
         assert_eq!(reopened["status"], "missing", "{reopened}");
     }
     fixture_pause(f, 1, false).await?;
@@ -938,27 +855,12 @@ async fn compare(f: &Fixture) -> Result<()> {
     let excerpt = "Retained café excerpt.\n";
     saved_evidence[1]["excerpt"] = json!(excerpt);
     snapshot["request"]["evidence"] = json!(saved_evidence);
-    let saved = surface_closure::browser(
-        f,
-        &endpoint,
-        project,
-        "workbench.record.disposition",
-        snapshot.clone(),
-    )
-    .await
-    .context("save the recorded evidence after publishing its replacement")?;
+    let saved = disposition(f, project, &snapshot)
+        .context("save the recorded evidence after publishing its replacement")?;
     assert_eq!(saved["status"], "saved");
     assert_eq!(saved["evidence"][1]["locator"], evidence[1]["locator"]);
-    assert_eq!(owner(&snapshot)?, saved);
     snapshot["request"] = json!({"action":"reopen"});
-    let summary = surface_closure::browser(
-        f,
-        &endpoint,
-        project,
-        "workbench.record.disposition",
-        snapshot.clone(),
-    )
-    .await?;
+    let summary = disposition(f, project, &snapshot)?;
     let cited = summary["citations"]
         .as_array()
         .context("citations")?
@@ -967,18 +869,10 @@ async fn compare(f: &Fixture) -> Result<()> {
         .context("saved member citation")?;
     assert_eq!(cited["snapshot_status"], "changed", "{cited}");
     snapshot["request"] = json!({"action":"read_detail","record_id":saved_evidence[1]["id"]});
-    let opened = surface_closure::browser(
-        f,
-        &endpoint,
-        project,
-        "workbench.record.disposition",
-        snapshot.clone(),
-    )
-    .await?;
+    let opened = disposition(f, project, &snapshot)?;
     assert_eq!(opened["excerpt"], excerpt);
     assert_eq!(opened["snapshot_status"], "changed");
     assert_eq!(opened["locator"], evidence[1]["locator"]);
-    assert_eq!(owner(&snapshot)?, opened);
     std::fs::write(path, bytes)?;
     Ok(())
 }

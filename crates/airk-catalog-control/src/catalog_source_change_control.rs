@@ -15,7 +15,9 @@ use airk_core::{
         SourceMutationDraft, SourceMutationDraftSelection, SourceMutationSelection,
     },
     identity::{Incarnation, Sha256Digest},
-    index_catalog::{DenyId, IndexDefinition, MAX_SOURCE_ROOTS, ScopeAtom, SourceImportState},
+    index_catalog::{
+        DenyId, IndexDefinition, MAX_SOURCE_ROOTS, PathScope, ScopeAtom, SourceImportState,
+    },
     service::ProjectBinding,
     service_configuration::{ConfigurationRequest, ProjectConfiguration},
     source_policy::{PolicyChange, SourcePolicy, SourceRoot},
@@ -351,14 +353,38 @@ fn policy_rule_id(operation: Incarnation) -> Result<DenyId> {
 fn policy_selector(source: &CatalogSource, selector: &ScopeAtom) -> Result<ScopeAtom> {
     selector.validate()?;
     ensure!(
-        selector.path.split('/').count() <= 256,
-        "policy selector exceeds native component review budget"
-    );
-    ensure!(
         source.id == selector.source_root_id && source.enabled,
         "policy selector requires an enabled source identity"
     );
-    let root = Path::new(&source.canonical_path);
+    let canonical = ScopeAtom {
+        source_root_id: source.id,
+        kind: selector.kind,
+        path: resolved_selector(
+            Path::new(&source.canonical_path),
+            selector.kind,
+            &selector.path,
+        )?,
+    };
+    canonical.validate()?;
+    Ok(canonical)
+}
+
+/// What a selector names is a directory where it says file, or the reverse.
+#[derive(Debug)]
+pub(crate) struct SelectorKindDiffers;
+impl std::fmt::Display for SelectorKindDiffers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("policy selector kind differs from its source object")
+    }
+}
+impl std::error::Error for SelectorKindDiffers {}
+
+/// The path of a selector in the spelling of its source.
+pub(crate) fn resolved_selector(root: &Path, kind: PathScope, selector: &str) -> Result<String> {
+    ensure!(
+        selector.split('/').count() <= 256,
+        "policy selector exceeds native component review budget"
+    );
     let canonical_root = root
         .canonicalize()
         .context("policy source root is unavailable")?;
@@ -376,7 +402,6 @@ fn policy_selector(source: &CatalogSource, selector: &ScopeAtom) -> Result<Scope
     let mut path = canonical_root.clone();
     let mut missing = false;
     for component in selector
-        .path
         .split('/')
         .filter(|component| !component.is_empty())
     {
@@ -410,32 +435,25 @@ fn policy_selector(source: &CatalogSource, selector: &ScopeAtom) -> Result<Scope
     if !missing {
         let metadata = std::fs::symlink_metadata(&path)?;
         ensure!(
-            match selector.kind {
-                airk_core::index_catalog::PathScope::Exact => metadata.is_file(),
-                airk_core::index_catalog::PathScope::Subtree => metadata.is_dir(),
+            match kind {
+                PathScope::Exact => metadata.is_file(),
+                PathScope::Subtree => metadata.is_dir(),
             },
-            "policy selector kind differs from its source object"
+            SelectorKindDiffers
         );
     }
     let relative = path
         .strip_prefix(&canonical_root)
         .context("policy selector source binding changed")?;
-    let path = relative
+    relative
         .components()
         .map(|part| {
             part.as_os_str()
                 .to_str()
                 .context("non-UTF-8 policy selector is unsupported")
         })
-        .collect::<Result<Vec<_>>>()?
-        .join("/");
-    let canonical = ScopeAtom {
-        source_root_id: source.id,
-        kind: selector.kind,
-        path,
-    };
-    canonical.validate()?;
-    Ok(canonical)
+        .collect::<Result<Vec<_>>>()
+        .map(|parts| parts.join("/"))
 }
 
 fn inspect_policy_configuration(

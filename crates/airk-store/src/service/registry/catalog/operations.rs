@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Normal catalog transactions, separate from the upgrade-stage import adapter.
-use super::{ServiceRegistry, availability, groups, state, validate_existing};
+use super::{IndexPurgeRefused, ServiceRegistry, availability, groups, state, validate_existing};
 use airk_core::{
     catalog_fences::MAX_FENCE_BYTES,
     catalog_management::*,
@@ -142,10 +142,16 @@ fn item(db: &Connection, kind: CatalogKind, id: &str) -> Result<CatalogItem> {
         CatalogKind::Availability => CatalogItem::Availability(availability::load(db, id)?),
         CatalogKind::Indexes => {
             let (name,root,data,collection,a,b,epoch,digest,tombstone,import):(String,String,String,String,i64,i64,i64,Option<String>,bool,String)=db.query_row("SELECT name,backing_root,data_root,collection,definition_revision,source_revision,policy_epoch,policy_digest,tombstone,source_import_state FROM index_definitions WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?)))?;
+            let backing = ProjectRegistration::new(root, data, collection)?;
+            let index_data = if tombstone {
+                super::super::project_removal::removed_index_data(db, id.parse()?, backing.binding)?
+            } else {
+                None
+            };
             let value = IndexDefinition {
                 id: id.parse()?,
                 name,
-                backing: ProjectRegistration::new(root, data, collection)?,
+                backing,
                 definition_revision: revision(a)?,
                 source_revision: revision(b)?,
                 policy: if epoch == 0 {
@@ -167,6 +173,7 @@ fn item(db: &Connection, kind: CatalogKind, id: &str) -> Result<CatalogItem> {
                     super::descriptions::DescriptionKind::Index,
                     id,
                 )?,
+                index_data,
             };
             value.validate()?;
             CatalogItem::Index(value)
@@ -227,7 +234,8 @@ fn target(op: &CatalogOperation) -> (CatalogKind, String) {
         | CatalogOperation::ChangeIndexPolicy { id, .. }
         | CatalogOperation::BeginIndexSourceChange { id, .. }
         | CatalogOperation::CompleteIndexSourceChange { id, .. }
-        | CatalogOperation::RetireIndex { id, .. } => (CatalogKind::Indexes, id.to_string()),
+        | CatalogOperation::RetireIndex { id, .. }
+        | CatalogOperation::PurgeIndex { id, .. } => (CatalogKind::Indexes, id.to_string()),
         CatalogOperation::SetAgentAvailability { id, .. } => {
             (CatalogKind::Availability, id.to_string())
         }
@@ -267,6 +275,29 @@ fn index_ready(db: &Connection, index: IndexId) -> Result<IndexDefinition> {
     ensure!(
         !value.tombstone && value.source_import == SourceImportState::Complete,
         "index source metadata unavailable"
+    );
+    Ok(value)
+}
+/// The removed folder whose retained index files a purge deletes.
+fn purgeable(
+    db: &Connection,
+    index: IndexId,
+    expected: CatalogRevision,
+) -> Result<IndexDefinition> {
+    let Some(CatalogItem::Index(value)) =
+        optional_item(db, CatalogKind::Indexes, &index.to_string())?.pop()
+    else {
+        anyhow::bail!(IndexPurgeRefused::AlreadyPurged);
+    };
+    ensure!(value.tombstone, IndexPurgeRefused::NotRemoved);
+    match value.index_data {
+        Some(RemovedIndexData::Retained) => (),
+        Some(RemovedIndexData::Purging) => anyhow::bail!(IndexPurgeRefused::Pending),
+        None => anyhow::bail!(IndexPurgeRefused::AlreadyPurged),
+    }
+    ensure!(
+        value.definition_revision == expected,
+        FencePrepareRejected::StaleReview
     );
     Ok(value)
 }
@@ -324,6 +355,11 @@ pub(super) fn mutate(
         CatalogOperation::BeginIndexSourceChange {..}
         | CatalogOperation::CompleteIndexSourceChange {..}
         | CatalogOperation::RetireIndex {..} => super::source_change::mutate(db,request,runtime)?,
+        // The definition keeps its revision: its retirement evidence names it.
+        CatalogOperation::PurgeIndex { id, expected_definition_revision } => {
+            let index = purgeable(db, *id, *expected_definition_revision)?;
+            super::super::project_removal::begin_purge(db, *id, index.backing.binding)?;
+        }
         CatalogOperation::CreateGroup { id, name, rules } => create_group(db, *id, name, rules)?,
         CatalogOperation::SetGroupRules { id, expected_scope_revision, rules } => {
             changed(db.execute("UPDATE query_projects SET scope_revision=?1 WHERE id=?2 AND scope_revision=?3",params![number(expected_scope_revision.next()?),id.to_string(),number(*expected_scope_revision)])?)?;
@@ -381,34 +417,6 @@ fn create_group(
         params![id.to_string(), name],
     )?;
     groups::replace(db, id, rules)
-}
-
-/// U103: the group ordinary setup creates with its folder, in the setup's own
-/// transaction: named after the folder, with one subtree rule for each whole
-/// source root. Its ID derives from the setup operation, so an exact retry
-/// names the same group.
-pub(super) fn create_setup_index_set(
-    db: &Connection,
-    operation: Incarnation,
-    name: &str,
-    index: IndexId,
-    sources: &[SourceRootId],
-) -> Result<QueryProjectId> {
-    let id = QueryProjectId::from_identity(operation);
-    let rules: Vec<_> = sources
-        .iter()
-        .map(|source| GroupRuleDraft {
-            at: airk_core::location_selection::Location {
-                index_id: index,
-                source_root_id: *source,
-                path: String::new(),
-            },
-            mode: airk_core::group_rules::RuleMode::Subtree,
-        })
-        .collect();
-    airk_core::group_rules::validate_drafts(&rules)?;
-    create_group(db, id, name, &rules)?;
-    Ok(id)
 }
 
 fn fence(op: &CatalogOperation) -> bool {
@@ -576,6 +584,17 @@ fn preview_reserved(
         }
         _ => None,
     };
+    let retained_index = match &r.operation {
+        CatalogOperation::PurgeIndex {
+            id,
+            expected_definition_revision,
+        } => super::super::project_removal::retained_storage(
+            db,
+            *id,
+            &purgeable(db, *id, *expected_definition_revision)?.backing,
+        )?,
+        _ => Vec::new(),
+    };
     // Savepoint rollback makes validation use the exact mutation path.
     db.execute_batch("SAVEPOINT catalog_preview")?;
     let result = (|| {
@@ -600,6 +619,7 @@ fn preview_reserved(
             file_data_changes: r.operation.changes_derived_files(),
             source_policy_impact,
             availability_impact,
+            retained_index,
         };
         result.identity()?;
         Ok(result)

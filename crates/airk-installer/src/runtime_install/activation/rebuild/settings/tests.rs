@@ -425,6 +425,8 @@ fn clean_break_capture_enumerates_two_catalog_indexes_and_all_raw_roots_without_
                 },
             ],
             setup_watch: position == 0,
+            exclusions: vec![],
+            moves: None,
         };
         let reserved = registry.reserve_index_setup(&request)?;
         // Only the physical native preparation proof is substituted in this
@@ -454,7 +456,9 @@ fn clean_break_capture_enumerates_two_catalog_indexes_and_all_raw_roots_without_
                 prepared_digest: prepared.preparation.as_ref().unwrap().digest,
                 expected_catalog_revision: prepared.catalog_revision,
                 expected_source_revision: prepared.source_revision,
+                exclusions: None,
             },
+            None,
         )?;
         registry.pause(registration.binding, position == 0)?;
         originals.push(registration);

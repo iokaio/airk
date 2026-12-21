@@ -77,7 +77,7 @@ another view reaches the same closed decoder on each transport and returns
 ## Project node search
 
 The existing search request carries optional `exact_path` and `source_root_id`
-selectors through the CLI, editor I2, browser I3 and native dispatch. The
+selectors through the CLI, editor I2 and native dispatch. The
 five public MCP tools continue to refuse passage search with `UNKNOWN_TOOL`.
 A node identifies one originating index in the current selection. A present
 selector must be a nonblank string. Malformed selectors return `invalid_input`
@@ -287,6 +287,7 @@ receipt is absent and resolution fails, the response remains
 
 ## Likely omissions in a setup draft
 
+The draft of a move (`catalog.index_move_draft`) has no such counts.
 A successful `catalog.index_setup_draft` reply gains `likely_omitted` after the
 catalog has produced the draft, in `setup_preview::attach`. Only a caller who may
 create the draft receives it. It counts the files of the draft's own folders that
@@ -416,22 +417,15 @@ Tests: `connection_setup_contract_tests::begin_side_catalog_admission_pending_is
 catalog-control `catalog_admission::tests::begin_side_transients_are_typed_and_delivery_still_refuses`
 and `worker_start_during_a_census_fence_is_admission_pending`.
 
-## Browser Workbench turn retirement
+## Native Workbench calls until T03c stage 2
 
-The admitted browser Prepare, Confirm, Read, Stop and turn permission
-decision requests return `workbench_agent_turns_retired` before helper
-lookup, publication inspection, or recording. The loopback service
-installs no project Workbench event source. A well-formed, admitted
-project event request receives the existing `not_yet_served` response.
-The service keeps generic management events and the existing I3
-admission, decoding and response envelopes.
-
-Project scope, recipe and disposition dispatch independently of the
-helper. Capabilities, profiles and feedback still use the project-pinned
-helper registration. Scope drop still revokes the selection through the
-native catalog control owner. No private recording listener exists.
-Shutdown continues to close the helper registry and drain the ordinary
-service paths.
+The browser has no turn, record, recipe, permission or feedback route, and no
+project event stream. Project dispositions are dispatched only from the records
+request of the owner pipe. Dropping a scope revokes the selection through the
+native catalog control owner. A user-started helper can still register for one
+group. The service holds the registration until the helper leaves and sends it no
+request after the greeting. No private recording listener exists. Shutdown closes
+the helper registry and drains the ordinary service paths.
 
 ## Corpus status and diagnostics (Workbench decision 38)
 
@@ -805,10 +799,23 @@ request, reply and error and of the folder tree's request and reply, as they
 serialize. `packages/contracts-gen/evidence.schema.json` pins it, and
 `python scripts/dev/contract_types.py evidence --write` renders `evidence.ts`.
 
+### Evidence for the browser
+
+`browser_evidence.rs` is the hook behind `evidence.read` and
+`evidence.locations`. The Admin plane admits the session and holds it through
+delivery. The hook narrows the call to the time of the operation and calls the
+same executor with `ReadAudience::Owner`. No other loopback route reaches it.
+[Admin plane](../../../airk-https/src/admin_plane/CONTRACT.md#evidence)
+
+`indexes.status` resolves the whole folder for its owner in the same way
+(`tools_call::owner_folder`). It does not follow the folder's sharing with
+agents, so a folder that agents may not read still shows its state in Admin.
+
 ## Folder tree (`LocationTree`)
 
-`ControlMethod::LocationTree` is an owner read on the protected pipe. It has no
-I3 row, so the browser, the editor session and agents cannot call it. The request
+`ControlMethod::LocationTree` is an owner read on the protected pipe. The
+browser session of the owner reaches it as `evidence.locations`. The editor
+session and agents cannot call it. The request
 holds a base, the locations inside it, the tree input, limits, an optional page
 token and the deadline of the call. Defaults are 100 rows, one level, 120 s and
 256 KiB; the ceilings are 500 rows, 16 levels, 120 s and 1 MiB. A value above its

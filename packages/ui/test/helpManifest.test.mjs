@@ -8,12 +8,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 const { engineGuides, nativeHelpContent, sharedHelpManifest } = createRequire(import.meta.url)('../../vscode/scripts/build-explorer.cjs');
 
-test('bundled Workbench Search Help describes the approved route from a result to a review', async () => {
+test('the bundled Help names no page or control of the retired Workbench', async () => {
   const manifest = JSON.parse(await readFile(new URL('../generated/help-manifest.json', import.meta.url), 'utf8'));
-  const search = manifest.native.topics.find(topic => topic.id === 'workbench-search');
-  assert.match(search.text, /Open \*\*Search\*\*.*\*\*Add to context\*\*.*\*\*Records\*\*.*\*\*New review\*\*/);
   for (const topic of manifest.native.topics) {
-    assert.doesNotMatch(topic.text, /fill the search box from a sample|open the role guide|Choose or refresh clients|Open citation and check|Add excerpt to chat|Pin excerpt for chat|\*\*Project dispositions\*\*/i, topic.id);
+    assert.doesNotMatch(topic.text, /\*\*(?:Records|New review|Add to context|Activity|Usage|Jobs and logs|Indexes|Projects|Project dispositions|Management)\*\*|Open citation and check|excerpt for chat|agent turn credential/i, topic.id);
   }
 });
 
@@ -29,11 +27,15 @@ test('bold control names in Help exist in the AIRK surfaces', async () => {
   const records = await readFile(new URL('../../admin/src/RecordsPage.tsx', import.meta.url), 'utf8');
   const sources = { browser: admin + ui, 'VS Code': vscode + ui + records, both: admin + ui + vscode };
   const external = new Set([
-    'AIRK: Open Help', 'Extensions', 'Install from VSIX…', 'Search Selection in Workbench',
-    'Workspaces: Manage Workspace Trust', 'Keep my indexes and settings (recommended)', 'Remove everything',
+    // Controls of VS Code and of the operating system.
+    'AIRK: Open Help', 'Extensions', 'Install from VSIX', 'Installed apps',
+    // Controls of the standalone installer and of the setup page in the extension.
+    'Reuse', 'Upgrade', 'Review upgrade',
   ]);
   const missing = new Set();
-  for (const clause of docs.split(/(?<=[.!?])\s+|\s+or\s+(?=\*\*)/)) {
+  // A bold sentence or word at the start of a line introduces a step or an entry. It names no control.
+  const text = docs.replace(/^(\s*(?:- |\d+\. )?)\*\*[^*\r\n]*[.:,?]\*\*/gm, '$1');
+  for (const clause of text.split(/(?<=[.!?])\s+|\s+or\s+(?=\*\*)/)) {
     const host = /^In (?:the )?browser,|\bin browser Management[.!?]?$/i.test(clause) ? 'browser'
       : /^In VS Code,|\bin VS Code[.!?]?$/.test(clause) ? 'VS Code' : 'both';
     for (const [, label] of clause.matchAll(/\*\*([^*\r\n]+)\*\*/g)) {
@@ -46,12 +48,13 @@ test('bold control names in Help exist in the AIRK surfaces', async () => {
   assert.deepEqual([...missing], []);
 });
 
-test('Workbench permission Help distinguishes terminal Read only and graphical project switches', async () => {
+test('Help uses the words of the Workbench for the state of an index and of a source', async () => {
   const docs = await readFile(new URL('../../../crates/airk-mcp/src/help/docs.md', import.meta.url), 'utf8');
-  const topic = docs.split('## workbench-client-and-permission\n')[1].split('\n## ')[0];
-  assert.match(topic, /\*\*Read only\*\* \(\x60\/mode read-only\x60\) applies to this conversation and cannot be saved as the default/);
-  assert.match(topic, /stays on after a reconnect or a change of agent until you choose another permission with \x60\/mode\x60/);
-  assert.match(topic, /In VS Code and the browser, your chosen agent and permission stay when you switch projects/);
+  const words = await readFile(new URL('../src/evidence/words.ts', import.meta.url), 'utf8');
+  for (const state of ['Index current', 'Changes detected', 'Refreshing', 'Freshness unknown', 'Source verified', 'Source changed since indexing', 'Source file is missing', 'Not checked']) {
+    assert.ok(docs.includes(`**${state}`), `Help does not explain ${state}`);
+    assert.ok(words.includes(state), `The Workbench does not say ${state}`);
+  }
 });
 
 test('shared native guide body preserves multiline commands and tables exactly after its heading', () => {

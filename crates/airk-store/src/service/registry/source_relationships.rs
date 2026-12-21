@@ -207,7 +207,7 @@ impl ServiceRegistry {
             })
             .unwrap_or_default();
         let unmapped = format!(
-            "SELECT EXISTS(SELECT 1 FROM projects p WHERE {selected_predicate} NOT EXISTS(SELECT 1 FROM index_definitions i WHERE i.legacy_binding=p.binding))"
+            "SELECT EXISTS(SELECT 1 FROM projects p WHERE {selected_predicate} (p.registered=1 OR p.cleanup_guard IS NULL) AND NOT EXISTS(SELECT 1 FROM index_definitions i WHERE i.legacy_binding=p.binding))"
         );
         let missing: bool =
             tx.query_row(&unmapped, rusqlite::params_from_iter(&parameters), |row| {

@@ -11,7 +11,7 @@ use airk_core::{
     },
     catalog_management::{
         CatalogOperation, CatalogPage, CatalogPreview, CatalogReceipt, CatalogRequest,
-        catalog_operation_id,
+        RetainedIndex, catalog_operation_id,
     },
     catalog_setup::{IndexSetupDraft, IndexSetupReceipt, SetupStage},
     catalog_source_change::IndexRetirementReason,
@@ -21,7 +21,9 @@ use airk_core::{
     group_review::GroupSummary,
     group_rules::{GroupRule, RootWitness},
     identity::Sha256Digest,
-    index_catalog::{CatalogCapabilities, DenyId, ScopeAtom, SourceImportState, SourceRootId},
+    index_catalog::{
+        CatalogCapabilities, DenyId, RemovedIndexData, ScopeAtom, SourceImportState, SourceRootId,
+    },
     location_selection::Location,
     service::{
         CatalogOutcomeObservation, JobKind, JobRecord, JobState, ProjectRegistration, RequestKey,
@@ -77,7 +79,25 @@ fn definition(id: &str, name: &str) -> IndexDefinition {
         tombstone: false,
         source_import: SourceImportState::Complete,
         description: None,
+        index_data: None,
     }
+}
+
+/// What a removed folder left: the index it uses, and one that a move left
+/// unfinished, where counting stopped early.
+fn stored() -> Vec<RetainedIndex> {
+    [
+        ("/airk/Docs", 1, 512, true),
+        ("/old/Docs", 1200, 5 * 1024 * 1024 + 512 * 1024, false),
+    ]
+    .map(|(data_root, files, bytes, complete)| RetainedIndex {
+        data_root: data_root.into(),
+        collection: "default".into(),
+        files,
+        bytes,
+        complete,
+    })
+    .into()
 }
 
 fn source(id: &str, index: &str, alias: Option<&str>) -> CatalogSource {
@@ -517,6 +537,18 @@ impl Library {
                 self.fenced.borrow_mut().push(fenced);
             }
             self.receipts.borrow_mut().push(receipt);
+            let left = match &request.operation {
+                CatalogOperation::RetireIndex { id, .. } => Some((*id, RemovedIndexData::Retained)),
+                CatalogOperation::PurgeIndex { id, .. } => Some((*id, RemovedIndexData::Purging)),
+                _ => None,
+            };
+            let mut indexes = self.indexes.borrow_mut();
+            for index in indexes.iter_mut() {
+                if let Some((_, left)) = left.filter(|(id, _)| *id == index.id) {
+                    index.tombstone = true;
+                    index.index_data = Some(left);
+                }
+            }
             self.revision.set(self.revision.get() + 1);
         }
         let (receipt, fenced_receipt) = self.receipt_of(request.caller, &request.key);
@@ -592,6 +624,10 @@ impl Library {
             file_data_changes: request.operation.changes_derived_files(),
             source_policy_impact: None,
             availability_impact: None,
+            retained_index: match request.operation {
+                CatalogOperation::PurgeIndex { .. } => stored(),
+                _ => Vec::new(),
+            },
         }
     }
 
@@ -698,6 +734,7 @@ impl Native for Library {
                 | "catalog_receipt"
                 | "catalog_source_mutation_draft"
                 | "catalog_index_setup_receipt"
+                | "catalog_index_move_draft"
         ) {
             self.changes.borrow_mut().push(body);
         }

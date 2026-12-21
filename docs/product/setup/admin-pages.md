@@ -86,11 +86,8 @@ sets, with their sources, rules and policy state.
   location; the setup creates it. The service's full review is shown, then
   **Create index** applies exactly that review. Index names must be unique
   across live indexes, regardless of case. A refusal identifies the index
-  that already holds the name. Setup also creates an index set named after
-  the index (1.8.34, U103), so agents and Workbench can read it at once.
-- **Make readable** (1.8.34): an index that belongs to no index set (created
-  before 1.8.34) gets the set named after it, created or reused, with every
-  enabled source root, through the same preview and apply as **Index sets**.
+  that already holds the name. A new index is read by its own name.
+  Setup creates no group.
 - **Indexing progress** (1.8.34, `indexes.progress`): on Overview and in an
   index's detail, the running job's phase, files committed of files found,
   publications, elapsed time, stalled and paused flags, and the pending and

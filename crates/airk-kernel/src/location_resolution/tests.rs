@@ -166,6 +166,7 @@ fn listing() -> CatalogListing {
         tombstone: false,
         source_import: SourceImportState::Complete,
         description: None,
+        index_data: None,
     };
     let source = |id, index_id, path: &str, aliases: &[&str]| CatalogSource {
         id,
@@ -2020,4 +2021,58 @@ fn a_read_uses_the_rules_that_its_reader_may_see_and_asked_for() {
         target: Target::Selection,
     };
     assert_eq!(used(again), [VENDOR, EXPORTED]);
+}
+
+/// Adding a folder creates no group. Its plain name is enough for the owner,
+/// and for an agent when the folder is available to agents.
+#[test]
+fn a_folder_without_a_group_is_read_by_its_plain_name() {
+    let mut listing = listing();
+    listing.projects.clear();
+    listing.memberships.clear();
+    let base = named_base(&listing, "Payments").unwrap();
+    assert_eq!(base, payments());
+    let snapshot = availability();
+    let whole = LocationRequest::default();
+    for (audience, availability) in [
+        (ReadAudience::Owner, None),
+        (ReadAudience::Agent, Some(&snapshot)),
+    ] {
+        let resolution = resolve(&listing, &base, audience, availability, &whole).unwrap();
+        let members: Vec<_> = resolution
+            .members
+            .iter()
+            .map(|member| {
+                let roots: Vec<_> = member
+                    .member
+                    .arms
+                    .iter()
+                    .map(|arm| arm.include.at.clone())
+                    .collect();
+                (member.member.index_id, roots)
+            })
+            .collect();
+        assert_eq!(
+            members,
+            [(
+                PAYMENTS,
+                vec![
+                    at(PAYMENTS, PAYMENTS_ROOT, ""),
+                    at(PAYMENTS, SHARED_ROOT, "")
+                ]
+            )],
+            "{audience:?}"
+        );
+    }
+    // The folder that is off stays closed for the agent under its own name.
+    let exporter = named_base(&listing, "Exporter").unwrap();
+    assert_eq!(exporter.folders, [EXPORTER]);
+    let refused = resolve(
+        &listing,
+        &exporter,
+        ReadAudience::Agent,
+        Some(&snapshot),
+        &whole,
+    );
+    assert_eq!(code(refused), EvidenceRefused::ScopedReadUnavailable);
 }

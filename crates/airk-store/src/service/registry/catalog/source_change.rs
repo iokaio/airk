@@ -10,7 +10,7 @@ use airk_core::{
         SourceChangePlan, SourceConfigurationSnapshot, new_source_id, source_change_job_id,
     },
     identity::{Incarnation, Sha256Digest, framed_digest},
-    index_catalog::{CatalogRevision, IndexId, encoded_size},
+    index_catalog::{CatalogRevision, IndexId, RemovedIndexData, encoded_size},
     service::{
         JobKind, JobOutcome, JobRecord, JobState, ProjectBinding, ProjectRegistration, RequestKey,
     },
@@ -1308,7 +1308,13 @@ pub(in crate::service::registry) fn mutate(
                 "UPDATE index_sources SET enabled=0 WHERE index_id=?1",
                 [id.to_string()],
             )?;
-            super::super::unregistration::retire(db, saved.binding, None)?;
+            // A folder that the user removed keeps its index until the user
+            // purges it. One that is gone from the disk is cleaned up at once.
+            let index_data = match reason {
+                IndexRetirementReason::Explicit => RemovedIndexData::Retained,
+                IndexRetirementReason::ConfirmedMissingSource { .. } => RemovedIndexData::Purging,
+            };
+            super::super::unregistration::retire(db, saved.binding, None, index_data)?;
             // The rules of a group stay, as evidence that it needs its owner.
             super::groups::folder_removed(db, *id)?;
             super::availability::folder_removed(db, *id)?;

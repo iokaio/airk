@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Same-account admission from the native loopback socket, cached per TCP connection.
-#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
-mod workbench;
-
-use airk_endpoint::admin_contract::{AdminCode, PeerProof};
+use airk_endpoint::admin_contract::PeerProof;
 use airk_ipc::tcp_peer;
 #[cfg(test)]
 pub(super) use airk_ipc::tcp_peer::{
@@ -20,8 +17,6 @@ pub(crate) struct ConnectionPeer {
     client: SocketAddr,
     server: SocketAddr,
     proof: Arc<OnceLock<PeerProof>>,
-    #[cfg(test)]
-    workbench_fixture: bool,
 }
 
 impl ConnectionPeer {
@@ -31,8 +26,6 @@ impl ConnectionPeer {
             client,
             server,
             proof: Arc::new(OnceLock::new()),
-            #[cfg(test)]
-            workbench_fixture: false,
         }
     }
 
@@ -46,29 +39,6 @@ impl ConnectionPeer {
             client: unspecified,
             server: unspecified,
             proof: Arc::new(cell),
-            workbench_fixture: false,
-        }
-    }
-
-    /// Use a synthetic retained proof for tests of the page provider.
-    #[cfg(test)]
-    pub(super) fn workbench_fixture() -> Self {
-        Self {
-            workbench_fixture: true,
-            ..Self::proven(PeerProof::SameUser)
-        }
-    }
-
-    pub(super) async fn workbench_peer(&self) -> Result<(), AdminCode> {
-        #[cfg(test)]
-        if self.workbench_fixture {
-            return Ok(());
-        }
-
-        let (client, server) = (self.client, self.server);
-        match tokio::task::spawn_blocking(move || tcp_peer::recheck(client, server)).await {
-            Ok(true) => Ok(()),
-            _ => Err(AdminCode::AdminPeerRefused),
         }
     }
 

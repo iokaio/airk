@@ -300,14 +300,6 @@ async fn review_places_with(
     Ok(Some(listing))
 }
 
-pub(super) async fn listing_for_logs(
-    control: std::path::PathBuf,
-) -> Result<CatalogListing, &'static str> {
-    tokio::task::spawn_blocking(move || read_listing(&control, false, true))
-        .await
-        .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
-}
-
 /// Answer one open read (M3 `ToolSelection::Open`).
 pub(super) async fn response(state: &Arc<State>, call: OpenCall) -> ControlResponse {
     match tools_call::read_context(&call.tool, None) {

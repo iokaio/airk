@@ -157,7 +157,7 @@ test('search opens while agent and helper checks are pending', async () => {
   assert.equal(byId(searchReady, 'R10').state, 'not_known');
   assert.equal(byId(searchReady, 'R11').state, 'next');
   assert.deepEqual(byId(searchReady, 'R11').action, {
-    label: 'Copy command', command: 'airk workbench --web --project ' + projectId,
+    label: 'Copy command', command: 'airk open workbench',
   });
   assert.equal(firstUnmet(searchReady), undefined);
   assert.equal(firstUnmet(searchReady, ['R11', 'R9'])?.id, 'R11');
