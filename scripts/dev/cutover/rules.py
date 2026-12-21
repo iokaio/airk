@@ -524,7 +524,6 @@ BIN_SELECTOR = re.compile(
 PREDECESSOR = (
     "crates/airk-core/src/install_record/payload_inventory/tests.rs",
     "crates/airkctl/src/agents/config/recognize.rs",
-    "packages/vscode/src/airkctl/agents/recognizer.ts",
     "crates/airk-installer/src/legacy_processes.rs",
     "fixtures/split/i4/i4_cases.py",
     "crates/airk-installer/src/runtime_legacy_origin*",

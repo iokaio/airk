@@ -33,3 +33,15 @@ A case needs the ones before it. The first failure ends the run and leaves `fail
 `node scripts/ui-review/admin-captures.mjs <empty directory> [scene…]` draws the header, Admin and Help. `node scripts/ui-review/workbench-captures.mjs <empty directory> [scene…]` draws the Workbench. Each view is drawn at 1080 × 720 and 390 × 844, in light and dark. The Workbench scene `side-bar` shows the narrowest side bars of an editor, 240 and 300 pixels, also in high contrast. The Workbench pages have a clipboard of their own, so a run never touches yours. The images show the design and prove nothing about a real service. Compare them with the studies in [docs/drastically-simplify](../../docs/drastically-simplify/README.md).
 
 A whole run takes some minutes. To shorten it, run several processes with different scene names and one directory.
+
+## VS Code
+
+`editor-steps.mjs` uses the pages of the extension as a person does and compares them with the public CLI. Three drivers share these steps:
+
+- `node scripts/ui-review/editor-journey.mjs <airk> <control directory> <journey.json>` runs the compiled pages in Chromium. The compiled extension code carries every call over its own `airk session` to a private service in the temporary directory. The head of the script describes the journey file. The run adds one folder and changes one file in it for a moment, so use a service and a folder that it may change.
+- `node scripts/ui-review/editor-live.mjs <debug pair> <empty directory> [map]` starts such a service on Windows, fills it with copies of three fictional folders and runs `editor-journey.mjs` against it. The pair is `airk.exe` and `airksvc.exe` in one directory, from `cargo build --locked -p airk-cli --bin airksvc -p airkctl --bin airk --no-default-features --features airk-cli/test-i4-fixture,airkctl/test-i4-fixture`. Name `map` only for a build that does not answer Map change yet. The page then has to say so, and the run is no proof of the view.
+- The [installed extension suite](../integrated-suite/vscode-extension.md) runs them in private VS Code windows.
+
+`node scripts/ui-review/editor-captures.mjs <empty directory> [scene…]` draws each designed view of the extension from fixture replies, in the size of its side bar or tab, in dark, light and high contrast. The images show the pages without the frame of VS Code and prove nothing about a real service.
+
+These scripts need `npm run compile` in `packages/vscode` first, and `AIRK_BROWSER` set to a Chromium.

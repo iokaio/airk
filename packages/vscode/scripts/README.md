@@ -1,33 +1,16 @@
 # VS Code build and development checks
 
-The extension's ordinary test command selects the portable owner-route checks in `src/test/managementOwnerRoutes.test.ts`. The focused selection below uses the same compiled tests. The recipe dialog test covers the separate `records owner` caller.
+| Command, from the repository root | Result |
+| --- | --- |
+| `npm run compile --prefix packages/vscode` | Type-checks the extension and its views, then writes `out/`. A receipt in `out/` lets an unchanged build stop early. |
+| `npm test --prefix packages/vscode` | Compiles and runs every test in `src/test/`. |
+| `node scripts/build-views.cjs --write-help-manifest <file>`, in `packages/vscode` | Writes the list of Help topics that the packaged views contain. |
 
-```powershell
-npm run compile --prefix packages/vscode
-node --test packages/vscode/out/test/managementOwnerRoutes.test.js packages/vscode/out/test/workbenchRecipeDialogs.test.js
-```
+The tests in `src/test/*.dom.test.mjs` show the compiled views in a private headless Chromium. They need Node only. Set `AIRK_BROWSER` to a Chromium executable. Without it these tests are skipped.
 
-## Real agent check on Windows
+The other tests run in Node with a small stand-in for the VS Code interface, `src/test/fakeVscode.ts`. They start no editor and no AIRK.
 
-Run this check when changing the editor's Agents request, native owner routing or Workbench client inventory. It sends the editor's check request through production extension code and compares the reply with the direct CLI result. It needs a debug CLI built with `test-support` and empty private known-folder fixtures. It runs without a service, an editor or installed agents.
+Two checks use the real thing and run outside `npm test`:
 
-From the repository root, use [checked Windows execution](../../../CONTRIBUTING.md#checked-windows-execution) for the build, compile and fixture. If the extension dependencies are absent, run `npm ci --prefix packages/vscode` with an approved cache. Use the worktree's `target` for Cargo. Set `$verifiedSid` to the verified human SID and `$fixtureParent` to an existing approved scratch directory inside the checkout.
-
-```powershell
-cargo build -p airkctl --bin airk --features test-support --locked --timings
-npm run compile --prefix packages/vscode
-
-. ./scripts/dev/assert-human-execution.ps1
-$root = (Get-Location).Path
-$fixture = Join-Path $fixtureParent ("airk-workbench-known-folders-" + [guid]::NewGuid())
-foreach ($directory in @($fixture) + @('profile', 'local', 'roaming', 'control' | ForEach-Object { Join-Path $fixture $_ })) {
-    $null = Assert-AirkOutputParent -Path $directory -Root $root -ExpectedSid $verifiedSid
-    $null = New-Item -ItemType Directory -Path $directory
-    $null = Assert-AirkCreatedOutput -Path $directory -Root $root -ExpectedSid $verifiedSid
-}
-
-$env:AIRK_OWNER_CHECK_FIXTURE = $fixture
-node --test packages/vscode/scripts/management-agent-owner.test.mjs
-```
-
-The check selects one case and prints its result. It refuses a non-fixture CLI before requesting installed clients. The test disposes of its CLI session and leaves the fixture directory available for the output audit.
+- `scripts/ui-review/editor-journey.mjs` runs the compiled views against a private AIRK service. [Inputs](../../../scripts/ui-review/README.md#vs-code)
+- `scripts/integrated-suite/Invoke-ExtensionSuite.ps1` installs a VSIX in private VS Code profiles. [Cases](../../../scripts/integrated-suite/vscode-extension.md)

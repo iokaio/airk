@@ -83,8 +83,6 @@ packages/ui/generated/**
 packages/ui/src/**
 !packages/ui/src/evidence/
 packages/ui/src/evidence/**
-!packages/vscode/scripts/
-packages/vscode/scripts/**
 !packages/vscode/src/
 packages/vscode/src/**
 !fixtures/split/agents/config_edits/
@@ -271,7 +269,6 @@ packages/vscode/src/test/fixtures/**
 !packages/ui/src/helpSchema.ts
 !packages/ui/src/helpSearch.ts
 !packages/ui/src/nativeSessionLifetime.ts
-!packages/vscode/src/adminUiContract.ts
 !packages/vscode/src/generated/i2.schema.json
 !packages/vscode/src/test/fixtures/httpAuthorityDigest.json
 !rust-toolchain.toml
@@ -426,9 +423,6 @@ scripts/arbiter-answer-eval/**
 !packages/ui/test/browserWorkerDiagnostics.mjs
 !packages/ui/test/windowsBrowserJob.mjs
 !packages/ui/test/windowsBrowserJob.ps1
-!packages/vscode/scripts/catalog-export-check.mjs
-!packages/vscode/scripts/catalog-management-journey.mjs
-!packages/vscode/src/generated/i3.d.ts
 !scripts/arbiter-answer-eval/tool_names.py
 temp/
 **/.airk/

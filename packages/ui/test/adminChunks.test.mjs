@@ -39,7 +39,7 @@ function session(answer, options = {}, gate = () => {}) {
   const owner = new actual.AirkctlSession({ clientVersion: image.version, ...options, launch: () => child = new Child((frame, me) => {
     if (frame.request.hello) me.send(frame.id, { status: 'hello', protocol: 2, version: image.version, executable_sha256: image.sha256, i2_contract: 1,
       capabilities: ['session/2', 'admin-management/1'], service_instance: 'b'.repeat(32) });
-    else if (frame.request.control) me.send(frame.id, { status: 'control', response: { status: 'pong' } });
+    else if (frame.request.control?.method === 'ping') me.send(frame.id, { status: 'control', response: { status: 'pong' } });
     else answer(frame, me);
   }) }, gate); owner.bind(image); return { owner, child: () => child };
 }
@@ -117,11 +117,11 @@ test('queued AdminCall sends remaining original deadline and busy never replays 
     else if (frame.request.admin_cancel) child.send(frame.id, { status: 'cancelled' });
   }, { timers: { now: () => now, set: (callback, ms, background) => { const timer = setTimeout(callback, ms); if (background) timer.unref(); return timer; }, clear: clearTimeout } });
   const blockers = [];
-  try { await held.owner.control('ping'); for (let i = 0; i < 8; i++) blockers.push(held.owner.invoke(['status']).catch(error => error));
+  try { await held.owner.control('ping'); for (let i = 0; i < 8; i++) blockers.push(held.owner.control('health').catch(error => error));
     const waiting = held.owner.adminCall(held.owner.captureAdmin(), 'service.stop', {}, { deadlineMs: 1000 });
     assert.equal(held.child().requests.filter(frame => frame.request.admin_call).length, 0);
-    now = 400; const first = held.child().requests.find(frame => frame.request.invoke);
-    held.child().send(first.id, { status: 'invoked', class: 'success', exit_code: 0, stdout: '{}', stderr: '' });
+    now = 400; const first = held.child().requests.find(frame => frame.request.control?.method === 'health');
+    held.child().send(first.id, { status: 'control', response: { status: 'healthy' } });
     await assert.rejects(waiting); assert.equal(held.child().requests.filter(frame => frame.request.admin_call).length, 1);
   } finally { held.owner.dispose(); await Promise.all(blockers); }
 });
@@ -129,11 +129,11 @@ test('private admission is rechecked at queued frame write and revocation never 
   let allowed = true;
   const held = session((frame, child) => { if (frame.request.admin_cancel) child.send(frame.id, { status: 'cancelled' }); });
   const blockers = [];
-  try { await held.owner.control('ping'); for (let i = 0; i < 8; i++) blockers.push(held.owner.invoke(['status']).catch(error => error));
+  try { await held.owner.control('ping'); for (let i = 0; i < 8; i++) blockers.push(held.owner.control('health').catch(error => error));
     const waiting = held.owner.adminCall(held.owner.captureAdmin(), 'service.stop', {}, { admit: () => allowed });
     allowed = false;
-    const first = held.child().requests.find(frame => frame.request.invoke);
-    held.child().send(first.id, { status: 'invoked', class: 'success', exit_code: 0, stdout: '{}', stderr: '' });
+    const first = held.child().requests.find(frame => frame.request.control?.method === 'health');
+    held.child().send(first.id, { status: 'control', response: { status: 'healthy' } });
     await assert.rejects(waiting, error => error.sent === false);
     assert.equal(held.child().requests.filter(frame => frame.request.admin_call).length, 0); assert.equal(held.owner.launches, 1);
   } finally { held.owner.dispose(); await Promise.all(blockers); }
@@ -148,7 +148,7 @@ test('captured close is allowed after native gate revocation without any process
 });
 test('queued captured close is discarded on child loss instead of starting a replacement', async () => {
   const held = session(() => {}), blockers = [];
-  try { await held.owner.control('ping'); for (let i = 0; i < 8; i++) blockers.push(held.owner.invoke(['status']).catch(error => error));
+  try { await held.owner.control('ping'); for (let i = 0; i < 8; i++) blockers.push(held.owner.control('health').catch(error => error));
     const closing = held.owner.adminClose(held.owner.captureAdmin()).catch(error => error);
     await Promise.resolve(); held.child().kill();
     assert.ok(await closing instanceof actual.SessionError); assert.equal(held.owner.launches, 1);

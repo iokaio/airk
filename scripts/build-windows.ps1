@@ -6,11 +6,14 @@ param(
     [switch]$OpenReview,
     [switch]$RunEditorTests,
     [string]$Airk,
-    [ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId,
+    [string]$Journey
 )
 $ErrorActionPreference = 'Stop'
-if ($RunEditorTests -and ([string]::IsNullOrWhiteSpace($Airk) -or !$DisposableInstallId)) {
-    throw 'disposable_install_input_required: -RunEditorTests requires -Airk and -DisposableInstallId from the seed setup receipt.'
+# The cases setup and update need no AIRK. The others need all three inputs.
+$airkEditorInputs = @($Airk, $DisposableInstallId, $Journey | Where-Object { $_ }).Count
+if ($airkEditorInputs -and ($airkEditorInputs -ne 3 -or !$RunEditorTests)) {
+    throw 'disposable_install_input_required: -Airk, -DisposableInstallId and -Journey belong together with -RunEditorTests.'
 }
 if (-not $IsWindows -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') { throw 'This script builds Windows x64. Use hosted CI for the other native platforms.' }
 $airkRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -66,8 +69,12 @@ try {
     $airkReceipt = Get-Content (Join-Path $airkOutput 'vscode/publish/manifest.json') -Raw | ConvertFrom-Json
     $airkVsix = Join-Path $airkOutput "vscode/publish/$($airkReceipt.archive)"
     if ($RunEditorTests) {
-        & (Join-Path $PSScriptRoot 'integrated-suite/Invoke-ExtensionSuite.ps1') -Airk $Airk -DisposableInstallId $DisposableInstallId `
-            -Vsix $airkVsix -VsixSha256 $airkReceipt.archive_sha256 -Case '13.1','13.2','13.3','13.6'
+        $airkEditorCases = @{ Vsix = $airkVsix; VsixSha256 = $airkReceipt.archive_sha256; Case = @('setup', 'update') }
+        if ($airkEditorInputs) {
+            $airkEditorCases += @{ Airk = $Airk; DisposableInstallId = $DisposableInstallId; Journey = $Journey }
+            $airkEditorCases.Case += 'views', 'investigation', 'map-change'
+        }
+        & (Join-Path $PSScriptRoot 'integrated-suite/Invoke-ExtensionSuite.ps1') @airkEditorCases
         if ($LASTEXITCODE -ne 0) { throw "Installed editor checks failed with exit code $LASTEXITCODE" }
     }
     if ($OpenReview) {
@@ -76,9 +83,6 @@ try {
         $airkExtensions = Join-Path $airkOutput 'review-extensions'
         $airkWorkspace = Join-Path $airkOutput 'review-workspace'
         Copy-Item -LiteralPath (Join-Path $airkRoot 'examples/workspaces/project-a') -Destination $airkWorkspace -Recurse
-        New-Item -ItemType Directory -Path (Join-Path $airkProfile 'User') -Force | Out-Null
-        @{'airk.service.installDir' = (Join-Path $airkOutput 'review-native-service'); 'airk.storage.path' = (Join-Path $airkOutput 'review-index-data')} |
-            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $airkProfile 'User/settings.json') -Encoding utf8NoBOM
         Invoke-AirkTool $airkCode @('--user-data-dir', $airkProfile, '--extensions-dir', $airkExtensions, '--install-extension', $airkVsix, '--force')
         Invoke-AirkTool $airkCode @('--user-data-dir', $airkProfile, '--extensions-dir', $airkExtensions, '--new-window', $airkWorkspace)
     }

@@ -199,7 +199,7 @@ unverified; historical stdio formats do not qualify those fields.
 | Amazon Q | Blocked; HTTPS adapter unverified. Historical connection details are not automatic modern setup. | None retained for 1.8.14 HTTPS. | Complete trusted HTTPS/client qualification. |
 | Windsurf | Blocked; HTTPS adapter unverified. Historical connection details are not automatic modern setup. | None retained for 1.8.14 HTTPS. | Complete trusted HTTPS/client qualification. |
 
-Source owners are the [extension client catalog and serializers](../../../packages/vscode/src/model.ts),
+Source owners are the [extension client catalog and serializers](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/model.ts),
 [native setup (payload installation only since local trust plan B)](../../../crates/airk-cli/src/main.rs),
 [owned configuration locations](../../../crates/airkctl/src/agents/config/locations.rs),
 [Codex and Claude configuration editors in `airk`](../../../crates/airkctl/src/agents/config/edit.rs) and

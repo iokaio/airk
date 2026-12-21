@@ -30,7 +30,7 @@ Its [route catalog](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc0
 
 There is already partial consolidation. Management Overview, Storage, Recovery, Service and Logs use an Admin handoff screen. Activity, Usage and Agents have local screens. Consequently, the savings are uneven: some routes lose only a handoff card, while Search, scope selection, Help and other actual implementations offer larger opportunities. A route marked implemented is not evidence that Explorer independently implements all of Admin. The [screen mapping](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerWebview/workspaces.tsx) makes this distinction explicit.
 
-The separately registered **Workbench** also remains relevant. It is a separate extension surface, not another name for Explorer. This proposal preserves its command and existing behavior unless a later, explicit decision migrates its functions. Replacing Explorer alone does not establish that all AIRK UI duplication has been eliminated. See [extension registration](../../packages/vscode/src/serviceExtension.ts) and [Explorer host integration](../../packages/vscode/src/airkctl/features/explorerHost.ts).
+The separately registered **Workbench** also remains relevant. It is a separate extension surface, not another name for Explorer. This proposal preserves its command and existing behavior unless a later, explicit decision migrates its functions. Replacing Explorer alone does not establish that all AIRK UI duplication has been eliminated. See [extension registration](../../packages/vscode/src/serviceExtension.ts) and [Explorer host integration](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/airkctl/features/explorerHost.ts).
 
 ## The alternatives
 
@@ -118,7 +118,7 @@ The [Admin contract](../../crates/airk-endpoint/src/admin_contract/CONTRACT.md) 
 
 Therefore, neither putting the URL into a frame nor fetching its API directly from a `vscode-webview` origin is a small presentation substitution. Removing a framing header alone would not solve the origin, session, certificate, grant and editor-bridge questions. This proposal does not recommend weakening those controls to make embedding convenient.
 
-The extension's [Admin opener](../../packages/vscode/src/airkctl/features/adminOpener.ts) currently supports `simpleBrowser.show` and an external-browser fallback. Its [tests](../../packages/vscode/src/test/adminOpener.test.ts) check command arguments, secret handling and fallback behavior using mocks. They do not establish that a framed authenticated Admin journey works under the endpoint's framing policy. That requires an actual host test if the option is pursued.
+The extension's [Admin opener](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/airkctl/features/adminOpener.ts) currently supports `simpleBrowser.show` and an external-browser fallback. Its [tests](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/test/adminOpener.test.ts) check command arguments, secret handling and fallback behavior using mocks. They do not establish that a framed authenticated Admin journey works under the endpoint's framing policy. That requires an actual host test if the option is pursued.
 
 ### A small host should remain
 
@@ -128,7 +128,7 @@ VS Code documents webview message passing, local resource restrictions, content 
 
 The existing [Explorer panel](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerPanel.ts) already has a local asset policy, disabled command URIs and validated messages. Preserve that discipline. Do not add an arbitrary `executeCommand`, shell, filesystem or HTTP-proxy bridge. A source link should ask the host to open a checked citation/location, not pass unrestricted executable instructions.
 
-The host must also retain lifecycle ownership: one intended panel per window, correct disposal, late-reply suppression, restored route/form state, and safe reopen/reconnect. A shared UI package does not take ownership away from the extension session. Existing [panel lifecycle tests](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/test/explorerPanelLifecycle.test.ts) and [boundary tests](../../packages/vscode/src/test/explorerBoundaries.test.ts) are relevant preservation evidence, not proof that a new adapter already works.
+The host must also retain lifecycle ownership: one intended panel per window, correct disposal, late-reply suppression, restored route/form state, and safe reopen/reconnect. A shared UI package does not take ownership away from the extension session. Existing [panel lifecycle tests](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/test/explorerPanelLifecycle.test.ts) and [boundary tests](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/test/explorerBoundaries.test.ts) are relevant preservation evidence, not proof that a new adapter already works.
 
 ### Share presentation without flattening the contracts
 
@@ -148,9 +148,9 @@ Use three distinct labels throughout the shared UI:
 
 These are user-facing labels. The authoritative browser boundary is the Admin session; the wording “this tab” is not a claim of a new independently secured per-tab credential. Any relationship between tabs sharing a session needs explicit implementation behavior and tests.
 
-The [window scope owner](../../packages/vscode/src/airkctl/features/windowScope.ts) checks catalog revisions, maintains a checked selection and reacquires authority through the native session. A remembered selection is not a reusable grant. Preserve explicit clearing, stale-catalog refusal and a meaningful reselect path. Do not silently widen to every index when a selection fails.
+The [window scope owner](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/airkctl/features/windowScope.ts) checks catalog revisions, maintains a checked selection and reacquires authority through the native session. A remembered selection is not a reusable grant. Preserve explicit clearing, stale-catalog refusal and a meaningful reselect path. Do not silently widen to every index when a selection fails.
 
-Selection can also have side effects. Applying some index choices can create a matching index set through the existing local command. Current following-agent behavior can update connections that explicitly follow this window. The shared scope review must disclose those effects before applying and report partial outcomes honestly. A successful scope change does not establish that every following connection update succeeded. See [scope/agent tests](../../packages/vscode/src/test/windowScopeAgents.test.ts).
+Selection can also have side effects. Applying some index choices can create a matching index set through the existing local command. Current following-agent behavior can update connections that explicitly follow this window. The shared scope review must disclose those effects before applying and report partial outcomes honestly. A successful scope change does not establish that every following connection update succeeded. See [scope/agent tests](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/test/windowScopeAgents.test.ts).
 
 The Agents screen should distinguish assigned defaults from **“Agent can choose other indexes.”** Enabling choice permits discovery/search across every index and index set; disabling it retains the assigned scope while allowing narrowing. Explain that reach before enabling the option, and keep it visibly separate and off unless explicitly selected. “Follow this VS Code window” is a local relationship, not a browser convenience toggle. Browser scope changes must not silently become editor or agent changes.
 
@@ -176,7 +176,7 @@ A valid Admin browser session is also not proof that a VS Code workspace is trus
 
 ### Unavailable service and remote environments
 
-Keep startup, trust and compatibility guidance bundled with the extension. Distinguish stopped, not installed, unverified, incompatible, disabled, untrusted, checking and unreachable states. Offer Start only when the observed state supports it; an unreachable endpoint alone does not prove the service stopped. Do not automatically install, repair or download as a consequence of opening a shared screen. The [status guidance](../../packages/vscode/src/airkctl/status/guidance.ts) provides the existing classification context.
+Keep startup, trust and compatibility guidance bundled with the extension. Distinguish stopped, not installed, unverified, incompatible, disabled, untrusted, checking and unreachable states. Offer Start only when the observed state supports it; an unreachable endpoint alone does not prove the service stopped. Do not automatically install, repair or download as a consequence of opening a shared screen. The [status guidance](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/airkctl/status/guidance.ts) provides the existing classification context.
 
 The browser needs an honest out-of-band startup path, such as documented local launch instructions, when the server is down. A cached or already-open browser page may show a disconnect state; this is not equivalent to a fresh browser load successfully serving the application.
 

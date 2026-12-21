@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The I2 version handshake (contracts §3.5, §3.6). The extension decides
 //! compatibility from the I2 contract version and capabilities, never from
-//! product-version ordering (plan §4.2). Semantic rules are hand-written and
+//! product-version ordering. Semantic rules are hand-written and
 //! tested against fixtures/split/i2/version.json and the §3.6 matrix rows.
 import type { Installation, VersionDocument } from '../generated/i2';
 
@@ -18,14 +18,9 @@ export interface ExtensionRequirements {
 }
 export const EXTENSION_REQUIREMENTS: ExtensionRequirements = Object.freeze({
     supported: [1],
-    required: ['session/2', 'tools/1'],
-    optional: Object.freeze({
-        'events/1': 'Live status and job updates',
-        'window-scope/1': 'Choosing folders for this window',
-        'agents/1': 'Agent connection management',
-        'agents-entry-remove/1': 'Removing reviewed agent configuration entries',
-        'admin-launch/1': 'Open Management in Browser',
-    }),
+    // The session relays the evidence reads and carries the Admin operations.
+    required: ['session/2', 'admin-management/1'],
+    optional: Object.freeze({ 'admin-launch/1': 'Open AIRK in the browser' }),
 });
 
 export class VersionDocumentInvalid extends Error {
@@ -37,12 +32,10 @@ const strings = (value: unknown) => Array.isArray(value) && value.every(item => 
 const u32s = (value: unknown) => Array.isArray(value) && value.every(item => Number.isSafeInteger(item) && item >= 0 && item <= 0xffff_ffff);
 const optionalString = (value: unknown) => value === undefined || value === null || typeof value === 'string';
 
-/** Parse `airk version --output json`. Unknown fields are ignored (forward
+/** Check the `data` of `airk version --json`. Unknown fields are ignored (forward
  * compatibility); a malformed or oversized document is refused. */
-export function parseVersionDocument(stdout: string): VersionDocument {
-    if (Buffer.byteLength(stdout, 'utf8') > MAX_VERSION_DOCUMENT_BYTES) { throw new VersionDocumentInvalid('version_document_oversize'); }
-    let value: unknown;
-    try { value = JSON.parse(stdout); } catch { throw new VersionDocumentInvalid('version_document_malformed'); }
+export function parseVersionDocument(value: unknown): VersionDocument {
+    if (Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8') > MAX_VERSION_DOCUMENT_BYTES) { throw new VersionDocumentInvalid('version_document_oversize'); }
     if (!value || typeof value !== 'object' || Array.isArray(value)) { throw new VersionDocumentInvalid('version_document_malformed'); }
     const doc = value as Record<string, unknown>;
     const installation = doc.installation as Record<string, unknown> | undefined;
@@ -93,4 +86,12 @@ export function compatibility(doc: VersionDocument, requirements: ExtensionRequi
     const disabled = Object.entries(requirements.optional).filter(([capability]) => !capabilities.has(capability))
         .map(([capability, feature]) => ({ capability, feature }));
     return { compatible: true, contract, disabled };
+}
+
+/** Order two product versions, for the words shown to the user only. Undefined when either is not `a.b.c`. */
+export function compareVersions(left: string, right: string): number | undefined {
+    const parse = (value: string) => /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/.exec(value)?.slice(1).map(Number);
+    const a = parse(left), b = parse(right);
+    if (!a || !b) { return undefined; }
+    return a.map((part, at) => Math.sign(part - b[at])).find(sign => sign !== 0) ?? 0;
 }

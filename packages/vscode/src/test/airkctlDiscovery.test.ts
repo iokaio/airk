@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Discovery and verification of the installed `airk` (plan §8.2, §8.3;
-// contracts §3.5, §3.6, §5.2–§5.4). Expectations come from the shared,
+// Discovery and verification of the installed `airk`. Expectations come from the shared,
 // independently reviewed fixtures in fixtures/split/i2 and fixtures/split/i4,
 // and from the rows of the contracts' tables, never from the code under test.
 import { strict as assert } from 'node:assert';
@@ -11,8 +10,7 @@ import * as path from 'node:path';
 import { canonical, decodePointer, decodeRecord, InstallRefusal, pointerPath, predecessorRoots } from '../airkctl/install';
 import { AirkctlVerifier, authenticodeAccepted, windowsOwnerPrivate, type FileFacts, type VerifyHost, type WindowsObservation } from '../airkctl/verify';
 import { compatibility, EXTENSION_REQUIREMENTS, parseVersionDocument, VersionDocumentInvalid } from '../airkctl/version';
-import { guidance } from '../airkctl/status/guidance';
-import { deriveState, executable } from '../airkctl/states';
+import { deriveState, describe, executable } from '../airkctl/states';
 import { SIGNING_IDENTITY } from '../airkctl/signingIdentity';
 import { Airkctl, AirkctlUnavailable } from '../airkctl';
 import { nativeExecutionFromInspection } from '../nativeGate';
@@ -168,6 +166,23 @@ test('verification refuses before any execution: digest, ACL, link, signature', 
     async function stateOf(fake: Fake) { const result = await new AirkctlVerifier(fakeHost('win32', fake)).verify(); return [result.state, result.state === 'unverified' ? result.code : undefined]; }
 });
 
+test('a damaged installation keeps its version while its pointer is private, and says who can repair it', async () => {
+    const exe = 'c:\\users\\fixture\\appdata\\local\\programs\\airk\\bin\\airk.exe', record = 'c:\\users\\fixture\\appdata\\local\\programs\\airk\\install-record.json';
+    const verify = (change: (fake: Fake) => void) => { const fake = windowsInstall(); change(fake); return new AirkctlVerifier(fakeHost('win32', fake)).verify(); };
+    for (const [code, change] of [['installation_incomplete', fake => fake.files.delete(exe)], ['installation_incomplete', fake => fake.files.delete(record)],
+        ['installation_digest_mismatch', fake => { fake.files.get(exe)!.sha256 = '9'.repeat(64); }], ['install_record_digest_mismatch', fake => { fake.files.get(record)!.bytes = Buffer.from('{}'); }]] as [string, (fake: Fake) => void][]) {
+        const verification = await verify(change);
+        assert.ok(verification.state === 'unverified');
+        assert.deepEqual([verification.code, verification.version], [code, '1.9.0']);
+        const order = (extensionVersion: string) => { const state = deriveState({ extensionVersion, verification }); return state.kind === 'unverified' && [state.version, state.installed]; };
+        assert.deepEqual([order('1.8.40'), order('1.9.0'), order('1.10.0')], [['1.9.0', 'newer'], ['1.9.0', 'same'], ['1.9.0', 'older']]);
+    }
+    // Another account could have written this pointer, and a link leads who knows where.
+    const shared = await verify(fake => { fake.files.delete(exe); fake.observation = { user: USER, defaultOwner: USER, acl: [] }; });
+    const linked = await verify(fake => { fake.files.set('c:\\users\\fixture\\appdata\\local\\programs\\airk', { kind: 'link' }); });
+    for (const verification of [shared, linked]) { assert.equal(verification.state === 'unverified' && verification.version, undefined); }
+});
+
 test('the Windows ACL and Authenticode rules match the reviewed policy', () => {
     const administrators = 'S-1-5-32-544';
     const token = { user: USER, defaultOwner: USER };
@@ -206,24 +221,26 @@ test('Linux rests on the owner-private record digest; group- or other-writable f
     assert.equal(writable.state === 'unverified' && writable.code, 'installation_not_owner_private');
 });
 
-// ---- Version handshake (contracts §3.5, §3.6) ------------------------------------
+// ---- Version handshake ------------------------------------------------------------
 
 const versions = json('fixtures/split/i2/version.json') as { documents: { name: string; json: unknown }[]; forward_compatible: { name: string; json: unknown }[] };
 test('version documents: every reviewed document parses; unknown fields are ignored', () => {
-    for (const item of [...versions.documents, ...versions.forward_compatible]) { assert.doesNotThrow(() => parseVersionDocument(JSON.stringify(item.json)), item.name); }
-    assert.throws(() => parseVersionDocument('{'), VersionDocumentInvalid);
-    assert.throws(() => parseVersionDocument(JSON.stringify({ ...(versions.documents[0].json as object), schema: 'airkctl-version/2' })), /unknown_schema/);
-    assert.throws(() => parseVersionDocument(' '.repeat(64 * 1024 + 1)), /oversize/, 'matrix row 9: an oversized document is refused');
+    for (const item of [...versions.documents, ...versions.forward_compatible]) { assert.doesNotThrow(() => parseVersionDocument(item.json), item.name); }
+    for (const broken of [undefined, null, [], '{']) { assert.throws(() => parseVersionDocument(broken), VersionDocumentInvalid); }
+    assert.throws(() => parseVersionDocument({ ...(versions.documents[0].json as object), schema: 'airkctl-version/2' }), /unknown_schema/);
+    assert.throws(() => parseVersionDocument({ ...(versions.documents[0].json as object), channel: 'x'.repeat(64 * 1024) }), /oversize/, 'matrix row 9: an oversized document is refused');
 });
 
 const base = (versions.documents[0].json as VersionDocument);
 const doc = (changes: Partial<VersionDocument>): VersionDocument => ({ ...structuredClone(base), ...changes });
-const superset = ['session/2', 'tools/1', 'events/1', 'window-scope/1', 'agents/1', 'agents-entry-remove/1', 'admin-launch/1'];
+const superset = ['session/2', 'admin-management/1', 'admin-launch/1', 'tools/1'];
 const serviceStatus = (installId?: string): ServiceStatus => ({ schema: 'airkctl-service-status/1',
     installation: { state: 'complete', ...(installId === undefined ? {} : { install_id: installId }) },
     service: { state: 'running', health: {}, explicitly_stopped: false, pending_lifecycle: null } });
-const commandResult = (value: unknown) => ({ exitCode: 0, signal: null, stdout: Buffer.from(JSON.stringify(value)),
+/** A successful public command: one `airk.cli/1` document. */
+const commandResult = (data: unknown, command = 'status') => ({ exitCode: 0, signal: null, stdout: Buffer.from(JSON.stringify({ schema: 'airk.cli/1', command, ok: true, data })),
     stderr: Buffer.alloc(0), timedOut: false, overflow: false });
+const VERSION = ['version', '--json'], STATUS = ['service', 'status', '--json'];
 test('compatibility matrix rows decide from the contract and capabilities, never product order', () => {
     // Row 1: product versions differ; same contract, superset of capabilities.
     assert.deepEqual(compatibility(doc({ version: '1.9.1', capabilities: superset })), { compatible: true, contract: 1, disabled: [] });
@@ -235,11 +252,11 @@ test('compatibility matrix rows decide from the contract and capabilities, never
     // Row 3: extension {1,2}, airk 1 → compatible on 1.
     assert.deepEqual(compatibility(doc({ capabilities: superset }), { ...EXTENSION_REQUIREMENTS, supported: [1, 2] }), { compatible: true, contract: 1, disabled: [] });
     // Row 4: a required capability is missing.
-    const row4 = compatibility(doc({ capabilities: superset.filter(item => item !== 'window-scope/1') }), { ...EXTENSION_REQUIREMENTS, required: ['session/2', 'window-scope/1'] });
-    assert.equal(!row4.compatible && row4.reason, 'missing_capability'); assert.deepEqual(!row4.compatible && row4.missing, ['window-scope/1']);
+    const row4 = compatibility(doc({ capabilities: superset.filter(item => item !== 'admin-management/1') }));
+    assert.equal(!row4.compatible && row4.reason, 'missing_capability'); assert.deepEqual(!row4.compatible && row4.missing, ['admin-management/1']);
     // Row 5: an optional capability is missing → compatible, feature disabled with a reason.
-    const row5 = compatibility(doc({ capabilities: superset.filter(item => item !== 'events/1') }));
-    assert.deepEqual(row5.compatible && row5.disabled, [{ capability: 'events/1', feature: 'Live status and job updates' }]);
+    const row5 = compatibility(doc({ capabilities: superset.filter(item => item !== 'admin-launch/1') }));
+    assert.deepEqual(row5.compatible && row5.disabled, [{ capability: 'admin-launch/1', feature: 'Open AIRK in the browser' }]);
     // Row 6: unknown capability strings are ignored.
     assert.deepEqual(compatibility(doc({ capabilities: [...superset, 'future/9'] })), { compatible: true, contract: 1, disabled: [] });
     // Rows 7–8: a mismatched pair or an incomplete installation never runs.
@@ -259,9 +276,9 @@ test('User native execution off overrides workspace on before every AIRK launch'
     });
     try {
         assert.deepEqual(await airkctl.check(), { kind: 'gated', reason: 'native_execution_disabled' });
-        await assert.rejects(airkctl.openAdmin(['--page', 'index-library']), (error: unknown) =>
+        await assert.rejects(airkctl.command(['open', 'admin']), (error: unknown) =>
             error instanceof AirkctlUnavailable && error.reason === 'native_execution_disabled');
-        await assert.rejects(airkctl.session.json(['scope', 'defaults']));
+        await assert.rejects(airkctl.session.control('health'));
         assert.equal(airkctl.session.launches, 0);
         assert.equal(launches, 0);
     } finally { airkctl.dispose(); }
@@ -288,14 +305,14 @@ test('disabling native execution while image verification waits prevents the Adm
             const result = argv[0] === 'version' ? doc({ capabilities: superset, executable_sha256: '1'.repeat(64),
                 installation: { state: 'complete', pair: 'exact', install_id: installId } }) :
                 serviceStatus(installId);
-            return { exitCode: 0, signal: null, stdout: Buffer.from(JSON.stringify(result)), stderr: Buffer.alloc(0), timedOut: false, overflow: false };
+            return commandResult(result);
         },
     });
     try {
         assert.equal((await airkctl.check()).kind, 'ready');
-        assert.deepEqual(launches, [['version', '--output', 'json'], ['service', 'status', '--output', 'json']]);
+        assert.deepEqual(launches, [VERSION, STATUS]);
         capture = true;
-        const opened = airkctl.openAdmin(['--page', 'index-library']);
+        const opened = airkctl.command(['open', 'admin']);
         const refused = assert.rejects(opened, (error: unknown) =>
             error instanceof AirkctlUnavailable && error.reason === 'native_execution_disabled');
         await start;
@@ -311,11 +328,11 @@ test('disabling native execution while image verification waits prevents the Adm
     }
 });
 
-// ---- States (plan §8.3) -----------------------------------------------------------
+// ---- States ------------------------------------------------------------------------
 
-test('every plan §8.3 state is derived, and only verified states execute airkctl', () => {
+test('every state is derived, and only verified states execute airkctl', () => {
     const installId = '0d'.repeat(16);
-    const verified = { state: 'verified', signature: 'signed', pointer: { install_id: installId } } as never;
+    const verified = { state: 'verified', signature: 'signed', pointer: { install_id: installId }, record: { version: '1.9.0' } } as never;
     const installed = serviceStatus(installId);
     const document = { version: '1.9.0', capabilities: superset, installation: installed.installation };
     const ok = { compatible: true as const, contract: 1, disabled: [] };
@@ -326,7 +343,7 @@ test('every plan §8.3 state is derived, and only verified states execute airkct
         ['unverified', { extensionVersion: '1.9.0', verification: verified, version: { invalid: 'version_document_oversize' } }],
         ['incompatible', { extensionVersion: '1.9.0', verification: verified, version: { document, compatibility: compatibility(doc({ i2_contract: 2, i2_contracts_supported: [2] })) } }],
         ['stopped', { extensionVersion: '1.9.0', verification: verified, version: { document, compatibility: ok }, status: { value: { ...installed, service: { state: 'not_running' } } } }],
-        ['refused', { extensionVersion: '1.9.0', verification: verified, version: { document, compatibility: ok }, status: { error: { airkctl_error: 1, class: 'refused', code: 'registry_busy', retryable: true, retry_after_ms: 250, message: 'busy' } } }],
+        ['refused', { extensionVersion: '1.9.0', verification: verified, version: { document, compatibility: ok }, status: { error: { code: 'registry_busy', retryable: true, retry_after_ms: 250, message: 'busy' } } }],
         ['ready', { extensionVersion: '1.9.0', verification: verified, version: { document, compatibility: ok }, status: { value: installed } }],
     ];
     for (const [kind, observed] of cases) { assert.equal(deriveState(observed).kind, kind, kind); }
@@ -337,52 +354,7 @@ test('every plan §8.3 state is derived, and only verified states execute airkct
     assert.deepEqual(cases.map(([, observed]) => executable(deriveState(observed))), [false, false, false, false, false, true, false, true]);
 });
 
-test('Portable I4 accepts the archive root and refuses the former flat layout and unknown installers',()=>{
-    const portable=json('fixtures/split/i4/portable_cases.json') as {record:string;pointer:string;legacy_i4_sha256:string};
-    assert.equal(createHash('sha256').update(fs.readFileSync(path.join(repo,'fixtures/split/i4/i4_cases.json'))).digest('hex'),portable.legacy_i4_sha256);
-    const current=json('fixtures/split/i4/portable_records_2.json') as {record:string;pointer:string;former_flat_record:string;former_flat_pointer:string};
-    const pointer=decodePointer(Buffer.from(current.pointer,'utf8'));
-    const record=decodeRecord(Buffer.from(current.record,'utf8'),pointer);
-    assert.equal(record.installed_by.installer,'portable');
-    assert.equal(canonical(record),current.record);
-    assert.equal(record.executables.airk.path, 'runtime/airksvc.exe');
-    assert.equal(record.executables.airkctl.path, 'runtime/airk.exe');
-    assert.equal(outcome(()=>decodeRecord(Buffer.from(current.former_flat_record,'utf8'),decodePointer(Buffer.from(current.former_flat_pointer,'utf8')))),'install_file_malformed');
-    const foreign={...record,installed_by:{...record.installed_by,installer:'unreviewed'}};
-    const foreignBytes=Buffer.from(canonical(foreign),'utf8');
-    assert.equal(outcome(()=>decodeRecord(foreignBytes,{...pointer,record_sha256:createHash('sha256').update(foreignBytes).digest('hex')})),'install_file_malformed');
-});
-test('Portable I4 native-emitted semantics agree with the existing strict decoder',{skip:!process.env.AIRK_PORTABLE_CASE_INPUT},()=>{
-    const native=JSON.parse(fs.readFileSync(process.env.AIRK_PORTABLE_CASE_INPUT!,'utf8')) as {record_text:string;pointer_text:string;record_accepted:boolean;installer:string};
-    assert.equal(native.record_accepted,true);assert.equal(native.installer,'portable');
-    const record=decodeRecord(Buffer.from(native.record_text,'utf8'),decodePointer(Buffer.from(native.pointer_text,'utf8')));
-    assert.equal(record.installed_by.installer,native.installer);assert.equal(canonical(record),native.record_text);
-});
-
-test('gated guidance names the exact prerequisite and one recovery action', () => {
-    const cases = [
-        {
-            state: { kind: 'gated', reason: 'workspace_untrusted' } as const,
-            status: '$(shield) AIRK: trust needed',
-            action: 'airk.manageWorkspaceTrust',
-        },
-        {
-            state: { kind: 'gated', reason: 'native_execution_disabled' } as const,
-            status: '$(shield) AIRK: native execution off',
-            action: 'airk.enableNativeExecution',
-        },
-    ];
-
-    for (const item of cases) {
-        const actual = guidance(item.state);
-        assert.equal(actual.severity, 'info', item.state.reason);
-        assert.equal(actual.status, item.status, item.state.reason);
-        assert.equal(actual.actions[0], item.action, item.state.reason);
-        assert.ok(!actual.actions.includes('airk.downloadService'));
-        assert.ok(!actual.actions.includes('airk.serviceStart'));
-    }
-});
-test('a corrupt canonical I4 pointer offers only recovery and starts no native process', async () => {
+test('a corrupt install pointer is unverified and starts no native process', async () => {
     const fixture = windowsInstall(), host = fakeHost('win32', fixture);
     const file = fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!;
     const canonicalPointer = file.bytes!.toString('utf8');
@@ -394,12 +366,11 @@ test('a corrupt canonical I4 pointer offers only recovery and starts no native p
     try {
         const state = await airkctl.check();
         assert.equal(state.kind, 'unverified');
-        assert.match(guidance(state).message, /install_record_digest/);
-        assert.deepEqual(guidance(state).actions, ['airk.checkAgain', 'airk.management2.service', 'airk.showExtensionOutput']);
+        assert.match(describe(state), /install_record_digest/);
     } finally { airkctl.dispose(); }
 });
 
-test('a verified pointer with a contradictory version or unknown status cannot offer fresh setup', async () => {
+test('a verified pointer with a contradictory version or unknown status never counts as absent or stopped', async () => {
     const fixture = windowsInstall(), host = fakeHost('win32', fixture);
     const verification = await new AirkctlVerifier(host).verify();
     assert.equal(verification.state, 'verified');
@@ -412,55 +383,6 @@ test('a verified pointer with a contradictory version or unknown status cannot o
     const unknown = deriveState({ ...base, version: { document: compatible, compatibility: compatibility(compatible) },
         status: { value: { ...installed, service: { state: 'unknown' } } } });
     assert.equal(unknown.kind, 'refused');
-    for (const recovery of [disagreement, unknown]) {
-        assert.ok(!guidance(recovery).actions.includes('airk.downloadService'));
-        assert.ok(!guidance(recovery).actions.includes('airk.serviceStart'));
-    }
-});
-
-test('an interactive command gates first and waits for one delayed startup check', { timeout: 5000 }, async () => {
-    const { host, installId } = sessionInstall();
-    const installed = serviceStatus(installId);
-    const launches: string[][] = [];
-    let gate: 'workspace_untrusted' | 'native_execution_disabled' | undefined;
-    let entered!: () => void, release!: () => void;
-    const probing = new Promise<void>(resolve => { entered = resolve; });
-    const replying = new Promise<void>(resolve => { release = resolve; });
-    const airkctl = new Airkctl({
-        clientVersion: '1.9.0', verifyHost: host, gate: () => gate, noticePollMs: 0,
-        spawner: async (_file, argv) => {
-            launches.push([...argv]);
-            if (argv[0] === 'version') return commandResult(doc({ capabilities: superset, executable_sha256: '1'.repeat(64),
-                installation: { ...installed.installation, pair: 'exact' } }));
-            entered();
-            await replying;
-            return commandResult({ ...installed, service: {
-                state: 'running', health: { instance: 'fixture' }, explicitly_stopped: false, pending_lifecycle: null,
-            } });
-        },
-    });
-    try {
-        for (const reason of ['workspace_untrusted', 'native_execution_disabled'] as const) {
-            gate = reason;
-            assert.deepEqual(await airkctl.checkForCommand(), { kind: 'gated', reason });
-            assert.equal(airkctl.state.kind, 'checking', 'A refused command did not run discovery.');
-            assert.deepEqual(launches, []);
-        }
-        gate = undefined;
-        let completed = false;
-        const pending = airkctl.checkForCommand().then(result => { completed = true; return result; });
-        await probing;
-        assert.equal(completed, false);
-        assert.equal(airkctl.checkingForCommand, true);
-        release();
-        assert.equal((await pending).kind, 'ready');
-        assert.equal(airkctl.checkingForCommand, false);
-        assert.equal((await airkctl.checkForCommand()).kind, 'ready');
-        assert.deepEqual(launches, [['version', '--output', 'json'], ['service', 'status', '--output', 'json']]);
-    } finally {
-        release();
-        airkctl.dispose();
-    }
 });
 
 test('a stopped window sees an external start through local status polling only', async () => {
@@ -477,7 +399,7 @@ test('a stopped window sees an external start through local status polling only'
                 : { ...installed,
                     service: running ? { state: 'running', health: { instance: 'new' }, explicitly_stopped: false, pending_lifecycle: null }
                         : { state: 'not_running' } };
-            return { exitCode: 0, signal: null, stdout: Buffer.from(JSON.stringify(value)), stderr: Buffer.alloc(0), timedOut: false, overflow: false };
+            return commandResult(value);
         } });
     airkctl.onDidChangeState(state => states.push(state.kind));
     try {
@@ -489,9 +411,7 @@ test('a stopped window sees an external start through local status polling only'
         assert.deepEqual(states, ['stopped', 'ready']);
         assert.equal(airkctl.state.kind === 'ready' && (airkctl.state.health as { instance: string }).instance, 'new');
         assert.deepEqual(commands, [
-            ['version', '--output', 'json'], ['service', 'status', '--output', 'json'],
-            ['version', '--output', 'json'], ['service', 'status', '--output', 'json'],
-            ['version', '--output', 'json'], ['service', 'status', '--output', 'json'],
+            VERSION, STATUS, VERSION, STATUS, VERSION, STATUS,
         ]);
         assert.equal(airkctl.session.launches, 0, 'polling itself must not launch a session or start the service');
         now += 6000; await airkctl.poll();
@@ -545,9 +465,8 @@ test('only a typed status loss from the verified install can be observed as stop
             if (argv[0] === 'version') { return commandResult(doc({ capabilities: superset, executable_sha256: '1'.repeat(64),
                 installation: { ...serviceStatus(versionId).installation, pair: 'exact' } })); }
             statusCalls++;
-            return { ...commandResult(null), exitCode: 3, stdout: Buffer.alloc(0),
-                stderr: Buffer.from(JSON.stringify({ airkctl_error: 1, class: 'service_missing', code: errorCode,
-                    retryable: true, message: 'Lost contact.' })) };
+            return { ...commandResult(null), exitCode: 3, stdout: Buffer.from(JSON.stringify({ schema: 'airk.cli/1', command: 'service', ok: false,
+                error: { code: errorCode, retryable: true, message: 'Lost contact.' } })) };
         } });
     try {
         assert.equal((await airkctl.check()).kind, 'stopped');
@@ -590,7 +509,7 @@ test('a changed canonical record fences an active one-shot and rebinds before us
     try {
         assert.equal((await airkctl.check()).kind, 'ready');
         const before = airkctl.installation!;
-        const stale = assert.rejects(airkctl.openAdmin(), { reason: 'installation_changed' });
+        const stale = assert.rejects(airkctl.command(['open', 'admin']), { reason: 'installation_changed' });
         await oneShotStarted;
         recordFile.bytes = bytes; pointerFile.bytes = newPointer; replaced = true;
         assert.equal((await airkctl.check()).kind, 'ready');

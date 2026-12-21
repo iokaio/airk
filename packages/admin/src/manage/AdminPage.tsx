@@ -70,8 +70,9 @@ function useHealth(folders: readonly Folder[] | null): { health: ReadonlyMap<str
 /**
  * `epoch` grows when the page reads its state again: after a break, a change in another tab, and a return to the tab once
  * AIRK answers. `doubted` is the time from which an older state is no longer called the present one, which a return sets at once.
+ * An editor has neither a return nor a sign-out.
  */
-export function AdminPage({ page, view, show, go, epoch, doubted: since, signOut }: { page: ManagePage; view: View; show(view: View): void; go: Go; epoch: number; doubted: number; signOut: SignOutState }): JSX.Element {
+export function AdminPage({ page, view, show, go, epoch, doubted: since = 0, signOut }: { page: ManagePage; view: View; show(view: View): void; go: Go; epoch: number; doubted?: number; signOut?: SignOutState }): JSX.Element {
   const catalog = useRead(readCatalog, [epoch]), folders = catalog.value?.folders ?? null, health = useHealth(folders);
   const first = useRef(true), [doubted, setDoubted] = useState(0);
   useLayoutEffect(() => { if (!first.current) setDoubted(Date.now()); }, [epoch]);

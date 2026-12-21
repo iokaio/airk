@@ -15,7 +15,7 @@ Run `npm test --prefix packages/admin`, or `node --test <files>` in `packages/ad
 | `admin.dom.test.mjs` | Folders, Add folder, sharing with AI agents, exclusions, removal, groups |
 | `diagnostics.dom.test.mjs` | The service, its log, storage and repair |
 | `help.dom.test.mjs` | Search in the offline Help, topics, commands, and the way back |
-| `r20Transport.test.mjs` and the other files with an `r` and a number | One reply of the service to the page: its session, order, loss and refusals |
+| `r20Transport.test.mjs`, `r17Preparation.test.mjs` | One reply of the service to the page: its session, order, loss and refusals. A change with a lost reply is looked up and never sent again |
 
 ## The Workbench page
 
@@ -52,11 +52,7 @@ as waiting.
 
 The steps in `scripts/ui-review/admin-steps.mjs` and `workbench-steps.mjs` name the controls. The [browser journey](../../../scripts/ui-review/README.md#the-browser-journey) runs the same steps against a real private service.
 
-## Code that VS Code still uses
-
-The `r04Outcomes` retry assertions check both representations. The usual view rounds milliseconds up to whole seconds so the displayed delay never allows an early retry. Details retains the exact native delay and response for copy and export.
-
-`indexStatus.test.mjs` checks what one `indexes.status` reply shows.
+## The agent catalog
 
 Run `node --test packages/admin/test/agentCatalogConsumers.test.mjs` for the
 agent catalog contract and source guard. The test compares the generated rows

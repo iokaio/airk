@@ -1,25 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The typed `airk` facade: the extension's only runtime channel to the
-//! AIRK Service (I2) and its only process starter (plan §4.4, §8, §10.3).
-//! Features receive this facade; none of them spawns, opens a pipe, socket or
-//! HTTP connection, or reads service credentials or state.
+//! The typed `airk` facade: the extension's only runtime channel to the AIRK
+//! service and its only process starter. The views receive this facade; none of
+//! them spawns, opens a pipe, socket or HTTP connection, or reads service
+//! credentials or state.
 import * as path from 'node:path';
-import type { ErrorLine, ServiceStatus } from '../generated/i2';
-import { airkctlEnvironment, exitClass, spawnBounded, splitErrorLine, type Spawner } from './runner';
-import { AirkctlCommandError, AirkctlSession, type InvokeResult, type SessionOptions } from './session';
-import { deriveState, executable, waitingForService, type AirkctlState, type Observations } from './states';
+import type { ServiceStatus } from '../generated/i2';
+import { CommandError, commandResult, type CommandResult } from './reply';
+import { airkctlEnvironment, exitClass, spawnBounded, splitErrorLine, type ProcessResult, type Spawner } from './runner';
+import { AirkctlSession, SessionError, type SessionOptions } from './session';
+import { deriveState, executable, waitingForService, type AirkctlState, type Failure, type Observations } from './states';
 import { compatibility, EXTENSION_REQUIREMENTS, parseVersionDocument, VersionDocumentInvalid } from './version';
 import { AirkctlVerifier, type Verification, type VerifyHost } from './verify';
 import { decodeReplacementNotice, MAX_REPLACEMENT_NOTICE_BYTES, replacementNoticePath } from './install';
 
-export { AirkctlCommandError, AirkctlSession } from './session';
-export type { AirkctlState } from './states';
-
-/** Download page and release list (U59); the "not installed" state, the
- * Download command and the Marketplace README use these exact links. The
- * official download entry point is the explicit index.html page. */
-export const DOWNLOAD_URL = 'https://airk.ioka.io/index.html';
-export const RELEASES_URL = 'https://github.com/iokaio/airk/releases';
+export { AirkctlSession } from './session';
+export { CommandError, type CommandResult } from './reply';
+export type { AirkctlState, Failure } from './states';
 
 export interface AirkctlOptions {
     readonly clientVersion: string;
@@ -29,8 +25,6 @@ export interface AirkctlOptions {
     readonly gate: () => 'workspace_untrusted' | 'native_execution_disabled' | undefined;
     readonly session?: Omit<SessionOptions, 'clientVersion'>;
     readonly log?: (line: string) => void;
-    /** Capture host state before a fresh check, then reconcile it with that check's result. */
-    readonly beforeCheck?: () => ((state: AirkctlState) => Promise<void>) | undefined;
     /** Lifecycle timer interval; 0 turns the timer off (tests drive `poll`). Default 1 s. */
     readonly noticePollMs?: number;
     /** Unix milliseconds; tests inject a clock. */
@@ -55,7 +49,6 @@ export class Airkctl {
     private current: AirkctlState = { kind: 'checking' };
     private readonly listeners = new Set<(state: AirkctlState) => void>();
     private checking?: Promise<AirkctlState>;
-    private commandChecks = 0;
     /** The program folder of the replacement notice in force, if any. */
     private replacing?: string;
     private noticeTimer?: ReturnType<typeof setInterval>;
@@ -107,12 +100,12 @@ export class Airkctl {
             if (this.disposed) { return; }
             if (program !== undefined && this.replacing === undefined) {
                 this.replacing = program;
-                this.options.log?.(`AIRK Service is being updated (${program}); releasing airk.`);
+                this.options.log?.(`The AIRK installation is being updated (${program}); releasing airk.`);
                 this.forget();
                 this.publish({ extensionVersion: this.options.clientVersion, replacing: program });
             } else if (program === undefined && this.replacing !== undefined) {
                 this.replacing = undefined;
-                this.options.log?.('AIRK Service update finished; reconnecting.');
+                this.options.log?.('The AIRK update finished; reconnecting.');
                 await this.check();
             } else if (program === undefined && (this.readInterrupted || waitingForService(this.current))) {
                 const now = (this.options.now ?? Date.now)();
@@ -129,23 +122,7 @@ export class Airkctl {
     noteReadInterruption(): void { if (this.current.kind === 'ready') { this.readInterrupted = true; } }
 
     get state(): AirkctlState { return this.current; }
-    get checkingForCommand(): boolean { return this.commandChecks > 0; }
 
-    /** Explicit commands use current consent and refresh a non-ready observation once.
-     * A caller returning from a picker can require a fresh read even when service was ready. */
-    async checkForCommand(recheck = false): Promise<AirkctlState> {
-        const gate = this.options.gate();
-        if (gate) return { kind: 'gated', reason: gate };
-        if (!recheck && this.state.kind === 'ready') return this.state;
-        this.commandChecks++;
-        try {
-            const state = await this.check();
-            const changedGate = this.options.gate();
-            return changedGate ? { kind: 'gated', reason: changedGate } : state;
-        } finally {
-            this.commandChecks--;
-        }
-    }
     /** The verified installation, after a successful check. */
     get installation(): (Verification & { state: 'verified' }) | undefined { return this.verified; }
     onDidChangeState(listener: (state: AirkctlState) => void): { dispose(): void } {
@@ -156,7 +133,6 @@ export class Airkctl {
      * status. On request ("Check again") and on bounded recovery. */
     check(): Promise<AirkctlState> {
         if (this.checking) return this.checking;
-        const afterCheck = this.options.beforeCheck?.();
         this.checking = this.observe()
             .catch(error => {
                 // Reacquire once if the canonical installation changed during the probe.
@@ -172,10 +148,6 @@ export class Airkctl {
                     return this.publish({ extensionVersion: this.options.clientVersion, gate: error.reason });
                 }
                 throw error;
-            })
-            .then(async state => {
-                await afterCheck?.(state);
-                return state;
             })
             .finally(() => { this.checking = undefined; });
         return this.checking;
@@ -199,13 +171,14 @@ export class Airkctl {
             this.publish(observed);
         }
         this.verified = verification;
-        const version = await this.direct(['version', '--output', 'json'], { timeoutMs: 15_000 });
-        if (version.class !== 'success') {
-            observed.version = { invalid: version.error?.code ?? `airkctl_version_${version.class}` };
+        const version = await this.run(['version'], 15_000);
+        if (version.error) {
+            // An `airk` that does not know `--json` is older than this extension needs.
+            observed.version = version.class === 'usage' ? { older: verification.record.version } : { invalid: version.error.code };
             return this.publish(observed);
         }
         try {
-            const document = parseVersionDocument(version.stdout);
+            const document = parseVersionDocument(version.data);
             if (document.executable_sha256 && document.executable_sha256 !== verification.sha256) {
                 observed.version = { invalid: 'version_document_digest_mismatch' };
                 return this.publish(observed);
@@ -217,18 +190,16 @@ export class Airkctl {
         }
         // The reducer requests status only once it has a compatible, identified version.
         if (deriveState(observed).kind !== 'checking') { return this.publish(observed); }
-        const status = await this.direct(['service', 'status', '--output', 'json'], { timeoutMs: 15_000 });
-        if (status.class === 'success') {
-            try { observed.status = { value: JSON.parse(status.stdout) as ServiceStatus }; }
-            catch { observed.status = { error: { code: 'service_status_malformed', message: 'airk service status returned malformed JSON.', retryable: false } }; }
-        } else if (status.class === 'service_missing' && status.error?.class === 'service_missing'
-            && ['service_unavailable', 'service_channel_disconnected'].includes(status.error.code)) {
-            // direct() fenced this probe to the canonical installation before and
+        const status = await this.run(['service', 'status'], 15_000);
+        if (!status.error) {
+            observed.status = { value: status.data as ServiceStatus };
+        } else if (status.class === 'service_missing' && ['service_unavailable', 'service_channel_disconnected'].includes(status.error.code)) {
+            // process() fenced this probe to the canonical installation before and
             // after the command. Loss of contact can only establish stopped.
             observed.status = { value: { schema: 'airkctl-service-status/1',
                 installation: { state: 'complete', install_id: verification.pointer.install_id }, service: { state: 'not_running' } } };
         } else {
-            observed.status = { error: status.error ?? { code: status.class, message: status.stderr.slice(-4096) || `airk exited with ${status.class}`, retryable: false } };
+            observed.status = { error: status.error };
         }
         return this.publish(observed);
     }
@@ -247,25 +218,39 @@ export class Airkctl {
             this.bindingEpoch++;
             this.session.unbind();
         }
-        if (next.kind === 'stopped' && prior.kind === 'stopped' && next.version === prior.version
-            && next.explicitlyStopped === prior.explicitlyStopped) { return next; }
+        if (next.kind === 'stopped' && prior.kind === 'stopped' && next.version === prior.version) { return next; }
         if (next.kind === 'refused' && prior.kind === 'refused' && next.version === prior.version
             && JSON.stringify(next.error) === JSON.stringify(prior.error)) { return next; }
         for (const listener of [...this.listeners]) { try { listener(next); } catch { /* Listener failures stay local. */ } }
         return next;
     }
 
-    /**
-     * One `airk` one-shot on the verified image: the token-returning and
-     * pipe-only commands the session refuses (`agents credential`, `admin
-     * open|url`), the version handshake and status. The image is re-verified
-     * (cached by file identity) before every execution.
-     */
-    async oneShot(argv: readonly string[], options: { input?: string; timeoutMs?: number } = {}): Promise<InvokeResult> {
+    /** One public command. The complete `airk.cli/1` result returns, also for a failure. */
+    async command(argv: readonly string[], timeoutMs = 60_000): Promise<CommandResult> {
+        this.requireRunnable();
+        return this.run(argv, timeoutMs);
+    }
+    /** The `data` of a public command; a failure throws its complete result. */
+    async data(argv: readonly string[], timeoutMs = 60_000): Promise<unknown> {
+        const result = await this.command(argv, timeoutMs);
+        if (result.error) { throw new CommandError(argv, result); }
+        return result.data;
+    }
+    /** `service setup-receipt` is a private setup command: a bare document and one error line. */
+    async setupReceipt(timeoutMs = 60_000): Promise<unknown> {
+        this.requireRunnable();
+        const argv = ['service', 'setup-receipt'], result = await this.process([...argv, '--output', 'json'], timeoutMs);
+        const klass = result.timedOut || result.overflow ? 'internal' : exitClass(result.exitCode);
+        if (klass === 'success') { try { return JSON.parse(result.stdout.toString('utf8')) as unknown; } catch { /* Reported below. */ } }
+        const { stderr, error } = splitErrorLine(result.stderr.toString('utf8'));
+        throw new CommandError(argv, { exitCode: result.exitCode, class: klass === 'success' ? 'internal' : klass, error: error
+            ? { code: error.code, message: error.message, retryable: error.retryable }
+            : { code: klass, message: stderr.slice(-4096) || 'AIRK did not report its setup receipt.', retryable: false } });
+    }
+    private requireRunnable(): void {
         this.requireConsent();
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
         if (!executable(this.current)) { throw new AirkctlUnavailable(this.current.kind); }
-        return this.direct(argv, options);
     }
     private requireConsent(): void {
         if (this.disposed) { throw new AirkctlUnavailable('disposed'); }
@@ -273,7 +258,12 @@ export class Airkctl {
         if (gate) { throw new AirkctlUnavailable(gate); }
     }
 
-    private async direct(argv: readonly string[], options: { input?: string; timeoutMs?: number }): Promise<InvokeResult> {
+    private async run(argv: readonly string[], timeoutMs: number): Promise<CommandResult> {
+        const result = await this.process([...argv, '--json'], timeoutMs);
+        return commandResult(result.exitCode, result.stdout.toString('utf8'), result.timedOut ? 'timeout' : result.overflow ? 'overflow' : undefined);
+    }
+    /** Run the verified image, which is verified again (cached by file identity) before and after. */
+    private async process(argv: readonly string[], timeoutMs: number): Promise<ProcessResult> {
         this.requireConsent();
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
         const expected = this.verified, epoch = this.bindingEpoch;
@@ -284,8 +274,8 @@ export class Airkctl {
             this.installationChanged(epoch);
         }
         const result = await this.spawner(verification.airkctl, argv, {
-            env: airkctlEnvironment(), cwd: path.dirname(verification.airkctl), ...(options.input === undefined ? {} : { input: options.input }),
-            timeoutMs: options.timeoutMs ?? 60_000, maxStdout: 16 * 1024 * 1024, maxStderr: 64 * 1024,
+            env: airkctlEnvironment(), cwd: path.dirname(verification.airkctl),
+            timeoutMs, maxStdout: 16 * 1024 * 1024, maxStderr: 64 * 1024,
         });
         if (this.replacing !== undefined) { throw new AirkctlUnavailable('updating'); }
         const after = await this.verifier.verify();
@@ -294,10 +284,9 @@ export class Airkctl {
         if (after.state !== 'verified' || !sameInstallation(expected, after) || this.bindingEpoch !== epoch) {
             this.installationChanged(epoch);
         }
-        const klass = result.timedOut || result.overflow ? 'internal' : exitClass(result.exitCode);
-        const { stderr, error } = splitErrorLine(result.stderr.toString('utf8'));
-        this.options.log?.(`airk ${argv.slice(0, 2).join(' ')}: ${klass}`);
-        return { exitCode: result.exitCode ?? 8, class: klass, stdout: result.stdout.toString('utf8'), stderr, ...(error ? { error } : {}) };
+        // Options can carry a path or a scope, so the log names only the command.
+        this.options.log?.(`airk ${argv.slice(0, 2).filter(word => !word.startsWith('-')).join(' ')}: ${result.timedOut ? 'timeout' : exitClass(result.exitCode)}`);
+        return result;
     }
     private installationChanged(epoch: number): never {
         if (this.bindingEpoch === epoch) {
@@ -309,22 +298,12 @@ export class Airkctl {
         }
         throw new AirkctlUnavailable('installation_changed');
     }
-    /** A one-shot with `--output json` whose non-success class throws the complete result. */
-    async oneShotJson(argv: readonly string[], options: { input?: string; timeoutMs?: number } = {}): Promise<unknown> {
-        const full = [...argv, '--output', 'json'];
-        const result = await this.oneShot(full, options);
-        if (result.class !== 'success') { throw new AirkctlCommandError(full, result); }
-        try { return JSON.parse(result.stdout); } catch { throw new AirkctlCommandError(full, { ...result, class: 'internal' }); }
-    }
-
     /** `airk service start`: the explicit Start that clears a saved Stop. */
-    async start(): Promise<InvokeResult> {
-        const result = await this.oneShot(['service', 'start']);
+    async start(): Promise<CommandResult> {
+        const result = await this.command(['service', 'start']);
         await this.check();
         return result;
     }
-    /** `airk open [--page … prefill]` owns the browser proof exchange. */
-    openAdmin(args: readonly string[] = []): Promise<InvokeResult> { return this.oneShot(['open', ...args]); }
 
     dispose(): void {
         this.disposed = true;
@@ -335,14 +314,12 @@ export class Airkctl {
 
 /** `airk` is not executed in this state; `reason` is the state kind or gate. */
 export class AirkctlUnavailable extends Error {
-    constructor(readonly reason: string) { super(`AIRK Service is unavailable: ${reason}`); this.name = 'AirkctlUnavailable'; }
+    constructor(readonly reason: string) { super(`The AIRK service is unavailable: ${reason}`); this.name = 'AirkctlUnavailable'; }
 }
-/** The complete native error of a refused command, for display and copy. */
-export function errorOf(error: unknown): ErrorLine | { code: string; message: string; retryable: boolean } {
-    if (error instanceof AirkctlCommandError) {
-        return error.result.error ?? { code: error.result.class, message: error.result.stderr.slice(-4096) || error.message, retryable: false };
-    }
+/** The error of a command, a session request or this window, for display and copy. */
+export function errorOf(error: unknown): Failure {
+    if (error instanceof CommandError) { return error.error; }
     if (error instanceof AirkctlUnavailable) { return { code: error.reason, message: error.message, retryable: false }; }
-    const code = (error as { code?: unknown })?.code;
-    return { code: typeof code === 'string' ? code : 'internal', message: error instanceof Error ? error.message : String(error), retryable: (error as { retryable?: unknown })?.retryable === true };
+    if (error instanceof SessionError) { return { code: error.code, message: error.message, retryable: error.retryable }; }
+    return { code: 'internal', message: error instanceof Error ? error.message : String(error), retryable: false };
 }

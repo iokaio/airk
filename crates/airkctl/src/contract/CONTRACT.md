@@ -462,7 +462,7 @@ Test: `private_commands_are_refused_in_a_session_and_still_run_directly`.
 
 | Interface | Form | Consumer |
 |---|---|---|
-| `airk editor agents list`, `connect`, `repair`, `remove`, `manual`, `endpoint` | `--json`, `airk.cli/1` | The VS Code extension, until T16 |
+| `airk editor agents list`, `connect`, `repair`, `remove`, `manual`, `endpoint` | `--json`, `airk.cli/1` | None since Trim T13 |
 | `airk agents hooks remove-all --output json` | Own documents, `airkctl_error:1` | The installers; see [Installer hook removal](#installer-hook-removal) |
 | `airk session` | Protocol 2 | The VS Code extension |
 | `airk hook <client> [event]` | Silent, exit 0 | Client files that still name it |
@@ -504,6 +504,64 @@ Sizes are unchanged. The native request limits (128 KiB for a read, 64 KiB
 for a tree) fit in the 192 KiB request frame. The native reply limits (4 MiB
 and 2 MiB) fit in the 16 MiB reply frame.
 [Tests](../cli/session/tests/read.rs)
+
+### The VS Code extension (Trim T13)
+
+**The extension and `airk`.** The extension starts one `airk session` for
+each window and one-shot commands with `--json`. It accepts a one-shot reply
+only as `airk.cli/1`. It reads the error line of 1.9 only on the private setup
+and session interfaces.
+
+**Pages.** Each view may send only the messages, questions, actions and Admin
+operations that one table gives it, and gets only the prepared actions that it
+can run. The host checks the fields that it uses, also the cited place of an
+original, and passes an evidence or tree request on unread, because the
+service checks it. [Table](../../../../packages/vscode/src/views/allowed.ts)
+
+**Evidence.** The extension passes `evidence_read` and `location_tree` on
+unchanged, in both directions. A refusal keeps its code, message, details,
+context and waiting time. A connection that closes after the request is "cut
+off" and never an empty answer.
+
+**Access.** Evidence on a page belongs to one access: the same account, window
+and service process. Another process, a gate, or a refusal by which the service
+withdraws access ends it at once. The host ends its own pending reads and
+originals before the page hears of it. `service_restarted` ends it in each of
+its three forms, before discovery finds the new process. A session that ends on
+the same process does not. A late reply for an ended access does nothing,
+except the receipt of a change. A reply about the folder list, a saved group or
+a refresh can also withdraw access, and then ends the evidence on the page in
+the same way.
+
+**Refresh.** After a refresh of every folder of a whole base, the first page of
+the next search names the finished jobs. The page calls the index current only
+when the service says so. The host passes the list on unchanged.
+
+**Originals.** The page names a cited place, not a path. The host finds the
+file through the folder list of the service, refuses a path that leaves its
+root, and reads the cited place once. The reply has to name the same folder,
+root, path and publication. The host then resolves the file again and opens it
+only if it is still the same one. A file that differs from the index opens
+without a selection. When the service refuses or cannot finish the check,
+nothing opens.
+
+**Admin.** The window has one Admin host. `evidence.read` and
+`evidence.locations` are withheld there, because the Workbench has its own
+relay. A reviewed operation needs the token of its review. Whether a read is
+current is decided when its reply is delivered. What a person typed into a form
+of Admin stays when the service stops or starts again, because nobody signs in
+to an editor.
+
+**Setup.** The extension runs only the installer of its own package, after a
+review that the user accepted on the page. It offers setup only after it found
+that installer. An approval names its review, and the gates are checked
+directly before the start. Setup is finished only when the discovered pair is
+the one that the result and its receipt name. A result that is not known leads
+to a new check, never to a repeat. The extension never downloads, never
+downgrades, and never registers or adopts a ZIP copy.
+
+**Agents.** The extension writes no agent configuration and has no recognizer
+of its own.
 
 ### The retired agent host (Trim T03c)
 

@@ -156,7 +156,8 @@ three seconds. Cold setup allows ten seconds. The window measures service
 uptime. The status leaves index readiness and model warm-up unobserved.
 
 CLI text and JSON, MCP and the Admin native call all return this one
-body. The VS Code headline shows `starting…`. It takes precedence over retained or separately sampled work, job, route and freshness presentation; only the connection states and an empty project list come first. Combined (multi-index)
+body. The Admin pages, in the browser and in VS Code, say that AIRK is
+starting and that the state of the index follows. Combined (multi-index)
 status keeps `combined_status_timeout`.
 
 The independent cases are in `fixtures/wire/service_starting_status.py`
@@ -164,7 +165,7 @@ and the JSON it writes. Rust test:
 `status_deadlines_during_service_warm_up_report_starting_and_never_an_index`.
 After warm-up and refusal test:
 `status_after_warm_up_is_the_native_status_and_real_refusals_still_refuse`.
-TypeScript test: `explorerStatus.test.ts`. The installed suite's G1
+The installed suite's G1
 step `10-after-index` first polls this status every 5 s before one
 absolute `-StartupDeadlineSeconds` deadline (300 by default). Each
 probe's wall limit is the time left, and a probe finishing after the

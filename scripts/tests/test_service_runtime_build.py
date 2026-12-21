@@ -446,7 +446,7 @@ class SplitPairBuildTests(unittest.TestCase):
 
     def test_interface_versions_come_from_the_rust_owners(self):
         # Reviewed values: airk_core::service::PROTOCOL_VERSION and airkctl::contract::I2_CONTRACT.
-        self.assertEqual(load_builder("interface_builder").interface_versions(), (2, 1))
+        self.assertEqual(load_builder("interface_builder").interface_versions(), (3, 1))
 
     def test_split_pair_metadata_is_schema_4_and_checks_both_identities(self):
         builder = load_builder("split_metadata_builder")
@@ -465,7 +465,7 @@ class SplitPairBuildTests(unittest.TestCase):
             self.assertEqual(metadata, {"schema": 4, "version": "1.8.24", "os": "linux", "arch": "x86_64",
                                         "airk_sha256": hashlib.sha256(b"service image").hexdigest(),
                                         "airkctl_sha256": hashlib.sha256(b"cli image").hexdigest(),
-                                        "i1_protocol": 2, "i2_contract": 1, "admin_inventory_sha256": "3" * 64})
+                                        "i1_protocol": 3, "i2_contract": 1, "admin_inventory_sha256": "3" * 64})
             files = {"airksvc": metadata["airk_sha256"], "airk": metadata["airkctl_sha256"]}
             self.assertTrue(builder.runtime_metadata_matches(metadata, "1.8.24", "linux", "x86_64", files))
             self.assertFalse(builder.runtime_metadata_matches(metadata, "1.8.24", "linux", "x86_64", {"airksvc": files["airksvc"]}))

@@ -68,37 +68,10 @@ const retained = [
   // Inline Rust fixtures live beside these implementations.
   'crates/airk-https/src/admin_plane/local.rs array: claude, copilot, grok, agy, codex, gemini',
   'crates/airkctl/src/agents/manage.rs array: claude, codex, copilot',
-  'crates/airkctl/src/workbench/acp.rs array: claude, copilot, grok, agy, codex',
-  'crates/airkctl/src/workbench/acp.rs array: grok, agy',
-  'crates/airkctl/src/workbench/auth.rs array: copilot, grok, agy',
-  'crates/airkctl/src/workbench/claude.rs array: claude, codex, grok, antigravity, gemini',
-  // CLI parsing and the existing UI and recognizer lists.
+  // Words that the text of a released skill may not use.
+  'crates/airk-core/src/skill_catalog/generator.rs array: claude, codex, copilot, gemini, antigravity, grok',
+  // CLI parsing and labels.
   'crates/airkctl/src/cli.rs array: claude, codex, copilot',
-  'crates/airkctl/src/cli/workbench/chat/live.rs match: claude, codex, copilot, grok, agy, gemini',
-  'crates/airkctl/src/workbench/agent_feedback.rs match: claude, codex, copilot, grok',
-  'crates/airkctl/src/workbench/agent_feedback.rs match: codex, grok, copilot, agy',
-
-  'packages/admin/src/agents.tsx array: claude, codex, copilot',
-  'packages/admin/src/agents.tsx array: claude, codex, vscode',
-  'packages/admin/src/agents.tsx array: claude, codex, vscode',
-
-  'packages/admin/src/agents.tsx options: claude, codex, vscode',
-  'packages/admin/src/recordSettings.tsx map: claude_code, codex, copilot, grok, antigravity',
-  'packages/admin/src/usage.tsx map: claude_code, codex, cursor, gemini',
-  'packages/vscode/src/airkctl/agents/management.ts array: claude, codex, copilot, grok, agy, gemini',
-  'packages/vscode/src/airkctl/agents/managementHost.ts map: claude, codex, vscode, copilot',
-  'packages/vscode/src/airkctl/agents/locations.ts array: codex, claude, copilot, gemini, antigravity, cursor, roo, junie',
-  'packages/vscode/src/airkctl/features/windowAgents.ts array: claude, codex, vscode',
-  'packages/vscode/src/airkctl/features/windowAgents.ts array: claude, codex, vscode',
-  'packages/vscode/src/airkctl/features/windowAgents.ts map: claude, codex, copilot',
-  'packages/vscode/src/explorerContracts.ts array: claude, codex, vscode',
-  'packages/vscode/src/management/impact/impact.ts map: claude_code, codex, copilot, grok',
-  'packages/vscode/src/management/native.ts map: claude_code, codex, copilot, grok, antigravity',
-  'packages/vscode/src/model.ts array: vscode, claude, codex, cursor, gemini, antigravity, roo, junie',
-  'packages/vscode/src/serviceExtension.ts array: claude, codex, copilot',
-  'packages/vscode/src/serviceExtension.ts array: claude, codex, vscode',
-  'packages/vscode/src/serviceExtension.ts map: claude, codex, copilot, gemini, cursor, roo',
-  'packages/vscode/src/serviceHttp.ts array: codex, claude_code, vscode',
 ];
 
 function literal(node) {
@@ -201,7 +174,7 @@ test('production source adds no hand-written agent lists outside the catalog own
 });
 
 test('the source guard detects a new roster, including in a partially migrated file', () => {
-  const path = 'packages/admin/src/AgentProfiles.tsx';
+  const path = 'packages/admin/src/manage/AgentSetup.tsx';
   for (const [file, injection] of [
     [path, "export const newAgents = ['claude', 'gemini']"],
     ['packages/example/src/Agents.tsx', '<select><option value="claude">Claude Code</option><option value="codex">Codex</option></select>'],

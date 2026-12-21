@@ -49,7 +49,7 @@ public authored-content identities. Updating Help content is a content change;
 changing this generated test/build contract requires an explicit reviewed
 decision before consumers.
 
-`packages/vscode/scripts/build-explorer.cjs` derives the UI topics from the native IDs, titles and complete bodies. Its `--write-help-manifest` mode writes `packages/ui/generated/help-manifest.json` with schema `airk.help.manifest/1`.
+`packages/vscode/scripts/build-views.cjs` derives the UI topics from the native IDs, titles and complete bodies. Its `--write-help-manifest` mode writes `packages/ui/generated/help-manifest.json` with schema `airk.help.manifest/1`.
 Native and extension versions derive from existing version owners and must
 agree. Content is channel-neutral (`channel: null`); shipped artifact identity
 supplies its actual channel. UI bundles and the static website consume the

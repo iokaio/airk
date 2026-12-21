@@ -706,7 +706,7 @@ retiring the editor's existing saved workflows.
 
 ### 12.4 Editor actions and the narrow bridge boundary
 
-Existing [explorerContracts.ts](../../../packages/vscode/src/explorerContracts.ts)
+Existing [explorerContracts.ts](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/explorerContracts.ts)
 message validation and [ExplorerPanel](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerPanel.ts)
 own the bundled editor boundary. Keep exhaustive allowlists, request/session/panel
 generation and scope fences. Shared rendering code imports neither `vscode` nor
@@ -868,8 +868,8 @@ release evidence or authorization to retire their current owners.
 This contract-only preparation creates the already-planned `packages/ui/` source
 directory. It currently contains no package manifest, dependency installation,
 consumer, build wiring or persisted state. The proposed local presentation boundary
-is [pilotContract.ts](../../../packages/ui/src/pilotContract.ts), with independent
-[request/admission cases](../../../packages/ui/test/fixtures/pilot_cases.json).
+is [pilotContract.ts](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/pilotContract.ts), with independent
+[request/admission cases](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/test/fixtures/pilot_cases.json).
 It does not change native Rust, I1/I2/I3 wire formats, service capabilities or
 existing C9 messages. Consumer adoption waits for primary review of this concrete
 contract and its integration points.
@@ -912,7 +912,7 @@ the TypeScript contract alone does not establish those result semantics.
 The initial read-pilot preparation included an unadopted
 [native adapter draft](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/nativePilot.ts),
 [browser adapter](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/browserPilot.ts) using the existing
-I3 constructors, and a [pure presentation tree](../../../packages/ui/src/pilotPresentation.ts).
+I3 constructors, and a [pure presentation tree](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/pilotPresentation.ts).
 The tree has fixed tags/text children and accepts its rendering factory from the
 host, avoiding a second Preact or hooks instance. It currently displays context,
 applicability, explicit subset limits and the complete opaque outcome; readable

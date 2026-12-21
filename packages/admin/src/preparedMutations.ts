@@ -12,10 +12,7 @@ function freezeJSON(value: unknown): unknown {
   if (value && typeof value === 'object') { for (const child of Object.values(value)) freezeJSON(child); Object.freeze(value); }
   return value;
 }
-const PREPARED_OPERATIONS = new Set<Operation>([
-  'jobs.retry', 'catalog.policy_resume',
-  'recovery.plan_create', 'service.stop', 'service.restart',
-]);
+const PREPARED_OPERATIONS = new Set<Operation>(['recovery.plan_create', 'service.stop', 'service.restart']);
 export const preparesMutation = (operation: Operation): boolean => PREPARED_OPERATIONS.has(operation);
 export type PreparationState = 'ready' | 'unknown' | 'known';
 type Entry = { operation: Operation; body: unknown; acknowledgment: ApiResult; preparation: MutationPreparation;

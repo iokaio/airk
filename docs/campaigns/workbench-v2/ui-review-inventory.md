@@ -465,7 +465,7 @@ Git history records source-open authority in `60469f136`, catalog management in 
 [admin]: ../../../packages/admin/src/app.tsx
 [app]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/BrowserProjectPage.tsx
 [service-pages]: ../../../packages/admin/src/app.tsx
-[ar]: ../../../packages/admin/src/browserRoutes.ts
+[ar]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/browserRoutes.ts
 [aw]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchSearchScreen.tsx
 [ae]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchEvidenceScreen.tsx
 [ai]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/impact/BrowserImpact.tsx
@@ -474,23 +474,23 @@ Git history records source-open authority in `60469f136`, catalog management in 
 [rec]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/ProjectRecords.tsx
 [tr]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchRecordTransfer.tsx
 [wr]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchRecipes.tsx
-[wi]: ../../../packages/ui/src/workbench/instructions.ts
-[ag]: ../../../packages/admin/src/agents.tsx
-[cat]: ../../../packages/admin/src/indexLibrary.tsx
-[activity]: ../../../packages/admin/src/activity.tsx
-[au]: ../../../packages/admin/src/usage.tsx
+[wi]: https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/instructions.ts
+[ag]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/agents.tsx
+[cat]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/indexLibrary.tsx
+[activity]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/activity.tsx
+[au]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/usage.tsx
 [f]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/BrowserFeedback.tsx
 [trail]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/ProjectRunActivity.tsx
-[rguide]: ../../../packages/ui/src/workbench/search.ts
-[vs]: ../../../packages/vscode/src/workbench/webview.ts
-[vp]: ../../../packages/vscode/src/workbench/panel.ts
+[rguide]: https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/search.ts
+[vs]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/workbench/webview.ts
+[vp]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/workbench/panel.ts
 [ev]: editor-retirement-report.md "Retired Evidence webview (packages/vscode/src/workbench/evidenceWebview.ts, removed in 1.9)"
-[vrec]: ../../../packages/vscode/src/workbench/index.ts
-[mg]: ../../../packages/vscode/src/management/webview.ts
-[mi]: ../../../packages/vscode/src/management/index.ts
-[mc]: ../../../packages/vscode/src/management/catalog.ts
-[vi]: ../../../packages/vscode/src/management/impact/impact.ts
-[vh]: ../../../packages/vscode/src/management/helpPanel.ts
+[vrec]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/workbench/index.ts
+[mg]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/webview.ts
+[mi]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/index.ts
+[mc]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/catalog.ts
+[vi]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/impact/impact.ts
+[vh]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/helpPanel.ts
 [ex]: ../../../packages/vscode/package.json
 [status]: ../../../packages/vscode/src/serviceExtension.ts
 [cl]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs
@@ -501,9 +501,9 @@ Git history records source-open authority in `60469f136`, catalog management in 
 [dm]: decisions.md
 [cli]: ../../../crates/airkctl/src/cli.rs
 [alt]: design/alt-airk.md
-[opts]: ../../../packages/ui/src/workbench/composeDraft.ts
+[opts]: https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/composeDraft.ts
 [gp]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/AgentTrailSessions.tsx
-[vr]: ../../../packages/vscode/src/management/serviceWebview.ts
+[vr]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/management/serviceWebview.ts
 [ch]: https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench/host/children.rs
 
 ## Accepted images2 visual baseline
@@ -539,7 +539,7 @@ Coordinates use the accepted image's 1,680 × 1,030 canvas. Each table inventori
 
 | Mock reference | Admin | Workbench web | Workbench VS Code | Workbench console |
 | --- | --- | --- | --- | --- |
-| [05 · Find the posting date](design/images2/05-developer-find-posting-date.png), native passage title and range | Not applicable. The Admin pages manage indexes. [Routes](../../../packages/admin/src/browserRoutes.ts) | Partial. In the source fixture the passage search for “settlement date” returns the explanatory comment in `csv.rs` at lines 1–39. Code search finds `write_payout_row` at lines 81–97. The browser shows the returned span. [Search projection](../../../packages/ui/src/workbench/search.ts) | Partial. The same native passage ranking applies to an equivalent indexed query. [Editor reads](../../../packages/vscode/src/workbench/evidenceReads.ts) | Partial. The console retains the native passage range from the same lookup. [Console chat](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs) |
+| [05 · Find the posting date](design/images2/05-developer-find-posting-date.png), native passage title and range | Not applicable. The Admin pages manage indexes. [Routes](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/browserRoutes.ts) | Partial. In the source fixture the passage search for “settlement date” returns the explanatory comment in `csv.rs` at lines 1–39. Code search finds `write_payout_row` at lines 81–97. The browser shows the returned span. [Search projection](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/search.ts) | Partial. The same native passage ranking applies to an equivalent indexed query. [Editor reads](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/workbench/evidenceReads.ts) | Partial. The console retains the native passage range from the same lookup. [Console chat](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs) |
 
 The retrieval owner can evaluate whether the governing symbol should rank for this query. The source fixture and query are sufficient to reproduce the gap. No additional match offsets were available in the native passage response.
 
@@ -552,10 +552,10 @@ The retrieval owner can evaluate whether the governing symbol should rank for th
 | 13 · Redline guide | [Not applicable][author-admin], project Workbench flow | [Implemented][author-cards]. The redline selects Conflicts and shows the actual guide passage, its proposed replacement and the scoped turn activity. | [Implemented][author-editor]. Writer search opens the redline with its guide passage, proposed wording and witnessed reply. | [Not applicable][author-cli], graphical redline layout. |
 | 14 · Accept wording | [Not applicable][author-admin], project Workbench flow | [Implemented][author-web]. Change reports opens the governing citation. A complete draft shows its approval state and the reviewer’s open follow-up. Saving retains the sentence, note and citations. | [Implemented][author-editor]. The reviewer accepts the wording and reopens its citations and revision notes. | [Implemented][author-cli]. The scoped record operation saves the same editorial disposition. |
 
-[author-admin]: ../../../packages/admin/src/browserRoutes.ts
-[author-cards]: ../../../packages/ui/src/workbench/editorialReview.ts
+[author-admin]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/browserRoutes.ts
+[author-cards]: https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/editorialReview.ts
 [author-web]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/EditorialReview.tsx
-[author-editor]: ../../../packages/vscode/src/workbench/README.md
+[author-editor]: https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/workbench/README.md
 [author-cli]: cli-map.md
 
 The [paired captures](design/ui-review/parity/README.md) show the live project, selected client, source and review material. The editor pairs use the same project and recorded activity.
@@ -565,7 +565,7 @@ The [paired captures](design/ui-review/parity/README.md) show the live project, 
 
 | Mock | Admin | Workbench web | Workbench VS Code | Workbench console |
 | --- | --- | --- | --- | --- |
-| 04 · Search while one index has no publication | [Implemented](../../../packages/admin/src/CatalogProjectSettings.tsx). The existing index settings support Resume indexing and Queue reindex. | [Implemented](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchSearchScreen.tsx). A header query shows the searched members, returned citations, partial coverage, truncation and indexing entry. Returning from setup preserves the query. | [Partial][author-editor]. The editor selection and its comparison pair have separate qualification. | [Not applicable][author-cli]. The console has no graphical header or paired source card. |
+| 04 · Search while one index has no publication | [Implemented](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/CatalogProjectSettings.tsx). The existing index settings support Resume indexing and Queue reindex. | [Implemented](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/WorkbenchSearchScreen.tsx). A header query shows the searched members, returned citations, partial coverage, truncation and indexing entry. Returning from setup preserves the query. | [Partial][author-editor]. The editor selection and its comparison pair have separate qualification. | [Not applicable][author-cli]. The console has no graphical header or paired source card. |
 
 The web fixture submits the header query before Payments spec has a publication, requests indexing for that existing member and repeats the query after publication. The native passage read reports an unavailable member as a failed read. The page preserves that reason and the truncated-result notice. [Board 04 comparison](design/ui-review/parity/04-developer-search-selection-web.png)
 
@@ -578,7 +578,7 @@ The web fixture submits the header query before Payments spec has a publication,
 | 10 · Hold QA sign-off | [Not applicable][author-admin], project review flow. | [Implemented][run-web]. The reviewer compares the client statement and indexed activity and saves the hold with its open follow-up and citations. | [Implemented][author-editor]. The reviewer saves the hold and reopens the cited note through Local records. | [Implemented][author-cli]. The native disposition saves and reopens the hold. |
 
 [run-web]: https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/RunEvidenceReview.tsx
-[run-view]: ../../../packages/ui/src/workbench/runReview.ts
+[run-view]: https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/runReview.ts
 
 The [paired captures](design/ui-review/parity/README.md) show the running Workbench. The [recording follow-up](known-issues.md) covers native qualification of Python unittest and successful pytest counts.
 
@@ -589,7 +589,7 @@ In board 11, the reviewer opens one run, supplies the independently reviewed bui
 
 ### Workbench web · project tree
 
-The active-project rail uses the same project tree as Workbench VS Code. Expand an index and its source root to see indexed files. Index and root actions open index management or jobs. Search within a file keeps its index, root, exact path and publication. Opening a file verifies its native origin. Add to context reads and labels the first indexed line. The tree shows native watch status under decision 66, plus missing sources, partial listings and continuations. Refresh project reloads the catalog and clears the watch notice even when the catalog revision is unchanged. Each listed file must match its index publication before it appears in the tree. [Shared tree](../../../packages/ui/src/workbench/projectTree.ts) · [Browser adapter](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/browserProjectTree.ts)
+The active-project rail uses the same project tree as Workbench VS Code. Expand an index and its source root to see indexed files. Index and root actions open index management or jobs. Search within a file keeps its index, root, exact path and publication. Opening a file verifies its native origin. Add to context reads and labels the first indexed line. The tree shows native watch status under decision 66, plus missing sources, partial listings and continuations. Refresh project reloads the catalog and clears the watch notice even when the catalog revision is unchanged. Each listed file must match its index publication before it appears in the tree. [Shared tree](https://github.com/iokaio/airk/blob/v1.9.0/packages/ui/src/workbench/projectTree.ts) · [Browser adapter](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/browserProjectTree.ts)
 
 ## Console terminal mock comparison at 04b27dd41
 

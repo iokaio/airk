@@ -52,7 +52,6 @@ COPY fixtures/split/i2/transport_budget.json ./fixtures/split/i2/transport_budge
 COPY packages/admin/src/dataRootDefault.ts ./packages/admin/src/dataRootDefault.ts
 COPY packages/admin/src/preparedMutations.ts ./packages/admin/src/preparedMutations.ts
 COPY fixtures/split/i3/events_and_rates.json ./fixtures/split/i3/events_and_rates.json
-COPY packages/vscode/src/adminUiContract.ts ./packages/vscode/src/adminUiContract.ts
 COPY packages/ui/src/nativeSessionLifetime.ts ./packages/ui/src/nativeSessionLifetime.ts
 COPY packages/ui/src/apiPort.ts ./packages/ui/src/apiPort.ts
 COPY fixtures/split/i4/inno_handoff.json ./fixtures/split/i4/inno_handoff.json
@@ -294,9 +293,6 @@ COPY packages/ui/test/browserProfiles.mjs ./packages/ui/test/browserProfiles.mjs
 COPY packages/ui/test/browserWorkerDiagnostics.mjs ./packages/ui/test/browserWorkerDiagnostics.mjs
 COPY packages/ui/test/windowsBrowserJob.mjs ./packages/ui/test/windowsBrowserJob.mjs
 COPY packages/ui/test/windowsBrowserJob.ps1 ./packages/ui/test/windowsBrowserJob.ps1
-COPY packages/vscode/scripts/catalog-export-check.mjs ./packages/vscode/scripts/catalog-export-check.mjs
-COPY packages/vscode/scripts/catalog-management-journey.mjs ./packages/vscode/scripts/catalog-management-journey.mjs
-COPY packages/vscode/src/generated/i3.d.ts ./packages/vscode/src/generated/i3.d.ts
 COPY scripts/arbiter-answer-eval/tool_names.py ./scripts/arbiter-answer-eval/tool_names.py
 RUN python3 scripts/build-admin-assets.py --output /build/artifacts/admin/admin-assets.json
 

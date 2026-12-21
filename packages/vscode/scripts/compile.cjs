@@ -14,7 +14,7 @@ const inputs = [
     'packages/vscode/package-lock.json',
     'packages/vscode/tsconfig.json',
     'packages/vscode/tsconfig.webview.json',
-    ...['compile', 'build-metadata-codec', 'build-legacy-shim', 'build-bootstrap', 'build-explorer']
+    ...['compile', 'build-legacy-shim', 'build-views']
         .map(name => 'packages/vscode/scripts/' + name + '.cjs'),
     'packages/ui/src',
     'packages/ui/generated/help-manifest.json',
@@ -22,8 +22,6 @@ const inputs = [
     'packages/contracts-gen',
     'crates/airk-mcp/src/help/content.json',
     'crates/airk-service/src/setup_role/predecessor_roster/legacy_shim.ps1',
-    'third_party/bootstrap/sigstore-js-LICENSE.txt',
-    'third_party/bootstrap/sigstore-js-license-provenance.json',
 ];
 
 function outputDirectory(project) {
@@ -89,13 +87,11 @@ function run(script, ...args) {
 function compile() {
     const out = prepareOutput(extension);
     const tsc = require.resolve('typescript/bin/tsc');
-    run('scripts/build-metadata-codec.cjs');
     const source = fingerprint(repository, inputs);
     run(tsc, '-p', '.');
     run('scripts/build-legacy-shim.cjs');
-    run('scripts/build-bootstrap.cjs');
     run(tsc, '-p', 'tsconfig.webview.json');
-    run('scripts/build-explorer.cjs');
+    run('scripts/build-views.cjs');
     if (fingerprint(repository, inputs) !== source) throw new Error('Extension inputs changed while compiling');
     sealOutput(out, source);
 }

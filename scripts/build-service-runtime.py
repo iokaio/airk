@@ -217,14 +217,10 @@ def digest(path):
 
 
 # Admin/UI production inputs embedded in airk (split §10.5.4): sources, manifests, locks,
-# the build script, generated contracts and the operations table build.mjs reads. Exact
-# VSCode rows include the transitive shared-presentation/type closure and metadata
-# codec browser alias, generated Node/declaration bytes and their canonical producer.
+# the build script, generated contracts and the operations table build.mjs reads.
 # The sealed bundle crates/airk-cli/admin-assets is already under "crates". No Node toolchain pin file
 # exists (the pin is the workflow node-version); receipts record the Node/npm actually used.
 FRONTEND_INPUTS = ("packages/admin", "packages/ui", "packages/contracts-gen",
-                   "packages/vscode/src/adminUiContract.ts",
-                   "packages/vscode/src/generated/i3.d.ts",
                    "fixtures/split/i3/admin_operations.json", "scripts/build-admin-assets.py",
                    "scripts/split_receipts.py", "scripts/standalone-installer-contract.py")
 

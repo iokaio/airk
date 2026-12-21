@@ -377,7 +377,7 @@ always emits the persisted `helper` budget row with state `retrying` while
 writes that row on a successful start, so after the 20:04 restart the report
 still showed "attempt 2 / 3, next check 20:04:14" 28 minutes later. The
 Explorer badge
-([explorerStatus.ts:113-114](../../../packages/vscode/src/explorerStatus.ts#L113-L114))
+([explorerStatus.ts:113-114](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/explorerStatus.ts#L113-L114))
 reacts only to index availability, freshness and `semantic === 'failed'`; the
 `airk_status` payload has no helper-availability field; and the project health
 view ([explorerManagement.ts:123-145](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerManagement.ts#L123-L145))
@@ -460,7 +460,7 @@ remaining cases legible.
    `airk_status` payload from the worker's in-process `Hub` access state (no
    process probe, so it stays within the status tool's budget); feed it into
    `semanticExplanation` and the badge
-   ([explorerStatus.ts](../../../packages/vscode/src/explorerStatus.ts)) as
+   ([explorerStatus.ts](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/explorerStatus.ts)) as
    `warn`/"semantic unavailable"; add a Service-summary line "Inference helper
    unavailable: default search is text-only" with the existing
    `startEmbedding` action whenever `model.available === false` and the

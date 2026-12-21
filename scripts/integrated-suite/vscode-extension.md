@@ -1,20 +1,59 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# VS Code extension on the installed service
+# The extension in real VS Code windows
 
-Use the separately authenticated native service installer and the reviewed VSIX for this platform from the same release. Run the [isolated extension suite](Invoke-ExtensionSuite.ps1) from the checkout. The launcher checks the VSIX digest and creates private, human-owned editor profiles and extension directories under the checkout’s receipt root.
+`Invoke-ExtensionSuite.ps1` installs a reviewed VSIX in private editor profiles and uses it as a person does: it presses visible controls, types, runs commands from the Command Palette and waits for what the window shows. Each case has its own profile, extension folder and pictures. The suite never opens your normal profile.
+
+| Case | Needs an installed AIRK | What it shows |
+| --- | --- | --- |
+| `setup` | no | On a computer without AIRK the extension activates and offers setup once. **Not now** installs nothing. The three views still say how to set AIRK up, and a new window does not ask again. |
+| `update` | no | A newer version appears beside the running one. The open Workbench and Admin go on with it, the window stays open and Admin keeps one tab. |
+| `views` | yes | The folder list, the Workbench in the Secondary Side Bar and the Admin tab show what the CLI answers. |
+| `investigation` | yes | Overview, Find, the preview, the citations, the copied command and Map change. The files, positions, order, revisions and coverage are those of the CLI. **Open original** then shows the cited file and selects its lines in the editor, beside the list. |
+| `map-change` | yes | Map change from a selected symbol with its keys, then from the Command Palette with a file that is not saved. Both times the page shows the map of the CLI, and a target without one fails. |
+| `service` | yes | The service stops under an open Workbench: the results stay below a banner. **Start service** starts another process, and a restart follows. Each time the earlier results go, and the page reads the question again. |
+| `review` | without it, or another version | Setup reads what the installer would do, is declined, and is opened again later. The record of the installation, its programs and the running services stay as they were. |
+| `removal` | yes | VS Code removes the extension. The same service process still answers the CLI with the same results. |
+| `upgrade` | yes | The extension of an earlier release is replaced by the candidate, and the window shows the candidate after a reload. |
+
+The steps in the pages are those of [`editor-steps.mjs`](../ui-review/editor-steps.mjs). [`editor-journey.mjs`](../ui-review/README.md#vs-code) runs the same steps without a VS Code window. [`editor-window.mjs`](editor-window.mjs) starts, reads and closes the windows.
+
+## Run it
+
+`setup` and `update` need only the VSIX. In `setup` the extension looks for AIRK in an empty folder instead of your user account. In `update` native execution is off. So both cases leave an installed AIRK alone.
 
 ```powershell
-.\scripts\integrated-suite\Invoke-ExtensionSuite.ps1 -Vsix $candidateVsix -VsixSha256 $reviewedSha256 -Case '13.1','13.2','13.3','13.6'
+.\scripts\integrated-suite\Invoke-ExtensionSuite.ps1 -Vsix $candidateVsix -VsixSha256 $reviewedSha256 -Case setup, update
 ```
 
-Case 13.1 opens the AIRK setup side bar, then uses **Open Workbench** and checks that opening it again focuses the same editor. The search and citation cases compare native results and open the selected source path and line. Case 13.6 opens Help without a folder and looks up a native tool definition. The other cases in [the driver](extension-cases.cjs) cover multi-root scope, selection search, saved records, restart and isolated uninstall. Select the service-removal case separately on its designated disposable installation.
+The other cases use the AIRK of the user account. Install the [disposable seed](README.md) of the same version there, add the folders of the journey and wait until they are ready. Then name the installation and the journey file:
 
-## 13.12 browser import handoff
+```powershell
+.\scripts\integrated-suite\Invoke-ExtensionSuite.ps1 -Vsix $candidateVsix -VsixSha256 $reviewedSha256 `
+  -Airk $seedCli -DisposableInstallId $seedInstallId -Journey journey.json
+```
 
-Case 13.12 is an operator check in the coordinator's private desktop lane. The 10 December owner decision retired editable native requests from the editor and kept exact operations in the `airk` CLI. Browser Workbench owns the portable transfer in **Local records**. [Owner decision](../../docs/campaigns/workbench-v2/ui-fix-inventory.md#owner-decisions-on-the-interface) · [N15 operator check](../../docs/campaigns/workbench-v2/ui-manual-verification-1.9.md#run-activity-and-records)
+`service` stops, starts and restarts the disposable service, and leaves it running. The other cases only read. The journey file names what the service holds:
 
-1. Confirm the coordinator's desktop lane routes browser handoffs to its private browser profile. Open the private VS Code profile against the disposable installation. In Management, apply one fixture project and one of its indexes in **Projects**.
-2. Open **Record settings**, choose **Saved searches and workflow guides**, then choose **Import saved searches and guides** and **Open browser Workbench**.
-3. Verify the new browser page is already signed in and shows **Saved records** for the exact fixture project at `/admin/spaces/<project-id>/workbench/records`. Keep the final route and a private capture as the 13.12 receipt. The 6.11 browser download and native v3 round trip cover the transfer itself.
+```json
+{ "scope": "group:Payments", "question": "settlement date", "target": "settlement_date",
+  "folder": "Exporter", "source": "src/csv.rs", "line": 87, "symbol": "settlement_date" }
+```
 
-Record the service install identity and native version, the VSIX SHA-256, the selected case IDs, and their receipts. The release’s installed gate authenticates the native program separately from the universal VSIX.
+- `scope` is the group or folder that the investigation chooses. The question must have a result there, one of them in a text file with line numbers.
+- `source`, `line` and `symbol` name a place in `folder` where the symbol is written. Its name must be one word for VS Code. `airk map` must find a relationship for `symbol` in `folder`, and for `target` in `scope`.
+
+`review` is not in the default selection, because it needs another computer state. On an account without AIRK, run it with the VSIX alone. To review an upgrade, install a disposable seed of an earlier version and name it. The VSIX must hold its installer, and the case never approves anything:
+
+```powershell
+.\scripts\integrated-suite\Invoke-ExtensionSuite.ps1 -Vsix $candidateVsix -VsixSha256 $reviewedSha256 -Case review
+.\scripts\integrated-suite\Invoke-ExtensionSuite.ps1 -Vsix $candidateVsix -VsixSha256 $reviewedSha256 -Case review `
+  -Airk $earlierCli -DisposableInstallId $earlierInstallId
+```
+
+`upgrade` is not in the default selection either. It also needs `-PreviousVsix` and `-PreviousVsixSha256`, and a release that [`extension-inventory.py`](extension-inventory.py) knows: 1.8.230 or 1.9.0.
+
+The windows are visible for a short time. Do not use the keyboard or the mouse in them. Receipts and pictures are in a new folder under `temp/integrated-suite`: `summary.json` names the version, the VSIX digest, the source commit, and the result and duration of each case. A failed case keeps `failure.png`.
+
+## Check the suite itself
+
+`node --test scripts/integrated-suite/extension-suite.test.mjs` checks the parts that need no window. With `AIRK_TEST_EDITOR` set to `Code.exe` it also runs `setup` and `update` on the compiled extension of this checkout, before a VSIX exists.

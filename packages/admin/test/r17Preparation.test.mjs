@@ -7,17 +7,17 @@ import { fileURLToPath } from 'node:url';
 const bundled = await build({ entryPoints: [fileURLToPath(new URL('../src/preparedMutations.ts', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node' });
 const { createPreparedMutations, preparationOf, preparedUnresolved, recoverPreparedResult, preparesMutation } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
 const fixture = JSON.parse(await readFile(new URL('../../../fixtures/split/i3/mutation_preparation.json', import.meta.url)));
-const operation = 'catalog.policy_resume', original = { catalog_policy_resume: { index_id: 'idx_' + 'a'.repeat(32), operation_id: 'b'.repeat(32) } };
+const operation = 'recovery.plan_create', original = { recovery_plan: { index_id: 'idx_' + 'a'.repeat(32), operation_id: 'b'.repeat(32) } };
 const ok = result => ({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation, result } });
-const ack = ok(fixture.preparations[0]), final = ok({ status: 'catalog_policy_resume', complete: { unknown_future_field: ['whole', 'outcome'] } });
+const ack = ok(fixture.preparations[0]), final = ok({ status: 'recovery_plan', complete: { unknown_future_field: ['whole', 'outcome'] } });
 const lost = { kind: 'transport', status: 200, message: 'body unavailable' };
 const refused = (status = 400, errorClass = 'refused') => ({ kind: 'failed', status, envelope: { schema: 'airk-admin/1', ok: false, error: { code: 'test_refusal', class: errorClass, retryable: false } } });
 function storage() { const values = new Map(); return { values, getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) }; }
 function host(script, extra = {}) { const calls = []; const owner = createPreparedMutations({ serviceInstance: 'a'.repeat(32), current: () => true, send: async (...args) => { calls.push(args); const next = script.shift(); return typeof next === 'function' ? next(...args) : next; }, ...extra }); return { owner, calls }; }
 
-test('R17 exact five Admin effectful generated operations use prepare-first admission', () => {
-  for (const id of ['jobs.retry', 'catalog.policy_resume', 'recovery.plan_create', 'service.stop', 'service.restart']) assert.equal(preparesMutation(id), true);
-  for (const id of ['requests.prepare', 'catalog.project_create', 'jobs.cancel', 'usage.document']) assert.equal(preparesMutation(id), false);
+test('R17 exactly three effectful operations of the pages use prepare-first admission', () => {
+  for (const id of ['recovery.plan_create', 'service.stop', 'service.restart']) assert.equal(preparesMutation(id), true);
+  for (const id of ['catalog.apply', 'catalog.index_setup_apply', 'jobs.enqueue', 'jobs.cancel', 'scope.default']) assert.equal(preparesMutation(id), false);
 });
 test('R17 full acknowledgment is retained synchronously before exact original submission; full final precedes ACK', async () => {
   const journal = storage();
@@ -57,7 +57,7 @@ test('R17 inaccessible or malformed restore journal blocks generation instead of
 test('R17 pending admission is synchronous and altered caller input cannot mutate captured original', async () => {
   let release; const pending = new Promise(resolve => { release = resolve; });
   const body = structuredClone(original), held = host([() => pending, lost]);
-  const first = held.owner.run(operation, body); body.catalog_policy_resume.index_id = 'edited';
+  const first = held.owner.run(operation, body); body.recovery_plan.index_id = 'edited';
   await held.owner.run(operation, original); assert.equal(held.calls.length, 1);
   release(ack); await first; assert.deepEqual(held.calls[0][1], original); assert.deepEqual(held.calls[1][1], fixture.submit);
 });

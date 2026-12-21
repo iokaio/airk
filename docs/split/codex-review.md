@@ -32,7 +32,7 @@ AIRK MCP was unavailable: deferred discovery exposed no AIRK tools, `.mcp.json` 
 
 ### R02. Failed automatic index switching leaves the previous index active
 
-[windowScope.ts:295](../../packages/vscode/src/airkctl/features/windowScope.ts#L295) changes the route binding to the newly selected project without suspending the old automatic grant. Its failure path at line 355 changes only the displayed route. [serviceExtension.ts:84](../../packages/vscode/src/serviceExtension.ts#L84) chooses W4 reads whenever `windowScope.active` is true, while [explorerController.ts:556](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerController.ts#L556) blocks `not_readable` but not `checking` or `failed`.
+[windowScope.ts:295](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/airkctl/features/windowScope.ts#L295) changes the route binding to the newly selected project without suspending the old automatic grant. Its failure path at line 355 changes only the displayed route. [serviceExtension.ts:84](../../packages/vscode/src/serviceExtension.ts#L84) chooses W4 reads whenever `windowScope.active` is true, while [explorerController.ts:556](https://github.com/iokaio/airk/blob/618cb98e1a6b61efb7c0bdc03a74281e397523c0/packages/vscode/src/explorerController.ts#L556) blocks `not_readable` but not `checking` or `failed`.
 
 **Trigger and impact:** establish automatic scope A, select B, then delay or fail B's catalog lookup. Reads presented in B's context can still use A. **Reproduced:** after the injected B failure, the route was `failed`, `active` was still true, and the selected index remained A.
 
@@ -168,15 +168,15 @@ Redaction runs in generate-mode [issue()](../../crates/airk-https/src/admin_plan
 
 ### R19. Admin selection races can display one object's details with another object's actions
 
-- [Activity openJob/jobChange](../../packages/admin/src/activity.tsx#L374) assign `jobRecord` after awaiting without a selection guard. Select A then B; late A details can appear with B's identifier and Retry/Cancel target.
-- [CatalogList.load](../../packages/admin/src/indexLibrary.tsx#L269) assigns rows, cursor and revision after every response, bypassing `useCall`'s display guard. Reload/filter/continuation races can replace a newer list.
-- [IndexDetail](../../packages/admin/src/indexLibrary.tsx#L1870) labels an old successful detail cache with the current prop ID before the new request completes; the subtree is reused across indexes.
+- [Activity openJob/jobChange](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/activity.tsx#L374) assign `jobRecord` after awaiting without a selection guard. Select A then B; late A details can appear with B's identifier and Retry/Cancel target.
+- [CatalogList.load](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/indexLibrary.tsx#L269) assigns rows, cursor and revision after every response, bypassing `useCall`'s display guard. Reload/filter/continuation races can replace a newer list.
+- [IndexDetail](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/indexLibrary.tsx#L1870) labels an old successful detail cache with the current prop ID before the new request completes; the subtree is reused across indexes.
 
 **Recommendation/test:** bind each accepted record/page to its identity, namespace/revision and request generation. Derive actions from that accepted record; key or invalidate detail state on selection changes. Test reverse-order reads, pending action plus selection change, and reload/continuation overlap. Source-confirmed; no browser race reproduced.
 
 ### R20. Response-body failures escape the admin adapter
 
-[api.ts:55](../../packages/admin/src/api.ts#L55) catches `fetch()` rejection but awaits `response.text()` outside the catch. The launch-code exchange has the same pattern. [useCall](../../packages/admin/src/render.tsx#L83) never reaches its done state when that promise rejects; bootstrap can fail before showing an error screen.
+[api.ts:55](../../packages/admin/src/api.ts#L55) catches `fetch()` rejection but awaits `response.text()` outside the catch. The launch-code exchange has the same pattern. [useCall](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/render.tsx#L83) never reaches its done state when that promise rejects; bootstrap can fail before showing an error screen.
 
 **Reproduced:** a response with received headers and a rejecting body caused `call()` to reject instead of returning a transport outcome.
 
@@ -196,7 +196,7 @@ Redaction runs in generate-mode [issue()](../../crates/airk-https/src/admin_plan
 
 ### R23. Generated certificate commands do not quote paths as literal shell data
 
-[agents.tsx:271](../../packages/admin/src/agents.tsx#L271) inserts the CA path into double-quoted PowerShell/POSIX commands. Dollar signs and backticks can expand or evaluate; POSIX quote characters can terminate the value. The nearby executable-helper path restrictions do not protect this separate CA path.
+[agents.tsx:271](https://github.com/iokaio/airk/blob/v1.9.0/packages/admin/src/agents.tsx#L271) inserts the CA path into double-quoted PowerShell/POSIX commands. Dollar signs and backticks can expand or evaluate; POSIX quote characters can terminate the value. The nearby executable-helper path restrictions do not protect this separate CA path.
 
 **Recommendation/test:** use correct shell-specific literal quoting and test round trips for spaces, apostrophes, dollar signs and backticks. Do not execute test substitutions. This is a command-generation defect, not a demonstrated attacker-controlled exploit. Source-confirmed.
 

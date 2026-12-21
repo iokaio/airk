@@ -1201,7 +1201,7 @@ pending.**
   A stale reply fails with `REQUEST_SUPERSEDED` or `STALE_BINDING`, so it cannot
   overwrite the results of a newer selection.
 - **Error classification**
-  ([`explorerErrors.ts`](../../packages/vscode/src/explorerErrors.ts)). Each error
+  ([`explorerErrors.ts`](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/explorerErrors.ts)). Each error
   code belongs to one plane: assistance, host, service or webview. Native codes
   are passed through only if they match `^[a-z0-9_]{1,128}$`. Unknown outcomes are
   shown as "do not assume the action had no effect".

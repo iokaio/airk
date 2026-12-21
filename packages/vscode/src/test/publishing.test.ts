@@ -52,6 +52,11 @@ test('invalid package inventory or channel cannot reach the publisher', () => {
     for (const paths of [null, [...packages, packages[0]], [packages[0], packages[0]], [1, 2, 3, 4]]) {
         assert.throws(() => runPublisher(paths, 'preview'), /Expected at most four verified, unpublished packages/);
     }
+    for (const base of ['verified/airk-1.10.0.vsix', 'verified\\airk-1.10.0.vsix']) {
+        for (const paths of [[base], [base, packages[0]]]) {
+            assert.throws(() => runPublisher(paths, 'stable'), /without a target platform is not published/);
+        }
+    }
     assert.throws(() => runPublisher(packages, 'other'), /Expected verified inventory and channel/);
 });
 

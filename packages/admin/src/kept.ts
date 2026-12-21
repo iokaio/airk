@@ -63,8 +63,11 @@ export function onLeftChanges(listener: () => void): () => void { listeners.add(
 
 export type Discarded = { drafts: boolean; /** What the changes without a known outcome were doing. */ unsure: readonly string[] };
 let discarded: Discarded = { drafts: false, unsure: [] };
+let signedIn = false;
 onSessionChange(session => {
-  if (session !== null) { discarded = { drafts: false, unsure: [] }; return; }
+  if (session !== null) { signedIn = session.kind === 'browser'; discarded = { drafts: false, unsure: [] }; return; }
+  // Nobody signs in to an editor. Its session ends when the service stops, and the same person goes on with the next one.
+  if (!signedIn) return;
   discarded = { drafts: discarded.drafts || drafts.size > 0, unsure: [...discarded.unsure, ...[...open].map(sent => sent.doing)] };
   drafts.clear(); open.clear(); left = [];
   tell();

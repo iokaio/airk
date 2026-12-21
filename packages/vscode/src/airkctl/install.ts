@@ -43,7 +43,7 @@ export interface InstallRecord {
     admin_assets: { inventory_sha256: string; bundle_sha256: string };
     locations: { program: string; data: string; state: string; cache: string; logs: string };
     signing: Signing;
-    installed_by: { operation_id: string; installer: 'inno' | 'dmg' | 'app_first_launch' | 'install_sh' | 'portable'; installed_unix_ms: number };
+    installed_by: { operation_id: string; installer: 'inno' | 'dmg' | 'app_first_launch' | 'install_sh'; installed_unix_ms: number };
 }
 
 const INCARNATION = /^[0-9a-f]{32}$/;
@@ -110,7 +110,7 @@ const RECORD = struct([
         macos: [['team_id', str]],
         linux: [['signed', bool], ['integrity', str]],
     })],
-    ['installed_by', struct([['operation_id', incarnation], ['installer', oneOf('inno', 'dmg', 'app_first_launch', 'install_sh', 'portable')], ['installed_unix_ms', u64]])],
+    ['installed_by', struct([['operation_id', incarnation], ['installer', oneOf('inno', 'dmg', 'app_first_launch', 'install_sh')], ['installed_unix_ms', u64]])],
 ]);
 
 /** Persisted bytes are one compact JSON line in declaration order, then a newline. */
@@ -181,13 +181,8 @@ export function decodeRecord(bytes: Buffer, pointer: InstallPointer): InstallRec
         throw new InstallRefusal('install_executable_outside_program');
     }
     const platform = record.signing.platform;
-    const portable = record.installed_by.installer === 'portable';
-    const [service, client] = platform === 'macos'
-        ? [portable ? 'runtime/AIRK.app/Contents/MacOS/airksvc' : 'AIRK.app/Contents/MacOS/airksvc',
-           portable ? 'runtime/AIRK.app/Contents/MacOS/airk' : 'AIRK.app/Contents/MacOS/airk']
-        : platform === 'windows'
-            ? [portable ? 'runtime/airksvc.exe' : 'service/airksvc.exe', portable ? 'runtime/airk.exe' : 'bin/airk.exe']
-            : [portable ? 'runtime/airksvc' : 'service/airksvc', portable ? 'runtime/airk' : 'bin/airk'];
+    const [service, client] = platform === 'macos' ? ['AIRK.app/Contents/MacOS/airksvc', 'AIRK.app/Contents/MacOS/airk']
+        : platform === 'windows' ? ['service/airksvc.exe', 'bin/airk.exe'] : ['service/airksvc', 'bin/airk'];
     if (record.executables.airk.path !== service || record.executables.airkctl.path !== client
         || record.executables.airk.sha256 === record.executables.airkctl.sha256) {
         throw new InstallRefusal('install_file_malformed', 'executable layout');

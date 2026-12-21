@@ -105,107 +105,19 @@ Use **Connect Coding Agent** after explicitly reviewing index setup and search s
 pwsh -NoProfile -File scripts/build-windows.ps1 -OpenReview
 ```
 
-This installs the generated VSIX in a separate extensions directory and opens a private VS Code profile with a copy of the public project-a fixture, its own native installation and separate index data. It does not install into or alter your normal profile. Grant the fixture workspace trust. Open **AIRK: Manage Indexes and Sources**, select its registered index, then try **Read progress**, **Pause indexing**, **Resume indexing** and **Queue reindex**.
+This installs the generated VSIX in a separate extensions directory and opens a private VS Code profile with a copy of the public project-a fixture. It does not install into or alter your normal profile. The extension looks for AIRK in your own user account, so the private window uses the AIRK that is installed there. To look at the views without it, set `airk.runtime.nativeExecution` to `false` in the private profile.
 
 To install the reviewed package into your normal profile later, use **Extensions: Install from VSIX** and choose the printed VSIX path. Installation is not performed in the normal profile by this script. VS Code skips a VSIX whose version is already installed, so a rebuilt package with an unchanged version looks installed while the old code keeps running. Use `scripts/install-local-vsix.ps1` (or `scripts/install-local-vsix.sh`) instead. It runs `code --install-extension <vsix> --force` and verifies that the installed code matches the VSIX. A forced reinstall is an update, not an uninstall, so AIRK's uninstall cleanup does not run. A running VS Code on Windows locks the installed folder, so close every VS Code window before a same-version reinstall; a higher version installs beside the running one without closing it. The 1.8.14 loader reloaded AIRK after detecting an extension replacement. A window still running an older extension needs VS Code to activate the new loader first; use **Restart Extensions** in VS Code’s Extensions pane for that one-time transition.
 
-## Automated packaged-editor smoke
-
-**Current implementation and acceptance (7 November 2026):** the native-enabled
-`check-native-editor.cjs` journeys now use **Search scope**, **Index library** and
-**Index sets**. The earlier saved-association/explicit-grant UI mismatch is a
-retained failed checkpoint, not the current implementation. The first migrated
-actual `same` run then failed because a native `SourceChangeBusy` response with
-one queued job was classified as `unexpected_service_response`. The host now
-validates that exact pre-insert refusal, preserves its complete body and reports
-queued/running work through `source_change_jobs_pending`, without replaying the
-mutation. Source regressions passed; a new native-enabled Mac GUI run with the
-corrected host is pending. Do not report the implemented journeys as passing
-current GUI acceptance before that complete run is collected.
-
-Before its first permanent exclusion review, the harness makes a bounded,
-read-only observation of the exact index/backing, service and worker generation
-until initial indexing is idle, with a **90-second deadline**. This is a dated
-qualification precondition, not permission to mutate or a retry of refused work.
-Native installer/client/MCP and bootstrap/tab checks retain their separate scope.
+## Check the packaged extension in VS Code
 
 ```powershell
 pwsh -NoProfile -File scripts/build-windows.ps1 -RunEditorTests
 ```
 
-The current test installs the verified VSIX into isolated profiles, using the
-installed editor and matching CLI. It reviews native index setup and a permanent
-exact `hidden.ts` exclusion, creates an index set with the current checkboxes,
-and explicitly applies a search choice before testing loopback HTTP MCP,
-citations and native isolation. The actual provider definition is checked against native connection information. Revocation requires the exact completed native index-set deletion and one retained-session call. A delivered typed refusal is retained in full; an empty connection reset counts only when paired with that completed native fence, never by itself. Only generated fixtures and private profiles
-are used; the normal user's settings are untouched.
+The build then installs its VSIX in private VS Code profiles and runs the cases `setup` and `update` of the [installed extension suite](../../scripts/integrated-suite/vscode-extension.md). These cases need no AIRK. They show private VS Code windows for a short time.
 
-A passing run of a matching fixture is isolated installed-VSIX acceptance. Marketplace, remote-host, upgrade/rollback and clean-machine qualification remain separate. It does not exercise any paid coding model. VS Code startup may show a temporary test window even though the process is launched with its console hidden.
-
-`-RunEditorTests -OpenReview` runs acceptance first, then opens a separate private profile for review. The review-dialog scenarios explicitly set `airk.cli.autoInstall: false` and select manual native indexing. Runtime onboarding and agent-entry migration are covered separately by `check-agent-install.cjs`. Opening a trusted folder does not create an index; this fixture must perform explicit reviewed setup and apply its search selection.
-
-## Installed extension and two-window qualification
-
-After packaging a verified VSIX and compiling the extension tests, run:
-
-```console
-node scripts/check-editor-windows.cjs "<Code.exe>" "<resources/app/out/cli.js>" "<verified Windows VSIX>"
-```
-
-Use the installed editor executable and its matching CLI script (the installed `bin/code.cmd` identifies the latter, which can be under a versioned directory). This test installs the VSIX and a tiny local test-driver extension into a fresh directory under ignored `artifacts/editor-qualification/`. Ordinary editor windows use private user profiles and an explicitly private shared-application-data directory. The driver is not shipped in AIRK packages. Only generated fictional workspaces are edited.
-
-The current scenario contracts are:
-
-- **same:** two windows share the existing native index, observe peer edits and
-  stage a real index-rename race. The stale reviewed request remains unapplied;
-  its exact retained intent and null native receipt are inspected without replay.
-- **different:** two windows use distinct indexes in the same private storage
-  root, observe edits and check positive/negative index isolation.
-- **multi:** two opened folders do not create or select both indexes. After an
-  explicit checkbox choice, a real reload must revalidate and restore the
-  **exact saved applied selector**, without widening it.
-- **usage:** scoped usage stays separate from explicit entire-index
-  administration; clearing one index's ledger preserves the other index and its
-  evidence scope.
-- **untrusted:** Restricted Mode rejects native handlers and leaves Indexing
-  controls disabled, with no advertised native evidence definitions or storage
-  creation.
-- **legacy:** requires the separately validated previous-version native fixture;
-  it is not qualified by a current-source mock, bootstrap check or merely
-  supplying an old VSIX.
-
-Trusted journeys review the exact source/storage binding, explicitly exclude
-`hidden.ts` through the permanent source-policy flow and check its read denial,
-path traversal refusal, citation hashes and complete advertised tool catalog.
-Deleting the selected **index set** must fence the already retained MCP session;
-EOF or a timeout is not native withdrawal proof. These checks replace the removed
-partial-grant/saved-association UI; they do not add grant controls back to the UI.
-
-Profiles use an explicitly private Code process and short canonical Unix paths
-where applicable, with shell integration disabled. Screenshots use loopback-only
-debugging; receipts retain extension-host process IDs and native install identity.
-Cleanup first closes fixture editors and obtains a qualified Stop for the exact
-owned namespace/runtime. Only newly created, exact-owned account uninstall
-receipts captured by the fixture may then be removed, with evidence retained.
-Unknown ownership, uncertain Stop or cleanup failures retain the files and
-profiles for inspection. This grants no authority to clean unrelated account
-receipts, change shell profiles or affect the user's normal installation.
-OS-native dialogs, external coding-agent approvals, Marketplace, upgrade/rollback
-and full remote/platform qualification remain separate.
-
-Installed runs explicitly launch the separate private driver through its own development path. VSIX installation creates an `extensions.json` registry, so copying the driver directory afterward does not register it. AIRK resolves from the verified installed VSIX directory; the driver is separate and is never shipped in the package. The receipt must report `staged: false` and every target window must report `installed: true`.
-
-Before the final packaging gate, the same harness accepts an allowlisted development stage. `package-extension.py --stage-only` writes its hashed stage receipt without creating a VSIX. Pass its `stage/` directory as the third argument to `check-native-editor.cjs`. This tests the staged runtime, while installed-VSIX acceptance remains a later distinct gate.
-
-On October 17, 2026, AIRK 1.1.1 passed all four scenarios in VS Code 1.142.0 on Windows, across six installed-editor windows. The verified VSIX SHA-256 was `4265b3f4a90a8e15a2357253204a68fd903f147a9c5448f411b98e7efbe77dee`. Both same-workspace windows reported the same collection ID; different-workspace windows reported distinct IDs and never returned the other collection's evidence. The multi-root storage change preserved the original index. The untrusted window launched no index and exposed no MCP definitions. Each window used a distinct private profile while sharing AIRK storage with its scenario peers; shared-profile settings synchronization was not tested.
-
-Repeating the earlier package exposed intermittent concurrent-start failures: a live collection writer incorrectly blocked the scheduled request, and quota accounting could fail when a managed temporary path disappeared during enumeration. The qualified package defers live-lock contention without losing the queued revision and tolerates disappearing managed entries while preserving growth reservations. Native regression tests cover both cases. Startup screenshot timing was also corrected in the harness so an untrusted window has time to create its webview content.
-
-The 1.1.3 harness also includes a `usage` scenario. It clicks the installed report's date selector, exports CSV and Markdown through VS Code's built-in simple file dialogs, imports a fictional measurement through preview/confirmation, enters model prices, toggles recording, opens two collection reports, cancels and confirms clearing, and rejects an old panel after a storage change. Native readback verifies the other collection's imported measurement survives and the source files/indexes remain intact. The untrusted scenario also rejects the reporting command. These test profiles select VS Code's simple dialogs; OS-native dialogs and a live trust-revocation/reload remain separate from these checks.
-
-To run just the reporting and untrusted scenarios, set `AIRK_EDITOR_SCENARIOS=usage,untrusted` in the harness process environment. The default names `same,different,multi,usage,untrusted`; the former `legacy` scenario was retired on 9 November 2026 (see below) and is now rejected as an unknown scenario. The test driver, fixtures, screenshots and receipts stay in the private qualification directory; none are packaged with the extension.
-
-On October 18, 2026, the final 1.1.3 candidate passed all five scenarios across seven installed VS Code 1.142.0 windows. See [1.1.3 validation](../releases/release-1.1.3.md#installed-vs-code-acceptance) for the package digest, reporting checks and qualification limits.
+With `-Airk`, `-DisposableInstallId` and `-Journey` it also runs `views`, `investigation` and `map-change` on a [disposable installation](testing/integrated-suite.md). The suite never uses your normal profile. A passing run says nothing about the Marketplace, a remote window or another platform.
 
 ## Troubleshooting
 
@@ -219,14 +131,6 @@ The pinned quick-status native smoke emits content-free attempt timing/outcome o
 - Index budget reached: manage unused collections or raise the machine-scoped soft budget, then Resume. Manual indexing intentionally overrides the soft limit.
 
 Hosted equivalents and credentials are described in [CI and builds](ci-and-builds.md).
-
-## Targeted local agent installer check
-
-Run `node scripts/check-agent-install.cjs <Code.exe> <new-vsix> <previous-vsix>` to test a running upgrade, or omit the previous VSIX to install the VSIX into an isolated editor profile with existing Codex, Claude Code and Copilot workspace entries. The check verifies automatic connection migration, preserved settings, repeat repair and a real MCP status handshake.
-
-In a fresh profile it first drives the actual **Set up AIRK on this computer?** review before waiting for native/MCP readiness: readiness intentionally waits for that decision. It captures the real dialog text and screenshot, checks the displayed version/source/storage and persistent effects, and verifies that no native installation, source index or agent-file migration exists before clicking **Set up**. The retained `setup-review.json`, `setup-review.txt` and `setup-review.png` record that boundary. Do not preseed an accepted decision or bypass the review merely to make the readiness wait pass. A previously accepted installation may instead report previous-version readiness, which is recorded separately. Installing the VSIX alone does not qualify this first-use boundary.
-
-It shuts down its private service and retains results under ignored `artifacts/editor-qualification/`. On Windows, compare the observed control directory and owned installation root using the same namespaced-path normalization before the containment check; ordinary `D:\...` and `\\?\D:\...` spellings must not falsely reject the same fixture. Keep the ownership check and shutdown-result assertion: a product assertion receipt alone does not prove successful harness cleanup. It does not change the normal editor profile or qualify replacement of already connected external agent processes.
 
 ### Native replacement of a 1.9 installation
 

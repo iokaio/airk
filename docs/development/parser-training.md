@@ -108,12 +108,12 @@ cargo build -p airk-cli --locked
 
 The installer can refuse the candidate. On success it preserves the previous asset/records and updates the embedded asset, manifest and Python/Rust inference goldens. It installs a suggestion-only model; it does not qualify or turn on learned automatic execution. Correct labels alone do not prove correct slots, scope, budgets, citations or safe compound-request handling. Changes to those runtime behaviors need native parser/plan tests as well as model measurements.
 
-For a changed installable build, assign a new model/campaign identity and synchronized application patch using [versioning](versioning.md); preserve previous reports, manifests and data identities. Rebuild the native runtime pair and extension, regenerate the version-bearing MCP template catalog, and run the applicable CONTRIBUTING checks. With its model/runtime and Node dependencies provisioned, the corresponding local commands are:
+For a changed installable build, assign a new model/campaign identity and synchronized application patch using [versioning](versioning.md); preserve previous reports, manifests and data identities. Rebuild the native runtime pair and extension, regenerate the version-bearing Help manifest, and run the applicable CONTRIBUTING checks. With its model/runtime and Node dependencies provisioned, the corresponding local commands are:
 
 ```console
 python scripts/build-service-runtime.py --destination target/service-runtime --profile debug
 node packages/vscode/node_modules/typescript/bin/tsc -p packages/vscode
-node packages/vscode/scripts/build-explorer.cjs --write-mcp-catalog
+node packages/vscode/scripts/build-views.cjs --write-help-manifest
 npm test --prefix packages/vscode
 python scripts/release-version.py check
 ```

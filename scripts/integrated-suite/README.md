@@ -32,14 +32,13 @@ Prepare the pinned Node dependencies under this directory and a Python environme
 | --- | --- |
 | `Invoke-IntegratedSuite.ps1` | Sections 1–4, 8 and 10. Set `-Version` and `-PredecessorVersion` explicitly. These sections need AIRK 1.10 or later. Section 10 replaces a 1.9 predecessor. It stops the predecessor, records its store with `store_census.py` and compares the files afterwards. It takes the predecessor as `-Version`, the new version as `-UpgradeVersion`, the signed installer with its digest and the reviewed payload-inventory digest. Supply `-DisposableInstallId` from the predecessor receipt when replacing an existing installation. For section 8 supply the current fixture install ID. |
 | `../ui-review/browser-journey.mjs` | The browser checks are one journey through the Workbench, Admin and Help against a private service. The [review README](../ui-review/README.md) gives the command. |
-| `Invoke-ExtensionSuite.ps1` | Supply the candidate VSIX and SHA-256, matching installed service version and, for upgrade coverage, the previous VSIX and digest. Cases 13.1–13.20 use private user data and extensions. Case 13.18 opens a fresh folder and requires the Restricted Mode indicator without a prompt. Record [13.12](vscode-extension.md#1312-browser-import-handoff) in the operator checklist. |
+| `Invoke-ExtensionSuite.ps1` | Supply the candidate VSIX and its SHA-256. The cases `setup` and `update` need nothing else. `views`, `investigation`, `map-change` and `upgrade` also need `-Airk`, `-DisposableInstallId` and `-Journey`, and `upgrade` the VSIX of an earlier release with its digest. [Cases and inputs](vscode-extension.md) |
 | `capture.py` | Generate four privacy-checked PNGs using the release screenshot runner. [Capture inputs and output filenames](../release-screenshots/README.md) |
 
-Editor cases 13.19 and 13.20 cover the two-project Can read review and the Connect Coding Agent confirmation. Both use disposable fixtures. Before confirming 13.20, the runner checks the installed command's reported targets inside the case workspace and private agent home. Cancel must preserve the bytes of both files. Case 13.16 also checks two windows on one private profile in a separate step.
 
 Run clean and forced exits separately. For a clean observation run 8.5 with 8.6 skipped. Repeat for 8.6 and `forced`, skipping 8.5. Skip the other section 8 lifecycle operations when collecting each observation.
 
-For the 1.8.232 rerun, the coordinator's private desktop lane allows visible windows, including two simultaneous private VS Code windows for 13.16 and the graphical installer journeys 15.1 and 15.4-gui.
+For the 1.8.232 rerun, the coordinator's private desktop lane allows visible windows, including private VS Code windows and the graphical installer journeys 15.1 and 15.4-gui.
 
 ## Keep-data removal, reinstall and copy-only setup
 

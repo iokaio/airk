@@ -40,12 +40,9 @@ function checkOperations() {
   const admin = new Set(
     table.operations.filter((row) => row.surfaces.includes('admin')).map((row) => row.operation),
   );
-  const used = [['../vscode/src/adminUiContract.ts', 'OPS'], ['src/operations.ts', 'CALLS']].flatMap(([file, table]) => {
-    const block = readFileSync(join(here, file), 'utf8').match(new RegExp(`export const ${table} = \\{([\\s\\S]*?)\\} as const;`));
-    const names = [...(block?.[1] ?? '').matchAll(/'([a-z_]+\.[a-z_]+)'/g)].map((m) => m[1]);
-    if (names.length === 0) throw new Error(`${file}: ${table} has no operations`);
-    return names;
-  });
+  const block = readFileSync(join(here, 'src/operations.ts'), 'utf8').match(/export const CALLS = \{([\s\S]*?)\} as const;/);
+  const used = [...(block?.[1] ?? '').matchAll(/'([a-z_]+\.[a-z_]+)'/g)].map((m) => m[1]);
+  if (used.length === 0) throw new Error('src/operations.ts: CALLS has no operations');
   const missing = used.filter((op) => !admin.has(op));
   if (missing.length > 0) {
     throw new Error(`operations without an admin surface in ${operationsFixture}: ${missing.join(', ')}`);

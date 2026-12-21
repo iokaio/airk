@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { mkdtemp, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-const { engineGuides, nativeHelpContent, sharedHelpManifest } = createRequire(import.meta.url)('../../vscode/scripts/build-explorer.cjs');
+const { engineGuides, nativeHelpContent, sharedHelpManifest } = createRequire(import.meta.url)('../../vscode/scripts/build-views.cjs');
 
 test('the bundled Help names no page or control of the retired Workbench', async () => {
   const manifest = JSON.parse(await readFile(new URL('../generated/help-manifest.json', import.meta.url), 'utf8'));
@@ -23,9 +23,8 @@ test('bold control names in Help exist in the AIRK surfaces', async () => {
       /\.[jt]sx?$/.test(file) && !/^(test|generated)[/\\]/.test(file));
     return (await Promise.all(files.map(file => readFile(new URL(file.replaceAll('\\', '/'), dir), 'utf8')))).join('\n');
   }));
-  // Both hosts render the shared Records page, which is maintained under admin.
-  const records = await readFile(new URL('../../admin/src/RecordsPage.tsx', import.meta.url), 'utf8');
-  const sources = { browser: admin + ui, 'VS Code': vscode + ui + records, both: admin + ui + vscode };
+  // The Admin tab of VS Code shows the pages of the browser.
+  const sources = { browser: admin + ui, 'VS Code': vscode + ui + admin, both: admin + ui + vscode };
   const external = new Set([
     // Controls of VS Code and of the operating system.
     'AIRK: Open Help', 'Extensions', 'Install from VSIX', 'Installed apps',

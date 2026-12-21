@@ -46,7 +46,7 @@ export function report(service: Service | null, folders: readonly Folder[], heal
 /** The sign-out of all browsers belongs to the shell, so that it goes on when the person leaves this page. */
 export type SignOutState = { state: 'none' | 'sent' | 'unsure'; send(): void; /** The person does not try again. */ clear(): void };
 
-export function Diagnostics({ catalog, health, reload, reloadHealth, epoch, checked, signOut }: { catalog: Catalog | null; health: ReadonlyMap<string, Health>; reload(): void; reloadHealth(): void; epoch: number; checked: string | null; signOut: SignOutState }): JSX.Element {
+export function Diagnostics({ catalog, health, reload, reloadHealth, epoch, checked, signOut }: { catalog: Catalog | null; health: ReadonlyMap<string, Health>; reload(): void; reloadHealth(): void; epoch: number; checked: string | null; signOut?: SignOutState }): JSX.Element {
   const service = useRead(readService, [epoch]);
   return <>
     <header class="page-head"><div><h2 tabIndex={-1}>Service and diagnostics</h2><p class="muted">Local settings for this account</p></div></header>
@@ -62,7 +62,7 @@ export function Diagnostics({ catalog, health, reload, reloadHealth, epoch, chec
     </section>
     <Logs />
     <Space />
-    {pageHost().kind === 'browser' && <SignOut {...signOut} />}
+    {signOut && <SignOut {...signOut} />}
     <footer class="page-foot"><span class="grow" /><CopyButton label="Copy diagnostics" text={() => report(service.value, catalog?.folders ?? [], health, navigator.userAgent)} /></footer>
   </>;
 }

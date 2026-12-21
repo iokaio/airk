@@ -40,7 +40,7 @@ Update the package roster and verify pair identity at the installed path. Preser
 | VSIX, hooks and Help | Update the universal VSIX bootstrap, verified installation discovery, signature/attestation checks, basename recognition, absolute hook registrations and session/Workbench launchers. The VSIX ships no native code and launches the verified installed `airk` independent of PATH. Regenerate public Help from `airk` and update native Help, docs and operator examples. |
 | CI, signing and receipts | Update Cargo target selectors, staging, portable manifests, installer and signing scripts, process-start inventory, CI/Docker selectors and producer/publication receipts. Verify exactly two executable roles and signed identities. Retain the lightweight dependency audit, matched-pair and version checks, service-down recovery, and PDF containment. Exercise scoring through all three interfaces and observe the single Qwen copy in the resident `airksvc`. |
 
-[VSIX bootstrap](../../../packages/vscode/src/airkctl/bootstrap/CONTRACT.md) · [Build and qualification](../../development/ci-and-builds.md)
+[VSIX bootstrap](https://github.com/iokaio/airk/blob/v1.9.0/packages/vscode/src/airkctl/bootstrap/CONTRACT.md) · [Build and qualification](../../development/ci-and-builds.md)
 
 ## Action map
 

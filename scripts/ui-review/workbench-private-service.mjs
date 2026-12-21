@@ -62,11 +62,16 @@ export async function privateService({ pair, root }) {
   /** An evidence read, with the members that the local HTTP route adds to what a page sends. */
   const evidence = body => request({ evidence_read: { request: { ...body, usage_client: 'unknown', read_attempt: attempt(body.operation.op === 'read' ? 5_000 : 120_000) } } });
   const locations = body => request({ location_tree: { request: { ...body, read_attempt: attempt(14_000) } } });
-  /** A command of the copied CLI against this service. Gives the JSON document that it prints. */
+  /** A command of the copied CLI against this service. Gives the data that it prints. */
   async function cli(...args) {
-    const { stdout } = await run(resolve(pair, 'airk.exe'), ['--service-runtime-dir', control, '--output', 'json', ...args],
-      { cwd: root, env: environment, windowsHide: true, maxBuffer: 1 << 24 });
-    return JSON.parse(stdout);
+    const { stdout } = await run(resolve(pair, 'airk.exe'), ['--service-runtime-dir', control, ...args, '--json'],
+      { cwd: root, env: environment, windowsHide: true, maxBuffer: 1 << 24 }).catch(error => { throw error.stdout ? Error(`airk ${args.join(' ')}: ${error.stdout}`) : error; });
+    return JSON.parse(stdout).data;
+  }
+  /** A change of the library: its preview, and then that same proposal. */
+  async function apply(...change) {
+    const { request_id: id } = await cli(...change, '--preview');
+    return cli(...change, '--apply', id);
   }
   /** Every row of one kind in the catalog. */
   async function rows(kind) {
@@ -76,7 +81,7 @@ export async function privateService({ pair, root }) {
   }
   /** Adds the folder `name` of `path`. Gives its row in the catalog. */
   async function add(name, path) {
-    await cli('--root', path, '--data-dir', join(at('data'), name.toLowerCase()), 'library', 'setup', '--name', name, '--watch', 'off', '--apply');
+    await apply('folder', 'add', path, '--name', name, '--storage', join(at('data'), name.toLowerCase()), '--watch', 'off');
     return (await rows('indexes')).find(row => row.name === name);
   }
   /** Indexes an added folder and waits for the end of the job. Gives the published revision. */
@@ -94,7 +99,7 @@ export async function privateService({ pair, root }) {
     return job.outcome.revision;
   }
   /** Saves a group of whole folders. */
-  const group = (name, folders) => cli('library', 'set-create', '--name', name, ...folders.flatMap(folder => ['--index', folder.id]), '--yes');
+  const group = (name, folders) => apply('group', 'create', name, ...folders.flatMap(folder => ['--member', folder.name]));
   async function stop() {
     if (child.exitCode === null) await request('shutdown', STOP_MS).catch(() => {});
     const gone = await Promise.race([ended, rest(STOP_MS).then(() => null)]);

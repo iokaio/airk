@@ -146,13 +146,7 @@ index, job and format-preservation checks.
 
 After replacement, Codex, Claude Code and VS Code clients require reviewed reconnection with fresh namespace authority; old grants and credentials are not transferred. Within a supported compatible line, owned connection configuration can be refreshed to the current HTTPS endpoint without silently widening scope. Unsupported client/trust combinations remain explicit refusals; serializer support alone does not qualify an installed client. Existing clients still need reconnection. Successful activation completes quietly. Once active, the 1.8.12 loader handles later detected installed-versus-running extension replacements automatically, disposing the old AIRK instance and reopening its single Explorer panel if open. An older loaded extension needs VS Code to activate the new loader first; use the **Restart Extensions** action in VS Code’s Extensions pane for that one-time transition. Runtime installation remains fenced while a mismatch is pending. Explorer dismissal preferences hide notices without changing those gates. A connection or cleanup problem offers one Review details action; per-file migration errors remain in the output. Copilot's AIRK server can be restarted in MCP controls. External agent sessions need their own restart. An editor reload is different from fully exiting VS Code when its extension manager rejects a same-version reinstall; AIRK cannot show a pre-install notification when its code has not run.
 
-Installer acceptance must include both a clean installation and an upgrade over the previous version while its editor and MCP clients are running. Use the isolated harness, retaining logs, process/runtime observations, notification screenshots and failures:
-
-```console
-node scripts/check-agent-install.cjs <Code.exe> <new-vsix> <previous-vsix>
-```
-
-The optional previous VSIX selects the running-upgrade scenario. Without it, the harness tests a clean install. Neither scenario modifies the normal editor profile or publishes artifacts. A passing local Windows check does not qualify other platforms or the entire release suite.
+Acceptance of the extension must include a fresh profile, an update while VS Code runs and the replacement of an earlier release. The [installed extension suite](../../scripts/integrated-suite/vscode-extension.md) covers them with the cases `setup`, `update` and `upgrade` in private profiles. A passing local Windows run does not qualify other platforms or the whole release.
 
 ## CI and release handoff
 

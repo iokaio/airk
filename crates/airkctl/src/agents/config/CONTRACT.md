@@ -14,8 +14,7 @@ detail naming U110, and `repair` strips those fields (and an unreferenced
 VS Code token input) while keeping every other field. Recognition applies in
 both scopes and the stale-credential status precedes every observation. The
 hand-reviewed `fixtures/split/agents/config_cases.json` pins these rules for
-this module and for the extension's removal-only recognizer
-(`packages/vscode/src/airkctl/agents/recognizer.ts`).
+this module. The VS Code extension has no recognizer of its own.
 
 The I2 Entry and its Agent, Scope, Class and Transport data live in
 `contract::agent_entry`, with their original decode/schema rules. This module
@@ -360,13 +359,11 @@ include it; recognition and removal are unchanged.
 | Duty | Surviving owner | Test |
 |---|---|---|
 | Recognise a pre-U110 entry carrying `Authorization: Bearer …`, `headersHelper`, `http_headers_helper` or `bearer_token_env_var` (including the retired `airk agents credential` and `airk runtime http-credential` helper forms) as `https_unknown_connection`, and let `repair` strip those fields | this module (`recognize`, `classify`, `edit`) | `agents::config::tests` (the config cases fixture) |
-| The same recognition in the extension's removal-only sweep | `packages/vscode/src/airkctl/agents/recognizer.ts` | `packages/vscode` `airkctlAgents` tests |
-| A pre-U110 VS Code entry whose `Bearer ${input:airkToken_<id>}` runs `airk.httpCredential` | `packages/vscode/src/airkctl/agents/index.ts` `inputCredential`: validates the old input and answers the fixed placeholder `airk-local-session`; nothing is read or issued and the endpoint strips the header | `airkctlAgents.test.ts` "credential input and the endpoint URL are strict" |
 
 `airk agents credential`, `info`, `verify`, `revoke`, `launch` and
 `default`, and `agents list --connection-id`, are removed; an old helper
-command that still names them fails, and `agents repair` (or the extension's
-Reconnect) rewrites the entry to the URL-only form.
+command that still names them fails, and `agents repair` rewrites the entry to
+the URL-only form.
 
 ## Plain-HTTP endpoints (23 November 2026, local trust plan C, change-log entry 71)
 
