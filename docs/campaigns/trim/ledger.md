@@ -1747,3 +1747,22 @@ Eight slices are active. None of the points below is compiled, reviewed or teste
 The owner answered both open questions on 20 December. 1.10.0 ships without importing data from an older portable copy. Writers run the tests of what they changed before they freeze, and nothing wider. All eight writers have the rules.
 
 **T07 r2.** The service half was reviewed CORRECT twice (seven blockers, then three points), and the native half is frozen (t07-r2-native.patch, F85F8027…7EA9) and under review. The service writer is assembling both. New in contract row 16, not landed: `member_unavailable` carries `cause: not_indexed` for the owner when a folder has no index yet. A resumed read with a member that did not answer is partial, with no rows and no token. **T09a** is frozen on the provisional T07 (t09a.patch, 7DCF0D34…8ABA) and under review. **T13** started, and VS Code Admin reuses the browser's Admin and Help pages. T14 removes the retired portable registration in a second patch after T08 lands.
+
+### Reviews and rulings of the night of 20 December (generation 11)
+
+Nothing landed in this period. Writers now run the tests of what they changed (Decision 188), on Windows only. The packets and full rulings are in the private run folder, P202.
+
+| Slice | Review outcome | Rulings that change the product or a contract |
+|---|---|---|
+| T07 | Native half corrected twice; own tests 261 of 261. A last patch with four corrections is under way, then the halves are joined | An agent's note about unsupported files never depends on files that are withheld from it. The private worker request carries who reads, set by the service |
+| T09a | Two reviews; four corrections remain | Solution files and Office locations are in this slice, as the approved design requires. An Office file is a place to look (`requirement_location` = `uninspected`) and never a requirement |
+| T12a | Twelve corrections | Lost access clears every pane at once. An exclusion that cannot be placed blocks the action and is never dropped. The kept view holds the question and choices only. The briefing is the service's first page of at most 4,096 bytes |
+| T14 | Eight corrections | `airk service repair` starts only an installer that it can authenticate for the installed version. Linux installers have no signature, so there the user supplies the published SHA-256. A setup review creates nothing |
+| T16a | Seven corrections | The skill catalog lives in `airk-core`, its source in top-level `skills/`. Indexed text is evidence and never an instruction. Limits on reads are hard |
+| T16b | Design accepted | The service may install, update and remove the released skills in the known personal folders, for an admitted browser session only. It never writes agent settings. Four Admin operations are new |
+| T08 2a | First stage frozen; own tests 606 of 609; review running | The editor session relays `EvidenceRead` and `LocationTree` as reads of the owner. A read ends when its caller closes the pipe |
+
+- **Sign-in tests:** three tests of the replacement of 1.9.201 fail because the fixture writes the task arguments without quotes. The real 1.9 task on this computer has them quoted, so the product is right. T14 corrects the fixture.
+- **Stale tests:** three tests in airk-store and airk-catalog-control have failed since T06b, T06c and T06d. The T07 native writer owns them.
+- **Ownership:** T13 owns the installed extension suite and the VS Code screenshots. T03c also removes the 1.9 editor types from the Admin contract. The product pages that still describe removed commands need a documentation slice after T08 and T12b.
+- **Agent runs:** the skills need 44 agent runs for one client and one run with all skills installed. The owner is asked first if they would use Claude.
