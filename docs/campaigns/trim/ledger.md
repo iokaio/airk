@@ -2072,3 +2072,15 @@ The packets and full rulings are in the private run folder, P202.
   - The PC ran out of memory during this gate, because WSL kept 88 GiB. That stopped the T15 writer once; its work was kept.
   - **For the final round:** `concurrent_source_publications_and_queries_preserve_project_evidence` failed because the ledger of storage use was busy, and a refresh gave up. Find out whether a user with a busy disk meets this, and whether the refresh is then repeated.
   - T03c stage 2 follows.
+
+### Agents connect over MCP, and the owner decides when AIRK starts (21 December, generation 17)
+
+- **T16c, stage 1, landed as f975a3cc0** (tree 46cf8b52, 227 paths, about 13,100 lines more and 8,700 fewer). It carries out Decision 190 in the command line.
+  - `airk mcp config`, `connect` and `disconnect` write only AIRK's own entry in the settings file of an agent program, after a review that shows the exact change. AIRK keeps no copy of the file, starts no agent program and stores nothing about one. A file that another program changes at the same moment keeps that change.
+  - `airk mcp test` checks a connection as the agent program would use it: the address, the two tools, a search and the opening of a citation. It names the step that failed and changes nothing.
+  - `airk service settings` shows and changes the start at sign-in and "keep running". With "keep running" off, the service ends when nobody uses it. An upgrade respects a service that the owner stopped.
+  - Three rounds of review by two Antigravity reviewers, one for the settings files and one for the service. Both accepted. The coordinator read the merge with t13n, T11 and T07.
+  - Gate of the coordinator: format, strict Clippy of the workspace, all test builds, `airk`, `airksvc`, `i4_console`, all script checks and eight Python test files pass. Libraries of the whole workspace: 4,811 tests, 10 failed: the six known ones of the kernel, two installer tests under load, and two tests of this slice that expected another spelling of a Windows path. Those two are corrected, and all 658 tests of `airkctl` and `airk-ipc` pass. Live tests: 119 run, 114 passed. Two of the other five passed alone.
+  - **Three live tests fail on the head before this landing too:** `airkctl_service_health_and_shutdown_print_what_airk_printed` expects protocol 2, and T07 raised it to 3; `trim_t02_windows_isolated_cli_and_agent_refusals` (known) stops at "refusals left filesystem effects"; `over_budget_document_stays_bounded_across_service_restart` waits 90 seconds for automatic work to settle. The last two may be faults of the product. A new small slice, S2, takes all three.
+  - Left for stage 2: the Admin page "Agent setup", and the text of `login_startup_ownership_unproven`, which loses what follows its colon.
+  - Open for the final round: macOS, installed upgrades and real agent programs. Linux was compiled and tested for the changed parts.
