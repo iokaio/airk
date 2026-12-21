@@ -382,3 +382,11 @@ The work is slice T06d. It starts after T06a and T06w land. T08 changes the defa
 
 - **Import of portable data.** 1.10.0 ships without "Import previous portable data" for a newly extracted ZIP copy of AIRK. A new copy starts with empty storage, the user approves folders again, and AIRK rebuilds the indexes. The old folder stays unchanged. The import is planned for the next release. No earlier 1.10 ZIP exists to import from, and Decision 176 already rebuilds 1.9 data.
 - **Tests by writers.** Before a freeze, a writer may run the tests that the slice added or changed, and existing tests of the functions it changed, selected by name. This amends Decision 187, under which writers ran none. No writer runs a whole crate suite, an installed journey or a platform campaign. Those stay in the final round, which still runs every owed test.
+
+## Decision 189 · The Trim branch is pushed after each milestone
+
+**Owner decision, 20 December 2026.** "Push on milestones to ensure nothing lost if hardware failed."
+
+- **What changes.** The coordinator pushes `feat/1.10-trim` to origin when a slice lands and its ledger entry is committed, without a force push. This replaces the push rule of Decision 187, which waited for the final round.
+- **What a push means.** It is a backup. It does not say that a phase or the final round passed. The branch has no pull request, so a push starts no CI.
+- **What does not change.** A pull request, a merge, a tag and a publication each need their own authorization. Private run state, packets and temporary files are never pushed.

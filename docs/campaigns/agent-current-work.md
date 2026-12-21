@@ -20,7 +20,7 @@ Keep the reviewed plan, linked specifications, mocks and generator together. The
 
 ## Authority and costs
 
-- The owner authorized one push of the current branch to share the plan and mocks on 19 December. This grants no ongoing push permission. Keep subsequent work local unless the owner extends the scope. A PR, merge, deployment, publication or announcement each needs explicit authorization.
+- Push `feat/1.10-trim` to origin after each landed milestone, so that a hardware failure loses nothing that has landed (Decision 189, 20 December). A pushed commit is a backup and not a passed phase. A PR, merge, tag, deployment, publication or announcement each needs separate authorization.
 - **No new spending is required for planning.** Earlier test budgets, purchased-credit permissions and vendor data grants do not carry over. For authorized execution, check [subscription and launcher status](../history/campaigns/bearing/subscription-dispatch.md#check-once-per-launch-environment), allowed data and coverage before using a seat. Use included capacity within that authority. Before using purchased credits, making a metered call or incurring another charge, check for a current Trim approval covering that cost. If none exists, explain the purpose and expected cost and obtain approval. Record the ceiling and actual usage in the ledger. Continue independent work within scope.
 - Keep credentials, private study material, indexed sources, live state and transcripts out of worker checkouts and packets. Confirm what each provider may receive before sharing. Forward evaluation uses only munarium, askthefiles and ServiceWire. Payments and Work are synthetic regression cases.
 
