@@ -1927,3 +1927,12 @@ The packets and full rulings are in the private run folder, P202.
 - **Freshness look, accepted:** right after a refresh, a reader could say `unknown`, or refuse with `selection_busy`, because the worker held the manifest lock alone while it wrote its receipt. The writers of receipts now share the lock with readers, and a read waits at most 250 ms. A second fault, a transaction inside a transaction, hid the state of a folder while its job ran. At a real service, 34 of 60 searches with a refresh had no freshness before, and none after.
 - **Found by that slice:** 45 tests of the service registry in airk-store fail on the branch without its change. Under Decision 188 each writer runs only its own tests, so no one saw it. The same writer corrects them now, with four tests of `deleted_source_recovery`.
 - **T15 started.** Its first step is a proposal for the names, inputs and reply sizes of the six tools, which the coordinator rules.
+
+### The freshness fix landed, and the shapes of T15 (21 December, generation 14)
+
+- **The freshness fix landed as 8f1562a8a** (t07-freshness-look, tree dc5c2150, 18 files). The workspace gate, 174 unit tests and 12 live tests pass on Windows on that tree. The coordinator read the whole patch; it had no Sol review, because it is a small correction with a measured cause.
+- **T15, ruled.** The six tools are `project_overview`, `search`, `read_source`, `map_change`, `related_code` and `airk_help`, with the argument names of `airk.cli/1` and the native reply without its read context. The catalog costs about 9,200 bytes.
+  - A reply has 16,384 bytes by default and at most 65,536. The design had 8,192, which is below the minimum of the native read and leaves a group of about 13 folders without an answer.
+  - `airk mcp call` uses a new closed pipe method, `AgentTool`, that always reads as an agent. `ToolSelection::Open` and `ToolsCatalog` go. `GET /api/v1/tools` becomes contract version 2 without aliases.
+  - `workspace` is no argument of a tool any more, and `/api/v1` honors `X-AIRK-Scope`. A configured scope that is wrong refuses and never falls back to another one. A name is resolved only among what agents may use, so a withheld namesake is not disclosed.
+- **T16b, CLI part:** `airk skills` is frozen on 39bd44912 and with Sol. It replaces `airk editor agents skills`.
