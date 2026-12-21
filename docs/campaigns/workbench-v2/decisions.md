@@ -417,3 +417,11 @@ T16c implements this, and T03c stage 2 removes the rest of the agent host. Until
 - **What AIRK counts.** Only calls that an agent makes to AIRK. The name comes from the call itself. AIRK starts, contacts and looks for no agent.
 - **What it stores, on this computer only.** The day, the name of the agent program from a closed list, the tool, the folder and the two counts. No question, path, file name, result or time of day. Counts end after 30 days, and purging a folder's index deletes its counts.
 - **What this replaces.** The retirement of the Usage page in the Trim plan. The old recorder with its estimates, baselines and diagnostics still goes (T03c stage 2), and the new count does not read its data. In Decision 190, "records nothing about one" now has this one exception.
+
+## Decision 192 · Sol writes and Antigravity reviews
+
+**Owner decision, 21 December 2026:** "We're burning tokens in Claude too fast. Move all pairs to Sol and Antigravity." This replaces "Opus writes and Sol reviews" in Decisions 181 and 187 for every slice that has not landed. The details below are the coordinator's.
+
+- **Who does what.** A Sol writer (`gpt-6.2-sol`, high effort) and an independent Antigravity reviewer (Gemini Neon, high effort) form each pair. Only the coordinator still runs on Claude.
+- **Slices in work.** The six Opus writers save their work as a local commit with a short handover file and stop. A fresh Sol continues in the same worktree. A Sol review that is already finished stays valid. Antigravity reads what comes after it.
+- **Unchanged.** Up to eight pairs, one source review for each slice, a security review where the brief asks for one, the compile gate, the limits of Decision 188 and the final test round.
