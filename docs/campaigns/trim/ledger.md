@@ -2131,3 +2131,14 @@ The packets and full rulings are in the private run folder, P202.
   - Replies of the old MCP tools no longer carry `request_id`. It was the recorder's own number, and only the removed feedback command read it.
   - The gate ran on T16b, S2 and T03c part 2 together: formatting, Clippy, the builds and all script checks pass. Library tests: 4,807 run, 3 failed. Live tests: 279 run, 3 failed. Five of these six pass when run alone. The sixth still asked for `request_id`; the coordinator corrected it and two leftovers after the gate, and all 216 airk-mcp library tests and its Clippy pass on the corrected commit. The 211 changed integration tests of the kernel and the store pass on the commit before that correction.
   - For the final round: `check-document-tables.py` and `check-storage-lifecycle.py` against a real service, and the test with a symbolic link on Linux and macOS.
+
+### Agents read through four scoped tools (21 December, generations 17 and 18)
+
+- **T15, stage 1, landed as ba2ed83b7** (tree 894e5886, 172 paths).
+  - Agents get `project_overview`, `search`, `read_source` and `airk_help` over `/mcp`, `/api/v1` and `airk mcp call`. The old tools are closed on every agent route. One entry serves all three and reads only what the owner made available to agents.
+  - A withheld place, a place that does not exist and a place in a folder that does not answer give one and the same refusal, with and without a page token. Three rounds of a security review by Antigravity led to this; the last one accepted. Two findings about the change map wait for stage 2, because no agent can reach it yet.
+  - `airk mcp test` now passes completely against the real service and opens a citation.
+  - The bundled skill guides name only these four tools until stage 2 brings `map_change` and `related_code`.
+  - The coordinator merged it with S2 and the end of the usage recorder (three small conflicts).
+  - Its gate on the landing stack found five test failures; the writer corrected the tests in 9735ea32e (refs/trim/t15-stack-fix), landed together with it. `airk mcp call` now needs `--input` and the agent catalog refuses a personal skill operation as `unknown_tool`; the Admin count drops the retired `tools.catalog` row (34 to 33); the Windows T02 journey shares the folder with agents before its refusals; an agent search over a folder whose worker cannot start reports partial coverage, and the native scoped window still gives `worker_start_exhausted`.
+  - Gate on the landing stack (724c17114): fmt, strict Clippy, builds and every script check pass; libraries 4,807 run, 3 failed; live 245 run, 8 failed (6 with os error 10048). On the landed commit with the fix, the three library tests and eleven live tests (T02, the exhausted worker, all agent_tools tests and browser evidence) pass alone, and fmt passes.
