@@ -1766,3 +1766,18 @@ Nothing landed in this period. Writers now run the tests of what they changed (D
 - **Stale tests:** three tests in airk-store and airk-catalog-control have failed since T06b, T06c and T06d. The T07 native writer owns them.
 - **Ownership:** T13 owns the installed extension suite and the VS Code screenshots. T03c also removes the 1.9 editor types from the Admin contract. The product pages that still describe removed commands need a documentation slice after T08 and T12b.
 - **Agent runs:** the skills need 44 agent runs for one client and one run with all skills installed. The owner is asked first if they would use Claude.
+
+### Reads while a folder is being indexed, and further reviews (20 December, generation 12)
+
+Nothing landed. The packets and full rulings are in the private run folder, P202.
+
+- **T07, reads no longer hold the index.** Tests of the joined service half showed that every search, read and folder tree of a folder was refused with `publication_busy` for as long as a scan of it ran, and that a scan could not start while a reply was being written. The cause was the custody of the publication that T06c correction 3 introduced and T07 extended. The approved design keeps the previous publication readable during a refresh, and `refreshing` could never have reached a reader. The coordinator's ruling replaces that correction: a reply is bound to access and names the publication it was read from; no read takes the writer lock. Row 15 changes when T07 lands. Sol confirmed the ruling with three corrections, all accepted in part or whole:
+  - Before the first byte, what an agent may read is compared again with what the read was admitted under. An invalidation between two writes was declined, because those rows were read while they were permitted.
+  - An agent gets `unsupported_format` for an exact file only when its selection is the whole folder and nothing in it is withheld. Otherwise two different refusals could show a change in a withheld area. This fault did not depend on the hold.
+  - A reply no longer says `current` when another publication was selected before the freshness was derived.
+- **T07 native-c:** accepted by Sol. One sentence of row 16 and one test with an injected clock follow in native-d.
+- **Retired test:** `schema_eleven_configuration_claim_and_completion_never_query_catalog_tables` in airk-store is removed in the T07 packet. It needs a registry format that no longer arises since T06c (Decision 180).
+- **T08 part 2a, stage 1:** Sol asked for seven corrections. Six are accepted. For the seventh, the service issues no approval of its own for a previewed change, because the user who holds the request ID can make the change directly. Instead, a saved receipt answers only for its own request, a replay returns the whole first answer, and an expired ID or another folder library gives a typed refusal. `airk index rebuild --preview` is added, as the design asks. Known limit: completion can take an option value for a subcommand when both are spelled alike.
+- **T16a:** corrected packet frozen (t16a-r1.patch, B76F588F…CA6C), last review running.
+- **T16b, stage 1:** the operation that installs, updates and removes skills is frozen with 29 tests and under security review. The second version of its interface is accepted.
+- **Blocker for the Linux part of the final round:** the WSL distribution Ubuntu-24.04 cannot start, `Wsl/Service/CreateInstance/MountVhd/HCS/E_ACCESSDENIED`, also from a verified shell of the owner's account. Its disk file belongs to `BUILTIN\Administrators`, and the account has only Modify. The owner was asked to change the permission.
