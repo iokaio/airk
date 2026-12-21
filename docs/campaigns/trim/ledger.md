@@ -2153,3 +2153,8 @@ The packets and full rulings are in the private run folder, P202.
   - The coordinator moved it onto T15 stage 1 with one conflict: the count of non-Admin operations in watch_state.rs is 27, the value T03c measured on a tree without `tools.catalog`.
   - For the documentation slice: README.md still names `find_code` and `related_code` below the tool table, and docs/ai/overview.md still says Workbench starts agent programs.
   - Gate on 1cbed6be4: fmt, strict Clippy, builds and every script check pass; libraries 4,742 of 4,742; live (all airk-cli and airkctl integration tests) 1,093 run, 12 failed. Eight pass alone (os error 10048). Two MCP refusal tests failed because the test helpers fall back to a native read for names outside the shrunken MCP list; the writer made them read the raw MCP reply (eabb52591, tests only; both pass alone). Two catalog_upgrade tests fail also on the landed head before T03c (T04c and T06c expectations); they are owned separately.
+
+### A predecessor's pending catalog upgrade (21 December, generation 18)
+
+- **Landed as 0efad7217** (tree 239fbde9, 3 paths). Two catalog_upgrade tests failed on the head since T04c and T06c. The service now refuses, before touching state, an in-place catalog upgrade left pending by an older AIRK and asks for fresh setup and rebuilt indexes; it reads the old owner record only to refuse. The deletion test now expects the fenced receipt that authority contract 1 gives, with restore still refused.
+  - Gate together with T15 stage 2 part A on ad2d58a77: fmt, Clippy, builds, all script and Python checks, 4,746 of 4,746 library tests; both catalog_upgrade tests pass. The 13 live failures of that run belong to part A, which waits.
