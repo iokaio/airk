@@ -68,6 +68,10 @@ pub(crate) fn adapters_exhausted() -> bool {
 
 /// What the watch of a path has open, compared with the directory it should.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only the Windows adapter can tell")
+)]
 pub(crate) enum Attachment {
     /// Exactly that directory.
     Attached,

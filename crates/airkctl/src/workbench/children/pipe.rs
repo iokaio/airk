@@ -6,7 +6,9 @@ use crate::contract::{
 };
 use crate::workbench::native::{ChildJob, member};
 use airk_ipc::endpoint::{self, Listener, NativePeer, read_message_limited, write_message_limited};
-use anyhow::{Result, ensure};
+use anyhow::Result;
+#[cfg(any(windows, all(test, target_os = "linux")))]
+use anyhow::ensure;
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     future::Future,

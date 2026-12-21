@@ -32,6 +32,7 @@ impl GrantedScope {
 pub(crate) struct LeaseRenewal {
     wake: std::sync::mpsc::Sender<RenewalWake>,
     thread: Option<std::thread::JoinHandle<()>>,
+    #[cfg(any(windows, test))]
     failure: std::sync::Arc<std::sync::Mutex<Option<crate::contract::ErrorLine>>>,
 }
 
@@ -132,10 +133,12 @@ impl LeaseRenewal {
         Ok(Self {
             wake,
             thread: Some(thread),
+            #[cfg(any(windows, test))]
             failure,
         })
     }
 
+    #[cfg(any(windows, test))]
     pub(crate) fn check(&self) -> Result<(), crate::contract::ErrorLine> {
         match self
             .failure

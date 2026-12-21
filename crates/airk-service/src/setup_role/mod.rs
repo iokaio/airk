@@ -281,7 +281,7 @@ pub async fn run(mut request: SetupRequest) -> Result<()> {
     result
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(windows, target_os = "macos")))]
 async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     // Retained setup journeys begin with an already assembled fixture request.
     run_with_placement(request, clock, None, false).await

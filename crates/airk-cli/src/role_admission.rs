@@ -39,6 +39,7 @@ pub const ROLES: [&str; 10] = [
 ];
 
 /// An admitted role with its verified-syntax inputs.
+#[allow(clippy::large_enum_variant, reason = "a process admits one role")]
 #[derive(Debug, PartialEq, Eq)]
 pub enum RoleRequest {
     ServiceDetached {
