@@ -5,7 +5,6 @@ use airk_core::agent_assist::{
         HookClient, PromptDetector, extract_prompt, extract_prompt_with_detectors, line_sha256,
     },
     session::{Policy, PromptFinish, PromptUpdate, TaskBoundary, TaskInstall},
-    tools::FindReply,
 };
 use std::fs;
 
@@ -299,51 +298,21 @@ fn repro_refuses_stale_unmatched_and_over_bound_evidence() {
 
 #[test]
 fn incomplete_search_cannot_nominate_a_unique_test() {
-    use airk_core::agent_assist::{
-        FileRole,
-        tools::{FindResult, LimitReached, Live},
-    };
+    use super::super::search::{FindReply, decode_reply, fixture as find};
+    use airk_core::agent_assist::tools::LimitReached;
 
-    let good = FindReply {
-        schema: FIND_SCHEMA.into(),
-        query: "Issue27".into(),
-        kind: Some(FindKind::Text),
-        revision: "airk-r1:fixture".into(),
-        outcome: Outcome::Found,
-        results: vec![FindResult {
-            path: TEST.into(),
-            line: 6,
-            kind: FindKind::Text,
-            role: FileRole::Test,
-            name: None,
-            range: None,
-            live: Live::Current,
-            uses: None,
-            first_uses: Vec::new(),
-            tests: Vec::new(),
-            syntax_kind: None,
-            signature: None,
-        }],
-        total: 1,
-        dropped: 0,
-        changed: Vec::new(),
-        limit_reached: None,
-        settings: None,
-    };
-    let paths = |reply: &FindReply| {
-        let result = json!({"content": [{
-            "type": "text",
-            "text": serde_json::to_string(reply).unwrap()
-        }]});
-        with_scan(|scan| {
-            candidates(
-                &ControlResponse::ToolResult { result },
-                Search::Test,
-                "Issue27",
-                scan,
-            )
-        })
-    };
+    let hit = find::hit(TEST, 6, "text", "tests", None, "matched");
+    let good = decode_reply(find::body(vec![hit], 1, Vec::new()), "Issue27").unwrap();
+    let paths = |reply: &FindReply| with_scan(|scan| nominated(reply, Search::Test, scan));
+    let body = find::body(
+        vec![find::hit(TEST, 6, "text", "tests", None, "matched")],
+        1,
+        Vec::new(),
+    );
+    assert_eq!(
+        with_scan(|scan| candidates(&find::response(&body), Search::Test, "Issue27", scan)),
+        Some(vec![TEST.to_owned()])
+    );
     assert_eq!(paths(&good).unwrap(), [TEST]);
     for reply in [
         FindReply {

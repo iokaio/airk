@@ -418,11 +418,9 @@ pub(super) fn read_summary(
 ) -> Result<String, super::ErrorLine> {
     use airk_core::{
         agent_assist::{
-            CoveringTests,
-            document::DocumentReply,
-            map::SessionMap,
-            tools::{FindReply, RelatedReply},
+            CoveringTests, document::DocumentReply, map::SessionMap, tools::RelatedReply,
         },
+        evidence_read::SearchOutput,
         workbench_records::reads::{TrailQueryOutcome, TrailQueryResult},
     };
     let mut text = String::new();
@@ -544,21 +542,29 @@ pub(super) fn read_summary(
             );
         }
         "find_code" => {
-            let reply: FindReply = read_body(body)?;
-            let _ = write!(text, "Code matches for {}", reply.query);
-            if reply.results.is_empty() {
+            let output: SearchOutput = read_body(&body["result"]["output"])?;
+            text.push_str("Code matches");
+            if output.results.is_empty() {
                 text.push_str("\nNo matching locations were returned.");
             }
-            for row in reply.results {
+            for row in output.results {
+                let _ = write!(text, "\n{}", row.path);
+                if let Some(airk_core::DocumentLocation::Lines { start, .. }) =
+                    row.citation.map(|citation| citation.location)
+                {
+                    let _ = write!(text, ":{start}");
+                }
                 let _ = write!(
                     text,
-                    "\n{}:{} · {}",
-                    row.path,
-                    row.line,
-                    row.name.as_deref().unwrap_or("Indexed location")
+                    " · {}",
+                    row.definition
+                        .map_or_else(|| "Indexed location".into(), |definition| definition.name)
                 );
             }
-            if reply.limit_reached.is_some() || reply.dropped > 0 {
+            if output.filtered.is_some_and(|notice| notice.hid_every_match) {
+                text.push_str("\nThe filters hid every match.");
+            }
+            if body["continuation"].is_string() || body["status"]["coverage"] != "complete" {
                 text.push_str("\nOnly part of the matching evidence was returned.");
             }
         }

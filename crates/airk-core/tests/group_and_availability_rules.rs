@@ -297,7 +297,8 @@ fn a_group_this_reader_cannot_apply_is_refused_whole_and_never_per_member() -> R
         ],
     );
     let set = saved(std::slice::from_ref(&plain));
-    let atoms = set.plain_atoms(&plain)?;
+    // The Workbench projection of a plain group (Decision 180 exception).
+    let atoms = set.subtree_atoms(&plain)?;
     assert_eq!(
         serde_json::to_value(&atoms.scope)?,
         json!([
@@ -314,7 +315,7 @@ fn a_group_this_reader_cannot_apply_is_refused_whole_and_never_per_member() -> R
         // Member 1 alone looks plain, and is still refused.
         for member in &members {
             assert!(
-                set.plain_atoms(member)
+                set.subtree_atoms(member)
                     .unwrap_err()
                     .is::<GroupFormUnavailable>()
             );
@@ -328,12 +329,55 @@ fn a_group_this_reader_cannot_apply_is_refused_whole_and_never_per_member() -> R
     broken.rules[0].review = Some(RuleReviewReason::LocationMissing);
     let set = saved(std::slice::from_ref(&broken));
     let refusal = set
-        .plain_atoms(&plain)
+        .subtree_atoms(&plain)
         .unwrap_err()
         .downcast::<GroupReviewRequired>()?;
     assert_eq!(refusal.rules.len(), 1);
     assert_eq!(refusal.rules[0].id, broken.rules[0].id);
     assert!(set.location_set(&[broken]).is_err());
+    Ok(())
+}
+
+/// Section 2: only a rule inside what the reader holds can hold a read for
+/// review, and a rule outside gives neither an arm nor an exclusion.
+#[test]
+fn a_rule_outside_what_the_reader_holds_never_refuses() -> Result<()> {
+    use RuleMode::{Exclude, Subtree};
+    let member = |folder: &str, rules: Vec<GroupRule>| GroupMember {
+        project_id: group("7"),
+        index_id: index(folder),
+        revision: CatalogRevision::INITIAL,
+        rules,
+    };
+    let mut members = [
+        member("1", vec![rule(Subtree, at("1", "3", "apps"))]),
+        member(
+            "2",
+            vec![
+                rule(Subtree, at("2", "5", "")),
+                rule(Exclude, at("2", "5", "drafts")),
+            ],
+        ),
+    ];
+    members[1].rules[0].review = Some(RuleReviewReason::LocationMissing);
+    let set = saved(&members);
+    let first = |rule: &GroupRule| rule.at.index_id == index("1");
+    let held = set.location_set_within(&members, first)?;
+    assert_eq!(held.include.len(), 1);
+    assert_eq!(held.include[0].at, at("1", "3", "apps"));
+    assert_eq!(held.exclude, []);
+    let refusal = set
+        .location_set_within(&members, |rule| !first(rule))
+        .unwrap_err()
+        .downcast::<GroupReviewRequired>()?;
+    assert_eq!(refusal.rules.len(), 1);
+    assert_eq!(refusal.rules[0].id, members[1].rules[0].id);
+    // The rule beside it, which needs no review, refuses nothing.
+    let drafts = set.location_set_within(&members, |rule| rule.mode == Exclude)?;
+    assert_eq!(drafts.include, []);
+    assert_eq!(drafts.exclude, [at("2", "5", "drafts")]);
+    // An incomplete roster is refused, whatever the reader holds.
+    assert!(set.location_set_within(&members[..1], first).is_err());
     Ok(())
 }
 

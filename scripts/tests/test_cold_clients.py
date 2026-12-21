@@ -32,7 +32,8 @@ class Network:
     def api_read(self, name, arguments):
         self.fixture.calls.append('api_read')
         assert name == 'index_status' and arguments == {'index_ids': ['index']}
-        body = {'error': {'code': self.fixture.loopback_code}}
+        code = self.fixture.loopback_code
+        body = {'error': {'code': code, 'message': f'Open read refused: {code}.'}}
         return {'isError': True, 'content': [{'type': 'text', 'text': json.dumps(body)}],
                 'structuredContent': body}
     def read_status(self, name, arguments):

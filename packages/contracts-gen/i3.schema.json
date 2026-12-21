@@ -190,7 +190,6 @@
     },
     "AgentCodeOperation": {
       "enum": [
-        "find_code",
         "related_code"
       ],
       "type": "string"

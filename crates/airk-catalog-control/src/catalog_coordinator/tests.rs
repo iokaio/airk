@@ -6,6 +6,7 @@ use airk_core::{
     index_catalog::{CatalogRevision, QueryProjectId},
     service::RequestKey,
 };
+use airk_store::service::registry::catalog::operations::FencePrepareRejected;
 use anyhow::Context;
 use rusqlite::{Connection, params};
 
@@ -407,23 +408,41 @@ fn fixture() -> Result<(
     Ok((root, registry, request, digest, gate))
 }
 
-#[test]
-fn actual_receipt_capacity_rejection_reconciles_absence_and_reopens_without_native_effects()
--> Result<()> {
-    let (root, mut registry, request, preview, gate) = fixture()?;
-    let sql = Connection::open(root.path().join("service-1.4.sqlite3"))?;
-    for n in 0..1023u64 {
-        sql.execute(
+/// Fill the receipt table to its capacity of 1,024, whatever the fixture has
+/// already saved, so that the next receipt is the first one refused.
+fn fill_receipts(root: &PrivateRuntimeFixture) -> Result<()> {
+    const CAPACITY: i64 = 1024;
+    let mut sql = Connection::open(root.path().join("service-1.4.sqlite3"))?;
+    let transaction = sql.transaction()?;
+    let saved: i64 =
+        transaction.query_row("SELECT count(*) FROM index_operation_receipts", [], |row| {
+            row.get(0)
+        })?;
+    ensure!(
+        (1..CAPACITY).contains(&saved),
+        "the fixture saved {saved} receipts"
+    );
+    for n in saved..CAPACITY {
+        transaction.execute(
             "INSERT INTO index_operation_receipts VALUES(?1,'capacity_fixture','saved',1,?2)",
             params![format!("ffffffffffffffff{n:016x}"), b"fixture".as_slice()],
         )?;
     }
+    transaction.commit()?;
+    Ok(())
+}
+
+#[test]
+fn actual_receipt_capacity_rejection_reconciles_absence_and_reopens_without_native_effects()
+-> Result<()> {
+    let (root, mut registry, request, preview, gate) = fixture()?;
+    fill_receipts(&root)?;
     let mut coordinator = CatalogCoordinator::new(gate.clone(), NoTargets { gate: gate.clone() })?;
     let error = coordinator
         .apply_fenced(&mut registry, &request, preview)
         .err()
         .context("capacity must refuse")?;
-    assert!(error.downcast_ref::<airk_store::service::registry::catalog::operations::FencePrepareRejected>().is_some());
+    assert_eq!(error.downcast_ref(), Some(&FencePrepareRejected::Capacity));
     assert!(registry.catalog_pending_fence()?.is_none());
     gate.begin_issue(request.key.namespace, request.expected_catalog_revision)?;
     assert_eq!(
@@ -643,7 +662,7 @@ fn independent_pending_setup_does_not_wedge_unaffected_issuance_after_prepare_re
     let project = QueryProjectId::from_identity(Incarnation::from_bytes([52; 16]));
     let source_id = SourceRootId::from_identity(Incarnation::from_bytes([53; 16]));
     let authority = SelectionReadAuthority {
-        schema: 1,
+        schema: 2,
         backing: backing.binding,
         index_id: index,
         project_ids: vec![project],
@@ -654,14 +673,18 @@ fn independent_pending_setup_does_not_wedge_unaffected_issuance_after_prepare_re
             scope_identity: Sha256Digest::from_bytes([54; 32]),
             catalog_revision: request.expected_catalog_revision,
         },
-        atoms: vec![(
+        arms: vec![(
             project,
-            ScopeAtom {
+            airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                index_id: index,
                 source_root_id: source_id,
-                kind: PathScope::Subtree,
                 path: String::new(),
-            },
+            }),
         )],
+        exclude: Vec::new(),
+        withheld: Vec::new(),
+        availability_revision: None,
+        scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
         sources: vec![SourceDescriptor {
             source_root_id: source_id,
             original_root: available_root,

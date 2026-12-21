@@ -12,7 +12,7 @@ pub use crate::service_records::{
     RegisteredProject, RequestKey, WorkerIdentity,
 };
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 pub const MAX_FRAME_BYTES: usize = 65_536;
 /// The worker query reply frame that carries a Parse result: the hard plan
 /// output bound its validation enforces (524,288 bytes) plus the same 16 KiB
@@ -31,6 +31,19 @@ pub fn query_reply_frame(tool: &str) -> usize {
         MAX_PARSE_REPLY_FRAME_BYTES
     } else {
         MAX_FRAME_BYTES
+    }
+}
+
+/// The private frame of one native read's reply, for the worker that writes it
+/// and the client that reads it. One folder's part of an evidence read or of a
+/// tree has its own; every other native reply keeps the standard frame.
+pub fn native_reply_frame(read: &crate::native_reads::NativeRead) -> usize {
+    use crate::native_reads::NativeRead;
+    match read {
+        NativeRead::EvidenceRead(_) | NativeRead::LocationTree(_) => {
+            crate::evidence_read::MEMBER_REPLY_FRAME_BYTES
+        }
+        _ => MAX_FRAME_BYTES,
     }
 }
 
@@ -367,6 +380,13 @@ pub enum ControlMethod {
     LocationTree {
         request: Box<crate::location_tree::LocationTreeRequest>,
     },
+    /// The one typed evidence read (protocol 3). Only a direct connection on
+    /// the protected pipe may name a base, and it reads as the owner. Request
+    /// budget [`MAX_TOOLS_CALL_REQUEST_BYTES`], response budget
+    /// [`MAX_TOOLS_CALL_RESPONSE_BYTES`].
+    EvidenceRead {
+        request: Box<crate::evidence_read::EvidenceReadRequest>,
+    },
     /// M19 (U85): stop or restart this service through its lifecycle ledger.
     /// The service records the request, answers `LifecycleAccepted`, then
     /// drains and exits; the caller observes `process_id` exit and, for a
@@ -605,6 +625,7 @@ impl ControlMethod {
             Self::ToolsCatalog { .. }
             | Self::ToolsCall { .. }
             | Self::LocationTree { .. }
+            | Self::EvidenceRead { .. }
             | Self::Lifecycle { .. }
             | Self::LifecycleStatus
             | Self::RecordClientError { .. }
@@ -941,9 +962,9 @@ impl ControlMethod {
                 crate::native_admin::CHUNK_FRAME_BYTES
             }
             Self::ToolsCatalog { .. } => MAX_TOOLS_CATALOG_RESPONSE_BYTES,
-            Self::ToolsCall { .. } | Self::WorkbenchRecordsOwner { .. } => {
-                MAX_TOOLS_CALL_RESPONSE_BYTES
-            }
+            Self::ToolsCall { .. }
+            | Self::EvidenceRead { .. }
+            | Self::WorkbenchRecordsOwner { .. } => MAX_TOOLS_CALL_RESPONSE_BYTES,
             Self::LocationTree { .. } => MAX_LOCATION_TREE_RESPONSE_BYTES,
             Self::CatalogPreview { .. } => MAX_CATALOG_PREVIEW_RESPONSE_BYTES,
             Self::UsageDocument { .. } => MAX_USAGE_DOCUMENT_RESPONSE_BYTES,
@@ -958,7 +979,9 @@ impl ControlMethod {
         match self {
             Self::AdminNativeCall { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             // JSON escaping can grow the 16 KiB input; M3's budget covers it.
-            Self::ToolsCall { .. } | Self::RecordClientError { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
+            Self::ToolsCall { .. } | Self::EvidenceRead { .. } | Self::RecordClientError { .. } => {
+                MAX_TOOLS_CALL_REQUEST_BYTES
+            }
             Self::AgentHookPromptContext { .. } => 32 * 1024,
             _ => MAX_FRAME_BYTES,
         }
@@ -1167,6 +1190,16 @@ pub enum ControlResponse {
     /// One authorized page of the folder tree.
     LocationTree {
         reply: Box<crate::location_tree::LocationTreeReply>,
+    },
+    /// One evidence read: its status, the operation's output, the next page
+    /// and the context that later pages send back.
+    EvidenceRead {
+        reply: Box<crate::evidence_read::EvidenceReadReply>,
+    },
+    /// A refused or failed evidence read. It carries a context and details
+    /// only while the caller may still see them.
+    EvidenceReadFailed {
+        error: Box<crate::evidence_read::EvidenceReadError>,
     },
     CatalogPreview {
         preview: crate::catalog_management::CatalogPreview,

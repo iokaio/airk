@@ -601,7 +601,7 @@ impl ImplicitScope {
         self,
         cx: &mut Context,
         tool: &str,
-        mut arguments: Map<String, Value>,
+        arguments: Map<String, Value>,
         projection: ReadProjection<'_>,
     ) -> u8 {
         match self {
@@ -611,31 +611,19 @@ impl ImplicitScope {
                 instance,
                 workspace,
                 ..
-            } => {
-                // Find has a canonical combined code-evidence projection even
-                // when the open default selects a single index.
-                if airk_core::tool_names::operation(tool) == "find_code" {
-                    arguments
-                        .entry("project_ids")
-                        .or_insert_with(|| Value::Array(vec![]));
-                    arguments
-                        .entry("member_availability")
-                        .or_insert(Value::String("report".into()));
-                }
-                super::call_resolved_at(
-                    cx,
-                    control,
-                    ToolSelection::Open {
-                        index_ids: vec![],
-                        index_set_ids: vec![],
-                        workspace: Some(workspace),
-                    },
-                    tool.into(),
-                    arguments,
-                    projection,
-                    Some(instance),
-                )
-            }
+            } => super::call_resolved_at(
+                cx,
+                control,
+                ToolSelection::Open {
+                    index_ids: vec![],
+                    index_set_ids: vec![],
+                    workspace: Some(workspace),
+                },
+                tool.into(),
+                arguments,
+                projection,
+                Some(instance),
+            ),
         }
     }
 }

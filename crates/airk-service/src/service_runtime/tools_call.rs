@@ -25,6 +25,8 @@ mod impact;
 /// Decode a supplied original parent before any scope/backend work. None is
 /// the current standalone default, minted once here rather than after selection.
 /// Both are held to the tool's ceiling: Answer's 605 s, 125 s for the others.
+/// Find and Read end at their operation's own limit, which is the deadline of
+/// the whole call: its admission, its read and the outer writer.
 pub(super) fn read_context(
     tool: &str,
     attempt: Option<airk_core::read_attempt::ReadAttemptBudget>,
@@ -32,7 +34,8 @@ pub(super) fn read_context(
     let context = match attempt {
         Some(attempt) => airk_host::read_attempt::decode_for_tool(attempt, tool)?,
         None => ReadAttemptContext::for_standalone_tools_call(tool, Default::default()),
-    };
+    }
+    .within_operation(tool);
     require_live(&context)?;
     Ok(context)
 }
@@ -147,6 +150,13 @@ pub(super) async fn window_response(
     if let Err(error) = require_live(&context) {
         return (failed(&error), None);
     }
+    // The deadline that ends the hold ends the admission below too.
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let _ = super::evidence_read::delivery_gate::hold(
+        super::evidence_read::delivery_gate::Step::Window,
+        &context,
+    )
+    .await;
     let control = state.control_root.clone();
     let (resolved, dropped) = super::window_plane::read_unlocked(
         &state.windows,
@@ -296,19 +306,50 @@ pub(super) async fn selection_read(
         };
         return super::workbench_reads::call(state, admitted, tool, arguments, context).await;
     }
-    if matches!(
-        airk_core::tool_names::operation(&tool),
-        "search" | "find_code"
-    ) {
+    if airk_core::tool_names::operation(&tool) == "search" {
         super::source_delivery::retain_selection(state, &context, grant.selection_ref)
             .map_err(SelectionRead::Failed)?;
     }
+    // Find and Read run on the one executor as the owner, inside the grant
+    // and under its custody: its groups' rules within the folders it names,
+    // or those folders whole.
+    if super::evidence_read::is_tool(&tool) {
+        super::source_delivery::retain_selection(state, &context, grant.selection_ref)
+            .map_err(SelectionRead::Failed)?;
+        let selection = &grant.selection;
+        let held = if selection.project_ids.is_empty() {
+            super::evidence_read::Held::new(
+                airk_kernel::location_resolution::BaseChoice {
+                    folders: selection.index_ids.clone(),
+                    groups: Vec::new(),
+                },
+                None,
+                grant.selection_ref,
+            )
+        } else {
+            super::evidence_read::Held::new(
+                airk_kernel::location_resolution::BaseChoice {
+                    folders: Vec::new(),
+                    groups: selection.project_ids.clone(),
+                },
+                Some(selection.index_ids.clone()),
+                grant.selection_ref,
+            )
+        };
+        return Ok(super::evidence_read::tool(
+            state,
+            held,
+            airk_core::read_scope::ReadAudience::Owner,
+            &tool,
+            arguments,
+            mode,
+            client,
+            context,
+        )
+        .await);
+    }
     let (backend, arguments) = match grant.selection.index_ids.as_slice() {
-        [index_id]
-            if !uses_combined_arguments(&tool, &arguments)
-                && airk_core::tool_names::operation(&tool)
-                    != airk_core::agent_assist::document::TOOL =>
-        {
+        [index_id] if !uses_combined_arguments(&tool, &arguments) => {
             if matches!(
                 airk_core::tool_names::operation(&tool),
                 "status" | "diagnostics"
@@ -575,7 +616,9 @@ pub(super) async fn single_selection_backend(
 
 /// For indexes.status only, borrow the existing whole-index reader under an
 /// independent, request-local lease. The original Admin grant still guards
-/// the HTTP delivery and is never used to authorize a different read.
+/// the HTTP delivery and is never used to authorize a different read. The
+/// folder is resolved for its owner, because a person sees the status of a
+/// folder whether or not agents may read it.
 pub(super) async fn admin_index_status(
     state: &Arc<super::State>,
     grant: &SelectionGrant,
@@ -595,6 +638,11 @@ pub(super) async fn admin_index_status(
         .map_err(setup_refusal)?;
     let namespace = grant.selection.namespace;
     let revision = grant.selection_ref.catalog_revision;
+    let listing = super::open_reads::listing_before_query(state, true).await?;
+    if listing.namespace != namespace || listing.revision != Some(revision) {
+        return Err(setup_refusal(ScopeReadRefused.into()));
+    }
+    let member = owner_folder(&listing, *index)?;
     let identity = super::agent_plane::open_scope_identity(namespace, revision, &[*index])
         .map_err(SelectionRead::Failed)?;
     let reference = SelectionScopeRef {
@@ -615,11 +663,12 @@ pub(super) async fn admin_index_status(
             nonce: reference.grant_nonce,
         }))
         .map_err(SelectionRead::Failed)?;
-    let backend = open_single_backend(
+    let backend = folder_backend(
         state,
         reference,
         namespace,
         *index,
+        Some(member),
         airk_core::usage::ClientFamily::Unknown,
     )
     .await?;
@@ -631,6 +680,44 @@ pub(super) async fn admin_index_status(
         context,
     )
     .await
+}
+
+/// A resolved selection of one folder and the digest of the read's scope.
+type Member = (
+    airk_core::scoped_reads::MemberSelection,
+    airk_core::identity::Sha256Digest,
+);
+
+/// One whole folder as its owner reads it.
+fn owner_folder(
+    listing: &airk_core::agent_scope::CatalogListing,
+    index: airk_core::index_catalog::IndexId,
+) -> std::result::Result<Member, SelectionRead> {
+    use airk_kernel::location_resolution::{
+        BaseChoice, Proofs, ReadSelection, Step, Target, Within,
+    };
+    let refused = || setup_refusal(airk_core::scoped_reads::ScopeReadRefused.into());
+    let selection = ReadSelection {
+        listing,
+        base: &BaseChoice {
+            folders: vec![index],
+            groups: Vec::new(),
+        },
+        within: Within::default(),
+        audience: airk_core::read_scope::ReadAudience::Owner,
+        availability: None,
+        request: &airk_core::location_selection::LocationRequest::default(),
+        target: Target::Selection,
+    };
+    // Without a typed location nothing has to be proved.
+    let Ok(Step::Done(resolution)) = selection.step(&Proofs::default()) else {
+        return Err(refused());
+    };
+    let scope = resolution.scope.digest().map_err(SelectionRead::Failed)?;
+    resolution
+        .member(index)
+        .map(|read| (read.base.clone(), scope))
+        .ok_or_else(refused)
 }
 
 struct IndexStatusLease {
@@ -647,20 +734,22 @@ impl Drop for IndexStatusLease {
     }
 }
 
-/// U105/U106(d): one whole index of an open agent read through the same
-/// selection backend. `selection_ref` is the agent plane's live lease; every
-/// connect and reconnect re-runs the in-process open admission (exact
-/// revision, live agent nonce, whole-index authority build). The session's
-/// selection names the one index and no project.
-pub(super) async fn open_single_backend(
+/// U105/U106(d): one index of an open read through the same selection backend,
+/// whole or as far as `member` resolves it ([`open_folder_session`]).
+/// `selection_ref` is the agent plane's live lease; every connect and reconnect
+/// re-runs the in-process open admission (exact revision, live agent nonce,
+/// authority build). The session's selection names the one index and no
+/// project.
+pub(super) async fn folder_backend(
     state: &Arc<super::State>,
     selection_ref: airk_core::scoped_reads::SelectionScopeRef,
     namespace: airk_core::identity::Incarnation,
     index_id: airk_core::index_catalog::IndexId,
+    member: Option<Member>,
     client: airk_core::usage::ClientFamily,
 ) -> std::result::Result<Arc<dyn RemoteTools>, SelectionRead> {
     let (session, registration) =
-        open_folder_session(state, selection_ref, namespace, index_id, client).await?;
+        open_folder_session(state, selection_ref, namespace, index_id, member, client).await?;
     project_backend(
         session,
         registration.binding.to_string(),
@@ -669,12 +758,15 @@ pub(super) async fn open_single_backend(
     .map_err(SelectionRead::Failed)
 }
 
-/// The session itself, for a typed native read that is no MCP tool.
+/// The session itself, for a typed native read that is no MCP tool. `member`
+/// is the executor's resolved selection of this folder with its scope digest;
+/// without it the session reads every enabled root less the agent denials.
 pub(super) async fn open_folder_session(
     state: &Arc<super::State>,
     selection_ref: airk_core::scoped_reads::SelectionScopeRef,
     namespace: airk_core::identity::Incarnation,
     index_id: airk_core::index_catalog::IndexId,
+    member: Option<Member>,
     client: airk_core::usage::ClientFamily,
 ) -> std::result::Result<
     (
@@ -695,6 +787,7 @@ pub(super) async fn open_folder_session(
         selection_ref,
         namespace,
         index_id,
+        member,
     };
     let owner = Arc::clone(state);
     let connect: airk_frontend::project_client::SelectionConnector = Arc::new(

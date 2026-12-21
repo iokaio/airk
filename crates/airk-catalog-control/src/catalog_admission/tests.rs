@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use airk_core::{index_catalog::*, scoped_reads::SourceDescriptor, service::ProjectBinding};
+use airk_core::{
+    index_catalog::*,
+    scoped_reads::{MemberSelection, ReadArm, SourceDescriptor},
+    service::ProjectBinding,
+};
 
 fn trim_request(namespace: Incarnation, authority: &Base) -> Result<CatalogRequest> {
     use airk_core::{
@@ -397,7 +401,7 @@ struct Base {
     index_id: IndexId,
     project_ids: Vec<QueryProjectId>,
     project_id: QueryProjectId,
-    atoms: Vec<ScopeAtom>,
+    arms: Vec<ReadArm>,
     sources: Vec<SourceDescriptor>,
 }
 fn fixture(root: &str) -> (NativeCatalogAdmission, WorkerIdentity, Base, Incarnation) {
@@ -416,11 +420,7 @@ fn fixture(root: &str) -> (NativeCatalogAdmission, WorkerIdentity, Base, Incarna
         index_id,
         project_ids: vec![project_id],
         project_id,
-        atoms: vec![ScopeAtom {
-            source_root_id: source,
-            kind: PathScope::Subtree,
-            path: String::new(),
-        }],
+        arms: MemberSelection::whole(index_id, [source]).arms,
         sources: vec![SourceDescriptor {
             source_root_id: source,
             original_root: root.into(),
@@ -464,16 +464,20 @@ fn selection_ref(service: Incarnation, nonce: u8) -> SelectionScopeRef {
 /// The selection authority over the catalog fixture's current membership.
 fn selection_authority(authority: &Base, selection: SelectionScopeRef) -> SelectionReadAuthority {
     SelectionReadAuthority {
-        schema: 1,
+        schema: 2,
         backing: authority.backing,
         index_id: authority.index_id,
         project_ids: authority.project_ids.clone(),
         selection,
-        atoms: authority
-            .atoms
+        arms: authority
+            .arms
             .iter()
-            .map(|atom| (authority.project_id, atom.clone()))
+            .map(|arm| (authority.project_id, arm.clone()))
             .collect(),
+        exclude: Vec::new(),
+        withheld: Vec::new(),
+        availability_revision: None,
+        scope: Sha256Digest::from_bytes([0x34; 32]),
         sources: authority.sources.clone(),
         membership_revisions: vec![(authority.project_id, CatalogRevision::INITIAL)],
         source_revision: CatalogRevision::INITIAL,
@@ -848,10 +852,17 @@ fn agent_ref(service: Incarnation, nonce: u8) -> SelectionScopeRef {
 /// U105: the open authority of the catalog fixture's whole index.
 fn open_authority(authority: &Base, selection: SelectionScopeRef) -> OpenReadAuthority {
     OpenReadAuthority {
-        schema: 1,
+        schema: OpenReadAuthority::SCHEMA,
         backing: authority.backing,
         index_id: authority.index_id,
         selection,
+        member: MemberSelection {
+            index_id: authority.index_id,
+            arms: authority.arms.clone(),
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+        },
+        scope: Sha256Digest::from_bytes([0x34; 32]),
         sources: authority.sources.clone(),
         source_revision: CatalogRevision::INITIAL,
         policy_epoch: 0,
@@ -1145,5 +1156,30 @@ fn an_owner_read_survives_an_availability_edit_and_nothing_else() -> Result<()> 
         assert!(!selection_live(&gate, 0x75));
         assert!(gate.with_owner_selection(issue, &owner, || ()).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn a_live_window_grant_backs_an_evidence_reader_and_takes_it_when_revoked() -> Result<()> {
+    let root = airk_host::test_support::tempdir()?;
+    let (gate, worker, _, _) = fixture(root.path().to_str().unwrap());
+    let window = selection_ref(worker.service, 0x81);
+    let reader = agent_ref(worker.service, 0x82);
+    // A window that is not live backs nothing.
+    assert!(gate.register_owner_read(&reader, &window).is_err());
+    gate.register_selection(&window)?;
+    gate.register_owner_read(&reader, &window)?;
+    assert!(selection_live(&gate, 0x82));
+    // An agent selection is never an owner.
+    let agent = agent_ref(worker.service, 0x83);
+    gate.register_selection(&agent)?;
+    assert!(
+        gate.register_owner_read(&agent_ref(worker.service, 0x84), &agent)
+            .is_err()
+    );
+    // Revoking the window revokes its reader.
+    gate.revoke_selection(&[window.grant_nonce])?;
+    assert!(!selection_live(&gate, 0x81) && !selection_live(&gate, 0x82));
+    assert!(selection_live(&gate, 0x83));
     Ok(())
 }

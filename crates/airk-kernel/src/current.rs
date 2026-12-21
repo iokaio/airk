@@ -27,6 +27,7 @@ pub(crate) mod progress;
 mod publication;
 pub(crate) mod runtime;
 mod search;
+pub(crate) use search::language_lookup;
 pub use search::{
     CurrentSearchEvidence, CurrentSearchMode, DefinitionHint, DefinitionPointer,
     SearchWithDefinitionsResponse, search_current,

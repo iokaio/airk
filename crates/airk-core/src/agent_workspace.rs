@@ -5,6 +5,7 @@
 //! stored folder containing that path. Pure: the service owns the file
 //! (`agent-workspace-defaults.json`) and its writes.
 use crate::{
+    agent_assist::locate::normalize,
     identity::Incarnation,
     index_catalog::{IndexId, MAX_SELECTION, QueryProjectId, unique_bounded},
 };
@@ -76,23 +77,19 @@ pub fn validate_path(path: &str) -> Result<()> {
     Ok(())
 }
 
-/// The comparison key of a path: `\` as `/`, no trailing separator, and
-/// case-folded on Windows-style (drive or UNC) paths.
+/// The comparison key of a path: its [`normalize`]d spelling, case-folded on
+/// Windows-style (drive or UNC) paths. The spelling as given decides that,
+/// because a verbatim prefix is one of the Windows styles.
 fn key(path: &str) -> String {
-    let mut normal = path.replace('\\', "/");
-    while normal.len() > 1 && normal.ends_with('/') && !normal.ends_with(":/") {
-        normal.pop();
-    }
-    let windows = normal.starts_with("//") || normal.as_bytes().get(1) == Some(&b':');
-    if windows || cfg!(windows) {
-        normal.to_lowercase()
-    } else {
-        normal
-    }
+    let separator = |byte: Option<&u8>| matches!(byte, Some(b'\\' | b'/'));
+    let bytes = path.as_bytes();
+    let unc = separator(bytes.first()) && separator(bytes.get(1));
+    let windows = unc || bytes.get(1) == Some(&b':');
+    normalize(path, windows || cfg!(windows))
 }
 
 /// Whether `folder` is `path` or one of its ancestors.
-pub(crate) fn covers(folder: &str, path: &str) -> bool {
+pub fn covers(folder: &str, path: &str) -> bool {
     let (folder, path) = (key(folder), key(path));
     path == folder
         || path

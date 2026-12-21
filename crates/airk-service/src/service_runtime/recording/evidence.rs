@@ -116,6 +116,15 @@ impl Grant {
         member.current().map(|publication| publication.token)
     }
 
+    /// What this turn's channel lists: the tools that it also answers.
+    fn list(&self) -> Result<Value, Code> {
+        self.live()?;
+        self.baseline()?;
+        let mut tools = airk_mcp::open::agent_catalog();
+        tools.retain(|tool| offered(&tool.name));
+        Ok(json!({"tools": tools}))
+    }
+
     fn baseline(&self) -> Result<WorkbenchPublicationBinding, Code> {
         self.start
             .lock()
@@ -123,6 +132,14 @@ impl Grant {
             .clone()
             .ok_or(UNAVAILABLE)
     }
+}
+
+/// Find and Read answer only through the evidence executor, whose reply must
+/// be checked again at its delivery. A recording reply is stored and released
+/// by the recording owner, which has no such check, so this channel refuses
+/// both and does not list them.
+fn offered(tool: &str) -> bool {
+    !crate::service_runtime::evidence_read::is_tool(catalog_name(tool))
 }
 
 fn same_publications(a: &WorkbenchPublicationBinding, b: &WorkbenchPublicationBinding) -> bool {
@@ -193,6 +210,9 @@ impl Attempt {
                     .map_err(|_| McpRefusal::Malformed)?;
                 if !MCP_TOOLS.contains(&tool.as_str()) {
                     return Err(McpRefusal::UnknownTool);
+                }
+                if !offered(&tool) {
+                    return Err(McpRefusal::ReadRefused);
                 }
                 if arguments.keys().any(|name| {
                     matches!(
@@ -287,11 +307,7 @@ impl LiveConnection {
                 *grant.start.lock().map_err(|_| UNAVAILABLE)? = Some(observed);
                 Ok(Value::Null)
             }
-            TurnEvidenceRequest::List {} => {
-                grant.live()?;
-                grant.baseline()?;
-                Ok(json!({"tools":airk_mcp::open::agent_catalog()}))
-            }
+            TurnEvidenceRequest::List {} => grant.list(),
             TurnEvidenceRequest::Call { id, input, revoked } => {
                 let baseline = grant.baseline()?;
                 if grant.pending.lock().map_err(|_| UNAVAILABLE)?.is_some() {
@@ -403,11 +419,10 @@ async fn evaluate(
         return Err(stale);
     }
     let native = catalog_name(tool).to_owned();
-    let indexed = matches!(
-        operation(&native),
-        "find_code" | "related_code" | "read_document"
-    );
-    if indexed {
+    // Related reads through the combined facade, which takes the grant as
+    // arguments.
+    let related = operation(&native) == "related_code";
+    if related {
         if !grant.native.selection.project_ids.is_empty() {
             arguments.insert(
                 "project_ids".into(),
@@ -448,7 +463,7 @@ async fn evaluate(
         return Err(McpRefusal::ResultLimit);
     }
     let mut sources = citations(&result).map_err(|_| failure)?;
-    if indexed || !sources.is_empty() {
+    if related || !sources.is_empty() {
         let catalog = crate::service_runtime::open_reads::listing(state, true)
             .await
             .map_err(|_| stale)?;
@@ -457,7 +472,7 @@ async fn evaluate(
         {
             return Err(stale);
         }
-        if indexed {
+        if related {
             append_native_sources(
                 &result["structuredContent"],
                 &catalog,
@@ -537,13 +552,18 @@ fn admits_source(
             root.enabled && root.index_id == source.index_id && root.id == source.source_root_id
         })
         && (selection.project_ids.is_empty()
-            || catalog.plain_memberships().iter().any(|membership| {
-                membership.index_id == source.index_id
-                    && selection.project_ids.contains(&membership.project_id)
-                    && membership.scope.iter().any(|atom| {
-                        atom.matches_canonical(source.source_root_id, &source.source_relative_path)
-                    })
-            }))
+            || super::super::workbench_reads::subtree_memberships(catalog)
+                .iter()
+                .any(|membership| {
+                    membership.index_id == source.index_id
+                        && selection.project_ids.contains(&membership.project_id)
+                        && membership.scope.iter().any(|atom| {
+                            atom.matches_canonical(
+                                source.source_root_id,
+                                &source.source_relative_path,
+                            )
+                        })
+                }))
 }
 
 fn citations(result: &Value) -> Result<Vec<SourceLocator>, Code> {
@@ -593,8 +613,7 @@ fn append_native_sources(
     vector: &PublicationVector,
     output: &mut Vec<SourceLocator>,
 ) -> Result<(), Code> {
-    // Find and Related may return canonical member results without a ranking
-    // wrapper. The document owner returns one bare result and exact revision.
+    // Related may return canonical member results without a ranking wrapper.
     let mut add_member = |index: IndexId, reply: &Value| -> Result<(), Code> {
         let publication = vector
             .members
@@ -604,9 +623,6 @@ fn append_native_sources(
             .ok_or(STALE)?
             .token;
         let rows: Vec<&Value> = match reply["schema"].as_str() {
-            Some("airk.agent.find/1") => {
-                reply["results"].as_array().into_iter().flatten().collect()
-            }
             Some("airk.agent.related/1") => reply
                 .get("target")
                 .filter(|target| target.is_object())
@@ -636,44 +652,16 @@ fn append_native_sources(
     if let Some(members) = body["members"].as_array() {
         for member in members {
             let reply = &member["result"]["structuredContent"];
-            if matches!(
-                reply["schema"].as_str(),
-                Some("airk.agent.find/1" | "airk.agent.related/1")
-            ) {
+            if reply["schema"] == "airk.agent.related/1" {
                 let index =
                     serde_json::from_value(member["index_id"].clone()).map_err(|_| UNAVAILABLE)?;
                 add_member(index, reply)?;
             }
         }
-    } else if matches!(
-        body["schema"].as_str(),
-        Some("airk.agent.find/1" | "airk.agent.related/1")
-    ) && let [member] = vector.members.as_slice()
+    } else if body["schema"] == "airk.agent.related/1"
+        && let [member] = vector.members.as_slice()
     {
         add_member(member.index_id, body)?;
-    }
-    if body["schema"] == "airk.agent.document/2"
-        && let Some(locations) = body["locations"].as_array().filter(|rows| !rows.is_empty())
-    {
-        let revision: RevisionToken =
-            serde_json::from_value(body["revision"].clone()).map_err(|_| UNAVAILABLE)?;
-        let mut owners = vector.members.iter().filter(|member| {
-            member
-                .current()
-                .is_some_and(|publication| publication.token == revision)
-        });
-        let index = owners.next().ok_or(STALE)?.index_id;
-        if owners.next().is_some() {
-            return Err(UNAVAILABLE);
-        }
-        let path = body["path"].as_str().ok_or(UNAVAILABLE)?;
-        for location in locations {
-            let lines = line_range(location, "start_line", "end_line").ok_or(UNAVAILABLE)?;
-            push_citation(
-                output,
-                indexed_locator(catalog, index, revision, path, Some(lines))?,
-            )?;
-        }
     }
     Ok(())
 }
@@ -821,8 +809,8 @@ mod tests {
 
         let cases = [
             (
-                r#"{"name":"find_code","arguments":{ "workspace" : "other", "query":"private" }}"#,
-                "find_code",
+                r#"{"name":"related_code","arguments":{ "workspace" : "other", "query":"private" }}"#,
+                "related_code",
                 McpRefusal::ScopeOverride,
                 "scope_override",
                 "47bedcd51dc11e9df5e49ed5a4262ad966e4bd1ad3c30ac758c508eab0d85b1f",
@@ -912,6 +900,79 @@ mod tests {
             assert_eq!(event["outcome"], json!({"kind":"refused","reason":reason}));
             assert_eq!(event["citations"], json!([]));
         }
+        Ok(())
+    }
+
+    /// Find and Read are refused on this channel under either spelling and
+    /// before any read, whatever scope they name, and are not listed. Another
+    /// tool still passes (Related, the healthy control).
+    #[test]
+    fn find_and_read_are_refused_and_not_listed() {
+        let parsed = |params: &str| {
+            Attempt::parse(TurnEvidenceInput::Parameters {
+                json: Some(params.into()),
+            })
+            .arguments
+        };
+        for refused in [
+            r#"{"name":"find_code","arguments":{"query":"payout"}}"#,
+            r#"{"name":"find_code","arguments":{"query":"payout","workspace":"other"}}"#,
+            r#"{"name":"read_document","arguments":{"path":"docs/payouts.md"}}"#,
+        ] {
+            assert_eq!(parsed(refused), Err(McpRefusal::ReadRefused), "{refused}");
+        }
+        assert!(parsed(r#"{"name":"related_code","arguments":{"target":"pay"}}"#).is_ok());
+        for name in ["find_code", "airk_find_code", "read_document"] {
+            assert!(!offered(name), "{name}");
+        }
+        assert!(offered("related_code"));
+    }
+
+    /// The list that a bound turn gets, from the grant that also answers its
+    /// calls: it has neither Find nor Read and keeps the others. A turn whose
+    /// grant ended, or that was never prepared, gets no list.
+    #[test]
+    fn a_bound_turn_lists_exactly_the_tools_that_it_answers() -> anyhow::Result<()> {
+        let instance = Incarnation::from_bytes([1; 16]);
+        let baseline = binding();
+        let selection =
+            RecordingSelection::fixture(instance, baseline.scope.selection.scope_identity)?;
+        let window = WindowScopeSelection {
+            namespace: Incarnation::from_bytes([2; 16]),
+            expected_catalog_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
+            index_ids: vec![baseline.publication_vector.members[0].index_id],
+            project_ids: Vec::new(),
+        };
+        let grant = Grant::new(window, selection.clone());
+        assert_eq!(grant.list(), Err(UNAVAILABLE));
+        *grant.start.lock().unwrap() = Some(baseline);
+        let list = grant
+            .list()
+            .map_err(|code| anyhow::anyhow!("no list: {code:?}"))?;
+        let names: Vec<&str> = list["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        let known = airk_mcp::open::agent_catalog();
+        assert_eq!(names.len() + 2, known.len(), "{names:?}");
+        assert!(names.contains(&"related_code"), "{names:?}");
+        for tool in &known {
+            let params = json!({"name": tool.name, "arguments": {}}).to_string();
+            let answers = Attempt::parse(TurnEvidenceInput::Parameters { json: Some(params) })
+                .arguments
+                != Err(McpRefusal::ReadRefused);
+            assert_eq!(
+                answers,
+                names.contains(&tool.name.as_ref()),
+                "{}",
+                tool.name
+            );
+        }
+        let nonces = [selection.reference.grant_nonce];
+        assert!(selection.gate.revoke_selection(&nonces)?.is_empty());
+        assert_eq!(grant.list(), Err(STALE));
         Ok(())
     }
 

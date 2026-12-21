@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::search::{decode_reply, fixture as find};
 use super::*;
 use airk_core::agent_assist::hook::line_sha256;
+use airk_core::agent_assist::tools::LimitReached;
 use serde_json::json;
 use std::sync::atomic::AtomicBool;
 
@@ -52,25 +54,24 @@ fn plan_of(root: &Path, text: &str) -> Option<Plan> {
     plan(root, &[whole(text)], &AtomicBool::new(false))
 }
 
-fn hit(path: &str, line: u32, role: &str) -> Value {
-    json!({"path": path, "line": line, "kind": "text", "role": role, "live": "current"})
+fn hit(path: &str, line: u32, role: &str) -> serde_json::Value {
+    let category = match role {
+        "source" => "code",
+        "test" => "tests",
+        "document" => "documents",
+        other => panic!("fixture role {other}"),
+    };
+    let line = usize::try_from(line).unwrap();
+    find::hit(path, line, "text", category, None, "matched")
 }
 
-fn index_reply(query: &str, results: Vec<Value>) -> Value {
+/// The complete `find/2` reply of one folder, as the hook reads it.
+fn index_reply(query: &str, results: Vec<serde_json::Value>) -> FindReply {
     let total = results.len();
-    json!({
-        "schema": "airk.agent.find/1",
-        "query": query,
-        "kind": "text",
-        "revision": "synthetic-index",
-        "outcome": if total == 0 { "nothing_found" } else { "found" },
-        "total": total,
-        "dropped": 0,
-        "results": results,
-    })
+    decode_reply(find::body(results, total, Vec::new()), query).unwrap()
 }
 
-fn searched(plan: &Plan, replies: &[(&str, Vec<Value>)]) -> BTreeMap<String, Searched> {
+fn searched(plan: &Plan, replies: &[(&str, Vec<serde_json::Value>)]) -> BTreeMap<String, Searched> {
     plan.queries
         .iter()
         .map(|query| {
@@ -81,7 +82,7 @@ fn searched(plan: &Plan, replies: &[(&str, Vec<Value>)]) -> BTreeMap<String, Sea
                 .unwrap_or_default();
             (
                 query.clone(),
-                hits_of(index_reply(query, results), query, &plan.doc).unwrap(),
+                hits_of(index_reply(query, results), &plan.doc).unwrap(),
             )
         })
         .collect()
@@ -322,9 +323,10 @@ fn a_stale_or_unreadable_hit_delivers_nothing() {
     assert!(deliver(tree.path(), &plan, &ok("src/gone.rs", 2)).is_none());
     assert!(deliver(tree.path(), &plan, &ok("src/fleet.rs", 99)).is_none());
     assert!(deliver(tree.path(), &plan, &ok("src/rollout.rs", 1)).is_none());
-    // An out-of-scope path cannot turn a hit into a negative result.
-    let unsafe_reply = index_reply("fleet_preflight", vec![hit("../x.rs", 1, "source")]);
-    assert!(hits_of(unsafe_reply, "fleet_preflight", &plan.doc).is_none());
+    // An out-of-scope path cannot turn a hit into a negative result: a reply
+    // that holds one is no reply at all.
+    let outside = find::body(vec![hit("../x.rs", 1, "source")], 1, Vec::new());
+    assert!(decode_reply(outside, "fleet_preflight").is_none());
     put(
         tree.path(),
         "keys/sk-live-CANARY0123456789.rs",
@@ -433,15 +435,15 @@ fn an_unindexed_capped_or_incomplete_reply_cannot_supply_absence() {
     let empty = index_reply(query, vec![]);
     let one_doc = index_reply(query, vec![docs_hit.clone()]);
     let mut not_indexed = empty.clone();
-    not_indexed["outcome"] = json!("not_indexed");
+    not_indexed.outcome = Outcome::NotIndexed;
     let mut dropped = one_doc.clone();
-    dropped["dropped"] = json!(1);
+    dropped.dropped = 1;
     let mut missing_rows = one_doc.clone();
-    missing_rows["total"] = json!(2);
+    missing_rows.total = 2;
     let mut time_limited = empty.clone();
-    time_limited["limit_reached"] = json!("time");
+    time_limited.limit_reached = Some(LimitReached::Time);
     let mut size_limited = one_doc.clone();
-    size_limited["limit_reached"] = json!("size");
+    size_limited.limit_reached = Some(LimitReached::Size);
     let capped = index_reply(query, vec![docs_hit; 8]);
     for reply in [
         not_indexed,
@@ -451,13 +453,13 @@ fn an_unindexed_capped_or_incomplete_reply_cannot_supply_absence() {
         size_limited,
         capped,
     ] {
-        assert!(hits_of(reply, query, DOC).is_none());
+        assert!(hits_of(reply, DOC).is_none());
     }
 
     let spec = "# Spec\n\n**R1.** Keep `fleet_preflight` available.\n";
     let tree = worktree(spec);
     let plan = plan_of(tree.path(), spec).unwrap();
-    let hits = |reply| BTreeMap::from([(query.to_owned(), hits_of(reply, query, DOC).unwrap())]);
+    let hits = |reply| BTreeMap::from([(query.to_owned(), hits_of(reply, DOC).unwrap())]);
     let no_hits = deliver(tree.path(), &plan, &hits(empty)).unwrap();
     assert!(
         no_hits.contains("its identifiers: not found in the completed search"),
@@ -538,10 +540,11 @@ fn the_shared_expiry_keeps_a_dated_waiver_after_an_ordinary_preposition() {
 #[test]
 fn a_delivered_reply_with_transport_fields_still_decodes() {
     let query = "fleet_preflight";
-    let mut reply = index_reply(query, vec![hit("src/fleet.rs", 2, "source")]);
-    reply["request_id"] = json!("0123456789abcdef");
-    reply["scope_observation"] = json!({"qualifier": "selected_subset"});
+    let mut body = find::body(vec![hit("src/fleet.rs", 2, "source")], 1, Vec::new());
+    body["request_id"] = json!("0123456789abcdef");
+    body["scope_observation"] = json!({"qualifier": "selected_subset"});
+    let reply = decode_reply(body, query).unwrap();
     let searched =
-        hits_of(reply, query, DOC).expect("the transport fields are not part of the find reply");
+        hits_of(reply, DOC).expect("the transport fields are not part of the find reply");
     assert_eq!(searched.hits.len(), 1);
 }

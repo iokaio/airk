@@ -13,7 +13,7 @@ export type Agent = "codex" | "claude" | "copilot" | "gemini" | "antigravity" | 
 
 export type AgentCli = "claude" | "codex" | "copilot" | "grok" | "agy" | "gemini";
 
-export type AgentCodeOperation = "find_code" | "related_code";
+export type AgentCodeOperation = "related_code";
 
 /**
  * A presentation projection of the native writer outcome, never retry authority.

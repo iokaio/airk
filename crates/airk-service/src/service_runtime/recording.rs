@@ -1258,7 +1258,7 @@ fn recording_roots(
                 let Some(CatalogItem::Project(group)) = group.item else {
                     anyhow::bail!("recording group does not match its grant");
                 };
-                memberships.push(group.plain_atoms(&member)?)
+                memberships.push(group.subtree_atoms(&member)?)
             }
             None => {}
             _ => anyhow::bail!("recording membership does not match its grant"),

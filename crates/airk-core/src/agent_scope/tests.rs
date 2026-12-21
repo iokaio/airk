@@ -364,10 +364,11 @@ fn names_fall_back_to_a_unique_case_insensitive_match() {
     );
 }
 
-/// A group is refused whole, also when only another member holds the rule that
-/// cannot be applied. A directly named folder is unaffected.
+/// A group in review is refused whole, also when only another member holds the
+/// rule. A group with an exclusion names its members, whose readers apply it. A
+/// directly named folder is unaffected.
 #[test]
-fn a_group_in_review_or_with_a_rule_this_reader_cannot_apply_is_refused_whole() {
+fn a_group_in_review_is_refused_whole_and_one_with_an_exclusion_is_not() {
     let mut listing = listing();
     let web = [set_id(10).to_string()];
     let docs = ["docs".to_string()];
@@ -381,7 +382,10 @@ fn a_group_in_review_or_with_a_rule_this_reader_cannot_apply_is_refused_whole() 
     );
     listing.projects[0].group.rules = 3;
     listing.projects[0].group.exclusions = 1;
-    assert_eq!(resolve(&listing, by_set), Err("selection_unavailable"));
+    assert_eq!(
+        resolve(&listing, by_set),
+        Ok(vec![index_id(1), index_id(2)])
+    );
     listing.projects[0].group.exclusions = 0;
     listing.projects[0].group.review = vec![RuleReview {
         id: listing.memberships[2].rules[0].id,
@@ -393,4 +397,37 @@ fn a_group_in_review_or_with_a_rule_this_reader_cannot_apply_is_refused_whole() 
         sets: &[],
     };
     assert_eq!(resolve(&listing, direct), Ok(vec![index_id(1)]));
+}
+
+/// Naming a scope keeps every folder and group that was named: a group stays
+/// when its folders are named too, because its saved exclusions still apply, and
+/// whether a group is ready is for the read to say.
+#[test]
+fn a_named_scope_keeps_an_overlapping_group_and_one_in_review() {
+    let mut listing = listing();
+    listing.projects[0].group.review = vec![RuleReview {
+        id: listing.memberships[2].rules[0].id,
+        review: RuleReviewReason::FolderRemoved,
+    }];
+    let indexes = names(&["docs", "docs"]);
+    let sets = [set_id(12).to_string(), set_id(10).to_string()];
+    let named = Requested::Named {
+        indexes: &indexes,
+        sets: &sets,
+    };
+    assert_eq!(
+        named_scope(&listing, named),
+        Ok(NamedScope {
+            index_ids: vec![index_id(1)],
+            project_ids: vec![set_id(10), set_id(12)],
+        })
+    );
+    // The routes that resolve members themselves still refuse it.
+    assert_eq!(resolve(&listing, named), Err("group_review_required"));
+    let unknown = names(&["nowhere"]);
+    let unknown = Requested::Named {
+        indexes: &unknown,
+        sets: &[],
+    };
+    assert_eq!(named_scope(&listing, unknown), Err("scope_name_unknown"));
 }

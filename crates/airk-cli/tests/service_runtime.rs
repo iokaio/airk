@@ -2307,6 +2307,31 @@ fn exercise_disappearing_stalled_and_malformed_clients(root: &Path) -> Result<()
             matches!(response, Some(ControlResponse::Incompatible { .. })),
             "service accepted incompatible protocol"
         );
+        // The literal frames of this version and of the one before it, which no
+        // constant of this build can move together.
+        for (request, answered) in [
+            (r#"{"protocol":3,"method":"health"}"#, None),
+            (
+                r#"{"protocol":2,"method":"health"}"#,
+                Some(serde_json::json!({"status": "incompatible", "protocol": 3})),
+            ),
+        ] {
+            let mut raw = local_ipc::connect(&address).await?;
+            raw.write_all(&u32::try_from(request.len())?.to_be_bytes())
+                .await?;
+            raw.write_all(request.as_bytes()).await?;
+            let reply: serde_json::Value =
+                local_ipc::read_message(&mut raw, Duration::from_secs(5))
+                    .await?
+                    .context("no reply to a literal request")?;
+            match answered {
+                Some(refused) => ensure!(reply == refused, "{request} was answered {reply}"),
+                None => ensure!(
+                    reply["status"] == "health",
+                    "{request} was answered {reply}"
+                ),
+            }
+        }
         let _stalled = local_ipc::connect(&address).await?;
         ensure!(
             control(root, "health")?["status"] == "health",

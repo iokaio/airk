@@ -2,7 +2,6 @@
 use super::super::budget::StopToken;
 use super::*;
 use airk_core::agent_assist::hook::line_sha256;
-use serde_json::json;
 use std::sync::atomic::AtomicBool;
 
 const COMMIT: &str = "1234567890abcdef1234567890abcdef12345678";
@@ -454,53 +453,43 @@ fn identifiers_and_links_are_syntactic_and_bounded() {
 
 #[test]
 fn incomplete_or_invalid_index_results_refuse() {
+    use super::super::search::{decode_reply, fixture as find};
+    use airk_core::agent_assist::tools::LimitReached;
     let id = "ADR 0009";
-    let hit =
-        json!({"path": RECORDS, "line": 9, "kind": "text", "role": "document", "live": "current"});
-    let full = json!({
-        "schema": FIND_SCHEMA, "query": id, "kind": "text", "revision": "index",
-        "outcome": "found", "total": 1, "dropped": 0, "results": [hit.clone()]
-    });
+    let reply = |paths: &[String]| {
+        let hits: Vec<_> = paths
+            .iter()
+            .map(|path| find::hit(path, 9, "text", "documents", None, "matched"))
+            .collect();
+        let total = hits.len();
+        decode_reply(find::body(hits, total, Vec::new()), id).unwrap()
+    };
+    let full = reply(&[RECORDS.to_owned()]);
     assert_eq!(
         decision_candidates(full.clone(), id),
         Some(vec![RECORDS.to_owned()])
     );
-    for (key, val) in [
-        ("outcome", json!("not_indexed")),
-        ("limit_reached", json!("time")),
-        ("total", json!(2)),
-        ("total", json!(0)),
-        ("dropped", json!(1)),
-        ("changed", json!([RECORDS])),
-        (
-            "results",
-            json!([{"path": RECORDS, "line": 9, "kind": "text", "role": "document", "live": "unchecked"}]),
-        ),
-        ("query", json!("ADR 0010")),
-        (
-            "results",
-            json!([{"line": 9, "kind": "text", "role": "document", "live": "current"}]),
-        ),
-    ] {
+    let changes: [(&str, find::Change); 8] = [
+        ("outcome", |reply| reply.outcome = Outcome::NotIndexed),
+        ("limit", |reply| {
+            reply.limit_reached = Some(LimitReached::Time)
+        }),
+        ("total 2", |reply| reply.total = 2),
+        ("total 0", |reply| reply.total = 0),
+        ("dropped", |reply| reply.dropped = 1),
+        ("changed", |reply| reply.changed = vec![RECORDS.into()]),
+        ("live", |reply| reply.results[0].live = Live::Unchecked),
+        ("query", |reply| reply.query = "ADR 0010".into()),
+    ];
+    for (name, change) in changes {
         let mut partial = full.clone();
-        partial[key] = val;
-        assert!(decision_candidates(partial, id).is_none(), "{key}");
+        change(&mut partial);
+        assert!(decision_candidates(partial, id).is_none(), "{name}");
     }
-    let mut saturated = full.clone();
-    saturated["results"] = json!(vec![hit.clone(); SEARCH_LIMIT]);
-    saturated["total"] = json!(SEARCH_LIMIT);
+    let saturated = reply(&vec![RECORDS.to_owned(); SEARCH_LIMIT]);
     assert!(decision_candidates(saturated, id).is_none());
-    let paths: Vec<_> = (0..5)
-        .map(|i| {
-            let mut hit = hit.clone();
-            hit["path"] = json!(format!("docs/decision-{i}.md"));
-            hit
-        })
-        .collect();
-    let mut excess = full;
-    excess["results"] = json!(paths);
-    excess["total"] = json!(5);
-    assert!(decision_candidates(excess, id).is_none());
+    let paths: Vec<String> = (0..5).map(|i| format!("docs/decision-{i}.md")).collect();
+    assert!(decision_candidates(reply(&paths), id).is_none());
 }
 
 #[test]

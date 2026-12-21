@@ -40,6 +40,7 @@ fn settlement(method: &Method) -> Settlement {
         | Method::HttpEndpoint
         | Method::NativeRead { .. }
         | Method::LocationTree { .. }
+        | Method::EvidenceRead { .. }
         | Method::CatalogPage { .. }
         | Method::CatalogDetail { .. }
         | Method::CatalogContext { .. }

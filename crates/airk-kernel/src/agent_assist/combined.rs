@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The scoped member adapter for the ordinary Find and Related owners.
+//! The scoped member adapter for the ordinary Related owner.
 use super::{CodeDeadline, Kernel, assist};
 use airk_core::{
     agent_assist::tools::{AgentToolError, LineRange},
@@ -88,17 +88,6 @@ impl Kernel {
             source_check_limited: false,
         });
         let result = match query {
-            AgentCodeRequest::FindCode(mut query) => {
-                query.limit = Some(
-                    request
-                        .allocation
-                        .limit
-                        .min(settings.find_max_limit as usize),
-                );
-                let deadline = deadline.narrow(Duration::from_millis(settings.find_time_limit_ms));
-                self.find_code_captured(&query, deadline, &mut capture)
-                    .and_then(|reply| serde_json::to_value(reply).map_err(Into::into))
-            }
             AgentCodeRequest::RelatedCode(query) => {
                 let ceiling = query
                     .deadline_ms

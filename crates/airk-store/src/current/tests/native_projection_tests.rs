@@ -104,12 +104,18 @@ fn scoped_native_written_code_preserves_complete_fact_payloads() -> Result<()> {
     let expected = super::super::discovery::fact_hit(&native, &native.facts[0]);
     let read = fixture.store.current_read(&fixture.scope)?;
     read.attach_read_scope(std::sync::Arc::new(CompiledReadScope {
+        exclude: Vec::new(),
+        source_exclude: Vec::new(),
+        withheld: Vec::new(),
+        source_withheld: Vec::new(),
         fingerprint: Sha256Digest::from_bytes([7; 32]),
         atoms: vec![CompiledPathAtom {
+            stops: Vec::new(),
             kind: PathScope::Exact,
             path: "one.txt".into(),
         }],
         source_atoms: vec![CompiledSourceAtom {
+            stops: Vec::new(),
             original_root: fixture.scope.root.clone(),
             kind: PathScope::Exact,
             path: "one.txt".into(),
@@ -426,7 +432,6 @@ fn plain_retained_document_chunks_preserve_overlap_and_original_locations() -> R
         location::{ByteSpan, RegionLocation},
     };
     let locations = [
-        L::Page { number: 1 },
         L::Block { number: 2 },
         L::Slide { number: 3 },
         L::TableRow { table: 4, row: 5 },
@@ -479,7 +484,7 @@ fn plain_retained_document_chunks_preserve_overlap_and_original_locations() -> R
                 },
                 start_line: 4,
                 end_line: 4,
-                location: L::Page { number: 99 },
+                location: L::Slide { number: 99 },
                 region: None,
             },
         ];
@@ -513,7 +518,7 @@ fn plain_retained_document_chunks_preserve_overlap_and_original_locations() -> R
         assert_eq!(bound.chunks[2].text, "next\n");
         assert_eq!(bound.chunks[0].location, location);
         assert_eq!(bound.chunks[1].location, location);
-        assert_eq!(bound.chunks[2].location, L::Page { number: 99 });
+        assert_eq!(bound.chunks[2].location, L::Slide { number: 99 });
         assert_eq!(
             (bound.chunks[0].start_line, bound.chunks[0].end_line),
             (1, 2)

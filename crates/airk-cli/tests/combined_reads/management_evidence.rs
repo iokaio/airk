@@ -561,7 +561,9 @@ fn write_long_documents(f: &Fixture) -> Result<()> {
 }
 
 /// A continuation resumes only under the index selector that it was sent with. Every
-/// other selector is refused before the reply holds any document text.
+/// other selector is refused before the reply holds any document text. An agent
+/// learns no more of a path that two folders hold, or of a folder outside its
+/// selection, than the fixed scope refusal.
 async fn continuations_keep_their_index_selector(
     f: &Fixture,
     single: &McpSession,
@@ -591,7 +593,7 @@ async fn continuations_keep_their_index_selector(
     let shared = "api/shared.md";
     let only = "api/only.md";
     let stale = "stale";
-    let unnamed = "originating_index_required";
+    let unnamed = "scoped_read_unavailable";
     // Each row: the scope, the path, the selector that the first page was sent with,
     // the index that answers, and every other selector with its refusal.
     for (session, path, sent, owner, changed) in [
@@ -646,7 +648,11 @@ async fn continuations_keep_their_index_selector(
             shared,
             absent.clone(),
             0,
-            vec![(id(0), stale), (name(0), stale), (id(1), "scope_refused")],
+            vec![
+                (id(0), stale),
+                (name(0), stale),
+                (id(1), "scoped_read_unavailable"),
+            ],
         ),
     ] {
         let context = format!("{path} sent with {sent}");
@@ -749,7 +755,7 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
         .await?;
     assert_eq!(
         foreign["structuredContent"]["error"]["code"],
-        "scope_refused"
+        "scoped_read_unavailable"
     );
     let listed = mcp.request(4, "tools/list", json!({}))?;
     let mut names = listed_tools(&listed)?;
@@ -814,7 +820,7 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
     );
     let ambiguous = multiple.pipe(f, "airk_read_document", &request).await?;
     assert_eq!(
-        ambiguous["structuredContent"]["error"]["code"], "originating_index_required",
+        ambiguous["structuredContent"]["error"]["code"], "scoped_read_unavailable",
         "{ambiguous}"
     );
     let mut narrowed = request;
@@ -836,7 +842,7 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
     )
     .await?;
     assert_eq!(
-        private["structuredContent"]["error"]["code"], "scope_refused",
+        private["structuredContent"]["error"]["code"], "location_not_found",
         "{private}"
     );
     f.assert_sources_unchanged()?;
@@ -867,7 +873,12 @@ fn index_reports_unsupported_pdf_and_retains_office_document_locations() -> Resu
     assert_eq!(serde_json::to_value(&report.skipped)?, cases["index_skips"]);
     let read = |args: &Value| {
         let request: DocumentRequest = serde_json::from_value(args.clone())?;
-        kernel.read_document(&request, Instant::now() + Duration::from_secs(5))
+        kernel.read_document(
+            &request,
+            airk_core::identity::Sha256Digest::from_bytes([9; 32]),
+            request.max_bytes(),
+            Instant::now() + Duration::from_secs(5),
+        )
     };
     for case in cases["cases"].as_array().context("document cases")? {
         let Some(locations) = case.get("locations") else {
@@ -1274,11 +1285,11 @@ async fn run_roster(
     for (operation, args) in [
         (
             "search",
-            json!({"query":"boundaryneedle","mode":"lexical","path_prefix":"api/","exclude_path_prefix":"api/private/","language":"markdown","evidence_kind":"document","limit":2}),
+            json!({"query":"boundaryneedle","mode":"lexical","path_prefix":"api/","language":"markdown","evidence_kind":"document","limit":2}),
         ),
         (
             "search",
-            json!({"query":"boundaryneedle","mode":"lexical","path_prefix":"api/","exclude_path_prefix":"api/private/","language":"markdown","limit":2,"index_ids":[comparison.indexes[0]]}),
+            json!({"query":"boundaryneedle","mode":"lexical","path_prefix":"api/","language":"markdown","limit":2,"index_ids":[comparison.indexes[0]]}),
         ),
         (
             "find_code",

@@ -1232,7 +1232,7 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
         // The reply may sit inside a scoped envelope; find it by its schema.
         fn find(value: &Value) -> Option<&Value> {
             match value {
-                Value::Object(map) if map.get("schema") == Some(&json!("airk.agent.find/1")) => {
+                Value::Object(map) if map.get("schema") == Some(&json!("airk.agent.find/2")) => {
                     Some(value)
                 }
                 Value::Object(map) => map.values().find_map(find),
@@ -1243,12 +1243,13 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
         find(value).cloned().unwrap_or(Value::Null)
     };
     let first = body(&values[0]);
-    assert_eq!(first["results"][0]["path"], "one.rs", "{first}");
-    assert_eq!(first["results"][0]["kind"], "definition", "{first}");
+    let found = &first["result"]["output"]["results"][0];
+    assert_eq!(found["path"], "one.rs", "{first}");
+    assert_eq!(found["hit"], "definition", "{first}");
     for value in &values[1..] {
         let reply = body(value);
-        assert_eq!(reply["revision"], first["revision"], "{value}");
-        assert_eq!(reply["results"], first["results"], "{value}");
+        assert_eq!(reply["context"], first["context"], "{value}");
+        assert_eq!(reply["result"], first["result"], "{value}");
         assert!(reply.get("freshness").is_none(), "{value}");
     }
     Ok(())
@@ -1406,7 +1407,7 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
             "find_code",
             "airk_find_code",
             json!({"query":"apply_tariff"}),
-            "airk.agent.find/1",
+            "airk.agent.find/2",
         ),
         (
             "related_code",
@@ -1456,7 +1457,11 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
     )?;
     assert_eq!(
         body["error"],
-        json!({"code":"invalid_input","message":"limit must be 1..32"})
+        json!({
+            "code":"invalid_arguments",
+            "message":"the operation input or its limits are invalid",
+            "retryable":false,
+        })
     );
     // An earlier tool is refused on MCP (`call` checks UNKNOWN_TOOL) and the CLI still answers it.
     let kept = session.call(id, "find_definition", json!({"name":"apply_tariff"}))?;

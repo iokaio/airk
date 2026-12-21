@@ -326,7 +326,7 @@ impl Service for FakeService {
             };
             return Ok(ControlResponse::Events { page });
         }
-        let sent = json!({"protocol": 2, "expected_instance": expected,
+        let sent = json!({"protocol": 3, "expected_instance": expected,
             "method": serde_json::to_value(&method).unwrap()});
         let scripted = self.script.lock().unwrap().pop_front();
         let reply = self.replies.lock().unwrap().pop_front();
@@ -1040,12 +1040,12 @@ fn a_service_restart_fails_the_read_resyncs_once_and_reopens_the_window() {
     );
     let lease = "2a".repeat(32);
     script.push((
-        json!({"protocol": 2, "expected_instance": E2, "method": {"window_renew": {
+        json!({"protocol": 3, "expected_instance": E2, "method": {"window_renew": {
             "window_id": id(0xa2), "lease": lease}}}),
         json!({"status": "window_renewed", "ttl_ms": 30000}),
     ));
     script.push((
-        json!({"protocol": 2, "expected_instance": E2, "method": {"window_close": {
+        json!({"protocol": 3, "expected_instance": E2, "method": {"window_close": {
             "window_id": id(0xa2), "lease": lease}}}),
         json!({"status": "window_closed"}),
     ));
@@ -1158,7 +1158,7 @@ fn catalog_detail_at(revision: u64) -> (Value, Value) {
         },
     };
     (
-        json!({"protocol": 2, "expected_instance": E1,
+        json!({"protocol": 3, "expected_instance": E1,
             "method": serde_json::to_value(&method).unwrap()}),
         serde_json::to_value(&reply).unwrap(),
     )

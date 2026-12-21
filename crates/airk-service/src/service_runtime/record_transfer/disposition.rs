@@ -102,7 +102,7 @@ async fn project_disposition_inner(
             .ok_or(CitationRefusal::OutOfScope.code())?;
         let owner = RecordScope::new(
             request.index_id,
-            member.scope.iter().map(|atom| atom.source_root_id),
+            member.scope.roots(),
         );
         let repo = bind(&root).map_err(|_| RECORD_FAILED)?;
         if matches!(&request.request, DispositionAction::Save { evidence, .. } if evidence.len() > 64) {

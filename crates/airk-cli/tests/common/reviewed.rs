@@ -805,11 +805,17 @@ fn selection(
     let project = format!("prj_{}", nonce()?);
     {
         let source = sources.first().context("setup has no source")?;
-        let operation = json!({"operation":"create_group","id":project,"name":"Owned native fixture Project",
-            "rules":[{"at":{"index_id":index,"source_root_id":source,"path":""},"mode":"subtree"}]});
-        let request = json!({"caller":nonce()?,"key":rpc.key()?,"expected_catalog_revision":revision,"operation":operation});
-        let preview = rpc.call(json!({"catalog_preview":{"request":request}}))?;
-        revision = apply(rpc, request, preview["preview_digest"].clone())?;
+        // The owner's group, and the owner's choice that agents may read.
+        for operation in [
+            json!({"operation":"create_group","id":project,"name":"Owned native fixture Project",
+                "rules":[{"at":{"index_id":index,"source_root_id":source,"path":""},"mode":"subtree"}]}),
+            json!({"operation":"set_agent_availability","id":index,"expected_revision":null,
+                "enabled":true,"exclusions":[]}),
+        ] {
+            let request = json!({"caller":nonce()?,"key":rpc.key()?,"expected_catalog_revision":revision,"operation":operation});
+            let preview = rpc.call(json!({"catalog_preview":{"request":request}}))?;
+            revision = apply(rpc, request, preview["preview_digest"].clone())?;
+        }
     }
     let descriptor_now = rpc.call(
         json!({"catalog_host_context":{"key":context_key,"expected_catalog_revision":revision}}),

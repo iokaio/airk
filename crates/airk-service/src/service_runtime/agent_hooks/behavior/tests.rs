@@ -806,33 +806,26 @@ fn behavior_scan_refuses_a_cancelled_or_exhausted_lookup() {
 
 #[test]
 fn behavior_index_hints_require_the_named_unique_current_definition() {
-    use airk_core::agent_assist::tools::{FindResult, LimitReached};
+    use super::super::search::{FindReply, FindResult};
+    use airk_core::{agent_assist::tools::LimitReached, result_page::ResultCategory};
     let name = "expanded_display";
     let reply = FindReply {
-        schema: FIND_SCHEMA.into(),
         query: name.into(),
-        kind: Some(FindKind::Definition),
         revision: REVISION.into(),
         outcome: Outcome::Found,
         results: vec![FindResult {
             path: "src/presentation.rs".into(),
             line: 1,
             kind: FindKind::Definition,
-            role: FileRole::Source,
+            category: ResultCategory::Code,
             name: Some(name.into()),
             range: None,
             live: Live::Current,
-            uses: None,
-            first_uses: Vec::new(),
-            tests: Vec::new(),
-            syntax_kind: None,
-            signature: None,
         }],
         total: 1,
         dropped: 0,
         changed: Vec::new(),
         limit_reached: None,
-        settings: None,
     };
     let mut evidence = IndexEvidence::empty();
     evidence.add(name, reply.clone()).unwrap();
@@ -848,11 +841,9 @@ fn behavior_index_hints_require_the_named_unique_current_definition() {
     ambiguous.total = 2;
     let mut dropped = reply.clone();
     dropped.dropped = 1;
-    let mut wrong_schema = reply.clone();
-    wrong_schema.schema = "other-schema".into();
     let mut stale = reply;
     stale.results[0].live = Live::Moved;
-    for incomplete in [capped, ambiguous, dropped, wrong_schema, stale] {
+    for incomplete in [capped, ambiguous, dropped, stale] {
         let mut evidence = IndexEvidence::empty();
         evidence.add(name, incomplete).unwrap();
         assert!(evidence.definitions.is_empty());

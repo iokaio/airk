@@ -7,8 +7,8 @@
 use super::{Context, ErrorLine, ExitClass, Selection, VERSION, fail};
 use crate::service::ServiceControl;
 use airk_core::service::{
-    ControlMethod, ControlResponse, MAX_TOOL_ARGUMENT_BYTES, ProjectRegistration, ToolResponseMode,
-    ToolSelection, ToolsCatalogDetail,
+    ControlMethod, ControlResponse, MAX_TOOL_ARGUMENT_BYTES, ProjectRegistration, ToolSelection,
+    ToolsCatalogDetail,
 };
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -254,11 +254,7 @@ fn call(
         tool: tool.into(),
         arguments,
         selection: console.selection.clone(),
-        response_mode: if cx.io.full_responses {
-            ToolResponseMode::Full
-        } else {
-            ToolResponseMode::Terse
-        },
+        response_mode: super::response_mode(tool, cx.io.full_responses),
         usage_client: airk_core::usage::ClientFamily::Cli,
     };
     let result = match crate::service::request(&console.control, method, VERSION) {

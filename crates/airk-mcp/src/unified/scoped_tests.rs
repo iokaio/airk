@@ -125,7 +125,7 @@ fn fixture_for(owner: SelectionOwnerKind) -> Result<(tempfile::TempDir, Unified,
     let scope_identity = Sha256Digest::from_bytes([0x5c; 32]);
     let read_kernel =
         kernel.with_selection_reads(airk_kernel::scoped_reads::SelectionReadAuthority {
-            schema: 1,
+            schema: 2,
             backing,
             index_id: index,
             project_ids: vec![project],
@@ -136,14 +136,18 @@ fn fixture_for(owner: SelectionOwnerKind) -> Result<(tempfile::TempDir, Unified,
                 scope_identity,
                 catalog_revision: CatalogRevision::INITIAL,
             },
-            atoms: vec![(
+            arms: vec![(
                 project,
-                ScopeAtom {
+                airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                    index_id: index,
                     source_root_id: source,
-                    kind: PathScope::Subtree,
                     path: String::new(),
-                },
+                }),
             )],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
             sources: vec![SourceDescriptor {
                 source_root_id: source,
                 original_root: kernel.root().to_str().unwrap().into(),

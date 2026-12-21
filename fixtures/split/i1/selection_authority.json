@@ -165,9 +165,9 @@
     "nonce": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
   },
   "selection_fingerprint": {
-    "domain": "airk/scoped-read-authority/selection/1",
-    "authority": "{\"schema\":1,\"backing\":\"0606060606060606060606060606060606060606060606060606060606060606\",\"index_id\":\"idx_02020202020202020202020202020202\",\"project_ids\":[\"prj_01010101010101010101010101010101\"],\"selection\":{\"owner\":\"window\",\"grant_nonce\":\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\",\"service_instance\":\"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b\",\"scope_identity\":\"0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\",\"catalog_revision\":5},\"atoms\":[[\"prj_01010101010101010101010101010101\",{\"source_root_id\":\"src_03030303030303030303030303030303\",\"kind\":\"subtree\",\"path\":\"\"}]],\"sources\":[{\"source_root_id\":\"src_03030303030303030303030303030303\",\"original_root\":\"/srv/airk/source\"}],\"membership_revisions\":[[\"prj_01010101010101010101010101010101\",2]],\"source_revision\":3,\"policy_epoch\":0,\"policy_digest\":null}",
-    "fingerprint": "accb49736e14237239e18cf52291aef90504db977b2e5280c0e90bb2105d43aa",
-    "catalog_domain_digest": "741cfadf6910f74cad84ca21c137eb2baf8f353890b8125f3d12c3c3f49698d0"
+    "domain": "airk/scoped-read-authority/selection/2",
+    "authority": "{\"schema\":2,\"backing\":\"0606060606060606060606060606060606060606060606060606060606060606\",\"index_id\":\"idx_02020202020202020202020202020202\",\"project_ids\":[\"prj_01010101010101010101010101010101\"],\"selection\":{\"owner\":\"window\",\"grant_nonce\":\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\",\"service_instance\":\"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b\",\"scope_identity\":\"0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\",\"catalog_revision\":5},\"arms\":[[\"prj_01010101010101010101010101010101\",{\"include\":{\"at\":{\"index_id\":\"idx_02020202020202020202020202020202\",\"source_root_id\":\"src_03030303030303030303030303030303\",\"path\":\"\"},\"repository\":null}}]],\"exclude\":[],\"availability_revision\":null,\"scope\":\"0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\",\"sources\":[{\"source_root_id\":\"src_03030303030303030303030303030303\",\"original_root\":\"/srv/airk/source\"}],\"membership_revisions\":[[\"prj_01010101010101010101010101010101\",2]],\"source_revision\":3,\"policy_epoch\":0,\"policy_digest\":null}",
+    "fingerprint": "bd2c36defd97690a113924132a25aaf74fa1f78671f0b32bf01bab6c07df26bb",
+    "catalog_domain_digest": "7b71fce00180560faef4c5cb6d61719158fbe09277f37a1033a1b701235d1424"
   }
 }

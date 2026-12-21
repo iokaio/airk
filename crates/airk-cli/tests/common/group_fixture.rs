@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Saved group rules of a stopped fixture registry. They pass through the
-//! product's own writer, so each rule holds the identity of its real root.
+//! Saved group rules and agent access of a stopped fixture registry. They pass
+//! through the product's own writer, so each holds the identity of its real
+//! root.
 use airk_core::{
     group_rules::{GroupRuleDraft, RuleMode},
     index_catalog::{IndexId, QueryProjectId},
     location_selection::Location,
 };
-use airk_store::service::registry::catalog::save_group_rules;
+use airk_store::service::registry::catalog::{save_agent_access, save_group_rules};
 use anyhow::{Context, Result, ensure};
 use rusqlite::Connection;
 
@@ -60,6 +61,12 @@ pub fn add_subtree(
         mode: RuleMode::Subtree,
     });
     save_group_rules(db, group, &rules)
+}
+
+/// Turn agent access on for the whole folder. Without its owner's record, an
+/// agent reads nothing of it.
+pub fn let_agents_read(db: &Connection, index: IndexId) -> Result<()> {
+    save_agent_access(db, index)
 }
 
 /// Widen every rule of the group in `indexes` to its whole source root.

@@ -24,14 +24,13 @@ use super::render::{
     CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation,
     render_token,
 };
-use super::search::{SearchCompleteness, classify, decode_reply};
+use super::search::{FindReply, SearchCompleteness, classify};
 use super::text::{OperandKind, TextFormat, span_range, structural_spans};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
 use airk_core::agent_assist::tools::FindKind;
 use airk_core::agent_assist::{hook::Observation, secret_marker, settings::AssistSettings};
 use airk_core::identity::framed_digest;
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -748,17 +747,16 @@ fn resolve(
 /// The other Markdown documents a text search returned. A full page or more than `MAX_DOCS`
 /// documents may hide a competing definition, so the term is left unresolved.
 fn markdown_hits(
-    reply: Value,
+    reply: FindReply,
     term: &str,
     doc: &str,
     budget: &ScanBudget<'_>,
 ) -> Option<Vec<String>> {
-    let reply = decode_reply(reply)?;
     let SearchCompleteness::Complete(complete) = classify(&reply, SEARCH_LIMIT) else {
         return None;
     };
     let reply = complete.reply();
-    if reply.query != term || reply.kind != Some(FindKind::Text) || !reply.changed.is_empty() {
+    if reply.query != term || !reply.changed.is_empty() {
         return None;
     }
     let mut found = Vec::new();
@@ -799,7 +797,7 @@ fn admitted(settings: &AssistSettings, doc: &str, returned: &[Observation]) -> b
 async fn pass(
     job: &mut Resolution,
     shared: &Shared,
-    replies: Vec<(String, Value)>,
+    replies: Vec<(String, FindReply)>,
     limits: ScanLimits,
 ) -> Option<(Resolved, ScanLimits)> {
     let shared = shared.clone();
@@ -883,7 +881,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
                     cx,
                     index,
                     term,
-                    "text",
+                    FindKind::Text,
                     SEARCH_LIMIT,
                     cutoff,
                 )))

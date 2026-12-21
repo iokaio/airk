@@ -7,6 +7,99 @@ use airk_core::{
 use serde_json::{Value, json};
 use std::cell::Cell;
 
+/// The reply does not outlive the permission it was read under.
+#[test]
+fn a_grant_that_is_withdrawn_during_a_page_refuses_it() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    std::fs::write(root.path().join("notes.md"), "# Notes\nKeep receipts.\n")?;
+    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    kernel.configure_vectors(false)?;
+    kernel.index()?;
+    let mut authority = crate::scoped_reads::tests::fixture(&kernel.root_id());
+    authority.backing = airk_core::service::ProjectRegistration::new(
+        kernel.root_id(),
+        kernel.data_root.to_str().context("data")?.into(),
+        kernel.collection.clone(),
+    )?
+    .binding;
+    let reader = kernel.with_selection_reads(authority)?;
+    let request: DocumentRequest = serde_json::from_value(json!({"path": "notes.md"}))?;
+    let bound = Sha256Digest::from_bytes([9; 32]);
+    let page = |withdraw: bool| {
+        let read = reader.current_reader()?;
+        let deadline = Instant::now() + TIME_LIMIT;
+        reader.document_from(&read, &request, bound, 12_288, deadline, &|_| {
+            if withdraw {
+                reader.revoke_scoped_reads();
+            }
+            false
+        })
+    };
+    assert!(!page(false)?.locations.is_empty());
+    let error = page(true).expect_err("the grant is gone");
+    let code = error.downcast_ref::<airk_core::agent_assist::tools::AgentToolError>();
+    assert_eq!(code.context("typed refusal")?.code, ScopeRefused);
+    Ok(())
+}
+
+/// The document read answers from the publication it opened. One that arrives
+/// while a page is being collected ends neither the first page nor a later one,
+/// and only the next request sees it.
+#[test]
+fn a_publication_during_a_page_leaves_the_page_with_its_own_publication() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let text = format!("# Long\n\n{}", "One cited paragraph.\n".repeat(1500));
+    std::fs::write(root.path().join("long.md"), &text)?;
+    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    kernel.configure_vectors(false)?;
+    kernel.index()?;
+    let selected = || -> Result<RevisionToken> { Ok(revision(kernel.current_reader()?.token()?)) };
+    let mut request: DocumentRequest = serde_json::from_value(json!({"path": "long.md"}))?;
+    let bound = Sha256Digest::from_bytes([9; 32]);
+    // Asks for one page. The first step of its collection publishes `added`.
+    let page = |request: &DocumentRequest, added: Option<&str>| {
+        let read = kernel.current_reader()?;
+        let added = Cell::new(added);
+        let max = request.max_bytes();
+        let deadline = Instant::now() + TIME_LIMIT;
+        let reply = kernel.document_from(&read, request, bound, max, deadline, &|_| {
+            if let Some(name) = added.take() {
+                std::fs::write(root.path().join(name), "# Added\n").expect("write");
+                kernel.index().expect("publish");
+            }
+            false
+        });
+        assert_eq!(added.get(), None, "the page was being collected");
+        reply
+    };
+    let first = selected()?;
+    let quiet = page(&request, None)?;
+    let reply = page(&request, Some("b.md"))?;
+    let second = selected()?;
+    assert_ne!(first, second);
+    assert_eq!(reply.revision, first);
+    assert_eq!(serde_json::to_value(&reply)?, serde_json::to_value(&quiet)?);
+
+    // That token names the replaced publication, so the next request refuses it.
+    request.continuation = reply.continuation;
+    let error = page(&request, None).expect_err("a page of another publication");
+    let code = error.downcast_ref::<airk_core::agent_assist::tools::AgentToolError>();
+    assert_eq!(code.context("typed refusal")?.code, Stale);
+
+    // A later page is no different from the first.
+    request.continuation = None;
+    request.continuation = page(&request, None)?.continuation;
+    let quiet = page(&request, None)?;
+    let reply = page(&request, Some("c.md"))?;
+    assert_ne!(selected()?, second);
+    assert_eq!(reply.revision, second);
+    assert!(!reply.locations.is_empty());
+    assert_eq!(serde_json::to_value(&reply)?, serde_json::to_value(&quiet)?);
+    Ok(())
+}
+
 /// A sheet named Grid with one table. Row 1 labels every column after the first as
 /// `Status`. Every other row starts with `PAY-1`. A row fact keeps `kept` cells.
 fn grid(rows: usize, columns: usize, kept: usize) -> Artifact {
@@ -110,6 +203,7 @@ fn page(
         serde_json::from_value(revision).expect("revision"),
         position,
         BINDING,
+        request.max_bytes(),
         &Clock { expired },
     )
     .expect("page")
@@ -344,5 +438,35 @@ fn a_range_over_a_whole_hidden_row_agrees_with_the_whole_row() {
         assert_eq!(reply.hidden_cells_omitted, omitted, "{range}");
         assert_eq!(reply.indexed_detail_limited, limited, "{range}");
         assert!(reply.locations.iter().all(|row| !row.hidden), "{range}");
+    }
+}
+
+/// The one list that says how each document language is read. A language that
+/// is not a document is code.
+#[test]
+fn each_document_language_has_one_read_form() {
+    for language in [
+        "markdown",
+        "instruction-markdown",
+        "csv",
+        "tsv",
+        "xml",
+        "html",
+        "svg",
+    ] {
+        assert_eq!(read_form(language), ReadForm::TextDocument, "{language}");
+        assert!(document_format(language), "{language}");
+    }
+    for language in ["docx", "xlsx", "pptx"] {
+        assert_eq!(
+            read_form(language),
+            ReadForm::PackagedDocument,
+            "{language}"
+        );
+        assert!(document_format(language), "{language}");
+    }
+    for language in ["rust", "json", "text", "unknown"] {
+        assert_eq!(read_form(language), ReadForm::Code, "{language}");
+        assert!(!document_format(language), "{language}");
     }
 }

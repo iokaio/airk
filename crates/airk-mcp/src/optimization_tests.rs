@@ -14,7 +14,7 @@ fn response_body(result: CallToolResult) -> anyhow::Result<Value> {
 fn optional_selectors_preserve_old_requests_and_reject_unknown_modes() {
     let search: SearchArgs = serde_json::from_value(json!({"query":"Session"})).unwrap();
     assert!(search.language.is_none() && search.evidence_kind.is_none());
-    assert!(search.exclude_path_prefix.is_none() && search.mode.is_none());
+    assert!(search.mode.is_none());
     let references: ReferenceArgs = serde_json::from_value(json!({"name":"Session"})).unwrap();
     assert!(references.cursor.is_none() && references.order.is_none());
     assert!(!references.include_files && !references.include_count);
@@ -68,10 +68,7 @@ fn optional_selectors_preserve_old_requests_and_reject_unknown_modes() {
     let native = local::tools();
     let public = unified::tools();
     for (name, fields) in [
-        (
-            "search",
-            &["language", "evidence_kind", "exclude_path_prefix"][..],
-        ),
+        ("search", &["language", "evidence_kind"][..]),
         ("symbols", &["name_match", "include_count"][..]),
         ("code_facts", &["name_match", "include_count"][..]),
         (
@@ -98,6 +95,10 @@ fn optional_selectors_preserve_old_requests_and_reject_unknown_modes() {
                     "{selected}: {field}"
                 );
             }
+            assert!(
+                schema["properties"].get("exclude_path_prefix").is_none(),
+                "{selected} offers a retired filter"
+            );
         }
     }
 }
@@ -149,7 +150,7 @@ async fn symbols_matching_filters_and_reference_paging_reach_the_kernel() -> any
         server
             .search(Parameters(serde_json::from_value(json!({
                 "query":"Session", "mode":"lexical", "language":"rust",
-                "evidence_kind":"code", "exclude_path_prefix":"two", "limit":1,
+                "evidence_kind":"code", "path_prefix":"one", "limit":1,
                 "response_mode":"full",
             }))?))
             .await,
@@ -174,6 +175,46 @@ async fn symbols_matching_filters_and_reference_paging_reach_the_kernel() -> any
                 filtered["hits"][0]["citation"]["content_hash"]
             );
         }
+    }
+
+    // A saved recipe may still hold the retired exclusion.
+    let refusal = json!({"code":"recipe_filter_unsupported",
+        "message":"this saved search excludes a path prefix, which a search no longer applies",
+        "retryable":false});
+    let refused = [
+        server
+            .search(Parameters(serde_json::from_value(json!({
+                "query":"Session", "exclude_path_prefix":"two",
+            }))?))
+            .await,
+        server
+            .references(Parameters(serde_json::from_value(json!({
+                "name":"Session", "exclude_path_prefix":"two",
+            }))?))
+            .await,
+    ];
+    for refused in refused {
+        assert_eq!(refused.is_error, Some(true), "{refused:?}");
+        let text = &refused.content[0].as_text().expect("text result").text;
+        assert_eq!(serde_json::from_str::<Value>(text)?["error"], refusal);
+    }
+    for (tool, args) in [
+        (
+            "airk_search",
+            json!({"query":"Session", "exclude_path_prefix":"two"}),
+        ),
+        (
+            "airk_references",
+            json!({"name":"Session", "exclude_path_prefix":"two"}),
+        ),
+    ] {
+        let refused = combined::validate_native_arguments(tool, args.as_object().unwrap())
+            .expect_err("a combined read refuses it too");
+        assert_eq!(
+            refused.downcast_ref::<airk_core::evidence_read::EvidenceRefused>(),
+            Some(&airk_core::evidence_read::EvidenceRefused::RecipeFilterUnsupported),
+            "{tool}"
+        );
     }
 
     let legacy = response_body(

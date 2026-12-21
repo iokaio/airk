@@ -407,13 +407,23 @@ impl AvailabilitySnapshot {
     /// so it holds for every spelling that a publication may carry.
     pub fn permits(&self, at: &Location) -> bool {
         self.denials.get(&at.index_id).is_some_and(|(roots, rows)| {
-            roots.contains(&at.source_root_id)
-                && !rows.iter().any(|row| {
-                    row.at.source_root_id == at.source_root_id
-                        && below(&row.at.path, &at.path).is_some()
-                })
+            roots.contains(&at.source_root_id) && !rows.iter().any(|row| withholds(&row.at, at))
         })
     }
+}
+
+/// Whether the shared denial `denied` covers `at`, in every spelling that may
+/// name the same directory. The one matcher of [`AvailabilitySnapshot`], for
+/// a selection or a compiled scope that carries the denials along.
+pub fn withholds(denied: &Location, at: &Location) -> bool {
+    denied.index_id == at.index_id
+        && denied.source_root_id == at.source_root_id
+        && path_withholds(&denied.path, &at.path)
+}
+
+/// [`withholds`] for two paths of the same root.
+pub fn path_withholds(denied: &str, path: &str) -> bool {
+    below(denied, path).is_some()
 }
 
 fn join(parent: &str, child: &str) -> String {
@@ -500,6 +510,12 @@ fn may_be_one_name(a: &str, b: &str) -> bool {
 /// Whether `name` can become the ASCII name `ascii`, ignoring ASCII case,
 /// when each of its characters becomes one of its ASCII texts.
 fn becomes(name: &str, ascii: &str) -> bool {
+    if name
+        .chars()
+        .any(|character| !character.is_ascii() && ascii_texts(character).is_none())
+    {
+        return true;
+    }
     let target = ascii.as_bytes();
     // Which lengths of `ascii` the characters read so far can become.
     let mut reached = vec![false; target.len() + 1];
@@ -509,10 +525,7 @@ fn becomes(name: &str, ascii: &str) -> bool {
         let texts: &[&str] = if character.is_ascii() {
             &[&*character.encode_utf8(&mut own)]
         } else {
-            match ascii_texts(character) {
-                Some(texts) => texts,
-                None => return true,
-            }
+            ascii_texts(character).unwrap_or_default()
         };
         let mut next = vec![false; target.len() + 1];
         for (start, _) in reached.iter().enumerate().filter(|(_, reached)| **reached) {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::admin_plane::secrets::SESSION_IDLE_MS;
-use anyhow::Context as _;
 use serde_json::json;
 
 fn plane() -> AdminPlane {
@@ -299,6 +298,7 @@ fn native_admin_stream_keeps_full_existing_32_mib_boundary_and_strict_offsets() 
             }),
             reservation: None,
             session: Some(permit),
+            expiry: None,
         },
     );
     assert_failure(requests.chunk(&key, 1, 0), "admin_native_outcome_unknown");
@@ -491,6 +491,7 @@ fn native_admin_chunk_rechecks_expiry_after_session_admission() {
             }),
             reservation: None,
             session: Some(permit),
+            expiry: None,
         },
     );
     assert!(matches!(
@@ -528,6 +529,7 @@ fn native_admin_chunk_rechecks_original_deadline_at_delivery() {
             }),
             reservation: None,
             session: Some(permit),
+            expiry: None,
         },
     );
     assert_failure(requests.chunk(&key, 0, 0), "admin_native_outcome_unknown");
@@ -569,9 +571,7 @@ async fn native_original_delivery_custody_survives_final_chunk_and_fences_late_p
         let guarded = guarded.clone();
         Box::pin(async move {
             check().map_err(anyhow::Error::msg)?;
-            let context = owner
-                .native_delivery_context(&credential, request_id)?
-                .context("original native read custody")?;
+            let context = owner.native_delivery(&credential, request_id)?.context;
             context.retain_delivery_guard(Arc::new(NativePolicyGuard(guarded)))?;
             Ok(ControlResponse::ClientErrorRecorded {})
         })
@@ -588,10 +588,9 @@ async fn native_original_delivery_custody_survives_final_chunk_and_fences_late_p
         )
         .await;
     assert!(matches!(response,ControlResponse::AdminNativeChunk{chunk} if chunk.done));
-    let context = plane
-        .native_delivery_context(&session, request_id)
-        .unwrap()
-        .expect("last chunk retained original context");
+    let delivery = plane.native_delivery(&session, request_id).unwrap();
+    assert!(delivery.expiry.is_none(), "only a Find or Read expires so");
+    let context = delivery.context;
     let writes = AtomicUsize::new(0);
     assert!(matches!(
         context.poll_delivery(&mut || {
@@ -614,11 +613,11 @@ async fn native_original_delivery_custody_survives_final_chunk_and_fences_late_p
         "last chunk cannot bypass the retained actual IO policy guard"
     );
     assert!(
-        plane.native_delivery_context(&session, id(45)).is_err(),
+        plane.native_delivery(&session, id(45)).is_err(),
         "missing custody must not mint a new context"
     );
     plane.native_cancel(session.clone(), request_id);
-    assert!(plane.native_delivery_context(&session, request_id).is_err());
+    assert!(plane.native_delivery(&session, request_id).is_err());
 }
 
 fn numbered(value: u16) -> Incarnation {
@@ -710,11 +709,7 @@ async fn native_admin_refuses_a_delivered_id_again_for_a_read_and_for_a_change()
         };
         assert_complete(call().await);
         // The pipe writer still finds this exact reply's original context.
-        assert!(
-            plane
-                .native_delivery_context(&session, numbered(request))
-                .is_ok()
-        );
+        assert!(plane.native_delivery(&session, numbered(request)).is_ok());
         assert_failure(call().await, "admin_native_outcome_unknown");
         assert_eq!(count.load(Ordering::SeqCst), before + 1, "{operation}");
     }
@@ -804,4 +799,207 @@ async fn native_admin_refuses_a_third_call_while_two_are_running() {
     // The refused ID was never remembered, so the same call may now run.
     assert_complete(health(&plane, &session, numbered(3), deadline(), &count).await);
     assert_eq!(count.load(Ordering::SeqCst), 1);
+}
+
+/// The saved context of a Find or Read is the operation's own from the start,
+/// so its grant, its read and every chunk end at one deadline. Another
+/// operation keeps the deadline of its call.
+#[tokio::test]
+async fn a_native_find_saves_the_deadline_of_its_operation() {
+    use std::time::{Duration, Instant};
+    let plane = plane();
+    let session = open(&plane);
+    let call = |tool: &str| {
+        let method = serde_json::json!({"tools_call": {
+            "tool": tool, "arguments": {}, "selection": "admin"}});
+        (
+            method.to_string(),
+            serde_json::json!({"method": method}).to_string(),
+        )
+    };
+    let (find, wrapped) = call("find_code");
+    let (read, _) = call("read_document");
+    let (search, _) = call("airk_search");
+    for (request, (text, limit)) in [
+        (find.as_str(), Some(120)),
+        (wrapped.as_str(), Some(120)),
+        (read.as_str(), Some(5)),
+        (search.as_str(), None),
+        ("\"health\"", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = numbered(request as u16);
+        let until = now().unwrap() + Duration::from_secs(124).as_nanos() as u64;
+        // The plane of this test has no reader, so the call itself refuses.
+        let _ = plane
+            .native_call(
+                session.clone(),
+                id,
+                "tools.call".into(),
+                body(text),
+                until,
+                observed(Arc::default()),
+                Arc::new(|| true),
+            )
+            .await;
+        let requests = plane.native.lock().unwrap();
+        let left = requests
+            .entries
+            .iter()
+            .find(|((_, request), _)| *request == id)
+            .and_then(|(_, entry)| entry.read_context.as_ref())
+            .unwrap()
+            .deadline()
+            .saturating_duration_since(Instant::now());
+        match limit {
+            Some(limit) => assert!(left <= Duration::from_secs(limit), "{text}: {left:?}"),
+            None => assert!(left > Duration::from_secs(120), "{text}: {left:?}"),
+        }
+    }
+}
+
+/// A Find or Read that outlives its own limit, while its call has time left, is
+/// the typed expiry in the Admin form, whole and without anything of its
+/// result. That holds while it is prepared and once its reply is ready. A reply
+/// that has started stops, and neither keeps a place of the two running calls.
+#[tokio::test]
+async fn a_native_read_past_its_own_limit_is_the_fixed_expiry_or_stops() {
+    use std::time::{Duration, Instant};
+    let error = airk_core::evidence_read::EvidenceRefused::ReadAttemptExpired.error();
+    assert_eq!(error.code, "read_attempt_expired");
+    let is_expiry = |response: ControlResponse| {
+        let ControlResponse::AdminNativeChunk { chunk } = response else {
+            panic!("no Admin reply");
+        };
+        chunk.validate().unwrap();
+        assert!(chunk.done && chunk.offset == 0 && chunk.http_status == 200);
+        let reply: Value = serde_json::from_slice(&chunk.data).unwrap();
+        let result = &reply["result"]["result"];
+        assert_eq!(reply["operation"], "search.call", "{reply}");
+        assert_eq!(result["isError"], true, "{reply}");
+        assert_eq!(
+            result["structuredContent"],
+            json!({"error": error}),
+            "{reply}"
+        );
+        assert!(!reply.to_string().contains("evidence of the read"));
+    };
+    let plane = plane();
+    let session = open(&plane);
+    let permit = plane
+        .secrets()
+        .sessions
+        .native_permit(session.cookie(), session.csrf(), 0)
+        .unwrap();
+    let owner = secrets::digest(session.cookie());
+    let context = |left: Duration| {
+        airk_mcp::read_attempt::ReadAttemptContext::new(
+            Instant::now() + Duration::from_secs(90),
+            Default::default(),
+        )
+        .narrowed(Instant::now() + left)
+    };
+    let expiry = expiry("search.call").await.unwrap();
+    let keep = |id: Incarnation, next: usize, left: Duration| {
+        let mut requests = plane.native.lock().unwrap();
+        requests.charged.fetch_add(1, Ordering::AcqRel);
+        let reservation = Arc::new(Reservation(requests.charged.clone()));
+        requests.entries.insert(
+            (owner, id),
+            Entry {
+                read_context: Some(context(left)),
+                deadline: deadline(),
+                phase: Arc::new(AtomicU8::new(1)),
+                body: Some(Reply {
+                    status: 200,
+                    bytes: b"evidence of the read".repeat(8 * 1024),
+                    next,
+                }),
+                reservation: Some(reservation),
+                session: Some(permit.clone()),
+                expiry: Some(expiry.clone()),
+            },
+        );
+    };
+    let (over, live) = (Duration::ZERO, Duration::from_secs(60));
+    // Ready, and not one byte of it was sent.
+    keep(id(1), 0, over);
+    is_expiry(plane.native_read(session.clone(), id(1), 0));
+    keep(id(2), 0, over);
+    is_expiry(plane.native.lock().unwrap().chunk(&(owner, id(2)), 0, 0));
+    // A started reply goes on while it may, and then stops.
+    let started = MAX_CHUNK_BYTES;
+    keep(id(3), started, live);
+    assert!(matches!(
+        plane.native_read(session.clone(), id(3), started as u64),
+        ControlResponse::AdminNativeChunk { chunk } if chunk.offset == started as u64
+    ));
+    keep(id(3), started, over);
+    assert_failure(
+        plane.native_read(session.clone(), id(3), started as u64),
+        "admin_native_outcome_unknown",
+    );
+    assert_eq!(
+        plane.native.lock().unwrap().charged.load(Ordering::Acquire),
+        0
+    );
+    // The writer gets the same reply for a first chunk that waits too long.
+    let delivery = plane.native_delivery(&session, id(2)).unwrap();
+    assert!(delivery.context.deadline() <= Instant::now());
+    is_expiry(ControlResponse::AdminNativeChunk {
+        chunk: delivery.expiry.unwrap(),
+    });
+}
+
+/// The operation's limit ends the preparation itself, not only its reply.
+#[tokio::test]
+async fn a_native_read_ends_its_preparation_at_its_own_limit() {
+    use std::time::{Duration, Instant};
+    let mut plane = plane();
+    let session = open(&plane);
+    // The grant check never answers.
+    plane.scope_check = Some(Arc::new(|_, _| Box::pin(std::future::pending())));
+    let grant = secrets::Grant {
+        selection: serde_json::from_value(json!({
+            "namespace": id(7), "expected_catalog_revision": 1,
+            "index_ids": [], "project_ids": []
+        }))
+        .unwrap(),
+        scope_identity: airk_core::identity::Sha256Digest::from_bytes([5; 32]),
+        catalog_revision: airk_core::index_catalog::CatalogRevision::try_from(1).unwrap(),
+        instance: Incarnation::from_bytes([0x41; 16]),
+        selection_ref: None,
+    };
+    plane
+        .secrets()
+        .sessions
+        .set_grant(session.cookie(), grant, 0)
+        .unwrap();
+    let method = json!({"tools_call": {"tool": "read_document",
+        "arguments": {"path": "docs/plan.md"}, "selection": "admin",
+        "response_mode": "full", "usage_client": "unknown"}});
+    let before = Instant::now();
+    let response = plane
+        .native_call(
+            session,
+            id(1),
+            "search.call".into(),
+            body(&method.to_string()),
+            deadline(),
+            observed(Arc::default()),
+            Arc::new(|| true),
+        )
+        .await;
+    let elapsed = before.elapsed();
+    assert!(elapsed >= Duration::from_secs(5), "{elapsed:?}");
+    let ControlResponse::AdminNativeChunk { chunk } = response else {
+        panic!("no Admin reply");
+    };
+    let reply: Value = serde_json::from_slice(&chunk.data).unwrap();
+    assert_eq!(
+        reply["result"]["result"]["structuredContent"]["error"]["code"], "read_attempt_expired",
+        "{reply}"
+    );
 }

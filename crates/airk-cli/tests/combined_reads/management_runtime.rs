@@ -41,6 +41,9 @@ async fn management_runtime_editor_response_default_yields_to_explicit_mode() ->
             let mut explicit = args.clone();
             explicit["response_mode"] = json!(mode);
             let label = format!("{tool} {mode}");
+            // Find has one reply, the full one, so a shorter one is refused by
+            // every route instead of being ignored.
+            let served = tool != "find_code" || mode == "full";
             let overridden = override_session.request(
                 id,
                 "tools/call",
@@ -54,14 +57,22 @@ async fn management_runtime_editor_response_default_yields_to_explicit_mode() ->
             )?;
             http::assert_open_read_refused(&selected)?;
             let native = override_session.pipe(&fixture, tool, &explicit).await?;
-            ensure!(native["isError"] != true, "{label}: {native}");
+            ensure!((native["isError"] != true) == served, "{label}: {native}");
             let native = body(&native)?;
+            ensure!(
+                served || native["error"]["code"] == "invalid_arguments",
+                "{label}: {native}"
+            );
 
             let invoked = editor.call(json!({"invoke":{
                 "argv":["tools","call",tool,"--index",index,"--args",explicit.to_string()],
                 "deadline_ms":15000
             }}))?;
-            ensure!(invoked["status"] == "invoked" && invoked["exit_code"] == 0, "{invoked}");
+            ensure!(
+                invoked["status"] == "invoked"
+                    && invoked["exit_code"] == json!(i32::from(!served)),
+                "{invoked}"
+            );
             let result: Value =
                 serde_json::from_str(invoked["stdout"].as_str().context("I2 stdout missing")?)?;
             assert_parity(&format!("{label} I2"), &native, &body(&result)?)?;

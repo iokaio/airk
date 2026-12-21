@@ -11,13 +11,12 @@
 use airk_core::combined_reads::member_publication_token as publication_token;
 use airk_core::{
     catalog_management::CatalogSource,
-    combined_reads::{MemberAvailability, QuerySelection, ResolvedSelection, SharedBudgets},
-    identity::{Incarnation, Sha256Digest, framed_digest},
-    index_catalog::{
-        CatalogRevision, GrantedMembership, IndexDefinition, IndexId, Membership, QueryProject,
-        QueryProjectId,
+    combined_reads::{
+        GrantedArms, MemberAvailability, QuerySelection, ResolvedSelection, SharedBudgets,
     },
-    scoped_reads::{ScopeReadRefused, SelectionOwnerKind, SelectionScopeRef},
+    identity::{Incarnation, Sha256Digest, framed_digest},
+    index_catalog::{CatalogRevision, IndexDefinition, IndexId, QueryProject, QueryProjectId},
+    scoped_reads::{ScopeReadRefused, SelectionScopeRef},
     service::{CombinedDeliveryReceipt, WindowScopeSelection},
 };
 use airk_kernel::scoped_reads::{OpenReadAuthority, SelectionReadAuthority};
@@ -38,7 +37,6 @@ use std::{
 mod agent;
 mod cursor;
 mod delivery;
-mod document;
 mod execution;
 mod invocation;
 mod member_runner;
@@ -764,7 +762,7 @@ impl<S: Session> Backend<S> {
                     if let Some(membership) = resolved
                         .memberships
                         .iter()
-                        .find(|item| item.membership.project_id == project_id)
+                        .find(|item| item.project_id == project_id)
                     {
                         if include_watch {
                             watch_indexes.push(member.index.id);
@@ -785,14 +783,13 @@ impl<S: Session> Backend<S> {
                 let membership = resolved
                     .memberships
                     .iter()
-                    .find(|item| item.membership.project_id == project_id)
+                    .find(|item| item.project_id == project_id)
                     .ok_or(ScopeReadRefused)?;
                 for source in &member.sources {
                     let scope = membership
-                        .membership
-                        .scope
+                        .arms
                         .iter()
-                        .filter(|atom| atom.source_root_id == source.id)
+                        .filter(|arm| arm.include.at.source_root_id == source.id)
                         .collect::<Vec<_>>();
                     if !scope.is_empty() {
                         records.push(json!({"source_root_id":source.id,"index_id":index_id,"project_id":project_id,"original_root":source.canonical_path,"aliases":source.aliases,"scope":scope,"source_revision":membership.source_revision}));

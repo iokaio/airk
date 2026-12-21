@@ -438,13 +438,53 @@ impl QueryProject {
     /// The complete rule set of a ready group as a location set. The caller
     /// supplies every member at the group's revision.
     pub fn location_set(&self, members: &[GroupMember]) -> Result<LocationSet> {
-        self.require_ready()?;
+        self.location_set_within(members, |_| true)
+    }
+
+    /// The rules of this group that lie `inside` what a reader holds, as a
+    /// location set. A rule outside is left out and never refuses, whatever
+    /// its review says; a rule inside that needs review refuses with only the
+    /// rules inside. The caller supplies every member at the group's
+    /// revision, so a missing rule is never read as an absent one.
+    pub fn location_set_within(
+        &self,
+        members: &[GroupMember],
+        inside: impl Fn(&GroupRule) -> bool,
+    ) -> Result<LocationSet> {
+        let mut rules = Vec::new();
+        for member in members {
+            rules.extend(self.own(member)?);
+        }
+        ensure!(
+            rules.len() == self.group.rules,
+            "group rules are incomplete"
+        );
+        let pending: Vec<_> = self
+            .group
+            .review
+            .iter()
+            // A review that names none of the rules cannot be placed outside.
+            .filter(|review| {
+                rules
+                    .iter()
+                    .find(|rule| rule.id == review.id)
+                    .is_none_or(|rule| inside(rule))
+            })
+            .cloned()
+            .collect();
+        ensure!(
+            pending.is_empty(),
+            GroupReviewRequired {
+                group: self.id,
+                rules: pending,
+            }
+        );
         let mut set = LocationSet {
             include: Vec::new(),
             exclude: Vec::new(),
         };
-        for member in members {
-            for rule in self.own(member)? {
+        for rule in rules {
+            if inside(rule) {
                 let mode = match rule.mode {
                     RuleMode::Subtree => LocationMode::Subtree,
                     RuleMode::Repository => LocationMode::Repository,
@@ -463,28 +503,20 @@ impl QueryProject {
         set.exclude.sort();
         unique_bounded(&set.include, MAX_GROUP_RULES)?;
         unique_bounded(&set.exclude, MAX_GROUP_RULES)?;
-        ensure!(
-            set.include.len() + set.exclude.len() == self.group.rules,
-            "group rules are incomplete"
-        );
         Ok(set)
     }
 
-    /// Whether the readers that T07 replaces can apply this group.
-    pub fn require_plain(&self) -> Result<()> {
+    /// Workbench recording, record transfer and chat scope only: one member
+    /// as positive subtrees, for the stored Workbench shapes that hold scope
+    /// atoms. Every native read uses effective arms instead. A repository or
+    /// exclusion rule anywhere refuses the whole group, not only the member
+    /// that holds it.
+    pub fn subtree_atoms(&self, member: &GroupMember) -> Result<Membership> {
         self.require_ready()?;
         ensure!(
             self.group.repositories == 0 && self.group.exclusions == 0,
             GroupFormUnavailable
         );
-        Ok(())
-    }
-
-    /// One member as positive subtrees, for the readers that T07 replaces. A
-    /// repository or exclusion rule anywhere refuses the whole group, not only
-    /// the member that holds it.
-    pub fn plain_atoms(&self, member: &GroupMember) -> Result<Membership> {
-        self.require_plain()?;
         let mut scope: Vec<_> = self
             .own(member)?
             .iter()

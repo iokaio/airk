@@ -9,11 +9,13 @@ use crate::{
     agent_assist::document::CellRange,
     identity::{RevisionToken, Sha256Digest},
     index_catalog::{IndexId, MAX_SELECTION, label, unique_bounded},
+    index_freshness::{FolderFreshness, IndexFreshness},
     location::{ByteSpan, RegionLocation},
     location_selection::{Location, LocationSet},
 };
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use std::collections::BTreeSet;
 
 /// Gaps in one reply. A producer with more reports the first ones in their
 /// declared order and `size_budget`, so the cut stays visible.
@@ -32,8 +34,16 @@ pub enum CoverageState {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CoverageGap {
+    /// A selected folder gave no evidence. `cause` says why, only to the owner
+    /// and only when the folder itself answered; a worker that failed has none.
     MemberUnavailable {
         index_id: IndexId,
+        #[serde(
+            default,
+            deserialize_with = "stated",
+            skip_serializing_if = "Option::is_none"
+        )]
+        cause: Option<UnavailableCause>,
     },
     /// A branch was left out of a repository because its boundary is uncertain.
     RepositoryUncertain {
@@ -46,9 +56,18 @@ pub enum CoverageGap {
         index_id: IndexId,
         files: u64,
     },
+    /// Files whose format has no extraction. With `files`, the roster of the
+    /// last complete scan proves that count for the selection this request
+    /// read; a producer that can prove there are none sends no gap. Without
+    /// it, such files may exist there and their number is not known.
     UnsupportedFormat {
         index_id: IndexId,
-        files: u64,
+        #[serde(
+            default,
+            deserialize_with = "counted",
+            skip_serializing_if = "Option::is_none"
+        )]
+        files: Option<u64>,
     },
     /// A work limit ended the read before its order was established.
     TimeBudget {},
@@ -60,6 +79,87 @@ pub enum CoverageGap {
     /// part this caller may read. It appears once and says nothing more, so it
     /// cannot identify or count what was withheld.
     Restricted {},
+}
+
+/// Why a folder gave no evidence. It describes the moment the folder answered,
+/// so a first index that is published later does not make the reply wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnavailableCause {
+    /// Nothing of the folder was published yet.
+    NotIndexed,
+}
+
+/// A field that is either absent or has a value, and is never null.
+fn stated<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+/// A proved count: present, a number, and never zero.
+fn counted<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    std::num::NonZeroU64::deserialize(deserializer).map(|files| Some(files.get()))
+}
+
+impl CoverageGap {
+    /// The one bounded projection of a gap list, used by every reply. Past the
+    /// bound, `size_budget` stands for what was cut and `restricted` is never
+    /// dropped.
+    pub fn bounded(mut gaps: BTreeSet<Self>) -> Vec<Self> {
+        if gaps.len() <= MAX_COVERAGE_GAPS {
+            return gaps.into_iter().collect();
+        }
+        let restricted = gaps.remove(&Self::Restricted {});
+        gaps.remove(&Self::SizeBudget {});
+        let keep = MAX_COVERAGE_GAPS - 1 - usize::from(restricted);
+        let mut kept: Vec<Self> = gaps.into_iter().take(keep).collect();
+        kept.push(Self::SizeBudget {});
+        if restricted {
+            kept.push(Self::Restricted {});
+        }
+        kept.sort();
+        kept
+    }
+
+    /// Whether a selected member could not be read, which makes the freshness
+    /// of the whole read unknown.
+    fn is_unread(&self) -> bool {
+        matches!(self, Self::MemberUnavailable { .. })
+    }
+
+    /// Whether this gap names a folder, a place or a count.
+    fn names(&self) -> bool {
+        !matches!(
+            self,
+            Self::TimeBudget {} | Self::SizeBudget {} | Self::DepthLimit {} | Self::Restricted {}
+        )
+    }
+
+    /// [`Self::bounded`], with the gaps that name something held to `bytes`,
+    /// serialized. `size_budget` stands for the ones cut, and the others stay.
+    /// The first `member_unavailable` stays too, whatever its size: the reply's
+    /// `unknown` freshness rests on it.
+    pub fn fitted(gaps: BTreeSet<Self>, mut bytes: u64) -> Vec<Self> {
+        let (mut cut, mut unread) = (false, false);
+        let mut kept: BTreeSet<Self> = Self::bounded(gaps)
+            .into_iter()
+            .filter(|gap| {
+                let size = serde_json::to_vec(gap).map_or(u64::MAX, |gap| gap.len() as u64 + 1);
+                let first = gap.is_unread() && !std::mem::replace(&mut unread, true);
+                let keeps = !gap.names() || first || (!cut && size <= bytes);
+                if gap.names() && keeps {
+                    bytes = bytes.saturating_sub(size);
+                }
+                cut |= !keeps;
+                keeps
+            })
+            .collect();
+        if cut {
+            kept.insert(Self::SizeBudget {});
+        }
+        kept.into_iter().collect()
+    }
 }
 
 /// One folder the read used, at the publication it read.
@@ -90,6 +190,16 @@ pub struct ReadStatus {
     /// Present exactly when `coverage` is partial.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub coverage_gaps: Vec<CoverageGap>,
+    /// The least certain freshness among `folders`. It is always `unknown`
+    /// when a selected member could not be read, which `member_unavailable`
+    /// then reports. An evidence reply always has it. The folder tree reports
+    /// neither this nor `folders`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_freshness: Option<IndexFreshness>,
+    /// The freshness of each reported member at the publication it read, in
+    /// member order. It never names or counts anything outside the selection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<FolderFreshness>,
 }
 
 #[derive(Deserialize)]
@@ -101,6 +211,62 @@ struct UncheckedReadStatus {
     coverage: CoverageState,
     #[serde(default)]
     coverage_gaps: Vec<CoverageGap>,
+    #[serde(default)]
+    index_freshness: Option<IndexFreshness>,
+    #[serde(default)]
+    folders: Vec<FolderFreshness>,
+}
+
+impl ReadStatus {
+    /// A status a producer built, checked as decoding checks it.
+    pub fn checked(self) -> anyhow::Result<Self> {
+        Self::try_from(UncheckedReadStatus {
+            scope: self.scope,
+            members: self.members,
+            selection: self.selection,
+            coverage: self.coverage,
+            coverage_gaps: self.coverage_gaps,
+            index_freshness: self.index_freshness,
+            folders: self.folders,
+        })
+    }
+
+    /// An evidence reply states the freshness of every folder it read, and
+    /// `unknown` when it could read none.
+    pub fn for_evidence(self) -> anyhow::Result<Self> {
+        ensure!(
+            self.index_freshness.is_some() && self.folders.len() == self.members.len(),
+            "an evidence reply states the freshness of every folder it read"
+        );
+        Ok(self)
+    }
+
+    /// The folder tree describes locations and reports no freshness.
+    pub fn for_tree(self) -> anyhow::Result<Self> {
+        ensure!(
+            self.index_freshness.is_none() && self.folders.is_empty(),
+            "the folder tree reports no freshness"
+        );
+        Ok(self)
+    }
+}
+
+/// Decode the status of an evidence reply.
+pub(crate) fn evidence_status<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ReadStatus, D::Error> {
+    ReadStatus::deserialize(deserializer)?
+        .for_evidence()
+        .map_err(D::Error::custom)
+}
+
+/// Decode the status of a folder tree reply.
+pub(crate) fn tree_status<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ReadStatus, D::Error> {
+    ReadStatus::deserialize(deserializer)?
+        .for_tree()
+        .map_err(D::Error::custom)
 }
 
 impl TryFrom<UncheckedReadStatus> for ReadStatus {
@@ -134,12 +300,42 @@ impl TryFrom<UncheckedReadStatus> for ReadStatus {
             "coverage does not agree with its gaps"
         );
         unique_bounded(&value.coverage_gaps, MAX_COVERAGE_GAPS)?;
+        // One record per reported member at most, in member order.
+        let mut next = 0;
+        for folder in &value.folders {
+            let position = folder
+                .index_id
+                .and_then(|id| indexes.iter().position(|known| *known == id))
+                .filter(|position| *position >= next)
+                .context("freshness records are not distinct reported members in order")?;
+            next = position + 1;
+            ensure!(
+                folder.states_only_its_coverage(),
+                "a selection's freshness describes the whole folder"
+            );
+        }
+        // A member that could not be read makes the summary unknown, whatever
+        // the others report and also when none could be read. No other gap
+        // does. A folder tree states no summary at all.
+        let unread = value.coverage_gaps.iter().any(CoverageGap::is_unread);
+        let tree = value.index_freshness.is_none() && value.folders.is_empty();
+        let summary = if unread && !tree {
+            Some(IndexFreshness::Unknown)
+        } else {
+            IndexFreshness::summary(&value.folders)
+        };
+        ensure!(
+            value.index_freshness == summary,
+            "freshness does not agree with the reported folders"
+        );
         Ok(Self {
             scope: value.scope,
             members: value.members,
             selection: value.selection,
             coverage: value.coverage,
             coverage_gaps: value.coverage_gaps,
+            index_freshness: value.index_freshness,
+            folders: value.folders,
         })
     }
 }
@@ -163,6 +359,27 @@ pub struct EvidenceCitation {
     pub cells: Option<String>,
 }
 
+impl EvidenceCitation {
+    /// A citation of an exact original locator, checked as decoding checks it.
+    pub fn new(
+        at: Location,
+        revision: RevisionToken,
+        content_hash: Sha256Digest,
+        location: DocumentLocation,
+        cells: Option<String>,
+    ) -> anyhow::Result<Self> {
+        ensure!(!at.path.is_empty(), "a citation names a file");
+        original_locator(&location, cells.as_deref())?;
+        Ok(Self {
+            at,
+            revision,
+            content_hash,
+            location,
+            cells,
+        })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct UncheckedCitation {
@@ -171,7 +388,7 @@ struct UncheckedCitation {
     content_hash: Sha256Digest,
     #[serde(with = "StrictLocator")]
     location: DocumentLocation,
-    #[serde(default, deserialize_with = "crate::verification::present_value")]
+    #[serde(default, deserialize_with = "crate::read_arguments::present_value")]
     cells: Option<String>,
 }
 
@@ -202,9 +419,6 @@ pub(crate) enum StrictLocator {
     Lines {
         start: usize,
         end: usize,
-    },
-    Page {
-        number: usize,
     },
     Block {
         number: usize,
@@ -261,6 +475,12 @@ fn strict_spans<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<ByteSp
     Ok(spans.into_iter().map(|Span(span)| span).collect())
 }
 
+/// Whether a stored locator can be cited exactly. A result without one names
+/// its file and has no citation.
+pub fn citable(location: &DocumentLocation) -> bool {
+    original_locator(location, None).is_ok()
+}
+
 /// Check a locator admitted as evidence. Every ordinal counts from one, and the
 /// cells lie in the worksheet row that the locator names. Whether the span
 /// exists in the indexed source is checked when it is produced or reopened.
@@ -271,9 +491,7 @@ pub(crate) fn original_locator(location: &DocumentLocation, cells: Option<&str>)
             true
         }
         DocumentLocation::Lines { start, end } => 1 <= *start && start <= end,
-        DocumentLocation::Page { number }
-        | DocumentLocation::Block { number }
-        | DocumentLocation::Slide { number } => *number > 0,
+        DocumentLocation::Block { number } | DocumentLocation::Slide { number } => *number > 0,
         DocumentLocation::TableRow { table, row } => *table > 0 && *row > 0,
         DocumentLocation::WorksheetRow { sheet, row } => {
             !sheet.trim().is_empty()

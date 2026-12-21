@@ -888,7 +888,7 @@ mod tests {
         let index = IndexId::from_identity(Incarnation::from_bytes([2; 16]));
         let source = SourceRootId::from_identity(Incarnation::from_bytes([3; 16]));
         let scoped = kernel.with_selection_reads(crate::scoped_reads::SelectionReadAuthority {
-            schema: 1,
+            schema: 2,
             backing: airk_core::service::ProjectRegistration::new(
                 kernel.root_id(),
                 kernel.data_root.to_str().unwrap().into(),
@@ -905,14 +905,18 @@ mod tests {
                 catalog_revision: airk_core::index_catalog::CatalogRevision::try_from(5_u64)
                     .unwrap(),
             },
-            atoms: vec![ScopeAtom {
-                source_root_id: source,
-                kind: PathScope::Subtree,
-                path: "public".into(),
-            }]
-            .into_iter()
-            .map(|atom| (project, atom))
-            .collect(),
+            arms: vec![(
+                project,
+                airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                    index_id: index,
+                    source_root_id: source,
+                    path: "public".into(),
+                }),
+            )],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
             sources: vec![SourceDescriptor {
                 source_root_id: source,
                 original_root: kernel.root_id(),

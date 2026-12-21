@@ -3,7 +3,7 @@
 use super::{MAX_LEXICAL_VALIDATION_BYTES, open_selected_lexical};
 use airk_core::scoped_reads::CompiledReadScope;
 use airk_core::search_execution::{RequestedMode, SearchExecution};
-use airk_core::{Hit, SearchFilters, SearchQuery, SearchResponse};
+use airk_core::{Hit, SearchQuery, SearchResponse, result_page::ResultFilters};
 use airk_retrieval::{bounded::Charge, terms, truncate_utf8};
 use airk_store::{
     FileStore,
@@ -77,7 +77,7 @@ pub struct CurrentSearchEvidence {
 
 pub(crate) struct SearchOptions<'a> {
     pub snippet_bytes: Option<usize>,
-    pub filters: &'a SearchFilters,
+    pub filters: &'a ResultFilters,
     pub node: Option<&'a CompiledReadScope>,
 }
 
@@ -134,7 +134,7 @@ pub(crate) fn search_current_read_with_snippets(
         _charge,
         SearchOptions {
             snippet_bytes,
-            filters: &SearchFilters::default(),
+            filters: &ResultFilters::default(),
             node: None,
         },
     )
@@ -155,7 +155,6 @@ pub(crate) fn search_current_read_with_filters(
         node,
     } = options;
     query.validate()?;
-    filters.validate()?;
     if let Some(expected) = expected {
         read.require_token(expected)?;
     }
@@ -216,12 +215,20 @@ struct ScopedPaths {
     incomplete: bool,
 }
 
+/// One language has its own postings. Several share the whole file roster.
+pub(crate) fn language_lookup(filters: &ResultFilters) -> Lookup<'_> {
+    match filters.languages.as_slice() {
+        [language] => Lookup::Language(language),
+        _ => Lookup::Files,
+    }
+}
+
 /// Classify saved metadata before either branch takes its bounded top-k. Limits
 /// describe visited roster work, not a promise that the filtered corpus is small.
 fn filtered_paths(
     read: &CurrentRead,
     query: &SearchQuery,
-    filters: &SearchFilters,
+    filters: &ResultFilters,
     node: Option<&CompiledReadScope>,
 ) -> Result<Option<ScopedPaths>> {
     // A permanent source-policy deny is enforced by its removal publication
@@ -232,10 +239,7 @@ fn filtered_paths(
     if filters.is_empty() && node.is_none() && !read.selected_scope_restricts_paths() {
         return Ok(None);
     }
-    let lookup = filters
-        .language
-        .as_deref()
-        .map_or(Lookup::Files, Lookup::Language);
+    let lookup = language_lookup(filters);
     let roster = node_paths(read, lookup, query, node, MAX_SCOPED_PATHS)?;
     let mut scope = ScopedPaths {
         paths: BTreeSet::new(),
@@ -311,7 +315,7 @@ pub(crate) fn definition_hints(
     _store: &FileStore,
     read: &CurrentRead,
     query: &SearchQuery,
-    filters: &SearchFilters,
+    filters: &ResultFilters,
     node: Option<&CompiledReadScope>,
 ) -> Result<Vec<DefinitionHint>> {
     let mut hints = Vec::new();

@@ -149,6 +149,13 @@ pub fn save_group_rules(
     groups::replace(db, group, rules)
 }
 
+/// Let agents read a whole fixture folder that has no availability record,
+/// through the product writer, outside a catalog request.
+#[cfg(any(test, feature = "test-support"))]
+pub fn save_agent_access(db: &Connection, index: airk_core::index_catalog::IndexId) -> Result<()> {
+    availability::set(db, index, None, true, &[])
+}
+
 pub mod operations;
 
 mod binding_lookup;

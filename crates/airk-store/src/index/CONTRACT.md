@@ -59,6 +59,18 @@ The engine writes SQLite index objects only.
   matches chunks containing every term; `ranked` orders by BM25 (lower is
   better), then indexed path, source chunk order and stable id. Unranked
   reads order by stable id. Ties are resolved before the result limit.
+- Reads for a selection (`IndexReader::{each_file, walk, file_units,
+  units_holding, unit}`): the files with their language, those of one lookup
+  below a prefix in path order, the chunks of one file, the chunks that hold
+  every query term and one chunk with its location. `walk` collects and counts
+  nothing, so a caller passes over a file it may not use without spending a
+  bound on it, and ends at the one that fills its own. A chunk's length
+  is the number of its distinct stored terms, which FTS5 keeps per row. A query
+  has at most 256 terms (`airk_core::lexical::MAX_QUERY_TERMS`). `IndexReader::interruptible` asks
+  the caller every 4,096 database steps whether to stop, so one long statement
+  also ends at the caller's deadline. `current/lexical/selected.rs` counts and
+  bounds with these only the chunks that the caller's rule admits, and
+  `CurrentRead::walk_paths` visits only the files that the reader admits.
 ### Store module dependency
 
 The `current` owner calls the plain `index` reader and writer. In the other

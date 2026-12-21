@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Typed provenance and coverage of the two combined agent code reads.
+//! Typed provenance and coverage of the combined agent code read. Find runs
+//! only on the service's one evidence executor (`evidence_read`).
 use crate::{
-    agent_assist::tools::{FindRequest, LineRange, RelatedRequest},
-    index_catalog::{IndexId, ScopeAtom, SourceRootId, relative_path},
-    scoped_reads::ScopedSourceProjection,
+    agent_assist::tools::{LineRange, RelatedRequest},
+    index_catalog::{IndexId, SourceRootId, relative_path},
+    location_selection::Location,
+    scoped_reads::{MemberSelection, ScopedSourceProjection},
     service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
 };
 use schemars::JsonSchema;
@@ -64,7 +66,7 @@ struct SourceErrorDetail {
 /// diagnostic's message and other fields can contain arbitrary paths or secrets.
 pub fn sanitize_agent_member_error(
     native: &serde_json::Value,
-    scope: &[ScopeAtom],
+    scope: &MemberSelection,
 ) -> serde_json::Value {
     if crate::readiness::IncompatibleIndex::matches_receipt(native) {
         return crate::readiness::IncompatibleIndex.receipt();
@@ -77,9 +79,11 @@ pub fn sanitize_agent_member_error(
         let path = &detail.source_relative_path;
         if relative_path(path, false).is_ok()
             && !path.chars().any(char::is_control)
-            && scope
-                .iter()
-                .any(|atom| atom.matches_canonical(detail.source_root_id, path))
+            && scope.covers(&Location {
+                index_id: scope.index_id,
+                source_root_id: detail.source_root_id,
+                path: path.clone(),
+            })
         {
             public["error"]["detail"] = serde_json::json!(detail);
         }
@@ -90,14 +94,12 @@ pub fn sanitize_agent_member_error(
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentCodeOperation {
-    FindCode,
     RelatedCode,
 }
 
 impl AgentCodeOperation {
     pub fn from_tool(tool: &str) -> Option<Self> {
         match tool {
-            "airk_find_code" | "find_code" => Some(Self::FindCode),
             "airk_related_code" | "related_code" => Some(Self::RelatedCode),
             _ => None,
         }
@@ -105,14 +107,12 @@ impl AgentCodeOperation {
 
     pub fn default_limit(self) -> usize {
         match self {
-            Self::FindCode => 8,
             Self::RelatedCode => 10,
         }
     }
 
     pub fn deadline_ms(self, requested: Option<u64>) -> u64 {
         match self {
-            Self::FindCode => 5_000,
             Self::RelatedCode => requested.unwrap_or(15_000).min(30_000),
         }
     }
@@ -121,14 +121,12 @@ impl AgentCodeOperation {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentCodeRequest {
-    FindCode(FindRequest),
     RelatedCode(RelatedRequest),
 }
 
 impl AgentCodeRequest {
     pub fn operation(&self) -> AgentCodeOperation {
         match self {
-            Self::FindCode(_) => AgentCodeOperation::FindCode,
             Self::RelatedCode(_) => AgentCodeOperation::RelatedCode,
         }
     }

@@ -163,15 +163,16 @@ pub struct SearchArgs {
     pub path_prefix: Option<String>,
     /// Exact indexed extraction-language/profile label, as replies report it (for example rust or markdown).
     pub language: Option<String>,
-    /// Indexed evidence category, based on extraction metadata rather than filename suffix.
+    /// Indexed evidence category, from the saved path and extraction language. `code` includes tests.
     pub evidence_kind: Option<EvidenceKind>,
-    /// Optional literal collection-relative prefix to exclude; does not change source authorization.
+    /// Saved recipes still hold this retired filter. Naming it is refused.
+    #[schemars(skip)]
     pub exclude_path_prefix: Option<String>,
     /// Maximum number of results. The default is ten.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "airk_core::verification::present_value"
+        deserialize_with = "airk_core::read_arguments::present_value"
     )]
     #[schemars(schema_with = "search_limit_schema")]
     pub limit: Option<usize>,
@@ -201,7 +202,7 @@ pub enum EvidenceKind {
     Unknown,
 }
 
-impl From<EvidenceKind> for airk_core::EvidenceKind {
+impl From<EvidenceKind> for airk_core::result_page::EvidenceKind {
     fn from(value: EvidenceKind) -> Self {
         match value {
             EvidenceKind::Code => Self::Code,
@@ -367,20 +368,12 @@ pub struct CoveringTestsArgs {
 pub struct FindCodeArgs {
     #[serde(flatten)]
     pub response: ResponseArgs,
-    /// The hook path's settings profile (decision A14); not advertised.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub assist_profile: Option<String>,
-    /// Hook requests can include source witnesses; this marker is not advertised.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub assist_hook: Option<bool>,
     /// A name, a dotted name, or a phrase.
     pub query: String,
     /// Only `definition`, `uses` or `text`; default: definitions, then uses, then text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<airk_core::agent_assist::tools::FindKind>,
-    /// Indexed path prefix to look under.
+    /// Indexed file or folder to look under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// Locations to return, 1..32 (default 8).
@@ -543,9 +536,10 @@ pub struct ReferenceArgs {
     pub path_prefix: String,
     /// Exact indexed extraction-language/profile label.
     pub language: Option<String>,
-    /// Indexed extraction category, not a filename-extension guess.
+    /// Indexed evidence category, from the saved path and extraction language. `code` includes tests.
     pub evidence_kind: Option<EvidenceKind>,
-    /// Literal indexed relative prefix to exclude from candidate selection.
+    /// Saved recipes still hold this retired filter. Naming it is refused.
+    #[schemars(skip)]
     pub exclude_path_prefix: Option<String>,
     /// Continuation from references; repeat the same filters and ordering.
     pub cursor: Option<String>,
@@ -782,6 +776,14 @@ struct AirkServer {
     plan_read: bool,
     read_attempt: Option<read_attempt::ReadAttemptContext>,
     // The service's Answer job table; empty outside an owner in the service.
+}
+
+/// Find and the document read are listed here for their descriptions and input
+/// schemas. They run only on the service's one evidence executor
+/// (`EvidenceRead`), which knows the caller's selection; a worker asked
+/// directly refuses.
+fn service_evidence_only() -> CallToolResult {
+    response::error_result(&airk_core::scoped_reads::ScopeReadRefused.into())
 }
 
 #[tool_router]
@@ -1030,11 +1032,11 @@ impl AirkServer {
                     Some(SearchMode::Lexical) => CurrentSearchMode::Lexical,
                     None => CurrentSearchMode::Default,
                 };
-                let filters = airk_core::SearchFilters {
-                    language: args.language,
-                    evidence_kind: args.evidence_kind.map(Into::into),
-                    exclude_path_prefix: args.exclude_path_prefix,
-                };
+                let filters = airk_core::result_page::ResultFilters::from_recipe(
+                    args.language,
+                    args.evidence_kind.map(Into::into),
+                    args.exclude_path_prefix.is_some(),
+                )?;
                 search_repair::search(
                     kernel,
                     search_repair::SearchRequest {
@@ -1283,27 +1285,15 @@ impl AirkServer {
 
     #[tool(
         name = "airk_find_code",
-        description = "Where a name or phrase is in the indexed code: definitions first, then uses, then text. Each location has its path and line, the range of the enclosing definition to read, and the file's role; a definition adds how many places use it and its covering tests. Locations are checked against the working files.",
+        description = "Where a name or phrase is in the indexed code: definitions first, then uses, then text. Each location has its indexed path and revision, its original lines, the category of its file and the enclosing definition to read. The reply names the folders it read, their freshness and anything it left out. A continuation gets the next page.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
             open_world_hint = false
         )
     )]
-    async fn find_code(&self, Parameters(args): Parameters<FindCodeArgs>) -> CallToolResult {
-        let request = airk_core::agent_assist::tools::FindRequest {
-            query: args.query,
-            kind: args.kind,
-            path: args.path,
-            limit: args.limit,
-            detail: args.detail,
-        };
-        let (profile, hook) = (args.assist_profile, args.assist_hook);
-        self.execute_response(UsageOperation::FindCode, args.response, move |kernel| {
-            let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
-            airk_kernel::with_assist(resolved, caller, || kernel.find_code(&request))
-        })
-        .await
+    async fn find_code(&self, _: Parameters<FindCodeArgs>) -> CallToolResult {
+        service_evidence_only()
     }
 
     #[tool(
@@ -1342,24 +1332,9 @@ impl AirkServer {
     )]
     async fn read_document(
         &self,
-        Parameters(request): Parameters<airk_core::agent_assist::document::DocumentRequest>,
+        _: Parameters<airk_core::agent_assist::document::DocumentRequest>,
     ) -> CallToolResult {
-        use airk_core::agent_assist::document::TIME_LIMIT;
-        let deadline = std::time::Instant::now() + TIME_LIMIT;
-        let deadline = self
-            .read_attempt
-            .as_ref()
-            .map_or(deadline, |attempt| deadline.min(attempt.deadline()));
-        self.execute_verification_aware(
-            UsageOperation::ReadDocument,
-            ResponseArgs {
-                response_mode: Some(response::ResponseMode::Full),
-                ..Default::default()
-            },
-            true,
-            move |kernel| kernel.read_document(&request, deadline),
-        )
-        .await
+        service_evidence_only()
     }
 
     #[tool(
@@ -1553,11 +1528,11 @@ impl AirkServer {
             args.response,
             args.verification.controls(),
             move |kernel| {
-                let filters = airk_core::SearchFilters {
-                    language: args.language,
-                    evidence_kind: args.evidence_kind.map(Into::into),
-                    exclude_path_prefix: args.exclude_path_prefix,
-                };
+                let filters = airk_core::result_page::ResultFilters::from_recipe(
+                    args.language,
+                    args.evidence_kind.map(Into::into),
+                    args.exclude_path_prefix.is_some(),
+                )?;
                 if args.cursor.is_none()
                     && args.order.is_none()
                     && !args.include_files

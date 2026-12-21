@@ -12,6 +12,8 @@ use std::path::Path;
 
 pub const MAX_PAGE: usize = 4096;
 pub const MAX_LEXICAL_HITS: usize = 10_000;
+/// Virtual machine steps between two looks at the caller's deadline.
+const PROGRESS_OPERATIONS: std::ffi::c_int = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FtsMissIdentity {
@@ -102,7 +104,7 @@ pub struct LexicalHit {
 }
 
 pub struct IndexReader {
-    connection: Connection,
+    pub(super) connection: Connection,
     sequence: u64,
 }
 
@@ -110,6 +112,21 @@ fn digest(bytes: Vec<u8>) -> Result<Sha256Digest> {
     Ok(Sha256Digest::from_bytes(bytes.try_into().map_err(
         |_| anyhow::anyhow!("stored digest has the wrong length"),
     )?))
+}
+
+/// FTS5 stores one variable-length integer per column, and `fts` has one.
+fn unit_length(size: &[u8]) -> Result<u64> {
+    let mut value = 0u64;
+    for (position, byte) in size.iter().take(9).enumerate() {
+        if position == 8 {
+            return Ok((value << 8) | u64::from(*byte));
+        }
+        value = (value << 7) | u64::from(byte & 0x7f);
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
+    }
+    anyhow::bail!("the lexical index holds no length for a unit")
 }
 
 fn after_key(after: Option<&str>) -> &str {
@@ -491,6 +508,49 @@ impl IndexReader {
         Ok(PathPage { paths, next_after })
     }
 
+    /// Every file that `lookup` names under `prefix`, as its path and language
+    /// in byte order of the paths, until `visit` returns false. Returns
+    /// whether it reached the last one. Rows are not collected, so the caller
+    /// decides what counts and when to end.
+    pub(crate) fn walk(
+        &self,
+        lookup: &PathLookup,
+        prefix: &str,
+        mut visit: impl FnMut(&str, &str) -> Result<bool>,
+    ) -> Result<bool> {
+        let kind;
+        let (sql, values): (&str, Vec<&dyn rusqlite::ToSql>) = match lookup {
+            PathLookup::Files => (
+                "SELECT path, language FROM files WHERE path>=?1 ORDER BY path",
+                vec![&prefix],
+            ),
+            PathLookup::Language(language) => (
+                "SELECT path, language FROM files WHERE path>=?1 AND language=?2 ORDER BY path",
+                vec![&prefix, language],
+            ),
+            PathLookup::Selector(selector) => {
+                kind = selector.kind as u8;
+                (
+                    "SELECT f.path, f.language FROM selectors s JOIN files f ON f.id=s.file_id WHERE f.path>=?1 AND s.kind=?2 AND s.value=?3 ORDER BY f.path",
+                    vec![&prefix, &kind, &selector.value],
+                )
+            }
+        };
+        let mut statement = self.connection.prepare_cached(sql)?;
+        let mut rows = statement.query(values.as_slice())?;
+        while let Some(row) = rows.next()? {
+            let path = row.get_ref(0)?.as_str()?;
+            // The paths of one prefix follow each other in this order.
+            if !path.starts_with(prefix) {
+                break;
+            }
+            if !visit(path, row.get_ref(1)?.as_str()?)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn exact_match(&self, lookup: &PathLookup, path: &str) -> Result<Option<String>> {
         let found = match lookup {
             PathLookup::Files => self
@@ -659,6 +719,98 @@ impl IndexReader {
             });
         }
         Ok((hits, more))
+    }
+
+    /// Run `work` so that a long statement inside it also ends, with an
+    /// interrupted error, once `stopped` says so.
+    pub(crate) fn interruptible<T>(
+        &self,
+        stopped: impl Fn() -> bool + Send + 'static,
+        work: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        struct Clear<'a>(&'a Connection);
+        impl Drop for Clear<'_> {
+            fn drop(&mut self) {
+                // Only a connection this reader does not own refuses, and it
+                // refused the handler too.
+                let _ = self.0.progress_handler(0, None::<fn() -> bool>);
+            }
+        }
+        self.connection
+            .progress_handler(PROGRESS_OPERATIONS, Some(stopped))?;
+        let _clear = Clear(&self.connection);
+        work(self)
+    }
+
+    /// Every file as its row, path and language, from the index alone.
+    pub(crate) fn each_file(
+        &self,
+        mut visit: impl FnMut(i64, &str, &str) -> Result<()>,
+    ) -> Result<()> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT id, path, language FROM files")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let (path, language): (String, String) = (row.get(1)?, row.get(2)?);
+            visit(row.get(0)?, &path, &language)?;
+        }
+        Ok(())
+    }
+
+    /// The citation units of one file, as each unit's row and length: the
+    /// distinct terms that the lexical index holds for it.
+    pub(crate) fn file_units(
+        &self,
+        file: i64,
+        mut visit: impl FnMut(i64, u64) -> Result<()>,
+    ) -> Result<()> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT c.id, d.sz FROM chunks c JOIN fts_docsize d ON d.id=c.id WHERE c.file_id=?1",
+        )?;
+        let mut rows = statement.query([file])?;
+        while let Some(row) = rows.next()? {
+            visit(row.get(0)?, unit_length(row.get_ref(1)?.as_blob()?)?)?;
+        }
+        Ok(())
+    }
+
+    /// The rows of the units that hold every term (stored form), in row order
+    /// and with nothing sorted or joined, until `visit` returns false.
+    pub(crate) fn units_holding(
+        &self,
+        terms: &[String],
+        mut visit: impl FnMut(i64) -> Result<bool>,
+    ) -> Result<()> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT rowid FROM fts WHERE fts MATCH ?1")?;
+        let mut rows = statement.query([match_all(terms)?])?;
+        while let Some(row) = rows.next()? {
+            if !visit(row.get(0)?)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// One citation unit by its row, and its length.
+    pub(crate) fn unit(&self, row: i64) -> Result<(LexicalHit, u64)> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT f.path, c.ordinal, c.stable_id, c.citation, d.sz FROM chunks c JOIN files f ON f.id=c.file_id JOIN fts_docsize d ON d.id=c.id WHERE c.id=?1",
+        )?;
+        let mut rows = statement.query([row])?;
+        let row = rows.next()?.context("a lexical match has no stored unit")?;
+        Ok((
+            LexicalHit {
+                path: row.get(0)?,
+                ordinal: u32::try_from(row.get::<_, i64>(1)?)?,
+                stable_id: digest(row.get(2)?)?,
+                citation: row.get(3)?,
+                rank: 0.0,
+            },
+            unit_length(row.get_ref(4)?.as_blob()?)?,
+        ))
     }
 
     /// The number of stored citation units.

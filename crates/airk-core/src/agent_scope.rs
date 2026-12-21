@@ -16,7 +16,7 @@ use crate::{
     identity::Incarnation,
     index_catalog::{
         CatalogRevision, IndexDefinition, IndexId, MAX_DESCRIPTION_BYTES, MAX_SELECTION,
-        Membership, QueryProject, QueryProjectId, SourceImportState,
+        QueryProject, QueryProjectId, SourceImportState,
     },
     service_http::open_refusal,
 };
@@ -39,24 +39,6 @@ pub struct CatalogListing {
     pub projects: Vec<QueryProject>,
     pub memberships: Vec<GroupMember>,
     pub sources: Vec<CatalogSource>,
-}
-
-impl CatalogListing {
-    /// The members of every group that the readers of plain subtrees can apply.
-    /// A group in review, or with a repository or exclusion rule, gives none.
-    /// T07 removes this with those readers.
-    pub fn plain_memberships(&self) -> Vec<Membership> {
-        self.memberships
-            .iter()
-            .filter_map(|member| {
-                self.projects
-                    .iter()
-                    .find(|project| project.id == member.project_id)?
-                    .plain_atoms(member)
-                    .ok()
-            })
-            .collect()
-    }
 }
 
 /// What one call asks to read before names are resolved.
@@ -190,13 +172,23 @@ impl ResolvedOpenScope {
     }
 }
 
-/// Resolve all members, retaining which are reached through a Project.
-pub fn resolve_scope(
+/// The folders and groups that a call names, each once and in ID order.
+/// Nothing is decided about them here: no group is checked for review, no
+/// member is expanded, and a group stays even when every folder it holds is
+/// also named, because its saved exclusions still apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedScope {
+    pub index_ids: Vec<IndexId>,
+    pub project_ids: Vec<QueryProjectId>,
+}
+
+/// The IDs behind the names of one call, or its stored default.
+pub fn named_scope(
     listing: &CatalogListing,
     requested: Requested<'_>,
-) -> Result<ResolvedOpenScope, &'static str> {
+) -> Result<NamedScope, &'static str> {
     let mut indexes = BTreeSet::new();
-    let mut sets = Vec::new();
+    let mut sets = BTreeSet::new();
     match requested {
         Requested::Named {
             indexes: names,
@@ -206,7 +198,7 @@ pub fn resolve_scope(
                 indexes.insert(index_by_name(listing, name)?);
             }
             for name in set_names {
-                sets.push(set_by_name(listing, name)?);
+                sets.insert(set_by_name(listing, name)?);
             }
         }
         Requested::Defaults {
@@ -224,20 +216,35 @@ pub fn resolve_scope(
                 if !listing.projects.iter().any(|project| project.id == *id) {
                     return Err(open_refusal::SCOPE_NAME_UNKNOWN);
                 }
-                sets.push(*id);
+                sets.insert(*id);
             }
         }
     }
-    let direct_index_ids = indexes.iter().copied().collect::<Vec<_>>();
+    Ok(NamedScope {
+        index_ids: indexes.into_iter().collect(),
+        project_ids: sets.into_iter().collect(),
+    })
+}
+
+/// Resolve all members, retaining which are reached through a Project.
+pub fn resolve_scope(
+    listing: &CatalogListing,
+    requested: Requested<'_>,
+) -> Result<ResolvedOpenScope, &'static str> {
+    let NamedScope {
+        index_ids: direct_index_ids,
+        project_ids: sets,
+    } = named_scope(listing, requested)?;
+    let mut indexes: BTreeSet<_> = direct_index_ids.iter().copied().collect();
     let mut projects = BTreeSet::new();
     for set in sets {
-        // A group is refused as a whole. It never falls back to the members
-        // that a reader could still apply.
+        // A group in review is refused as a whole. It never falls back to the
+        // members that are still ready.
         if let Some(error) = listing
             .projects
             .iter()
             .find(|project| project.id == set)
-            .and_then(|project| project.require_plain().err())
+            .and_then(|project| project.require_ready().err())
         {
             return Err(group_rules::refusal_code(&error).unwrap_or(SCOPE_UNAVAILABLE));
         }

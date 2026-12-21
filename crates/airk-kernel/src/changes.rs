@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Collect the evidence for one folder's index freshness. The answer itself
 //! comes only from `airk_core::index_freshness::derive`.
-use crate::Kernel;
+use crate::{Kernel, current::runtime::revision};
 use airk_core::{
     identity::RevisionToken,
     index_freshness::{
@@ -12,6 +12,33 @@ use airk_core::{
 };
 use airk_store::{current::CurrentRead, usage::unix_ms};
 use anyhow::Result;
+
+/// Where a test can act during the derivation of one answer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// Everything but the selected publication is known.
+    Inputs,
+    /// The active slot was read, its token was not.
+    Slot,
+}
+
+#[cfg(not(test))]
+fn reached(_: Look) {}
+
+#[cfg(test)]
+type Interruption = (Look, Box<dyn FnOnce()>);
+#[cfg(test)]
+thread_local! {
+    static INTERRUPTION: std::cell::RefCell<Option<Interruption>> =
+        const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+fn reached(at: Look) {
+    let due = INTERRUPTION.with_borrow_mut(|next| next.take_if(|(look, _)| *look == at));
+    if let Some((_, act)) = due {
+        act();
+    }
+}
 
 impl Kernel {
     /// Freshness of the folder's selected publication.
@@ -111,19 +138,19 @@ impl Kernel {
         publication: Option<RevisionToken>,
         receipt: Option<&RefreshReceipt>,
     ) -> Result<FolderFreshness> {
-        let selected = read
-            .map(|read| read.token().map(crate::current::runtime::revision))
-            .transpose()?;
+        let selected = read.map(|read| read.token().map(revision)).transpose()?;
         let roots =
             airk_store::roots::RootConfig::load(self.store.directory(), &self.root_id())?.roots;
         let (source, live) = match self.source_observation()? {
             Some((source, live)) => (Some(source), live),
             None => (None, false),
         };
-        Ok(derive(&FreshnessInput {
+        let publication = publication.or(selected);
+        let mut input = FreshnessInput {
             index_id: self.scoped_index_id(),
             now_unix_ms: unix_ms(),
-            publication: publication.or(selected),
+            publication,
+            superseded: false,
             sources: Some(airk_store::current::collection::source_binding_identity(
                 &roots,
                 self.source_policy_digest()?,
@@ -134,7 +161,26 @@ impl Kernel {
             receipt: receipt.cloned(),
             changes: None,
             whole_folder: self.whole_folder(read),
-        }))
+        };
+        reached(Look::Inputs);
+        // Last, so that nothing above can vouch for a publication that another
+        // one has replaced since the caller opened its reader.
+        input.superseded = read.is_some() && self.selected_publication()? != publication;
+        Ok(derive(&input))
+    }
+
+    /// The publication that a new request would read now, whatever reader this
+    /// request already holds. `None` if a replacement was switched in during
+    /// the look. It never waits, so that a read keeps its time for the evidence.
+    fn selected_publication(&self) -> Result<Option<RevisionToken>> {
+        let token = match &self.service_collection {
+            Some(collection) => collection.look_at_selected(|| reached(Look::Slot))?,
+            None => Some(
+                self.store
+                    .plain_token_nowait(&self.root_id(), &self.collection)?,
+            ),
+        };
+        Ok(token.map(revision))
     }
 
     /// Service source work lives in the user's service registry, not in the

@@ -48,6 +48,17 @@ pub enum ResultCategory {
     Misc,
 }
 
+/// The evidence kinds that saved recipes and the native search and references
+/// reads name. `ResultFilters::from_recipe` translates them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    Code,
+    Document,
+    Configuration,
+    Unknown,
+}
+
 /// Values in one list combine with OR, lists combine with AND, and an excluded
 /// value wins. An empty list does not filter. Extensions are literal, lower-case
 /// file-name suffixes that start with a dot, such as `.d.ts`. They are compared
@@ -128,3 +139,61 @@ fn extension(value: &str) -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+impl ResultFilters {
+    /// Whether one indexed file passes, by its saved path and language.
+    pub fn matches(&self, artifact: &crate::Artifact) -> bool {
+        self.admits(
+            ResultCategory::of(&artifact.path, &artifact.language),
+            &artifact.language,
+            &artifact.path,
+        )
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Whether a file of this category, language and path passes. Values in
+    /// one list combine with OR, lists with AND, and an exclusion wins.
+    pub fn admits(&self, category: ResultCategory, language: &str, path: &str) -> bool {
+        let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+        (self.categories.is_empty() || self.categories.contains(&category))
+            && !self.exclude_categories.contains(&category)
+            && (self.languages.is_empty() || self.languages.iter().any(|known| known == language))
+            && (self.extensions.is_empty()
+                || self
+                    .extensions
+                    .iter()
+                    .any(|suffix| name.ends_with(suffix.as_str())))
+            && !self
+                .exclude_extensions
+                .iter()
+                .any(|suffix| name.ends_with(suffix.as_str()))
+    }
+}
+
+impl ResultCategory {
+    /// The category of one indexed file, by its saved path and language. A test
+    /// is `Tests` whatever its language. A plain or unknown language says
+    /// nothing about what the file is for, so it is `Misc`, as the evidence
+    /// kind `unknown` always was.
+    pub fn of(path: &str, language: &str) -> Self {
+        use crate::agent_assist::{FileRole, test_catalog};
+        if matches!(
+            language,
+            "" | "text" | "plain" | "plaintext" | "unknown" | "binary"
+        ) {
+            return Self::Misc;
+        }
+        match test_catalog::role(path, language) {
+            FileRole::Source => Self::Code,
+            FileRole::Test => Self::Tests,
+            FileRole::Configuration | FileRole::Build => Self::Configuration,
+            FileRole::Document => Self::Documents,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -319,7 +319,7 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
             &query(text),
             crate::current::CurrentSearchMode::Lexical,
             None,
-            &airk_core::SearchFilters::default(),
+            &airk_core::result_page::ResultFilters::default(),
         )
     };
     assert!(exact(&selected, "unmatchedneedle")?.hits.is_empty());
@@ -406,7 +406,7 @@ fn automatic_verify_restores_missing_plain_fts_before_canonical_search() -> Resu
             &ordinary,
             &query("repairneedle"),
             None,
-            &airk_core::SearchFilters::default(),
+            &airk_core::result_page::ResultFilters::default(),
         )?
         .context("one-shot canonical replay declined the verified citation")?;
     assert_eq!(corrected.evidence.generation, token.sequence);

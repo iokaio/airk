@@ -179,12 +179,21 @@ fn airk_envelopes_preserve_only_qualified_result_ranges() {
 fn public_mcp_code_tools_select_paths_without_observed_lines() {
     let revision = format!("airk-r1:{}:2:{}", "01".repeat(16), "02".repeat(32));
     let index = format!("idx_{}", "03".repeat(16));
-    for (tool, schema, rows) in [
-        ("find_code", "airk.agent.find/1", "results"),
-        ("airk_related_code", "airk.agent.related/1", "locations"),
+    let root = format!("src_{}", "04".repeat(16));
+    // Find names each row's own index, folder and publication; its folder path
+    // is the one the hook compares, not the published spelling.
+    let find = json!({"schema":"airk.agent.find/2", "result":{"op":"search", "output":{"results":[
+        {"at":{"index_id":index, "source_root_id":root, "path":"src/work.rs"},
+         "path":"elsewhere/src/work.rs", "revision":revision},
+        {"at":{"index_id":index, "source_root_id":root, "path":"../escape.rs"},
+         "path":"escape.rs", "revision":revision}]}}});
+    let related = json!({"schema":"airk.agent.related/1", "outcome":"found", "revision":revision,
+        "read_scope":{"index_ids":[index]},
+        "locations":[{"path":"src/work.rs","line":5,"live":"current"}]});
+    for (tool, body, folder) in [
+        ("find_code", find, Some(root.clone())),
+        ("airk_related_code", related, None),
     ] {
-        let mut body = json!({"schema":schema, "outcome":"found", "revision":revision, "read_scope":{"index_ids":[index]}});
-        body[rows] = json!([{"path":"src/work.rs","line":5,"live":"current"}]);
         let mut input = json!({
             "session_id":"s", "cwd":"D:/work", "hook_event_name":"PostToolUse",
             "tool_name":format!("mcp__airk__{tool}"), "tool_response":[{"type":"text","text":body.to_string()}],
@@ -193,7 +202,15 @@ fn public_mcp_code_tools_select_paths_without_observed_lines() {
         event.validate().unwrap();
         let evidence = event.tool_evidence.unwrap();
         assert_eq!(evidence.source, EvidenceSource::AirkLocations);
+        assert_eq!(evidence.indexed.len(), 1);
         assert_eq!(evidence.indexed[0].observation.path, "src/work.rs");
+        assert_eq!(
+            evidence.indexed[0]
+                .revision
+                .source_root
+                .map(|root| root.to_string()),
+            folder
+        );
         assert!(evidence.indexed[0].observation.first_line.is_none());
         assert!(evidence.indexed[0].revision.content_hash.is_none());
         input["tool_name"] = json!("mcp__airk__search_passages");

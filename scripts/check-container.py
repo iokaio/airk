@@ -245,7 +245,7 @@ def query_scope(value, scope, view):
 
 # These are transport-generated request IDs, dated observations and elapsed
 # allowances. No scope, revision, budget count/bytes, retry or evidence field is omitted.
-TIMING_FIELDS = {"request_id", "observed_unix_ms", "observed_from_unix_ms", "observed_to_unix_ms", "cache_age_ms", "cached", "elapsed_ms"}
+TIMING_FIELDS = {"request_id", "observed_unix_ms", "checked_unix_ms", "observed_from_unix_ms", "observed_to_unix_ms", "cache_age_ms", "cached", "elapsed_ms"}
 
 def parity_value(value):
     if isinstance(value, list):
@@ -471,19 +471,12 @@ def mcp_catalog(exchange, notify):
 OUTSIDE_READ = {"path": "../project-b/README.md", "start_line": 1, "end_line": 2, "response_mode": "full"}
 
 
-def compare_read_refusal(denied, expected_denial, scope):
-    assert denied.get("isError") is True, denied
-    def no_evidence(value):
-        if isinstance(value, dict):
-            assert not any(value.get(key) for key in ("hits", "items", "text", "lines")), value
-            for entry in value.values(): no_evidence(entry)
-        elif isinstance(value, list):
-            for entry in value: no_evidence(entry)
-    actual_denial = clients.tool_value(denied)
-    no_evidence(actual_denial); no_evidence(expected_denial)
-    for value in (actual_denial, expected_denial):
-        if "delivery_observation" in value: validate_delivery(value, scope)
-    assert logical_result(actual_denial, scope, refused=True) == logical_result(expected_denial, scope, refused=True), "CLI/transport refusal data differs"
+def no_evidence(value):
+    if isinstance(value, dict):
+        assert not any(value.get(key) for key in ("hits", "items", "text", "lines")), value
+        for entry in value.values(): no_evidence(entry)
+    elif isinstance(value, list):
+        for entry in value: no_evidence(entry)
 
 
 def schema_without_selectors(tool, fields):
@@ -534,27 +527,22 @@ def check_open_http(exchange, notify, raw, scope, cli_tool, catalog):
         return raw({"fixture_api": "read", "tool": clients.tool_names.public(tool),
                     "arguments": named_read_arguments(scope, tool, arguments)})
 
+    # Loopback HTTP serves only Help until T15 opens a protected route. Each
+    # evidence read must succeed through the CLI's owner pipe and be refused here.
     for tool, arguments in evidence_requests(scope):
-        expected = cli_tool(tool, arguments)
-        envelope = api_read(tool, arguments)
-        assert envelope.get("isError") is not True, envelope
-        assert logical_result(clients.tool_value(envelope), scope) == logical_result(expected, scope), tool
-    compare_read_refusal(api_read("airk_read_file", OUTSIDE_READ), cli_tool("airk_read_file", OUTSIDE_READ), scope)
+        logical_result(cli_tool(tool, arguments), scope)
+        clients.loopback_scope_refusal(api_read(tool, arguments))
+    no_evidence(cli_tool("airk_read_file", OUTSIDE_READ))
+    clients.loopback_scope_refusal(api_read("airk_read_file", OUTSIDE_READ))
 
     arguments = {"query": "authenticate", "response_mode": "full"}
-    # MCP advertises the agent read. The HTTP fixture scopes it to this
-    # collection, just as it scopes the equivalent CLI and API probes.
-    def find(until):
-        return exchange("tools/call", {"name": "find_code", "arguments": arguments}, clients.remaining(until, 60))
-    mcp, _ = clients.read_envelope(find, time.monotonic() + 60)
-    operator = api_read("airk_find_code", arguments)
-    assert operator.get("isError") is not True, operator
-    actual = clients.tool_value(mcp)
-    assert actual["schema"] == "airk.agent.find/1", actual
-    assert actual["read_scope"] == {"source": "named", "index_ids": scope["selection"]["index_ids"]}, actual
-    assert any(row["path"] == "auth.py" for row in actual["results"]) is (scope["collection"] == "project-a"), actual
-    assert parity_value(actual) == parity_value(clients.tool_value(operator)) == \
-        parity_value(cli_tool("airk_find_code", arguments)), "CLI/MCP/API Find differs"
+    clients.loopback_scope_refusal(exchange("tools/call", {"name": "find_code", "arguments": arguments}, 60))
+    clients.loopback_scope_refusal(api_read("airk_find_code", arguments))
+    index_id, = scope["selection"]["index_ids"]
+    actual = cli_tool("airk_find_code", arguments)
+    in_fixture = scope["collection"] == "project-a"
+    clients.assert_evidence("find_code", actual, index_id, "auth.py" if in_fixture else None)
+    assert in_fixture or not any(row["path"] == "auth.py" for row in actual["result"]["output"]["results"]), actual
     retired = exchange("tools/call", {"name": "search_passages", "arguments": {"query": "authenticate"}})
     assert retired.get("isError") is True and clients.tool_value(retired)["error"]["code"] == "UNKNOWN_TOOL", retired
 

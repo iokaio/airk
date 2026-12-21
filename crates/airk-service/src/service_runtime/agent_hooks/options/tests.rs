@@ -61,41 +61,21 @@ fn run(source: &str) -> Option<String> {
     .map(VerifiedFact::into_text)
 }
 
-fn lookup_reply(result_count: usize, total: usize) -> FindReply {
-    use airk_core::agent_assist::{
-        FileRole,
-        tools::{FIND_SCHEMA, FindKind, FindResult, Live},
-    };
-
-    let results = (0..result_count)
-        .map(|index| FindResult {
-            path: format!("lookup-{index}.md"),
-            line: 1,
-            kind: FindKind::Text,
-            role: FileRole::Document,
-            name: None,
-            range: None,
-            live: Live::Current,
-            uses: None,
-            first_uses: Vec::new(),
-            tests: Vec::new(),
-            syntax_kind: None,
-            signature: None,
+fn lookup_reply(result_count: usize, total: usize) -> super::super::search::FindReply {
+    use super::super::search::{decode_reply, fixture as find};
+    let hits = (0..result_count)
+        .map(|index| {
+            find::hit(
+                &format!("lookup-{index}.md"),
+                1,
+                "text",
+                "documents",
+                None,
+                "matched",
+            )
         })
         .collect();
-    FindReply {
-        schema: FIND_SCHEMA.into(),
-        query: "Granite".into(),
-        kind: Some(FindKind::Text),
-        revision: "test".into(),
-        outcome: Outcome::Found,
-        results,
-        total,
-        dropped: 0,
-        changed: Vec::new(),
-        limit_reached: None,
-        settings: None,
-    }
+    decode_reply(find::body(hits, total, Vec::new()), "Granite").unwrap()
 }
 
 #[test]

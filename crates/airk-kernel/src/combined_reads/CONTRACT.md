@@ -11,10 +11,12 @@ kernel acquires the selected publication reader, the member's execution cutoff
 is the earlier of the parent deadline and readiness time plus its allocated
 execution share. [Decision 89](../../../../docs/campaigns/workbench-v2/combined-read-rework.md)
 
-The combined frontend admits `find_code` and `related_code` through their
-closed native argument shapes and the existing combined selector. A name
-or described change can query all selected members. A `find_code` path
-prefix remains a relative filter within each selected scope. A path or
+Since T07, `find_code` and `read_document` run only on the service's one
+`EvidenceRead` executor. The combined frontend and a worker asked directly
+both refuse them with `scoped_read_unavailable`. The combined frontend admits
+`related_code`, until T11 replaces it, through its
+closed native argument shape and the existing combined selector. A name
+or described change can query all selected members. A path or
 path-and-line target for `related_code`, including one selected from a
 previous read, requires a single qualified origin whenever more than one
 selected member or root can own it. The source owner checks current
@@ -34,12 +36,12 @@ read-only and supplies no write or retry authority.
 
 The frontend starts one parent deadline at admission. It partitions count,
 bytes, time and source-check limits in canonical index-ID order using the
-existing combined allocations. Default total location limits are 8 for
-`find_code` and 10 for `related_code`. For a combined call the total
+existing combined allocations. The default total location limit is 10. For a
+combined call the total
 `limit`, `limit_per_index` and `max_bytes` use the existing combined
 controls. The normalized budget, per-index allocation, native profile
 ceiling and remaining parent deadline all bound member work. The default
-parent ceiling is 5 s for Find and 15 s for Related. An explicit Related
+parent ceiling is 15 s. An explicit Related
 deadline may extend its parent ceiling to 30 s within the caller's
 remaining time. Source checking uses the member's admitted source, byte
 and time shares as well as the existing per-file bound. The parent uses
@@ -134,4 +136,4 @@ outcomes and reasons remain literal across transports.
 
 An admitted combined member pins its selected service incarnation. Its first indexed read attaches the source policy and installed scope to one `CurrentRead`. Evidence lookup, rendering and source projection share that transaction. A later publication can commit while the member finishes. Each use checks reader liveness, including the source policy and scope revocation fences. A refused acquisition retains no transaction. The last accepted handler releases the request reader and the service object when it settles.
 
-Find and Related apply this rule to their origin check, evidence and source projection. Read Document verifies the saved file and checks the current head again before delivery, as required by its stale-document contract. A resumed combined cursor checks the publications of exhausted members as well as the members it will query. Each member's token identifies its own publication.
+Find and Related apply this rule to their origin check, evidence and source projection. Read Document follows it too: it answers from the publication that the member holds, and verifies the saved file again before delivery. A resumed combined cursor checks the publications of exhausted members as well as the members it will query. Each member's token identifies its own publication.

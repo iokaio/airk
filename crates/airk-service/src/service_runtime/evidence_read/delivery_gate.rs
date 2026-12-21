@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Test seam of a disposable I4 service (debug, `test-i4-fixture`): every
+//! `EvidenceRead` parks after the members answered and the reply was fitted,
+//! before the availability recheck and the delivery check. A test changes a publication, an availability record or a grant
+//! while the read is parked, then releases it and observes what the executor
+//! delivers. It never exists in a release or installed image.
+//!
+//! Protocol, one parked read at a time: the read creates `parked` in the
+//! directory named by [`ENV`], then waits for `release`, removes both and
+//! continues. The wait ends with the read's deadline, as every phase of the
+//! read does.
+//!
+//! A read also stops at each earlier [`Step`] whose `hold-<step>` file the test
+//! put in the directory: it creates `<step>`, which holds the milliseconds that
+//! its own deadline leaves it, and waits for `hold-<step>` to go.
+use super::{Stopped, bounded};
+use airk_mcp::read_attempt::ReadAttemptContext;
+use std::{path::PathBuf, sync::OnceLock, time::Duration};
+
+/// The directory of the gate, given to the foreground service only.
+pub const ENV: &str = "AIRK_TEST_EVIDENCE_DELIVERY_GATE";
+
+static GATE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Called only by the foreground service after full I4 fixture admission.
+pub(in crate::service_runtime) fn enable_for_admitted_i4() {
+    if let Some(directory) = std::env::var_os(ENV).filter(|value| !value.is_empty()) {
+        GATE.get_or_init(|| PathBuf::from(directory));
+    }
+}
+
+/// Where a test can hold a read before its delivery.
+#[derive(Clone, Copy)]
+pub(in crate::service_runtime) enum Step {
+    /// A window's call, before its grant is resolved.
+    Window,
+    /// The scope is resolved, and no folder was asked.
+    Setup,
+    /// The selection is proved, and no member was opened for the operation.
+    Members,
+    /// A folder tree has every member's answer.
+    Tree,
+    /// A native Admin chunk is ready, and no byte of it is written.
+    Chunk,
+}
+
+impl Step {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Window => "window",
+            Self::Setup => "setup",
+            Self::Members => "members",
+            Self::Tree => "tree",
+            Self::Chunk => "chunk",
+        }
+    }
+}
+
+/// Hold this read at `step` while the test's hold file exists.
+pub(in crate::service_runtime) async fn hold(
+    step: Step,
+    context: &ReadAttemptContext,
+) -> Result<(), Stopped> {
+    let Some(directory) = GATE.get() else {
+        return Ok(());
+    };
+    let hold = directory.join(format!("hold-{}", step.name()));
+    if !hold.exists() {
+        return Ok(());
+    }
+    let left = context
+        .deadline()
+        .saturating_duration_since(std::time::Instant::now());
+    // Complete before it is visible, so that the test never reads a part.
+    let (writing, reached) = (directory.join("writing"), directory.join(step.name()));
+    let _ = std::fs::write(&writing, left.as_millis().to_string())
+        .and_then(|()| std::fs::rename(&writing, &reached));
+    bounded(context, async {
+        while hold.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Park this read until the test releases it, or until its deadline.
+pub(super) async fn park(context: &ReadAttemptContext) -> Result<(), Stopped> {
+    let Some(directory) = GATE.get() else {
+        return Ok(());
+    };
+    let (parked, release) = (directory.join("parked"), directory.join("release"));
+    if std::fs::write(&parked, b"parked").is_err() {
+        return Err(super::stop(
+            airk_core::evidence_read::EvidenceRefused::ScopedReadUnavailable,
+        ));
+    }
+    bounded(context, async {
+        // A test file appears, so there is no event to wait on; the poll
+        // interval only paces the check and the deadline still bounds it.
+        while !release.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let _ = std::fs::remove_file(&release);
+        let _ = std::fs::remove_file(&parked);
+        Ok(())
+    })
+    .await
+}

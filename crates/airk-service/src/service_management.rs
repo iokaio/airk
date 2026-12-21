@@ -1255,6 +1255,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::ConfigureResources { .. }
         | ControlMethod::ToolsCatalog { .. }
         | ControlMethod::ToolsCall { .. }
+        | ControlMethod::EvidenceRead { .. }
         | ControlMethod::LocationTree { .. }
         | ControlMethod::AgentHookCapabilities {}
         | ControlMethod::AgentHookPromptContext { .. }

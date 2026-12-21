@@ -217,7 +217,6 @@ pub(super) fn open_reader(
         source_policy: Default::default(),
         read_scope: Default::default(),
         read_scope_fence: Default::default(),
-        read_scope_cursor_fingerprint: Default::default(),
         read_scope_restricts_paths: Default::default(),
         scope_endpoints: Default::default(),
         scope_origin_budget: Default::default(),

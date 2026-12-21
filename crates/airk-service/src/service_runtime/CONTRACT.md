@@ -27,9 +27,9 @@ A page or detail for a stale revision returns `catalog_revision_changed`
 so the caller can refresh the library and reselect. The client keeps the
 reviewed revision through grant admission. A group member lists its rules, each
 with its review reason. A set with a rule that needs review refuses with
-`group_review_required`. Until the shared read executor supports them, a set with
-a repository or exclusion rule refuses with `selection_unavailable`. A paginated
-scope walk retains its namespace and revision and advances its continuation. Public MCP and Open CLI reads
+`group_review_required`. Repository and exclusion rules apply in every read:
+the member's session holds the group's compiled arms and saved exclusions. A
+paginated scope walk retains its namespace and revision and advances its continuation. Public MCP and Open CLI reads
 resolve named sets at native read admission under Decision 89.
 
 ## Reviews of an older catalog
@@ -501,6 +501,161 @@ the contributing project IDs and directly named index IDs along with the
 resolved index IDs and catalog revision. Set-bound and direct reads of the
 same index therefore have separate lease identities and continuations.
 
+## One evidence read (`EvidenceRead`, T07)
+
+`ControlMethod::EvidenceRead` is protocol 3 on the protected pipe (read contract,
+section 5). `evidence_read.rs` is its only executor. Each read follows one order:
+
+1. The attempt's clock fields, then the read's own time limit, which narrows the
+   deadline of every later step. One sample of the host clock judges the
+   attempt and builds its deadline. Malformed clock fields refuse with
+   `invalid_arguments`; a clock that this service cannot read is
+   `scoped_read_unavailable`.
+2. The request checks and the catalog listing.
+3. The lease and the hold on that catalog revision. They come before any name
+   resolves, so no refusal about a name outlives the catalog that it describes.
+4. The base, the agent availability snapshot, the resolver
+   (`airk_kernel::location_resolution`) with the folders an adapter already
+   holds, the scope digest, the caller's `context`, and the refresh rule. What
+   only a publication can say, such as which folder holds a bare path, the
+   resolver asks the folders' workers for, under the reader that then reads the
+   members. A search rests on each of those answers: `context` names the folder
+   and a page token binds it. A folder that answers from two publications within
+   one read leaves only `scoped_read_unavailable`, or the refusal of an earlier
+   page or context that it changed.
+5. For a request that names an earlier page: the token's version and request.
+6. The members, which search or read. All of them answer first. What each one
+   answered from, pages and refusals alike, is compared with the caller's
+   `context` and with the token's state, and only then is a member's refusal
+   chosen. A publication that moved is `read_context_changed` or the token's own
+   refusal, and nothing decided from the newer publication is sent. A folder that
+   had no publication and has one now is a change. A member whose worker failed,
+   and so did not answer, is not. Nothing stands in for its answer: a resumed
+   page is then partial, with no rows and no token, and nothing is said about the state or
+   the position of its token. When the folder that failed was asked to resolve
+   the selection of a resumed read, and the selection stays unresolved, the read
+   is `scoped_read_unavailable`. The pages are then merged
+   by `1 / (61 + rank)` and ordered by the requested order key, then score, then
+   the tie key.
+7. The state and then the position of the page token, against the publications
+   that the members did read. A position at or after the end of a settled order
+   is `continuation_invalid`. A resumed page whose order is not settled carries
+   no rows and no token.
+8. The byte limit, and what the agent may read again. The fence and the denials
+   of every folder in the read's base must be those that the read was admitted
+   under. A reviewed directory that was renamed withholds its folder before the
+   fence moves, so the fence alone is not enough. Any difference leaves only
+   `scoped_read_unavailable`. Between two writes the catalog gate is checked and
+   this is not repeated: the rows were read while they were permitted.
+
+- Delivery is bound to access and not to a publication staying the newest one.
+  A reply describes the committed publication that each member answered from,
+  and names it. A batch that is published while the reply waits or is written
+  changes nothing of it, and no read takes a lock that keeps a scan, an
+  automatic check or another read waiting. Until the last byte the read holds
+  its catalog issue, its live selection with the policy authority of its reader,
+  its deadline and its cancellation, for a page and for a refusal alike.
+- `publication_busy` answers only real contention with the replacement of an
+  index slot or an exclusive gate, with its short handoff. An ordinary scan, an
+  automatic check or another read never causes it.
+- A worker that finds its storage busy before it reads any evidence keeps its
+  retry on every route: `publication_busy` or `selection_busy`, retryable, with
+  the worker's delay. It is never the scope refusal.
+- The caller's `context` binds the scope and the publications that it names. A
+  search is compared with every folder that the context names: one that moved,
+  or that the search does not use, is `read_context_changed`. A document read is
+  compared with the folder that it reads, names only that folder in its own
+  context, and ignores the entries of others. That holds as well when its path
+  does not resolve: the folder is then the one that the request names, or the
+  only one that can hold the path, and without such a folder the missing path is
+  reported and no change. A folder that the context does not name yet is no
+  difference for either.
+- The reader is an argument, never a request field. The pipe reads as the owner.
+  The agent audience applies the shared availability snapshot and the
+  service-wide fence before any lookup, total, rank or page, so hidden matches
+  never change a total or the order. An agent gets the agent form of each
+  refusal and no details.
+- The page token binds the scope digest, which includes the fence, and the
+  request digest. A document's token binds the same two through
+  `document_binding`, so another selector or limit restarts the document with the
+  reader's own guidance. Removing a boundary, revoking a location or editing a group
+  between pages refuses the token as stale. A later page of an owner's search
+  whose selection no longer resolves, or whose typed location a member no longer
+  holds, also refuses as stale, or as `read_context_changed` when it named its
+  context. The version and the request of its token are judged before that. An
+  agent that lost access gets only the scope refusal. `MAX_DEPTH`
+  (512) limits how far a search is read, over the selected members together. The
+  total is exact and a token is issued only when every member settled its order
+  within it.
+- A refusal that a member decided names in its `context` what the members
+  answered from, and is delivered only while the reader's access holds, as a page
+  is. `scoped_read_unavailable`, `read_attempt_expired` and a busy reply say nothing
+  about evidence and carry no context.
+- One deadline covers an adapter's call from its admission to the last byte: the
+  time limit of its operation, 120 s for `find_code` and 5 s for
+  `read_document`, or the attempt's own when that is earlier. It is fixed where
+  the call enters (pipe, Open HTTP or Admin) and is never renewed. A call that
+  spends it before its first byte is `read_attempt_expired` in the caller's form.
+  Native Admin keeps the operation with the saved reply, so its preparation, the
+  collection of its bytes and the delivery of each chunk use that deadline. Its
+  first chunk is replaced by the expiry; a later chunk stops the reply and
+  nothing replaces it.
+- The reply never exceeds `max_bytes`. Coverage gaps that name a folder or path
+  give way to one `size_budget` gap before a row does; those that still fit stay,
+  in order. When rows are cut from a
+  settled order, the page ends early with a token; otherwise the total becomes
+  `at_least` and the cut is a `size_budget` gap. `restricted` always stays.
+- A folder that gave no evidence is a `member_unavailable` gap. The summary
+  freshness is then `unknown` and the coverage partial, also when no member could
+  be read. The byte limit never removes the last such gap.
+- For the owner, the gap of a folder that was never indexed has
+  `"cause": "not_indexed"`. It describes the moment the folder answered, so a
+  first publication before delivery does not invalidate the reply. A search of
+  such a folder succeeds with that status and no rows, and a read of a document
+  in it is the retryable `index_unavailable`. An agent never sees the cause: it
+  gets the plain gap, and `scoped_read_unavailable` for the document. A worker
+  that failed has no cause.
+- `hid_every_match` is said only of a finished search, with a complete count and a
+  settled order in every member. The hidden categories are named either way.
+- A folder whose worker used up its starts is such a gap while another folder
+  answers. When no folder does, or when nothing else is known about the place
+  that the request names, the refusal is `worker_start_exhausted` with its
+  guidance and without a `context`, for an owner and an agent alike: the folder
+  is already admitted, and the code says nothing about its contents. The tool
+  shape adds `query_submitted: false`. When another folder holds the place, the
+  refusal is `location_folder_required` with both names for an owner, and the
+  fixed refusal for an agent. For a resumed read `worker_start_exhausted` comes
+  first, because a silent folder decides nothing about its token.
+- `location_not_found` describes the published tree that was examined, which its
+  `context` names. The location may have been published since. Where a folder
+  without a publication was asked for the location, its first publication may
+  bring it, so there the refusal is `scoped_read_unavailable`.
+- Losing the catalog issue or the live selection before the first byte leaves only `scoped_read_unavailable`, before any other outcome.
+  After the first byte the transmission stops at the boundary where the loss was
+  seen, and nothing else is written.
+- The open, window, Admin and Project adapters of `find_code` and
+  `read_document` only translate their arguments into an `EvidenceRead` and
+  call the executor with a `Held` base: the folders and groups of the Open
+  lease, the folders of a window grant (its groups narrowed to those folders
+  when it names groups), or the one registered folder of a Project selection,
+  under the owner's custody. Find replies `airk.agent.find/2`. Read replies
+  `airk.agent.document/2` with its token sealed to the caller's `index`, and
+  names a code file `use_file_tools`. Every other refusal is the executor's
+  typed error. The recording channel, a combined session and a worker asked
+  directly for either tool refuse with `scoped_read_unavailable`.
+- The Open lease holds every folder and group that the call named. A group stays
+  when its folder is named too, so its saved exclusions apply. The Open entry
+  can refuse only a name, and does so in the executor's agent form, in which an
+  unknown name and a folder that the owner withholds look alike. A lease plane
+  that is full refuses in that same form, because the name is not yet proved
+  eligible.
+- `find_code` has one reply, the full one. `response_mode`, `reply_detail` and
+  `include_status` are accepted only with a value that this reply satisfies. Any
+  other value refuses with `invalid_arguments`.
+- An Admin continuation is bound to its own delivery identity. The removed
+  `airk/scoped-cursor/admin-selection/1` cursor has no replacement, so a token
+  from another grant refuses with the existing stale-continuation refusal.
+
 ## Folder tree (`LocationTree`)
 
 `ControlMethod::LocationTree` is an owner read on the protected pipe. It has no
@@ -510,12 +665,35 @@ token and the deadline of the call. Defaults are 100 rows, one level, 120 s and
 256 KiB; the ceilings are 500 rows, 16 levels, 120 s and 1 MiB. A value above its
 ceiling refuses with `invalid_arguments`.
 
-- The base is one folder. A name that only a group has, or a workspace whose
-  stored default names more than one folder or a group, refuses with
-  `selection_unavailable`. T07 replaces that refusal.
-- The rows come from the published files of one pinned publication. No source
-  directory is opened. Deleted, excluded and never indexed directories do not
-  appear.
+- The base, its locations and the custody are those of the evidence executor (`evidence_read`), so a folder, a group, or a stored
+  default that combines several resolves as it does for Find and Read. Every
+  rule of a group applies, and a group in review refuses with
+  `group_review_required`. The refusal `selection_unavailable` no longer
+  answers this method.
+- The rows come from the published files of one publication for each
+  selected folder. No source directory is opened. Deleted, excluded and never
+  indexed directories do not appear.
+- The folders are read one after another in the order of their index IDs, each
+  within its share of the time left. The page continues from one folder into
+  the next, its total covers the whole selection, and its token binds the
+  publication of every folder that was read. With a `parent`, only the folder
+  that holds it is read.
+- A folder without a publication, or one whose worker could not answer, is a
+  `member_unavailable` gap: the others still show their rows, the total is
+  `at_least` and there is no page token. The gap of a folder that was never
+  indexed has `"cause": "not_indexed"`, as in a search. When no folder has a
+  publication, a tree that names no location or parent succeeds with these gaps
+  and no rows. One that names a location or a parent refuses with
+  `scoped_read_unavailable`, because the first publication may bring the place.
+  When a fault stopped every folder, the read fails, and with
+  `worker_start_exhausted` when a worker used up its starts.
+- While a folder did not answer, nothing is decided about a page token: the
+  resumed page is partial, with no rows and no token. A folder that answers
+  without a publication after it proved the selection from one has changed, so
+  the token is stale, before its position is judged.
+- A refusal that the folders decided describes the published tree that was
+  examined, as a page does, and stands when a newer publication follows. A
+  catalog change that ends the custody leaves only `scoped_read_unavailable`.
 - Repository facts come from the stored source boundaries. A source root without
   an entry was never examined: it has no repository rows, each of its rows has
   `repository_uncertain`, and a repository location in it refuses with
@@ -538,14 +716,14 @@ ceiling refuses with `invalid_arguments`.
   envelope cannot fit, the read refuses with the limits refusal. A token is
   issued only when at least one row advanced the position.
 - A resumed request is checked against its token before anything about the
-  base is resolved. A removed alias, an unknown location, or a folder without a
-  current publication answers a resumed request with the token's own refusal:
+  base is resolved. A removed base or alias, an unknown location, a group that
+  now needs review, or a selection that lost its publication answers a
+  resumed request with the token's own refusal:
   `continuation_invalid`, then `continuation_mismatch`, otherwise
   `stale_continuation`. Without a token those cases keep their own refusals.
 - The time limit narrows the deadline once, at the start of the read. The same
   narrowed deadline bounds listing, opening and releasing the folder session,
-  preparing the page, taking custody of its publication, and every write; a
-  step that outlives it ends the read. No step of a write reads storage.
+  preparing the page and every write; a step that outlives it ends the read. No step of a write reads storage.
 - The read is the owner's: its custody is an Admin selection with the owner's
   policy authority, held by the delivery guard until the last byte is written,
   including for a resumed page. The worker reads under an agent lease that the
@@ -560,23 +738,18 @@ ceiling refuses with `invalid_arguments`.
   permanent policy, or a lost owner selection, revokes both: before the first
   byte it refuses with `scoped_read_unavailable`, and after writing has begun
   it ends the reply.
-- Publication custody. After the worker's page and before the first byte the
-  read takes custody of the publication of the folder's index
-  (`airk_store::service::collection::Collection::hold_publication`): the
-  collection's manifest lock, shared, then its writer lock, so no writer can
-  publish and no replacement can switch the slot until the delivery guard is
-  dropped after the last byte. Readers are not excluded. Both locks are tried,
-  not waited for, outside the catalog gate; the gate is taken only while the
-  custody is held. A writer or a replacement that holds the index answers
-  `retry` with `publication_busy` (250 ms), to repeat the same request; any
-  other failure refuses with `scoped_read_unavailable`. A held publication
-  other than the page's refuses before any byte of the page is transmitted.
-  Each write checks the read deadline and, under the gate, the owner's issue
-  and selection. Tests:
+- No publication is held. Delivery follows the rule of the evidence executor: a
+  batch that is published before the first byte or between two writes changes
+  nothing of the page, and the reply names the publication of each folder that it
+  shows. Each write checks the read deadline and, under the gate, the owner's
+  issue and selection. Tests:
   `catalog_admission::tests::an_owner_read_survives_an_availability_edit_and_nothing_else`,
-  `collection::tests::a_held_publication_excludes_writers_and_replacement_but_not_readers`,
-  `source_delivery::tests::custody_covers_every_write_and_a_loss_ends_the_reply_at_its_boundary`
-  and `source_delivery::tests::the_configured_deadline_ends_the_reply_through_the_real_writer`.
+  `source_delivery::tests::lost_access_ends_the_reply_at_the_write_that_was_waiting`,
+  `source_delivery::tests::the_configured_deadline_ends_the_reply_through_the_real_writer`,
+  and, in `airk-cli/tests/combined_reads/evidence_delivery.rs` with a real store,
+  `reads_answer_from_the_publication_while_a_writer_holds_the_index`,
+  `started_replies_arrive_whole_while_a_scan_publishes` and
+  `a_folder_trees_refusal_describes_the_tree_that_it_examined`.
   The full journey through a running service, a real worker and the protected
   pipe is a phase-pair case, listed in the T06c r3 receipt.
 

@@ -59,11 +59,10 @@ where
             local_ipc::read_message_limited::<_, protocol::QueryResult>(
                 &mut stream,
                 airk_core::read_attempt::read_budget_for_tool(&query.tool) + Duration::from_secs(5),
-                if query.native.is_some() {
-                    airk_core::service::MAX_FRAME_BYTES
-                } else {
-                    airk_core::service::query_reply_frame(&query.tool)
-                },
+                query.native.as_ref().map_or_else(
+                    || airk_core::service::query_reply_frame(&query.tool),
+                    airk_core::service::native_reply_frame,
+                ),
             )
             .await
             .and_then(|response| response.context("native query disconnected before completion"))

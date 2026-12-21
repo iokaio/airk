@@ -1145,21 +1145,17 @@ function Read-Munarium {
         $definitionPath = if ($symbol.path) { $symbol.path } else { $cases.files.source.path }
         Comparable-Read "4.2-find-$($symbol.id)" @('find',$symbol.name,'--detail') {
             param($d)
-            $definitions = @(foreach ($member in Require-AgentEvidence $d 'find_code') {
-                Require ($member.body.schema -eq 'airk.agent.find/1') 'Unexpected find member schema.'
-                if (!$member.body.results) { continue }
-                $first = $member.body.results[0]
-                if ($first.kind -ne 'definition' -or $first.path -ne $definitionPath) { continue }
-                Require ($first.role -and $first.range.start -gt 0 -and $first.range.end -ge $first.range.start) "Definition lacks a file role or range for $($symbol.name)."
-                if ($d.schema -eq 'airk.combined-read/1') {
-                    $pointer = "/members/$($member.position)/result/structuredContent/results/0"
-                    $origin = @($member.locations | Where-Object result_pointer -eq $pointer)
-                    Require ($origin.Count -eq 1 -and $origin[0].origin.index_id -eq $member.index_id -and
-                        $origin[0].origin.source_relative_path -eq $first.path -and
-                        $origin[0].origin.publication_ref.member -eq $member.position -and
-                        $origin[0].indexed_range.start -eq $first.range.start -and
-                        $origin[0].indexed_range.end -eq $first.range.end) 'Definition lacks matching indexed provenance.'
-                }
+            Require ($d.schema -eq 'airk.agent.find/2' -and $d.result.op -eq 'search') 'Unexpected find reply.'
+            $first = @($d.result.output.results)[0]
+            $definitions = @(if ($first.hit -eq 'definition' -and $first.path -eq $definitionPath) {
+                $range = $first.definition
+                Require ($first.category -and $range.start_line -gt 0 -and $range.end_line -ge $range.start_line) "Definition lacks a file category or range for $($symbol.name)."
+                $published = @($d.context.publications | Where-Object index_id -eq $first.at.index_id)
+                $cited = $first.citation
+                Require ($published.Count -eq 1 -and $first.revision -and $published[0].revision -eq $first.revision -and
+                    $cited.at.index_id -eq $first.at.index_id -and $cited.at.path -eq $first.at.path -and
+                    $cited.revision -eq $first.revision -and $cited.content_hash -eq $first.content_hash -and
+                    $cited.location.Lines.start -gt 0) 'Definition lacks matching indexed provenance.'
                 $first
             })
             Require ($definitions.Count -gt 0) "Expected a definition first for $($symbol.name)."

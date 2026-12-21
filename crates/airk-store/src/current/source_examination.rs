@@ -151,6 +151,19 @@ impl CurrentRead {
         self.examined(OMITTED)
     }
 
+    /// [`Self::omitted_files`] of one root, without opening those of the others.
+    pub fn omitted_files_in(&self, root: SourceRootId) -> Result<Option<OmittedFiles>> {
+        if !self.examines_current_sources()? {
+            return Ok(None);
+        }
+        let key = omitted_key(root);
+        self.with_index(|index| index.resource(&key))?
+            .map(|body| {
+                decode(&body).with_context(|| format!("stored source examination {key} is invalid"))
+            })
+            .transpose()
+    }
+
     fn examined<T: Serialize + DeserializeOwned>(
         &self,
         prefix: &str,

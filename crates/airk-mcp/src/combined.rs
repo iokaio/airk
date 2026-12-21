@@ -117,48 +117,59 @@ pub fn agent_code_arguments(
     parse_agent_code_arguments(tool, args).map_err(|_| InvalidAgentCodeArguments)
 }
 
+/// 1 to `max` bytes of text once trimmed, with no NUL.
+fn present(text: &str, max: usize) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty() && trimmed.len() <= max && !trimmed.contains('\0')
+}
+
+/// The closed `find_code` arguments, which the service's evidence executor
+/// translates into one search. Its reply is always the full one, with the
+/// whole status, so a response control passes only when that reply already
+/// satisfies it: `response_mode: full`, `reply_detail: rich` and
+/// `include_status: true`. Any other value is refused rather than ignored.
+pub fn find_code_arguments(
+    args: &serde_json::Map<String, Value>,
+) -> Result<airk_core::agent_assist::tools::FindRequest, InvalidAgentCodeArguments> {
+    use airk_core::agent_assist::tools::{FindRequest, MAX_QUERY_BYTES};
+    let parsed: crate::FindCodeArgs = serde_json::from_value(Value::Object(args.clone()))
+        .map_err(|_| InvalidAgentCodeArguments)?;
+    let full_reply = matches!(
+        parsed.response.response_mode,
+        None | Some(crate::response::ResponseMode::Full)
+    ) && matches!(
+        parsed.response.reply_detail,
+        None | Some(airk_core::reply::ReplyDetail::Rich)
+    ) && args.get("include_status") != Some(&Value::Bool(false));
+    let accepted = full_reply
+        && present(&parsed.query, MAX_QUERY_BYTES)
+        && parsed.path.as_deref().is_none_or(|path| {
+            path.is_empty() || airk_core::index_catalog::relative_path(path, false).is_ok()
+        })
+        && parsed.limit.is_none_or(|limit| (1..=100).contains(&limit));
+    if !accepted {
+        return Err(InvalidAgentCodeArguments);
+    }
+    Ok(FindRequest {
+        query: parsed.query,
+        kind: parsed.kind,
+        path: parsed.path,
+        limit: parsed.limit,
+        detail: parsed.detail,
+    })
+}
+
 fn parse_agent_code_arguments(
     tool: &str,
     args: &serde_json::Map<String, Value>,
 ) -> anyhow::Result<airk_core::combined_reads::agent_evidence::AgentCodeRequest> {
     use airk_core::{
-        agent_assist::tools::{FindRequest, MAX_CHANGE_BYTES, MAX_QUERY_BYTES, RelatedRequest},
+        agent_assist::tools::{MAX_CHANGE_BYTES, RelatedRequest},
         combined_reads::agent_evidence::{AgentCodeOperation, AgentCodeRequest},
     };
     use anyhow::{Context, ensure};
-    let present = |text: &str, max| {
-        let trimmed = text.trim();
-        !trimmed.is_empty() && trimmed.len() <= max && !trimmed.contains('\0')
-    };
     let arguments = Value::Object(args.clone());
     match AgentCodeOperation::from_tool(tool).context("unknown agent code operation")? {
-        AgentCodeOperation::FindCode => {
-            let parsed: crate::FindCodeArgs = serde_json::from_value(arguments)?;
-            ensure!(
-                parsed.assist_profile.is_none() && parsed.assist_hook.is_none(),
-                "private agent settings"
-            );
-            ensure!(
-                present(&parsed.query, MAX_QUERY_BYTES),
-                "invalid find query"
-            );
-            ensure!(
-                parsed.path.as_deref().is_none_or(|path| path.is_empty()
-                    || airk_core::index_catalog::relative_path(path, false).is_ok()),
-                "invalid find path"
-            );
-            ensure!(
-                parsed.limit.is_none_or(|limit| (1..=100).contains(&limit)),
-                "invalid find limit"
-            );
-            Ok(AgentCodeRequest::FindCode(FindRequest {
-                query: parsed.query,
-                kind: parsed.kind,
-                path: parsed.path,
-                limit: parsed.limit,
-                detail: parsed.detail,
-            }))
-        }
         AgentCodeOperation::RelatedCode => {
             let parsed: crate::RelatedCodeArgs = serde_json::from_value(arguments)?;
             ensure!(
@@ -199,7 +210,7 @@ pub fn validate_native_arguments(
     validate_arguments(tool, args, false)
 }
 
-/// Window callers can combine the two local agent reads over one member.
+/// Window callers can combine the local agent reads over one member.
 pub fn validate_window_arguments(
     tool: &str,
     args: &serde_json::Map<String, Value>,
@@ -223,7 +234,9 @@ fn validate_arguments(
         .as_object()
         .context("native tool has no object input")?;
     ensure!(
-        args.keys().all(|key| properties.contains_key(key)),
+        args.keys().all(|key| properties.contains_key(key)
+            // Not advertised, but a saved recipe may hold it: refused by name.
+            || key == "exclude_path_prefix" && matches!(name, "search" | "references")),
         "unknown native read argument"
     );
     let value = Value::Object(args.clone());
@@ -249,12 +262,11 @@ fn validate_arguments(
             let args = typed!(crate::SearchArgs);
             args.node.validate()?;
             evidence!(args);
-            airk_core::SearchFilters {
-                language: args.language,
-                evidence_kind: args.evidence_kind.map(Into::into),
-                exclude_path_prefix: args.exclude_path_prefix,
-            }
-            .validate()?;
+            airk_core::result_page::ResultFilters::from_recipe(
+                args.language,
+                args.evidence_kind.map(Into::into),
+                args.exclude_path_prefix.is_some(),
+            )?;
             airk_core::SearchQuery {
                 text: args.query,
                 path_prefix: args.path_prefix,
@@ -311,12 +323,11 @@ fn validate_arguments(
             let args = typed!(crate::ReferenceArgs);
             evidence!(args);
             airk_core::validate_budget(args.limit, args.max_bytes)?;
-            airk_core::SearchFilters {
-                language: args.language,
-                evidence_kind: args.evidence_kind.map(Into::into),
-                exclude_path_prefix: args.exclude_path_prefix,
-            }
-            .validate()?;
+            airk_core::result_page::ResultFilters::from_recipe(
+                args.language,
+                args.evidence_kind.map(Into::into),
+                args.exclude_path_prefix.is_some(),
+            )?;
         }
         "relationships" => {
             let args = typed!(crate::RelationshipArgs);
@@ -336,7 +347,10 @@ fn validate_arguments(
             );
         }
         "read_document" => typed!(airk_core::agent_assist::document::DocumentRequest).validate()?,
-        "find_code" | "related_code" => {
+        "find_code" => {
+            find_code_arguments(args)?;
+        }
+        "related_code" => {
             agent_code_arguments(tool, args)?;
         }
         "session_map" if window => {
@@ -392,6 +406,39 @@ mod tests {
         assert_eq!(refusal.to_string(), case["expected"]["error"]);
         assert!(args.remove("cursor").is_some());
         agent_code_arguments(tool, &args).unwrap();
+    }
+
+    /// The old Find arguments pass only when the one full reply already
+    /// satisfies them. A weaker projection, a retired hook flag and a literal
+    /// path exclusion are refused, never dropped.
+    #[test]
+    fn find_accepts_only_the_controls_its_full_reply_satisfies() {
+        for accepted in [
+            json!({"query":"payout"}),
+            json!({"query":"payout","response_mode":null,"reply_detail":null}),
+            json!({"query":"payout","response_mode":"full"}),
+            json!({"query":"payout","reply_detail":"rich"}),
+            json!({"query":"payout","include_status":true,"detail":true}),
+        ] {
+            find_code_arguments(accepted.as_object().unwrap())
+                .unwrap_or_else(|_| panic!("{accepted}"));
+        }
+        for refused in [
+            json!({"query":"payout","response_mode":"terse"}),
+            json!({"query":"payout","response_mode":"FULL"}),
+            json!({"query":"payout","reply_detail":"lean"}),
+            json!({"query":"payout","reply_detail":7}),
+            json!({"query":"payout","include_status":false}),
+            json!({"query":"payout","include_status":"true"}),
+            json!({"query":"payout","assist_hook":false}),
+            json!({"query":"payout","assist_profile":"quiet"}),
+            json!({"query":"payout","exclude_path_prefix":"docs"}),
+        ] {
+            assert!(
+                find_code_arguments(refused.as_object().unwrap()).is_err(),
+                "{refused}"
+            );
+        }
     }
 
     #[test]

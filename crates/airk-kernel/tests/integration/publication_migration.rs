@@ -34,7 +34,7 @@ fn ocr_artifact(path: &str, source: &[u8]) -> Artifact {
             start_line: 1,
             end_line: 1,
             text: "Remember the original OCR page.\n".into(),
-            location: DocumentLocation::Page { number: 2 },
+            location: DocumentLocation::Block { number: 2 },
         }],
         language: "ocr".into(),
         extraction_method: format!("local-tesseract-ocr/1:{}", sha(status.as_bytes())),

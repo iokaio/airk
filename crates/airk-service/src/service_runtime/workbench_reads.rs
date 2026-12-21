@@ -31,6 +31,24 @@ use std::{
     sync::Arc,
 };
 
+/// Every group member as stored Workbench scope atoms. Workbench recording,
+/// record transfer and chat scope only; a group with a repository or
+/// exclusion rule, or in review, gives none. Native reads use effective arms.
+pub(super) fn subtree_memberships(listing: &CatalogListing) -> Vec<Membership> {
+    listing
+        .memberships
+        .iter()
+        .filter_map(|member| {
+            listing
+                .projects
+                .iter()
+                .find(|project| project.id == member.project_id)?
+                .subtree_atoms(member)
+                .ok()
+        })
+        .collect()
+}
+
 pub(super) struct Admission<'a> {
     pub listing: &'a CatalogListing,
     pub indexes: &'a [IndexId],
@@ -87,7 +105,7 @@ fn restrict_roots(
         .related
         .membership_projects(index)
         .map(|projects| {
-            whole_membership_roots(index, projects, &admission.listing.plain_memberships())
+            whole_membership_roots(index, projects, &subtree_memberships(admission.listing))
         });
     let exact_mcp_session =
         is_trail && (roots.is_empty() || whole.as_ref().is_some_and(|set| !roots.is_subset(set)));
@@ -107,7 +125,7 @@ fn restrict_roots(
 
 fn trail_members(admission: &Admission<'_>) -> BTreeMap<IndexId, TrailMember> {
     let private = matches!(&admission.related, RelatedScope::Private { .. });
-    let memberships = admission.listing.plain_memberships();
+    let memberships = subtree_memberships(admission.listing);
     admission
         .listing
         .indexes
@@ -393,7 +411,7 @@ fn admit_project(
     {
         return None;
     }
-    let memberships = admission.listing.plain_memberships();
+    let memberships = subtree_memberships(admission.listing);
     let membership = memberships.into_iter().find(|membership| {
         membership.project_id == request.project_id && membership.index_id == index
     })?;

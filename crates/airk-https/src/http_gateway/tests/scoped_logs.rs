@@ -232,8 +232,8 @@ async fn scoped_log_writers_refuse_an_original_page_after_selection_revocation()
     assert!(chunk.done && chunk.http_status == 200);
     assert!(std::str::from_utf8(&chunk.data)?.contains("private_fixture_log"));
     let custody = admin
-        .native_delivery_context(&session, Incarnation::from_bytes([2; 16]))?
-        .unwrap();
+        .native_delivery(&session, Incarnation::from_bytes([2; 16]))?
+        .context;
     let editor_selection = admitted.lock().unwrap()[1];
     gate.with_live_selection(original_issue, &editor_selection, || ())?;
     assert!(matches!(

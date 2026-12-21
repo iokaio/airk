@@ -424,11 +424,10 @@ fn expired_projection_fixture() -> Result<(
     Value,
 )> {
     use airk_core::{
+        combined_reads::GrantedArms,
         identity::RevisionToken,
-        index_catalog::{
-            GrantedMembership, Membership, PathScope, ScopeAtom, SourceImportState, SourceRootId,
-        },
-        scoped_reads::SourceDescriptor,
+        index_catalog::{SourceImportState, SourceRootId},
+        scoped_reads::{MemberSelection, SourceDescriptor},
         service::ProjectRegistration,
     };
     let backend = fixture();
@@ -440,17 +439,19 @@ fn expired_projection_fixture() -> Result<(
     let project_id = selected.project_ids[0];
     let root = std::env::current_dir()?.to_string_lossy().into_owned();
     let memberships = (1..=32)
-        .map(|n| GrantedMembership {
-            membership: Membership {
-                project_id,
-                index_id: IndexId::from_identity(Incarnation::from_bytes([n; 16])),
-                revision: CatalogRevision::INITIAL,
-                scope: vec![ScopeAtom {
-                    source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([n; 16])),
-                    kind: PathScope::Subtree,
-                    path: String::new(),
-                }],
-            },
+        .map(|n| GrantedArms {
+            project_id,
+            index_id: IndexId::from_identity(Incarnation::from_bytes([n; 16])),
+            revision: CatalogRevision::INITIAL,
+            arms: MemberSelection::whole(
+                IndexId::from_identity(Incarnation::from_bytes([n; 16])),
+                [SourceRootId::from_identity(Incarnation::from_bytes(
+                    [n; 16],
+                ))],
+            )
+            .arms,
+            exclude: Vec::new(),
+            withheld: Vec::new(),
             source_revision: CatalogRevision::INITIAL,
             policy_epoch: 0,
             policy_digest: None,
@@ -474,18 +475,23 @@ fn expired_projection_fixture() -> Result<(
             format!("fixture_{}", members.len()),
         )?;
         let authority = SelectionReadAuthority {
-            schema: 1,
+            schema: SelectionReadAuthority::SCHEMA,
             backing: backing.binding,
             index_id: member.index_id,
             project_ids: vec![project_id],
             selection: selection_ref,
-            atoms: member
+            arms: member
                 .scope
+                .arms
                 .iter()
-                .map(|atom| (project_id, atom.clone()))
+                .map(|arm| (project_id, arm.clone()))
                 .collect(),
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: Sha256Digest::from_bytes([13; 32]),
             sources: vec![SourceDescriptor {
-                source_root_id: member.scope[0].source_root_id,
+                source_root_id: member.scope.arms[0].include.at.source_root_id,
                 original_root: root.clone(),
             }],
             membership_revisions: vec![(project_id, CatalogRevision::INITIAL)],
@@ -1082,15 +1088,15 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
     index_ids.sort();
     assert_eq!(index_ids.len(), 2);
     drop(registry);
-    let selected = QuerySelection {
-        project_ids: Vec::new(),
-        index_ids: Some(index_ids.clone()),
-        member_availability: MemberAvailability::Report,
-    };
     let scope = airk_core::agent_scope::ResolvedOpenScope {
         direct_index_ids: index_ids.clone(),
         index_ids: index_ids.clone(),
         project_ids: Vec::new(),
+    };
+    let selected = QuerySelection {
+        project_ids: Vec::new(),
+        index_ids: Some(index_ids.clone()),
+        member_availability: MemberAvailability::Report,
     };
     let read_open = |at: CatalogRevision| {
         read_open_snapshot(
@@ -1102,6 +1108,18 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
             false,
         )
     };
+    // An agent reads nothing of a folder until its owner lets agents in.
+    assert!(
+        read_open(revision)
+            .err()
+            .context("an agent read folders that no owner made available")?
+            .is::<ScopeReadRefused>()
+    );
+    let catalog = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
+    for index in &index_ids {
+        airk_store::service::registry::catalog::save_agent_access(&catalog, *index)?;
+    }
+    drop(catalog);
     let open = read_open(revision)?;
     assert!(open.projects.is_empty() && open.resolved.project_ids.is_empty());
     assert_eq!(
@@ -1119,8 +1137,8 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         assert_eq!(authority.sources.len(), 1);
         let resolved = open.resolved.member(member.index.id).unwrap();
         assert!(resolved.memberships.is_empty());
-        assert_eq!(resolved.scope.len(), 1);
-        assert!(resolved.scope[0].path.is_empty());
+        assert_eq!(resolved.scope.arms.len(), 1);
+        assert!(resolved.scope.arms[0].include.at.path.is_empty());
     }
     // Stable for the same scope; refused at any other revision.
     assert_eq!(
@@ -1205,7 +1223,7 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
 
     let admin = |nonce, query: &QuerySelection| {
         let reference = SelectionScopeRef {
-            owner: SelectionOwnerKind::Admin,
+            owner: airk_core::scoped_reads::SelectionOwnerKind::Admin,
             grant_nonce: Incarnation::from_bytes([nonce; 16]),
             ..window_ref
         };
@@ -1218,7 +1236,10 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         one.members[0].authority.fingerprint()?,
         two.members[0].authority.fingerprint()?
     );
-    assert_eq!(one.cursor_identity, two.cursor_identity);
+    // Each Admin grant binds its own pages (the shared Admin cursor domain
+    // `airk/scoped-cursor/admin-selection/1` is removed).
+    assert_eq!(one.cursor_identity, one.delivery.identity);
+    assert_ne!(one.cursor_identity, two.cursor_identity);
     assert_ne!(
         one.cursor_identity,
         admin(93, &project_selection)?.cursor_identity
@@ -1285,6 +1306,26 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
             "airk_search",
             &args,
             open.delivery.identity,
+            &index_ids
+        )
+        .is_err()
+    );
+    // An Admin page continues under its own grant and is refused under
+    // another one, which the adapter reports as `combined_cursor_expired`.
+    let admin_token = token(one.cursor_identity)?;
+    cursor::Continuation::decode(
+        &admin_token,
+        "airk_search",
+        &args,
+        one.cursor_identity,
+        &index_ids,
+    )?;
+    assert!(
+        cursor::Continuation::decode(
+            &admin_token,
+            "airk_search",
+            &args,
+            two.cursor_identity,
             &index_ids
         )
         .is_err()
@@ -1381,23 +1422,25 @@ fn agent_code_clock_requires_i4_admission() -> Result<()> {
 fn set_memberships(
     project_id: QueryProjectId,
     count: u8,
-) -> Vec<airk_core::index_catalog::GrantedMembership> {
-    use airk_core::index_catalog::{
-        GrantedMembership, Membership, PathScope, ScopeAtom, SourceRootId,
+) -> Vec<airk_core::combined_reads::GrantedArms> {
+    use airk_core::{
+        combined_reads::GrantedArms, index_catalog::SourceRootId, scoped_reads::MemberSelection,
     };
 
     (1..=count)
-        .map(|n| GrantedMembership {
-            membership: Membership {
-                project_id,
-                index_id: IndexId::from_identity(Incarnation::from_bytes([n; 16])),
-                revision: CatalogRevision::INITIAL,
-                scope: vec![ScopeAtom {
-                    source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([n; 16])),
-                    kind: PathScope::Subtree,
-                    path: String::new(),
-                }],
-            },
+        .map(|n| GrantedArms {
+            project_id,
+            index_id: IndexId::from_identity(Incarnation::from_bytes([n; 16])),
+            revision: CatalogRevision::INITIAL,
+            arms: MemberSelection::whole(
+                IndexId::from_identity(Incarnation::from_bytes([n; 16])),
+                [SourceRootId::from_identity(Incarnation::from_bytes(
+                    [n; 16],
+                ))],
+            )
+            .arms,
+            exclude: Vec::new(),
+            withheld: Vec::new(),
             source_revision: CatalogRevision::INITIAL,
             policy_epoch: 0,
             policy_digest: None,
@@ -1405,7 +1448,7 @@ fn set_memberships(
         .collect()
 }
 
-fn open_find_request(
+fn open_agent_request(
     member_count: u8,
     limit: usize,
 ) -> Result<airk_kernel::combined_reads::CompositionRequest> {
@@ -1473,7 +1516,7 @@ async fn old_index_refusal_survives_mcp_and_combined_member_delivery() -> Result
     use airk_core::combined_reads::agent_evidence::AgentCodeOperation;
     use airk_core::readiness::IncompatibleIndex;
     use airk_kernel::combined_reads::{AgentMemberInput, compose_agent};
-    let request = open_find_request(2, 8)?;
+    let request = open_agent_request(2, 8)?;
     let allocations = request.budgets.allocate(&request.selection)?;
     let refusal = IncompatibleIndex;
     let expected = json!({"error": {
@@ -1502,7 +1545,7 @@ async fn old_index_refusal_survives_mcp_and_combined_member_delivery() -> Result
     };
     let reply = serde_json::to_value(compose_agent(
         &request,
-        AgentCodeOperation::FindCode,
+        AgentCodeOperation::RelatedCode,
         vec![input],
     )?)?;
     assert_eq!(
@@ -1521,13 +1564,13 @@ async fn old_index_refusal_survives_mcp_and_combined_member_delivery() -> Result
 }
 
 #[tokio::test(start_paused = true)]
-async fn two_open_find_members_preserve_rank_or_disclose_both_deadlines() -> Result<()> {
+async fn two_open_agent_members_preserve_rank_or_disclose_both_deadlines() -> Result<()> {
     use airk_core::combined_reads::agent_evidence::AgentCodeOperation;
     use airk_core::{evidence::RevisionEnvelope, identity::RevisionToken};
     use airk_kernel::combined_reads::{AgentMemberInput, compose_agent};
     use tokio::time::Instant;
 
-    let request = open_find_request(2, 8)?;
+    let request = open_agent_request(2, 8)?;
     let allocations = request.budgets.allocate(&request.selection)?;
     let root = std::env::current_dir()?;
     // Index A has one definition and index B has no match. In each case
@@ -1550,19 +1593,20 @@ async fn two_open_find_members_preserve_rank_or_disclose_both_deadlines() -> Res
             let (outcome, hits, indexed) = if position == 0 {
                 (
                     "found",
-                    vec![json!({"path":"probe.rs","line":1,"range":range,
-                    "kind":"definition","role":"source","live":"current"})],
+                    vec![json!({"path":"probe.rs","range":range,"role":"definition",
+                        "file_role":"source","why":"The definition.","basis":"fact","live":"current"})],
                     vec![range],
                 )
             } else {
                 ("nothing_found", vec![], vec![])
             };
             let reply = json!({
-                "result":{"schema":"airk.agent.find/1","query":"probe","kind":"definition",
-                    "revision":token.to_string(),"outcome":outcome,"total":hits.len(),"dropped":0,"results":hits},
+                "result":{"schema":"airk.agent.related/1","purpose":"change",
+                    "revision":token.to_string(),"outcome":outcome,"locations":hits,
+                    "more":0,"order":"rule","dropped":0},
                 "projection":{"publication":RevisionEnvelope::new("probe".into(),token),
                     "scope_fingerprint":request.authority,
-                    "sources":[{"source_root_id":member.scope[0].source_root_id,
+                    "sources":[{"source_root_id":member.scope.arms[0].include.at.source_root_id,
                         "original_root":root,"primary":true,"aliases":[]}]},
                 "indexed_ranges":indexed,"source_check_limited":false
             });
@@ -1590,7 +1634,7 @@ async fn two_open_find_members_preserve_rank_or_disclose_both_deadlines() -> Res
             .collect();
         let body = serde_json::to_value(compose_agent(
             &request,
-            AgentCodeOperation::FindCode,
+            AgentCodeOperation::RelatedCode,
             inputs,
         )?)?;
         assert_eq!(
@@ -1747,7 +1791,7 @@ async fn held_agent_member_crosses_the_parent_deadline_without_observing_publica
 
     let body = serde_json::to_value(compose_agent(
         &request,
-        AgentCodeOperation::FindCode,
+        AgentCodeOperation::RelatedCode,
         vec![AgentMemberInput {
             index_id: allocation.index_id,
             read,

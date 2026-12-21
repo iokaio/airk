@@ -36,18 +36,17 @@ use super::render::{
     AbsenceClaim, CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact, render_citation,
     render_token,
 };
-use super::search::{CompleteSearch, SearchCompleteness, classify, decode_reply};
+use super::search::{CompleteSearch, FindReply, SearchCompleteness, classify};
 use super::text::{
     DataKey, HeaderSyntax, OperandKind, OperandSpan, TextFormat, generated_header, span_range,
     structural_spans,
 };
 use super::{Context, HookReason, HookReply, admit_after_read, generated, projection};
 use airk_core::agent_assist::{
-    FileRole,
     hook::Observation,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
-    tools::{FindKind, FindReply},
+    tools::FindKind,
 };
 use airk_core::identity::framed_digest;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1649,7 +1648,7 @@ fn definitions_of(reply: &FindReply, budget: &ScanBudget<'_>) -> Option<Vec<(Str
     for item in budget.iter(&reply.results) {
         let item = item.ok()?;
         if item.kind == FindKind::Definition
-            && item.role != FileRole::Test
+            && item.category != airk_core::result_page::ResultCategory::Tests
             && code_path(&item.path)
             && item.line != 0
         {
@@ -1667,7 +1666,7 @@ async fn ask(
     job: &mut Resolution,
     index: &str,
     query: &str,
-    kind: &str,
+    kind: FindKind,
     limit: usize,
     cutoff: Instant,
 ) -> Option<FindReply> {
@@ -1675,7 +1674,7 @@ async fn ask(
         .search(Box::pin(find(cx, index, query, kind, limit, cutoff)))
         .await
     {
-        Ok(Some(Some(reply))) => decode_reply(reply).filter(|reply| reply.results.len() <= limit),
+        Ok(Some(Some(reply))) => Some(reply).filter(|reply| reply.results.len() <= limit),
         _ => None,
     }
 }
@@ -1736,7 +1735,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         &mut job,
         index,
         &located.call,
-        "definition",
+        FindKind::Definition,
         DEFINITION_LIMIT,
         cutoff,
     )
@@ -1753,7 +1752,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         &mut job,
         index,
         &located.call,
-        "text",
+        FindKind::Text,
         SEARCH_LIMIT,
         cutoff,
     )
@@ -1770,7 +1769,16 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     for (order, value) in values.iter().enumerate() {
         // At most MAX_SEARCHES values were retained from the budgeted source scan.
         job.foreground_budget(LOOKUP_SCAN).charge_matches(1).ok()?;
-        let Some(reply) = ask(cx, &mut job, index, value, "text", SEARCH_LIMIT, cutoff).await
+        let Some(reply) = ask(
+            cx,
+            &mut job,
+            index,
+            value,
+            FindKind::Text,
+            SEARCH_LIMIT,
+            cutoff,
+        )
+        .await
         else {
             return nothing();
         };
@@ -1799,7 +1807,16 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
             inputs.complete = false;
             break;
         }
-        let Some(reply) = ask(cx, &mut job, index, &path, "text", GENERATOR_LIMIT, cutoff).await
+        let Some(reply) = ask(
+            cx,
+            &mut job,
+            index,
+            &path,
+            FindKind::Text,
+            GENERATOR_LIMIT,
+            cutoff,
+        )
+        .await
         else {
             return nothing();
         };

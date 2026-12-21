@@ -9,6 +9,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use std::collections::BTreeMap;
 
 /// What a caller may name as the base of a read. The tree and the evidence
 /// request share it. It never holds a resolved identity.
@@ -222,6 +223,36 @@ fn ordered<T: Ord>(values: &mut [T]) -> Result<()> {
         "an effective scope repeats a value"
     );
     Ok(())
+}
+
+/// The publications of a whole read, in folder order: those its members were
+/// `read` at, and those that only `proved` its selection, such as a folder
+/// that had to say whether it publishes a typed path. A page token binds them
+/// all and the delivery holds them all. Nothing when one folder answered from
+/// two publications.
+pub fn read_publications(
+    proved: &[MemberPublication],
+    read: Vec<MemberPublication>,
+) -> Option<Vec<MemberPublication>> {
+    let mut all: BTreeMap<IndexId, Option<RevisionToken>> = read
+        .into_iter()
+        .map(|one| (one.index_id, one.revision))
+        .collect();
+    for MemberPublication { index_id, revision } in proved {
+        match all.get(index_id) {
+            Some(Some(read)) if Some(*read) != *revision => return None,
+            // The folder answered the proof and not the read; the selection
+            // still rests on what it published then.
+            _ => {
+                all.insert(*index_id, *revision);
+            }
+        }
+    }
+    Some(
+        all.into_iter()
+            .map(|(index_id, revision)| MemberPublication { index_id, revision })
+            .collect(),
+    )
 }
 
 /// The publication one member was read at, or null when it was unreadable.

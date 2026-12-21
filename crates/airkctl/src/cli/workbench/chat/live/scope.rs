@@ -439,7 +439,7 @@ impl Scope {
                 return Err(scope_unavailable());
             }
             member.included = group
-                .plain_atoms(&membership)
+                .subtree_atoms(&membership)
                 .map_err(|error| {
                     airk_core::group_rules::refusal_code(&error)
                         .map_or_else(scope_unavailable, |code| {

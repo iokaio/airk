@@ -208,15 +208,19 @@ impl ProjectResolver<'_> {
         } else {
             member
                 .scope
-                .iter()
-                .map(|atom| atom.source_root_id)
+                .roots()
+                .into_iter()
                 .find(|root| transfer::root_scope(scope, *root) == locator.root_scope)
                 .ok_or(RootMissing)?
         };
-        if !member
-            .scope
-            .iter()
-            .any(|atom| atom.matches_canonical(root_id, &locator.source_relative_path))
+        if airk_core::index_catalog::relative_path(&locator.source_relative_path, false).is_err()
+            || !member
+                .scope
+                .covers(&airk_core::location_selection::Location {
+                    index_id: member.index_id,
+                    source_root_id: root_id,
+                    path: locator.source_relative_path.clone(),
+                })
         {
             return Err(RootMissing);
         }

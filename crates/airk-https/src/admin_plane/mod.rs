@@ -19,7 +19,7 @@ pub(crate) use access::TEST_SECRET;
 /// The embedded admin bundle's I4 digests `(inventory, bundle)` (split Phase 7).
 pub use assets::digests as embedded_asset_digests;
 pub use local::{BrowserCatalog, BrowserWorkbench};
-pub use native::{NativeDispatch, NativeDispatchCheck, NativeServiceLive};
+pub use native::{NativeDelivery, NativeDispatch, NativeDispatchCheck, NativeServiceLive};
 pub(crate) use peer::ConnectionPeer;
 pub use workbench::{BrowserEventSource, WorkbenchEventSource, WorkbenchRead};
 
@@ -1125,7 +1125,8 @@ impl AdminPlane {
                             tool,
                             Default::default(),
                         ),
-                    };
+                    }
+                    .within_operation(tool);
                     let parent = self.read_parent.as_ref().map_or_else(
                         || parent.clone(),
                         |original| original.narrowed(parent.deadline()),

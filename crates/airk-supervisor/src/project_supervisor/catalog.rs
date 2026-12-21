@@ -1474,19 +1474,23 @@ mod tests {
             catalog_revision: CatalogRevision::INITIAL,
         };
         let authority = airk_kernel::scoped_reads::SelectionReadAuthority {
-            schema: 1,
+            schema: 2,
             backing: worker.project,
             index_id,
             project_ids: vec![project_id],
             selection,
-            atoms: vec![(
+            arms: vec![(
                 project_id,
-                ScopeAtom {
+                airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                    index_id,
                     source_root_id: source,
-                    kind: PathScope::Subtree,
                     path: String::new(),
-                },
+                }),
             )],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
             sources: vec![SourceDescriptor {
                 source_root_id: source,
                 original_root: airk_host::test_support::temp_base()?
@@ -1587,6 +1591,7 @@ mod tests {
                 index_id: airk_core::index_catalog::IndexId::from_identity(
                     Incarnation::from_bytes([5; 16]),
                 ),
+                member: None,
             })),
             lifetime: Duration::from_secs(300),
         };

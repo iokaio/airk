@@ -38,6 +38,21 @@ pub fn reply_limit_for(
 
 pub(crate) const GUIDANCE: &str = "airk_find_code returns where a name or phrase is defined, used and tested, as ranges to read. airk_related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. airk_help answers how AIRK works: pass question in plain words. Typed retries are safe; never replay uncertain work.";
 
+/// A refusal of the evidence executor in the tool shape, with every field of
+/// the typed error.
+pub fn evidence_failure(error: &airk_core::evidence_read::EvidenceReadError) -> Value {
+    let mut value = json!({ "error": error });
+    if error.code == airk_core::service_resources::WORKER_START_EXHAUSTED {
+        // The worker never started, so it never saw the query.
+        value["error"]["query_submitted"] = false.into();
+    }
+    json!({
+        "content": [{"type": "text", "text": value.to_string()}],
+        "structuredContent": value,
+        "isError": true,
+    })
+}
+
 pub fn error_result(error: &anyhow::Error) -> rmcp::model::CallToolResult {
     typed_error_result(error).unwrap_or_else(|| {
         let raw = error.to_string();
@@ -221,6 +236,13 @@ fn typed_bare_error_result(error: &anyhow::Error) -> Option<rmcp::model::CallToo
             rmcp::model::ContentBlock::text(budget.receipt().to_string()),
         ]));
     }
+    if let Some(refused) = error.downcast_ref::<airk_core::evidence_read::EvidenceRefused>() {
+        return Some(rmcp::model::CallToolResult::error(vec![
+            rmcp::model::ContentBlock::text(
+                serde_json::json!({"error":refused.error()}).to_string(),
+            ),
+        ]));
+    }
     if let Some(refusal) = error.downcast_ref::<airk_core::scoped_reads::ScopeReadRefused>() {
         return Some(rmcp::model::CallToolResult::error(vec![
             rmcp::model::ContentBlock::text(
@@ -343,7 +365,7 @@ pub struct VerificationArgs {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "airk_core::verification::present_value"
+        deserialize_with = "airk_core::read_arguments::present_value"
     )]
     #[schemars(schema_with = "verification_mode_schema")]
     pub verification: Option<airk_core::verification::VerificationMode>,
@@ -351,7 +373,7 @@ pub struct VerificationArgs {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "airk_core::verification::present_value"
+        deserialize_with = "airk_core::read_arguments::present_value"
     )]
     #[schemars(schema_with = "verification_sources_schema")]
     pub verification_max_sources: Option<usize>,
@@ -359,7 +381,7 @@ pub struct VerificationArgs {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "airk_core::verification::present_value"
+        deserialize_with = "airk_core::read_arguments::present_value"
     )]
     #[schemars(schema_with = "verification_bytes_schema")]
     pub verification_max_bytes: Option<u64>,
@@ -367,7 +389,7 @@ pub struct VerificationArgs {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "airk_core::verification::present_value"
+        deserialize_with = "airk_core::read_arguments::present_value"
     )]
     #[schemars(schema_with = "verification_deadline_schema")]
     pub verification_deadline_ms: Option<u64>,

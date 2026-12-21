@@ -164,18 +164,21 @@ pub(super) fn project_scope(
         .members
         .iter()
         .map(|member| {
-            let roots: BTreeSet<_> = member
-                .scope
+            // Stored transfer scopes hold subtree atoms, so only a group
+            // without repository or exclusion rules can be exported.
+            let group = listing
+                .projects
                 .iter()
-                .map(|atom| atom.source_root_id)
-                .collect();
-            transfer_member(
-                listing,
-                member.index_id,
-                workspace,
-                roots,
-                member.scope.clone(),
-            )
+                .find(|entry| entry.id == project)
+                .ok_or(Refusal::PreviewChanged)?;
+            let saved = listing
+                .memberships
+                .iter()
+                .find(|row| row.project_id == project && row.index_id == member.index_id)
+                .ok_or(Refusal::PreviewChanged)?;
+            let atoms = group.subtree_atoms(saved)?.scope;
+            let roots: BTreeSet<_> = atoms.iter().map(|atom| atom.source_root_id).collect();
+            transfer_member(listing, member.index_id, workspace, roots, atoms)
         })
         .collect::<Result<_>>()?;
     Ok(ExportScope {

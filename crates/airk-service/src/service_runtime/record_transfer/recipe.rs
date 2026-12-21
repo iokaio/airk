@@ -48,8 +48,7 @@ pub(in crate::service_runtime) async fn browser_recipe(
             },
         )
         .map_err(|_| "scoped_read_unavailable")?;
-        let membership = listing
-            .plain_memberships()
+        let membership = super::super::workbench_reads::subtree_memberships(&listing)
             .into_iter()
             .find(|member| member.project_id == project && member.index_id == index_id)
             .ok_or("scoped_read_unavailable")?;

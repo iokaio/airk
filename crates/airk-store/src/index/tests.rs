@@ -976,3 +976,172 @@ fn a_failed_final_write_keeps_the_stored_values_and_refusals() -> Result<()> {
     assert_eq!(after.refusals()?, refusals);
     Ok(())
 }
+
+/// A6: a deadline also ends one long statement, and the connection then
+/// serves the next read as before.
+#[test]
+fn a_long_statement_ends_when_the_caller_stops() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    drop(two_files(directory.path())?);
+    let reader = IndexReader::open(directory.path())?;
+    let count = |reader: &IndexReader, rows: u32| -> Result<u32> {
+        Ok(reader.connection.query_row(
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < ?1)
+             SELECT count(*) FROM n",
+            [rows],
+            |row| row.get(0),
+        )?)
+    };
+    let looks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let seen = looks.clone();
+    let stopped = move || seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 2;
+    let ended = reader.interruptible(stopped, |reader| count(reader, 1_000_000));
+    let error = ended.expect_err("the statement was stopped");
+    assert_eq!(
+        error
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error_code),
+        Some(rusqlite::ErrorCode::OperationInterrupted)
+    );
+    assert_eq!(looks.load(std::sync::atomic::Ordering::Relaxed), 3);
+    assert_eq!(count(&reader, 100_000)?, 100_000);
+    assert_eq!(looks.load(std::sync::atomic::Ordering::Relaxed), 3);
+    Ok(())
+}
+
+/// A posting's files come in path order from inside one prefix, until the
+/// caller has enough.
+#[test]
+fn a_walk_visits_the_named_files_of_a_prefix_in_order() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut writer = IndexWriter::create(directory.path())?;
+    let mut files = Vec::new();
+    for (path, language) in [
+        ("a.rs", "rust"),
+        ("src", "rust"),
+        ("src-old/c.rs", "rust"),
+        ("src/a.py", "python"),
+        ("src/a.rs", "rust"),
+        ("src/b.rs", "rust"),
+        ("src0/z.rs", "rust"),
+    ] {
+        files.push(upsert(entry(path, "x", language, &["xone"])?));
+    }
+    writer.apply(Batch {
+        files,
+        ..Default::default()
+    })?;
+    let reader = IndexReader::open(directory.path())?;
+    let rust = PathLookup::Selector(Selector {
+        kind: SelectorKind::FactName,
+        value: "name-of-rust".into(),
+    });
+    let walked = |lookup: &PathLookup, prefix: &str, most: usize| -> Result<(Vec<_>, bool)> {
+        let mut seen = Vec::new();
+        let finished = reader.walk(lookup, prefix, |path, language| {
+            seen.push(format!("{path} {language}"));
+            Ok(seen.len() < most)
+        })?;
+        Ok((seen, finished))
+    };
+    let both = ["src/a.rs rust", "src/b.rs rust"]
+        .map(str::to_owned)
+        .to_vec();
+    assert_eq!(walked(&rust, "src/", 9)?, (both.clone(), true));
+    assert_eq!(
+        walked(&PathLookup::Language("rust".into()), "src/", 9)?,
+        (both.clone(), true)
+    );
+    assert_eq!(
+        walked(&PathLookup::Files, "src/", 9)?.0,
+        ["src/a.py python", "src/a.rs rust", "src/b.rs rust"]
+    );
+    // The one that ends the walk is the last one read.
+    assert_eq!(walked(&rust, "src/", 1)?, (both[..1].to_vec(), false));
+    assert_eq!(walked(&rust, "", 9)?.0.len(), 6);
+    assert_eq!(walked(&rust, "none/", 9)?, (vec![], true));
+    Ok(())
+}
+
+/// A6: the files that hold one name are sorted inside one statement, before
+/// the first of them reaches the caller, and time ends that work too.
+#[test]
+fn time_ends_a_posting_lookup_before_its_first_file() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut writer = IndexWriter::create(directory.path())?;
+    let files = (0..1_500)
+        .map(|n| {
+            Ok(upsert(entry(
+                &format!("f{n:04}.rs"),
+                "x",
+                "rust",
+                &["xone"],
+            )?))
+        })
+        .collect::<Result<_>>()?;
+    writer.apply(Batch {
+        files,
+        ..Default::default()
+    })?;
+    let reader = IndexReader::open(directory.path())?;
+    let named = PathLookup::Selector(Selector {
+        kind: SelectorKind::FactName,
+        value: "name-of-rust".into(),
+    });
+    let mut visited = 0;
+    let ended = reader.interruptible(
+        || true,
+        |reader| {
+            reader.walk(&named, "", |_, _| {
+                visited += 1;
+                Ok(true)
+            })
+        },
+    );
+    let error = ended.expect_err("the statement was stopped");
+    assert_eq!(
+        error
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error_code),
+        Some(rusqlite::ErrorCode::OperationInterrupted)
+    );
+    assert_eq!(visited, 0);
+    Ok(())
+}
+
+/// A unit's length is the number of terms the index stored for it.
+#[test]
+fn units_are_named_with_their_stored_length() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    drop(two_files(directory.path())?);
+    let reader = IndexReader::open(directory.path())?;
+    let mut files = Vec::new();
+    reader.each_file(|file, path, language| {
+        let mut lengths = Vec::new();
+        reader.file_units(file, |row, length| {
+            lengths.push((row, length));
+            Ok(())
+        })?;
+        files.push((path.to_owned(), language.to_owned(), lengths));
+        Ok(())
+    })?;
+    files.sort();
+    let lengths = |place: usize| -> Vec<u64> { files[place].2.iter().map(|unit| unit.1).collect() };
+    assert_eq!(
+        (files[0].0.as_str(), files[0].1.as_str()),
+        ("src/a.rs", "rust")
+    );
+    assert_eq!(lengths(0), [2, 1]);
+    assert_eq!(files[1].0, "src/b.py");
+    assert_eq!(lengths(1), [3]);
+    let mut holding = Vec::new();
+    reader.units_holding(&terms(&["xshared"]), |row| {
+        holding.push(row);
+        Ok(true)
+    })?;
+    holding.sort_unstable();
+    let mut expected = vec![files[0].2[0].0, files[1].2[0].0];
+    expected.sort_unstable();
+    assert_eq!(holding, expected);
+    Ok(())
+}

@@ -267,7 +267,8 @@ class ContainerCheckTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises((AssertionError, ValueError)):
                 smoke.member_result(delivered(changed, scope), scope)
 
-    def test_current_http_uses_agent_and_operator_surfaces_for_their_supported_reads(self):
+    def open_http(self, *, public_success=None, find_body=None, refused_with=None):
+        """Run the open HTTP check, optionally with one public route that answers, another CLI Find or refusal."""
         scope = smoke.reviewed_fixture(NativeCatalog(), "project-a", open_read=True)
         index = scope["selection"]["index_ids"][0]
         project = scope["selection"]["project_ids"][0]
@@ -277,9 +278,20 @@ class ContainerCheckTests(unittest.TestCase):
         discovery = {"schema": "airk.query-scope/1", "mode": "frozen_single_index",
                      "read_scope": read_scope,
                      "observed_selection": {"project_ids": [project], "index_ids": [index]}}
-        find = {"schema": "airk.agent.find/1", "read_scope": read_scope,
-                "results": [{"path": "auth.py", "line": 1}]}
+        find = {"schema": "airk.agent.find/2", "context": {"publications": [{"index_id": index}]},
+                "result": {"op": "search", "output": {"results": [{"path": "auth.py"}]}}}
+        find["context"]["publications"][0]["revision"] = "airk-r1:" + "a" * 32
+        if find_body is not None:
+            find = find_body(find)
         refusal = {"error": {"code": "invalid_native_arguments", "retryable": False}}
+        body = {"error": {"code": "scoped_read_unavailable",
+                          "message": "Open read refused: scoped_read_unavailable."}}
+        closed = {**envelope(body), "structuredContent": body, "isError": True}
+        if refused_with is not None:
+            closed = refused_with(closed)
+
+        def public(route, name, body):
+            return envelope(body) if public_success == (route, name) else closed
         requests = []
 
         def exchange(method, params, timeout=60):
@@ -294,7 +306,7 @@ class ContainerCheckTests(unittest.TestCase):
             self.assertEqual(method, "tools/call")
             requests.append(("mcp", params["name"]))
             if params == {"name": "find_code", "arguments": {"query": "authenticate", "response_mode": "full"}}:
-                return envelope(find)
+                return public("mcp", "find_code", find)
             self.assertEqual(params, {"name": "search_passages", "arguments": {"query": "authenticate"}})
             return {**envelope({"error": {"code": "UNKNOWN_TOOL"}}), "isError": True}
 
@@ -311,17 +323,18 @@ class ContainerCheckTests(unittest.TestCase):
             if name == "query_scope":
                 self.assertEqual(arguments["index_set_ids"], [project])
                 self.assertNotIn("index_ids", arguments)
-                return envelope(discovery)
+                return public("api", name, discovery)
             self.assertEqual(arguments["index_ids"], [index])
             if name == "read_indexed_range":
                 self.assertEqual(arguments["path"], "../project-b/README.md")
-                return {**envelope(refusal), "isError": True}
+                return public("api", name, result)
             if name == "find_code":
-                return envelope(find)
+                return public("api", name, find)
             self.assertIn(name, ("find_definition", "search_passages"))
-            return envelope(result)
+            return public("api", name, result)
 
         def cli_tool(name, arguments):
+            requests.append(("cli", smoke.clients.tool_names.public(name)))
             if name == "airk_query_scope":
                 return discovery
             if name == "airk_find_code":
@@ -338,12 +351,48 @@ class ContainerCheckTests(unittest.TestCase):
         notify = MagicMock()
         smoke.check_open_http(exchange, notify, raw, scope, cli_tool, catalog)
         notify.assert_called_once_with({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        self.assertEqual(requests, [
-            ("api", "find_definition"), ("api", "search_passages"),
-            ("api", "query_scope"), ("api", "query_scope"), ("api", "query_scope"),
-            ("api", "read_indexed_range"), ("mcp", "find_code"), ("api", "find_code"),
+        return requests
+
+    def test_open_http_reads_evidence_on_the_cli_and_is_refused_on_loopback(self):
+        self.assertEqual(self.open_http(), [
+            ("cli", "find_definition"), ("api", "find_definition"),
+            ("cli", "search_passages"), ("api", "search_passages"),
+            ("cli", "query_scope"), ("api", "query_scope"),
+            ("cli", "query_scope"), ("api", "query_scope"),
+            ("cli", "query_scope"), ("api", "query_scope"),
+            ("cli", "read_indexed_range"), ("api", "read_indexed_range"),
+            ("mcp", "find_code"), ("api", "find_code"), ("cli", "find_code"),
             ("mcp", "search_passages"),
         ])
+
+    def test_open_http_fails_when_a_loopback_route_returns_evidence(self):
+        for route in (("api", "find_definition"), ("api", "search_passages"), ("api", "query_scope"),
+                      ("api", "read_indexed_range"), ("mcp", "find_code"), ("api", "find_code")):
+            with self.subTest(route=route), self.assertRaises(AssertionError):
+                self.open_http(public_success=route)
+
+    def test_open_http_fails_when_a_refusal_says_anything_else(self):
+        evidence = {"hits": [{"path": "auth.py"}]}
+        def text(closed): return {**closed, "content": envelope(evidence)["content"]}
+        def structured(closed): return {**closed, "structuredContent": evidence}
+        def code(closed):
+            body = {"error": {**closed["structuredContent"]["error"], "code": "scope_required"}}
+            return {**envelope(body), "structuredContent": body, "isError": True}
+        def context(closed):
+            body = {"error": {**closed["structuredContent"]["error"], "context": {"publications": []}}}
+            return {**envelope(body), "structuredContent": body, "isError": True}
+        def block(closed): return {**closed, "content": closed["content"] + envelope(evidence)["content"]}
+        for change in (text, structured, code, context, block):
+            with self.subTest(change=change.__name__), self.assertRaises(AssertionError):
+                self.open_http(refused_with=change)
+
+    def test_open_http_fails_when_the_protected_find_is_empty_foreign_or_of_another_schema(self):
+        def empty(find): find["result"]["output"]["results"] = []; return find
+        def schema(find): find["schema"] = "airk.agent.find/1"; return find
+        def foreign(find): find["context"]["publications"][0]["index_id"] = "idx_" + "f" * 32; return find
+        for change in (empty, schema, foreign):
+            with self.subTest(change=change.__name__), self.assertRaises(AssertionError):
+                self.open_http(find_body=change)
 
     def test_current_split_smoke_names_indexes_without_enrollment_or_credential_files(self):
         self.whole_smoke(True, split=True)

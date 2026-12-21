@@ -2,10 +2,11 @@
 //! Finite read composition. No transport recursion, source writes or background jobs.
 use crate::{FactQuery, Kernel};
 use airk_core::{
-    SearchFilters, SearchQuery,
+    SearchQuery,
     discovery::{DiscoveryOptions, FactDiscoveryOptions},
     evidence::EvidenceReadOptions,
     references::ReferenceOptions,
+    result_page::ResultFilters,
     workbench::*,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -1074,7 +1075,6 @@ pub fn parse_text(text: &str) -> Result<(Vec<Step>, Vec<String>)> {
                 "--bytes" => "max_bytes",
                 "--language" => "language",
                 "--evidence-kind" => "evidence_kind",
-                "--exclude-path-prefix" => "exclude_path_prefix",
                 "--exact-path" => "exact_path",
                 "--source-root-id" => "source_root_id",
                 "--name-match" => "name_match",
@@ -1220,7 +1220,6 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "path_prefix",
             "language",
             "evidence_kind",
-            "exclude_path_prefix",
             "limit",
             "max_bytes",
         ],
@@ -1270,7 +1269,6 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "path_prefix",
             "language",
             "evidence_kind",
-            "exclude_path_prefix",
             "limit",
             "max_bytes",
             "cursor",
@@ -1418,9 +1416,6 @@ fn argument_schema(key: &str) -> Value {
         "language" => json!({"type":"string","minLength":1,"maxLength":128}),
         "source_root_id" => json!({"type":"string","pattern":"^src_[0-9a-f]{32}$"}),
         "exact_path" => json!({"type":"string","minLength":1,"maxLength":4096,"pattern":r"\S"}),
-        "exclude_path_prefix" => {
-            json!({"type":"string","minLength":1,"maxLength":4096})
-        }
         _ => json!({"type":"string","maxLength":4096}),
     }
 }
@@ -1442,24 +1437,18 @@ fn search_node(args: &Map<String, Value>) -> Result<airk_core::SearchNodeFilter>
     Ok(node)
 }
 
-fn search_filters(args: &Map<String, Value>) -> Result<SearchFilters> {
-    let filters = SearchFilters {
-        language: args
-            .get("language")
+/// Saved steps keep `exclude_path_prefix`, so it is refused by its own code.
+fn search_filters(args: &Map<String, Value>) -> Result<ResultFilters> {
+    ResultFilters::from_recipe(
+        args.get("language")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        evidence_kind: args
-            .get("evidence_kind")
+        args.get("evidence_kind")
             .cloned()
             .map(serde_json::from_value)
             .transpose()?,
-        exclude_path_prefix: args
-            .get("exclude_path_prefix")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-    };
-    filters.validate()?;
-    Ok(filters)
+        args.contains_key("exclude_path_prefix"),
+    )
 }
 fn verification_fields(tool: &str) -> &'static [&'static str] {
     if matches!(
@@ -1576,6 +1565,9 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
         return args.validate();
     }
     verification_controls(&step.args)?.resolve()?;
+    if matches!(step.tool.as_str(), "search" | "references") {
+        search_filters(&step.args)?;
+    }
     for (key, value) in &step.args {
         ensure!(
             key == "reply_detail"
@@ -1647,18 +1639,9 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
                 "path escapes plan scope"
             );
         }
-        if key == "exclude_path_prefix" {
-            ensure!(
-                safe_path(value.as_str().unwrap()),
-                "invalid excluded path prefix"
-            );
-        }
         if key == "cursor" {
             ensure!(!value.as_str().unwrap().is_empty(), "cursor is empty");
         }
-    }
-    if matches!(step.tool.as_str(), "search" | "references") {
-        search_filters(&step.args)?;
     }
     if step.tool == "search" {
         search_node(&step.args)?;
@@ -2837,7 +2820,7 @@ impl Kernel {
                 value
             }
             "help" => {
-                json!({"commands":"/search /symbols /code-facts /refs /read /outline /files /info /imports /facts /status /diagnostics /capabilities /query-scope /context /relationships /help","recipes":["definition","documents","impact","tests","component","readiness"],"parser":"deterministic rules; unsupported phrasing returns needs_input","navigation_options":"search/refs: --language, --evidence-kind, --exclude-path-prefix; symbols/imports/code-facts: --name-match, --include-count; refs: --cursor, --order, --include-files, --include-count; fact reads/outline: --compact. Boolean flags accept optional true/false. Workbench compact omission keeps rich facts; MCP compact discovery has its own default."})
+                json!({"commands":"/search /symbols /code-facts /refs /read /outline /files /info /imports /facts /status /diagnostics /capabilities /query-scope /context /relationships /help","recipes":["definition","documents","impact","tests","component","readiness"],"parser":"deterministic rules; unsupported phrasing returns needs_input","navigation_options":"search/refs: --language, --evidence-kind; symbols/imports/code-facts: --name-match, --include-count; refs: --cursor, --order, --include-files, --include-count; fact reads/outline: --compact. Boolean flags accept optional true/false. Workbench compact omission keeps rich facts; MCP compact discovery has its own default."})
             }
             "capabilities" => {
                 json!({"adapters":Kernel::extraction_adapters().iter().map(|a|json!({"id":a.profile.adapter_id})).collect::<Vec<_>>(),"workbench":operation_catalog(),"source_verification_capability":airk_core::verification::catalog()})
@@ -3192,11 +3175,11 @@ mod tests {
                 .is_none()
         );
         for text in [
-            "/search Session --mode lexical --language rust --evidence-kind code --exclude-path-prefix docs/",
+            "/search Session --mode lexical --language rust --evidence-kind code",
             "/symbols Session --name-match suffix --include-count --compact",
             "/code-facts Session --name-match contains --include-count true --kind definition",
             "/imports Session --name-match exact --include-count false",
-            "/refs Session --language rust --evidence-kind code --exclude-path-prefix docs/ --order path --include-files --include-count",
+            "/refs Session --language rust --evidence-kind code --order path --include-files --include-count",
             "/outline src/session.rs --compact false",
         ] {
             let (steps, needs) = parse_text(text)?;
@@ -3222,10 +3205,6 @@ mod tests {
                 json!({"query":"Session","evidence_kind":"source"}),
             ),
             (
-                "search",
-                json!({"query":"Session","exclude_path_prefix":"../outside"}),
-            ),
-            (
                 "document_facts",
                 json!({"name":"Session","name_match":"suffix"}),
             ),
@@ -3235,12 +3214,28 @@ mod tests {
                 "{tool}"
             );
         }
+        for (tool, args) in [
+            (
+                "search",
+                json!({"query":"Session","exclude_path_prefix":"docs/"}),
+            ),
+            (
+                "references",
+                json!({"name":"Session","exclude_path_prefix":"docs/"}),
+            ),
+        ] {
+            let refused = validate_step(&step("query", tool, args), "", true).unwrap_err();
+            assert_eq!(
+                refused.downcast_ref::<airk_core::evidence_read::EvidenceRefused>(),
+                Some(&airk_core::evidence_read::EvidenceRefused::RecipeFilterUnsupported),
+                "{tool}"
+            );
+        }
+        assert!(parse_text("/search Session --exclude-path-prefix docs/").is_err());
         let within = step(
             "query",
             "search",
-            json!({
-                "query":"Session","path_prefix":"src/","exclude_path_prefix":"docs/"
-            }),
+            json!({"query":"Session","path_prefix":"src/"}),
         );
         validate_step(&within, "src/", true)?;
         let outside = step(
@@ -3531,10 +3526,10 @@ mod tests {
             .token
             .to_string();
         let symbols = json!({"name":"Session","name_match":"suffix","include_count":true});
-        let refs = json!({"name":"Session","language":"rust","evidence_kind":"code", "exclude_path_prefix":"docs/", "order":"path","include_files":true,"include_count":true,"limit":1});
+        let refs = json!({"name":"Session","language":"rust","evidence_kind":"code", "order":"path","include_files":true,"include_count":true,"limit":1});
         let prepared = kernel.evidence_plan(serde_json::from_value(json!({
             "schema":REQUEST_SCHEMA,"mode":"prepare","plan":{"path_prefix":"src/","publication":discovered_publication,"steps":[
-                {"id":"find","tool":"search","args":{"query":"Session","mode":"lexical","language":"rust","evidence_kind":"code","exclude_path_prefix":"docs/"}},
+                {"id":"find","tool":"search","args":{"query":"Session","mode":"lexical","language":"rust","evidence_kind":"code"}},
                 {"id":"types","tool":"symbols","args":symbols},
                 {"id":"facts","tool":"code_facts","args":{"name":"OwnerSession","name_match":"exact","include_count":true}},
                 {"id":"uses","tool":"references","args":refs},

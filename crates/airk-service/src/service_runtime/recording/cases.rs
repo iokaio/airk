@@ -340,10 +340,7 @@ mod guarded {
                             }
                         });
                         let member = resolved.member(index).ok_or(CaseRefusal::OutOfScope)?;
-                        let owner = RecordScope::new(
-                            index,
-                            member.scope.iter().map(|atom| atom.source_root_id),
-                        );
+                        let owner = RecordScope::new(index, member.scope.roots());
                         let witness = CaseWitness::new(run, case, observed.output_sha256, outcomes)
                             .map_err(|_| CaseRefusal::OutputNotFromRun)?;
                         let repo =

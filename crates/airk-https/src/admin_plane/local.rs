@@ -673,7 +673,8 @@ impl AdminPlane {
             .as_ref()
             .ok_or(AdminCode::NotYetServed)?;
         let parent =
-            airk_mcp::read_attempt::ReadAttemptContext::for_tool(&tool, Default::default());
+            airk_mcp::read_attempt::ReadAttemptContext::for_tool(&tool, Default::default())
+                .within_operation(&tool);
         let parent = self.read_parent.as_ref().map_or_else(
             || parent.clone(),
             |transport| transport.narrowed(parent.deadline()),

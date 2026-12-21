@@ -3,13 +3,14 @@
 //! expectations. Every digest below came from a script that shares no code with
 //! AIRK and framed the literal bytes itself.
 use airk_core::{
-    evidence_report::CoverageGap,
+    evidence_report::{CoverageGap, CoverageState},
     identity::{RevisionToken, Sha256Digest},
-    index_catalog::{IndexId, SourceRootId},
-    location_selection::Location,
+    index_catalog::{CatalogRevision, IndexId, SourceRootId},
+    location_selection::{Location, LocationArm, LocationMode, LocationSet},
     location_tree::{
-        LocationKind, LocationTreeInput, LocationTreeMember, LocationTreePage, LocationTreeRequest,
-        RequestedLimits, RowCoverage, TREE_VERSION, TreeBuilder, TreeFolder, TreeRefused, TreeRoot,
+        LocationKind, LocationTreeInput, LocationTreeMember, LocationTreeMemberReply,
+        LocationTreeReply, LocationTreeRequest, RequestedLimits, RowCoverage, TREE_VERSION,
+        TreeAnswer, TreeBuilder, TreeCursor, TreeRead, TreeRefused, TreeRoot, TreeShare, split,
     },
     read_continuation::{ContinuationRefused, ReadLimits, issue, resume, state_digest},
     read_scope::{EffectiveArm, EffectiveScope, EvidenceBase, MemberPublication, ResolvedBase},
@@ -33,6 +34,13 @@ fn at(folder: &str, source: &str, path: &str) -> Location {
     Location {
         index_id: index(folder),
         source_root_id: root(source),
+        path: path.into(),
+    }
+}
+fn at_root(source_root_id: SourceRootId, path: &str) -> Location {
+    Location {
+        index_id: index("1"),
+        source_root_id,
         path: path.into(),
     }
 }
@@ -120,10 +128,9 @@ fn the_worked_example_and_its_second_page_match_the_contract() -> Result<()> {
     Ok(())
 }
 
-/// Two folders, three arms, two exclusions and a member that was not readable.
-#[test]
-fn several_members_are_digested_in_one_fixed_order() -> Result<()> {
-    let shuffled: EffectiveScope = serde_json::from_value(json!({
+/// An agent's read of two folders and two groups, its lists out of order.
+fn mixed_scope() -> Result<EffectiveScope> {
+    Ok(serde_json::from_value(json!({
         "audience": "agent",
         "base": {"kind": "selection", "folders": [index("2"), index("1")], "groups": [
             {"group_id": group("8"), "revision": 2}, {"group_id": group("7"), "revision": 4}]},
@@ -142,7 +149,13 @@ fn several_members_are_digested_in_one_fixed_order() -> Result<()> {
                 {"at": at("1", "3", "apps"), "repository": null}],
              "exclude": [at("1", "4", "drafts"), at("1", "3", "apps/old")]},
         ],
-    }))?;
+    }))?)
+}
+
+/// Two folders, three arms, two exclusions and a member that was not readable.
+#[test]
+fn several_members_are_digested_in_one_fixed_order() -> Result<()> {
+    let shuffled = mixed_scope()?;
     assert!(
         shuffled.digest().is_err(),
         "only the fixed order is digested"
@@ -172,6 +185,91 @@ fn several_members_are_digested_in_one_fixed_order() -> Result<()> {
     reversed.reverse();
     assert!(state_digest(&scope, &reversed, &versions).is_err());
     assert!(state_digest(&scope, &publications, &[versions[1], versions[0]]).is_err());
+    Ok(())
+}
+
+/// Each revision, the policy binding and the availability fence give the scope
+/// another digest, and with it a page token's state. The digests come from
+/// `scripts/dev/read_vectors.py`.
+#[test]
+fn a_changed_revision_policy_or_fence_is_another_scope() -> Result<()> {
+    let publications = [
+        MemberPublication {
+            index_id: index("1"),
+            revision: Some(REVISION.parse()?),
+        },
+        MemberPublication {
+            index_id: index("2"),
+            revision: None,
+        },
+    ];
+    let state = |scope: &Sha256Digest| state_digest(scope, &publications, &["airk.agent.find/2"]);
+    let before = mixed_scope()?.canonical()?.digest()?;
+    let request = digest(7);
+    let token = issue(&request, &state(&before)?, 8)?;
+    type Change = fn(&mut EffectiveScope) -> Result<()>;
+    // `members[1]` is folder 1 in the shuffled scope.
+    let changes: [(&str, Change, &str); 5] = [
+        (
+            "source revision",
+            |scope| {
+                scope.members[1].source_revision = CatalogRevision::try_from(4_u64)?;
+                Ok(())
+            },
+            "9010b797867f97c0d0b32ce2b079f3932881369650fafdd1031870b3ac88b942",
+        ),
+        (
+            "policy epoch",
+            |scope| {
+                scope.members[1].policy_epoch = 3;
+                Ok(())
+            },
+            "33ba46e7342a89c8eea50bc133192c6a0d0209a10ffe05066929759917037371",
+        ),
+        (
+            "policy digest",
+            |scope| {
+                scope.members[1].policy_digest = Some("b".repeat(64).parse()?);
+                Ok(())
+            },
+            "0404c793b8850b2ef3c219220eda2130c1866bee90105a258ccbc668359f5a6b",
+        ),
+        (
+            "group revision",
+            |scope| {
+                let ResolvedBase::Selection { groups, .. } = &mut scope.base else {
+                    anyhow::bail!("a mixed base");
+                };
+                groups[1].revision = CatalogRevision::try_from(5_u64)?;
+                Ok(())
+            },
+            "d28c98b71269a3b256d4cf8f6d0a431f03cf60ac65e43bb620946c869fb1deb7",
+        ),
+        (
+            "availability fence",
+            |scope| {
+                scope.availability_revision = Some(20);
+                Ok(())
+            },
+            "fc1dcd7cc18d43217025071943122f9952336972f663b2125672c3d4d39a950e",
+        ),
+    ];
+    for (name, change, expected) in changes {
+        let mut scope = mixed_scope()?;
+        change(&mut scope)?;
+        let after = scope.canonical()?.digest()?;
+        assert_eq!(after.to_string(), expected, "{name}");
+        assert_eq!(
+            resume(&token, &request, &state(&after)?, 64),
+            Err(ContinuationRefused::Stale),
+            "{name}"
+        );
+    }
+    // A new connection resolves the same facts, so its scope is the same one
+    // and the page token still holds.
+    let again = mixed_scope()?.canonical()?.digest()?;
+    assert_eq!(again, before);
+    assert_eq!(resume(&token, &request, &state(&again)?, 64), Ok(8));
     Ok(())
 }
 
@@ -290,6 +388,11 @@ fn a_token_is_checked_by_version_then_request_then_state_then_position() -> Resu
             "{damaged}"
         );
     }
+    // A changed state comes before a position that no page issued.
+    assert_eq!(
+        resume(&zero, &request, &digest(1), 7),
+        Err(ContinuationRefused::Stale)
+    );
     assert!(issue(&request, &state, 0).is_err());
     Ok(())
 }
@@ -349,10 +452,95 @@ fn roster() -> BTreeMap<SourceRootId, SourceBoundaries> {
         (root("4"), boundaries(&[], &[])),
     ])
 }
-fn member(include: Vec<EffectiveArm>) -> LocationTreeMember {
-    LocationTreeMember {
-        index_id: index("1"),
-        roots: tree_roots(),
+/// One folder's tree request, answered the way the service answers it.
+#[derive(Clone)]
+struct Tree {
+    include: Vec<EffectiveArm>,
+    exclude: Vec<Location>,
+    parent: Option<Location>,
+    depth: u32,
+    repositories_only: bool,
+    limit: u32,
+    max_bytes: u64,
+    name: String,
+    scope: Sha256Digest,
+    request: Sha256Digest,
+    continuation: Option<String>,
+}
+impl Tree {
+    /// Every location here is one that the caller typed.
+    fn part(&self, share: TreeShare) -> LocationTreeMember {
+        LocationTreeMember {
+            index_id: index("1"),
+            roots: tree_roots(),
+            include: self.include.clone(),
+            exclude: self.exclude.clone(),
+            required: self
+                .include
+                .iter()
+                .map(|arm| &arm.at)
+                .chain(&self.exclude)
+                .cloned()
+                .collect(),
+            repositories: self
+                .include
+                .iter()
+                .filter_map(|arm| arm.repository.clone())
+                .collect(),
+            parent: self.parent.clone(),
+            depth: self.depth,
+            repositories_only: self.repositories_only,
+            position: share.position,
+            limit: share.limit,
+            max_bytes: self.max_bytes,
+            directories: share.directories,
+            gaps: share.gaps,
+        }
+    }
+    fn answer(
+        &self,
+        part: impl FnOnce(&LocationTreeMember) -> Result<LocationTreeMemberReply>,
+    ) -> Result<LocationTreeReply> {
+        let selection = LocationSet {
+            include: self
+                .include
+                .iter()
+                .map(|arm| LocationArm {
+                    mode: if arm.repository.is_some() {
+                        LocationMode::Repository
+                    } else {
+                        LocationMode::Subtree
+                    },
+                    at: arm.at.clone(),
+                })
+                .collect(),
+            exclude: self.exclude.clone(),
+        };
+        let label = format!("folder:{}", self.name);
+        let read = TreeRead {
+            label: &label,
+            selection: &selection,
+            scope: self.scope,
+            proved: &[],
+            unproved: &[],
+            located: false,
+            undecided: false,
+            mixed: false,
+            request: self.request,
+            continuation: self.continuation.as_deref(),
+            limit: self.limit,
+            max_bytes: self.max_bytes,
+        };
+        let member = self.part(TreeCursor::new(read.position()?, self.limit).next());
+        read.reply(vec![TreeAnswer {
+            index_id: index("1"),
+            name: self.name.clone(),
+            reply: Some(part(&member)?),
+        }])
+    }
+}
+fn member(include: Vec<EffectiveArm>) -> Tree {
+    Tree {
         include,
         exclude: vec![],
         parent: None,
@@ -360,6 +548,7 @@ fn member(include: Vec<EffectiveArm>) -> LocationTreeMember {
         repositories_only: false,
         limit: 100,
         max_bytes: 262_144,
+        name: "Work".into(),
         scope: digest(0x11),
         request: digest(0x22),
         continuation: None,
@@ -376,38 +565,40 @@ fn whole() -> Vec<EffectiveArm> {
     vec![arm("3", "", false), arm("4", "", false)]
 }
 fn page_at(
-    member: &LocationTreeMember,
+    member: &Tree,
     roster: &BTreeMap<SourceRootId, SourceBoundaries>,
     revision: &str,
-) -> Result<LocationTreePage> {
+) -> Result<LocationTreeReply> {
     page_of(member, roster, revision, &PUBLISHED, true)
 }
 fn page_of(
-    member: &LocationTreeMember,
+    member: &Tree,
     roster: &BTreeMap<SourceRootId, SourceBoundaries>,
     revision: &str,
     published: &[&str],
     complete: bool,
-) -> Result<LocationTreePage> {
-    let mut tree = TreeBuilder::new(member, roster)?;
-    for path in published {
-        tree.push(path)?;
-    }
-    tree.finish(revision.parse::<RevisionToken>()?, complete)
+) -> Result<LocationTreeReply> {
+    member.answer(|part| {
+        let mut tree = TreeBuilder::new(part, roster)?;
+        for path in published {
+            tree.push(path)?;
+        }
+        tree.finish(revision.parse::<RevisionToken>()?, complete)
+    })
 }
 fn page(
-    member: &LocationTreeMember,
+    member: &Tree,
     roster: &BTreeMap<SourceRootId, SourceBoundaries>,
-) -> Result<LocationTreePage> {
+) -> Result<LocationTreeReply> {
     page_at(member, roster, REVISION)
 }
-fn refusal(result: Result<LocationTreePage>) -> TreeRefused {
+fn refusal(result: Result<LocationTreeReply>) -> TreeRefused {
     result.unwrap_err().downcast::<TreeRefused>().unwrap()
 }
-fn refused(member: &LocationTreeMember) -> TreeRefused {
+fn refused(member: &Tree) -> TreeRefused {
     refusal(page(member, &roster()))
 }
-fn paths(page: &LocationTreePage) -> Vec<&str> {
+fn paths(page: &LocationTreeReply) -> Vec<&str> {
     page.rows.iter().map(|row| row.path.as_str()).collect()
 }
 
@@ -430,19 +621,13 @@ fn the_tree_shows_roots_directories_and_repositories_with_a_pasteable_path() -> 
         ]
     );
     assert_eq!(shown.total, ResultTotal::Exact { count: 5 });
-    assert!(shown.gaps.is_empty() && shown.continuation.is_none());
+    assert!(shown.status.coverage_gaps.is_empty() && shown.continuation.is_none());
+    // Pasted back, each spelling names the location of its row.
     let roots = tree_roots();
-    let folder = TreeFolder {
-        index_id: index("1"),
-        name: "Work",
-        roots: &roots,
-    };
     for row in &shown.rows {
-        let selector = serde_json::from_value(json!({"folder": "Work", "path": row.path}))?;
-        assert_eq!(folder.locate(&selector)?, row.at, "{}", row.path);
+        let (root, path) = split(&roots, &row.path).context("an indexed spelling")?;
+        assert_eq!(at_root(root.source_root_id, path), row.at, "{}", row.path);
     }
-    let other = serde_json::from_value(json!({"folder": "Personal", "path": "apps"}))?;
-    assert_eq!(folder.locate(&other), Err(TreeRefused::ScopeNameUnknown));
 
     let mut below = member(whole());
     below.parent = Some(at("1", "3", "apps"));
@@ -552,7 +737,7 @@ fn an_unexamined_root_is_reported_instead_of_called_a_plain_directory() -> Resul
             .all(|row| row.coverage == RowCoverage::RepositoryUncertain)
     );
     assert_eq!(
-        shown.gaps,
+        shown.status.coverage_gaps,
         [
             CoverageGap::RepositoryUncertain {
                 at: at("1", "3", "")
@@ -576,7 +761,11 @@ fn a_gap_outside_the_shown_view_is_not_reported() -> Result<()> {
     let mut below = member(vec![arm("3", "apps", false)]);
     below.parent = Some(at("1", "3", "apps/payments-api"));
     let shown = page(&below, &sibling)?;
-    assert!(shown.gaps.is_empty(), "{:?}", shown.gaps);
+    assert!(
+        shown.status.coverage_gaps.is_empty(),
+        "{:?}",
+        shown.status.coverage_gaps
+    );
     assert!(
         shown
             .rows
@@ -589,7 +778,11 @@ fn a_gap_outside_the_shown_view_is_not_reported() -> Result<()> {
     narrowed.exclude = vec![at("1", "3", "specs/Payments/Drafts")];
     narrowed.depth = 8;
     let shown = page(&narrowed, &excluded)?;
-    assert!(shown.gaps.is_empty(), "{:?}", shown.gaps);
+    assert!(
+        shown.status.coverage_gaps.is_empty(),
+        "{:?}",
+        shown.status.coverage_gaps
+    );
     assert!(
         shown
             .rows
@@ -600,7 +793,7 @@ fn a_gap_outside_the_shown_view_is_not_reported() -> Result<()> {
     let above = BTreeMap::from([(root("3"), boundaries(&[], &["apps"]))]);
     let shown = page(&member(vec![arm("3", "apps/payments-ui", false)]), &above)?;
     assert_eq!(
-        shown.gaps,
+        shown.status.coverage_gaps,
         [CoverageGap::RepositoryUncertain {
             at: at("1", "3", "apps/payments-ui")
         }]
@@ -608,8 +801,9 @@ fn a_gap_outside_the_shown_view_is_not_reported() -> Result<()> {
     Ok(())
 }
 
-/// The whole reply, with the longest folder name, fits the byte limit. Gaps
-/// that leave no room for a row become one size gap.
+/// The whole reply, with the longest folder name, fits the byte limit. Named
+/// gaps use at most a quarter of it, and one size gap stands for the rest. It
+/// stands for all of them where they would leave no room for a row.
 #[test]
 fn a_large_coverage_list_under_a_small_byte_limit_still_fits() -> Result<()> {
     let long = "a".repeat(150);
@@ -621,17 +815,40 @@ fn a_large_coverage_list_under_a_small_byte_limit_still_fits() -> Result<()> {
     ]);
     let mut request = member(whole());
     request.max_bytes = 16 * 1024;
+    request.name = "\"".repeat(256);
     let shown = page(&request, &crowded)?;
     assert!(!shown.rows.is_empty());
-    assert!(shown.gaps.contains(&CoverageGap::SizeBudget {}));
     assert!(
-        !shown
-            .gaps
-            .iter()
-            .any(|gap| matches!(gap, CoverageGap::RepositoryUncertain { .. }))
+        shown
+            .status
+            .coverage_gaps
+            .contains(&CoverageGap::SizeBudget {})
     );
-    let reply = request.reply(&"\"".repeat(256), shown)?;
-    assert!(serde_json::to_vec(&reply)?.len() <= 16 * 1024);
+    let named = |reply: &LocationTreeReply| -> Vec<CoverageGap> {
+        reply
+            .status
+            .coverage_gaps
+            .iter()
+            .filter(|gap| matches!(gap, CoverageGap::RepositoryUncertain { .. }))
+            .cloned()
+            .collect()
+    };
+    let bytes = serde_json::to_vec(&named(&shown))?.len();
+    assert!((3 * 1024..=4 * 1024 + 2).contains(&bytes), "{bytes} bytes");
+    assert!(serde_json::to_vec(&shown)?.len() <= 16 * 1024);
+
+    // The echoed exclusions leave no room for both the named gaps and a row.
+    let branch = "e".repeat(2_600);
+    let excluded: Vec<String> = (1..=4).map(|n| format!("x{n}/{branch}")).collect();
+    let files: Vec<String> = excluded.iter().map(|path| format!("{path}/f.md")).collect();
+    let mut published = PUBLISHED.to_vec();
+    published.extend(files.iter().map(String::as_str));
+    request.exclude = excluded.iter().map(|path| at("1", "3", path)).collect();
+    let shown = page_of(&request, &crowded, REVISION, &published, true)?;
+    assert!(!shown.rows.is_empty());
+    assert_eq!(named(&shown), []);
+    assert_eq!(shown.status.coverage_gaps, [CoverageGap::SizeBudget {}]);
+    assert!(serde_json::to_vec(&shown)?.len() <= 16 * 1024);
     Ok(())
 }
 
@@ -749,12 +966,9 @@ fn a_read_that_ran_out_of_time_gives_no_exact_total_and_no_token() -> Result<()>
     let mut request = member(whole());
     request.limit = 1;
     let roster = roster();
-    let mut tree = TreeBuilder::new(&request, &roster)?;
-    tree.push(PUBLISHED[0])?;
-    tree.push(PUBLISHED[1])?;
-    let shown = tree.finish(REVISION.parse()?, false)?;
+    let shown = page_of(&request, &roster, REVISION, &PUBLISHED[..2], false)?;
     assert_eq!(shown.total, ResultTotal::AtLeast { count: 2 });
-    assert_eq!(shown.gaps, [CoverageGap::TimeBudget {}]);
+    assert_eq!(shown.status.coverage_gaps, [CoverageGap::TimeBudget {}]);
     assert!(shown.continuation.is_none());
     Ok(())
 }
@@ -807,6 +1021,7 @@ fn a_resumed_page_without_room_for_a_row_is_partial_and_has_no_token() -> Result
     request.depth = 8;
     request.limit = 2;
     request.max_bytes = 16 * 1024;
+    request.name = "\"".repeat(256);
     let first = page_of(&request, &roster(), REVISION, &published, true)?;
     assert_eq!(paths(&first), [".", "a"]);
     request.continuation = first.continuation;
@@ -817,10 +1032,10 @@ fn a_resumed_page_without_room_for_a_row_is_partial_and_has_no_token() -> Result
     let resumed = page_of(&request, &roster(), REVISION, &published, true)?;
     assert!(resumed.rows.is_empty());
     assert_eq!(resumed.continuation, None);
-    assert_eq!(resumed.gaps, [CoverageGap::SizeBudget {}]);
-    assert_eq!(resumed.total, ResultTotal::Exact { count: 3 });
-    let reply = request.reply(&"\"".repeat(256), resumed)?;
-    assert!(serde_json::to_vec(&reply)?.len() <= 16 * 1024);
+    assert_eq!(resumed.status.coverage_gaps, [CoverageGap::SizeBudget {}]);
+    // The rows that do not fit are known, and nothing continues to them.
+    assert_eq!(resumed.total, ResultTotal::AtLeast { count: 3 });
+    assert!(serde_json::to_vec(&resumed)?.len() <= 16 * 1024);
     Ok(())
 }
 
@@ -835,6 +1050,7 @@ fn named_gaps_give_way_to_a_row_on_a_resumed_page() -> Result<()> {
     request.depth = 8;
     request.limit = 1;
     request.max_bytes = 16 * 1024;
+    request.name = "\"".repeat(256);
     for count in 0..=80 {
         let gaps: Vec<String> = (0..count)
             .map(|n| format!("specs/g{n:03}/{long}"))
@@ -852,8 +1068,7 @@ fn named_gaps_give_way_to_a_row_on_a_resumed_page() -> Result<()> {
         let resumed = page(&request, &crowded)?;
         assert_eq!(resumed.rows.len(), 1, "{count}");
         assert!(resumed.continuation.is_some(), "{count}");
-        let reply = request.reply(&"\"".repeat(256), resumed)?;
-        assert!(serde_json::to_vec(&reply)?.len() <= 16 * 1024, "{count}");
+        assert!(serde_json::to_vec(&resumed)?.len() <= 16 * 1024, "{count}");
     }
     Ok(())
 }
@@ -878,14 +1093,17 @@ fn a_gap_inside_a_nested_repository_is_outside_a_repository_arm() -> Result<()> 
     let mut repository = member(vec![arm("3", "apps/payments-api", true)]);
     repository.depth = 4;
     let shown = page(&repository, &gapped)?;
-    assert_eq!(shown.gaps, [uncertain("apps/payments-api/src/generated")]);
-    let text = serde_json::to_string(&repository.reply("Payments", shown)?)?;
+    assert_eq!(
+        shown.status.coverage_gaps,
+        [uncertain("apps/payments-api/src/generated")]
+    );
+    let text = serde_json::to_string(&shown)?;
     assert!(!text.contains("vendor"), "{text}");
 
     let mut subtree = member(vec![arm("3", "apps/payments-api", false)]);
     subtree.depth = 4;
     assert_eq!(
-        page(&subtree, &gapped)?.gaps,
+        page(&subtree, &gapped)?.status.coverage_gaps,
         [
             uncertain("apps/payments-api/samples/demo/vendor"),
             uncertain("apps/payments-api/src/generated"),
@@ -903,7 +1121,7 @@ fn a_gap_that_the_read_policy_withholds_becomes_one_anonymous_gap() -> Result<()
             root("3"),
             boundaries(
                 &["apps/payments-api"],
-                &["specs/Payments/Drafts", "apps/payments-ui/build"],
+                &["apps/payments-ui/build", "specs/Payments/Drafts"],
             ),
         ),
         (root("4"), boundaries(&[], &[])),
@@ -916,14 +1134,16 @@ fn a_gap_that_the_read_policy_withholds_becomes_one_anonymous_gap() -> Result<()
         .collect();
     let mut request = member(whole());
     request.depth = 8;
-    let mut tree = TreeBuilder::new(&request, &gapped)?
-        .show_gaps_where(|directory| directory != "specs" && !directory.starts_with("specs/"));
-    for path in &published {
-        tree.push(path)?;
-    }
-    let shown = tree.finish(REVISION.parse()?, true)?;
+    let shown = request.answer(|part| {
+        let mut tree = TreeBuilder::new(part, &gapped)?
+            .show_gaps_where(|directory| directory != "specs" && !directory.starts_with("specs/"));
+        for path in &published {
+            tree.push(path)?;
+        }
+        tree.finish(REVISION.parse()?, true)
+    })?;
     assert_eq!(
-        shown.gaps,
+        shown.status.coverage_gaps,
         [
             CoverageGap::RepositoryUncertain {
                 at: at("1", "3", "apps/payments-ui/build")
@@ -931,26 +1151,36 @@ fn a_gap_that_the_read_policy_withholds_becomes_one_anonymous_gap() -> Result<()
             CoverageGap::Restricted {},
         ]
     );
-    let text = serde_json::to_string(&request.reply("Payments", shown)?)?;
+    let text = serde_json::to_string(&shown)?;
     assert!(!text.contains("specs"), "{text}");
     Ok(())
 }
 
 /// A folder without a current publication is judged by the token first: a
-/// resumed request is stale, a damaged token is invalid, and only a first page
-/// learns that nothing is there.
+/// resumed request is stale and a damaged token is invalid. Only a first page
+/// learns that nothing was read there, and it says why: that is not the same as
+/// a folder that holds nothing.
 #[test]
 fn a_lost_publication_answers_a_resumed_request_with_its_token() -> Result<()> {
     let mut request = member(whole());
     request.limit = 1;
-    assert_eq!(request.unpublished()?, TreeRefused::LocationNotFound);
+    let unpublished =
+        |request: &Tree| refusal(request.answer(|_| Ok(LocationTreeMemberReply::Unpublished)));
+    let first = request.answer(|_| Ok(LocationTreeMemberReply::Unpublished))?;
+    assert!(first.rows.is_empty() && first.continuation.is_none());
+    assert_eq!(first.total, ResultTotal::AtLeast { count: 0 });
+    assert_eq!(first.status.coverage, CoverageState::Partial);
+    assert!(matches!(
+        first.status.coverage_gaps[..],
+        [CoverageGap::MemberUnavailable { index_id, .. }] if index_id == index("1")
+    ));
     request.continuation = page(&request, &roster())?.continuation;
     assert!(request.continuation.is_some());
-    assert_eq!(request.unpublished()?, TreeRefused::StaleContinuation);
+    assert_eq!(unpublished(&request), TreeRefused::StaleContinuation);
     request.continuation = Some("p_zz".into());
-    assert_eq!(request.unpublished()?, TreeRefused::ContinuationInvalid);
+    assert_eq!(unpublished(&request), TreeRefused::ContinuationInvalid);
     request.continuation = Some(issue(&digest(0x33), &digest(0x44), 1)?);
-    assert_eq!(request.unpublished()?, TreeRefused::ContinuationMismatch);
+    assert_eq!(unpublished(&request), TreeRefused::ContinuationMismatch);
     Ok(())
 }
 

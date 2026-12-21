@@ -209,11 +209,8 @@ fn code_spans_keep_significant_outer_spaces() {
 
 #[test]
 fn restricted_claims_render_only_by_the_typed_path() {
-    use super::super::search::{SearchCompleteness, classify};
-    use airk_core::agent_assist::tools::FindReply;
-    let search: FindReply = serde_json::from_str(
-        r#"{"schema":"airk.agent.find/1","query":"sample","revision":"current","outcome":"nothing_found","results":[],"total":0,"dropped":0}"#,
-    ).unwrap();
+    use super::super::search::{SearchCompleteness, classify, decode_reply, fixture as find};
+    let search = decode_reply(find::body(Vec::new(), 0, Vec::new()), "sample").unwrap();
     let SearchCompleteness::Complete(search) = classify(&search, 4) else {
         panic!("uncapped empty search");
     };

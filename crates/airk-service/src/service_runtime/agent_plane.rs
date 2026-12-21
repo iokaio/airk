@@ -116,6 +116,24 @@ pub(super) fn resolved_scope_identity(
     ))
 }
 
+/// The identity of an evidence read's lease: the folders and groups that the
+/// call named, before availability or the state of any group is applied.
+pub(super) fn base_identity(
+    namespace: Incarnation,
+    revision: CatalogRevision,
+    base: &airk_core::agent_scope::NamedScope,
+) -> anyhow::Result<Sha256Digest> {
+    Ok(framed_digest(
+        b"airk/open-agent-evidence-base/1",
+        &[
+            namespace.as_bytes(),
+            &revision.get().to_be_bytes(),
+            &serde_json::to_vec(&base.index_ids)?,
+            &serde_json::to_vec(&base.project_ids)?,
+        ],
+    ))
+}
+
 pub(super) struct AgentPlane {
     instance: Incarnation,
     clock: Clock,

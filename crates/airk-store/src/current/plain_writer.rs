@@ -467,6 +467,22 @@ impl FileStore {
         PlainRead::open(self.directory())
     }
 
+    /// The identity of the last commit, and nothing else of the index. A busy
+    /// or recovering database is an error at once.
+    pub fn plain_token_nowait(&self, root: &str, collection: &str) -> Result<CurrentToken> {
+        let index = IndexReader::open_nowait(self.directory())?;
+        let scope = super::plain::decode_stored_scope(
+            &index
+                .meta(SCOPE_KEY)?
+                .context("plain index has no scope; rebuild the index")?,
+        )?;
+        ensure!(
+            scope.root == root && scope.collection == collection,
+            "foreign current index scope"
+        );
+        Ok(plain_token(&scope, index.sequence()))
+    }
+
     /// Create the owner header (if absent) and an empty plain index for this
     /// scope and configuration. Refuses an existing index.
     pub fn plain_create(

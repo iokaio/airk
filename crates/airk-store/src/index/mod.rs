@@ -265,9 +265,10 @@ pub fn validate_path(path: &str) -> Result<()> {
 
 /// The lexical `MATCH` expression for terms that must all be present.
 pub(crate) fn match_all(terms: &[String]) -> Result<String> {
+    use airk_core::lexical::MAX_QUERY_TERMS;
     ensure!(
-        !terms.is_empty() && terms.len() <= 256,
-        "lexical query needs between 1 and 256 terms"
+        !terms.is_empty() && terms.len() <= MAX_QUERY_TERMS,
+        "lexical query needs between 1 and {MAX_QUERY_TERMS} terms"
     );
     Ok(terms
         .iter()

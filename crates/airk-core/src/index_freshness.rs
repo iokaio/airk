@@ -172,6 +172,25 @@ pub struct FolderFreshness {
 }
 
 impl FolderFreshness {
+    /// Whether this record says only what its coverage may say. A record of a
+    /// selection is `current` with its date or `unknown` because the evidence
+    /// is unavailable: every other state, count, job and reason describes the
+    /// whole folder.
+    pub fn states_only_its_coverage(&self) -> bool {
+        self.describes == FreshnessCoverage::Folder
+            || (self.changes.is_none()
+                && self.job.is_none()
+                && self.failure.is_none()
+                && match self.state {
+                    IndexFreshness::Current => self.reason.is_none(),
+                    IndexFreshness::Unknown => {
+                        self.reason == Some(FreshnessReason::EvidenceUnavailable)
+                            && self.last_reconciled_unix_ms.is_none()
+                    }
+                    _ => false,
+                })
+    }
+
     /// The answer when the evidence cannot be read.
     pub fn unavailable(
         index_id: Option<IndexId>,
@@ -188,6 +207,26 @@ impl FolderFreshness {
             changes: None,
             job: None,
             failure: None,
+        }
+    }
+
+    /// The answer for a read narrowed to part of the folder, as [`derive`]
+    /// gives it: only `current` and its date survive. Counts, jobs, failures
+    /// and reasons describe the whole folder and are dropped.
+    pub fn narrowed(self, now_unix_ms: u64) -> Self {
+        match (self.describes, self.state) {
+            (FreshnessCoverage::Selection, _) => self,
+            (FreshnessCoverage::Folder, IndexFreshness::Current) => Self {
+                describes: FreshnessCoverage::Selection,
+                reason: None,
+                changes: None,
+                job: None,
+                failure: None,
+                ..self
+            },
+            (FreshnessCoverage::Folder, _) => {
+                Self::unavailable(self.index_id, FreshnessCoverage::Selection, now_unix_ms)
+            }
         }
     }
 
@@ -431,6 +470,9 @@ pub struct FreshnessInput {
     pub now_unix_ms: u64,
     /// The publication being read, if there is one.
     pub publication: Option<RevisionToken>,
+    /// Another publication was already selected when the rest of this evidence
+    /// had been collected. The job and watcher may not have reported it yet.
+    pub superseded: bool,
     /// Identity of the roots and source policy saved now.
     pub sources: Option<Sha256Digest>,
     pub reconciliation: Option<Reconciliation>,
@@ -508,6 +550,10 @@ fn decide(
     let never = input.publication.is_none() || input.reconciliation.is_none();
     if refreshing {
         return (State::Refreshing, never.then_some(Reason::NeverIndexed));
+    }
+    // What is known about changes and attempts belongs to the newer one.
+    if input.superseded {
+        return unknown(Reason::ReconciliationInterrupted);
     }
     let (Some(publication), Some(proof)) = (input.publication, &input.reconciliation) else {
         return unknown(Reason::NeverIndexed);

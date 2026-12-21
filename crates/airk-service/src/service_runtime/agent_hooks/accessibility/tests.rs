@@ -4,6 +4,7 @@
 use super::*;
 use crate::service_runtime::agent_hooks::budget::StopToken;
 use airk_core::agent_assist::hook::line_sha256;
+use serde_json::json;
 use std::sync::atomic::AtomicBool;
 
 const PAGE: &str = "docs/perf.md";
@@ -504,38 +505,30 @@ fn page_scans_stop_at_their_bound() {
 // Re-review item 6: an incomplete index reply refuses.
 #[test]
 fn incomplete_search_replies_refuse() {
-    let hit = |path: &str| json!({ "path": path, "line": 1, "kind": "text", "role": "document", "live": "current" });
-    let reply = |results: serde_json::Value, total: u64, dropped: u64, limit: Option<&str>| {
-        let mut value = json!({
-            "schema": FIND_SCHEMA,
-            "query": "chart.svg",
-            "revision": "1",
-            "outcome": "found",
-            "results": results,
-            "total": total,
-            "dropped": dropped,
-        });
-        if let Some(limit) = limit {
-            value["limit_reached"] = json!(limit);
-        }
-        value
-    };
-    let results = json!([hit("docs/a.md"), hit("docs/b.html")]);
-    let mut scoped = reply(results.clone(), 2, 0, None);
-    scoped["read_scope"] = json!("working_folder");
-    scoped["request_id"] = json!("synthetic-search");
-    scoped["scope_observation"] = json!({"mismatches": []});
-    assert_eq!(
-        indexed_pages(scoped, SVG, MAX_PAGES, is_page, &budget()).unwrap(),
+    use super::super::search::{FindReply, decode_reply, fixture as find};
+    use airk_core::agent_assist::tools::LimitReached;
+    let hits = || {
         ["docs/a.md", "docs/b.html"]
-    );
-    for reply in [
-        reply(results.clone(), 7, 0, None),
-        reply(results.clone(), 2, 1, None),
-        reply(results, 2, 0, Some("time")),
-        json!({ "results": [], "total": 0, "dropped": 0 }),
-    ] {
-        assert!(indexed_pages(reply, SVG, MAX_PAGES, is_page, &budget()).is_none());
+            .map(|path| find::hit(path, 1, "text", "documents", None, "matched"))
+            .to_vec()
+    };
+    let reply = |total: usize| {
+        let mut body = find::body(hits(), total, Vec::new());
+        body["read_scope"] = json!("working_folder");
+        body["request_id"] = json!("synthetic-search");
+        body["scope_observation"] = json!({"mismatches": []});
+        decode_reply(body, "chart.svg").unwrap()
+    };
+    let pages = |reply: FindReply| indexed_pages(reply, SVG, MAX_PAGES, is_page, &budget());
+    assert_eq!(pages(reply(2)).unwrap(), ["docs/a.md", "docs/b.html"]);
+    let mut dropped = reply(2);
+    dropped.dropped = 1;
+    let mut limited = reply(2);
+    limited.limit_reached = Some(LimitReached::Time);
+    let mut unindexed = reply(2);
+    unindexed.outcome = airk_core::agent_assist::tools::Outcome::NotIndexed;
+    for reply in [reply(7), dropped, limited, unindexed] {
+        assert!(pages(reply).is_none());
     }
 }
 

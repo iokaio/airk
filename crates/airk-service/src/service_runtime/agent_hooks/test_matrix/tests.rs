@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::search::{decode_reply, fixture as find};
 use super::*;
 use crate::service_runtime::agent_hooks::budget::StopToken;
 use airk_core::agent_assist::{
     hook::line_sha256,
-    tools::{FIND_SCHEMA, FindKind, FindResult, LimitReached, Live, Outcome},
+    tools::{LimitReached, Outcome},
 };
 use std::sync::atomic::AtomicBool;
 
@@ -141,41 +142,13 @@ fn delivered(files: &[(&str, &str)], doc: &str, paths: &[&str]) -> Option<String
     )
 }
 
-fn result(path: &str, role: FileRole) -> FindResult {
-    FindResult {
-        path: path.into(),
-        line: 1,
-        kind: FindKind::Text,
-        role,
-        name: None,
-        range: None,
-        live: Live::Current,
-        uses: None,
-        first_uses: Vec::new(),
-        tests: Vec::new(),
-        syntax_kind: None,
-        signature: None,
-    }
+fn result(path: &str, category: &str) -> serde_json::Value {
+    find::hit(path, 1, "text", category, None, "matched")
 }
 
-fn reply(results: Vec<FindResult>) -> FindReply {
-    FindReply {
-        schema: FIND_SCHEMA.into(),
-        query: "linux".into(),
-        kind: Some(FindKind::Text),
-        revision: "r1".into(),
-        outcome: if results.is_empty() {
-            Outcome::NothingFound
-        } else {
-            Outcome::Found
-        },
-        total: results.len(),
-        results,
-        dropped: 0,
-        changed: Vec::new(),
-        limit_reached: None,
-        settings: None,
-    }
+fn reply(results: Vec<serde_json::Value>) -> FindReply {
+    let total = results.len();
+    decode_reply(find::body(results, total, Vec::new()), "linux").unwrap()
 }
 
 fn replies_for(table: &Table, paths: &[&str]) -> Vec<FindReply> {
@@ -184,30 +157,17 @@ fn replies_for(table: &Table, paths: &[&str]) -> Vec<FindReply> {
         .iter()
         .map(|query| FindReply {
             query: query.clone(),
-            ..reply(
-                paths
-                    .iter()
-                    .map(|path| result(path, FileRole::Test))
-                    .collect(),
-            )
+            ..reply(paths.iter().map(|path| result(path, "tests")).collect())
         })
         .collect()
 }
 
-fn test_files_at_cap(replies: &[serde_json::Value], cap: usize) -> Option<Vec<String>> {
-    let replies: Vec<FindReply> = replies
-        .iter()
-        .map(|value| decode_reply(value.clone()))
-        .collect::<Option<_>>()?;
-    test_files(&complete_searches(&replies, cap)?)
+fn test_files_at_cap(replies: &[FindReply], cap: usize) -> Option<Vec<String>> {
+    test_files(&complete_searches(replies, cap)?)
 }
 
-fn test_files_full(replies: &[serde_json::Value]) -> Option<Vec<String>> {
+fn test_files_full(replies: &[FindReply]) -> Option<Vec<String>> {
     test_files_at_cap(replies, SEARCH_LIMIT)
-}
-
-fn json(reply: &FindReply) -> serde_json::Value {
-    serde_json::to_value(reply).unwrap()
 }
 
 #[test]
@@ -355,19 +315,18 @@ fn unusable_evidence_falls_through_to_the_ordinary_path() {
         )
         .is_none()
     );
-    assert!(
-        run(
-            tree.path(),
-            PLAN,
-            std::slice::from_ref(&whole),
-            &["../outside.rs"],
-            STYLE,
-            &cancel
-        )
-        .is_none()
-    );
-    // A plan changed between the first read and delivery refuses too.
+    // The typed reply cannot name a path outside the root, and one that did is not opened.
+    let outside = "../outside.rs";
+    let body = find::body(vec![result(outside, "tests")], 1, Vec::new());
+    assert!(decode_reply(body, "linux").is_none());
     let table = read(tree.path(), PLAN, std::slice::from_ref(&whole), &cancel).unwrap();
+    let mut replies = replies_for(&table, &[FLEET]);
+    assert!(test_files_full(&replies).is_some());
+    for reply in &mut replies {
+        reply.results[0].path = outside.into();
+    }
+    assert!(test_files_full(&replies).is_none());
+    // A plan changed between the first read and delivery refuses too.
     put(tree.path(), PLAN, &PLAN_TEXT.replace("postgres", "mysql"));
     let replies = replies_for(&table, &[FLEET]);
     assert!(
@@ -388,58 +347,41 @@ fn unusable_evidence_falls_through_to_the_ordinary_path() {
 #[test]
 fn capped_partial_or_unindexed_searches_refuse_the_inventory() {
     let found = reply(vec![
-        result(FLEET, FileRole::Test),
-        result("server/src/lib.rs", FileRole::Source),
+        result(FLEET, "tests"),
+        result("server/src/lib.rs", "code"),
     ]);
     assert_eq!(
-        test_files_full(&[json(&found)]),
+        test_files_full(std::slice::from_ref(&found)),
         Some(vec![FLEET.to_owned()])
     );
-    let mut transport_reply = json(&found);
-    transport_reply["request_id"] = serde_json::json!("a1");
-    transport_reply["read_scope"] =
-        serde_json::json!({"index_ids": ["synthetic"], "source": "named"});
-    transport_reply["scope_observation"] = serde_json::json!({"qualifier": "selected_subset"});
-    assert_eq!(
-        test_files_full(&[transport_reply.clone()]),
-        Some(vec![FLEET.to_owned()])
-    );
-    transport_reply["unexpected"] = serde_json::json!(true);
-    assert_eq!(test_files_full(&[transport_reply]), None);
-
-    let wrong_schema = FindReply {
-        schema: "foreign.find/1".into(),
-        ..found.clone()
-    };
-    assert_eq!(test_files_full(&[json(&wrong_schema)]), None);
     let capped = FindReply {
         limit_reached: Some(LimitReached::Size),
         ..found.clone()
     };
-    assert_eq!(test_files_full(&[json(&found), json(&capped)]), None);
+    assert_eq!(test_files_full(&[found.clone(), capped.clone()]), None);
     let dropped = FindReply {
         dropped: 2,
         ..found.clone()
     };
-    assert_eq!(test_files_full(&[json(&dropped)]), None);
+    assert_eq!(test_files_full(std::slice::from_ref(&dropped)), None);
     let more = FindReply {
         total: 40,
         ..found.clone()
     };
-    assert_eq!(test_files_full(&[json(&more)]), None);
+    assert_eq!(test_files_full(std::slice::from_ref(&more)), None);
     let full = reply(
         (0..SEARCH_LIMIT)
-            .map(|n| result(&format!("t/t{n}.rs"), FileRole::Test))
+            .map(|n| result(&format!("t/t{n}.rs"), "tests"))
             .collect(),
     );
-    assert_eq!(test_files_full(&[json(&full)]), None);
+    assert_eq!(test_files_full(std::slice::from_ref(&full)), None);
     let unindexed = FindReply {
         outcome: Outcome::NotIndexed,
         ..reply(Vec::new())
     };
-    assert_eq!(test_files_full(&[json(&unindexed)]), None);
-    let many: Vec<serde_json::Value> = (0..=MAX_FILES)
-        .map(|n| json(&reply(vec![result(&format!("t/f{n}.rs"), FileRole::Test)])))
+    assert_eq!(test_files_full(std::slice::from_ref(&unindexed)), None);
+    let many: Vec<FindReply> = (0..=MAX_FILES)
+        .map(|n| reply(vec![result(&format!("t/f{n}.rs"), "tests")]))
         .collect();
     assert_eq!(test_files_full(&many), None);
 }
@@ -644,23 +586,23 @@ fn macro_templates_raw_byte_strings_and_unclosed_attributes_are_not_tests() {
 fn a_reply_at_the_kernel_text_cap_is_a_full_page() {
     let capped = reply(
         (0..16)
-            .map(|n| result(&format!("t/t{n}.rs"), FileRole::Test))
+            .map(|n| result(&format!("t/t{n}.rs"), "tests"))
             .collect(),
     );
-    assert_eq!(test_files_at_cap(&[json(&capped)], 16), None);
+    assert_eq!(test_files_at_cap(std::slice::from_ref(&capped), 16), None);
     let under = reply(
         (0..15)
-            .map(|n| result(&format!("t/t{n}.rs"), FileRole::Test))
+            .map(|n| result(&format!("t/t{n}.rs"), "tests"))
             .collect(),
     );
     assert_eq!(
-        test_files_at_cap(&[json(&under)], 16),
+        test_files_at_cap(std::slice::from_ref(&under), 16),
         None,
         "more than MAX_FILES test files"
     );
-    let few = reply(vec![result(FLEET, FileRole::Test)]);
+    let few = reply(vec![result(FLEET, "tests")]);
     assert_eq!(
-        test_files_at_cap(&[json(&few)], 16),
+        test_files_at_cap(std::slice::from_ref(&few), 16),
         Some(vec![FLEET.to_owned()])
     );
 }

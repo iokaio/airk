@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::service_runtime::agent_hooks::budget::StopToken;
+use crate::service_runtime::agent_hooks::search::fixture as find;
 use airk_core::agent_assist::{
     hook::{PromptDetector, extract_prompt_with_detectors, line_sha256},
-    tools::FIND_SCHEMA,
+    tools::LimitReached,
 };
 use std::sync::atomic::AtomicBool;
 
-const REVISION: &str = "airk-r1:04040404040404040404040404040404:7:0505050505050505050505050505050505050505050505050505050505050505";
 const TYPES: &str = "records/src/lib.rs";
 const CAPTURE: &str = "service/src/capture.rs";
 const CANARY: &str = "SECRET_N5_CANARY";
@@ -91,26 +91,28 @@ fn field(prompt: &str) -> Field {
 }
 
 /// An index reply listing uses as `(path, line, enclosing name, start, end)`.
-fn reply(query: &str, uses: &[(&str, u32, &str, u32, u32)]) -> serde_json::Value {
-    let results: Vec<serde_json::Value> = uses
+fn reply(query: &str, uses: &[(&str, u32, &str, u32, u32)]) -> FindReply {
+    let hits: Vec<_> = uses
         .iter()
         .map(|(path, line, name, start, end)| {
-            json!({"path": path, "line": line, "kind": "uses", "role": "source", "name": name,
-                   "range": {"start": start, "end": end}, "live": "current"})
+            find::hit(
+                path,
+                *line as usize,
+                "reference",
+                "code",
+                Some((name, *start as usize, *end as usize)),
+                "matched",
+            )
         })
         .collect();
-    json!({"schema": FIND_SCHEMA, "query": query, "kind": "uses", "revision": REVISION,
-           "outcome": "found", "total": results.len(), "dropped": 0, "results": results})
+    let total = hits.len();
+    search::decode_reply(find::body(hits, total, Vec::new()), query).unwrap()
 }
 
-fn uses(value: serde_json::Value) -> Option<Uses> {
+fn uses(reply: FindReply) -> Option<Uses> {
     let cancel = AtomicBool::new(false);
     let budget = ScanBudget::new(StopToken::new(&cancel, None), limits());
-    uses_of(
-        &serde_json::from_value(value).unwrap(),
-        "body_base64",
-        &budget,
-    )
+    uses_of(&reply, &budget)
 }
 
 fn listed(rows: &[(&str, u32, &str, u32, u32)]) -> Uses {
@@ -555,24 +557,24 @@ fn data_sinks_fail_open_on_stale_cut_changed_or_incomplete_evidence() {
     let request = field(PROMPT);
     let row = [(CAPTURE, 4, "capture_request", 3, 19)];
     let mut moved = reply("body_base64", &row);
-    moved["results"][0]["live"] = json!("moved");
+    moved.results[0].live = Live::Moved;
     assert_eq!(uses(moved), None);
-    for limit in ["time", "size"] {
+    for limit in [LimitReached::Time, LimitReached::Size] {
         let mut cut = reply("body_base64", &row);
-        cut["limit_reached"] = json!(limit);
-        assert_eq!(uses(cut), None, "{limit}");
+        cut.limit_reached = Some(limit);
+        assert_eq!(uses(cut), None, "{limit:?}");
     }
     let mut changed = reply("body_base64", &row);
-    changed["changed"] = json!([CAPTURE]);
+    changed.changed = vec![CAPTURE.into()];
     assert_eq!(uses(changed), None);
     let mut dropped = reply("body_base64", &row);
-    dropped["dropped"] = json!(1);
+    dropped.dropped = 1;
     assert_eq!(uses(dropped), None);
     let mut total = reply("body_base64", &row);
-    total["total"] = json!(2);
+    total.total = 2;
     assert_eq!(uses(total), None);
     let mut revision = reply("body_base64", &row);
-    revision["revision"] = json!("index:1");
+    revision.revision = "index:1".into();
     assert_eq!(uses(revision), None);
     // An indexed use line that no longer names the field: the list is stale.
     let stale = listed(&[
@@ -807,12 +809,7 @@ fn sweep_capture(capture: &str) -> Option<String> {
     );
     let cancel = AtomicBool::new(false);
     let budget = ScanBudget::new(StopToken::new(&cancel, None), limits());
-    let uses = uses_of(
-        &serde_json::from_value(reply("payload_base64", &rows)).unwrap(),
-        "payload_base64",
-        &budget,
-    )
-    .unwrap();
+    let uses = uses_of(&reply("payload_base64", &rows), &budget).unwrap();
     review_source(root.path(), &request, (types, 1, 10), &uses, limits(), 4096)
 }
 

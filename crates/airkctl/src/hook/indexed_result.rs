@@ -7,9 +7,10 @@ use airk_core::{
             EvidenceSource, IndexedObservation, IndexedRevision, MAX_EVENT_PATHS,
             MAX_OBSERVED_LINES, Observation, ToolEvidence, ToolKind, line_sha256,
         },
-        tools::{FIND_SCHEMA, RELATED_SCHEMA},
+        tools::RELATED_SCHEMA,
     },
     combined_reads::materialize_ranked_origin,
+    evidence_read::SEARCH_VERSION,
     index_catalog::IndexId,
     index_catalog::relative_path,
     tool_names,
@@ -40,11 +41,8 @@ pub fn project_indexed_result(name: &str, response: &Value) -> Option<ToolEviden
         return None;
     }
     let (source, indexed) = match tool_names::operation(name) {
-        "find_code" => (EvidenceSource::AirkLocations, locations(&body, FIND_SCHEMA)),
-        "related_code" => (
-            EvidenceSource::AirkLocations,
-            locations(&body, RELATED_SCHEMA),
-        ),
+        "find_code" => (EvidenceSource::AirkLocations, found(&body)),
+        "related_code" => (EvidenceSource::AirkLocations, related(&body)),
         _ if tool == ToolKind::Read => (EvidenceSource::AirkRead, entries(&body, tool)),
         _ => (EvidenceSource::AirkSearch, entries(&body, tool)),
     };
@@ -62,7 +60,7 @@ fn body(response: &Value) -> Option<Cow<'_, Value>> {
         || response.get("ranking").is_some()
         || matches!(
             response["schema"].as_str(),
-            Some(FIND_SCHEMA | RELATED_SCHEMA)
+            Some(SEARCH_VERSION | RELATED_SCHEMA)
         )
     {
         return Some(Cow::Borrowed(response));
@@ -90,35 +88,67 @@ fn singleton(body: &Value) -> Option<IndexId> {
     index.as_str()?.parse().ok()
 }
 
-fn locations(body: &Value, schema: &str) -> Vec<IndexedObservation> {
-    let mut indexed = Vec::new();
-    if body["schema"] != schema || body["outcome"] != "found" {
-        return indexed;
+/// The files a `find_code` reply names. Each row carries its own index, folder
+/// and publication, and no text whose lines could be verified.
+fn found(body: &Value) -> Vec<IndexedObservation> {
+    if body["schema"] != SEARCH_VERSION {
+        return Vec::new();
+    }
+    let rows = body.pointer("/result/output/results");
+    locations(
+        rows.and_then(Value::as_array).into_iter().flatten(),
+        |row| {
+            let at = &row["at"];
+            Some((
+                at["path"].as_str()?,
+                IndexedRevision {
+                    index: at["index_id"].as_str()?.parse().ok()?,
+                    source_root: Some(at["source_root_id"].as_str()?.parse().ok()?),
+                    publication: row["revision"].as_str()?.parse().ok()?,
+                    content_hash: None,
+                },
+            ))
+        },
+    )
+}
+
+fn related(body: &Value) -> Vec<IndexedObservation> {
+    if body["schema"] != RELATED_SCHEMA || body["outcome"] != "found" {
+        return Vec::new();
     }
     let Some((index, publication)) = singleton(body).zip(
         body["revision"]
             .as_str()
             .and_then(|token| token.parse().ok()),
     ) else {
-        return indexed;
+        return Vec::new();
     };
-    let rows = if schema == FIND_SCHEMA {
-        "results"
-    } else {
-        "locations"
-    };
-    let target = body.get("target").filter(|_| schema == RELATED_SCHEMA);
-    for row in target
+    let rows = body
+        .get("target")
         .into_iter()
-        .chain(body[rows].as_array().into_iter().flatten())
-        .take(MAX_EVENT_PATHS)
-    {
-        let Some(path) = row["path"]
-            .as_str()
-            .filter(|path| relative_path(path, false).is_ok())
-        else {
+        .chain(body["locations"].as_array().into_iter().flatten());
+    locations(rows, |row| {
+        Some((
+            row["path"].as_str()?,
+            IndexedRevision {
+                index,
+                source_root: None,
+                publication,
+                content_hash: None,
+            },
+        ))
+    })
+}
+
+fn locations<'a>(
+    rows: impl Iterator<Item = &'a Value>,
+    read: impl Fn(&'a Value) -> Option<(&'a str, IndexedRevision)>,
+) -> Vec<IndexedObservation> {
+    let mut indexed = Vec::new();
+    for (path, revision) in rows.take(MAX_EVENT_PATHS).filter_map(read) {
+        if relative_path(path, false).is_err() {
             continue;
-        };
+        }
         let item = IndexedObservation {
             observation: Observation {
                 path: path.to_owned(),
@@ -126,12 +156,7 @@ fn locations(body: &Value, schema: &str) -> Vec<IndexedObservation> {
                 last_line: None,
                 line_sha256: Vec::new(),
             },
-            revision: IndexedRevision {
-                index,
-                source_root: None,
-                publication,
-                content_hash: None,
-            },
+            revision,
         };
         if item.observation.valid() && !indexed.contains(&item) {
             indexed.push(item);

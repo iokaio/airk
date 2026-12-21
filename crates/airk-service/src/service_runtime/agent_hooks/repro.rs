@@ -14,23 +14,21 @@ use super::{
         CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
     },
     revision_history::resolution_deadline,
-    search::{SearchCompleteness, classify, decode_reply},
+    search::{SearchCompleteness, classify},
     text::{OperandKind, StatementKind, TextFormat, statement_lines},
-    tool_reply,
 };
 use airk_core::{
     agent_assist::{
         hook::Observation,
         receipt::TestOutcome,
         session::{SessionKey, Sessions, TaskId, TaskKind, TaskPayload, Ticket},
-        tools::{FIND_SCHEMA, FindKind, Outcome},
+        tools::{FindKind, Outcome},
         valid_history_path,
     },
     identity::framed_digest,
     service::ControlResponse,
 };
 use environment::{Command, Project};
-use serde_json::json;
 use source::Test;
 use std::{
     collections::BTreeSet,
@@ -38,6 +36,7 @@ use std::{
 };
 use tokio::time::Instant;
 
+const WORKFLOWS: &str = ".github/workflows";
 const MAX_SOURCE: usize = 128 * 1024;
 const MAX_RESULTS: usize = 16;
 const MAX_REPLY_BYTES: usize = 64 * 1024;
@@ -65,13 +64,39 @@ impl Search {
             Self::Test => {
                 valid_history_path(path) && (path.ends_with(".cs") || path.ends_with(".rs"))
             }
-            Self::Workflow => path.strip_prefix(".github/workflows/").is_some_and(|name| {
-                valid_history_path(name)
-                    && !name.contains('/')
-                    && (name.ends_with(".yml") || name.ends_with(".yaml"))
-            }),
+            Self::Workflow => path
+                .strip_prefix(WORKFLOWS)
+                .and_then(|name| name.strip_prefix('/'))
+                .is_some_and(|name| {
+                    valid_history_path(name)
+                        && !name.contains('/')
+                        && (name.ends_with(".yml") || name.ends_with(".yaml"))
+                }),
         }
     }
+
+    /// This search's Find arguments. A workflow is looked for below its one
+    /// directory, spelled as a location: no trailing slash.
+    fn arguments(self, query: &str) -> serde_json::Map<String, serde_json::Value> {
+        let mut arguments = super::search::find_arguments(query, FindKind::Text, MAX_RESULTS);
+        if matches!(self, Self::Workflow) {
+            arguments.insert("path".into(), WORKFLOWS.into());
+        }
+        arguments
+    }
+}
+
+/// Every form of Find request that the hooks send, from their own builders.
+#[cfg(test)]
+pub(super) fn search_arguments_for_tests()
+-> [(&'static str, serde_json::Map<String, serde_json::Value>); 4] {
+    use super::search::find_arguments;
+    [
+        ("definition", find_arguments("pay", FindKind::Definition, 1)),
+        ("uses", find_arguments("pay", FindKind::Uses, 16)),
+        ("text", Search::Test.arguments("pay")),
+        ("workflow", Search::Workflow.arguments("cargo test")),
+    ]
 }
 
 fn candidates(
@@ -92,16 +117,24 @@ fn candidates(
         return None;
     }
     budget.charge_bytes(raw.len()).ok()?;
-    let reply = decode_reply(tool_reply(reply, FIND_SCHEMA)?)?;
+    nominated(&super::search::find_reply(reply, query)?, search, budget)
+}
+
+/// The distinct accepted files of one complete, indexed search.
+fn nominated(
+    reply: &super::search::FindReply,
+    search: Search,
+    budget: &ScanBudget<'_>,
+) -> Option<Vec<String>> {
     let indexed = match reply.outcome {
         Outcome::Found => !reply.results.is_empty(),
         Outcome::NothingFound => reply.results.is_empty(),
         Outcome::NotIndexed => false,
     };
-    if !indexed || reply.query != query || reply.kind != Some(FindKind::Text) {
+    if !indexed {
         return None;
     }
-    let SearchCompleteness::Complete(page) = classify(&reply, MAX_RESULTS) else {
+    let SearchCompleteness::Complete(page) = classify(reply, MAX_RESULTS) else {
         return None;
     };
     let cap = match search {
@@ -436,12 +469,7 @@ async fn search(
     query: &str,
     mode: Search,
 ) -> Option<Vec<String>> {
-    let mut arguments =
-        json!({"query": query, "kind": "text", "limit": MAX_RESULTS, "assist_hook": false});
-    if matches!(mode, Search::Workflow) {
-        arguments["path"] = ".github/workflows/".into();
-    }
-    let call = open_call(index, "airk_find_code", arguments.as_object()?.clone());
+    let call = open_call(index, super::search::TOOL, mode.arguments(query));
     let reply = work
         .search(Box::pin(open_reads::response(cx.state, call)))
         .await
@@ -489,7 +517,13 @@ pub(super) async fn after_read(
         None
     };
     let query = workflow_query(test.as_deref().unwrap_or(&anchor.path))?;
-    let workflows = search(cx, &mut work, index, &query, Search::Workflow).await?;
+    // A read below a directory that does not exist is refused, and a folder
+    // without workflows still has its recipe.
+    let workflows = if Path::new(root).join(WORKFLOWS).is_dir() {
+        search(cx, &mut work, index, &query, Search::Workflow).await?
+    } else {
+        Vec::new()
+    };
     let paths = CandidatePaths { test, workflows };
     let requested = selector.clone();
     let state = cx.state.clone();

@@ -1435,6 +1435,12 @@ fn spawn_prefetch(
     hooks.prefetched.insert(id, tokio::spawn(job));
 }
 
+/// Every form of Find request that the hooks send, from their own builders.
+#[cfg(test)]
+pub(super) fn search_arguments_for_tests() -> [(&'static str, Map<String, Value>); 4] {
+    repro::search_arguments_for_tests()
+}
+
 fn open_call(index: &str, tool: &str, arguments: Map<String, Value>) -> open_reads::OpenCall {
     open_reads::OpenCall {
         index_names: vec![index.to_owned()],

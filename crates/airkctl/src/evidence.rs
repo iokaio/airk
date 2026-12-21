@@ -56,12 +56,9 @@ pub struct SearchFilters {
     /// Exact indexed extraction-language label; not a filename-extension filter.
     #[arg(long)]
     language: Option<String>,
-    /// Indexed evidence classification; unknown includes unclassified extraction.
+    /// Indexed evidence category; code includes tests, unknown is any file no category fits.
     #[arg(long, value_parser = ["code", "document", "configuration", "unknown"])]
     evidence_kind: Option<String>,
-    /// Exclude one literal collection-relative prefix from this query only.
-    #[arg(long)]
-    exclude_path_prefix: Option<String>,
 }
 
 #[derive(clap::Args, Default, serde::Serialize)]

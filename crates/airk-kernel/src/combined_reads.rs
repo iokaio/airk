@@ -321,15 +321,18 @@ fn qualify(
     publication: &RevisionEnvelope,
 ) -> Result<QualifiedOrigin> {
     let (source, relative) = source_for_path(sources, path)?;
-    // U106(d): an open member is read whole and attributes no Project; its
-    // evidence must still lie inside its own scope atoms.
+    // U106(d): an open member attributes no Project; its evidence must still
+    // lie inside its own scope.
     let project_ids = if member.memberships.is_empty() {
         airk_core::index_catalog::relative_path(relative, false)?;
         ensure!(
             member
                 .scope
-                .iter()
-                .any(|atom| atom.matches_canonical(source.source_root_id, relative)),
+                .covers(&airk_core::location_selection::Location {
+                    index_id: member.index_id,
+                    source_root_id: source.source_root_id,
+                    path: relative.into(),
+                }),
             "member returned evidence outside its selected source scope"
         );
         Vec::new()

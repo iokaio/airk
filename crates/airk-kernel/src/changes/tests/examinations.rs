@@ -372,7 +372,7 @@ fn only_a_caller_who_reads_the_whole_folder_learns_what_it_leaves_out() -> Resul
             {"extension":"pdf","files":1,"paths":["other/secret.pdf"]}
         ]})
     );
-    authority.atoms[0].1.path = "public".into();
+    authority.arms[0].1.include.at.path = "public".into();
     let part = folder.kernel.with_selection_reads(authority)?;
     match part.status_summary() {
         Ok(status) => assert!(!status.to_string().contains("secret"), "{status}"),

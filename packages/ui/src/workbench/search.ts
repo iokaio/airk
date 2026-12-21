@@ -560,7 +560,10 @@ const citationKey = (citation: Omit<SearchCitation, 'key'>): SearchCitation => (
 
 export function projectCode(body: Fields, indexes: readonly SearchIndex[]): SearchProjection {
   const evidence = fields(body.agent_evidence) as Partial<AgentEvidence>;
-  if (evidence.schema !== 'airk.combined.agent-evidence/1' || evidence.operation !== 'find_code'
+  // The former combined Find reply. The service now answers Find with
+  // `airk.agent.find/2`, which T12 reads here instead.
+  const operation: string | undefined = evidence.operation;
+  if (evidence.schema !== 'airk.combined.agent-evidence/1' || operation !== 'find_code'
       || !Array.isArray(evidence.members)) throw Error('The service returned no versioned code coverage.');
   const citations: SearchCitation[] = [], coverage: SearchCoverage[] = [];
   const byId = new Map(indexes.map(index => [index.id, index]));

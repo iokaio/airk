@@ -1580,6 +1580,35 @@ class TokenlessHttpsTests(unittest.TestCase):
         fixture.scopes = {"fixture": {"index_id": "idx_fixture", "grant_id": "grant"}}
         return fixture
 
+    def test_a_retained_fixture_needs_a_real_cli_find_and_loopback_refusals(self):
+        def reply(body, error=False):
+            return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body,
+                    "isError": error}
+        def find(paths=("fixture_0.py",), schema="airk.agent.find/2", index="idx_fixture"):
+            return reply({"schema": schema, "context": {"publications": [
+                              {"index_id": index, "revision": "airk-r1:a"}]},
+                          "result": {"op": "search", "output": {"results": [{"path": path} for path in paths]}}})
+        fixed = {"code": "scoped_read_unavailable", "message": "Open read refused: scoped_read_unavailable."}
+        closed = reply({"error": fixed}, error=True)
+        def check(mcp, api, native):
+            CLIENTS.check_retained_read("find_code", "idx_fixture", mcp, api, native)
+        check(closed, closed, find())
+        for replies in ((find(), closed, find()), (closed, find(), find()), (closed, closed, closed),
+                        (closed, closed, find(paths=())), (closed, closed, find(schema="airk.agent.find/1")),
+                        (closed, closed, find(index="idx_other"))):
+            with self.subTest(replies=replies), self.assertRaises(AssertionError):
+                check(*replies)
+        # Evidence in either representation, a wrong code or a field beside the refusal.
+        context = find()["structuredContent"]["context"]
+        for leak in ({**closed, "content": find()["content"]},
+                     {**closed, "structuredContent": find()["structuredContent"]},
+                     reply({"error": {**fixed, "code": "scope_required"}}, error=True),
+                     reply({"error": {**fixed, "context": context}}, error=True),
+                     {**closed, "content": closed["content"] + find()["content"]}):
+            for replies in ((leak, closed, find()), (closed, leak, find())):
+                with self.subTest(replies=replies), self.assertRaises(AssertionError):
+                    check(*replies)
+
     def test_agent_parity_preserves_substantive_differences_and_refuses_scope_or_revision_drift(self):
         def result(body):
             return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body}

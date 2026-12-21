@@ -69,8 +69,13 @@ fn checked_path_lookup_stops_rejected_candidates_and_preserves_scope() -> Result
     assert_eq!(checked.next_after, ordinary.next_after);
     read.attach_read_scope(std::sync::Arc::new(
         airk_core::scoped_reads::CompiledReadScope {
+            exclude: Vec::new(),
+            source_exclude: Vec::new(),
+            withheld: Vec::new(),
+            source_withheld: Vec::new(),
             fingerprint: Sha256Digest::from_bytes([93; 32]),
             atoms: vec![airk_core::scoped_reads::CompiledPathAtom {
+                stops: Vec::new(),
                 kind: airk_core::index_catalog::PathScope::Exact,
                 path: paths[0].clone(),
             }],
@@ -99,8 +104,13 @@ fn checked_path_lookup_stops_rejected_candidates_and_preserves_scope() -> Result
     let excluded = fixture.store.current_read(&fixture.scope)?;
     excluded.attach_read_scope(std::sync::Arc::new(
         airk_core::scoped_reads::CompiledReadScope {
+            exclude: Vec::new(),
+            source_exclude: Vec::new(),
+            withheld: Vec::new(),
+            source_withheld: Vec::new(),
             fingerprint: Sha256Digest::from_bytes([94; 32]),
             atoms: vec![airk_core::scoped_reads::CompiledPathAtom {
+                stops: Vec::new(),
                 kind: airk_core::index_catalog::PathScope::Exact,
                 path: "unselected.txt".into(),
             }],
@@ -421,8 +431,13 @@ fn catalog_postings_follow_replacement_deletion_and_exact_case() -> Result<()> {
     );
     read.attach_read_scope(std::sync::Arc::new(
         airk_core::scoped_reads::CompiledReadScope {
+            exclude: Vec::new(),
+            source_exclude: Vec::new(),
+            withheld: Vec::new(),
+            source_withheld: Vec::new(),
             fingerprint: airk_core::identity::Sha256Digest::from_bytes([90; 32]),
             atoms: vec![airk_core::scoped_reads::CompiledPathAtom {
+                stops: Vec::new(),
                 kind: airk_core::index_catalog::PathScope::Exact,
                 path: "src/a.txt".into(),
             }],
@@ -521,6 +536,8 @@ fn many_damaged_extractions_retire_shared_selectors_in_one_plain_publication() -
             captured: read.captured(&input.artifact)?,
         })))
     };
+    // A real resource whose body looks like selector metadata. It does not
+    // belong to any file, so the retirement must leave it alone.
     let foreign = br#"{"selector":"unrelated metadata","shard":"also unrelated"}"#;
     let first = publisher.publish(PlainPublication {
         changes: inputs
@@ -528,7 +545,7 @@ fn many_damaged_extractions_retire_shared_selectors_in_one_plain_publication() -
             .map(|input| prepare(input, 1))
             .collect::<Result<_>>()?,
         resources: vec![PlainResource {
-            key: "fixture/selector-shaped".into(),
+            key: "scan-work".into(),
             body: Some(foreign.to_vec()),
         }],
         configuration: None,
@@ -635,7 +652,7 @@ fn many_damaged_extractions_retire_shared_selectors_in_one_plain_publication() -
         format!("body {DAMAGED}")
     );
     assert_eq!(
-        read.resource_body("fixture/selector-shaped")?.as_deref(),
+        read.resource_body("scan-work")?.as_deref(),
         Some(foreign.as_slice())
     );
     Ok(())

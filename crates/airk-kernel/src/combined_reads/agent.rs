@@ -2,7 +2,7 @@
 //! Composition of authenticated agent-code replies and their original ranges.
 use super::*;
 use airk_core::{
-    agent_assist::tools::{FindReply, LimitReached, LineRange, Live, RelatedReply},
+    agent_assist::tools::{LimitReached, LineRange, Live, RelatedReply},
     combined_reads::agent_evidence::{
         AGENT_EVIDENCE_SCHEMA, AgentCodeMemberRead, AgentCodeOperation, AgentContinuation,
         AgentContinuationReason, AgentCoverage, AgentCoverageReason, AgentEvidence, AgentLocation,
@@ -112,7 +112,6 @@ impl AgentComposition {
 
     pub(super) fn records<'a>(&self, body: &'a Value) -> Result<Vec<(String, &'a Value, &'a str)>> {
         let (schema, key) = match self.operation {
-            AgentCodeOperation::FindCode => ("airk.agent.find/1", "results"),
             AgentCodeOperation::RelatedCode => ("airk.agent.related/1", "locations"),
         };
         ensure!(
@@ -145,13 +144,7 @@ impl AgentComposition {
         for (offset, composed) in result.members.iter().enumerate() {
             let selected = &request.selection.members[offset];
             let publication = result.publication_vector.members[offset].current();
-            let roots = selected
-                .scope
-                .iter()
-                .map(|atom| atom.source_root_id)
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
+            let roots = selected.scope.roots().into_iter().collect();
             let (coverage, reasons, locations) = match composed.outcome {
                 MemberOutcome::Failed => {
                     let reason = match body(&composed.result).0["error"]["code"].as_str() {
@@ -208,9 +201,6 @@ impl AgentComposition {
                         let _: airk_core::reply::ReplyDetail = serde_json::from_value(detail)?;
                     }
                     let (mut reasons, locations) = match self.operation {
-                        AgentCodeOperation::FindCode => {
-                            location.find(serde_json::from_value(native)?, &read.indexed_ranges)?
-                        }
                         AgentCodeOperation::RelatedCode => location
                             .related(serde_json::from_value(native)?, &read.indexed_ranges)?,
                     };
@@ -316,52 +306,6 @@ impl LocationOwner<'_> {
             live_range,
             source_state,
         })
-    }
-
-    fn find(
-        &self,
-        reply: FindReply,
-        ranges: &[LineRange],
-    ) -> Result<(Vec<AgentCoverageReason>, Vec<AgentLocation>)> {
-        ensure!(
-            ranges.len() == reply.results.len(),
-            "find indexed range roster differs"
-        );
-        let reasons = reasons(
-            reply.limit_reached,
-            reply.total > reply.results.len().saturating_add(reply.dropped),
-            reply.dropped,
-        );
-        let mut result = Vec::new();
-        for (i, (row, range)) in reply.results.into_iter().zip(ranges).enumerate() {
-            let pointer = format!("/results/{i}");
-            result.push(self.location(
-                &pointer,
-                &row.path,
-                *range,
-                Some((row.live, row.range.unwrap_or_else(|| point(row.line)))),
-            )?);
-            for (j, locator) in row.first_uses.iter().enumerate() {
-                let (path, line) = locator
-                    .rsplit_once(':')
-                    .context("invalid indexed use locator")?;
-                result.push(self.location(
-                    &format!("{pointer}/first_uses/{j}"),
-                    path,
-                    point(line.parse()?),
-                    None,
-                )?);
-            }
-            for (j, path) in row.tests.iter().enumerate() {
-                result.push(self.location(
-                    &format!("{pointer}/tests/{j}"),
-                    path,
-                    point(1),
-                    None,
-                )?);
-            }
-        }
-        Ok((reasons, result))
     }
 
     fn related(

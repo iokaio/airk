@@ -156,7 +156,15 @@ A worker query for `airk_parse`/`parse` writes, and the frontend reads, its
 reply under `service::MAX_PARSE_REPLY_FRAME_BYTES` (524,288 plus 16 KiB),
 because a Parse reply follows its plan's validated output allowance (at most
 524,288; `airk-mcp` `response/CONTRACT.md`). Native reads and every other tool
-keep `MAX_FRAME_BYTES`. Apply the same admission and closed envelope rules.
+keep `MAX_FRAME_BYTES`, except the two reads below. Apply the same admission
+and closed envelope rules.
+
+One folder's part of an evidence read or of a folder tree has its own frame,
+`evidence_read::MEMBER_REPLY_FRAME_BYTES`: a payload of at most 1 MiB and 64 KiB
+for the envelope. `service::native_reply_frame` chooses it for the worker that
+writes the reply and the client that reads it. The worker ends the payload at
+the bytes that the request names, so a full page is a stated cut and never an
+oversized frame.
 
 ## Retired project cleanup
 

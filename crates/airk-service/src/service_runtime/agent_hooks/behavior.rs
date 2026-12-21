@@ -19,14 +19,12 @@ use super::{
     },
 };
 use airk_core::agent_assist::{
-    FileRole,
     hook::{Observation, line_sha256},
     session::{BehaviorScope, TaskKind, TaskPayload},
     settings::AssistSettings,
-    tools::{FIND_SCHEMA, FindKind, FindReply, Live, Outcome},
+    tools::{FindKind, Live, Outcome},
 };
 use airk_core::identity::{RevisionToken, framed_digest};
-use serde_json::{Map, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -73,7 +71,7 @@ impl IndexEvidence {
         }
     }
 
-    fn add(&mut self, name: &str, reply: FindReply) -> Option<()> {
+    fn add(&mut self, name: &str, reply: super::search::FindReply) -> Option<()> {
         if reply.query != name || reply.revision.parse::<RevisionToken>().is_err() {
             return None;
         }
@@ -87,14 +85,13 @@ impl IndexEvidence {
         if let super::search::SearchCompleteness::Complete(page) =
             super::search::classify(&reply, DEFINITION_PAGE)
             && reply.outcome == Outcome::Found
-            && reply.kind == Some(FindKind::Definition)
             && reply.results.len() == 1
             && reply.changed.is_empty()
         {
             let found = &page.reply().results[0];
             if found.live == Live::Current
                 && found.kind == FindKind::Definition
-                && found.role == FileRole::Source
+                && found.category == airk_core::result_page::ResultCategory::Code
                 && found.name.as_deref() == Some(name)
                 && rust_path(&found.path)
             {
@@ -213,18 +210,11 @@ async fn index_evidence(
         if seen.len() > MAX_FOLLOWUP_FILES || Instant::now() >= deadline {
             break;
         }
-        let mut args = Map::new();
-        args.insert("query".into(), json!(name));
-        args.insert("kind".into(), json!(FindKind::Definition));
-        args.insert("limit".into(), json!(DEFINITION_PAGE));
-        args.insert("assist_hook".into(), json!(true));
-        if let Some(profile) = &cx.profile {
-            args.insert("assist_profile".into(), json!(profile));
-        }
+        let args = super::search::find_arguments(name, FindKind::Definition, DEFINITION_PAGE);
         let Some(result) = super::read_within(
             cx,
             index,
-            "airk_find_code",
+            super::search::TOOL,
             args,
             deadline.saturating_duration_since(Instant::now()),
         )
@@ -232,9 +222,7 @@ async fn index_evidence(
         else {
             break;
         };
-        let Some(reply) =
-            super::tool_reply(&result, FIND_SCHEMA).and_then(super::search::decode_reply)
-        else {
+        let Some(reply) = super::search::find_reply(&result, name) else {
             continue;
         };
         if evidence.add(name, reply).is_none() {

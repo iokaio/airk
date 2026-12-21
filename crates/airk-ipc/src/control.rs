@@ -207,6 +207,9 @@ fn native_read(
             airk_core::location_tree::TREE_OPERATION,
             Some(request.read_attempt),
         )),
+        ControlMethod::EvidenceRead { request } => {
+            Some((request.operation.tool(), Some(request.read_attempt)))
+        }
         _ => None,
     }
 }

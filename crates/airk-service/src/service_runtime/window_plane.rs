@@ -1805,6 +1805,7 @@ pub(super) mod tests {
                 &mut writer,
                 &ctx,
                 Some(&read),
+                crate::service_runtime::policy_writer::Form::Other,
                 &result,
                 1024,
             )

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `find_code` and `related_code` on a small fixture repository, with literal expectations
-//! (`airk-core/src/agent_assist/CONTRACT.md` decisions A9 to A11).
+//! `related_code` on a small fixture repository, with literal expectations
+//! (`airk-core/src/agent_assist/CONTRACT.md` decisions A10 and A11).
 use airk_core::agent_assist::{
     FileRole,
     tools::{
-        AgentToolError, AgentToolErrorCode, EdgeBasis, FindKind, FindRequest, LimitReached,
-        LineRange, Live, Order, Outcome, Purpose, RelatedRequest, RelatedRole,
+        AgentToolError, AgentToolErrorCode, EdgeBasis, LimitReached, LineRange, Live, Order,
+        Outcome, Purpose, RelatedRequest, RelatedRole,
     },
 };
 use airk_core::{
@@ -18,7 +18,7 @@ use airk_core::{
     },
     evidence::RevisionEnvelope,
     identity::{Incarnation, Sha256Digest},
-    index_catalog::{CatalogRevision, IndexId, PathScope, ScopeAtom, SourceRootId},
+    index_catalog::{CatalogRevision, IndexId, SourceRootId},
     scoped_reads::{
         MemberSourceProjection, ScopeSelectionObservation, ScopedSourceProjection,
         SelectionOwnerKind,
@@ -81,16 +81,6 @@ fn shop(extra: &[(&str, &str)]) -> Result<(tempfile::TempDir, tempfile::TempDir,
     Ok((root, data, kernel))
 }
 
-fn find(query: &str) -> FindRequest {
-    FindRequest {
-        query: query.into(),
-        kind: None,
-        path: None,
-        limit: None,
-        detail: false,
-    }
-}
-
 fn related(target: &str) -> RelatedRequest {
     RelatedRequest {
         target: Some(target.into()),
@@ -103,110 +93,6 @@ fn related(target: &str) -> RelatedRequest {
 
 fn code(error: &anyhow::Error) -> AgentToolErrorCode {
     error.downcast_ref::<AgentToolError>().unwrap().code
-}
-
-#[test]
-fn find_code_gives_the_definition_first_with_its_range_uses_and_tests_then_its_uses() -> Result<()>
-{
-    let (_root, _data, kernel) = shop(&[])?;
-    let reply = kernel.find_code(&find("apply_tax"))?;
-    assert_eq!(reply.schema, "airk.agent.find/1");
-    assert!(reply.revision.starts_with("airk-r1:"), "{}", reply.revision);
-    assert_eq!(reply.outcome, Outcome::Found);
-    let definition = &reply.results[0];
-    assert_eq!(definition.kind, FindKind::Definition);
-    assert_eq!(definition.path, "crates/shop/src/price.rs");
-    assert_eq!(definition.line, 5);
-    assert_eq!(definition.range, Some(LineRange { start: 5, end: 7 }));
-    assert_eq!(definition.name.as_deref(), Some("apply_tax"));
-    assert_eq!(definition.role, FileRole::Source);
-    assert_eq!(definition.live, Live::Current);
-    assert_eq!(definition.tests, ["crates/shop/tests/pricing.rs"]);
-    // lib.rs, the test, the document and the configuration each name it once.
-    assert_eq!(definition.uses, Some(4), "{:?}", definition.first_uses);
-    assert!(
-        definition
-            .first_uses
-            .contains(&"crates/shop/src/lib.rs:4".to_owned()),
-        "{:?}",
-        definition.first_uses
-    );
-    let call = reply
-        .results
-        .iter()
-        .find(|r| r.kind == FindKind::Uses && r.path == "crates/shop/src/lib.rs")
-        .expect("the call in checkout");
-    assert_eq!(call.line, 4);
-    assert_eq!(call.name.as_deref(), Some("checkout"));
-    assert_eq!(call.range, Some(LineRange { start: 2, end: 5 }));
-    let test_use = reply
-        .results
-        .iter()
-        .find(|r| r.path == "crates/shop/tests/pricing.rs")
-        .expect("the use in the test");
-    assert_eq!(test_use.role, FileRole::Test);
-    assert!(reply.changed.is_empty() && reply.dropped == 0);
-    assert_eq!(reply.limit_reached, None);
-    Ok(())
-}
-
-#[test]
-fn find_code_limits_kinds_phrases_paths_and_bad_input() -> Result<()> {
-    let (_root, _data, kernel) = shop(&[])?;
-    let only = kernel.find_code(&FindRequest {
-        kind: Some(FindKind::Definition),
-        limit: Some(1),
-        ..find("sum_items")
-    })?;
-    assert_eq!(only.results.len(), 1);
-    assert_eq!(only.results[0].path, "crates/shop/src/price.rs");
-    assert_eq!(only.results[0].range, Some(LineRange { start: 1, end: 3 }));
-    assert_eq!(only.total, 1);
-
-    let phrase = kernel.find_code(&find("adds ten percent"))?;
-    assert!(
-        phrase.results.iter().all(|r| r.kind == FindKind::Text),
-        "{phrase:?}"
-    );
-    let doc = phrase
-        .results
-        .iter()
-        .find(|r| r.path == "docs/pricing.md")
-        .expect("the document");
-    assert_eq!(doc.role, FileRole::Document);
-
-    let missing = kernel.find_code(&FindRequest {
-        path: Some("nowhere/".into()),
-        ..find("apply_tax")
-    })?;
-    assert_eq!(missing.outcome, Outcome::NotIndexed);
-    let nothing = kernel.find_code(&find("NoSuchNameAnywhere"))?;
-    assert_eq!(nothing.outcome, Outcome::NothingFound);
-    assert!(nothing.results.is_empty());
-
-    for bad in [
-        FindRequest {
-            limit: Some(0),
-            ..find("x")
-        },
-        FindRequest {
-            limit: Some(33),
-            ..find("x")
-        },
-        find(""),
-        FindRequest {
-            path: Some("C:/abs".into()),
-            ..find("x")
-        },
-        FindRequest {
-            path: Some("../up".into()),
-            ..find("x")
-        },
-    ] {
-        let error = kernel.find_code(&bad).unwrap_err();
-        assert_eq!(code(&error), AgentToolErrorCode::InvalidInput, "{bad:?}");
-    }
-    Ok(())
 }
 
 #[test]
@@ -354,15 +240,6 @@ fn an_edited_file_is_relocated_and_a_removed_one_is_dropped() -> Result<()> {
         "crates/shop/src/price.rs",
         &format!("// a\n// b\n{PRICE}"),
     )?;
-    let moved = kernel.find_code(&FindRequest {
-        kind: Some(FindKind::Definition),
-        ..find("apply_tax")
-    })?;
-    assert_eq!(moved.results[0].live, Live::Moved);
-    assert_eq!(moved.results[0].line, 7);
-    assert_eq!(moved.results[0].range, Some(LineRange { start: 7, end: 9 }));
-    assert_eq!(moved.changed, ["crates/shop/src/price.rs"]);
-
     fs::remove_file(root.path().join("docs/pricing.md"))?;
     let reply = kernel.related_code(&related("apply_tax"))?;
     assert!(
@@ -371,6 +248,11 @@ fn an_edited_file_is_relocated_and_a_removed_one_is_dropped() -> Result<()> {
     );
     assert_eq!(reply.dropped, 1);
     assert!(reply.changed.contains(&"docs/pricing.md".to_owned()));
+    assert!(
+        reply
+            .changed
+            .contains(&"crates/shop/src/price.rs".to_owned())
+    );
     assert_eq!(reply.locations[0].live, Live::Moved);
     assert_eq!(reply.locations[0].range, LineRange { start: 7, end: 9 });
     Ok(())
@@ -417,9 +299,6 @@ fn related_code_refuses_bad_input_and_answers_unknown_targets() -> Result<()> {
 fn the_time_limits_hold_at_a_spent_deadline_and_under_concurrent_load() -> Result<()> {
     let (_root, _data, kernel) = shop(&[])?;
     let spent = Instant::now();
-    let find_late = kernel.find_code_until(&find("apply_tax"), spent)?;
-    assert_eq!(find_late.limit_reached, Some(LimitReached::Time));
-    assert!(find_late.results.is_empty());
     let related_late = kernel.related_code_until(&related("apply_tax"), spent)?;
     assert_eq!(related_late.limit_reached, Some(LimitReached::Time));
     assert!(related_late.locations.is_empty());
@@ -427,24 +306,17 @@ fn the_time_limits_hold_at_a_spent_deadline_and_under_concurrent_load() -> Resul
     // Eight callers at once: every reply arrives inside its own limit.
     std::thread::scope(|scope| -> Result<()> {
         let handles: Vec<_> = (0..8)
-            .map(|i| {
+            .map(|_| {
                 let kernel = &kernel;
                 scope.spawn(move || -> Result<Duration> {
                     let start = Instant::now();
-                    if i % 2 == 0 {
-                        kernel.find_code(&find("apply_tax"))?;
-                        let elapsed = start.elapsed();
-                        anyhow::ensure!(elapsed <= Duration::from_secs(5), "find_code {elapsed:?}");
-                        Ok(elapsed)
-                    } else {
-                        kernel.related_code(&related("checkout"))?;
-                        let elapsed = start.elapsed();
-                        anyhow::ensure!(
-                            elapsed <= Duration::from_secs(15),
-                            "related_code {elapsed:?}"
-                        );
-                        Ok(elapsed)
-                    }
+                    kernel.related_code(&related("checkout"))?;
+                    let elapsed = start.elapsed();
+                    anyhow::ensure!(
+                        elapsed <= Duration::from_secs(15),
+                        "related_code {elapsed:?}"
+                    );
+                    Ok(elapsed)
                 })
             })
             .collect();
@@ -542,12 +414,7 @@ fn multi_index_agent_reads_choose_the_innermost_containing_index() -> Result<()>
     Ok(())
 }
 
-// Contract acceptance for both native combined agent-code projections.
-#[test]
-fn multi_index_agent_reads_qualify_find_code_origins() -> Result<()> {
-    assert_qualified_agent_origins("results", read_find)
-}
-
+// Contract acceptance for the native combined agent-code projection.
 #[test]
 fn multi_index_agent_reads_qualify_related_code_origins() -> Result<()> {
     assert_qualified_agent_origins("locations", read_related)
@@ -555,11 +422,7 @@ fn multi_index_agent_reads_qualify_related_code_origins() -> Result<()> {
 
 fn assert_qualified_agent_origins(rows: &str, read: AgentRead) -> Result<()> {
     let fixture = MultiIndexFixture::new()?;
-    let operation = if rows == "results" {
-        AgentCodeOperation::FindCode
-    } else {
-        AgentCodeOperation::RelatedCode
-    };
+    let operation = AgentCodeOperation::RelatedCode;
     let inputs = fixture
         .read_members(rows, read)?
         .into_iter()
@@ -646,16 +509,7 @@ fn assert_qualified_agent_origins(rows: &str, read: AgentRead) -> Result<()> {
 const PROBE_PATH: &str = "src/probe.rs";
 const PROBE_NAME: &str = "probe_marker";
 type AgentRead = fn(&Kernel) -> Result<Value>;
-const MULTI_INDEX_READS: [(&str, AgentRead); 2] =
-    [("results", read_find), ("locations", read_related)];
-
-fn read_find(kernel: &Kernel) -> Result<Value> {
-    Ok(serde_json::to_value(kernel.find_code(&FindRequest {
-        path: Some(PROBE_PATH.into()),
-        kind: Some(FindKind::Definition),
-        ..find(PROBE_NAME)
-    })?)?)
-}
+const MULTI_INDEX_READS: [(&str, AgentRead); 1] = [("locations", read_related)];
 
 fn read_related(kernel: &Kernel) -> Result<Value> {
     Ok(serde_json::to_value(
@@ -731,11 +585,10 @@ impl MultiIndexFixture {
                     .map(|offset| ResolvedMember {
                         index_id: index_id(offset),
                         memberships: vec![],
-                        scope: vec![ScopeAtom {
-                            source_root_id: root_id(offset),
-                            kind: PathScope::Subtree,
-                            path: String::new(),
-                        }],
+                        scope: airk_core::scoped_reads::MemberSelection::whole(
+                            index_id(offset),
+                            [root_id(offset)],
+                        ),
                     })
                     .collect(),
                 selection: ScopeSelectionObservation {

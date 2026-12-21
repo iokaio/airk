@@ -104,6 +104,18 @@ pub struct ReadAttemptContext {
     claimed_lexical_repair: Option<Arc<lexical_repair::ClaimedLexicalRepair>>,
 }
 
+/// The time limit of the evidence operation that the named tool runs, or none
+/// for a tool that runs no evidence operation.
+pub fn evidence_limit(tool: &str) -> Option<Duration> {
+    use airk_core::{evidence_read, tool_names};
+    match tool_names::operation(tool) {
+        "find_code" => Some(evidence_read::SEARCH_TIME_MS),
+        tool_names::READ_DOCUMENT => Some(evidence_read::READ_TIME_MS),
+        _ => None,
+    }
+    .map(Duration::from_millis)
+}
+
 impl ReadAttemptContext {
     pub fn new(deadline: Instant, canceled: CancellationToken) -> Self {
         Self {
@@ -309,6 +321,18 @@ impl ReadAttemptContext {
         Self {
             read_ceiling: context.read_ceiling.min(ceiling),
             ..context
+        }
+    }
+
+    /// Narrow this attempt to the time limit of the evidence operation that
+    /// the named tool runs. Find and Read cannot change it, and it covers the
+    /// whole call: each entry takes it once, before its first step, and every
+    /// later step up to the last written byte shares the result. Any other tool
+    /// keeps its attempt.
+    pub fn within_operation(self, tool: &str) -> Self {
+        match evidence_limit(tool) {
+            Some(limit) => self.narrowed(Instant::now() + limit),
+            None => self,
         }
     }
 

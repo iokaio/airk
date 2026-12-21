@@ -1,24 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The two agent tools' shapes: `find_code` (`airk.agent.find/1`) and
-//! `related_code` (`airk.agent.related/1`), decisions A9 to A12 of
-//! `CONTRACT.md`. The lookups are the kernel's (`airk-kernel/src/agent_assist/`).
+//! The `find_code` input and the `related_code` (`airk.agent.related/1`) shapes,
+//! decisions A9 to A12 of `CONTRACT.md`. Find replies `airk.agent.find/2`
+//! from the service's evidence executor; the Related lookup is the kernel's
+//! (`airk-kernel/src/agent_assist/`).
 use super::{FileRole, LinkEvidence, TestCommand};
 use serde::{Deserialize, Serialize};
 
-pub const FIND_SCHEMA: &str = "airk.agent.find/1";
 pub const RELATED_SCHEMA: &str = "airk.agent.related/1";
 
 /// Time limits (section 6.10, "Time limits"; decision A11).
-pub const FIND_LIMIT_MS: u64 = 5_000;
 pub const RELATED_LIMIT_MS: u64 = 15_000;
 pub const RELATED_MAX_DEADLINE_MS: u64 = 30_000;
 
-pub const FIND_DEFAULT_LIMIT: usize = 8;
-pub const FIND_MAX_LIMIT: usize = 32;
 pub const MAX_QUERY_BYTES: usize = 512;
 pub const MAX_CHANGE_BYTES: usize = 1_024;
 /// Concise and detailed reply caps in bytes of JSON (decision A10).
-pub const FIND_CONCISE_BYTES: usize = 8 * 1024;
 pub const RELATED_CONCISE_BYTES: usize = 12 * 1024;
 pub const DETAIL_BYTES: usize = 32 * 1024;
 
@@ -151,54 +147,6 @@ pub struct FindRequest {
     pub limit: Option<usize>,
     #[serde(default)]
     pub detail: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FindResult {
-    pub path: String,
-    pub line: usize,
-    pub kind: FindKind,
-    pub role: FileRole,
-    /// The enclosing definition's name and range, when one is indexed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub range: Option<LineRange>,
-    pub live: Live,
-    /// For a definition: places the lexical index finds the name, other than its definitions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub uses: Option<usize>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub first_uses: Vec<String>,
-    /// For a definition: covering test files.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tests: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub syntax_kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub signature: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FindReply {
-    pub schema: String,
-    pub query: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<FindKind>,
-    pub revision: String,
-    pub outcome: Outcome,
-    pub results: Vec<FindResult>,
-    pub total: usize,
-    pub dropped: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub changed: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit_reached: Option<LimitReached>,
-    /// The settings that produced the reply (decision A14).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settings: Option<super::hook::SettingsStamp>,
 }
 
 #[derive(
@@ -350,29 +298,5 @@ mod tests {
             typed.body(),
             serde_json::json!({"error": {"code": "invalid_input", "message": "limit must be 1..32"}})
         );
-    }
-
-    #[test]
-    fn replies_round_trip_with_their_literal_field_names() {
-        let reply = FindReply {
-            schema: FIND_SCHEMA.into(),
-            query: "W".into(),
-            kind: None,
-            revision: "airk-r1:x".into(),
-            outcome: Outcome::NothingFound,
-            results: Vec::new(),
-            total: 0,
-            dropped: 0,
-            changed: Vec::new(),
-            limit_reached: Some(LimitReached::Time),
-            settings: None,
-        };
-        let value = serde_json::to_value(&reply).unwrap();
-        assert_eq!(
-            value,
-            serde_json::json!({"schema":"airk.agent.find/1","query":"W","revision":"airk-r1:x",
-                "outcome":"nothing_found","results":[],"total":0,"dropped":0,"limit_reached":"time"})
-        );
-        assert_eq!(serde_json::from_value::<FindReply>(value).unwrap(), reply);
     }
 }

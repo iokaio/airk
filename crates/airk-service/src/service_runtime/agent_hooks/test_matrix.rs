@@ -26,15 +26,14 @@ use super::{
         AbsenceClaim, CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact,
         render_citation, render_token,
     },
-    search::{CompleteSearch, SearchCompleteness, classify, decode_reply},
+    search::{CompleteSearch, FindReply, SearchCompleteness, classify},
     text::{TextFormat, live_spans},
 };
 use airk_core::agent_assist::{
-    FileRole,
     hook::Observation,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
-    tools::FindReply,
+    tools::FindKind,
 };
 use airk_core::identity::framed_digest;
 use std::collections::{BTreeMap, BTreeSet};
@@ -544,7 +543,9 @@ fn test_files(searches: &[CompleteSearch<'_>]) -> Option<Vec<String>> {
     for proof in searches {
         let reply = proof.reply();
         for result in &reply.results {
-            if result.role != FileRole::Test || !result.path.ends_with(".rs") {
+            if result.category != airk_core::result_page::ResultCategory::Tests
+                || !result.path.ends_with(".rs")
+            {
                 continue;
             }
             if !valid_relative_path(&result.path) {
@@ -677,12 +678,16 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let mut replies = Vec::new();
     for value in &table.values {
         let Ok(Some(Some(reply))) = job
-            .search(Box::pin(find(cx, index, value, "text", cap, cutoff)))
+            .search(Box::pin(find(
+                cx,
+                index,
+                value,
+                FindKind::Text,
+                cap,
+                cutoff,
+            )))
             .await
         else {
-            return nothing();
-        };
-        let Some(reply) = decode_reply(reply) else {
             return nothing();
         };
         if reply.query != *value || matches!(classify(&reply, cap), SearchCompleteness::Incomplete)

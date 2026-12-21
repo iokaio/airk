@@ -4431,12 +4431,9 @@ Options:
           [default: default]
 
       --evidence-kind <EVIDENCE_KIND>
-          Indexed evidence classification; unknown includes unclassified extraction
+          Indexed evidence category; code includes tests, unknown is any file no category fits
 
           [possible values: code, document, configuration, unknown]
-
-      --exclude-path-prefix <EXCLUDE_PATH_PREFIX>
-          Exclude one literal collection-relative prefix from this query only
 
       --cursor <CURSOR>
           Continue one exact publication with identical identifier, filters and ordering
@@ -5172,12 +5169,9 @@ Options:
           [default: default]
 
       --evidence-kind <EVIDENCE_KIND>
-          Indexed evidence classification; unknown includes unclassified extraction
+          Indexed evidence category; code includes tests, unknown is any file no category fits
 
           [possible values: code, document, configuration, unknown]
-
-      --exclude-path-prefix <EXCLUDE_PATH_PREFIX>
-          Exclude one literal collection-relative prefix from this query only
 
       --args <ARGS>
           Native JSON argument object, up to 64 KiB

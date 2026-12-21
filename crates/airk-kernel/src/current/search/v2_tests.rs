@@ -24,7 +24,7 @@ fn product_search_uses_the_expected_profile() -> Result<()> {
         (CurrentSearchMode::Lexical, RequestedMode::Lexical),
     ] {
         let reply =
-            kernel.search_response_with_filters(&query, mode, None, &SearchFilters::default())?;
+            kernel.search_response_with_filters(&query, mode, None, &ResultFilters::default())?;
         let execution = reply
             .execution
             .context("missing search execution receipt")?;

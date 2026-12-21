@@ -25,6 +25,7 @@ pub mod continuity;
 pub mod discovery;
 pub mod embedding;
 pub mod evidence;
+pub mod evidence_read;
 pub mod evidence_report;
 pub mod execution;
 pub mod extraction;
@@ -40,7 +41,6 @@ pub mod lexical;
 pub mod location;
 pub mod location_selection;
 pub mod location_tree;
-pub mod location_tree_base;
 pub mod mapped_binding;
 pub mod model_objects;
 pub mod native_admin;
@@ -65,7 +65,6 @@ pub mod runtime_metadata;
 mod scope_records;
 pub mod scoped_reads;
 pub mod search_execution;
-pub mod search_filters;
 pub mod service;
 pub mod service_checkpoint;
 pub mod service_cleanup;
@@ -97,7 +96,7 @@ pub mod workbench_owner;
 pub mod workbench_packet;
 pub mod workbench_skills;
 pub use code::*;
-pub use search_filters::{EvidenceKind, SearchFilters, SearchNodeFilter};
+pub use read_arguments::SearchNodeFilter;
 
 pub const SCHEMA_VERSION: u32 = 3;
 pub const EXTRACTOR_VERSION: &str = "native-facts/10";
@@ -307,7 +306,7 @@ pub struct Symbol {
     pub citation: Citation,
 }
 
-/// PDF/DOCX adapters use native page/block locations, not invented source lines.
+/// Document adapters use native block, slide and row locations, not invented source lines.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum DocumentLocation {
     /// Original host coordinates with explicitly region-local code spans.
@@ -317,9 +316,6 @@ pub enum DocumentLocation {
     Lines {
         start: usize,
         end: usize,
-    },
-    Page {
-        number: usize,
     },
     Block {
         number: usize,

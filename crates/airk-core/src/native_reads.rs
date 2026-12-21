@@ -29,6 +29,8 @@ pub enum NativeRead {
     AgentCode(crate::combined_reads::agent_evidence::AgentCodeMemberRequest),
     /// One page of the folder tree under the same frozen read authority.
     LocationTree(Box<crate::location_tree::LocationTreeMember>),
+    /// One member of an evidence read under the same frozen read authority.
+    EvidenceRead(Box<crate::evidence_read::EvidenceMember>),
     /// Pin an explicit bounded administrative input under the native owner's
     /// permanent-source policy and delivery fence. This is not an MCP tool or
     /// an evidence-scope permission to open arbitrary files.

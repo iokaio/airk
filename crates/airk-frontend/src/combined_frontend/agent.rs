@@ -55,10 +55,10 @@ impl<S: Session> Backend<S> {
                 Some(per_index) => per_index_cap(before.members.len(), limit, per_index)?,
                 None => limit.unwrap_or(operation.default_limit()),
             };
-            let requested = match &query {
-                AgentCodeRequest::FindCode(_) => None,
-                AgentCodeRequest::RelatedCode(request) => request.deadline_ms,
-            };
+            let AgentCodeRequest::RelatedCode(airk_core::agent_assist::tools::RelatedRequest {
+                deadline_ms: requested,
+                ..
+            }) = query;
             let budgets = SharedBudgets {
                 limit,
                 max_bytes,

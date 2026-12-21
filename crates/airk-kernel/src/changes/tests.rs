@@ -7,21 +7,34 @@ use crate::{
     service_execution,
 };
 use airk_core::{
+    agent_assist::document::DocumentRequest,
+    evidence_read::{
+        EvidenceMember, EvidenceMemberPage, EvidenceMemberReply, LineSpan, MemberOperation,
+        MemberOutput, ReadOutput,
+    },
     identity::{Incarnation, RevisionToken, Sha256Digest},
     index_freshness::{
         AttemptOutcome, FailureCode, FolderFreshness, FreshnessCoverage, FreshnessReason as Reason,
         IndexFreshness as State, Reconciliation, RefreshAttempt, RefreshJob, RefreshReceipt,
         SourceAttempt, SourceObservation, WatchEvidence, WatchOpening,
     },
+    location_selection::Location,
+    location_tree::TreeRoot,
+    read_scope::ReadAudience,
+    scoped_reads::MemberSelection,
     service::{ProjectRegistration, WorkerIdentity},
     service_resources::WorkAllowance,
     service_watch::{WatchMark, WatchReading},
     verification::{VerificationBudget, VerificationMode},
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 mod examinations;
@@ -372,6 +385,400 @@ fn a_reply_about_an_earlier_publication_never_borrows_the_newer_ones_check() -> 
         State::Current
     );
     let answer = folder.kernel.publication_freshness(earlier);
+    assert_eq!(
+        (answer.state, answer.reason),
+        (State::Unknown, Some(Reason::ReconciliationInterrupted))
+    );
+    Ok(())
+}
+
+/// The sample of a folder that is watched and at rest after `receipt`.
+fn at_rest(folder: &Folder, receipt: &RefreshReceipt, closed: u8) -> Result<SourceObservation> {
+    Ok(SourceObservation {
+        watch: WatchEvidence::Native,
+        reading: Some(folder.reading(0, closed)?),
+        ..unwatched(succeeded(receipt))
+    })
+}
+
+/// One owner's selection of the whole folder.
+fn authority(folder: &Folder) -> Result<crate::scoped_reads::SelectionReadAuthority> {
+    let mut authority = crate::scoped_reads::tests::fixture(&folder.kernel.root_id());
+    authority.backing = folder.identity.project;
+    folder
+        .kernel
+        .observe_catalog_sources(authority.sources.clone())?;
+    Ok(authority)
+}
+
+fn member(
+    authority: &crate::scoped_reads::SelectionReadAuthority,
+    operation: MemberOperation,
+) -> EvidenceMember {
+    EvidenceMember {
+        audience: ReadAudience::Owner,
+        index_id: authority.index_id,
+        roots: vec![TreeRoot {
+            source_root_id: authority.sources[0].source_root_id,
+            aliases: Vec::new(),
+        }],
+        selection: MemberSelection {
+            index_id: authority.index_id,
+            arms: vec![authority.arms[0].1.clone()],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+        },
+        included: Vec::new(),
+        excluded: Vec::new(),
+        repositories: Vec::new(),
+        refresh: None,
+        operation,
+    }
+}
+
+fn search_alpha() -> Result<MemberOperation> {
+    Ok(MemberOperation::Search {
+        input: serde_json::from_value(serde_json::json!({
+            "query": "alpha", "kind": "definition"
+        }))?,
+        depth: 8,
+    })
+}
+
+fn read_operation(
+    path: &str,
+    lines: Option<LineSpan>,
+    continuation: Option<String>,
+) -> Result<MemberOperation> {
+    let mut request: DocumentRequest = serde_json::from_value(serde_json::json!({"path": path}))?;
+    request.continuation = continuation;
+    Ok(MemberOperation::Read {
+        request,
+        lines,
+        binding: Sha256Digest::from_bytes([9; 32]),
+        payload_bytes: 16 * 1024,
+    })
+}
+
+fn page(kernel: &Kernel, folder: &Folder, member: &EvidenceMember) -> Result<EvidenceMemberPage> {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    match kernel.scoped_evidence_member(folder.identity.project, member, deadline)? {
+        EvidenceMemberReply::Page(page) => Ok(*page),
+        reply => bail!("expected a page, got {reply:?}"),
+    }
+}
+
+/// A member's document comes from the publication of the rest of its reply. The
+/// watcher's board is asked after the member opened its reader and before the
+/// document is read, and that question publishes.
+#[test]
+fn a_document_stays_with_the_publication_of_its_member_read() -> Result<()> {
+    let text = format!("# Long\n\n{}", "One cited paragraph.\n".repeat(1500));
+    let folder = Folder::new(&[("long.md", &text)])?;
+    let authority = authority(&folder)?;
+    let first = folder.run(1, 0)?;
+    let sample = at_rest(&folder, &first, 1)?;
+    let armed = Arc::new(Mutex::new(None::<(u8, &str)>));
+    let (publish, reading) = (armed.clone(), sample.reading);
+    let (publisher, root) = (folder.kernel.clone(), folder.root.clone());
+    let reader = Kernel::open_service_collection(&folder.root, Some(folder.data.clone()), "fresh")?
+        .with_service_freshness(
+            folder.identity,
+            Arc::new(move || {
+                if let Some((id, name)) = publish.lock().unwrap().take() {
+                    std::fs::write(root.join(name), "# Added\n").unwrap();
+                    publisher
+                        .refresh_service_sources(Folder::request(id, 0))
+                        .unwrap();
+                }
+                reading
+            }),
+        )?;
+    reader.observe_service_freshness(folder.identity, Some(sample))?;
+    let reader = reader.with_selection_reads(authority.clone())?;
+    let ask = |continuation: Option<String>| -> Result<_> {
+        let operation = read_operation("long.md", None, continuation)?;
+        let page = page(&reader, &folder, &member(&authority, operation))?;
+        let MemberOutput::Read(output) = page.output else {
+            bail!("a read returns read output");
+        };
+        let ReadOutput::Document(reply) = *output else {
+            bail!("a document returns a document page");
+        };
+        Ok((page.revision, page.freshness.state, reply))
+    };
+    let mut continuation = None;
+    for (id, name) in [(2, "b.md"), (3, "c.md")] {
+        let before = folder.publication()?;
+        *armed.lock().unwrap() = Some((id, name));
+        let (revision, state, reply) = ask(continuation)?;
+        assert!(armed.lock().unwrap().is_none(), "the scan ran");
+        assert_ne!(folder.publication()?, before);
+        assert_eq!((revision, reply.revision), (before, before));
+        assert!(!reply.locations.is_empty());
+        assert_eq!(state, State::Unknown, "another publication replaced it");
+        // The next turn reads a later page of the publication that is now selected.
+        let (revision, _, reply) = ask(None)?;
+        assert_eq!(revision, folder.publication()?);
+        continuation = Some(reply.continuation.context("a later page")?);
+    }
+    Ok(())
+}
+
+/// Why the last attempt failed is in the folder's status and in no reply with
+/// evidence.
+#[test]
+fn a_failed_attempt_is_explained_by_the_status_and_not_beside_evidence() -> Result<()> {
+    let folder = Folder::new(&[
+        ("a.rs", "pub fn alpha() {}\n"),
+        ("notes.md", "# Notes\nKeep receipts.\n"),
+    ])?;
+    let authority = authority(&folder)?;
+    folder.run(1, 0)?;
+    let why = FailureCode::SourceUnavailable;
+    folder.deliver(unwatched(unfinished(2, AttemptOutcome::Failed, Some(why))))?;
+    let whole = folder.kernel.with_selection_reads(authority.clone())?;
+    let lines = Some(LineSpan { start: 1, end: 2 });
+    let at = Location {
+        index_id: authority.index_id,
+        source_root_id: authority.sources[0].source_root_id,
+        path: "a.rs".into(),
+    };
+    for operation in [
+        search_alpha()?,
+        read_operation("a.rs", None, None)?,
+        read_operation("notes.md", lines, None)?,
+        read_operation("notes.md", None, None)?,
+        MemberOperation::Locate {
+            at: vec![at],
+            files: true,
+        },
+    ] {
+        let search = matches!(operation, MemberOperation::Search { .. });
+        let page = page(&whole, &folder, &member(&authority, operation))?;
+        assert_eq!(page.freshness.failure, None, "{page:?}");
+        assert_eq!(page.freshness.state, State::Unknown);
+        if search {
+            // The whole folder was searched, so the reply still says that much.
+            assert_eq!(page.freshness.describes, FreshnessCoverage::Folder);
+            assert_eq!(page.freshness.reason, Some(Reason::ReconciliationFailed));
+        }
+    }
+    let status = folder.expect(State::Unknown, Some(Reason::ReconciliationFailed));
+    assert_eq!(status.failure, Some(why));
+    Ok(())
+}
+
+/// A request keeps the publication that it opened. When another one is
+/// selected before the answer is derived, the evidence stays and the answer is
+/// not `current`, although the job view still shows the first one at rest.
+#[test]
+fn a_member_read_of_a_replaced_publication_is_never_current() -> Result<()> {
+    let folder = Folder::new(&[("a.rs", "pub fn alpha() {}\n")])?;
+    let authority = authority(&folder)?;
+    let first = folder.run(1, 0)?;
+    folder.deliver(at_rest(&folder, &first, 1)?)?;
+    let member = member(&authority, search_alpha()?);
+    let ask = |kernel: &Kernel| -> Result<_> {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let reply = kernel.scoped_evidence_member(folder.identity.project, &member, deadline)?;
+        let EvidenceMemberReply::Page(page) = reply else {
+            bail!("expected a page, got {reply:?}");
+        };
+        let MemberOutput::Search(found) = page.output else {
+            bail!("a search returns search output");
+        };
+        let paths: Vec<_> = found.hits.into_iter().map(|hit| hit.result.path).collect();
+        assert_eq!(paths, ["a.rs"]);
+        Ok((page.revision, page.freshness))
+    };
+    let whole = folder.kernel.with_selection_reads(authority)?;
+    let held = whole.for_scoped_read_request()?;
+    let p1 = first.proof.publication;
+    let (read, derived) = ask(&held)?;
+    assert_eq!((read, derived.state), (p1, State::Current));
+
+    // The answer is derived. What is published now changes neither the answer
+    // nor the evidence that the request goes on to read.
+    std::fs::write(folder.root.join("b.rs"), "pub fn beta() {}\n")?;
+    let second = folder.run(2, 0)?;
+    assert_ne!(second.proof.publication, p1);
+    assert_eq!(derived.state, State::Current);
+    assert_eq!(derived.checked_unix_ms, first.proof.completed_unix_ms);
+
+    // Derived now, for the same evidence and with the same job view.
+    let (read, freshness) = ask(&held)?;
+    assert_eq!(read, p1);
+    assert_eq!(
+        (freshness.state, freshness.reason),
+        (State::Unknown, Some(Reason::ReconciliationInterrupted))
+    );
+    // While the job view shows a running scan, that is the answer.
+    let running = RefreshJob {
+        job_id: job(3),
+        processed: 1,
+        total: None,
+    };
+    folder.deliver(SourceObservation {
+        active: Some(running),
+        ..at_rest(&folder, &first, 1)?
+    })?;
+    let (read, freshness) = ask(&held)?;
+    assert_eq!(read, p1);
+    assert_eq!(
+        (freshness.state, freshness.job),
+        (State::Refreshing, Some(running))
+    );
+    // A read of one file describes a selection. It says no more than that the
+    // evidence for `current` is missing, with the same scan running.
+    let lines = Some(LineSpan { start: 1, end: 1 });
+    let operation = read_operation("a.rs", lines, None)?;
+    let narrowed = page(
+        &held,
+        &folder,
+        &EvidenceMember {
+            operation,
+            ..member.clone()
+        },
+    )?;
+    assert_eq!(narrowed.revision, p1);
+    let freshness = narrowed.freshness;
+    assert_eq!(
+        (freshness.describes, freshness.state, freshness.reason),
+        (
+            FreshnessCoverage::Selection,
+            State::Unknown,
+            Some(Reason::EvidenceUnavailable)
+        )
+    );
+    assert_eq!((freshness.job, freshness.changes), (None, None));
+    // A new request reads the new publication and gets its answer.
+    folder.deliver(at_rest(&folder, &second, 2)?)?;
+    let (read, freshness) = ask(&whole)?;
+    assert_eq!(
+        (read, freshness.state),
+        (second.proof.publication, State::Current)
+    );
+    Ok(())
+}
+
+/// The selected publication is looked at last and as one observation. A batch
+/// that was published after every other input was read counts, and so does a
+/// rebuilt index that is switched in after the look has read the old slot. The
+/// evidence stays that of the first publication.
+#[test]
+fn a_publication_just_before_or_during_the_last_look_is_noticed() -> Result<()> {
+    for at in [super::Look::Inputs, super::Look::Slot] {
+        let folder = Folder::new(&[("a.rs", "pub fn alpha() {}\n")])?;
+        let authority = authority(&folder)?;
+        let first = folder.run(1, 0)?;
+        folder.deliver(at_rest(&folder, &first, 1)?)?;
+        let member = member(&authority, search_alpha()?);
+        let held = folder
+            .kernel
+            .with_selection_reads(authority)?
+            .for_scoped_read_request()?;
+        let before = page(&held, &folder, &member)?;
+        assert_eq!(before.freshness.state, State::Current);
+
+        let (publisher, added) = (folder.kernel.clone(), folder.root.join("b.rs"));
+        let act = move || {
+            std::fs::write(&added, "pub fn alpha() {}\n").unwrap();
+            let request = Folder::request(2, 0);
+            if at == super::Look::Slot {
+                publisher.rebuild_service_for(job(2), request).unwrap();
+            } else {
+                publisher.refresh_service_sources(request).unwrap();
+            }
+        };
+        super::INTERRUPTION.with_borrow_mut(|next| *next = Some((at, Box::new(act))));
+        let after = page(&held, &folder, &member)?;
+        assert!(super::INTERRUPTION.with_borrow(Option::is_none), "it ran");
+        let selected = folder.kernel.refresh_service_snapshot()?;
+        let now = super::revision(selected.current_reader()?.token()?);
+        assert_ne!(now, first.proof.publication);
+        assert_eq!(
+            now.incarnation != first.proof.publication.incarnation,
+            at == super::Look::Slot
+        );
+        assert_eq!(after.revision, first.proof.publication);
+        assert_eq!(
+            serde_json::to_value(&after.output)?,
+            serde_json::to_value(&before.output)?
+        );
+        assert_eq!(
+            (after.freshness.state, after.freshness.reason),
+            (State::Unknown, Some(Reason::ReconciliationInterrupted))
+        );
+    }
+    Ok(())
+}
+
+/// The last look does not wait for a replacement that is being switched in. The
+/// page is delivered while the manifest is held, which it is until the reply is
+/// here, and says that the evidence for `current` is missing.
+#[test]
+fn a_page_is_delivered_while_the_last_look_is_blocked() -> Result<()> {
+    let folder = Folder::new(&[("a.rs", "pub fn alpha() {}\n")])?;
+    let authority = authority(&folder)?;
+    let first = folder.run(1, 0)?;
+    folder.deliver(at_rest(&folder, &first, 1)?)?;
+    let member = member(&authority, search_alpha()?);
+    let held = folder
+        .kernel
+        .with_selection_reads(authority)?
+        .for_scoped_read_request()?;
+    let before = page(&held, &folder, &member)?;
+    let manifest = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(folder.data.join("collections-1.4/fresh/manifest.lock"))?;
+    manifest.try_lock()?;
+    let blocked = page(&held, &folder, &member)?;
+    drop(manifest);
+    assert_eq!(blocked.revision, first.proof.publication);
+    assert_eq!(
+        serde_json::to_value(&blocked.output)?,
+        serde_json::to_value(&before.output)?
+    );
+    assert_eq!(
+        (blocked.freshness.state, blocked.freshness.reason),
+        (State::Unknown, Some(Reason::EvidenceUnavailable))
+    );
+    let after = page(&held, &folder, &member)?;
+    assert_eq!(after.freshness.state, State::Current);
+    Ok(())
+}
+
+/// The selected publication is looked up after everything else, so one that
+/// arrives while the evidence is collected counts.
+#[test]
+fn a_publication_during_the_look_at_the_watcher_is_noticed() -> Result<()> {
+    let folder = Folder::new(&[("a.txt", "alpha\n")])?;
+    let first = folder.run(1, 0)?;
+    let sample = at_rest(&folder, &first, 1)?;
+    let armed = Arc::new(AtomicBool::new(false));
+    let (publish, reading) = (armed.clone(), sample.reading);
+    let (publisher, added) = (folder.kernel.clone(), folder.root.join("b.txt"));
+    let reader = Kernel::open_service_collection(&folder.root, Some(folder.data.clone()), "fresh")?
+        .with_service_freshness(
+            folder.identity,
+            Arc::new(move || {
+                if publish.swap(false, Ordering::SeqCst) {
+                    std::fs::write(&added, "beta\n").unwrap();
+                    publisher
+                        .refresh_service_sources(Folder::request(2, 0))
+                        .unwrap();
+                }
+                reading
+            }),
+        )?;
+    reader.observe_service_freshness(folder.identity, Some(sample))?;
+    assert_eq!(reader.index_freshness().state, State::Current);
+    armed.store(true, Ordering::SeqCst);
+    let answer = reader.index_freshness();
+    assert!(!armed.load(Ordering::SeqCst), "the scan ran");
+    assert_ne!(folder.publication()?, first.proof.publication);
     assert_eq!(
         (answer.state, answer.reason),
         (State::Unknown, Some(Reason::ReconciliationInterrupted))
@@ -990,7 +1397,7 @@ fn a_caller_limited_to_part_of_the_folder_learns_one_bit() -> Result<()> {
     authority.backing = folder.identity.project;
     let index_id = Some(authority.index_id);
     let whole = folder.kernel.with_selection_reads(authority.clone())?;
-    authority.atoms[0].1.path = "public".into();
+    authority.arms[0].1.include.at.path = "public".into();
     let part = folder.kernel.with_selection_reads(authority)?;
 
     let idle = SourceObservation {

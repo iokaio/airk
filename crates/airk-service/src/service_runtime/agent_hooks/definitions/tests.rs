@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::claims::MAX_DOC_BYTES;
+use super::super::search::{decode_reply, fixture as find};
 use super::*;
 use airk_core::agent_assist::hook::line_sha256;
+use airk_core::agent_assist::tools::LimitReached;
 
 const COMMIT: &str = "1234567890abcdef1234567890abcdef12345678";
 const DOC: &str = "docs/terms.md";
@@ -262,16 +264,13 @@ fn over_bound_documents_and_site_counts_deliver_nothing() {
     assert!(check(tree.path(), TERMS, &names).is_none());
 }
 
-fn result(path: &str) -> Value {
-    json!({ "path": path, "line": 1, "kind": "text", "role": "document", "live": "unchecked" })
+fn result(path: &str) -> serde_json::Value {
+    find::hit(path, 1, "text", "documents", None, "matched")
 }
 
-fn search_reply(results: Vec<Value>) -> Value {
-    json!({
-        "schema": FIND_SCHEMA, "query": "widget", "kind": "text", "revision": COMMIT,
-        "outcome": if results.is_empty() { "nothing_found" } else { "found" },
-        "total": results.len(), "dropped": 0, "results": results
-    })
+fn search_reply(results: Vec<serde_json::Value>) -> FindReply {
+    let total = results.len();
+    decode_reply(find::body(results, total, Vec::new()), "widget").unwrap()
 }
 
 #[test]
@@ -285,13 +284,13 @@ fn indexed_markdown_keeps_a_bounded_distinct_list_of_other_documents() {
     ];
     let reply = search_reply(paths.into_iter().map(result).collect());
     assert_eq!(
-        indexed_markdown(reply, DOC, "widget", 32).unwrap(),
+        indexed_markdown(reply, DOC, 32).unwrap(),
         ["docs/a.md", "docs/c.markdown"]
     );
     let reply = search_reply((0..7).map(|n| result(&format!("docs/m{n}.md"))).collect());
-    assert!(indexed_markdown(reply, DOC, "widget", 32).is_none());
+    assert!(indexed_markdown(reply, DOC, 32).is_none());
     assert_eq!(
-        indexed_markdown(search_reply(vec![]), DOC, "widget", 32),
+        indexed_markdown(search_reply(vec![]), DOC, 32),
         Some(vec![])
     );
 }
@@ -299,47 +298,32 @@ fn indexed_markdown_keeps_a_bounded_distinct_list_of_other_documents() {
 #[test]
 fn a_capped_partial_or_unsafe_search_reply_gives_no_documents() {
     let ok = search_reply(vec![result("docs/a.md")]);
-    assert!(indexed_markdown(ok.clone(), DOC, "widget", 32).is_some());
-    for (field, value) in [
-        ("total", json!(2)),
-        ("total", json!(0)),
-        ("dropped", json!(1)),
-        ("limit_reached", json!("size")),
-        ("limit_reached", json!("time")),
-        ("outcome", json!("not_indexed")),
-        ("query", json!("another")),
-    ] {
+    assert!(indexed_markdown(ok.clone(), DOC, 32).is_some());
+    let changes: [fn(&mut FindReply); 6] = [
+        |reply| reply.total = 2,
+        |reply| reply.total = 0,
+        |reply| reply.dropped = 1,
+        |reply| reply.limit_reached = Some(LimitReached::Size),
+        |reply| reply.limit_reached = Some(LimitReached::Time),
+        |reply| reply.outcome = Outcome::NotIndexed,
+    ];
+    for (n, change) in changes.iter().enumerate() {
         let mut reply = ok.clone();
-        reply[field] = value;
-        assert!(
-            indexed_markdown(reply, DOC, "widget", 32).is_none(),
-            "{field}"
-        );
+        change(&mut reply);
+        assert!(indexed_markdown(reply, DOC, 32).is_none(), "change {n}");
     }
     let mut not_indexed = search_reply(vec![]);
-    not_indexed["outcome"] = json!("not_indexed");
-    assert!(indexed_markdown(not_indexed, DOC, "widget", 32).is_none());
+    not_indexed.outcome = Outcome::NotIndexed;
+    assert!(indexed_markdown(not_indexed, DOC, 32).is_none());
     let full_page = search_reply(vec![result("docs/a.md"); 32]);
-    assert!(indexed_markdown(full_page, DOC, "widget", 32).is_none());
+    assert!(indexed_markdown(full_page, DOC, 32).is_none());
     let lower_limit = search_reply(vec![result("docs/a.md"); 16]);
-    assert!(indexed_markdown(lower_limit, DOC, "widget", 16).is_none());
-    let mut missing_total = ok;
-    missing_total.as_object_mut().unwrap().remove("total");
-    assert!(indexed_markdown(missing_total, DOC, "widget", 32).is_none());
-
-    let mut missing_path = result("docs/a.md");
-    missing_path.as_object_mut().unwrap().remove("path");
-    let mut number_path = result("docs/a.md");
-    number_path["path"] = json!(13);
-    for malformed in [
-        missing_path,
-        number_path,
-        result("../b.md"),
-        result("docs/ghp_CANARY0123.md"),
-    ] {
-        let reply = search_reply(vec![result("docs/a.md"), malformed]);
-        assert!(indexed_markdown(reply, DOC, "widget", 32).is_none());
-    }
+    assert!(indexed_markdown(lower_limit, DOC, 16).is_none());
+    // A reply with a path outside the folder is no reply at all.
+    let outside = vec![result("docs/a.md"), result("../b.md")];
+    assert!(decode_reply(find::body(outside, 2, Vec::new()), "widget").is_none());
+    let secret = search_reply(vec![result("docs/a.md"), result("docs/ghp_CANARY0123.md")]);
+    assert!(indexed_markdown(secret, DOC, 32).is_none());
 }
 
 #[test]

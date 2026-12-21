@@ -26,19 +26,18 @@ async fn actual_outer_write_checks_live_nonce_even_when_native_generation_did_no
         issue,
         selection: None,
         identity: Sha256Digest::from_bytes([5; 32]),
-        publication: OnceLock::new(),
     }))?;
     context.retain_source_delivery_guard(Arc::new(SourceDelivery {
         gate: gate.clone(),
         issue,
         selection: Some(selection),
         identity: Sha256Digest::from_bytes([6; 32]),
-        publication: OnceLock::new(),
     }))?;
     let (mut reader, mut raw) = tokio::io::duplex(1);
     let writing = tokio::spawn(async move {
         let mut writer = crate::service_runtime::policy_writer::PolicyWriter {
             inner: &mut raw,
+            started: &Default::default(),
             window: None,
             context: &context,
         };
@@ -92,7 +91,6 @@ async fn ordinary_search_outer_write_refuses_revocation_without_replacing_result
             issue,
             selection: Some(selection),
             identity: Sha256Digest::from_bytes([37; 32]),
-            publication: OnceLock::new(),
         }))?;
         let original_result = ControlResponse::ToolResult {
             result: serde_json::json!({"content":[{"type":"text","text":"complete original source evidence"}],"structuredContent":{"future_original":{"kept":true}}}),
@@ -103,6 +101,7 @@ async fn ordinary_search_outer_write_refuses_revocation_without_replacing_result
         let writing = tokio::spawn(async move {
             let mut writer = crate::service_runtime::policy_writer::PolicyWriter {
                 inner: &mut raw,
+                started: &Default::default(),
                 window: None,
                 context: &context,
             };
@@ -179,7 +178,6 @@ async fn held_window_discloses_source_policy_refusal_before_the_first_byte() -> 
         issue,
         selection: Some(selection),
         identity: selection.scope_identity,
-        publication: OnceLock::new(),
     }))?;
     clock.store(40_000, Ordering::SeqCst);
     read.confirm_delivery().unwrap();
@@ -207,6 +205,7 @@ async fn held_window_discloses_source_policy_refusal_before_the_first_byte() -> 
         &mut writer,
         &context,
         Some(&read),
+        crate::service_runtime::policy_writer::Form::Other,
         &evidence,
         1024,
     )
@@ -257,7 +256,6 @@ async fn a_folder_tree_answer_becomes_the_fixed_refusal_when_access_is_lost() ->
             issue,
             selection: Some(selection),
             identity: selection.scope_identity,
-            publication: OnceLock::new(),
         }))?;
         if lost {
             assert!(gate.revoke_selection(&[selection.grant_nonce])?.is_empty());
@@ -268,6 +266,7 @@ async fn a_folder_tree_answer_becomes_the_fixed_refusal_when_access_is_lost() ->
             &mut writer,
             &context,
             None,
+            crate::service_runtime::policy_writer::Form::Other,
             &response,
             4096,
         )
@@ -280,163 +279,6 @@ async fn a_folder_tree_answer_becomes_the_fixed_refusal_when_access_is_lost() ->
         assert_eq!(&actual, expected);
     }
     Ok(())
-}
-
-/// A real tree page, as the worker builds it, reaches the caller only from
-/// the publication it was read from and while the owner's custody is live. A
-/// publication that moved before its custody refuses the pin, so the page is
-/// never transmitted; a lost selection before the write leaves the fixed
-/// refusal.
-#[tokio::test]
-async fn a_folder_tree_page_is_refused_when_its_publication_or_access_changes_before_the_write()
--> Result<()> {
-    use airk_core::{
-        index_catalog::{IndexId, SourceRootId},
-        location_selection::Location,
-        location_tree::{LocationTreeMember, TreeBuilder, TreeRoot},
-        read_scope::EffectiveArm,
-    };
-    use std::collections::BTreeMap;
-    let index = IndexId::from_identity(Incarnation::from_bytes([51; 16]));
-    let root = SourceRootId::from_identity(Incarnation::from_bytes([52; 16]));
-    let member = LocationTreeMember {
-        index_id: index,
-        roots: vec![TreeRoot {
-            source_root_id: root,
-            aliases: vec![],
-        }],
-        include: vec![EffectiveArm {
-            at: Location {
-                index_id: index,
-                source_root_id: root,
-                path: String::new(),
-            },
-            repository: None,
-        }],
-        exclude: vec![],
-        parent: None,
-        depth: 2,
-        repositories_only: false,
-        limit: 100,
-        max_bytes: 262_144,
-        scope: Sha256Digest::from_bytes([53; 32]),
-        request: Sha256Digest::from_bytes([54; 32]),
-        continuation: None,
-    };
-    let read: RevisionToken = "airk-r1:44444444444444444444444444444444:7:5555555555555555555555555555555555555555555555555555555555555555".parse()?;
-    let newer = RevisionToken {
-        generation: 8,
-        ..read
-    };
-    let unexamined = BTreeMap::new();
-    let mut tree = TreeBuilder::new(&member, &unexamined)?;
-    for path in ["README.md", "docs/guide.md"] {
-        tree.push(path)?;
-    }
-    let reply = member.reply("Private", tree.finish(read, true)?)?;
-    let page = ControlResponse::LocationTree {
-        reply: Box::new(reply),
-    };
-    let fixed = serde_json::json!({"status": "failure", "code": "scoped_read_unavailable"});
-    for change in ["none", "publication", "access"] {
-        let service = Incarnation::from_bytes([55; 16]);
-        let namespace = Incarnation::from_bytes([56; 16]);
-        let gate = NativeCatalogAdmission::new(service, namespace, CatalogRevision::INITIAL, 1)?;
-        let owner = SelectionScopeRef {
-            owner: SelectionOwnerKind::Admin,
-            grant_nonce: Incarnation::from_bytes([57; 16]),
-            service_instance: service,
-            scope_identity: Sha256Digest::from_bytes([58; 32]),
-            catalog_revision: CatalogRevision::INITIAL,
-        };
-        gate.register_selection(&owner)?;
-        let issue = gate.begin_issue(namespace, CatalogRevision::INITIAL)?;
-        let context =
-            ReadAttemptContext::new(Instant::now() + Duration::from_secs(90), Default::default());
-        let delivery = Arc::new(SourceDelivery {
-            gate: gate.clone(),
-            issue,
-            selection: Some(owner),
-            identity: owner.scope_identity,
-            publication: OnceLock::new(),
-        });
-        context.retain_source_delivery_guard(delivery.clone())?;
-        let published = TestIndex::at(read);
-        if change == "publication" {
-            assert!(published.publish(newer));
-        }
-        let pinned = delivery.pin(PublicationPin {
-            revision: read,
-            custody: published.hold(),
-            deadline: Instant::now() + Duration::from_secs(90),
-        });
-        if change == "publication" {
-            assert!(
-                pinned.is_err(),
-                "a page of an earlier publication was pinned"
-            );
-            continue;
-        }
-        pinned?;
-        if change == "access" {
-            assert!(gate.revoke_selection(&[owner.grant_nonce])?.is_empty());
-        }
-        let (mut writer, mut reader) = tokio::io::duplex(1 << 20);
-        crate::service_runtime::policy_writer::write_response(
-            &mut writer,
-            &context,
-            None,
-            &page,
-            1 << 20,
-        )
-        .await?;
-        drop(writer);
-        let actual: serde_json::Value =
-            airk_ipc::endpoint::read_message(&mut reader, Duration::from_secs(5))
-                .await?
-                .context("missing answer frame")?;
-        if change == "none" {
-            assert_eq!(actual, serde_json::to_value(&page)?);
-        } else {
-            assert_eq!(actual, fixed, "{change}");
-        }
-    }
-    Ok(())
-}
-
-/// A folder's index as its writer and its custody see it: a writer publishes
-/// only while no custody is held, as the store's collection writer lock
-/// ensures (`collection::tests::a_held_publication_excludes_writers_and_replacement_but_not_readers`).
-#[derive(Clone)]
-struct TestIndex(Arc<std::sync::Mutex<(Option<RevisionToken>, usize)>>);
-impl TestIndex {
-    fn at(token: RevisionToken) -> Self {
-        Self(Arc::new(std::sync::Mutex::new((Some(token), 0))))
-    }
-    fn hold(&self) -> Box<dyn PublicationCustody> {
-        self.0.lock().unwrap().1 += 1;
-        Box::new(TestCustody(self.clone()))
-    }
-    /// Whether the writer published `token`.
-    fn publish(&self, token: RevisionToken) -> bool {
-        let mut index = self.0.lock().unwrap();
-        if index.1 > 0 {
-            return false;
-        }
-        index.0 = Some(token);
-        true
-    }
-}
-struct TestCustody(TestIndex);
-impl PublicationCustody for TestCustody {
-    fn publication(&self) -> Option<RevisionToken> {
-        self.0.0.lock().unwrap().0
-    }
-}
-impl Drop for TestCustody {
-    fn drop(&mut self) {
-        self.0.0.lock().unwrap().1 -= 1;
-    }
 }
 
 /// Accepts at most eight bytes per write and records every accepted byte. At
@@ -490,18 +332,14 @@ impl tokio::io::AsyncWrite for RecordingWriter {
     }
 }
 
-/// An owner's delivery of one tree page pinned to `read` in `index`.
+/// An owner's delivery of one reply.
 struct OwnerDelivery {
     gate: NativeCatalogAdmission,
     owner: SelectionScopeRef,
     namespace: Incarnation,
     context: ReadAttemptContext,
 }
-fn owner_delivery(
-    index: &TestIndex,
-    read: RevisionToken,
-    context: ReadAttemptContext,
-) -> Result<OwnerDelivery> {
+fn owner_delivery(context: ReadAttemptContext) -> Result<OwnerDelivery> {
     let service = Incarnation::from_bytes([71; 16]);
     let namespace = Incarnation::from_bytes([72; 16]);
     let gate = NativeCatalogAdmission::new(service, namespace, CatalogRevision::INITIAL, 1)?;
@@ -513,19 +351,13 @@ fn owner_delivery(
         catalog_revision: CatalogRevision::INITIAL,
     };
     gate.register_selection(&owner)?;
-    let delivery = SourceDelivery {
+    let delivery = Arc::new(SourceDelivery {
         issue: gate.begin_issue(namespace, CatalogRevision::INITIAL)?,
         gate: gate.clone(),
         selection: Some(owner),
         identity: owner.scope_identity,
-        publication: OnceLock::new(),
-    };
-    delivery.pin(PublicationPin {
-        revision: read,
-        custody: index.hold(),
-        deadline: context.deadline(),
-    })?;
-    context.retain_source_delivery_guard(Arc::new(delivery))?;
+    });
+    context.retain_source_delivery_guard(delivery)?;
     Ok(OwnerDelivery {
         gate,
         owner,
@@ -540,35 +372,29 @@ fn tree_page() -> ControlResponse {
     }
 }
 
-/// The custody of the page's publication covers every write. A writer that
-/// tries to publish at the first or at the final write boundary is refused
-/// and the whole page arrives. A lost selection, or another catalog change,
-/// at a boundary ends the reply there: the buffer holds exactly the bytes
+/// Access is checked at every write. A lost selection, or another catalog
+/// change, before the first accepted byte leaves only the fixed refusal. At a
+/// later boundary it ends the reply there: the buffer holds exactly the bytes
 /// accepted before it, and nothing of the write that was waiting.
 #[tokio::test]
-async fn custody_covers_every_write_and_a_loss_ends_the_reply_at_its_boundary() -> Result<()> {
-    let read: RevisionToken = "airk-r1:44444444444444444444444444444444:7:5555555555555555555555555555555555555555555555555555555555555555".parse()?;
-    let newer = RevisionToken {
-        generation: 8,
-        ..read
-    };
+async fn lost_access_ends_the_reply_at_the_write_that_was_waiting() -> Result<()> {
     let page = tree_page();
     let mut frame = Vec::new();
     crate::local_ipc::write_message_limited(&mut frame, &page, Duration::from_secs(5), 4096)
         .await?;
+    let refused = refusal_frame(&ControlResponse::Failure {
+        code: "scoped_read_unavailable".into(),
+    })
+    .await?;
     let deadline = || Instant::now() + Duration::from_secs(90);
     // The writes of an undisturbed reply: their sizes set the boundaries.
-    let index = TestIndex::at(read);
-    let delivery = owner_delivery(
-        &index,
-        read,
-        ReadAttemptContext::new(deadline(), Default::default()),
-    )?;
+    let delivery = owner_delivery(ReadAttemptContext::new(deadline(), Default::default()))?;
     let mut writer = RecordingWriter::new(None);
     crate::service_runtime::policy_writer::write_response(
         &mut writer,
         &delivery.context,
         None,
+        crate::service_runtime::policy_writer::Form::Other,
         &page,
         4096,
     )
@@ -579,18 +405,13 @@ async fn custody_covers_every_write_and_a_loss_ends_the_reply_at_its_boundary() 
     drop(delivery);
     let last = sizes.len() - 1;
     for boundary in [0, last] {
-        for event in ["publish", "revoke", "catalog"] {
-            let index = TestIndex::at(read);
+        for event in ["revoke", "catalog"] {
             let OwnerDelivery {
                 gate,
                 owner,
                 namespace,
                 context,
-            } = owner_delivery(
-                &index,
-                read,
-                ReadAttemptContext::new(deadline(), Default::default()),
-            )?;
+            } = owner_delivery(ReadAttemptContext::new(deadline(), Default::default()))?;
             let (parked, waker) = tokio::sync::oneshot::channel();
             let mut writer = RecordingWriter::new(Some((boundary, parked)));
             let accepted = writer.accepted.clone();
@@ -600,6 +421,7 @@ async fn custody_covers_every_write_and_a_loss_ends_the_reply_at_its_boundary() 
                     &mut writer,
                     &context,
                     None,
+                    crate::service_runtime::policy_writer::Form::Other,
                     &page,
                     4096,
                 )
@@ -607,7 +429,6 @@ async fn custody_covers_every_write_and_a_loss_ends_the_reply_at_its_boundary() 
             });
             let waker = waker.await?;
             match event {
-                "publish" => assert!(!index.publish(newer), "published under custody"),
                 "revoke" => assert!(gate.revoke_selection(&[owner.grant_nonce])?.is_empty()),
                 _ => {
                     let request = airk_core::catalog_management::CatalogRequest {
@@ -633,11 +454,9 @@ async fn custody_covers_every_write_and_a_loss_ends_the_reply_at_its_boundary() 
             waker.wake();
             let written = writing.await?;
             let accepted = accepted.lock().unwrap().clone();
-            if event == "publish" {
+            if boundary == 0 {
                 written?;
-                assert_eq!(accepted, frame, "{event} at write {boundary}");
-                // The writer publishes once the reply and its custody are gone.
-                assert!(index.publish(newer));
+                assert_eq!(accepted, refused, "{event} before the first byte");
             } else {
                 assert!(written.is_err(), "{event} at write {boundary}");
                 let before: usize = sizes[..boundary].iter().sum();
@@ -648,13 +467,123 @@ async fn custody_covers_every_write_and_a_loss_ends_the_reply_at_its_boundary() 
     Ok(())
 }
 
+/// The bytes of one reply as the transport writes them.
+async fn refusal_frame(response: &ControlResponse) -> Result<Vec<u8>> {
+    let mut frame = Vec::new();
+    crate::local_ipc::write_message_limited(
+        &mut frame,
+        response,
+        Duration::from_secs(5),
+        64 * 1024,
+    )
+    .await?;
+    Ok(frame)
+}
+
+/// A read with no window whose custody is gone before its reply starts is
+/// answered with the fixed refusal alone, in the reply form of its method: an
+/// Open or Project tool result, the first chunk of a stored Admin reply, a
+/// refusal that was decided from evidence, and an evidence page.
+#[tokio::test]
+async fn a_reply_that_may_no_longer_start_is_the_fixed_refusal_of_its_form() -> Result<()> {
+    use airk_core::evidence_read::EvidenceRefused;
+    let private = "private-evidence-row";
+    let untyped = ControlResponse::Failure {
+        code: "scoped_read_unavailable".into(),
+    };
+    let typed = |code: EvidenceRefused| ControlResponse::EvidenceReadFailed {
+        error: Box::new(code.error()),
+    };
+    let mut located = EvidenceRefused::LocationNotFound.error();
+    located.message = private.into();
+    let replies = || {
+        [
+            (
+                ControlResponse::ToolResult {
+                    result: serde_json::json!({"structuredContent": {"path": private}}),
+                },
+                refusal_frame(&untyped),
+            ),
+            (
+                ControlResponse::AdminNativeChunk {
+                    chunk: airk_core::native_admin::NativeAdminChunk {
+                        http_status: 200,
+                        total_bytes: private.len() as u64 * 2,
+                        offset: 0,
+                        data: private.into(),
+                        done: false,
+                    },
+                },
+                refusal_frame(&untyped),
+            ),
+        ]
+    };
+    for (reply, refused) in replies() {
+        let delivery = owner_delivery(ReadAttemptContext::new(
+            Instant::now() + Duration::from_secs(90),
+            Default::default(),
+        ))?;
+        assert!(
+            delivery
+                .gate
+                .revoke_selection(&[delivery.owner.grant_nonce])?
+                .is_empty()
+        );
+        let mut writer = RecordingWriter::new(None);
+        crate::service_runtime::policy_writer::write_response(
+            &mut writer,
+            &delivery.context,
+            None,
+            crate::service_runtime::policy_writer::Form::Other,
+            &reply,
+            64 * 1024,
+        )
+        .await?;
+        let refused = refused.await?;
+        assert_eq!(*writer.accepted.lock().unwrap(), refused);
+    }
+    // The evidence method keeps its own form, for a lost read and for one
+    // whose own deadline passed.
+    for (revoked, code) in [
+        (true, EvidenceRefused::ScopedReadUnavailable),
+        (false, EvidenceRefused::ReadAttemptExpired),
+    ] {
+        let delivery = owner_delivery(ReadAttemptContext::new(
+            Instant::now() + Duration::from_secs(90),
+            Default::default(),
+        ))?;
+        let context = if revoked {
+            let nonces = [delivery.owner.grant_nonce];
+            assert!(delivery.gate.revoke_selection(&nonces)?.is_empty());
+            delivery.context.clone()
+        } else {
+            delivery.context.narrowed(Instant::now())
+        };
+        let mut writer = RecordingWriter::new(None);
+        crate::service_runtime::policy_writer::write_response(
+            &mut writer,
+            &context,
+            None,
+            crate::service_runtime::policy_writer::Form::Evidence,
+            &ControlResponse::EvidenceReadFailed {
+                error: Box::new(located.clone()),
+            },
+            64 * 1024,
+        )
+        .await?;
+        let refused = refusal_frame(&typed(code)).await?;
+        assert_eq!(*writer.accepted.lock().unwrap(), refused);
+    }
+    Ok(())
+}
+
 /// The read's configured deadline ends the reply through the real writer: a
 /// reply that the caller stops taking after its first write ends at the
 /// deadline with only that write accepted, before the transport's own
-/// five-second write limit. A page whose deadline has passed is never pinned.
+/// five-second write limit. Nothing of a reply whose deadline has passed is
+/// written.
 #[tokio::test]
 async fn the_configured_deadline_ends_the_reply_through_the_real_writer() -> Result<()> {
-    let read: RevisionToken = "airk-r1:44444444444444444444444444444444:7:5555555555555555555555555555555555555555555555555555555555555555".parse()?;
     let page = tree_page();
     let mut frame = Vec::new();
     crate::local_ipc::write_message_limited(&mut frame, &page, Duration::from_secs(5), 4096)
@@ -663,8 +592,7 @@ async fn the_configured_deadline_ends_the_reply_through_the_real_writer() -> Res
     let context =
         ReadAttemptContext::new(Instant::now() + Duration::from_secs(90), Default::default())
             .narrowed(Instant::now() + Duration::from_secs(2));
-    let index = TestIndex::at(read);
-    let delivery = owner_delivery(&index, read, context)?;
+    let delivery = owner_delivery(context)?;
     let (parked, waker) = tokio::sync::oneshot::channel();
     let mut writer = RecordingWriter::new(Some((1, parked)));
     let accepted = writer.accepted.clone();
@@ -672,6 +600,7 @@ async fn the_configured_deadline_ends_the_reply_through_the_real_writer() -> Res
         &mut writer,
         &delivery.context,
         None,
+        crate::service_runtime::policy_writer::Form::Other,
         &page,
         4096,
     )
@@ -679,18 +608,206 @@ async fn the_configured_deadline_ends_the_reply_through_the_real_writer() -> Res
     .err()
     .context("a stalled reply outlived the read deadline")?;
     assert!(
-        format!("{error:#}").contains("original native delivery deadline exhausted"),
+        // The woken writer checks the deadline itself, before the timeout does.
+        format!("{error:#}").contains("original native delivery deadline or cancellation"),
         "{error:#}"
     );
     // The writer parked at its second write and was never woken.
     drop(waker.await?);
     assert_eq!(*accepted.lock().unwrap(), frame[..8]);
-    drop(delivery);
-    // A page whose read deadline has passed is never pinned, so nothing of
-    // it can be transmitted.
-    let passed =
-        ReadAttemptContext::new(Instant::now() + Duration::from_secs(90), Default::default())
-            .narrowed(Instant::now());
-    assert!(owner_delivery(&TestIndex::at(read), read, passed).is_err());
+    let late = delivery.context.narrowed(Instant::now());
+    let mut writer = RecordingWriter::new(None);
+    let written = crate::service_runtime::policy_writer::write_response(
+        &mut writer,
+        &late,
+        None,
+        crate::service_runtime::policy_writer::Form::Other,
+        &page,
+        4096,
+    )
+    .await;
+    assert!(written.is_err() && writer.accepted.lock().unwrap().is_empty());
+    Ok(())
+}
+
+/// A Find whose caller takes nothing of its reply until the operation's time
+/// limit is answered with the typed expiry in the tool shape, and not with the
+/// late reply. Any other tool's channel closes there.
+#[tokio::test]
+async fn a_find_reply_that_never_started_ends_as_its_typed_expiry() -> Result<()> {
+    use crate::service_runtime::policy_writer::{Form, write_response};
+    let reply = ControlResponse::ToolResult {
+        result: serde_json::json!({"isError": true, "structuredContent": {
+            "error": {"code": "invalid_arguments"}}}),
+    };
+    let expired = refusal_frame(&ControlResponse::ToolResult {
+        result: crate::service_runtime::evidence_read::tool_failure(
+            &airk_core::evidence_read::EvidenceRefused::ReadAttemptExpired.error(),
+        ),
+    })
+    .await?;
+    let method = |tool: &str| -> Result<airk_core::service::ControlMethod> {
+        Ok(serde_json::from_value(serde_json::json!({"tools_call": {
+            "tool": tool, "arguments": {}, "selection": "unselected",
+            "response_mode": "full", "usage_client": "unknown"}}))?)
+    };
+    for (tool, typed) in [("find_code", true), ("airk_search", false)] {
+        // The operation ends first, long before the transport's own attempt.
+        let context =
+            ReadAttemptContext::new(Instant::now() + Duration::from_secs(90), Default::default())
+                .narrowed(Instant::now() + Duration::from_millis(300));
+        let (parked, waker) = tokio::sync::oneshot::channel();
+        let mut writer = RecordingWriter::new(Some((0, parked)));
+        let accepted = writer.accepted.clone();
+        let written = write_response(
+            &mut writer,
+            &context,
+            None,
+            Form::of_method(&method(tool)?),
+            &reply,
+            64 * 1024,
+        )
+        .await;
+        drop(waker.await?);
+        assert_eq!(written.is_ok(), typed, "{tool}: {written:?}");
+        let accepted = accepted.lock().unwrap().clone();
+        assert_eq!(accepted, if typed { expired.clone() } else { Vec::new() });
+    }
+    Ok(())
+}
+
+/// The first chunk of a native Admin Find or Read that waits past its own limit
+/// is the fixed Admin reply. A later chunk is not replaced: its channel closes.
+#[tokio::test]
+async fn an_admin_chunk_that_waits_too_long_is_its_expiry_only_as_the_first() -> Result<()> {
+    use crate::service_runtime::policy_writer::{Form, write_response};
+    let chunk = |offset: u64, data: &[u8], done: bool| airk_core::native_admin::NativeAdminChunk {
+        http_status: 200,
+        total_bytes: offset + data.len() as u64 + u64::from(!done),
+        offset,
+        data: data.to_vec(),
+        done,
+    };
+    let expiry = chunk(0, b"the fixed expiry", true);
+    let frame = refusal_frame(&ControlResponse::AdminNativeChunk {
+        chunk: expiry.clone(),
+    })
+    .await?;
+    for (offset, form, expected) in [
+        (0, Form::AdminEvidence(expiry), Some(frame)),
+        (64 * 1024, Form::Other, None),
+    ] {
+        let context =
+            ReadAttemptContext::new(Instant::now() + Duration::from_secs(90), Default::default())
+                .narrowed(Instant::now() + Duration::from_millis(300));
+        let (parked, waker) = tokio::sync::oneshot::channel();
+        let mut writer = RecordingWriter::new(Some((0, parked)));
+        let accepted = writer.accepted.clone();
+        let written = write_response(
+            &mut writer,
+            &context,
+            None,
+            form,
+            &ControlResponse::AdminNativeChunk {
+                chunk: chunk(offset, b"evidence", false),
+            },
+            64 * 1024,
+        )
+        .await;
+        drop(waker.await?);
+        assert_eq!(written.is_ok(), expected.is_some(), "{written:?}");
+        let accepted = accepted.lock().unwrap().clone();
+        assert_eq!(accepted, expected.unwrap_or_default());
+    }
+    Ok(())
+}
+
+/// An evidence reply under a window grant that backs its reader: it is
+/// transmitted while the grant is live, whatever becomes of the reader alone.
+#[tokio::test]
+async fn an_evidence_reply_needs_the_grant_that_backs_its_reader() -> Result<()> {
+    let reply: airk_core::evidence_read::EvidenceReadReply = serde_json::from_value(
+        serde_json::json!({
+            "status": {
+                "scope": "group:Payouts",
+                "members": [],
+                "selection": {"include": []},
+                "coverage": "partial",
+                "coverage_gaps": [{"reason": "member_unavailable",
+                    "index_id": "idx_29292929292929292929292929292929"}],
+                "index_freshness": "unknown"
+            },
+            "result": {"op": "search", "output": {"results": [], "total": {"kind": "at_least", "count": 0}}},
+            "context": {"scope": "0d".repeat(32), "publications": []}
+        }),
+    )?;
+    let page = ControlResponse::EvidenceRead {
+        reply: Box::new(reply),
+    };
+    let fixed = serde_json::json!({
+        "status": "evidence_read_failed",
+        "error": {
+            "code": "scoped_read_unavailable",
+            "message": "read is outside the installed authority or cannot be safely scoped",
+            "retryable": false
+        }
+    });
+    for change in ["none", "grant", "reader"] {
+        let service = Incarnation::from_bytes([81; 16]);
+        let namespace = Incarnation::from_bytes([82; 16]);
+        let gate = NativeCatalogAdmission::new(service, namespace, CatalogRevision::INITIAL, 1)?;
+        let window = SelectionScopeRef {
+            owner: SelectionOwnerKind::Window,
+            grant_nonce: Incarnation::from_bytes([83; 16]),
+            service_instance: service,
+            scope_identity: Sha256Digest::from_bytes([84; 32]),
+            catalog_revision: CatalogRevision::INITIAL,
+        };
+        gate.register_selection(&window)?;
+        let reader = SelectionScopeRef {
+            owner: SelectionOwnerKind::Agent,
+            grant_nonce: Incarnation::from_bytes([85; 16]),
+            ..window
+        };
+        gate.register_owner_read(&reader, &window)?;
+        let context =
+            ReadAttemptContext::new(Instant::now() + Duration::from_secs(90), Default::default());
+        context.retain_source_delivery_guard(Arc::new(SourceDelivery {
+            gate: gate.clone(),
+            issue: gate.begin_issue(namespace, CatalogRevision::INITIAL)?,
+            selection: Some(window),
+            identity: window.scope_identity,
+        }))?;
+        match change {
+            "grant" => {
+                gate.revoke_selection(&[window.grant_nonce])?;
+            }
+            // The reader alone ending does not take the grant's reply.
+            "reader" => {
+                gate.revoke_selection(&[reader.grant_nonce])?;
+            }
+            _ => {}
+        }
+        let (mut writer, mut stream) = tokio::io::duplex(1 << 20);
+        crate::service_runtime::policy_writer::write_response(
+            &mut writer,
+            &context,
+            None,
+            crate::service_runtime::policy_writer::Form::Evidence,
+            &page,
+            1 << 20,
+        )
+        .await?;
+        drop(writer);
+        let actual: serde_json::Value =
+            airk_ipc::endpoint::read_message(&mut stream, Duration::from_secs(5))
+                .await?
+                .context("missing answer frame")?;
+        if change == "grant" {
+            assert_eq!(actual, fixed, "{change}");
+        } else {
+            assert_eq!(actual, serde_json::to_value(&page)?, "{change}");
+        }
+    }
     Ok(())
 }

@@ -299,7 +299,6 @@ mod tests {
     #[test]
     fn compact_original_document_locations_and_observations_survive() -> Result<()> {
         for location in [
-            json!({"Page":{"number":4}}),
             json!({"Block":{"number":7}}),
             json!({"TableRow":{"table":2,"row":3}}),
             json!({"WorksheetRow":{"sheet":"Costs","row":9}}),

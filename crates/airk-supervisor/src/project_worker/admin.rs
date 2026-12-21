@@ -44,6 +44,7 @@ pub(super) fn validate_request(purpose: SessionPurpose, request: &protocol::Quer
         Some(
             airk_core::native_reads::NativeRead::AgentCode(_)
                 | airk_core::native_reads::NativeRead::LocationTree(_)
+                | airk_core::native_reads::NativeRead::EvidenceRead(_)
         )
     ) {
         ensure!(
@@ -72,6 +73,14 @@ pub(super) fn validate_native_allocations(
         ensure!(
             agent.allocation.index_id == authority.index_id && request.read_attempt.is_some(),
             "agent code allocation does not match the installed index"
+        );
+    }
+    if let Some(airk_core::native_reads::NativeRead::EvidenceRead(member)) = &request.native {
+        let authority = authority.context("an evidence read requires installed index authority")?;
+        authority.validate()?;
+        ensure!(
+            member.index_id == authority.index_id && request.read_attempt.is_some(),
+            "the evidence read does not match the installed index"
         );
     }
     if let Some(airk_core::native_reads::NativeRead::LocationTree(member)) = &request.native {

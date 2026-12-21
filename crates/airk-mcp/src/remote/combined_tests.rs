@@ -2,10 +2,11 @@
 //! Complete native handler bodies through the actual MCP and public adapters.
 use super::*;
 use airk_core::{
-    combined_reads::{MemberAvailability, QuerySelection, SharedBudgets},
+    combined_reads::{GrantedArms, MemberAvailability, QuerySelection, SharedBudgets},
     identity::{Incarnation, Sha256Digest},
     index_catalog::*,
-    scoped_reads::SourceDescriptor,
+    location_selection::Location,
+    scoped_reads::{ReadArm, SourceDescriptor},
     service::ProjectRegistration,
 };
 use airk_kernel::{
@@ -121,17 +122,17 @@ async fn publish_pair() -> anyhow::Result<PublishedPair> {
         SourceRootId::from_identity(id(5)),
         SourceRootId::from_identity(id(6)),
     ];
-    let member = |project_id, index_id, source_root_id, path: &str| GrantedMembership {
-        membership: Membership {
-            project_id,
+    let member = |project_id, index_id, source_root_id, path: &str| GrantedArms {
+        project_id,
+        index_id,
+        revision: CatalogRevision::INITIAL,
+        arms: vec![ReadArm::below(Location {
             index_id,
-            revision: CatalogRevision::INITIAL,
-            scope: vec![ScopeAtom {
-                source_root_id,
-                kind: PathScope::Subtree,
-                path: path.into(),
-            }],
-        },
+            source_root_id,
+            path: path.into(),
+        })],
+        exclude: Vec::new(),
+        withheld: Vec::new(),
         source_revision: CatalogRevision::INITIAL,
         policy_epoch: 0,
         policy_digest: None,
@@ -187,10 +188,10 @@ async fn publish_pair() -> anyhow::Result<PublishedPair> {
         first_binding.get_or_insert_with(|| backing.to_string());
         let granted = memberships
             .iter()
-            .filter(|granted| granted.membership.index_id == indexes[n])
+            .filter(|granted| granted.index_id == indexes[n])
             .collect::<Vec<_>>();
         let kernel = kernel.with_selection_reads(SelectionReadAuthority {
-            schema: 1,
+            schema: 2,
             backing,
             index_id: indexes[n],
             project_ids: resolved.members[n].project_ids(),
@@ -201,19 +202,22 @@ async fn publish_pair() -> anyhow::Result<PublishedPair> {
                 scope_identity: observed.scope_identity,
                 catalog_revision: observed.catalog_revision,
             },
-            atoms: granted
+            arms: granted
                 .iter()
                 .flat_map(|granted| {
                     granted
-                        .membership
-                        .scope
+                        .arms
                         .iter()
-                        .map(|atom| (granted.membership.project_id, atom.clone()))
+                        .map(|arm| (granted.project_id, arm.clone()))
                 })
                 .collect(),
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: Sha256Digest::from_bytes([13; 32]),
             membership_revisions: granted
                 .iter()
-                .map(|granted| (granted.membership.project_id, granted.membership.revision))
+                .map(|granted| (granted.project_id, granted.revision))
                 .collect(),
             source_revision: CatalogRevision::INITIAL,
             policy_epoch: 0,
@@ -485,11 +489,20 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
 /// only the second worker's observation. Cold startup, clocks and worker admission
 /// have their own integration cases.
 #[tokio::test]
-async fn frozen_find_observations_preserve_exact_results_through_native_and_framed_mcp()
+async fn frozen_related_observations_preserve_exact_results_through_native_and_framed_mcp()
 -> anyhow::Result<()> {
     use airk_core::combined_reads::agent_evidence::{AgentCodeMemberRead, AgentCodeOperation};
     use airk_kernel::combined_reads::{AgentMemberInput, compose_agent};
 
+    // Related locations are read on request only, once their setting is on.
+    let settings = tempfile::tempdir()?;
+    let file = settings
+        .path()
+        .join(airk_core::agent_assist::settings::SETTINGS_FILE);
+    std::fs::write(&file, r#"{"tools.related.enabled": true}"#)?;
+    airk_core::agent_assist::settings::install(Arc::new(
+        airk_core::agent_assist::settings::Store::new(file),
+    ));
     let pair = publish_pair().await?;
     let published = compose(&pair.request, pair.inputs.clone())?;
     let mut reads = Vec::new();
@@ -498,10 +511,11 @@ async fn frozen_find_observations_preserve_exact_results_through_native_and_fram
             .current()
             .unwrap();
         let range = json!({"start":2, "end":2});
-        let reply = json!({"result":{"schema":"airk.agent.find/1","query":"MarkerApi",
-            "kind":"definition","revision":proof.token.to_string(),"outcome":"found",
-            "total":1,"dropped":0,"results":[{"path":"public/api/a.rs","line":2,"range":range,
-                "kind":"definition","role":"source","live":"current"}]},
+        let reply = json!({"result":{"schema":"airk.agent.related/1","purpose":"change",
+            "revision":proof.token.to_string(),"outcome":"found","locations":[{
+                "path":"public/api/a.rs","range":range,"role":"definition","file_role":"source",
+                "why":"The definition.","basis":"fact","live":"current"}],
+            "more":0,"order":"rule","dropped":0},
             "projection":{"publication":proof,"scope_fingerprint":pair.request.authority,
                 "sources":input.sources},"indexed_ranges":[range],"source_check_limited":false});
         reads.push(serde_json::from_value::<AgentCodeMemberRead>(reply)?);
@@ -592,7 +606,7 @@ async fn frozen_find_observations_preserve_exact_results_through_native_and_fram
                 elapsed_ms: None,
             })
             .collect();
-        let result = compose_agent(&request, AgentCodeOperation::FindCode, inputs)?;
+        let result = compose_agent(&request, AgentCodeOperation::RelatedCode, inputs)?;
         let body = serde_json::to_value(&result)?;
         assert_eq!(body["members"][0]["outcome"], "complete", "{script}");
         assert_eq!(body["members"][1]["outcome"], second_outcome, "{script}");
@@ -633,7 +647,7 @@ async fn frozen_find_observations_preserve_exact_results_through_native_and_fram
                     json!(published.publication_vector.members[i].current().unwrap()),
                     "{script}"
                 );
-                assert_eq!(member["result"]["results"][0]["path"], "public/api/a.rs");
+                assert_eq!(member["result"]["locations"][0]["path"], "public/api/a.rs");
             }
         }
         let evidence = &body["agent_evidence"];
@@ -654,11 +668,12 @@ async fn frozen_find_observations_preserve_exact_results_through_native_and_fram
         let mut envelope = crate::unified::success(body);
         envelope["isError"] = json!(outer_error.is_some());
         let backend = Retained::new(&pair.selection, envelope.clone());
-        let args = json!({"query":"MarkerApi","kind":"definition","response_mode":"full"})
+        let args = json!({"target":"MarkerApi","response_mode":"full"})
             .as_object()
             .unwrap()
             .clone();
-        let direct = call_observed(backend.as_ref(), "airk_find_code".into(), args.clone()).await?;
+        let direct =
+            call_observed(backend.as_ref(), "airk_related_code".into(), args.clone()).await?;
         assert_eq!(direct, envelope, "{script} direct");
         let bridge = ReadSessionFactory::default().session(
             backend.clone(),
@@ -673,14 +688,14 @@ async fn frozen_find_observations_preserve_exact_results_through_native_and_fram
             async { Ok::<_, anyhow::Error>(bridge.serve(server_io).await?) }
         )?;
         let reply = client
-            .call_tool(CallToolRequestParams::new("find_code").with_arguments(args.clone()))
+            .call_tool(CallToolRequestParams::new("related_code").with_arguments(args.clone()))
             .await?;
         assert_eq!(serde_json::to_value(reply)?, envelope, "{script} MCP");
         assert_eq!(
             *backend.arguments.lock().unwrap(),
             vec![
-                ("airk_find_code".to_owned(), args.clone()),
-                ("airk_find_code".to_owned(), args)
+                ("airk_related_code".to_owned(), args.clone()),
+                ("airk_related_code".to_owned(), args)
             ]
         );
         client.close().await?;
@@ -726,8 +741,8 @@ async fn assert_cancellation_before_delivery(published: Value) -> anyhow::Result
         observed: events,
     });
     let canceled = CancellationToken::new();
-    let context = ReadAttemptContext::for_tool("airk_find_code", canceled.clone());
-    let args = json!({"query":"MarkerApi","response_mode":"full"})
+    let context = ReadAttemptContext::for_tool("airk_related_code", canceled.clone());
+    let args = json!({"target":"MarkerApi","response_mode":"full"})
         .as_object()
         .unwrap()
         .clone();
@@ -736,7 +751,7 @@ async fn assert_cancellation_before_delivery(published: Value) -> anyhow::Result
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         let direct = call_observed_with_context(
             backend.as_ref(),
-            "airk_find_code".into(),
+            "airk_related_code".into(),
             args.clone(),
             context,
         );
@@ -764,7 +779,7 @@ async fn assert_cancellation_before_delivery(published: Value) -> anyhow::Result
             async { Ok::<_, anyhow::Error>(bridge.serve(server_io).await?) }
         )?;
         let request =
-            CallToolRequest::new(CallToolRequestParams::new("find_code").with_arguments(args));
+            CallToolRequest::new(CallToolRequestParams::new("related_code").with_arguments(args));
         let handle = client
             .send_request_with_option(request.into(), PeerRequestOptions::no_options())
             .await?;

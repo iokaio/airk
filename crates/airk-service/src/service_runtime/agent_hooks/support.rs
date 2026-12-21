@@ -36,13 +36,10 @@ use super::render::{
     CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
 };
 use super::text::{OperandKind, TextFormat, structural_spans};
-use super::{
-    Context, HookReason, HookReply, Wording, admit_after_read, generated, read_within, tool_reply,
-};
+use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated, read_within};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
-use airk_core::agent_assist::{hook::Observation, settings::AssistSettings, tools::FIND_SCHEMA};
+use airk_core::agent_assist::{hook::Observation, settings::AssistSettings, tools::FindKind};
 use airk_core::identity::framed_digest;
-use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -646,15 +643,9 @@ fn render(
 
 /// The Markdown files, other than the one read, that a text search of the index returned, split
 /// into those internal by path (excluded unread) and the remaining candidates. No hit is dropped.
-fn indexed_markdown(reply: &Value, read: &str) -> (Vec<String>, usize) {
+fn indexed_markdown(reply: &super::search::FindReply, read: &str) -> (Vec<String>, usize) {
     let mut found: Vec<String> = Vec::new();
-    for path in reply
-        .get("results")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item.get("path")?.as_str())
-    {
+    for path in reply.results.iter().map(|item| item.path.as_str()) {
         if path != read
             && is_prose(path)
             && safe_path(path)
@@ -718,20 +709,13 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         .clone();
     let (extra, unread_internal) = match &term {
         Some(term) => {
-            let mut arguments = Map::new();
-            arguments.insert("query".into(), json!(term));
-            arguments.insert("kind".into(), json!("text"));
-            arguments.insert("limit".into(), json!(SEARCH_LIMIT));
-            if let Some(profile) = &cx.profile {
-                arguments.insert("assist_profile".into(), json!(profile));
-            }
-            arguments.insert("assist_hook".into(), json!(false));
+            let arguments = super::search::find_arguments(term, FindKind::Text, SEARCH_LIMIT);
             let remaining = cutoff.saturating_duration_since(Instant::now());
             let Ok(Some(response)) = job
                 .search(Box::pin(read_within(
                     cx,
                     index,
-                    "airk_find_code",
+                    super::search::TOOL,
                     arguments,
                     remaining,
                 )))
@@ -739,7 +723,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
             else {
                 return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
             };
-            let Some(reply) = tool_reply(&response, FIND_SCHEMA) else {
+            let Some(reply) = super::search::find_reply(&response, term) else {
                 return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
             };
             indexed_markdown(&reply, &read)

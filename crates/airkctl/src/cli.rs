@@ -3102,6 +3102,16 @@ fn call_resolved(
     )
 }
 
+/// The response mode one tool call asks for. Find has only its full reply and
+/// refuses another mode, so the console's terse default is not sent for it.
+fn response_mode(tool: &str, full: bool) -> ToolResponseMode {
+    if full || matches!(tool, "find_code" | "airk_find_code") {
+        ToolResponseMode::Full
+    } else {
+        ToolResponseMode::Terse
+    }
+}
+
 fn call_resolved_at(
     cx: &mut Context,
     control: ServiceControl,
@@ -3120,11 +3130,10 @@ fn call_resolved_at(
         ToolSelection::Unselected | ToolSelection::Project { .. } | ToolSelection::Open { .. }
     ) && matches!(tool.as_str(), "airk_help" | "help");
     let range_guidance = read_range_guidance(&tool, &arguments);
-    let response_mode = if cx.io.full_responses || !matches!(projection, ReadProjection::Legacy) {
-        ToolResponseMode::Full
-    } else {
-        ToolResponseMode::Terse
-    };
+    let response_mode = response_mode(
+        &tool,
+        cx.io.full_responses || !matches!(projection, ReadProjection::Legacy),
+    );
     let routed = matches!(selection, ToolSelection::Window { .. });
     let legacy_read =
         matches!(selection, ToolSelection::Project { .. }) && needs_read_scope_guidance(&tool);

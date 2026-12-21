@@ -588,7 +588,7 @@ mod tests {
         let project = QueryProjectId::from_identity(Incarnation::from_bytes([5; 16]));
         let source = SourceRootId::from_identity(Incarnation::from_bytes([6; 16]));
         let authority = SelectionReadAuthority {
-            schema: 1,
+            schema: 2,
             backing: identity.project,
             index_id,
             project_ids: vec![project],
@@ -599,14 +599,18 @@ mod tests {
                 scope_identity: Sha256Digest::from_bytes([0x33; 32]),
                 catalog_revision: CatalogRevision::INITIAL,
             },
-            atoms: vec![(
+            arms: vec![(
                 project,
-                ScopeAtom {
+                airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                    index_id,
                     source_root_id: source,
-                    kind: PathScope::Subtree,
                     path: String::new(),
-                },
+                }),
             )],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
             sources: vec![SourceDescriptor {
                 source_root_id: source,
                 original_root: root.into(),
@@ -659,10 +663,12 @@ mod tests {
         let mut scope = selection.selection;
         scope.owner = airk_core::scoped_reads::SelectionOwnerKind::Agent;
         let authority = OpenReadAuthority {
-            schema: 1,
+            schema: OpenReadAuthority::SCHEMA,
             backing: identity.project,
             index_id: selection.index_id,
             selection: scope,
+            member: selection.member().expect("a valid selection member"),
+            scope: selection.scope,
             sources: selection.sources,
             source_revision: CatalogRevision::INITIAL,
             policy_epoch: 0,

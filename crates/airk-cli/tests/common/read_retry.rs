@@ -47,6 +47,15 @@ pub fn classify(envelope: &Value) -> Option<Retry> {
             return None;
         }
         (hint.get("retry_after_ms")?.as_u64()?, false, true)
+    } else if let Some("publication_busy" | "selection_busy") =
+        hint.pointer("/error/code").and_then(Value::as_str)
+    {
+        // Find and Read refuse a busy storage in their own typed error.
+        let error = &hint["error"];
+        if hint.as_object()?.len() != 1 || error["retryable"] != true {
+            return None;
+        }
+        (error["retry_after_ms"].as_u64()?, false, true)
     } else {
         let error = hint.get("error")?;
         let fresh = match error.get("code")?.as_str()? {

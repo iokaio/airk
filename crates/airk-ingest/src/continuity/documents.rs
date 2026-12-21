@@ -36,7 +36,6 @@ fn category(location: &DocumentLocation) -> &'static str {
     match location {
         DocumentLocation::Lines { .. } => "paragraph",
         DocumentLocation::Block { .. } => "paragraph",
-        DocumentLocation::Page { .. } => "page",
         DocumentLocation::Slide { .. } => "slide",
         DocumentLocation::TableRow { .. } => "table_row",
         DocumentLocation::WorksheetRow { .. } => "worksheet_row",
@@ -947,9 +946,8 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn native_page_slide_table_and_sheet_coordinates_are_preserved() -> Result<()> {
+    fn native_slide_table_and_sheet_coordinates_are_preserved() -> Result<()> {
         for location in [
-            DocumentLocation::Page { number: 3 },
             DocumentLocation::Slide { number: 2 },
             DocumentLocation::Block { number: 8 },
             DocumentLocation::TableRow { table: 2, row: 4 },

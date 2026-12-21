@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The folder tree that a selection applies to, one page at a time.
 //!
-//! The service resolves the base and the caller's spelling. The index worker
-//! then builds one page from the published files of one pinned publication, so
-//! the page, its total and its token describe the same snapshot. Nothing here
-//! opens a source directory.
+//! The service resolves the base and the caller's spelling with the shared
+//! resolver. The index worker of each selected folder then builds that
+//! folder's part from the published files of one pinned publication, and
+//! [`TreeRead`] joins the parts into one page. Nothing here opens a source
+//! directory.
 use crate::{
-    evidence_report::{CoverageGap, CoverageState, MAX_COVERAGE_GAPS, ReadStatus, SelectedMember},
+    evidence_report::{CoverageGap, MAX_COVERAGE_GAPS, ReadStatus},
     group_rules::{contains, path_contains},
     identity::{RevisionToken, Sha256Digest},
-    index_catalog::{IndexId, MAX_LABEL_BYTES, MAX_SOURCE_ROOTS, SourceRootId, unique_bounded},
-    location_selection::{
-        Location, LocationArm, LocationMode, LocationRequest, LocationSelector, LocationSet,
-    },
+    index_catalog::{IndexId, MAX_SOURCE_ROOTS, SourceRootId, unique_bounded},
+    location_selection::{Location, LocationRequest, LocationSelector},
     read_attempt::ReadAttemptBudget,
     read_continuation::{self, ContinuationRefused, ReadLimits},
-    read_scope::{EffectiveArm, EvidenceBase, MemberPublication},
+    read_scope::{EffectiveArm, EvidenceBase},
     repository_boundaries::SourceBoundaries,
     result_page::ResultTotal,
 };
@@ -25,6 +24,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
 };
+
+mod assembly;
+pub use assembly::{TreeAnswer, TreeCursor, TreeRead, TreeShare};
 
 /// The version name that a tree page binds in its token.
 pub const TREE_VERSION: &str = "airk.location-tree/1";
@@ -38,8 +40,14 @@ pub const TREE_TIME_MS: u64 = 120_000;
 pub const TREE_BYTES: u64 = 256 * 1024;
 pub const MAX_TREE_BYTES: u64 = 1024 * 1024;
 const MIN_TREE_BYTES: u64 = 16 * 1024;
-/// Distinct directories one read keeps before it stops counting.
-pub const MAX_TREE_DIRECTORIES: usize = 262_144;
+/// Distinct directories one read counts over all its folders before it stops.
+pub const MAX_TREE_DIRECTORIES: u32 = 262_144;
+/// Gaps that one read names over all its folders. The rest of the bound is for
+/// the size, time and restricted gaps.
+pub const MAX_NAMED_TREE_GAPS: u32 = MAX_COVERAGE_GAPS as u32 - 3;
+/// One folder's named gaps use at most this part of its byte limit, so rows
+/// always have room beside them.
+const NAMED_GAP_SHARE: u64 = 4;
 
 /// What shapes the sequence of rows. This is the operation input that the
 /// request digest binds.
@@ -198,6 +206,7 @@ pub struct LocationRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocationTreeReply {
+    #[serde(deserialize_with = "crate::evidence_report::tree_status")]
     pub status: ReadStatus,
     pub rows: Vec<LocationRow>,
     pub total: ResultTotal,
@@ -217,8 +226,6 @@ pub enum TreeRefused {
     RepositoryNotFound,
     RepositoryUnresolved,
     SelectionEmpty,
-    /// A folder qualifier names another folder.
-    ScopeNameUnknown,
     ContinuationInvalid,
     ContinuationMismatch,
     StaleContinuation,
@@ -232,7 +239,6 @@ impl TreeRefused {
             Self::RepositoryNotFound => "repository_not_found",
             Self::RepositoryUnresolved => "repository_unresolved",
             Self::SelectionEmpty => "selection_empty",
-            Self::ScopeNameUnknown => "scope_name_unknown",
             Self::ContinuationInvalid => ContinuationRefused::Invalid.code(),
             Self::ContinuationMismatch => ContinuationRefused::Mismatch.code(),
             Self::StaleContinuation => ContinuationRefused::Stale.code(),
@@ -267,7 +273,7 @@ pub struct TreeRoot {
 }
 
 impl TreeRoot {
-    fn spell(&self, path: &str) -> String {
+    pub fn spell(&self, path: &str) -> String {
         match (self.aliases.first(), path.is_empty()) {
             (None, true) => ".".into(),
             (None, false) => path.into(),
@@ -280,7 +286,7 @@ impl TreeRoot {
 /// The root and root-relative path of one indexed spelling. A primary path
 /// that starts with a registered alias cannot exist, because the alias form is
 /// reserved.
-fn split<'a>(roots: &'a [TreeRoot], spelled: &'a str) -> Option<(&'a TreeRoot, &'a str)> {
+pub fn split<'a>(roots: &'a [TreeRoot], spelled: &'a str) -> Option<(&'a TreeRoot, &'a str)> {
     if let Some(aliased) = spelled.strip_prefix('@') {
         let (alias, path) = aliased.split_once('/').unwrap_or((aliased, ""));
         if let Some(root) = roots
@@ -296,185 +302,66 @@ fn split<'a>(roots: &'a [TreeRoot], spelled: &'a str) -> Option<(&'a TreeRoot, &
         .map(|root| (root, if spelled == "." { "" } else { spelled }))
 }
 
-/// Resolve what the caller typed against the one folder of the base.
-pub struct TreeFolder<'a> {
-    pub index_id: IndexId,
-    pub name: &'a str,
-    pub roots: &'a [TreeRoot],
-}
-
-impl TreeFolder<'_> {
-    pub fn locate(&self, selector: &LocationSelector) -> Result<Location, TreeRefused> {
-        if selector
-            .folder
-            .as_deref()
-            .is_some_and(|folder| folder != self.name && folder != self.index_id.to_string())
-        {
-            return Err(TreeRefused::ScopeNameUnknown);
-        }
-        let (root, path) =
-            split(self.roots, &selector.path).ok_or(TreeRefused::LocationNotFound)?;
-        Ok(Location {
-            index_id: self.index_id,
-            source_root_id: root.source_root_id,
-            path: path.into(),
-        })
-    }
-
-    /// The effective inclusions and the requested exclusions, sorted.
-    pub fn narrow(
-        &self,
-        request: &LocationRequest,
-    ) -> Result<(Vec<EffectiveArm>, Vec<Location>), TreeRefused> {
-        let include: BTreeSet<_> = match &request.include {
-            None => self
-                .roots
-                .iter()
-                .map(|root| EffectiveArm {
-                    at: Location {
-                        index_id: self.index_id,
-                        source_root_id: root.source_root_id,
-                        path: String::new(),
-                    },
-                    repository: None,
-                })
-                .collect(),
-            Some(include) => include
-                .iter()
-                .map(|row| {
-                    let at = self.locate(&row.at)?;
-                    Ok(EffectiveArm {
-                        repository: (row.mode == LocationMode::Repository).then(|| at.clone()),
-                        at,
-                    })
-                })
-                .collect::<Result<_, TreeRefused>>()?,
-        };
-        let exclude: BTreeSet<_> = request
-            .exclude
-            .iter()
-            .map(|selector| self.locate(selector))
-            .collect::<Result<_, _>>()?;
-        Ok((include.into_iter().collect(), exclude.into_iter().collect()))
-    }
-}
-
-impl LocationTreeMember {
-    /// The reply to the caller, with the scope that the page covers.
-    /// It is refused when its encoding exceeds `max_bytes`.
-    pub fn reply(&self, folder: &str, page: LocationTreePage) -> Result<LocationTreeReply> {
-        ensure!(
-            page.rows.len() <= self.limit as usize
-                && page.rows.iter().all(|row| row.at.index_id == self.index_id),
-            "invalid native location tree page"
-        );
-        let reply = self.envelope(folder, page);
-        ensure!(
-            serde_json::to_vec(&reply)?.len() as u64 <= self.max_bytes,
-            TreeRefused::Limits
-        );
-        Ok(reply)
-    }
-
-    fn envelope(&self, folder: &str, page: LocationTreePage) -> LocationTreeReply {
-        LocationTreeReply {
-            status: ReadStatus {
-                scope: format!("folder:{folder}"),
-                members: vec![SelectedMember {
-                    index_id: self.index_id,
-                    name: folder.into(),
-                    revision: page.revision,
-                }],
-                selection: LocationSet {
-                    include: self
-                        .include
-                        .iter()
-                        .map(|arm| LocationArm {
-                            at: arm.at.clone(),
-                            mode: if arm.repository.is_some() {
-                                LocationMode::Repository
-                            } else {
-                                LocationMode::Subtree
-                            },
-                        })
-                        .collect(),
-                    exclude: self.exclude.clone(),
-                },
-                coverage: if page.gaps.is_empty() {
-                    CoverageState::Complete
-                } else {
-                    CoverageState::Partial
-                },
-                coverage_gaps: page.gaps,
-            },
-            rows: page.rows,
-            total: page.total,
-            continuation: page.continuation,
-        }
-    }
-}
-
-/// What the service sends to the index worker of one folder. It carries stable
-/// positions only, and the worker holds the installed read authority.
+/// What the service sends to the index worker of one selected folder. It
+/// carries stable positions only, and the worker holds the installed read
+/// authority. The page token stays with the service, because its state covers
+/// every selected folder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocationTreeMember {
     pub index_id: IndexId,
     /// In the order that the tree shows them, with the primary root first.
     pub roots: Vec<TreeRoot>,
+    /// What this read selects here: the base arms narrowed by the request.
     pub include: Vec<EffectiveArm>,
+    /// Saved and requested exclusions.
     pub exclude: Vec<Location>,
+    /// The locations the caller typed, each of which must hold a published
+    /// path. An arm of a group rule is not one of them.
+    pub required: Vec<Location>,
+    /// The repositories the caller typed, which must be settled.
+    pub repositories: Vec<Location>,
     pub parent: Option<Location>,
     pub depth: u32,
     pub repositories_only: bool,
+    /// Rows of this folder that earlier pages showed.
+    pub position: u32,
+    /// Rows wanted. Zero asks only for the total and the gaps.
     pub limit: u32,
+    /// The rows and the named gaps of this part stay within this size.
     pub max_bytes: u64,
-    pub scope: Sha256Digest,
-    pub request: Sha256Digest,
-    pub continuation: Option<String>,
+    /// Distinct directories this folder may count.
+    pub directories: u32,
+    /// Gaps this folder may name.
+    pub gaps: u32,
 }
 
-impl LocationTreeMember {
-    /// The refusal for a folder that has no current publication. A resumed
-    /// request is judged by its token against the state without one, so a
-    /// folder that lost its publication answers with a stale token.
-    pub fn unpublished(&self) -> Result<TreeRefused> {
-        let Some(token) = &self.continuation else {
-            return Ok(TreeRefused::LocationNotFound);
-        };
-        let state = read_continuation::state_digest(
-            &self.scope,
-            &[MemberPublication {
-                index_id: self.index_id,
-                revision: None,
-            }],
-            &[TREE_VERSION],
-        )?;
-        Ok(
-            match read_continuation::resume(token, &self.request, &state, u32::MAX) {
-                Err(refused) => refused.into(),
-                // No page without a publication issues a token.
-                Ok(_) => ContinuationRefused::Stale.into(),
-            },
-        )
-    }
-}
-
+/// One folder's part of a page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocationTreePage {
     pub revision: RevisionToken,
+    /// The rows after `position`, up to the limit and the size.
     pub rows: Vec<LocationRow>,
+    /// Every row this folder has, on this page or not.
     pub total: ResultTotal,
     pub gaps: Vec<CoverageGap>,
-    pub continuation: Option<String>,
+    /// At least one published file lies in the selection.
+    pub selected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", content = "value", rename_all = "snake_case")]
 pub enum LocationTreeMemberReply {
     Page(LocationTreePage),
-    Refused(TreeRefused),
+    /// The revision comes along, because a changed publication makes a page
+    /// token stale before this refusal counts.
+    Refused {
+        revision: RevisionToken,
+        code: TreeRefused,
+    },
+    /// This folder has no current publication.
+    Unpublished,
 }
 
 /// Rows sort by root, then by path component. `None` sorts a parent before
@@ -487,19 +374,37 @@ struct Seen {
     children: bool,
 }
 
-/// Builds one page from the published paths, given in any order.
+/// Add the directories of one file, from the top. False at the first one over
+/// `bound`, and none after it is looked at.
+fn admit(
+    rows: &mut BTreeMap<RowKey, Seen>,
+    bound: usize,
+    directories: impl Iterator<Item = (RowKey, Seen)>,
+) -> bool {
+    for (key, found) in directories {
+        if let Some(seen) = rows.get_mut(&key) {
+            seen.children |= found.children;
+        } else if rows.len() < bound {
+            rows.insert(key, found);
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// Builds one part from the published paths, given in any order.
 pub struct TreeBuilder<'a> {
     member: &'a LocationTreeMember,
     boundaries: &'a BTreeMap<SourceRootId, SourceBoundaries>,
     starts: Vec<Location>,
-    /// The included and excluded locations that no published path matched yet.
+    /// The typed locations that no published path matched yet.
     unmatched: BTreeSet<&'a Location>,
     parent_seen: bool,
     selected: bool,
     rows: BTreeMap<RowKey, Seen>,
     full: bool,
-    /// A repository arm that the current rosters do not settle. It is reported
-    /// after the token, which a changed publication makes stale first.
+    /// A typed repository that the current rosters do not settle.
     refused: Option<TreeRefused>,
     /// Whether the caller may learn of a directory, by its indexed spelling.
     /// Rows come from published files that the read already allows; gap names
@@ -527,16 +432,19 @@ impl<'a> TreeBuilder<'a> {
                 && !member.include.is_empty()
                 && member.include.iter().all(|arm| own(&arm.at))
                 && member.exclude.iter().all(own)
+                && member.required.iter().all(own)
+                && member.repositories.iter().all(own)
                 && member.parent.as_ref().is_none_or(own)
-                && (1..=MAX_TREE_ROWS).contains(&member.limit)
+                && member.limit <= MAX_TREE_ROWS
+                && member.directories <= MAX_TREE_DIRECTORIES
+                && member.gaps <= MAX_NAMED_TREE_GAPS
                 && (1..=MAX_TREE_DEPTH).contains(&member.depth)
                 && (MIN_TREE_BYTES..=MAX_TREE_BYTES).contains(&member.max_bytes),
             "invalid native location tree request"
         );
         let refused = member
-            .include
+            .repositories
             .iter()
-            .filter_map(|arm| arm.repository.as_ref())
             .find_map(|repository| settled(repository, boundaries).err());
         let starts = match &member.parent {
             Some(parent) => vec![parent.clone()],
@@ -560,12 +468,7 @@ impl<'a> TreeBuilder<'a> {
             member,
             boundaries,
             starts,
-            unmatched: member
-                .include
-                .iter()
-                .map(|arm| &arm.at)
-                .chain(&member.exclude)
-                .collect(),
+            unmatched: member.required.iter().collect(),
             parent_seen: member.parent.is_none(),
             selected: false,
             rows: BTreeMap::new(),
@@ -583,8 +486,12 @@ impl<'a> TreeBuilder<'a> {
         self
     }
 
-    /// Add one published file by its indexed spelling.
+    /// Add one published file by its indexed spelling. Once the part is
+    /// [`Self::full`], nothing more is added.
     pub fn push(&mut self, published: &str) -> Result<()> {
+        if self.full {
+            return Ok(());
+        }
         let Some((root, path)) = split(&self.member.roots, published) else {
             return Ok(());
         };
@@ -626,96 +533,68 @@ impl<'a> TreeBuilder<'a> {
             }
             let base = components(&start.path);
             let parts = components(directory);
-            for length in base.len()..=parts.len() {
-                let level = u32::try_from(length - base.len())?;
-                if level == 0 && self.member.parent.is_some() {
-                    continue;
+            let member = self.member;
+            let directories = (base.len()..=parts.len()).filter_map(|length| {
+                let level = u32::try_from(length - base.len()).unwrap_or(u32::MAX);
+                if level == 0 && member.parent.is_some() {
+                    return None;
                 }
-                let shown = if self.member.repositories_only {
+                let shown = if member.repositories_only {
                     repository(boundaries, &parts[..length].join("/"))
                 } else {
-                    level <= self.member.depth
+                    level <= member.depth
                 };
-                if !shown {
-                    continue;
-                }
-                let key = (
-                    position,
-                    parts[..length]
-                        .iter()
-                        .map(|part| part.to_string())
-                        .collect(),
-                );
                 let children = length < parts.len();
-                if let Some(seen) = self.rows.get_mut(&key) {
-                    seen.children |= children;
-                } else if self.rows.len() < MAX_TREE_DIRECTORIES {
-                    self.rows.insert(key, Seen { level, children });
-                } else {
-                    self.full = true;
-                }
+                shown.then(|| {
+                    let names = parts[..length].iter().map(|part| part.to_string());
+                    ((position, names.collect()), Seen { level, children })
+                })
+            });
+            if !admit(&mut self.rows, member.directories as usize, directories) {
+                self.full = true;
+                return Ok(());
             }
         }
         Ok(())
     }
 
+    /// Whether the directory bound is reached. Nothing after it can be
+    /// counted, so the caller stops reading paths.
+    pub fn full(&self) -> bool {
+        self.full
+    }
+
     /// `complete` is false when the caller stopped early because time ran out.
-    ///
-    /// A resumed request checks its token's version, request and state before
-    /// anything that the current rows decide, so a changed publication is a
-    /// stale token rather than a missing location.
-    pub fn finish(self, revision: RevisionToken, complete: bool) -> Result<LocationTreePage> {
-        let state = read_continuation::state_digest(
-            &self.member.scope,
-            &[MemberPublication {
-                index_id: self.member.index_id,
-                revision: Some(revision),
-            }],
-            &[TREE_VERSION],
-        )?;
-        let resumed = self
-            .member
-            .continuation
-            .as_deref()
-            .map(|token| {
-                read_continuation::resume(token, &self.member.request, &state, u32::MAX)
-                    .map_err(TreeRefused::from)
-            })
-            .transpose()?;
-        if let Some(refused) = self.refused {
-            return Err(refused.into());
-        }
-        if complete {
-            ensure!(self.unmatched.is_empty(), TreeRefused::LocationNotFound);
-            ensure!(self.selected, TreeRefused::SelectionEmpty);
-            ensure!(self.parent_seen, TreeRefused::LocationNotFound);
-        }
-        let count = self.rows.len();
+    /// A part that is [`Self::full`] stopped early for its size, and neither
+    /// one proves that a location is missing.
+    pub fn finish(
+        self,
+        revision: RevisionToken,
+        complete: bool,
+    ) -> Result<LocationTreeMemberReply> {
         let settled = complete && !self.full;
-        let first = match resumed {
-            None => 0,
-            // A token is issued only when more rows follow it.
-            Some(position) if settled => {
-                let position = usize::try_from(position)?;
-                ensure!(
-                    position < count,
-                    TreeRefused::from(ContinuationRefused::Invalid)
-                );
-                position
-            }
-            // A read that stopped early has no proved order of rows, so it
-            // shows none after a token.
-            Some(_) => count,
-        };
+        let missing =
+            settled && (!self.unmatched.is_empty() || (self.selected && !self.parent_seen));
+        if let Some(code) = self
+            .refused
+            .or(missing.then_some(TreeRefused::LocationNotFound))
+        {
+            return Ok(LocationTreeMemberReply::Refused { revision, code });
+        }
         let (uncertain, restricted) = self.uncertain();
         let mut gaps = BTreeSet::new();
+        let mut bytes = 0;
         for at in &uncertain {
-            // Room for the size, time and restricted gaps.
-            if gaps.len() == MAX_COVERAGE_GAPS - 3 {
+            let gap = CoverageGap::RepositoryUncertain { at: at.clone() };
+            let size = serde_json::to_vec(&gap)?.len() as u64 + 1;
+            if gaps.len() == self.member.gaps as usize
+                || bytes + size > self.member.max_bytes / NAMED_GAP_SHARE
+            {
                 gaps.insert(CoverageGap::SizeBudget {});
                 break;
             }
-            gaps.insert(CoverageGap::RepositoryUncertain { at: at.clone() });
+            bytes += size;
+            gaps.insert(gap);
         }
         if restricted {
             gaps.insert(CoverageGap::Restricted {});
@@ -726,84 +605,34 @@ impl<'a> TreeBuilder<'a> {
         if self.full {
             gaps.insert(CoverageGap::SizeBudget {});
         }
-        let total = if settled {
-            ResultTotal::Exact {
-                count: count as u64,
-            }
-        } else {
-            ResultTotal::AtLeast {
-                count: count as u64,
-            }
-        };
-        // The whole reply fits `max_bytes`: the rows get what the rest of it,
-        // with the longest folder name and a token, leaves.
-        let room = |gaps: &BTreeSet<CoverageGap>| -> Result<Option<u64>> {
-            let mut reserved = gaps.clone();
-            reserved.insert(CoverageGap::SizeBudget {});
-            let skeleton = LocationTreePage {
-                revision,
-                rows: Vec::new(),
-                total,
-                gaps: reserved.into_iter().collect(),
-                continuation: Some(read_continuation::issue(&self.member.request, &state, 1)?),
-            };
-            let name = "\"".repeat(MAX_LABEL_BYTES);
-            let envelope = serde_json::to_vec(&self.member.envelope(&name, skeleton))?.len();
-            Ok(self.member.max_bytes.checked_sub(envelope as u64))
-        };
-        let fill = |room: u64| -> Result<Vec<LocationRow>> {
-            let mut bytes = 0;
-            let mut rows = Vec::new();
-            for (key, seen) in self.rows.iter().skip(first) {
+        let count = self.rows.len() as u64;
+        let mut rows = Vec::new();
+        // A read that stopped early has no proved order of rows, so it shows
+        // none after an earlier page.
+        if settled || self.member.position == 0 {
+            for (key, seen) in self.rows.iter().skip(self.member.position as usize) {
                 if rows.len() == self.member.limit as usize {
                     break;
                 }
                 let row = self.row(key, *seen, &uncertain);
                 bytes += serde_json::to_vec(&row)?.len() as u64 + 1;
-                if bytes > room {
+                if bytes > self.member.max_bytes {
                     break;
                 }
                 rows.push(row);
             }
-            Ok(rows)
-        };
-        // Named gaps are the detail that gives way: when the rest of the reply
-        // leaves no room for a row, they become one size gap.
-        let detailed = |gaps: &BTreeSet<CoverageGap>| {
-            gaps.iter()
-                .any(|gap| matches!(gap, CoverageGap::RepositoryUncertain { .. }))
-        };
-        let reduce = |gaps: &mut BTreeSet<CoverageGap>| {
-            gaps.retain(|gap| !matches!(gap, CoverageGap::RepositoryUncertain { .. }));
-            gaps.insert(CoverageGap::SizeBudget {});
-        };
-        let mut rows = match room(&gaps)? {
-            Some(room) => fill(room)?,
-            None => Vec::new(),
-        };
-        if rows.is_empty() && (first < count || room(&gaps)?.is_none()) && detailed(&gaps) {
-            reduce(&mut gaps);
-            rows = fill(room(&gaps)?.ok_or(TreeRefused::Limits)?)?;
         }
-        ensure!(room(&gaps)?.is_some(), TreeRefused::Limits);
-        if rows.is_empty() && first < count {
-            // Not one row fits beside the rest of the reply. The page is
-            // partial and has no token, so a resumed read cannot repeat it.
-            gaps.insert(CoverageGap::SizeBudget {});
-        }
-        let end = first + rows.len();
-        Ok(LocationTreePage {
+        Ok(LocationTreeMemberReply::Page(LocationTreePage {
             revision,
-            total,
-            gaps: gaps.into_iter().collect(),
-            // A token only follows a page that moved the position forward.
-            continuation: (settled && !rows.is_empty() && end < count)
-                .then(|| {
-                    read_continuation::issue(&self.member.request, &state, u32::try_from(end)?)
-                })
-                .transpose()?,
             rows,
-        })
+            total: if settled {
+                ResultTotal::Exact { count }
+            } else {
+                ResultTotal::AtLeast { count }
+            },
+            gaps: gaps.into_iter().collect(),
+            selected: self.selected,
+        }))
     }
 
     fn row(

@@ -557,5 +557,8 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
 export function generatedEvidence(value: unknown): AgentEvidence | undefined {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
     const evidence = value as Partial<AgentEvidence>;
-    return evidence.schema === 'airk.combined.agent-evidence/1' && evidence.operation === 'find_code' && Array.isArray(evidence.members) ? evidence as AgentEvidence : undefined;
+    // The former combined Find reply. The service now answers Find with
+    // `airk.agent.find/2`, which T13 reads here instead.
+    const operation: string | undefined = evidence.operation;
+    return evidence.schema === 'airk.combined.agent-evidence/1' && operation === 'find_code' && Array.isArray(evidence.members) ? evidence as AgentEvidence : undefined;
 }

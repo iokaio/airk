@@ -802,47 +802,44 @@ impl Collection {
         let gate = Gate::shared(&store)?;
         Ok(Selection { store, _gate: gate })
     }
-    /// Hold the publication that this collection serves now. Until the result
-    /// is dropped no writer of the collection can publish, and no replacement
-    /// can switch its slot; readers are not excluded. The locks are taken in
-    /// the order of [`Self::with_selected_writer`]: the manifest, shared, then
-    /// the collection writer. Neither is waited for beyond the manifest's
-    /// short handoff: a writer that holds the collection refuses this with
-    /// [`crate::current::CurrentGateContention::Applying`], and a replacement
-    /// with [`SelectionContention`].
-    pub fn hold_publication(&self) -> Result<HeldPublication> {
-        let manifest =
-            retry_manifest_lock(|| super::acquire_shared_file(&self.directory, "manifest.lock"))?;
-        let store = self.context_store(self.slot(self.manifest()?.active))?;
-        let writer = store.existing_writer_exclusion().map_err(|error| {
-            if error.chain().any(|cause| {
-                matches!(
-                    cause.downcast_ref(),
-                    Some(std::fs::TryLockError::WouldBlock)
-                )
-            }) {
-                error.context(crate::current::CurrentGateContention::Applying)
-            } else {
-                error
-            }
-        })?;
-        let token = match store.current_scope(&self.owner.root, &self.owner.collection)? {
-            Some(scope) => {
-                let token = store.current_read(&scope)?.token()?;
-                Some(airk_core::identity::RevisionToken {
-                    incarnation: token.incarnation,
-                    generation: token.sequence,
-                    revision: token.digest,
-                })
-            }
-            None => None,
-        };
-        Ok(HeldPublication {
-            _writer: writer,
-            _manifest: manifest,
-            token,
-        })
+    /// The publication that a new request would read now, or `None` when a
+    /// replacement switched the slot during this look. `between` runs after the
+    /// slot was read and before its token is.
+    ///
+    /// The look never waits. Each reading of the slot takes the manifest lock
+    /// once, shared, and lets it go; nothing is held while the token is read
+    /// except the slot's own object lease, which only defers its removal. A
+    /// lock or a database that is busy is an error for the caller to report.
+    pub fn look_at_selected(&self, between: impl FnOnce()) -> Result<Option<CurrentToken>> {
+        self.look_with(
+            || super::acquire_shared_file(&self.directory, "manifest.lock"),
+            between,
+        )
     }
+
+    fn look_with(
+        &self,
+        mut acquire: impl FnMut() -> Result<super::OwnershipFile>,
+        between: impl FnOnce(),
+    ) -> Result<Option<CurrentToken>> {
+        let mut active = || {
+            let _lock = acquire()?;
+            Ok::<_, anyhow::Error>(self.manifest()?.active)
+        };
+        let slot = active()?;
+        between();
+        let token = (|| {
+            let store = self.context_store(self.slot(slot))?;
+            let _gate = Gate::shared_existing(&store)?;
+            store.plain_token_nowait(&self.owner.root, &self.owner.collection)
+        })();
+        // A slot that was replaced says nothing, whatever its token was.
+        if active()? != slot {
+            return Ok(None);
+        }
+        token.map(Some)
+    }
+
     pub(crate) fn select_existing_locked(&self) -> Result<ExistingSelection> {
         self.select_existing(false)?
             .context("existing publication selection missing")
@@ -1292,21 +1289,6 @@ pub fn copy_settings(
         destination.sync_all()?;
     }
     Ok(settings_id(&settings))
-}
-
-/// A publication held by [`Collection::hold_publication`]. Dropping it
-/// releases the writer, then the manifest.
-pub struct HeldPublication {
-    _writer: crate::ExistingWriterExclusion,
-    _manifest: super::OwnershipFile,
-    token: Option<airk_core::identity::RevisionToken>,
-}
-impl HeldPublication {
-    /// The held publication, or `None` before the first one. It cannot change
-    /// while this is held.
-    pub fn token(&self) -> Option<airk_core::identity::RevisionToken> {
-        self.token
-    }
 }
 
 /// Retains selection replacement exclusion through a short owning control commit.

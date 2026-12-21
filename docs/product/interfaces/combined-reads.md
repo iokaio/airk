@@ -153,20 +153,27 @@ captured session.
 
 ## Workbench Find and Related
 
-Combined `find_code` and `related_code` retain the native result of each
+`find_code` reads every selected index at once and returns one ranked list.
+Each result names its index, registered root, path and indexed revision, and
+the reply states its coverage and the freshness of each index. When more
+results follow, its `continuation` gets the next page of the same request.
+A change to the selection or to an index ends the sequence with
+`stale_continuation`, so pages never mix two states.
+
+Combined `related_code` retains the native result of each
 index. Qualified evidence ties a returned location to its index, registered
 root, source-relative path and indexed revision. Live relocation carries
 its own range. Two indexes can deliver the same relative path from distinct
 roots without merging their evidence. A relative target that could name
 more than one admitted source requires its qualified origin.
 
-Every admitted index has a coverage disposition and its original result or
-error. Report mode can deliver available evidence alongside an unavailable
+In a Related read, every admitted index has a coverage disposition and its
+original result or error. Report mode can deliver available evidence alongside an unavailable
 member. Require mode identifies the unavailable member in a typed failure.
 A selector outside the authorized catalog is refused during admission.
 When a cutoff or an unavailable member leaves the result incomplete, the
-agent result reports that continuation is unavailable. Find and Related
-accept no cursor.
+agent result reports that continuation is unavailable. Related
+accepts no cursor.
 
 A Workbench conversation keeps its captured read scope as the active file
 changes. Its intended write folder and any observed client enforcement are
@@ -184,6 +191,7 @@ Catalog control resolves membership once per index in each snapshot. Window and 
 | CLI and MCP reads, Workbench reads, and reads under an Admin selection | The service admits the caller and selects the open or Window/Admin backend. Both use the same combined invocation. [Service admission](../../../crates/airk-service/src/service_runtime/tools_call.rs) · [Invocation](../../../crates/airk-frontend/src/combined_frontend/invocation.rs) |
 | Selection discovery, Workbench plans and saved-source verification | The backend resolves the catalog snapshot, serves discovery, and runs each plan step under its captured selection. The verification callback receives that selection and snapshot. [Snapshot builders](../../../crates/airk-frontend/src/combined_frontend/snapshot.rs) · [Discovery, plans and verification](../../../crates/airk-frontend/src/combined_frontend.rs) |
 | Member reads and resumed pages | The executor applies the original budgets, runs admitted members, and passes outcomes to the kernel in canonical order. Resume checks the saved cursor against the ordered member list and the current scope identity. [Member execution](../../../crates/airk-frontend/src/combined_frontend/execution.rs) · [Ordered runner](../../../crates/airk-frontend/src/combined_frontend/member_runner.rs) · [Cursor](../../../crates/airk-frontend/src/combined_frontend/cursor.rs) |
-| Find, Related and document reads | The executor dispatches the selected operation with its snapshot and read attempt. The agent and document handlers retain their native result and publication checks. [Agent code](../../../crates/airk-frontend/src/combined_frontend/agent.rs) · [Document reads](../../../crates/airk-frontend/src/combined_frontend/document.rs) |
+| Related reads | The executor dispatches the operation with its snapshot and read attempt. The agent handler retains its native result and publication checks. [Agent code](../../../crates/airk-frontend/src/combined_frontend/agent.rs) |
+| Find and document reads | The service runs both on its one evidence executor, under the authority that the caller's adapter holds. A combined session refuses them. [Evidence executor](../../../crates/airk-service/src/service_runtime/evidence_read.rs) |
 | Combined result delivery | The backend rechecks scope identity and revision, verifies the native receipt and checks the final encoded budget. [Delivery](../../../crates/airk-frontend/src/combined_frontend/delivery.rs) |
 | Admin `indexes.status` | `admin_index_status` reads one whole index through its request-local lease. The original Admin grant guards HTTP delivery, including when the index belongs to several sets. [Admin status owner](../../../crates/airk-service/src/service_runtime/tools_call.rs) |

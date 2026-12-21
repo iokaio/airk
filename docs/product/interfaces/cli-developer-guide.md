@@ -76,7 +76,7 @@ airk refs Owner --language rust --order path --include-files --include-count
 airk search "ownership policy" --mode lexical --evidence-kind document
 ```
 
-These examples are invocation shapes, not claims about this repository's result counts. Search and refs accept exact indexed `--language`, `--evidence-kind code|document|configuration|unknown`, and a literal `--exclude-path-prefix`. Classification follows saved extraction metadata; mixed or unclassified extraction remains unknown. These query filters neither change saved indexing nor bypass scope authorization. Search filters candidates before selecting results and reports bounded candidate-discovery coverage.
+These examples are invocation shapes, not claims about this repository's result counts. Search and refs accept exact indexed `--language` and `--evidence-kind code|document|configuration|unknown`. Classification follows the saved path and extraction language: `code` includes tests, and `unknown` covers files that no category fits. These query filters neither change saved indexing nor bypass scope authorization. Search filters candidates before selecting results and reports bounded candidate-discovery coverage.
 
 Symbol/code-facts matching stays exact when `--name-match` is omitted. Explicit suffix/contains compares simple or qualified names case-sensitively; opaque symbol IDs are not substring targets. `--include-count` requests qualified count metadata. Exact totals appear only when bounded work establishes them; otherwise inspect lower bound, completeness and count scope. Durable `--symbol-key` lookup excludes these matching/count options.
 
@@ -460,7 +460,7 @@ Usage: airk read [OPTIONS] --start-line <START_LINE> --end-line <END_LINE> <PATH
 
 **Purpose:** Find exact-case textual identifier uses; these are candidates, not resolved language references.
 
-**Behavior and developer use:** Returns matches verified within lexical candidates. Optional --language/--evidence-kind/--exclude-path-prefix scopes candidates; --cursor, --order index|path|code_first, --include-files and --include-count select bounded paging and qualified metadata. Repeat identifier, filters and ordering on continuation. Summaries cover this page; exact candidate-scoped counts are not whole-query totals because token seams can hide identifiers. UTF-8 lines are reconstructed; non-UTF-8 fragments retain explicit completeness/unit qualifiers. A record that fits the supported maximum but not the current text budget reports required bytes and a resumable cursor; records over 64 KiB and terminal scan/deduplication limits instead report incomplete coverage without usable continuation. An empty page never proves no uses by itself.
+**Behavior and developer use:** Returns matches verified within lexical candidates. Optional --language/--evidence-kind scopes candidates; --cursor, --order index|path|code_first, --include-files and --include-count select bounded paging and qualified metadata. Repeat identifier, filters and ordering on continuation. Summaries cover this page; exact candidate-scoped counts are not whole-query totals because token seams can hide identifiers. UTF-8 lines are reconstructed; non-UTF-8 fragments retain explicit completeness/unit qualifiers. A record that fits the supported maximum but not the current text budget reports required bytes and a resumable cursor; records over 64 KiB and terminal scan/deduplication limits instead report incomplete coverage without usable continuation. An empty page never proves no uses by itself.
 
 ```text
 Usage: airk refs [OPTIONS] <NAME>
@@ -532,7 +532,7 @@ Usage: airk scope defaults [OPTIONS]
 
 **Purpose:** Search indexed evidence; results carry file, line and revision citations.
 
-**Behavior and developer use:** Use for concepts and supplementary discovery; named definitions usually begin with symbol/code-facts. --language and --evidence-kind filter indexed extraction before lexical/vector candidate selection; --exclude-path-prefix is literal query scope. Preserve mode/readiness policy, lexical AND semantics, partial coverage and exact citations. Bounded definition pointers can aid the next lookup without changing ranking. Filters do not change indexing policy.
+**Behavior and developer use:** Use for concepts and supplementary discovery; named definitions usually begin with symbol/code-facts. --language and --evidence-kind filter indexed extraction before candidate selection. Preserve mode/readiness policy, lexical AND semantics, partial coverage and exact citations. Bounded definition pointers can aid the next lookup without changing ranking. Filters do not change indexing policy.
 
 ```text
 Usage: airk search [OPTIONS] <QUERY>

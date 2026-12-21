@@ -432,36 +432,27 @@ pub struct VerificationControls {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_value"
+        deserialize_with = "crate::read_arguments::present_value"
     )]
     pub verification: Option<VerificationMode>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_value"
+        deserialize_with = "crate::read_arguments::present_value"
     )]
     pub verification_max_sources: Option<usize>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_value"
+        deserialize_with = "crate::read_arguments::present_value"
     )]
     pub verification_max_bytes: Option<u64>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_value"
+        deserialize_with = "crate::read_arguments::present_value"
     )]
     pub verification_deadline_ms: Option<u64>,
-}
-
-/// A missing optional control differs from an explicitly null wire value.
-pub fn present_value<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
 }
 
 pub fn catalog() -> serde_json::Value {

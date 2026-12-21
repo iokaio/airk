@@ -254,12 +254,137 @@ pub(super) async fn response_with_context(
     if let Err(error) = tools_call::require_live(&context) {
         return tools_call::failed(&error);
     }
-    let result = response_inner(state, call, context.clone()).await;
+    let result = if super::evidence_read::is_tool(&call.tool) {
+        // Find and Read end at their own time limit, setup included. An entry
+        // over a transport took it already; a call from inside the service
+        // takes it here.
+        let context = context.clone().within_operation(&call.tool);
+        super::evidence_read::bounded(&context, async {
+            Ok(response_inner(state, call, context.clone()).await)
+        })
+        .await
+        .unwrap_or_else(|error| ControlResponse::ToolResult {
+            result: super::evidence_read::tool_failure(&error),
+        })
+    } else {
+        response_inner(state, call, context.clone()).await
+    };
     if let Err(error) = tools_call::require_live(&context) {
         return tools_call::failed(&error);
     }
     result
 }
+/// The live lease of a resolved scope for the local caller.
+fn lease(
+    state: &Arc<State>,
+    identity: airk_core::identity::Sha256Digest,
+    revision: airk_core::index_catalog::CatalogRevision,
+) -> Result<airk_core::scoped_reads::SelectionScopeRef, &'static str> {
+    let (leased, dropped) = match state.agents.lock() {
+        Ok(mut agents) => agents.lease(state.native_caller, identity, revision),
+        Err(_) => return Err(agent_scope::SCOPE_UNAVAILABLE),
+    };
+    revoke_agent_dropped(state, dropped);
+    leased.map_err(|error| match error {
+        agent_plane::LeaseRefused::Capacity => AGENT_SELECTION_CAPACITY,
+        agent_plane::LeaseRefused::Stale | agent_plane::LeaseRefused::Unavailable => {
+            agent_scope::SCOPE_UNAVAILABLE
+        }
+    })
+}
+
+/// The named base and its lease, or the code of the refusal. Whether the agent
+/// may read any of the base is not known yet, so a lease that cannot be had,
+/// for want of room too, says no more than a name that does not exist.
+fn leased_base(
+    listing: &CatalogListing,
+    named: Result<agent_scope::NamedScope, &'static str>,
+    lease: impl FnOnce(
+        airk_core::identity::Sha256Digest,
+        airk_core::index_catalog::CatalogRevision,
+    ) -> Result<airk_core::scoped_reads::SelectionScopeRef, &'static str>,
+) -> Result<
+    (
+        agent_scope::NamedScope,
+        airk_core::scoped_reads::SelectionScopeRef,
+    ),
+    &'static str,
+> {
+    let unavailable = agent_scope::SCOPE_UNAVAILABLE;
+    let base = named?;
+    let revision = listing.revision.ok_or(unavailable)?;
+    let identity =
+        agent_plane::base_identity(listing.namespace, revision, &base).map_err(|_| unavailable)?;
+    let selection = lease(identity, revision).map_err(|_| unavailable)?;
+    Ok((base, selection))
+}
+
+/// Find and Read run on the one executor as the agent, under the agent's own
+/// lease. The base holds every folder and group that the call named: a group
+/// stays even when its folders are also named, so its saved exclusions apply.
+/// Availability, and only then the state of each group, is the executor's to
+/// decide. This entry can refuse only a name, and it does so in the
+/// executor's own form.
+async fn evidence(
+    state: &Arc<State>,
+    listing: &CatalogListing,
+    named: Result<agent_scope::NamedScope, &'static str>,
+    call: OpenCall,
+    context: airk_mcp::read_attempt::ReadAttemptContext,
+) -> ControlResponse {
+    use super::evidence_read;
+    let refuse = |code| ControlResponse::ToolResult {
+        result: evidence_read::agent_refusal(code),
+    };
+    let (base, selection) = match leased_base(listing, named, |identity, revision| {
+        lease(state, identity, revision)
+    }) {
+        Ok(leased) => leased,
+        Err(code) => return refuse(code),
+    };
+    if super::source_delivery::retain_selection(state, &context, selection).is_err() {
+        return refuse(agent_scope::SCOPE_UNAVAILABLE);
+    }
+    let mut arguments = call.arguments;
+    // A human workspace read may name no group and ask for a report: that is
+    // its whole stored default, which this base already is.
+    if call.workspace.is_some()
+        && call.index_names.is_empty()
+        && call.set_names.is_empty()
+        && tools_call::human_search_client(call.client)
+        && arguments
+            .get("project_ids")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        && arguments.get("member_availability").and_then(Value::as_str) == Some("report")
+        && !arguments.contains_key("index_ids")
+    {
+        arguments.remove("project_ids");
+        arguments.remove("member_availability");
+    }
+    let held = evidence_read::Held::new(
+        airk_kernel::location_resolution::BaseChoice {
+            folders: base.index_ids,
+            groups: base.project_ids,
+        },
+        None,
+        selection,
+    );
+    ControlResponse::ToolResult {
+        result: evidence_read::tool(
+            state,
+            held,
+            airk_core::read_scope::ReadAudience::Agent,
+            &call.tool,
+            arguments,
+            call.mode,
+            call.client,
+            context,
+        )
+        .await,
+    }
+}
+
 async fn response_inner(
     state: &Arc<State>,
     call: OpenCall,
@@ -334,6 +459,10 @@ async fn response_inner(
             Err(code) => return refused(code),
         }
     };
+    if super::evidence_read::is_tool(&call.tool) {
+        let named = agent_scope::named_scope(&listing, requested);
+        return evidence(state, &listing, named, call, context).await;
+    }
     let selected = match agent_scope::resolve_scope(&listing, requested) {
         Ok(selected) => selected,
         Err(airk_core::service_http::open_refusal::SCOPE_NAME_UNKNOWN)
@@ -359,18 +488,9 @@ async fn response_inner(
             Ok(identity) => identity,
             Err(error) => return tools_call::failed(&error),
         };
-    let lease_caller = state.native_caller;
-    let (leased, dropped) = match state.agents.lock() {
-        Ok(mut agents) => agents.lease(lease_caller, identity, revision),
-        Err(_) => return refused(agent_scope::SCOPE_UNAVAILABLE),
-    };
-    revoke_agent_dropped(state, dropped);
-    let selection_ref = match leased {
+    let selection_ref = match lease(state, identity, revision) {
         Ok(selection_ref) => selection_ref,
-        Err(agent_plane::LeaseRefused::Capacity) => return refused(AGENT_SELECTION_CAPACITY),
-        Err(agent_plane::LeaseRefused::Stale | agent_plane::LeaseRefused::Unavailable) => {
-            return refused(agent_scope::SCOPE_UNAVAILABLE);
-        }
+        Err(code) => return refused(code),
     };
     if help {
         return help_response(call.arguments, caller);
@@ -414,14 +534,13 @@ async fn response_inner(
     }
     if matches!(
         airk_core::tool_names::operation(&call.tool),
-        "answer" | "search" | "find_code"
+        "answer" | "search"
     ) && let Err(error) =
         super::source_delivery::retain_selection(state, &context, selection_ref)
     {
         return tools_call::failed(&error);
     }
-    let explicit_subset = tools_call::uses_combined_arguments(&call.tool, &arguments)
-        || airk_core::tool_names::operation(&call.tool) == airk_core::agent_assist::document::TOOL;
+    let explicit_subset = tools_call::uses_combined_arguments(&call.tool, &arguments);
     if let [index_id] = index_ids.as_slice()
         && !explicit_subset
         && let Some(project_ids) = selected.membership_projects(*index_id)
@@ -464,11 +583,12 @@ async fn response_inner(
     }
     let backend = match index_ids.as_slice() {
         [index_id] if !explicit_subset => {
-            tools_call::open_single_backend(
+            tools_call::folder_backend(
                 state,
                 selection_ref,
                 listing.namespace,
                 *index_id,
+                None,
                 call.client,
             )
             .await
@@ -993,3 +1113,6 @@ mod retained_source_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

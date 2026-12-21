@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use airk_core::{
     references::{ReferenceOptions, ReferenceOrder},
-    search_filters::SearchFilters,
+    result_page::ResultFilters,
 };
 use airk_kernel::Kernel;
 use anyhow::{Context, Result, ensure};
@@ -149,7 +149,7 @@ fn reference_cursor_rejects_changed_filters_order_and_publication() -> Result<()
             .is_err()
     );
     changed = selected.clone();
-    changed.filters.language = Some("rust".into());
+    changed.filters.languages = vec!["rust".into()];
     assert!(
         kernel
             .references_page("Session", "", 1, 65536, &changed)
@@ -306,8 +306,8 @@ fn reference_language_filter_finds_code_after_more_than_one_candidate_page() -> 
     kernel.configure_vectors(false)?;
     kernel.index()?;
     let mut selected = ReferenceOptions {
-        filters: SearchFilters {
-            language: Some("rust".into()),
+        filters: ResultFilters {
+            languages: vec!["rust".into()],
             ..Default::default()
         },
         ..options()

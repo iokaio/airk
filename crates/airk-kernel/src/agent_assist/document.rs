@@ -10,7 +10,7 @@ use airk_core::{
         },
         tools::{AgentToolErrorCode::*, LimitReached},
     },
-    identity::{RevisionToken, framed_digest},
+    identity::{RevisionToken, Sha256Digest, framed_digest},
     scoped_reads::ScopeReadRefused,
     verification::{DEFAULT_BYTES, SourceCheckState},
 };
@@ -40,16 +40,40 @@ impl Clock<'_> {
 }
 
 impl Kernel {
+    /// One page of an indexed document in at most `max_bytes` of serialized
+    /// reply, which T10's own cap may lower. `bound` ties the excerpt token to
+    /// the caller's request and scope (`evidence_read::document_binding`).
     pub fn read_document(
         &self,
         request: &DocumentRequest,
+        bound: Sha256Digest,
+        max_bytes: usize,
         deadline: Instant,
+    ) -> Result<DocumentReply> {
+        request.validate()?;
+        self.check_document_time(deadline)?;
+        let read = self.current_reader().map_err(document_read_error)?;
+        self.document_from(&read, request, bound, max_bytes, deadline, &|stop| {
+            Instant::now() >= stop
+        })
+    }
+
+    /// The same page from the publication that the caller already reads. The
+    /// reply names that publication, and a later one does not end the read.
+    /// `past` says whether the time for looking through the document is over.
+    pub(super) fn document_from(
+        &self,
+        read: &CurrentRead,
+        request: &DocumentRequest,
+        bound: Sha256Digest,
+        max_bytes: usize,
+        deadline: Instant,
+        past: &dyn Fn(Instant) -> bool,
     ) -> Result<DocumentReply> {
         let started = Instant::now();
         let deadline = deadline.min(started + TIME_LIMIT);
         request.validate()?;
         self.check_document_time(deadline)?;
-        let read = self.current_reader().map_err(document_read_error)?;
         read.require_path(&request.path)
             .map_err(document_read_error)?;
         let current = revision(read.token().map_err(document_read_error)?);
@@ -58,7 +82,7 @@ impl Kernel {
             .map_err(document_read_error)?
             .ok_or_else(|| document_error(missing_document(&request.path)))?;
         let source = self
-            .document_source(&read, &request.path)
+            .document_source(read, &request.path)
             .map_err(document_read_error)?;
         let attribution = self
             .scoped_source_attribution(&source.root, &source.relative_path)
@@ -74,7 +98,7 @@ impl Kernel {
             return Err(document_error(UseFileTools).into());
         }
         self.verify_document(&compact, &source, deadline)?;
-        let binding = document_binding(&read, current, request)?;
+        let binding = document_binding(&bound, current, request)?;
         let position = Position::decode(request.continuation.as_deref(), &binding)?;
         let artifact = read
             .load_retained_bounded(&compact, 64 * 1024 * 1024)
@@ -86,24 +110,31 @@ impl Kernel {
         let elapsed = started.elapsed();
         let reserve = elapsed.clamp(Duration::from_millis(100), Duration::from_secs(2));
         let scan_deadline = deadline.checked_sub(reserve).unwrap_or(started);
+        let max_bytes = max_bytes.min(request.max_bytes());
         let reply = document_page(
             &artifact,
             request,
             current,
             position,
             &binding,
+            max_bytes,
             &Clock {
-                expired: &|| Instant::now() >= scan_deadline,
+                expired: &|| past(scan_deadline),
             },
         )?;
-        self.verify_document(&compact, &source, deadline)?;
-        // The document contract checks the live head after its second saved-source check.
-        let now = self.open_current_reader().map_err(document_read_error)?;
-        now.require_path(&request.path)
-            .map_err(document_read_error)?;
-        if revision(now.token().map_err(document_read_error)?) != current {
-            return Err(document_error(Stale).into());
+        // A page that ends for size where it began would never end.
+        if matches!(reply.limit_reached, Some(LimitReached::Size))
+            && reply.continuation == Some(position.encode(&binding))
+        {
+            return Err(document_error(InvalidInput).into());
         }
+        // Whatever form the page took, it is not longer than was asked for.
+        if serde_json::to_vec(&reply)?.len() > max_bytes {
+            return Err(document_error(InvalidInput).into());
+        }
+        self.verify_document(&compact, &source, deadline)?;
+        // A permission that was withdrawn during the read still refuses it.
+        read.token().map_err(document_read_error)?;
         self.check_document_time(deadline)?;
         Ok(reply)
     }
@@ -173,20 +204,30 @@ fn document_read_error(error: anyhow::Error) -> anyhow::Error {
     .into()
 }
 
+/// Which reads one indexed language accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReadForm {
+    /// Lines only.
+    Code,
+    /// A document that is stored and cited by lines: a page of it, or the lines
+    /// that are asked for.
+    TextDocument,
+    /// A document whose places are blocks, sheets or slides and never lines.
+    PackagedDocument,
+}
+
+pub(super) fn read_form(language: &str) -> ReadForm {
+    match language {
+        "markdown" | "instruction-markdown" | "csv" | "tsv" | "xml" | "html" | "svg" => {
+            ReadForm::TextDocument
+        }
+        "docx" | "xlsx" | "pptx" => ReadForm::PackagedDocument,
+        _ => ReadForm::Code,
+    }
+}
+
 fn document_format(language: &str) -> bool {
-    matches!(
-        language,
-        "docx"
-            | "xlsx"
-            | "pptx"
-            | "markdown"
-            | "instruction-markdown"
-            | "csv"
-            | "tsv"
-            | "xml"
-            | "html"
-            | "svg"
-    )
+    read_form(language) != ReadForm::Code
 }
 
 fn missing_document(path: &str) -> airk_core::agent_assist::tools::AgentToolErrorCode {
@@ -217,13 +258,13 @@ fn missing_document(path: &str) -> airk_core::agent_assist::tools::AgentToolErro
     }
 }
 
+/// The caller's binding, the publication and the document's own selectors. It
+/// names no grant, so an unchanged request continues after a reconnect.
 fn document_binding(
-    read: &CurrentRead,
+    bound: &Sha256Digest,
     revision: RevisionToken,
     request: &DocumentRequest,
 ) -> Result<String> {
-    // A router that clears `index` before it forwards the read seals the selector
-    // into the continuation it delivers instead.
     let filters = serde_json::to_vec(&(
         (&request.path, &request.index),
         &request.section,
@@ -235,11 +276,7 @@ fn document_binding(
     ))?;
     Ok(framed_digest(
         b"airk.agent.document.cursor/2",
-        &[
-            read.scope_bound_cursor_identity(&revision.to_string())
-                .as_bytes(),
-            &filters,
-        ],
+        &[bound.as_bytes(), revision.to_string().as_bytes(), &filters],
     )
     .to_string())
 }
@@ -546,6 +583,7 @@ fn unavailable_content(
     headings: &Headings,
     span: (usize, usize),
     kept: Option<&[Placed]>,
+    max_bytes: usize,
 ) -> Result<(Vec<UnavailableContent>, bool)> {
     if artifact.language != "pptx" {
         return Ok((Vec::new(), false));
@@ -592,7 +630,7 @@ fn unavailable_content(
             content: content.into_iter().collect(),
         };
         bytes += serde_json::to_vec(&row)?.len() + 1;
-        if bytes > request.max_bytes() / 4 {
+        if bytes > max_bytes / 4 {
             limited = true;
             break;
         }
@@ -657,6 +695,7 @@ fn document_page(
     revision: RevisionToken,
     position: Position,
     binding: &str,
+    max_bytes: usize,
     clock: &Clock,
 ) -> Result<DocumentReply> {
     let mut reply = DocumentReply {
@@ -695,8 +734,7 @@ fn document_page(
         reply.indexed_detail_limited = selection.detail_limited;
         reply.hidden_cells_omitted = selection.hidden_cells_omitted;
         if let Some(choices) = &selection.choices {
-            let budget = request.max_bytes();
-            choice_page(&mut reply, choices, position, binding, budget, clock)?;
+            choice_page(&mut reply, choices, position, binding, max_bytes, clock)?;
             return Ok(reply);
         }
         selection.excerpts
@@ -720,7 +758,7 @@ fn document_page(
         }
         let kept = phrase.is_some().then_some(excerpts.as_slice());
         (reply.unavailable, reply.indexed_detail_limited) =
-            unavailable_content(artifact, request, &headings, span, kept)?;
+            unavailable_content(artifact, request, &headings, span, kept, max_bytes)?;
         reply.indexed_detail_limited |= excerpts.iter().any(|placed| placed.visibility_unknown);
         excerpts
             .into_iter()
@@ -790,8 +828,8 @@ fn document_page(
         if row + 1 == length {
             clear_cut(&mut reply);
         }
-        let fitting = fit_text(&mut reply, &text, request.max_bytes())?;
-        if fitting < text.len() || serde_json::to_vec(&reply)?.len() > request.max_bytes() {
+        let fitting = fit_text(&mut reply, &text, max_bytes)?;
+        if fitting < text.len() || serde_json::to_vec(&reply)?.len() > max_bytes {
             mark_cut(
                 &mut reply,
                 Position {
@@ -801,7 +839,7 @@ fn document_page(
                 binding,
                 LimitReached::Size,
             );
-            let fitting = fit_text(&mut reply, &text[..fitting], request.max_bytes())?;
+            let fitting = fit_text(&mut reply, &text[..fitting], max_bytes)?;
             mark_cut(
                 &mut reply,
                 Position {

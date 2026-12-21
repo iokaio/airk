@@ -23,7 +23,7 @@ use super::{
     evidence::{Evidence, ReadLimits},
     generated,
     render::{CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token},
-    search::{self, SearchCompleteness},
+    search::{self, FindReply, SearchCompleteness},
     text::{TextFormat, code_projection},
 };
 use airk_core::agent_assist::{
@@ -31,10 +31,9 @@ use airk_core::agent_assist::{
     secret_marker,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
-    tools::{FIND_SCHEMA, FindKind, FindReply, Live},
+    tools::{FindKind, Live},
 };
 use airk_core::identity::{RevisionToken, framed_digest};
-use serde_json::{Map, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -303,15 +302,12 @@ struct Uses {
 
 /// The complete, current list of indexed uses, or `None` when it is cut, stale, changed or too
 /// wide.
-fn uses_of(reply: &FindReply, field: &str, budget: &ScanBudget<'_>) -> Option<Uses> {
+fn uses_of(reply: &FindReply, budget: &ScanBudget<'_>) -> Option<Uses> {
     let SearchCompleteness::Complete(search) = search::classify(reply, MAX_USES) else {
         return None;
     };
     let reply = search.reply();
-    if reply.revision.parse::<RevisionToken>().is_err()
-        || reply.query != field
-        || !reply.changed.is_empty()
-    {
+    if reply.revision.parse::<RevisionToken>().is_err() || !reply.changed.is_empty() {
         return None;
     }
     let mut functions: BTreeMap<(String, String, u32, u32), BTreeSet<u32>> = BTreeMap::new();
@@ -1693,23 +1689,16 @@ async fn index_uses(
     field: &str,
     deadline: Instant,
 ) -> Option<FindReply> {
-    let mut args = Map::new();
-    args.insert("query".into(), json!(field));
-    args.insert("kind".into(), json!(FindKind::Uses));
-    args.insert("limit".into(), json!(MAX_USES));
-    args.insert("assist_hook".into(), json!(true));
-    if let Some(profile) = &cx.profile {
-        args.insert("assist_profile".into(), json!(profile));
-    }
+    let args = search::find_arguments(field, FindKind::Uses, MAX_USES);
     let result = super::read_within(
         cx,
         index,
-        "airk_find_code",
+        search::TOOL,
         args,
         deadline.saturating_duration_since(Instant::now()),
     )
     .await?;
-    search::decode_reply(super::tool_reply(&result, FIND_SCHEMA)?)
+    search::find_reply(&result, field)
 }
 
 pub(super) async fn after_read(
@@ -1779,7 +1768,7 @@ pub(super) async fn after_read(
                 read_limits(1 + MAX_READER_FILES),
             )
             .ok()?;
-            let uses = uses_of(&reply, &field.name, budget)?;
+            let uses = uses_of(&reply, budget)?;
             let traced = trace(&mut evidence, budget, &field, &declaration, &uses)?;
             let text = render(
                 &field,

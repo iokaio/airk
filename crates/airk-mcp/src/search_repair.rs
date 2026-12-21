@@ -4,7 +4,7 @@ use crate::read_attempt::{
     ReadAttemptContext,
     lexical_repair::{LexicalRepairBounds, LexicalRepairEligibility},
 };
-use airk_core::{SearchFilters, SearchQuery};
+use airk_core::{SearchQuery, result_page::ResultFilters};
 use airk_kernel::{
     Kernel,
     current::{CurrentSearchMode, SearchWithDefinitionsResponse},
@@ -16,7 +16,7 @@ pub(crate) struct SearchRequest {
     pub(crate) query: SearchQuery,
     pub(crate) mode: CurrentSearchMode,
     pub(crate) snippet_bytes: Option<usize>,
-    pub(crate) filters: SearchFilters,
+    pub(crate) filters: ResultFilters,
     pub(crate) node: airk_core::SearchNodeFilter,
 }
 
@@ -59,7 +59,7 @@ pub(crate) fn search(
             .path_prefix
             .as_ref()
             .is_none_or(String::is_empty)
-        || request.filters != SearchFilters::default()
+        || request.filters != ResultFilters::default()
         || request.node != airk_core::SearchNodeFilter::default()
     {
         return request.ordinary(&kernel);

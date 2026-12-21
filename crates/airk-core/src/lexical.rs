@@ -2,6 +2,9 @@
 //! Shared lexical normalization, independent of storage engines.
 use std::collections::BTreeSet;
 
+/// The most distinct terms one lexical query may hold.
+pub const MAX_QUERY_TERMS: usize = 256;
+
 /// Whole identifier aliases plus underscore and camel-case components. No stemming.
 pub fn terms(text: &str) -> BTreeSet<String> {
     let mut result = BTreeSet::new();

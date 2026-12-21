@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unfiltered lexical evidence and revocation of native Search authority.
 use airk_core::{
-    SearchFilters, SearchQuery,
+    SearchQuery,
     identity::{Incarnation, Sha256Digest},
-    index_catalog::{CatalogRevision, IndexId, PathScope, QueryProjectId, ScopeAtom, SourceRootId},
+    index_catalog::{CatalogRevision, IndexId, QueryProjectId, SourceRootId},
     scoped_reads::{SelectionOwnerKind, SelectionScopeRef, SourceDescriptor},
     service::ProjectRegistration,
 };
@@ -16,7 +16,7 @@ fn selected(owner: &Kernel, subtree: &str) -> Result<Kernel> {
     let source = SourceRootId::from_identity(Incarnation::from_bytes([3; 16]));
     let root = owner.root().to_string_lossy().into_owned();
     owner.with_selection_reads(SelectionReadAuthority {
-        schema: 1,
+        schema: 2,
         backing: ProjectRegistration::new(
             root.clone(),
             owner.data_dir().to_string_lossy().into_owned(),
@@ -32,14 +32,18 @@ fn selected(owner: &Kernel, subtree: &str) -> Result<Kernel> {
             scope_identity: Sha256Digest::from_bytes([12; 32]),
             catalog_revision: CatalogRevision::try_from(5_u64)?,
         },
-        atoms: vec![(
+        arms: vec![(
             project,
-            ScopeAtom {
+            airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                index_id: IndexId::from_identity(Incarnation::from_bytes([2; 16])),
                 source_root_id: source,
-                kind: PathScope::Subtree,
                 path: subtree.into(),
-            },
+            }),
         )],
+        exclude: Vec::new(),
+        withheld: Vec::new(),
+        availability_revision: None,
+        scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
         sources: vec![SourceDescriptor {
             source_root_id: source,
             original_root: root,
@@ -81,7 +85,7 @@ fn lexical_search_refuses_revoked_session_and_preserves_owner_read() -> Result<(
             &query,
             CurrentSearchMode::Lexical,
             None,
-            &SearchFilters::default(),
+            &airk_core::result_page::ResultFilters::default(),
             &airk_core::SearchNodeFilter {
                 exact_path: Some(path.into()),
                 source_root_id: None,
@@ -156,7 +160,7 @@ fn unfiltered_search_matches_lexical_wire_contract() -> Result<()> {
             &query,
             mode,
             None,
-            &SearchFilters::default(),
+            &airk_core::result_page::ResultFilters::default(),
         )?;
         let payload = serde_json::to_value(response)?;
         assert_eq!(

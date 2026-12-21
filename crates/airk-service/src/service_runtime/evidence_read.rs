@@ -1,0 +1,2267 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The one executor of `EvidenceRead` (read contract, section 5).
+//!
+//! It resolves access, the selection and the publications before any
+//! discovery, sends each member its part under that member's frozen authority,
+//! merges the members with one ranking, cuts the page and produces one
+//! `ReadStatus`. The reader is a Rust argument and never a request field: the
+//! protected pipe reads as the owner, and the agent audience applies the
+//! shared availability policy before any lookup, total, rank or page.
+//!
+//! The read takes its catalog issue and live selection before it resolves any
+//! name and keeps them until the last byte is written. Losing either one leaves
+//! only `scoped_read_unavailable`, for a page and for a refusal alike. Neither
+//! depends on a publication staying the newest one: the reply names the
+//! publication that each member answered from, and no read keeps a writer
+//! waiting. The pipe reads under the owner's custody; an adapter reads under
+//! the grant it already holds; an agent reads under its own lease. Every phase
+//! ends by the call's original deadline.
+use super::{
+    State, agent_plane, location_tree, open_reads, source_delivery,
+    tools_call::{self, SelectionRead},
+};
+use airk_core::{
+    agent_availability::AvailabilitySnapshot,
+    combined_reads::rank_contribution,
+    evidence_read::{
+        ChangedBinding, ErrorDetails, EvidenceMember, EvidenceMemberPage, EvidenceMemberReply,
+        EvidenceOperation, EvidenceReadError, EvidenceReadReply, EvidenceReadRequest,
+        EvidenceRefused, EvidenceResult, FilterNotice, MAX_DEPTH, MemberOperation, MemberOutput,
+        ReadContext, ReadInput, ReadOutput, SearchInput, SearchOutput, SearchResult,
+        document_binding,
+    },
+    evidence_report::{CoverageGap, CoverageState, ReadStatus, SelectedMember, UnavailableCause},
+    identity::{Incarnation, RevisionToken, Sha256Digest, framed_digest},
+    index_catalog::{CatalogRevision, IndexId},
+    index_freshness::{FolderFreshness, FreshnessCoverage, IndexFreshness},
+    location_selection::{Location, LocationSet},
+    read_attempt::{ReadAttemptBudget, ReadClock},
+    read_continuation::{self, ContinuationRefused},
+    read_scope::{EvidenceBase, MemberPublication, ReadAudience},
+    result_page::ResultTotal,
+    scoped_reads::{MemberSelection, ScopeReadRefused, SelectionOwnerKind, SelectionScopeRef},
+    service::{ControlResponse, ManagementRetry, REGISTRY_BUSY_RETRY_MS, ToolResponseMode},
+    service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
+};
+use airk_kernel::location_resolution::{
+    self, BaseChoice, FileFolders, Proofs, ReadSelection, Resolution, ResolveRefused, ResolvedRead,
+    Step, Target,
+};
+use airk_mcp::read_attempt::ReadAttemptContext;
+use anyhow::{Context, Result};
+use serde_json::Value;
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    task::Poll,
+    time::{Duration, Instant},
+};
+
+/// The context of this call: the caller's deadline, which the request always
+/// carries, narrowed by the read's own time limit. Every step uses it, from
+/// the catalog listing to the last written byte. An attempt that is malformed
+/// or out of range, or a limit that is, is `invalid_arguments`; one whose
+/// deadline already passed is the retryable `read_attempt_expired` (contract
+/// section 5). A host clock that cannot be read is the service's own fault.
+pub(super) fn read_context(request: &EvidenceReadRequest) -> Result<ReadAttemptContext, Stopped> {
+    let context = sampled(
+        request.read_attempt,
+        request.operation.tool(),
+        airk_process::monotonic::now_ns,
+    )?;
+    live(&context)?;
+    let limits = request.check().map_err(stop)?;
+    Ok(context.narrowed(Instant::now() + Duration::from_millis(limits.time_ms)))
+}
+
+const HOST_CLOCK: ReadClock = if cfg!(windows) {
+    ReadClock::WindowsPerformanceCounter
+} else {
+    ReadClock::UnixMonotonic
+};
+
+/// The caller's attempt, judged and built from one sample of the host clock.
+/// Only a fault that the judgement finds is the caller's. The clock is the
+/// service's own.
+fn sampled(
+    attempt: ReadAttemptBudget,
+    tool: &str,
+    clock: impl FnOnce() -> Result<u64>,
+) -> Result<ReadAttemptContext, Stopped> {
+    let unavailable = |_| stop(EvidenceRefused::ScopedReadUnavailable);
+    // Instant first, tick second, so that the sampling itself is charged.
+    let now = Instant::now();
+    let ticks = clock().map_err(unavailable)?;
+    attempt
+        .remaining_for_tool(tool, HOST_CLOCK, ticks)
+        .map_err(|_| stop(EvidenceRefused::InvalidArguments))?;
+    airk_host::read_attempt::decode_sampled(attempt, now, ticks).map_err(unavailable)
+}
+
+/// The original attempt is still running and nobody cancelled it.
+fn live(context: &ReadAttemptContext) -> Result<(), Stopped> {
+    tools_call::require_live(context).map_err(|_| stop(EvidenceRefused::ReadAttemptExpired))
+}
+
+/// A read that ended early, with its typed refusal.
+pub(super) type Stopped = Box<EvidenceReadError>;
+
+fn stop(code: EvidenceRefused) -> Stopped {
+    Box::new(code.error())
+}
+
+/// An existing service code, unchanged.
+fn service_code(code: &str) -> Stopped {
+    match EvidenceRefused::from_code(code) {
+        Some(refused) => stop(refused),
+        None => Box::new(EvidenceReadError {
+            code: code.into(),
+            message: code.replace('_', " "),
+            retryable: false,
+            retry_after_ms: None,
+            details: None,
+            context: None,
+        }),
+    }
+}
+
+fn retry(retry: ManagementRetry) -> Stopped {
+    Box::new(EvidenceReadError {
+        code: retry.code,
+        message: "the service is busy. Try again".into(),
+        retryable: true,
+        retry_after_ms: Some(retry.retry_after_ms.get()),
+        details: None,
+        context: None,
+    })
+}
+
+/// A folder's worker used up its starts. It says something about the service
+/// and nothing about any evidence.
+fn exhausted() -> Stopped {
+    Box::new(EvidenceReadError {
+        message: WORKER_START_EXHAUSTED_MESSAGE.into(),
+        ..*service_code(WORKER_START_EXHAUSTED)
+    })
+}
+
+fn failed(error: &anyhow::Error) -> Stopped {
+    if let Some(code) = error.downcast_ref::<EvidenceRefused>() {
+        return stop(*code);
+    }
+    // No error text of a lower layer crosses this boundary.
+    stop(EvidenceRefused::ScopedReadUnavailable)
+}
+
+/// One phase of the read. It does not start once the read's deadline has
+/// passed, and it ends at that deadline.
+pub(super) async fn bounded<T>(
+    context: &ReadAttemptContext,
+    step: impl std::future::Future<Output = Result<T, Stopped>>,
+) -> Result<T, Stopped> {
+    live(context)?;
+    tokio::time::timeout_at(tokio::time::Instant::from_std(context.deadline()), step)
+        .await
+        .map_err(|_| stop(EvidenceRefused::ReadAttemptExpired))?
+}
+
+fn from_selection(read: SelectionRead) -> Stopped {
+    match read {
+        SelectionRead::Refused(code) => service_code(code),
+        SelectionRead::Retry(busy) => retry(busy),
+        SelectionRead::Failed(error) => failed(&error),
+    }
+}
+
+/// The reader's view of a refusal. An agent gets only codes that say nothing
+/// about what it may not see, and never details.
+struct Reader {
+    agent: bool,
+}
+
+impl Reader {
+    fn refuse(&self, code: EvidenceRefused) -> Stopped {
+        stop(if self.agent { code.for_agent() } else { code })
+    }
+
+    fn resolve(&self, refused: ResolveRefused) -> Stopped {
+        let mut error = self.refuse(refused.code);
+        if !self.agent {
+            error.details = refused.details;
+        }
+        error
+    }
+
+    /// The worker's typed document refusal. A format is judged from the name
+    /// alone, so an agent is told of it only for a file that the publication
+    /// proves inside the selection, which is `known`. Any other name is refused
+    /// as a withheld or absent path is.
+    fn document(
+        &self,
+        code: airk_core::agent_assist::tools::AgentToolErrorCode,
+        known: bool,
+    ) -> Stopped {
+        if self.agent && !known {
+            return self.refuse(EvidenceRefused::LocationNotFound);
+        }
+        document_refused(code)
+    }
+
+    /// The caller's context names another scope or publication. Which one is
+    /// a detail, so an agent is not told.
+    fn changed(&self, what: ChangedBinding) -> Stopped {
+        let mut error = self.refuse(EvidenceRefused::ReadContextChanged);
+        if !self.agent {
+            error.details = Some(ErrorDetails::Changed { what });
+        }
+        error
+    }
+}
+
+pub(super) async fn response(
+    state: &Arc<State>,
+    request: EvidenceReadRequest,
+    context: ReadAttemptContext,
+    audience: ReadAudience,
+) -> ControlResponse {
+    // The steps below nest, so each deep one lives on the heap.
+    let answer = Box::pin(read(state, &request, None, 0, &context, audience)).await;
+    match deliverable(&context, answer) {
+        Ok(reply) => ControlResponse::EvidenceRead {
+            reply: Box::new(reply),
+        },
+        Err(error) => ControlResponse::EvidenceReadFailed { error },
+    }
+}
+
+/// What may leave after the read: its answer, only while its deadline has not
+/// passed and everything it holds is still held. Nothing that was resolved may
+/// describe a folder that is no longer readable, so both come before every
+/// other outcome, and neither refusal says anything about one.
+fn deliverable<T>(context: &ReadAttemptContext, answer: Result<T, Stopped>) -> Result<T, Stopped> {
+    live(context)?;
+    if matches!(
+        context.poll_source_delivery(&mut || Poll::Ready(Ok(0))),
+        Poll::Ready(Err(_))
+    ) {
+        return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+    }
+    answer
+}
+
+/// How this read reaches a folder's worker.
+#[derive(Clone, Copy)]
+pub(super) struct Worker {
+    /// The agent nonce each folder's worker reads under.
+    pub(super) reader: SelectionScopeRef,
+    pub(super) namespace: Incarnation,
+}
+
+/// Everything resolved before the members run.
+struct Resolved {
+    resolution: Resolution,
+    scope: Sha256Digest,
+    worker: Worker,
+}
+
+/// A selection that resolved, with the proofs that it rests on and the reader
+/// that they were read under. The members are read under the same one.
+pub(super) struct Proved {
+    pub(super) resolution: Resolution,
+    pub(super) proofs: Proofs,
+    pub(super) worker: Worker,
+    /// Keeps the reader registered.
+    pub(super) reading: Option<location_tree::Lease>,
+}
+
+/// Why a selection did not resolve.
+pub(super) enum Unresolved {
+    /// The catalog, or which folder publishes a typed place, decided it.
+    Selection(ResolveRefused),
+    /// A folder's worker found a typed location missing.
+    Location(ResolveRefused),
+}
+
+/// Resolve a selection under the custody that the read already holds, asking
+/// the folders' workers for what only their publications can say. What each of
+/// them answered from goes to `evaluated`, for a refusal as well.
+pub(super) async fn prove(
+    state: &Arc<State>,
+    context: &ReadAttemptContext,
+    custody: &Custody,
+    selection: &ReadSelection<'_>,
+    client: airk_core::usage::ClientFamily,
+    evaluated: &mut Evaluated,
+) -> Result<Result<Proved, Unresolved>, Stopped> {
+    let listing = selection.listing;
+    let mut proofs = Proofs::default();
+    let mut opened: Option<(Worker, Option<location_tree::Lease>)> = None;
+    let mut about = FileFolders::default();
+    // The typed locations, the target, and the locations of folders that the
+    // operation does not read.
+    for _ in 0..4 {
+        let step = match selection.step(&proofs) {
+            Ok(step) => step,
+            Err(refused) => {
+                evaluated.about = about.only(&proofs);
+                return Ok(Err(Unresolved::Selection(refused)));
+            }
+        };
+        let (worker, reading) = match opened.take() {
+            Some(opened) => opened,
+            None => {
+                let folders = match &step {
+                    Step::Done(resolution) => resolution
+                        .members
+                        .iter()
+                        .map(|member| member.index.id)
+                        .collect(),
+                    Step::Prove { folders, .. } => folders.clone(),
+                };
+                let revision = listing
+                    .revision
+                    .ok_or_else(|| stop(EvidenceRefused::ScopedReadUnavailable))?;
+                let identity =
+                    agent_plane::open_scope_identity(listing.namespace, revision, &folders)
+                        .map_err(|error| failed(&error))?;
+                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+                delivery_gate::hold(delivery_gate::Step::Setup, context).await?;
+                live(context)?;
+                let (reader, reading) = custody.reader(state, identity)?;
+                let worker = Worker {
+                    reader,
+                    namespace: listing.namespace,
+                };
+                (worker, reading)
+            }
+        };
+        let asked = match step {
+            Step::Done(resolution) => {
+                return Ok(Ok(Proved {
+                    resolution: *resolution,
+                    proofs,
+                    worker,
+                    reading,
+                }));
+            }
+            Step::Prove { proofs, target, .. } => {
+                about = target;
+                proofs
+            }
+        };
+        for proof in asked {
+            let authority = (proof.base.clone(), proof.scope);
+            let member = proof.member.clone();
+            let answer = member_call(state, worker, authority, member, client, context).await?;
+            let reply = evaluated.answer(proof.member.index_id, answer);
+            if let Err(refused) = proofs.record(&proof, reply) {
+                evaluated.about = about.only(&proofs);
+                return Ok(Err(Unresolved::Location(refused)));
+            }
+        }
+        opened = Some((worker, reading));
+    }
+    Err(stop(EvidenceRefused::ScopedReadUnavailable))
+}
+
+/// The authority an in-process adapter already holds: its base and, for a
+/// window grant, the folders it names. The request can only narrow it.
+pub(super) struct Held {
+    pub(super) base: BaseChoice,
+    pub(super) within: Option<Vec<airk_core::index_catalog::IndexId>>,
+    /// The grant the adapter retained on this call's context, which the read
+    /// stays under. Only the owner's reads (the pipe and a project selection)
+    /// have none and read under the owner's custody.
+    pub(super) grant: Option<SelectionScopeRef>,
+    /// The folders the caller named with a legacy `index_ids`, set only by
+    /// [`Held::narrow`].
+    requested: Option<Vec<airk_core::index_catalog::IndexId>>,
+}
+
+impl Held {
+    pub(super) fn new(
+        base: BaseChoice,
+        within: Option<Vec<airk_core::index_catalog::IndexId>>,
+        grant: SelectionScopeRef,
+    ) -> Self {
+        Self {
+            base,
+            within,
+            grant: Some(grant),
+            requested: None,
+        }
+    }
+
+    /// The legacy combined selectors of a tool call, translated onto this
+    /// authority before anything is resolved. Nothing is ever widened.
+    ///
+    /// - `project_ids` keeps those groups of the held base, and only them:
+    ///   the held direct folders drop out unless `index_ids` names them.
+    /// - `index_ids` keeps those folders; each must be a held direct folder
+    ///   or a member of a kept group, inside the grant (the resolver checks).
+    /// - `member_availability: report` is what every read does already.
+    ///
+    /// As before, `index_ids` and `member_availability` need `project_ids`.
+    /// `member_availability: require`, `origin_publication`,
+    /// `limit_per_index`, `project`, `index_set_ids` and `workspace` have no
+    /// equivalent on the one executor and are `invalid_arguments`.
+    fn narrow(
+        &mut self,
+        arguments: &mut serde_json::Map<String, Value>,
+    ) -> Result<(), EvidenceRefused> {
+        use airk_core::{
+            combined_reads::MemberAvailability,
+            index_catalog::{IndexId, QueryProjectId},
+        };
+        fn take<T: serde::de::DeserializeOwned>(
+            arguments: &mut serde_json::Map<String, Value>,
+            key: &str,
+        ) -> Result<Option<T>, EvidenceRefused> {
+            arguments
+                .remove(key)
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|_| EvidenceRefused::InvalidArguments)
+        }
+        const UNSUPPORTED: [&str; 6] = [
+            "origin_publication",
+            "limit_per_index",
+            "project",
+            "index_set_ids",
+            "workspace",
+            "configured_scope",
+        ];
+        if UNSUPPORTED.iter().any(|key| arguments.contains_key(*key)) {
+            return Err(EvidenceRefused::InvalidArguments);
+        }
+        let projects = take::<Vec<QueryProjectId>>(arguments, "project_ids")?;
+        let indexes = take::<Vec<IndexId>>(arguments, "index_ids")?;
+        let availability = take::<MemberAvailability>(arguments, "member_availability")?;
+        if availability == Some(MemberAvailability::Require) {
+            return Err(EvidenceRefused::InvalidArguments);
+        }
+        let Some(projects) = projects else {
+            return match (indexes, availability) {
+                (None, None) => Ok(()),
+                _ => Err(EvidenceRefused::InvalidArguments),
+            };
+        };
+        let unique: BTreeSet<_> = projects.iter().collect();
+        if unique.len() != projects.len()
+            || projects
+                .iter()
+                .any(|project| !self.base.groups.contains(project))
+        {
+            return Err(EvidenceRefused::InvalidArguments);
+        }
+        let folders = match &indexes {
+            Some(ids) => {
+                let unique: BTreeSet<_> = ids.iter().collect();
+                if unique.len() != ids.len() {
+                    return Err(EvidenceRefused::InvalidArguments);
+                }
+                self.base
+                    .folders
+                    .iter()
+                    .filter(|id| ids.contains(id))
+                    .copied()
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        if folders.is_empty() && projects.is_empty() {
+            return Err(EvidenceRefused::InvalidArguments);
+        }
+        self.base = BaseChoice {
+            folders,
+            groups: projects,
+        };
+        self.requested = indexes;
+        Ok(())
+    }
+}
+
+/// The catalog custody of a read: its original issue and live selection, held
+/// on the call's context from before the first name is resolved to the last
+/// byte.
+pub(super) struct Custody {
+    /// What a worker's reader is backed by, or the agent's own open lease.
+    backing: SelectionScopeRef,
+}
+
+/// Take the custody of a read over the catalog at `revision`. The pipe takes
+/// the owner's, which no agent lease stands in for; an adapter already holds a
+/// window or Admin grant, or an agent's open lease.
+pub(super) fn custody(
+    state: &Arc<State>,
+    context: &ReadAttemptContext,
+    held: Option<&Held>,
+    audience: ReadAudience,
+    namespace: Incarnation,
+    revision: CatalogRevision,
+) -> Result<Custody, Stopped> {
+    let unavailable = || stop(EvidenceRefused::ScopedReadUnavailable);
+    if let Some(backing) = held.and_then(|held| held.grant) {
+        return Ok(Custody { backing });
+    }
+    if audience == ReadAudience::Agent {
+        // An agent never reads without the lease its adapter holds.
+        return Err(unavailable());
+    }
+    let owner = SelectionScopeRef {
+        owner: SelectionOwnerKind::Admin,
+        grant_nonce: nonce()?,
+        service_instance: state.instance,
+        scope_identity: framed_digest(
+            b"airk/evidence-owner-custody/1",
+            &[namespace.as_bytes(), &revision.get().to_be_bytes()],
+        ),
+        catalog_revision: revision,
+    };
+    context
+        .retain_lifetime_guard(Arc::new(
+            location_tree::lease(state, &owner).map_err(|_| unavailable())?,
+        ))
+        .map_err(|_| unavailable())?;
+    source_delivery::retain_selection(state, context, owner).map_err(|_| unavailable())?;
+    // The held issue is for the catalog that was listed, and not for one that
+    // changed in between.
+    state
+        .catalog_gate
+        .as_ref()
+        .ok_or_else(unavailable)?
+        .begin_issue(namespace, revision)
+        .map_err(|error| from_selection(tools_call::setup_refusal(error)))?;
+    Ok(Custody { backing: owner })
+}
+
+fn nonce() -> Result<Incarnation, Stopped> {
+    airk_kernel::service_broker::new_instance_id()
+        .map_err(|error| failed(&anyhow::Error::from(error)))
+}
+
+impl Custody {
+    /// The nonce this read's workers read under. An agent's open lease reads
+    /// directly. Any other custody backs a reader for this read only, which is
+    /// revoked when the returned lease is dropped, or with its backing.
+    pub(super) fn reader(
+        &self,
+        state: &Arc<State>,
+        identity: Sha256Digest,
+    ) -> Result<(SelectionScopeRef, Option<location_tree::Lease>), Stopped> {
+        if self.backing.owner == SelectionOwnerKind::Agent {
+            return Ok((self.backing, None));
+        }
+        let reader = SelectionScopeRef {
+            owner: SelectionOwnerKind::Agent,
+            grant_nonce: nonce()?,
+            scope_identity: identity,
+            ..self.backing
+        };
+        let reading = location_tree::owner_read(state, &reader, &self.backing)
+            .map_err(|_| stop(EvidenceRefused::ScopedReadUnavailable))?;
+        Ok((reader, Some(reading)))
+    }
+}
+
+/// What the folders of a read answered from, for a proof of its selection and
+/// for its operation alike, a refusal included: the evidence that an outcome is
+/// decided against.
+#[derive(Clone, Default)]
+pub(super) struct Evaluated {
+    folders: BTreeMap<IndexId, Folder>,
+    /// One folder answered from two publications, so no page and no refusal
+    /// describes either of them. The later one is recorded.
+    pub(super) mixed: bool,
+    /// The folder that a document read is about, when its selection or its path
+    /// did not resolve and one folder is known all the same.
+    about: Option<IndexId>,
+}
+
+#[derive(Clone, Default)]
+struct Folder {
+    answered: Option<Answered>,
+    /// It gave no answer when it was last asked, and why.
+    silent: Option<Silence>,
+}
+
+/// Why a folder gave no answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Silence {
+    /// Its worker used up its starts, and only a person can restart it.
+    Exhausted,
+    Lost,
+}
+
+/// The publication that one folder answered from, `None` before the first.
+type Answered = Option<RevisionToken>;
+
+impl Evaluated {
+    /// A folder without an answer could not be read this time, which says
+    /// nothing about its publication.
+    pub(super) fn add(&mut self, index_id: IndexId, answered: Result<Answered, Silence>) {
+        let folder = self.folders.entry(index_id).or_default();
+        folder.silent = answered.err();
+        if let Ok(answered) = answered {
+            self.mixed |= folder
+                .answered
+                .as_ref()
+                .is_some_and(|before| *before != answered);
+            folder.answered = Some(answered);
+        }
+    }
+
+    /// Record what a folder's worker answered from, and return the answer.
+    fn answer(
+        &mut self,
+        index_id: IndexId,
+        answer: Result<EvidenceMemberReply, Silence>,
+    ) -> Option<EvidenceMemberReply> {
+        let reply = match answer {
+            Ok(reply) => reply,
+            Err(silence) => {
+                self.add(index_id, Err(silence));
+                return None;
+            }
+        };
+        let published = match &reply {
+            EvidenceMemberReply::Page(page) => Some(page.revision),
+            EvidenceMemberReply::Refused { evaluated, .. }
+            | EvidenceMemberReply::DocumentRefused { evaluated, .. } => Some(*evaluated),
+            EvidenceMemberReply::Unpublished => None,
+        };
+        self.add(index_id, Ok(published));
+        Some(reply)
+    }
+
+    /// Whether some folder gave no answer when it was last asked.
+    pub(super) fn silent(&self) -> bool {
+        self.folders.values().any(|folder| folder.silent.is_some())
+    }
+
+    /// Whether some folder is silent because its worker used up its starts.
+    pub(super) fn exhausted(&self) -> bool {
+        self.folders
+            .values()
+            .any(|folder| folder.silent == Some(Silence::Exhausted))
+    }
+
+    /// The refusal of a read that no folder answered and one could not start
+    /// for. With an answer of another folder it is that folder's gap instead.
+    fn unanswered(&self) -> Option<Stopped> {
+        (self.exhausted() && self.folders.values().all(|folder| folder.silent.is_some()))
+            .then(exhausted)
+    }
+
+    /// Whether some folder answered that it has no publication yet. What is
+    /// missing may appear with its first one.
+    pub(super) fn unpublished(&self) -> bool {
+        self.folders
+            .values()
+            .any(|folder| folder.answered == Some(None))
+    }
+
+    /// The gap of a folder that this read returns nothing from. Only the owner
+    /// is told that it has no index yet, and only when the folder said so.
+    fn unread(&self, index_id: IndexId, reader: &Reader) -> CoverageGap {
+        let not_indexed = self
+            .folders
+            .get(&index_id)
+            .is_some_and(|folder| folder.silent.is_none() && folder.answered == Some(None));
+        CoverageGap::MemberUnavailable {
+            index_id,
+            cause: (not_indexed && !reader.agent).then_some(UnavailableCause::NotIndexed),
+        }
+    }
+
+    /// The context of the reply: null for a folder that was not read.
+    fn context(&self, scope: Sha256Digest) -> ReadContext {
+        ReadContext {
+            scope,
+            publications: self
+                .folders
+                .iter()
+                .map(|(id, folder)| MemberPublication {
+                    index_id: *id,
+                    revision: folder.answered.flatten(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Whether `sent` names another publication of a folder that answered now.
+    /// One that was unread then and is published now differs.
+    fn moved(&self, sent: &ReadContext) -> bool {
+        sent.publications.iter().any(|sent| {
+            self.folders
+                .get(&sent.index_id)
+                .and_then(|folder| folder.answered)
+                .is_some_and(|published| published != sent.revision)
+        })
+    }
+
+    /// Whether a search finds what `sent` names changed: a folder that it does
+    /// not use, or another publication of one that answered. A folder that
+    /// `sent` does not name is not bound yet, so it is no difference.
+    fn differs(&self, sent: &ReadContext) -> bool {
+        sent.publications
+            .iter()
+            .any(|sent| !self.folders.contains_key(&sent.index_id))
+            || self.moved(sent)
+    }
+
+    /// The part of the one folder that a document read reads. The folders that
+    /// only helped to find its path are asked again by every read, so nothing
+    /// is bound to them.
+    fn of(&self, index_id: IndexId) -> Self {
+        Self {
+            folders: self
+                .folders
+                .get(&index_id)
+                .map(|folder| (index_id, folder.clone()))
+                .into_iter()
+                .collect(),
+            mixed: self.mixed,
+            about: self.about,
+        }
+    }
+
+    /// What a page token is judged against, or `None` when a folder did not
+    /// answer. Nobody knows the state then, which is not a change, and nothing
+    /// is decided about the token or its position.
+    fn state(&self, scope: Sha256Digest) -> Option<ReadContext> {
+        (!self.silent()).then(|| self.context(scope))
+    }
+}
+
+/// One read, as its search or document runs it.
+#[derive(Clone, Copy)]
+struct Call<'a> {
+    request: &'a EvidenceReadRequest,
+    request_digest: &'a Sha256Digest,
+    reader: &'a Reader,
+    /// What the native reply may take.
+    max_bytes: u64,
+    context: &'a ReadAttemptContext,
+}
+
+/// The refusals that say nothing about any evidence: the fixed scope refusal,
+/// an expired attempt, a busy service and a worker that cannot start. They carry no context.
+fn evidence_free(error: &EvidenceReadError) -> bool {
+    error.code == EvidenceRefused::ScopedReadUnavailable.code()
+        || error.code == EvidenceRefused::ReadAttemptExpired.code()
+        || error.code == WORKER_START_EXHAUSTED
+        || error.retry_after_ms.is_some()
+}
+
+/// `shape_bytes` is what the caller's old tool shape adds to the reply. It
+/// counts towards the byte limit.
+async fn read(
+    state: &Arc<State>,
+    request: &EvidenceReadRequest,
+    held: Option<&Held>,
+    shape_bytes: u64,
+    context: &ReadAttemptContext,
+    audience: ReadAudience,
+) -> Result<EvidenceReadReply, Stopped> {
+    live(context)?;
+    let reader = Reader {
+        agent: audience == ReadAudience::Agent,
+    };
+    // The caller of this function narrowed the context by the read's limit.
+    let limits = request.check().map_err(|code| reader.refuse(code))?;
+    let request_digest = request.digest(&limits).map_err(|error| failed(&error))?;
+    let listing = bounded(context, async {
+        open_reads::listing_before_query(state, true)
+            .await
+            .map_err(from_selection)
+    })
+    .await?;
+    let revision = listing
+        .revision
+        .ok_or_else(|| stop(EvidenceRefused::ScopedReadUnavailable))?;
+    // The catalog is held from here on, so no refusal about a name or a scope
+    // outlives the catalog that it describes.
+    let custody = custody(state, context, held, audience, listing.namespace, revision)?;
+    let unresolved = |refused| {
+        lost(request, &request_digest, &reader).unwrap_or_else(|| reader.resolve(refused))
+    };
+    let base = match held {
+        Some(held) => held.base.clone(),
+        None => bounded(context, choose_base(state, &listing, &request.base))
+            .await?
+            .map_err(unresolved)?,
+    };
+    // The agent audience reads one shared snapshot of the availability
+    // policy, and the service-wide fence goes into the scope digest.
+    let availability = match audience {
+        ReadAudience::Agent => Some(bounded(context, availability(state)).await?),
+        ReadAudience::Owner => None,
+    };
+    // A held subset narrows the base before any selector is resolved.
+    let selection = ReadSelection {
+        listing: &listing,
+        base: &base,
+        within: location_resolution::Within {
+            held: held.and_then(|held| held.within.as_deref()),
+            requested: held.and_then(|held| held.requested.as_deref()),
+        },
+        audience,
+        availability: availability.as_ref(),
+        request: &request.locations,
+        target: match &request.operation {
+            EvidenceOperation::Search(_) => Target::Selection,
+            EvidenceOperation::Read(input) => Target::File {
+                folder: input.folder.as_deref(),
+                path: &input.path,
+            },
+        },
+    };
+    let call = Call {
+        request,
+        request_digest: &request_digest,
+        reader: &reader,
+        max_bytes: limits.max_bytes.saturating_sub(shape_bytes),
+        context,
+    };
+    let mut evaluated = Evaluated::default();
+    let deciding = evaluate(state, call, &selection, &custody, &mut evaluated);
+    let outcome = match Box::pin(deciding).await {
+        Err(error) if evidence_free(&error) => return Err(error),
+        // The catalog alone decided it, and the catalog is held.
+        Err(error) if evaluated.folders.is_empty() => return Err(error),
+        outcome => outcome,
+    };
+    // The refusal of an earlier context or token describes a change.
+    let changed = outcome.as_ref().is_err_and(|error| {
+        [
+            EvidenceRefused::ReadContextChanged,
+            EvidenceRefused::StaleContinuation,
+        ]
+        .iter()
+        .any(|code| error.code == code.code())
+    });
+    if evaluated.mixed && !changed {
+        return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+    }
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    delivery_gate::park(context).await?;
+    // What the agent may read is derived again before delivery. A reviewed place
+    // that is lost can withhold more before the policy's own fence moves.
+    if let Some(admitted) = &availability {
+        let now = bounded(context, self::availability(state)).await?;
+        if !reads_alike(admitted, &now, &read_folders(&listing, &base, held)) {
+            return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+        }
+    }
+    outcome
+}
+
+/// Prove the selection, compare it with the context that the caller names, and
+/// run the operation on it.
+async fn evaluate(
+    state: &Arc<State>,
+    call: Call<'_>,
+    selection: &ReadSelection<'_>,
+    custody: &Custody,
+    evaluated: &mut Evaluated,
+) -> Result<EvidenceReadReply, Stopped> {
+    let Call {
+        request,
+        reader,
+        context,
+        ..
+    } = call;
+    let client = request.usage_client;
+    let proved = prove(state, context, custody, selection, client, evaluated).await?;
+    let Proved {
+        resolution,
+        worker,
+        reading: _reading,
+        ..
+    } = proved.map_err(|refused| unproven(call, refused, evaluated))?;
+    let scope = resolution.scope.digest().map_err(|error| failed(&error))?;
+    if let Some(sent) = &request.context
+        && sent.scope != scope
+    {
+        return Err(reader.changed(ChangedBinding::Scope));
+    }
+    if request.refresh.is_some() && !whole_folder(&resolution) {
+        // A refresh answers for one whole folder, never for part of one.
+        return Err(reader.refuse(EvidenceRefused::InvalidArguments));
+    }
+    let resolved = Resolved {
+        resolution,
+        scope,
+        worker,
+    };
+    let outcome = match &request.operation {
+        EvidenceOperation::Search(input) => {
+            Box::pin(search(state, call, &resolved, input, evaluated)).await
+        }
+        EvidenceOperation::Read(input) => {
+            Box::pin(document(state, call, &resolved, input, evaluated)).await
+        }
+    };
+    // Any refusal after resolution names the context while access holds.
+    outcome.map_err(|mut error| {
+        if !evidence_free(&error) {
+            error
+                .context
+                .get_or_insert_with(|| match resolved.resolution.target() {
+                    Some((read, _)) => evaluated.of(read.index.id).context(scope),
+                    None => evaluated.context(scope),
+                });
+        }
+        error
+    })
+}
+
+/// The refusal of a selection that did not resolve. A changed publication comes
+/// first: of any folder for a search, and for a document read only of the folder
+/// that it is about. A resumed read then decides nothing while some folder is
+/// silent, because what is missing may be there.
+fn unproven(call: Call<'_>, refused: Unresolved, evaluated: &Evaluated) -> Stopped {
+    let Call {
+        request,
+        request_digest,
+        reader,
+        ..
+    } = call;
+    let sent = request.context.as_ref();
+    let changed = |sent| match &request.operation {
+        EvidenceOperation::Search(_) => evaluated.moved(sent),
+        EvidenceOperation::Read(_) => evaluated
+            .about
+            .is_some_and(|index_id| evaluated.of(index_id).moved(sent)),
+    };
+    if sent.is_some_and(changed) {
+        return reader.changed(ChangedBinding::Publication);
+    }
+    let resumed = sent.is_some() || page_token(request).is_some();
+    let undecided = match &refused {
+        Unresolved::Selection(refused) | Unresolved::Location(refused) => {
+            refused.code == EvidenceRefused::ScopedReadUnavailable
+        }
+    };
+    if evaluated.exhausted() && (resumed || undecided) {
+        return exhausted();
+    }
+    if evaluated.silent() && resumed {
+        return stop(EvidenceRefused::ScopedReadUnavailable);
+    }
+    match refused {
+        Unresolved::Selection(refused) => {
+            // A place that is missing where nothing is published may appear
+            // with the first publication, so its absence is not reported.
+            let unproven =
+                refused.code == EvidenceRefused::LocationNotFound && evaluated.unpublished();
+            lost(request, request_digest, reader).unwrap_or_else(|| {
+                if unproven {
+                    stop(EvidenceRefused::ScopedReadUnavailable)
+                } else {
+                    reader.resolve(refused)
+                }
+            })
+        }
+        Unresolved::Location(refused) => {
+            moved(request, request_digest, refused.code).unwrap_or_else(|| reader.resolve(refused))
+        }
+    }
+}
+
+/// The refusal of an owner's search that names an earlier page, when its
+/// selection no longer resolves: a group or a folder changed since. An agent
+/// may have lost access instead, which only the scope refusal says.
+fn lost(
+    request: &EvidenceReadRequest,
+    request_digest: &Sha256Digest,
+    reader: &Reader,
+) -> Option<Stopped> {
+    let EvidenceOperation::Search(_) = &request.operation else {
+        return None;
+    };
+    if reader.agent {
+        return None;
+    }
+    if request.context.is_some() {
+        return Some(reader.changed(ChangedBinding::Scope));
+    }
+    let token = request.continuation.as_deref()?;
+    Some(stop(
+        read_continuation::unresolved(token, request_digest).into(),
+    ))
+}
+
+/// The refusal of a search that names an earlier page, when a location of its
+/// selection is missing now. That page proved each location, so a state that
+/// could not be compared, because another member did not answer, has changed.
+/// The version and the request of the token are judged before that.
+fn moved(
+    request: &EvidenceReadRequest,
+    request_digest: &Sha256Digest,
+    code: EvidenceRefused,
+) -> Option<Stopped> {
+    let token = page_token(request)?;
+    matches!(
+        code,
+        EvidenceRefused::LocationNotFound
+            | EvidenceRefused::RepositoryNotFound
+            | EvidenceRefused::RepositoryUnresolved
+    )
+    .then(|| stop(read_continuation::unresolved(token, request_digest).into()))
+}
+
+/// Where a resumed search starts. The version and the request of its token are
+/// judged now. A position out of range is judged after the state, by
+/// [`read_continuation::resume`]; until then the read starts at the front.
+fn start(token: &str, request: &Sha256Digest) -> Result<u32, ContinuationRefused> {
+    let position = read_continuation::position(token, request)?;
+    Ok(if position > MAX_DEPTH { 0 } else { position })
+}
+
+/// The page token of a search. A document's token is judged by its producer.
+fn page_token(request: &EvidenceReadRequest) -> Option<&str> {
+    match &request.operation {
+        EvidenceOperation::Search(_) => request.continuation.as_deref(),
+        EvidenceOperation::Read(_) => None,
+    }
+}
+
+/// The refusal of a request that names an earlier context or page which the
+/// publications in `now` no longer answer, in the order the contract gives:
+/// the context, then the token's state and position. A search is compared with
+/// every folder that the context names, and a document read with its own folder.
+fn superseded(
+    request: &EvidenceReadRequest,
+    request_digest: &Sha256Digest,
+    scope: Sha256Digest,
+    now: &Evaluated,
+    reader: &Reader,
+) -> Result<Option<Stopped>, Stopped> {
+    let sent = request.context.as_ref();
+    let changed = |sent| match &request.operation {
+        EvidenceOperation::Search(_) => now.differs(sent),
+        EvidenceOperation::Read(_) => now.moved(sent),
+    };
+    if sent.is_some_and(changed) {
+        return Ok(Some(reader.changed(ChangedBinding::Publication)));
+    }
+    let Some(token) = page_token(request) else {
+        return Ok(None);
+    };
+    let Some(state) = now.state(scope) else {
+        return Ok(None);
+    };
+    let state = state
+        .state(&request.operation)
+        .map_err(|error| failed(&error))?;
+    Ok(
+        read_continuation::resume(token, request_digest, &state, MAX_DEPTH)
+            .err()
+            .map(|refused| reader.refuse(refused.into())),
+    )
+}
+
+impl Call<'_> {
+    fn superseded(&self, scope: Sha256Digest, now: &Evaluated) -> Result<Option<Stopped>, Stopped> {
+        superseded(self.request, self.request_digest, scope, now, self.reader)
+    }
+}
+
+pub(super) async fn choose_base(
+    state: &Arc<State>,
+    listing: &airk_core::agent_scope::CatalogListing,
+    base: &EvidenceBase,
+) -> Result<Result<BaseChoice, ResolveRefused>, Stopped> {
+    Ok(match base {
+        EvidenceBase::Named { name } => location_resolution::named_base(listing, name),
+        EvidenceBase::Workspace { path } => {
+            let defaults = open_reads::load_workspace_defaults(state, listing.namespace)
+                .await
+                .map_err(|error| failed(&error))?;
+            match defaults.matching(path) {
+                Some(stored) => location_resolution::stored_base(
+                    listing,
+                    &stored.index_ids,
+                    &stored.index_set_ids,
+                ),
+                None => location_resolution::covering_base(listing, path),
+            }
+        }
+    })
+}
+
+/// The folders that the read's base names, inside the grant that holds it.
+fn read_folders(
+    listing: &airk_core::agent_scope::CatalogListing,
+    base: &BaseChoice,
+    held: Option<&Held>,
+) -> BTreeSet<IndexId> {
+    let within = held.and_then(|held| held.within.as_ref());
+    let members = listing.memberships.iter();
+    base.folders
+        .iter()
+        .copied()
+        .chain(
+            members
+                .filter(|member| base.groups.contains(&member.project_id))
+                .map(|member| member.index_id),
+        )
+        .filter(|index_id| within.is_none_or(|within| within.contains(index_id)))
+        .collect()
+}
+
+/// Whether an agent may read exactly the same of `folders` under both.
+fn reads_alike(
+    admitted: &AvailabilitySnapshot,
+    now: &AvailabilitySnapshot,
+    folders: &BTreeSet<IndexId>,
+) -> bool {
+    admitted.revision == now.revision
+        && folders
+            .iter()
+            .all(|index_id| admitted.folder(*index_id) == now.folder(*index_id))
+}
+
+async fn availability(state: &Arc<State>) -> Result<AvailabilitySnapshot, Stopped> {
+    let control = state.control_root.clone();
+    tokio::task::spawn_blocking(move || {
+        airk_store::service::registry::ServiceRegistry::open_saved(&control)?
+            .agent_availability_snapshot()
+    })
+    .await
+    .map_err(|_| stop(EvidenceRefused::ScopedReadUnavailable))?
+    .map_err(|_| stop(EvidenceRefused::ScopedReadUnavailable))
+}
+
+/// One member, read whole: every enabled root, no exclusion of any kind.
+fn whole_folder(resolution: &Resolution) -> bool {
+    matches!(resolution.members.as_slice(), [member] if member.whole_folder())
+}
+
+/// One folder's part, through a session that holds exactly `authority`. A
+/// folder that could not answer is silent; access lost is a refusal. Opening,
+/// reading and releasing the session all end by the call's original deadline.
+async fn member_call(
+    state: &Arc<State>,
+    worker: Worker,
+    authority: (MemberSelection, Sha256Digest),
+    member: EvidenceMember,
+    client: airk_core::usage::ClientFamily,
+    context: &ReadAttemptContext,
+) -> Result<Result<EvidenceMemberReply, Silence>, Stopped> {
+    let answer = async {
+        let (backend, _) = tools_call::open_folder_session(
+            state,
+            worker.reader,
+            worker.namespace,
+            member.index_id,
+            Some(authority),
+            client,
+        )
+        .await
+        .map_err(from_selection)?;
+        let answer = backend.evidence_member(member, context.clone()).await;
+        match tools_call::released(backend.as_ref(), answer).await {
+            Ok(value) => member_reply(value),
+            Err(error) if error.is::<ScopeReadRefused>() => {
+                Err(stop(EvidenceRefused::ScopedReadUnavailable))
+            }
+            Err(_) => Ok(Err(Silence::Lost)),
+        }
+    };
+    bounded(context, Box::pin(answer)).await
+}
+
+/// What a worker's envelope says instead of a typed answer. The worker had read
+/// no evidence when it was made.
+pub(super) enum Envelope {
+    /// The session was admitted, and only then did its worker fail to start.
+    Exhausted,
+    Retry(ManagementRetry),
+    /// Anything else, whose text goes no further.
+    Unavailable,
+}
+
+/// The worker's own failure is a bare body. A tool result has the same body as
+/// its structured copy or its text. A setup refusal is an `error` in that body,
+/// and a read that found the storage busy has its retry in the body itself,
+/// with `status` `retry`.
+pub(super) fn envelope(value: &Value) -> Envelope {
+    let body = value
+        .get("structuredContent")
+        .cloned()
+        .or_else(|| {
+            let text = value.pointer("/content/0/text")?.as_str()?;
+            serde_json::from_str(text).ok()
+        })
+        .unwrap_or_else(|| value.clone());
+    let busy = if body["status"] == "retry" {
+        &body
+    } else {
+        &body["error"]
+    };
+    if busy["code"] == WORKER_START_EXHAUSTED {
+        return Envelope::Exhausted;
+    }
+    match busy["code"].as_str() {
+        Some(code) if busy["retryable"] == Value::Bool(true) => Envelope::Retry(ManagementRetry {
+            code: code.into(),
+            retry_after_ms: busy["retry_after_ms"]
+                .as_u64()
+                .and_then(std::num::NonZeroU64::new)
+                .unwrap_or(REGISTRY_BUSY_RETRY_MS),
+        }),
+        _ => Envelope::Unavailable,
+    }
+}
+
+/// The worker's typed answer, or what its envelope says instead.
+fn member_reply(value: Value) -> Result<Result<EvidenceMemberReply, Silence>, Stopped> {
+    if value.get("state").is_some() {
+        return serde_json::from_value(value)
+            .context("invalid native evidence member reply")
+            .map(Ok)
+            .map_err(|error| failed(&error));
+    }
+    match envelope(&value) {
+        Envelope::Exhausted => Ok(Err(Silence::Exhausted)),
+        Envelope::Retry(busy) => Err(retry(busy)),
+        Envelope::Unavailable => Err(stop(EvidenceRefused::ScopedReadUnavailable)),
+    }
+}
+
+/// One merged result: its member's equal-weight fusion score, then the result.
+struct Ranked {
+    score: f64,
+    result: SearchResult,
+}
+
+fn merged_order(
+    order: airk_core::result_page::ResultOrder,
+    one: &Ranked,
+    two: &Ranked,
+) -> Ordering {
+    one.result
+        .order_key(order)
+        .cmp(&two.result.order_key(order))
+        .then(two.score.total_cmp(&one.score))
+        .then_with(|| one.result.tie_key().cmp(&two.result.tie_key()))
+}
+
+async fn search(
+    state: &Arc<State>,
+    call: Call<'_>,
+    resolved: &Resolved,
+    input: &SearchInput,
+    evaluated: &mut Evaluated,
+) -> Result<EvidenceReadReply, Stopped> {
+    let Call {
+        request,
+        request_digest,
+        reader,
+        max_bytes,
+        context,
+    } = call;
+    let start = page_token(request)
+        .map_or(Ok(0), |token| start(token, request_digest))
+        .map_err(|refused| reader.refuse(refused.into()))?;
+    let members: Vec<&ResolvedRead> = resolved.resolution.members.iter().collect();
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    delivery_gate::hold(delivery_gate::Step::Members, context).await?;
+    // Every member reads as deep as the page needs, so the merged prefix is
+    // exact up to its end.
+    let depth = start.saturating_add(input.limit).min(MAX_DEPTH);
+    let mut pages: Vec<(&ResolvedRead, Option<EvidenceMemberPage>)> = Vec::new();
+    let mut refused = None;
+    for read in members {
+        let member = EvidenceMember {
+            audience: resolved.resolution.scope.audience,
+            index_id: read.index.id,
+            roots: read.roots.clone(),
+            selection: read.member.clone(),
+            included: read.included.clone(),
+            excluded: read.excluded.clone(),
+            repositories: read.repositories.clone(),
+            refresh: request.refresh.clone(),
+            operation: MemberOperation::Search {
+                input: input.clone(),
+                depth,
+            },
+        };
+        let authority = (read.base.clone(), resolved.scope);
+        let client = request.usage_client;
+        let answer = member_call(state, resolved.worker, authority, member, client, context);
+        let page = match evaluated.answer(read.index.id, answer.await?) {
+            Some(EvidenceMemberReply::Page(page)) => Some(*page),
+            Some(EvidenceMemberReply::Refused { code, .. }) => {
+                refused.get_or_insert(code);
+                None
+            }
+            Some(EvidenceMemberReply::DocumentRefused { .. }) => {
+                return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+            }
+            Some(EvidenceMemberReply::Unpublished) | None => None,
+        };
+        pages.push((read, page));
+    }
+    // Every answer is compared with what the caller names before the refusal of
+    // any member is chosen.
+    if let Some(changed) = call.superseded(resolved.scope, evaluated)? {
+        return Err(changed);
+    }
+    if let Some(code) = refused {
+        return Err(moved(request, request_digest, code).unwrap_or_else(|| reader.refuse(code)));
+    }
+    if let Some(unanswered) = evaluated.unanswered() {
+        return Err(unanswered);
+    }
+    let read_context = evaluated.context(resolved.scope);
+    let state_digest = read_context
+        .state(&request.operation)
+        .map_err(|error| failed(&error))?;
+    let answers: Vec<_> = pages
+        .iter()
+        .map(|(read, page)| {
+            page.as_ref()
+                .ok_or_else(|| evaluated.unread(read.index.id, reader))
+        })
+        .chain(resolved.unproved(evaluated, reader).into_iter().map(Err))
+        .collect();
+    let Merged {
+        output,
+        mut gaps,
+        settled,
+        next,
+    } = merge(input, start, page_token(request).is_some(), &answers)
+        .map_err(|code| reader.refuse(code))?;
+    let continuation = next
+        .map(|next| read_continuation::issue(request_digest, &state_digest, next))
+        .transpose()
+        .map_err(|error| failed(&error))?;
+    if resolved.resolution.restricted {
+        gaps.insert(CoverageGap::Restricted {});
+    }
+    let status = status(resolved, &observed(&pages), gaps)?;
+    fit(
+        EvidenceReadReply {
+            status,
+            result: EvidenceResult::Search(output),
+            continuation,
+            context: read_context,
+        },
+        max_bytes,
+        Some(&Sequence {
+            request: request_digest,
+            state: state_digest,
+            start,
+            settled,
+        }),
+    )
+}
+
+impl Resolved {
+    /// The gaps of the folders whose typed locations nobody could prove. This
+    /// read returns nothing from them.
+    fn unproved(&self, evaluated: &Evaluated, reader: &Reader) -> Vec<CoverageGap> {
+        self.resolution
+            .unproved
+            .iter()
+            .map(|index_id| evaluated.unread(*index_id, reader))
+            .collect()
+    }
+}
+
+/// One page of the merged members.
+struct Merged {
+    output: SearchOutput,
+    gaps: BTreeSet<CoverageGap>,
+    /// Every member's order is settled, so a token may continue the page.
+    settled: bool,
+    /// Where the next page starts, when there is one.
+    next: Option<u32>,
+}
+
+/// Merge what the members found and cut the page that starts at `start`. A
+/// member without a page leaves its gap.
+///
+/// The total is exact only when every member counted every match and settled its
+/// order. A member that stopped early leaves the order after a token unsettled,
+/// so a `resumed` page then shows no row. Such a read cannot say either that the
+/// filter hid every match. No page reaches past the shared depth limit, whatever
+/// the members hold together.
+fn merge(
+    input: &SearchInput,
+    start: u32,
+    resumed: bool,
+    members: &[Result<&EvidenceMemberPage, CoverageGap>],
+) -> Result<Merged, EvidenceRefused> {
+    let mut merged: Vec<Ranked> = Vec::new();
+    let mut gaps: BTreeSet<CoverageGap> = BTreeSet::new();
+    let (mut complete, mut settled) = (true, true);
+    let mut count = 0u64;
+    let mut notice: Option<FilterNotice> = None;
+    let mut every_hidden = true;
+    for member in members {
+        let page = match member {
+            Ok(page) => page,
+            Err(gap) => {
+                settled = false;
+                gaps.insert(gap.clone());
+                continue;
+            }
+        };
+        gaps.extend(page.gaps.iter().cloned());
+        let MemberOutput::Search(found) = &page.output else {
+            return Err(EvidenceRefused::ScopedReadUnavailable);
+        };
+        if !found.stable {
+            settled = false;
+            // The reply says why it is partial, whatever the member said.
+            if !page.gaps.contains(&CoverageGap::SizeBudget {}) {
+                gaps.insert(CoverageGap::TimeBudget {});
+            }
+        }
+        match found.total {
+            ResultTotal::Exact { count: member } => count += member,
+            ResultTotal::AtLeast { count: member } => {
+                count += member;
+                complete = false;
+            }
+            ResultTotal::Unknown {} => complete = false,
+        }
+        match &found.filtered {
+            Some(filtered) => {
+                every_hidden &= filtered.hid_every_match;
+                notice
+                    .get_or_insert(FilterNotice {
+                        hid_every_match: false,
+                        hidden: Vec::new(),
+                    })
+                    .hidden
+                    .extend(filtered.hidden.iter().copied());
+            }
+            None => every_hidden &= found.hits.is_empty(),
+        }
+        merged.extend(found.hits.iter().map(|hit| Ranked {
+            score: rank_contribution(hit.rank as usize),
+            result: hit.result.clone(),
+        }));
+    }
+    // Members never share evidence (each row names its folder), and each
+    // member already holds one row per file and locator; a repeated row is
+    // a producer fault, not a result.
+    merged.sort_by(|one, two| merged_order(input.order, one, two));
+    let before = merged.len();
+    merged.dedup_by(|one, two| one.result.tie_key() == two.result.tie_key());
+    if merged.len() != before {
+        return Err(EvidenceRefused::ScopedReadUnavailable);
+    }
+    let filtered = notice.map(|mut notice| {
+        notice.hid_every_match = every_hidden && merged.is_empty() && complete && settled;
+        notice.hidden.sort();
+        notice.hidden.dedup();
+        notice
+    });
+    let reachable = merged.len().min(MAX_DEPTH as usize);
+    let page = page_of(
+        start as usize,
+        input.limit as usize,
+        reachable,
+        (resumed, settled),
+    )?;
+    let end = page.end as u32;
+    let results: Vec<SearchResult> = merged.drain(page).map(|ranked| ranked.result).collect();
+    let mut exact = complete && settled;
+    let mut next = None;
+    if u64::from(end) < count {
+        if end >= MAX_DEPTH {
+            // The sequence offers no position past the depth limit.
+            gaps.insert(CoverageGap::DepthLimit {});
+            exact = false;
+        } else if settled && !results.is_empty() {
+            next = Some(end);
+        }
+    }
+    Ok(Merged {
+        output: SearchOutput {
+            results,
+            total: if exact {
+                ResultTotal::Exact { count }
+            } else {
+                ResultTotal::AtLeast { count }
+            },
+            filtered,
+        },
+        gaps,
+        settled,
+        next,
+    })
+}
+
+/// The rows that a page shows, of the `rows` that the merged prefix can offer.
+/// A resumed page shows none when the order is not settled. In a settled
+/// sequence a token always has a row after it.
+fn page_of(
+    start: usize,
+    limit: usize,
+    rows: usize,
+    (resumed, settled): (bool, bool),
+) -> Result<std::ops::Range<usize>, ContinuationRefused> {
+    if resumed && !settled {
+        return Ok(0..0);
+    }
+    if resumed && start >= rows {
+        return Err(ContinuationRefused::Invalid);
+    }
+    Ok(start..start.saturating_add(limit).min(rows))
+}
+
+/// What one member answered: its publication and freshness, or nothing.
+type Observed<'a> = (
+    &'a ResolvedRead,
+    Option<(airk_core::identity::RevisionToken, &'a FolderFreshness)>,
+);
+
+fn observed<'a>(pages: &'a [(&'a ResolvedRead, Option<EvidenceMemberPage>)]) -> Vec<Observed<'a>> {
+    pages
+        .iter()
+        .map(|(read, page)| {
+            (
+                *read,
+                page.as_ref().map(|page| (page.revision, &page.freshness)),
+            )
+        })
+        .collect()
+}
+
+/// Whether a gap names a folder that gave no evidence.
+fn is_unavailable(gap: &CoverageGap) -> bool {
+    matches!(gap, CoverageGap::MemberUnavailable { .. })
+}
+
+/// One `ReadStatus` for what the members read. It names only members that
+/// answered and only locations in them. A folder that gave no evidence makes
+/// the summary freshness `unknown`, also when none gave any.
+fn status(
+    resolved: &Resolved,
+    observed: &[Observed<'_>],
+    gaps: BTreeSet<CoverageGap>,
+) -> Result<ReadStatus, Stopped> {
+    let members: Vec<SelectedMember> = observed
+        .iter()
+        .filter_map(|(read, page)| {
+            page.map(|(revision, _)| SelectedMember {
+                index_id: read.index.id,
+                name: read.index.name.clone(),
+                revision,
+            })
+        })
+        .collect();
+    let shown = resolved.resolution.shown();
+    let selection = LocationSet {
+        include: shown
+            .include
+            .into_iter()
+            .filter(|arm| {
+                members
+                    .iter()
+                    .any(|member| member.index_id == arm.at.index_id)
+            })
+            .collect(),
+        exclude: shown
+            .exclude
+            .into_iter()
+            .filter(|at| members.iter().any(|member| member.index_id == at.index_id))
+            .collect(),
+    };
+    let folders: Vec<FolderFreshness> = observed
+        .iter()
+        .filter_map(|(_, page)| page.map(|(_, freshness)| freshness.clone()))
+        .filter(|freshness| freshness.index_id.is_some())
+        .collect();
+    let unread = gaps.iter().any(is_unavailable);
+    let coverage_gaps = CoverageGap::bounded(gaps);
+    let summary = IndexFreshness::summary(&folders);
+    ReadStatus {
+        scope: resolved.resolution.label.clone(),
+        members,
+        selection,
+        coverage: if coverage_gaps.is_empty() {
+            CoverageState::Complete
+        } else {
+            CoverageState::Partial
+        },
+        coverage_gaps,
+        index_freshness: if unread {
+            Some(IndexFreshness::Unknown)
+        } else {
+            summary
+        },
+        folders,
+    }
+    .checked()
+    .and_then(ReadStatus::for_evidence)
+    .map_err(|error| failed(&error))
+}
+
+/// One code range or document, from the one member that holds its path. The
+/// folder qualifier names a member of this read; the path must lie inside
+/// what the read selects.
+async fn document(
+    state: &Arc<State>,
+    call: Call<'_>,
+    resolved: &Resolved,
+    input: &ReadInput,
+    evaluated: &mut Evaluated,
+) -> Result<EvidenceReadReply, Stopped> {
+    let Call {
+        request,
+        request_digest,
+        reader,
+        max_bytes,
+        context,
+    } = call;
+    let (read, at) = resolved
+        .resolution
+        .target()
+        .ok_or_else(|| stop(EvidenceRefused::ScopedReadUnavailable))?;
+    let spelled =
+        published_path(read, at).ok_or_else(|| reader.refuse(EvidenceRefused::LocationNotFound))?;
+    let unproved = resolved.unproved(evaluated, reader);
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    delivery_gate::hold(delivery_gate::Step::Members, context).await?;
+    let member = EvidenceMember {
+        audience: resolved.resolution.scope.audience,
+        index_id: read.index.id,
+        roots: read.roots.clone(),
+        selection: read.member.clone(),
+        included: read.included.clone(),
+        excluded: read.excluded.clone(),
+        repositories: read.repositories.clone(),
+        refresh: request.refresh.clone(),
+        operation: MemberOperation::Read {
+            request: input.document(spelled, request.continuation.clone()),
+            lines: input.lines,
+            binding: document_binding(request_digest, &resolved.scope),
+            payload_bytes: payload_bytes(resolved, read, &unproved, max_bytes)?,
+        },
+    };
+    let authority = (read.base.clone(), resolved.scope);
+    let client = request.usage_client;
+    let answer = member_call(state, resolved.worker, authority, member, client, context).await?;
+    let answer = evaluated.answer(read.index.id, answer);
+    // The answer is compared with what the caller names before a refusal of the
+    // member is chosen.
+    let own = evaluated.of(read.index.id);
+    if let Some(changed) = call.superseded(resolved.scope, &own)? {
+        return Err(changed);
+    }
+    let page = match answer {
+        Some(EvidenceMemberReply::Page(page)) => *page,
+        Some(EvidenceMemberReply::Refused { code, .. }) => return Err(reader.refuse(code)),
+        Some(EvidenceMemberReply::DocumentRefused { code, known, .. }) => {
+            return Err(reader.document(code, known));
+        }
+        // The owner's folder is not indexed yet, which it may be soon.
+        Some(EvidenceMemberReply::Unpublished) if !reader.agent => {
+            return Err(document_refused(
+                airk_core::agent_assist::tools::AgentToolErrorCode::IndexUnavailable,
+            ));
+        }
+        // A member that cannot answer is not evidence that the path is absent.
+        Some(EvidenceMemberReply::Unpublished) | None => {
+            return Err(own
+                .unanswered()
+                .unwrap_or_else(|| stop(EvidenceRefused::ScopedReadUnavailable)));
+        }
+    };
+    let read_context = own.context(resolved.scope);
+    let mut gaps: BTreeSet<CoverageGap> = page.gaps.iter().cloned().chain(unproved).collect();
+    if resolved.resolution.restricted {
+        gaps.insert(CoverageGap::Restricted {});
+    }
+    let EvidenceMemberPage {
+        revision,
+        freshness,
+        gaps: _,
+        output,
+    } = page;
+    let MemberOutput::Read(mut output) = output else {
+        return Err(stop(EvidenceRefused::ScopedReadUnavailable));
+    };
+    // T10's excerpt token is the native continuation; the legacy tool shape
+    // translates it back.
+    let continuation = match output.as_mut() {
+        ReadOutput::Document(reply) => reply.continuation.take(),
+        ReadOutput::Code(_) => None,
+    };
+    fit(
+        EvidenceReadReply {
+            status: status(resolved, &[(read, Some((revision, &freshness)))], gaps)?,
+            result: EvidenceResult::Read(output),
+            continuation,
+            context: read_context,
+        },
+        max_bytes,
+        None,
+    )
+}
+
+/// Room for what one member adds to a read beside its gaps and output: its
+/// freshness record, whose fields are all of bounded length, and the names that
+/// wrap the output.
+const MEMBER_ENVELOPE_BYTES: u64 = 1024;
+
+/// What is left of the reply for the member's gaps and output, after the status
+/// and context that this read will report around them. A limit that leaves
+/// nothing is too small for this selection.
+fn payload_bytes(
+    resolved: &Resolved,
+    read: &ResolvedRead,
+    unproved: &[CoverageGap],
+    max_bytes: u64,
+) -> Result<u64, Stopped> {
+    let longest = RevisionToken {
+        incarnation: resolved.worker.namespace,
+        generation: u64::MAX,
+        revision: resolved.scope,
+    };
+    let freshness =
+        FolderFreshness::unavailable(Some(read.index.id), FreshnessCoverage::Selection, u64::MAX);
+    let gaps = [CoverageGap::SizeBudget {}, CoverageGap::Restricted {}]
+        .into_iter()
+        .chain(unproved.iter().cloned())
+        .collect();
+    let status = status(resolved, &[(read, Some((longest, &freshness)))], gaps)?;
+    let context = ReadContext {
+        scope: resolved.scope,
+        publications: vec![MemberPublication {
+            index_id: read.index.id,
+            revision: Some(longest),
+        }],
+    };
+    let around = serde_json::to_vec(&(status, context))
+        .map_err(|error| failed(&error.into()))?
+        .len() as u64;
+    max_bytes
+        .checked_sub(around + MEMBER_ENVELOPE_BYTES)
+        .filter(|left| *left > 0)
+        .ok_or_else(|| stop(EvidenceRefused::InvalidArguments))
+}
+
+/// The one spelling the member indexed for a location: the primary root's
+/// path, or the root's registered alias form.
+fn published_path(read: &ResolvedRead, at: &Location) -> Option<String> {
+    let root = read
+        .roots
+        .iter()
+        .find(|root| root.source_root_id == at.source_root_id)?;
+    Some(match root.aliases.first() {
+        None => at.path.clone(),
+        Some(alias) if at.path.is_empty() => format!("@{alias}"),
+        Some(alias) => format!("@{alias}/{}", at.path),
+    })
+}
+
+/// T10's typed document refusal, with its own code and its own guidance, which
+/// names no path. Its scope and not-indexed codes never reach here: the worker
+/// reports those as `location_not_found`.
+fn document_refused(code: airk_core::agent_assist::tools::AgentToolErrorCode) -> Stopped {
+    use airk_core::agent_assist::{document::document_error, tools::AgentToolErrorCode};
+    let retryable = matches!(
+        code,
+        AgentToolErrorCode::IndexUnavailable | AgentToolErrorCode::Stale
+    );
+    Box::new(EvidenceReadError {
+        code: code.as_str().into(),
+        message: document_error(code).message,
+        retryable,
+        retry_after_ms: None,
+        details: None,
+        context: None,
+    })
+}
+
+/// How a search goes on after a page that ends early: where the page starts,
+/// under which request and state, and whether every member's order is settled,
+/// so that a token may continue it.
+struct Sequence<'a> {
+    request: &'a Sha256Digest,
+    state: Sha256Digest,
+    start: u32,
+    settled: bool,
+}
+
+/// Hold a reply to its byte limit. Its named gaps give way to `size_budget`
+/// before any row does, and the first of them that fit stay. Only then does a
+/// search page end earlier, with a token where the shorter page ended, or with
+/// the size gap when it may not continue. `restricted` is never dropped, nor is
+/// the last gap that says why the summary freshness is unknown. Equal replies
+/// are cut alike.
+fn fit(
+    mut reply: EvidenceReadReply,
+    max_bytes: u64,
+    sequence: Option<&Sequence<'_>>,
+) -> Result<EvidenceReadReply, Stopped> {
+    let fits = |reply: &EvidenceReadReply| {
+        serde_json::to_vec(reply).is_ok_and(|bytes| bytes.len() as u64 <= max_bytes)
+    };
+    if fits(&reply) {
+        return Ok(reply);
+    }
+    let whole = Uncut::take(&mut reply);
+    let named = whole.named.len();
+    // The first in the declared order is a folder that gave no evidence.
+    let floor = usize::from(whole.named.first().is_some_and(is_unavailable));
+    let mut holds = |shown, kept| {
+        whole.cut(&mut reply, shown, kept, sequence)?;
+        Ok::<_, Stopped>(fits(&reply))
+    };
+    let mut found = None;
+    for shown in (0..=whole.rows.len()).rev() {
+        if holds(shown, named)? {
+            found = Some((shown, named));
+            break;
+        }
+        if holds(shown, floor)? {
+            // Some of the named gaps fit, and one more never takes less room.
+            let (mut kept, mut over) = (floor, named);
+            while over - kept > 1 {
+                let middle = kept + (over - kept) / 2;
+                if holds(shown, middle)? {
+                    kept = middle;
+                } else {
+                    over = middle;
+                }
+            }
+            found = Some((shown, kept));
+            break;
+        }
+    }
+    // Not even an empty page fits.
+    let (shown, kept) = found.ok_or_else(|| stop(EvidenceRefused::InvalidArguments))?;
+    whole.cut(&mut reply, shown, kept, sequence)?;
+    reply.status = reply.status.checked().map_err(|error| failed(&error))?;
+    Ok(reply)
+}
+
+/// What a reply held before [`fit`] cut it.
+struct Uncut {
+    rows: Vec<SearchResult>,
+    /// Only a search has a total.
+    total: Option<ResultTotal>,
+    continuation: Option<String>,
+    /// Gaps that name a folder, a path or a count, in their declared order.
+    named: Vec<CoverageGap>,
+    anonymous: Vec<CoverageGap>,
+}
+
+impl Uncut {
+    fn take(reply: &mut EvidenceReadReply) -> Self {
+        let (rows, total) = match &mut reply.result {
+            EvidenceResult::Search(output) => {
+                (std::mem::take(&mut output.results), Some(output.total))
+            }
+            EvidenceResult::Read(_) => (Vec::new(), None),
+        };
+        let (anonymous, named) = std::mem::take(&mut reply.status.coverage_gaps)
+            .into_iter()
+            .partition(|gap| {
+                matches!(
+                    gap,
+                    CoverageGap::TimeBudget {}
+                        | CoverageGap::SizeBudget {}
+                        | CoverageGap::DepthLimit {}
+                        | CoverageGap::Restricted {}
+                )
+            });
+        Self {
+            rows,
+            total,
+            continuation: reply.continuation.take(),
+            named,
+            anonymous,
+        }
+    }
+
+    /// Give `reply` the first `shown` rows and the first `kept` named gaps, and
+    /// what follows from them: the token, the total, the coverage and the size
+    /// gap.
+    fn cut(
+        &self,
+        reply: &mut EvidenceReadReply,
+        shown: usize,
+        kept: usize,
+        sequence: Option<&Sequence<'_>>,
+    ) -> Result<(), Stopped> {
+        let shorter = shown < self.rows.len();
+        reply.continuation = match sequence {
+            Some(sequence) if shorter && shown > 0 && sequence.settled => Some(
+                read_continuation::issue(
+                    sequence.request,
+                    &sequence.state,
+                    sequence.start + shown as u32,
+                )
+                .map_err(|error| failed(&error))?,
+            ),
+            _ if shorter => None,
+            _ => self.continuation.clone(),
+        };
+        let ended = shorter && reply.continuation.is_none();
+        let mut gaps: BTreeSet<CoverageGap> = self
+            .anonymous
+            .iter()
+            .chain(&self.named[..kept])
+            .cloned()
+            .collect();
+        if ended || kept < self.named.len() {
+            gaps.insert(CoverageGap::SizeBudget {});
+        }
+        reply.status.coverage = if gaps.is_empty() {
+            CoverageState::Complete
+        } else {
+            CoverageState::Partial
+        };
+        reply.status.coverage_gaps = CoverageGap::bounded(gaps);
+        if let (EvidenceResult::Search(output), Some(total)) = (&mut reply.result, &self.total) {
+            output.results = self.rows[..shown].to_vec();
+            output.total = match total {
+                // The rest can no longer be reached from this page.
+                ResultTotal::Exact { count } if ended => ResultTotal::AtLeast { count: *count },
+                total => *total,
+            };
+        }
+        Ok(())
+    }
+}
+
+/// What the `find_code` shape adds to the native reply.
+const FIND_SHAPE: &str = r#""schema":"airk.agent.find/2","#;
+
+/// The legacy tools that run on this executor: `find_code` and
+/// `read_document`.
+pub(super) fn is_tool(tool: &str) -> bool {
+    airk_core::tool_names::operation(tool) == "find_code" || is_document(tool)
+}
+
+fn is_document(tool: &str) -> bool {
+    airk_core::tool_names::operation(tool) == airk_core::agent_assist::document::TOOL
+}
+
+/// A refusal that an agent's adapter decides before the executor runs, in the
+/// executor's own shape and in the form an agent may see. A name that does not
+/// exist and one that the owner withholds therefore look alike.
+pub(super) fn agent_refusal(code: &str) -> Value {
+    let code = EvidenceRefused::from_code(code).unwrap_or(EvidenceRefused::ScopedReadUnavailable);
+    tool_failure(&Reader { agent: true }.refuse(code))
+}
+
+/// One legacy evidence tool call on this executor, under the adapter's held
+/// authority. Its arguments are translated or refused before anything
+/// resolves; Find replies `airk.agent.find/2`, Read T10's
+/// `airk.agent.document/2`, and every refusal is the typed error in the tool
+/// shape. A Find page token and read context travel as `continuation` and
+/// `context`.
+///
+/// Find's reply is always the full one. `mode` stands for `response_mode` when
+/// the arguments do not name it, as for every tool that takes one, and the
+/// translator refuses a mode that the full reply does not satisfy. Read takes
+/// no mode.
+///
+/// `context` ends at the operation's own time limit, which the entry of the
+/// call took ([`ReadAttemptContext::within_operation`]).
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn tool(
+    state: &Arc<State>,
+    mut held: Held,
+    audience: ReadAudience,
+    tool: &str,
+    mut arguments: serde_json::Map<String, Value>,
+    mode: ToolResponseMode,
+    client: airk_core::usage::ClientFamily,
+    context: ReadAttemptContext,
+) -> Value {
+    let document = is_document(tool);
+    let translated = held.narrow(&mut arguments).and_then(|()| {
+        if document {
+            read_request(&mut arguments, client, &context)
+                .map(|(request, index)| (request, Some(index)))
+        } else {
+            find_request(&mut arguments, mode, client, &context).map(|request| (request, None))
+        }
+    });
+    let (request, index) = match translated {
+        Ok(translated) => translated,
+        Err(code) => return tool_failure(&stop(code)),
+    };
+    let shape_bytes = if document { 0 } else { FIND_SHAPE.len() as u64 };
+    let answer = Box::pin(read(
+        state,
+        &request,
+        Some(&held),
+        shape_bytes,
+        &context,
+        audience,
+    ))
+    .await;
+    // Delivery is judged exactly as for the pipe's reply.
+    let reply = match deliverable(&context, answer) {
+        Ok(reply) => reply,
+        Err(error) => return tool_failure(&error),
+    };
+    match index {
+        Some(index) => document_reply(reply, index.as_deref()),
+        None => match serde_json::to_value(&reply) {
+            Ok(mut body) => {
+                body["schema"] = Value::String(airk_core::evidence_read::SEARCH_VERSION.into());
+                airk_mcp::response::success(body)
+            }
+            Err(_) => tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable)),
+        },
+    }
+}
+
+/// The owner's Find or Read of one registered folder (`ToolSelection::Project`
+/// over the pipe): that folder whole, under the owner's custody, on this
+/// executor. A binding the catalog does not list reads nothing.
+pub(super) async fn project_tool(
+    state: &Arc<State>,
+    binding: airk_core::service::ProjectBinding,
+    tool: &str,
+    arguments: serde_json::Map<String, Value>,
+    mode: ToolResponseMode,
+    client: airk_core::usage::ClientFamily,
+    context: ReadAttemptContext,
+) -> Value {
+    let listing = match bounded(&context, async {
+        open_reads::listing_before_query(state, true)
+            .await
+            .map_err(from_selection)
+    })
+    .await
+    {
+        Ok(listing) => listing,
+        Err(error) => return tool_failure(&error),
+    };
+    let Some(folder) = listing
+        .indexes
+        .iter()
+        .find(|index| !index.tombstone && index.backing.binding == binding)
+        .map(|index| index.id)
+    else {
+        return tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable));
+    };
+    let held = Held {
+        base: BaseChoice {
+            folders: vec![folder],
+            groups: Vec::new(),
+        },
+        within: None,
+        grant: None,
+        requested: None,
+    };
+    self::tool(
+        state,
+        held,
+        ReadAudience::Owner,
+        tool,
+        arguments,
+        mode,
+        client,
+        context,
+    )
+    .await
+}
+
+/// The legacy `read_document` reply: T10's `airk.agent.document/2`, its
+/// excerpt token sealed to the caller's `index` selector as the former router
+/// sealed it. A code file has no document reply and is T10's
+/// `use_file_tools`, as before.
+fn document_reply(reply: EvidenceReadReply, index: Option<&str>) -> Value {
+    use airk_core::agent_assist::{document::seal_continuation, tools::AgentToolErrorCode};
+    let EvidenceResult::Read(output) = reply.result else {
+        return tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable));
+    };
+    let ReadOutput::Document(mut document) = *output else {
+        return tool_failure(&document_refused(AgentToolErrorCode::UseFileTools));
+    };
+    document.continuation = match reply.continuation {
+        Some(token) => match seal_continuation(&token, index) {
+            Some(sealed) => Some(sealed),
+            None => return tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable)),
+        },
+        None => None,
+    };
+    match serde_json::to_value(&document) {
+        Ok(body) => airk_mcp::response::success(body),
+        Err(_) => tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable)),
+    }
+}
+
+/// The `read_document` arguments as one read. `index` qualifies the folder
+/// that holds `path`; the excerpt token was sealed to that selector, as sent,
+/// and is opened with it, so a token resumed under another selector binds
+/// nothing. Also returns the selector, to seal the next token.
+fn read_request(
+    arguments: &mut serde_json::Map<String, Value>,
+    client: airk_core::usage::ClientFamily,
+    context: &ReadAttemptContext,
+) -> Result<(EvidenceReadRequest, Option<String>), EvidenceRefused> {
+    use airk_core::agent_assist::document::{DocumentRequest, seal_continuation};
+    let request: DocumentRequest = serde_json::from_value(Value::Object(std::mem::take(arguments)))
+        .map_err(|_| EvidenceRefused::InvalidArguments)?;
+    request
+        .validate()
+        .map_err(|_| EvidenceRefused::InvalidArguments)?;
+    let continuation = request
+        .continuation
+        .as_deref()
+        .map(|token| {
+            seal_continuation(token, request.index.as_deref())
+                .ok_or(EvidenceRefused::ContinuationInvalid)
+        })
+        .transpose()?;
+    let input = ReadInput {
+        folder: request.index.clone(),
+        path: request.path,
+        lines: None,
+        section: request.section,
+        slide: request.slide,
+        block: request.block,
+        table: request.table,
+        row: request.row,
+        sheet: request.sheet,
+        range: request.range,
+        header: request.header,
+        phrase: request.phrase,
+        detail: request.detail,
+    };
+    Ok((
+        EvidenceReadRequest {
+            // The adapter's base is held, never named (as for Find).
+            base: EvidenceBase::Named {
+                name: "selection".into(),
+            },
+            locations: airk_core::location_selection::LocationRequest::default(),
+            operation: EvidenceOperation::Read(input),
+            limits: airk_core::location_tree::RequestedLimits::default(),
+            continuation,
+            context: None,
+            refresh: None,
+            usage_client: client,
+            read_attempt: held_attempt(context),
+        },
+        request.index,
+    ))
+}
+
+/// The `find_code` arguments as one search. `path` narrows to one subtree,
+/// and a `uses` kind is a reference.
+fn find_request(
+    arguments: &mut serde_json::Map<String, Value>,
+    mode: ToolResponseMode,
+    client: airk_core::usage::ClientFamily,
+    context: &ReadAttemptContext,
+) -> Result<EvidenceReadRequest, EvidenceRefused> {
+    use airk_core::{
+        agent_assist::tools::FindKind,
+        location_selection::{LocationInclude, LocationMode, LocationRequest, LocationSelector},
+        result_page::{HitKind, MAX_PAGE, MatchMode, ResultFilters, ResultOrder, SEARCH_PAGE},
+    };
+    fn invalid<E>(_: E) -> EvidenceRefused {
+        EvidenceRefused::InvalidArguments
+    }
+    let continuation = arguments
+        .remove("continuation")
+        .map(serde_json::from_value::<String>)
+        .transpose()
+        .map_err(invalid)?;
+    let read_context = arguments
+        .remove("context")
+        .map(serde_json::from_value::<ReadContext>)
+        .transpose()
+        .map_err(invalid)?;
+    // The former combined byte budget is the reply's byte limit, checked
+    // against the executor's own range.
+    let max_bytes = arguments
+        .remove("max_bytes")
+        .map(serde_json::from_value::<u64>)
+        .transpose()
+        .map_err(invalid)?;
+    if arguments.get("response_mode").is_none_or(Value::is_null) {
+        arguments.insert("response_mode".into(), serde_json::json!(mode));
+    }
+    let find = airk_mcp::combined::find_code_arguments(arguments).map_err(invalid)?;
+    let limit = u32::try_from(find.limit.unwrap_or(SEARCH_PAGE))
+        .ok()
+        .filter(|limit| (1..=MAX_PAGE as u32).contains(limit))
+        .ok_or(EvidenceRefused::InvalidArguments)?;
+    let locations = match find.path {
+        Some(path) => LocationRequest {
+            include: Some(vec![LocationInclude {
+                mode: LocationMode::Subtree,
+                at: LocationSelector { folder: None, path },
+            }]),
+            exclude: Vec::new(),
+        },
+        None => LocationRequest::default(),
+    };
+    Ok(EvidenceReadRequest {
+        // The adapter's base is held, never named. This value only enters
+        // the request digest, the same for every page of the sequence.
+        base: EvidenceBase::Named {
+            name: "selection".into(),
+        },
+        locations,
+        operation: EvidenceOperation::Search(SearchInput {
+            query: find.query,
+            match_mode: MatchMode::Terms,
+            kind: find.kind.map(|kind| match kind {
+                FindKind::Definition => HitKind::Definition,
+                FindKind::Uses => HitKind::Reference,
+                FindKind::Text => HitKind::Text,
+            }),
+            filters: ResultFilters::default(),
+            order: ResultOrder::Best,
+            limit,
+            detail: find.detail,
+        }),
+        limits: airk_core::location_tree::RequestedLimits {
+            time_ms: None,
+            max_bytes,
+        },
+        continuation,
+        context: read_context,
+        refresh: None,
+        usage_client: client,
+        read_attempt: held_attempt(context),
+    })
+}
+
+/// The in-process executor reads its deadline from the context and never
+/// from this field, which only the pipe's delivery context consumes.
+fn held_attempt(context: &ReadAttemptContext) -> airk_core::read_attempt::ReadAttemptBudget {
+    context
+        .wire_attempt()
+        .unwrap_or(airk_core::read_attempt::ReadAttemptBudget {
+            schema: 1,
+            request_id: context
+                .request_id()
+                .unwrap_or(airk_core::identity::Incarnation::from_bytes([0; 16])),
+            clock: airk_core::read_attempt::ReadClock::UnixMonotonic,
+            expires_monotonic_ns: 0,
+            remaining_ns: 0,
+            native_retry_expires_monotonic_ns: None,
+        })
+}
+
+pub(super) use airk_mcp::response::evidence_failure as tool_failure;
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(super) mod delivery_gate;
+
+#[cfg(test)]
+mod tests;

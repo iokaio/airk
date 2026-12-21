@@ -209,13 +209,13 @@ T07 adds one request and two replies to the protected native pipe. T09a and T11 
 
 | Field | Type | Rule |
 |---|---|---|
-| `base` | `EvidenceBase` | `{"kind":"named","name":…}` for one folder or group, by ID, name, `folder:<name>` or `group:<name>`. `{"kind":"workspace","path":…}` for an absolute path: its stored default, then the only folder that covers it. A stored default that is no longer valid is refused, never replaced. This is the closed caller selector that the tree and evidence requests share. It accepts only these two kinds |
+| `base` | `EvidenceBase` | `{"kind":"named","name":…}` for one folder or group, by ID, name, `folder:<name>` or `group:<name>`. `{"kind":"workspace","path":…}` for an absolute path: its stored default, then the only folder that covers it. Both compare spellings. A Windows path is the same with and without the `\\?\` prefix, and letter case does not count. A stored default that is no longer valid is refused, never replaced. This is the closed caller selector that the tree and evidence requests share. It accepts only these two kinds |
 | `locations` | `LocationRequest` | S0. Absent means the whole base |
 | `operation` | `EvidenceOperation` | `{"op":…,"input":{…}}`, tagged beside its input. The input contains only operation selectors and decoded, normalized settings |
 | `limits` | `{time_ms, max_bytes}` | Each optional. The service fills an absent value from the operation's default and refuses one above its ceiling |
 | `continuation` | Optional text | Section "Continuation". This is its only place: no input contains one. An adapter for an older tool shape extracts its cursor once into this field |
 | `context` | Optional `ReadContext` | Section "Read context" |
-| `refresh` | Optional T06a receipt | The service validates it. Refused together with `continuation` or `context` |
+| `refresh` | Optional T06a receipt | The service validates it. Only on the first page of a `search` whose base is read whole. Refused with `read`, any location, `continuation` or `context` |
 | `usage_client` | `ClientFamily` | As on `ToolsCall` |
 | `read_attempt` | `ReadAttemptBudget` | Required. It is the absolute monotonic deadline of this one call |
 
@@ -259,7 +259,7 @@ T07 writes independent wire examples by hand for each base, each operation, both
 
 **Execution.** The executor resolves access, selection and publications before discovery. It applies one compiled predicate and one ranking, and produces one `ReadStatus`. It accepts no scope that an adapter compiled.
 
-**Delivery.** T07 builds the guarded delivery context for `EvidenceRead` exactly as for `ToolsCall` (`airk-service/src/service_runtime.rs:585-604`). The read attempt, cancellation, publication, policy and authority stay held through `policy_writer::write_response` (`:868-886`). Typed replies, replies in an old tool shape, cached replies and errors all use that writer.
+**Delivery.** T07 builds the guarded delivery context for `EvidenceRead` exactly as for `ToolsCall`. Typed replies, replies in an old tool shape, cached replies and errors all use that writer. A reply is bound to access and not to a publication staying the newest one. Each member answers from one committed publication, and the reply names it. A publication that follows does not change or refuse the answer. No read takes a lock that keeps a scan, an automatic check or another read waiting. Before the first byte the service compares the agent availability of every folder in the base with that of admission. Before the first byte and at each write it checks the kept catalog issue, the live selection, the reader's policy authority, the deadline and cancellation. Lost access before the first byte leaves only the fixed refusal. After it, the transmission stops.
 
 **Retirement.** `ToolsCall` and `ToolSelection::Open` keep their shape for live callers (`airk-core/src/service.rs:350-364`, `:789-801`). A surviving tool adapter only translates and has no execution of its own.
 
@@ -316,8 +316,8 @@ Domain `airk/read-scope/1`, one field: the JSON of `EffectiveScope`.
 `ReadContext` is `{"scope": <scope digest>, "publications": [MemberPublication, sorted by index_id]}`. `MemberPublication` is `{"index_id","revision"}`, and `revision` is `null` for a member that could not be read. These are the bindings that a page token carries. The service stores no snapshot.
 
 1. The first reply, or the first error after resolution, returns the context if the caller may still see it at delivery.
-2. Each later request sends it back unchanged, with the same base and locations.
-3. The service resolves access first. Lost access is `scoped_read_unavailable` and nothing else. It then recomputes both values and compares them, before it runs the operation and again at delivery.
+2. Each later request may send it back unchanged, with the same base and locations. A search names every folder of its selection, a document read only the folder that it reads. A caller that keeps one context over several requests adds each folder that a later reply names for the first time. It never replaces an entry.
+3. The service resolves access first. Lost access is `scoped_read_unavailable` and nothing else. It then recomputes the scope digest and the publication of each folder that the operation uses, and compares them with what the context names, once the members have answered and before any member's refusal is chosen. A document read ignores the entries of other folders. When its path does not resolve, the folder is the one that the request names, or the only one that can hold the path. Without such a folder the missing path is reported and no change. A folder that the context does not name is no difference.
 4. A difference ends the request with `read_context_changed`, and `details` is `{"kind":"changed","what":"scope"}` or `"publication"`. The service never continues on a newer publication.
 
 The context grants nothing. It names only members that the caller may know: a member denied to an agent is not listed. A page token in the same request is checked separately.
@@ -396,7 +396,7 @@ The tree uses the same four request fields, so its request also has `limits`. Th
 
 **Using a token**
 
-- Check in this order: access, version, request digest, state digest, position. The position must be above zero and within the sequence and the depth limit. Recheck access and the state at delivery.
+- Check in this order: access, version, request digest, state digest, position. The position must be above zero and within the sequence and the depth limit. Recheck access at delivery.
 - The position grants nothing. A changed position can only reach results that the same request may already read.
 - The operation is part of the request digest, so a search token cannot be used for a tree, a profile or a document excerpt. Document excerpts keep T10's `airk-doc2` token.
 - A new connection, an unrelated catalog edit or a service restart does not expire a page, because the scope digest excludes them.
@@ -425,7 +425,6 @@ One Core function, `evidence_report::original_locator`, then checks the values:
 |---|---|
 | Lines | Counted from one, and start does not exceed end |
 | Block, slide, table row | Every ordinal counts from one |
-| Page | The same. It stays decodable until T07 removes the variant |
 | Worksheet row | A sheet name of 1 to 256 bytes, and a row from 1 to 1,048,576 |
 | Mapped region | The existing `RegionLocation::validate_shape` |
 | Cells | Only with a worksheet row. `CellRange::parse` must accept them, which checks column, row and order. They lie entirely in the cited row. Canonical spelling only: upper case, and one cell is not written as a range |
@@ -578,10 +577,10 @@ Every row follows from the approved design, Decisions 176 to 183 or the rulings 
 |---|---|---|---|---|
 | 1 | Shared vocabulary in the five S0 modules. Nothing sends it yet | Wire types | S0 | Exact: S0 and its fixtures |
 | 2 | `EvidenceBase`, `ResolvedBase`, `EffectiveArm`, `EffectiveScope` and the digest `airk/read-scope/1` | Digest | T06c, then T07 | Exact: sections 2 and 5; landed with T06c, definition in "T06c definitions", row 2 |
-| 3 | Token `p_` version 1, with `airk/read-request/1` and `airk/read-state/1` | Wire, digest | T06c, then T07 | Exact: section 5; landed with T06c, definition in "T06c definitions", row 3 |
-| 4 | `EvidenceRead`, its replies, errors, budgets and `ReadContext`, and protocol version 3 | Wire | T07 | Exact: section 5. Each operation's input and output is pending below |
-| 5 | Saved recipes: stored bytes unchanged. `exclude_path_prefix` is refused when a recipe runs | Persisted, none. Wire, refusal | T07 | Exact: section 5 |
-| 6 | `airk.index.status/3`. `freshness` (`FolderFreshness`) describes one folder and is also sent with evidence replies, for the publication whose evidence they return: `index_id`, `describes` (`folder` or `selection`), `state` (`unknown`, `changes_detected`, `refreshing`, `current`), `reason`, `checked_unix_ms`, `last_reconciled_unix_ms`, `changes`, `job`, `failure`. Absent members are omitted. A `selection` is `current` with its date or `unknown` with `evidence_unavailable`, nothing else. Every `current` is derived after the request, or an identical one that it joined, arrived; a finished reply that is served again never repeats it. If the reply's own source check finds a changed or missing file, that folder is not `current` in it. Rules: `docs/architecture/service/service-freshness.md` | Wire | T06a | Exact: landed with T06a r3 |
+| 3 | Token `p_` version 1, with `airk/read-request/1` and `airk/read-state/1` | Wire, digest | T06c, then T07 | Exact: section 5; landed with T06c, definition in "T06c definitions", row 3, as T07 changed it |
+| 4 | `EvidenceRead`, its replies, errors, budgets and `ReadContext`, and protocol version 3 | Wire | T07 | Exact: section 5. Landed with T07. The input and output of each operation are in the row of its slice |
+| 5 | Saved recipes: stored bytes unchanged. `exclude_path_prefix` is refused when a recipe runs | Persisted, none. Wire, refusal | T07 | Exact: section 5; landed with T07 |
+| 6 | `airk.index.status/3`. `freshness` (`FolderFreshness`) describes one folder and is also sent with evidence replies, for the publication whose evidence they return: `index_id`, `describes` (`folder` or `selection`), `state` (`unknown`, `changes_detected`, `refreshing`, `current`), `reason`, `checked_unix_ms`, `last_reconciled_unix_ms`, `changes`, `job`, `failure`. Absent members are omitted. A `selection` is `current` with its date or `unknown` with `evidence_unavailable`, nothing else. Every `current` is derived after the request, or an identical one that it joined, arrived; a finished reply that is served again never repeats it. If the reply's own source check finds a changed or missing file, that folder is not `current` in it. Rules: `docs/architecture/service/service-freshness.md` | Wire | T06a | Exact: landed with T06a r3; T07 adds the rule for a replaced publication, see "T07 definitions", row 6 |
 | 7 | Full-scan witness `Reconciliation`, version 1: meta key `reconciliation` in `index.sqlite3`, canonical JSON, at most 1,024 bytes, written in the transaction of the final batch, or beside the unchanged publication. Members: `version`, `publication`, `sources`, `roots`, `watch` (`mode`, `configuration_epoch`, `mark`), `refresh` (`job_id`, `attempt`), `started_unix_ms`, `completed_unix_ms`. `roots` digests each root's native identity, the same before and after the scan. An explicit refresh fails without it; an automatic scan may lack it and then never supports `current`. Registry schema 13 is unchanged | Persisted, index | T06a | Exact: landed with T06a r3 |
 | 8 | Refresh receipt `RefreshReceipt {"proof": <row 7>}`, read by exact job, attempt and publication with `Kernel::refresh_receipt`. `Kernel::freshness_after_refresh` answers the caller that waited for that refresh, once, when it ends; for an unwatched or polled folder this may be `current` with that reason. No later status read may use it. Native type; T08 sends it | Native, then wire with T08 | T06a, T08 | Exact: landed with T06a r3 |
 | 9 | `airk-state/3`. Storage below `trim/<install-id>/state-3/<role>/<leaf>` for data, state, cache and logs; the program folder and install ID are kept. A newer package replaces any verified managed record whose state identity differs; an equal identity keeps its recorded folders. The drain uses the recorded `i1_protocol`, 1 up to the build's own, and sends only `Health` and `Shutdown`. The sign-in entry is named `airk-service-<install-id>`. The startup choice is recorded during Prepare in `<new state>/login/login-carry.json`, schema `airk-login-carry/1`. Its outcome is saved in the setup receipt, phase `login_registered`, as `carried_over` or `not_registered`; the record is then cleared. A file in its place that is not this installation's valid record is never cleared; it is reported with its path. Fields and rules: `crates/airk-service/src/setup_role/CONTRACT.md` | Persisted, setup | T06s | Exact: landed with T06s r3 |
@@ -590,11 +589,11 @@ Every row follows from the approved design, Decisions 176 to 183 or the rulings 
 | 12 | Registry schema 14, accepted alone. Group rules with a reviewed root and a review reason replace positive scope atoms | Persisted, catalog | T06c | Exact: landed with T06c, definition in "T06c definitions", row 12 |
 | 13 | Agent availability: switch, reviewed roots, exclusions, per-folder revision and the service-wide fence. No row means off | Persisted, catalog | T06c | Exact: landed with T06c, definition in "T06c definitions", row 13 |
 | 14 | Operations `create_group`, `set_group_rules` and `set_agent_availability`. Removed: `create_project`, `set_membership` and `remove_membership` | Wire | T06c | Exact: landed with T06c, definition in "T06c definitions", row 14 |
-| 15 | `LocationTreeRequest`, `LocationTreeReply`, their method and the refusal `selection_unavailable` | Wire | T06c | Exact: landed with T06c, definition in "T06c definitions", row 15 |
-| 16 | `search` and `read` inputs and outputs, `airk.agent.find/2`, `ResultFilters` in place of `SearchFilters`, and removal of `DocumentLocation::Page` | Wire | T07 | Pending: the two inputs and outputs. Freezes with T07's receipt |
-| 17 | `ReadStatus` gains `index_freshness` and `folders` | Wire | T07 | Pending on row 6. Freezes with T07's receipt |
-| 18 | `airk/scoped-read-authority/selection/2`, `…/open/2` and `airk/combined-selection/2`. `airk/scoped-cursor/admin-selection/1` removed | Digest, in memory | T07 | Pending: field list. Only T07 encodes them. Freezes with T07's receipt |
-| 19 | Ranking statistics from the selected evidence. Order can change, and no shape does | Behavior | T07 | Nothing to freeze |
+| 15 | `LocationTreeRequest`, `LocationTreeReply`, their method for a folder, a group or a workspace | Wire | T06c | Exact: landed with T06c, definition in "T06c definitions", row 15, as T07 changed it |
+| 16 | `search` and `read` inputs and outputs, `airk.agent.find/2`, `ResultFilters` in place of `SearchFilters`, and removal of `DocumentLocation::Page` | Wire | T07 | Exact: landed with T07, definition in "T07 definitions", row 16 |
+| 17 | `ReadStatus` gains `index_freshness` and `folders` | Wire | T07 | Exact: landed with T07, definition in "T07 definitions", row 17 |
+| 18 | `airk/scoped-read-authority/selection/2`, `…/open/2` and `airk/combined-selection/2`. `airk/scoped-cursor/admin-selection/1` removed | Digest, in memory | T07 | Exact: landed with T07, definition in "T07 definitions", row 18 |
+| 19 | Ranking statistics from the selected evidence. Order can change, and no shape does | Behavior | T07 | Nothing to freeze. The rules are in "T07 definitions", row 16 |
 | 20 | `airk.cli/1`, batch lines with `id`, and the optional error fields in section 7 | Wire | T08 | Pending: the exact envelope schema. Freezes with T08's receipt |
 | 21 | Retired public commands and `--output json`. Private installer, setup, recovery and session interfaces stay | Wire | T08 | Pending: the final list. Freezes with T08's receipt |
 | 22 | `overview` and `airk.profile/1` | Wire | T09a | Pending. Freezes with T09a's receipt |
@@ -633,6 +632,8 @@ Code: `airk-core/src/read_scope.rs`. T06c lands it; T07 owns it afterwards.
 
 ### Row 3: token `p_` version 1, `airk/read-request/1` and `airk/read-state/1`
 
+T07 changed steps 3 and 4 of the order and added the rule for typed locations.
+
 Code: `airk-core/src/read_continuation.rs`. T06c lands it; T07 owns it afterwards.
 
 - **Token:** `p_` and 74 lower-case hexadecimal characters, 37 bytes: byte 0 the version `01`; bytes 1 to 16 the first 16 bytes of the request digest; bytes 17 to 32 the first 16 bytes of the state digest; bytes 33 to 36 the position (how many results the earlier pages held) as a big-endian `u32`, at least 1.
@@ -643,8 +644,9 @@ Code: `airk-core/src/read_continuation.rs`. T06c lands it; T07 owns it afterward
 - **Order for a resumed request.** Access first: lost access is the ordinary scope refusal and nothing else. Then version, request digest, state digest, position. In the tree:
   1. The request digest is computed before anything about the base is resolved.
   2. If the base, its alias, a requested location or the parent cannot be resolved, or the folder has no current publication, a request that carries a token answers with the token's own refusal (`read_continuation::unresolved`): `continuation_invalid` for a damaged token or unknown version, then `continuation_mismatch` for another request, otherwise `stale_continuation`. Without a token these cases keep their own refusals (`scope_name_unknown`, `location_not_found`, `selection_empty`, …).
-  3. With the publication known, `TreeBuilder::finish` checks version, request and state before any path or row refusal, then the position, which must be below the number of rows of a settled read.
-  4. A read that stopped early shows no rows after a token and issues none.
+  3. `read_continuation::position` checks the version and the request digest and returns the position the token claims. That position only says where to start work. With every publication known, `read_continuation::resume` checks version, request, state and then position, before any refusal that the current rows decide. A changed publication is therefore `stale_continuation` even when the position is out of range. The position is at least 1 and below the number of rows of a settled read.
+  4. If any folder of a resumed read did not finish or could not be read, the page has no rows and no token. Nothing then shows where the earlier page ended, not even in the folders that did finish.
+- **The state digest** names the publication of every folder that proved a typed location, also when that folder returns no row.
 - **Issuing.** A token is issued only when the read is settled (complete and not cut by the directory bound), at least one row was delivered on this page, and more rows follow. A page that could not fit a row issues none, so a page never repeats its own position. End of results: no token and an `exact` total.
 - **Vectors:** the worked example and the second-page vector of `t06-t11-read-contract.md` section 5 (request digest `19230b6e…6edfe`, state digest `5d4ebf69…7ffd63`, tokens ending `…00000020` and `…00000040`, and the wrong digest `40fc3da2…889e4`), checked in `read_scope_vectors.rs` (`the_worked_example_and_its_second_page_match_the_contract`, `a_token_is_checked_by_version_then_request_then_state_then_position`, `a_token_is_judged_before_the_rows_of_the_current_publication`, `a_lost_publication_answers_a_resumed_request_with_its_token`) and `location_tree_base.rs` (`a_removed_alias_makes_a_resumed_request_stale_first`). Literals unchanged since r0.
 
@@ -763,22 +765,30 @@ All three run through the existing reviewed `catalog_preview` and `catalog_apply
 
 ### Row 15: `LocationTree`
 
+As T07 changed it: groups and workspaces of several folders, one page over all of them, and delivery without a hold on the publication.
+
 `ControlMethod::LocationTree`, protected pipe only. No I3 row, no session relay and no agent tool reaches it.
 
 - **Request:** `base` (row 2's `EvidenceBase`), `locations` (default: everything), `input {parent?, depth, repositories_only, limit}`, `limits {time_ms?, max_bytes?}`, `continuation?`, `read_attempt`. Unknown fields are refused.
 - **Defaults and ceilings:** 100 of 500 rows, 1 of 16 levels, 120,000 of 120,000 ms, 256 KiB of 1 MiB (at least 16 KiB). At most 262,144 directories are counted. A value out of range refuses with `invalid_arguments`.
-- **Base:** one folder. A name that only a group has, or a workspace whose stored default names more than one folder or a group, refuses with `selection_unavailable` (T07 replaces that refusal).
+- **Base:** One folder, a group, or a workspace whose stored default names several. The rows show each folder in turn, in member order. With a `parent`, only the folder that holds it is read.
 - **Reply:** `status` (S0's `ReadStatus`), `rows [{at, path, kind, level, children, coverage}]`, `total`, `continuation?`. `kind` is `root`, `directory` or `repository`. `coverage` is `complete` or `repository_uncertain`. `path` can be pasted back: `.`, `src/a`, `@alias` or `@alias/src/a`.
-- **Rows** come from the published files of one publication, held as below. No source directory is opened. Repository facts come from the stored roster (row 10); a root without one was never examined, its rows carry `repository_uncertain` and a repository location in it refuses with `repository_unresolved`. Names are compared exactly; row 13's matching applies to agents only.
+- **Rows** come from the published files of one publication of each folder. No source directory is opened. Repository facts come from the stored roster (row 10); a root without one was never examined, its rows carry `repository_uncertain` and a repository location in it refuses with `repository_unresolved`. Names are compared exactly; row 13's matching applies to agents only.
 - **Digests:** row 3, with operation `{"op":"locations","input":…}` and version `airk.location-tree/1`. The scope is the owner's (`availability_revision` null).
-- **Coverage:** from the same parent-narrowed view as the rows. A gap is clipped to the view, dropped inside an exclusion, dropped below a nested repository at which a repository arm stops, and a root without a trusted roster is reported at the view itself. A gap whose directory the folder's permanent read policy does not accept is not named; one anonymous `restricted` gap stands for all of them. At most 253 named gaps, then `size_budget`.
+- **Coverage:** from the same parent-narrowed view as the rows. A gap is clipped to the view, dropped inside an exclusion, dropped below a nested repository at which a repository arm stops, and a root without a trusted roster is reported at the view itself. A gap whose directory the folder's permanent read policy does not accept is not named; one anonymous `restricted` gap stands for all of them. At most 253 named gaps, then `size_budget`. A folder that could not be read is a `member_unavailable` gap (row 16, with `cause` for an owner). The total is then `at_least` and no token is issued.
 - **Bytes:** the whole serialized reply stays within `max_bytes`. Rows are admitted only while they fit with the envelope, a token and the gaps. When named gaps leave no room for a row they give way to `size_budget` and the rows are tried again. When still no row fits, the reply has a `size_budget` gap, no rows and no token. When the envelope alone does not fit, the read refuses with `invalid_arguments`.
 - **Totals and tokens:** a read that stops early (time or the directory bound) reports `at_least`, adds `time_budget` or `size_budget`, shows no rows after a token and issues no token. A token is issued only when a row advanced the position and more rows follow (row 3).
-- **Time:** `time_ms` narrows the deadline once at the start. Listing, opening and releasing the folder session, preparing the page, taking custody of its publication and every write run under it; a step that outlives it ends the read, and a reply whose writes outlive it ends there. No write reads storage. The worker stops counting at 90 % of the time, at most two seconds before the deadline.
+- **Time:** `time_ms` narrows the deadline once at the start. Listing, opening and releasing the folder sessions, preparing the page and every write run under it. A step that outlives it ends the read, and a reply whose writes outlive it ends there. No write reads storage. The worker stops counting at 90 % of the time, at most two seconds before the deadline.
 - **Custody of access:** an owner read. Its custody is an Admin selection with the owner's policy authority, held by the delivery guard until the last byte, including for a resumed page. The worker reads under an agent lease that the catalog gate records as backed by that custody (`register_owner_read`). The owner's kept issue is checked with `check_owner_issue`, which compares an owner basis that every catalog change except an agent-availability edit advances. So once the worker's session is open, an availability edit alone interrupts neither the worker read nor delivery, while a change of the folder's sources, of its permanent policy, or any other catalog change, or a lost owner selection, revokes both. Opening the worker's session checks the exact catalog revision, so an availability edit before or during the worker's connection can still refuse the read; that transition is a phase-pair case, not a claim.
-- **Custody of the publication:** after the worker's page and before the first byte, the service takes custody of the publication of the folder's index (`Collection::hold_publication`): the collection's manifest lock, shared, then its writer lock. Until the delivery guard is dropped after the last byte, no writer of the index can publish and no replacement can switch its slot; readers are not excluded. Both locks are tried, not waited for (the manifest allows its usual 100 ms handoff), on a blocking thread under the read deadline, and outside the catalog gate; the gate is taken only while the custody is held. A page whose held publication is not the one it was read from is refused before any byte of it is transmitted. Each write checks the read deadline and, under the gate, the owner's issue and selection; a loss after writing began ends the reply after the bytes already accepted.
-- **Refusals:** `invalid_arguments`, `scope_required`, `scope_name_unknown`, `scope_name_ambiguous`, `selection_unavailable`, `selection_empty`, `location_not_found`, `repository_not_found`, `repository_unresolved`, `continuation_invalid`, `continuation_mismatch`, `stale_continuation`, and `scoped_read_unavailable` when access, the kept issue or the page's publication is lost after the scope was resolved, or custody of the publication fails for another reason than contention: before the first byte the reply is that refusal; after writing began the reply ends. A writer or a replacement that holds the index when custody is taken answers `retry` with code `publication_busy` and `retry_after_ms` 250, to repeat the same request. `scope_required` and `scope_name_ambiguous` cover a workspace path that no folder, or several, cover. The resumed refusal order is row 3's.
-- **Tests:** `collection::tests::a_held_publication_excludes_writers_and_replacement_but_not_readers`, `source_delivery::tests::custody_covers_every_write_and_a_loss_ends_the_reply_at_its_boundary`, `the_configured_deadline_ends_the_reply_through_the_real_writer`, `a_folder_tree_page_is_refused_when_its_publication_or_access_changes_before_the_write`, `catalog_admission::tests::an_owner_read_survives_an_availability_edit_and_nothing_else`. The full journey is phase case 6.
+- **Delivery:** The page describes the publication that each folder's worker read, and its token binds them. A later publication does not change or refuse the page. No read takes the collection's manifest or writer lock for its delivery. Each write checks the read deadline and, under the catalog gate, the owner's issue and selection. A loss before the first byte leaves only `scoped_read_unavailable`. A loss after writing began ends the reply after the bytes already accepted.
+- **Refusals:** `invalid_arguments`, `scope_required`, `scope_name_unknown`, `scope_name_ambiguous`, `group_review_required`, `location_folder_required`, `agent_scope_too_large`, `selection_empty`, `location_not_found`, `repository_not_found`, `repository_unresolved`, `continuation_invalid`, `continuation_mismatch`, `stale_continuation`, `worker_start_exhausted` when no folder answered and a worker used up its starts, and `scoped_read_unavailable` when access or the kept issue is lost. The method returns bare codes, so a refusal's `details` are not delivered here. A refusal describes the published tree that was examined and stands when a newer publication follows. When a place is named and a folder that was asked for it has no publication, the refusal is `scoped_read_unavailable`. When none is named, such folders are gaps and the read succeeds. A worker that finds its storage busy answers `retry` with `publication_busy` or `selection_busy` and its own delay. A scan or a held writer lock never causes that. `selection_unavailable` no longer answers this method.
+- **Tests:** `source_delivery::tests::lost_access_ends_the_reply_at_the_write_that_was_waiting`, `the_configured_deadline_ends_the_reply_through_the_real_writer`, `a_folder_tree_answer_becomes_the_fixed_refusal_when_access_is_lost`, `catalog_admission::tests::an_owner_read_survives_an_availability_edit_and_nothing_else`, `location_tree/assembly/tests.rs`; live `reads_answer_from_the_publication_while_a_writer_holds_the_index`, `started_replies_arrive_whole_while_a_scan_publishes`, `a_folder_trees_refusal_describes_the_tree_that_it_examined`, `a_group_tree_pages_through_its_folders_and_applies_its_rules`.
+- **Shared bounds.** One tree read counts at most 262,144 directories and names at most 253 places over all its folders together. Folders are read in member order, and each gets what the ones before it left.
+- **Bytes.** The named gaps of one folder use at most a quarter of `max_bytes`. When no row fits beside them they give way to one `size_budget` gap, and the rows are tried again.
+- **A page that cannot move forward.** If not one row fits, the reply has a `size_budget` gap, no rows and no token, and its total is `at_least`.
+- **Coverage.** An unfinished or unread folder makes the total `at_least`, and the read issues no token. So does a folder whose typed locations nobody could prove. A resumed page then shows no rows. A folder that answers without a publication after it proved the selection from one has changed, so the token is stale, before its position is judged.
+- **The directory bound.** The first directory over it ends the walk. What is published after it adds no row and changes none.
+- **Parent.** `parent` limits which rows are shown. Every other typed location must still be proved in its own folder, and a missing one still refuses. The publications used for that belong to the token's state.
 
 ### Row 27: `ModelSetup` and `Vectors` removed
 
@@ -798,6 +808,236 @@ Forced files: `airk-core/src/{service,service_maintenance,service_records}.rs`, 
 | `registry/recovery.rs` `semantic_setup_cancellation_is_epoch_and_project_scoped` | None: it protected `ModelSetup` only |
 | `registry/catalog/policy/tests.rs` `pending_policy_retains_source_and_vector_jobs_without_selecting_or_charging_attempts` | `pending_policy_retains_other_jobs_without_selecting_or_charging_attempts` |
 | `airk-host/src/project_protocol.rs` `source_yield_control_requires_an_explicit_compatible_private_frame` | None: the frame is gone |
+
+## T07 definitions (rows 6 and 16 to 19)
+
+From T07's receipt, which froze these rows when T07 landed. The changes of T07 to rows 3 and 15 are in "T06c definitions" and those to rows 4 and 5 in section 5.
+
+### Row 6: a replaced publication
+
+If another publication was selected before the answer was derived, the reply keeps the evidence of the one it read, and its report is never `current`. A report that describes the whole folder is then `refreshing` while a scan runs, and otherwise `unknown` with `reconciliation_interrupted`. A report that describes a selection is `unknown` with `evidence_unavailable`, as always. If the selected publication cannot be looked up without waiting, the report is `unknown` with `evidence_unavailable`. A publication selected later does not change the answer.
+
+### Row 16: `search` and `read`
+
+Code: `airk-core/src/evidence_read.rs`. Every type is closed. In the inputs an absent value is written as `null` and defaults are filled in before the digest. The request envelope is section 5's.
+
+**Operations**
+
+| | `search` | `read` |
+|---|---|---|
+| Versions bound by the state digest | `airk.agent.find/2`, `airk.rank-fusion.rrf-equal/1`, `airk.rank.selected-evidence/1` | `airk.agent.document/2` |
+| `time_ms`, 1 up to the default, which is the ceiling | 120,000 | 5,000 |
+| Native allowance, before 10 s of delivery | 125 s | 5 s |
+| `max_bytes` | 262,144 by default, 16,384 to 1,048,576 | the same |
+| `continuation` | the `p_` page token | T10's `airk-doc2` token, for a document only |
+
+**`SearchInput`**, keys in order:
+
+| Key | Type | Rule |
+|---|---|---|
+| `query` | text | 1 to 512 bytes, not blank, no control character |
+| `match` | `terms`, `phrase`, `exact` | default `terms` |
+| `kind` | `definition`, `reference`, `file`, `text` or `null` | default `null` |
+| `filters` | `ResultFilters` | S0's form, which omits empty lists: `categories`, `exclude_categories`, `languages`, `extensions`, `exclude_extensions` |
+| `order` | `best`, `code_first`, `documents_first`, `category`, `path` | default `best` |
+| `limit` | integer | 1 to 32, default 8 |
+| `detail` | boolean | default `false`. Adds `syntax_kind` and `signature` to a definition |
+
+**`ReadInput`**, keys in order: `folder`, `path`, `lines` (`{"start","end"}`), then T10's `section`, `slide`, `block`, `table`, `row`, `sheet`, `range`, `header`, `phrase`, and `detail`. `path` is not `.`. `lines` counts from one, includes both ends, spans at most 2,000 lines, and is refused together with a document selector or a continuation. A code read without `lines` returns lines 1 to 200.
+
+**`SearchOutput`**: `results`, `total` (`{"kind":"exact","count"}`, `{"kind":"at_least","count"}` or `{"kind":"unknown"}`), and `filtered` when filters hid matches: `{"hid_every_match","hidden"}`. `hidden` lists `tests` and `documents` when matches of those categories were hidden, and is omitted when empty.
+
+**`SearchResult`**: `at`, `path`, `revision`, `content_hash`, `category` (`code`, `tests`, `configuration`, `documents`, `misc`), `hit`, then, each omitted when absent, `text` (the matched line or name, at most 240 bytes), `definition` (`name`, `start_line`, `end_line`, and with `detail` also `syntax_kind` and `signature`), `verification` and `citation`. A whole-file hit has no citation.
+
+**Closed types.** Every type of the request and the reply refuses an unknown field, at any depth. That includes the document inside an evidence reply. The old `airk.agent.document/2` reply decoded on its own still ignores unknown fields, as T10 left it.
+
+**`refresh`** is accepted only on the first page of a `search` of a whole base. With `read`, any included or excluded location, `continuation` or `context`, it is `invalid_arguments`.
+
+**`ReadOutput`**, tagged by `kind`:
+
+- `code`: `at`, `path`, `language`, `lines` (delivered), `total_lines`, `truncated`, `text`, `verification`, `citation`. The lines of a code file, or of a document that is stored and cited by lines (Markdown, CSV, TSV, XML, HTML and SVG) when `lines` is present. Without `lines` such a document answers with `document`. `lines` together with a continuation or a place inside the document is `invalid_arguments`, and so is `lines` for a Word, Excel or PowerPoint file. `text` holds complete lines joined by `\n`, without a line ending after the last one and without `\r`. A line that indexing cut into several passages is one line. The reply has one citation, so it ends early where the next line has another original locator. `truncated` is true when `lines.end` is below the last line that was asked for and that the file has. Ask again from `lines.end + 1`. If the byte limit has no room for one line, the read is refused with `invalid_arguments`.
+- `document`: T10's `DocumentReply`, keys in order: `schema` (`airk.agent.document/2`), `path`, `revision`, `outcome` (`found`, `nothing_found`, `ambiguous`, `incomplete`), `locations`, `truncated`, `limit_reached`, `indexed_detail_limited`, `candidates`, `hidden_cells_omitted`, `unavailable`. Its `continuation` is moved to the envelope and never appears here. Each entry of `locations` has `text`, `start_line`, `end_line`, `location`, `heading_path`, `cell`, `header`, `formula`, `blocks`, `hidden`. `limit_reached`, `cell`, `header`, `formula` and `blocks` are omitted when absent, `candidates`, `unavailable` and `heading_path` when empty, and `hidden_cells_omitted` and `hidden` when false.
+
+**A document page that was cut.** `truncated` is true and `limit_reached` is `size` or `time`. The token continues at the first character that was not delivered. Pages neither overlap nor skip. If the page cannot deliver anything new for lack of bytes, the read is refused with `invalid_arguments` and issues no token. The token binds the request digest, the scope digest, the publication and T10's own selectors. It does not bind a grant, so an unchanged request continues after a reconnect. A changed folder spelling, selector, limit or `detail` refuses it.
+
+**The publication of a document page.** A document page answers from the publication that the member read, and `revision` names it, also when another publication is selected during the read. For a member that describes the whole folder the freshness of a replaced publication follows row 6. A page token of another publication is still `stale`. If the saved file no longer matches, the page is refused as before.
+
+**What a search matches.** Four kinds of result, collected in this order: definitions, file names, references, text. Without `kind` all four take part. References need a query that is one name.
+
+- A selection, the permanent policy and the result filters decide which files count before anything is matched, counted or ranked. What an agent may not read changes no result, total, score, bound or gap. It may change how long the search takes.
+- `terms` finds passages that hold every term. `phrase` and `exact` must be found on one line. An `exact` reference keeps the qualifier the caller wrote.
+- One file and original locator gives one row, of the first kind that found it.
+- More than 256 distinct terms are `invalid_arguments`. The text alone decides that, before any location is resolved or proved.
+
+**Typed locations.** Each folder reads a path with its own aliases. An alias takes a spelling from an ordinary directory of the same name in another folder only when its own publication holds that place inside what the caller may read. Where the alias's place is withheld or absent, the ordinary directory is the answer. A proof answers for the source root it names: files of an extra root never prove `.` of the primary one.
+
+**A file with an unsupported format.** An owner gets `unsupported_format` for such a name. An agent gets it only when it reads the whole folder, nothing in any root of that folder is withheld from it by a denial or by the permanent policy, and the last complete scan lists that exact file as left out. The first two conditions are decided before the list is opened, because the list is a sample that withheld files share. In every other case the agent gets the ordinary location refusal without any context, the same as for an absent or withheld path. An indexed document without text also gets the ordinary refusal.
+
+**Order.** Two stages.
+
+1. **The requested order.** `best` puts every row in one class. `code_first` puts `code` and `tests` before the rest. `documents_first` puts `documents` before the rest. `category` follows the declared order of the categories. `path` compares source root, then path component by component, then locator, with a row without a locator first.
+2. **Relevance inside that order.** In one folder: definitions by role (source before tests and documents), path and line; file names by path; references by path and line; text by score, then path and position. Across folders the rows merge by `1/(61 + rank)`. Equal rows continue by index, root, path by component, locator and cited cells.
+
+Text score, the ranking version `airk.rank.selected-evidence/1`: BM25 with k1 1.2 and b 0.75. The number of passages, the passages that hold each term and the average length come only from the selected, filtered evidence of the folder. The length of a passage is the number of its distinct stored terms, and each term counts once. The score orders the text rows and nothing else.
+
+**Work bounds per folder.** A bound counts only selected and filtered evidence.
+
+| Work | Bound |
+|---|---|
+| Files with a matching definition | the agent setting `find.definitionFiles`: default 64, 1 to 1,024 |
+| Files that carry the name, examined for a definition | 32,768. One without a definition is not held |
+| File-name results | 1,024 |
+| Passages that hold every term, examined for the actual match | 32,768 for references and 32,768 for text |
+| Distinct results of each of the definition, reference and text kinds | 4,096. A repeated locator uses up none, and a file with too many definitions keeps the first ones |
+| Extracted files held by one search | 128 MiB, reserved before each file is loaded |
+| Reply of one folder to the service | 1 MiB of payload, which is its output and its gaps. A search is cut at a whole row. The private frame around it has 64 KiB more for freshness and the envelope |
+| Live checks for one page | 64 files, 64 MiB in all, 4 MiB a file. A file past them is reported as not checked and stays in the page |
+
+The time limit is separate from these bounds. It is checked while passages are collected, while definitions are looked for and while rows are built. If time runs out before all sort keys have been built, the folder returns no rows and reports `time_budget`. If time runs out while the ordered rows are being built, the folder returns the rows it has already built and reports `time_budget`.
+
+Work that ends at a bound gives `size_budget`, and at the time limit `time_budget`. The total is then `at_least`, and the page has no token. A page after a token that ends this way shows no rows. The deepest position is 512, then `depth_limit`.
+
+**`filtered`** is reported only for an actual match that the result filters hid. Finding one has its own bound: 1,024 candidates for each of the definition, reference and text kinds, and 16 MiB of files for the three together. A file name that the filters hide is noticed during the walk over the names, without a bound on candidates. A hidden match beyond the bound is not reported and changes nothing else. `hid_every_match` is true only when the search finished and found nothing else.
+
+**`unsupported_format`** is `{"reason":"unsupported_format","index_id","files"?}`, for `search` only.
+
+- `files` is present only when the last complete scan proves the number for the selection that was read. It is never zero and never `null`. When none is proved, there is no gap.
+- `files` is absent when such files may be in the selection and their number is not known.
+- A root that no complete scan examined gives no gap. Its freshness is `unknown`.
+- For an agent, a selected root in which something is withheld, by a denial or by the permanent policy, always gives the gap without `files`. That is decided before any list of left-out files is opened, so the gap says nothing about files the agent may not read, and a damaged list cannot change it. An owner gets the proved number.
+- Who reads is the audience that the service resolved. It does not follow from the worker's lease and cannot be named in a request.
+
+**`member_unavailable`** is `{"reason":"member_unavailable","index_id","cause"?}`.
+
+- `cause` is a closed enum with the one value `not_indexed`: the folder has never been indexed. It is omitted when absent and never `null`.
+- Only an owner receives it. An agent gets the gap without it.
+- It describes the moment the folder answered. A first publication before delivery does not invalidate the reply.
+- A folder whose worker failed, or used up its starts, has the gap without a cause.
+
+Wire examples: `airk-core/tests/fixtures/read_contract/evidence.json`, the three accepted and four refused cases that this landing adds. When no folder could be read, the reply still has `"selection":{"include":[]}` or the arms that were asked for, never `"selection":{}`.
+
+**Fitting the final reply.** The final reply gives up named gaps before it gives up a row. All named gaps are tried first, then the longest run of them that fits beside one `size_budget` gap, and a row is dropped only when no named gap is left. `restricted` and the last `member_unavailable` always stay. When rows are cut from a settled order, the page ends early with a token. Otherwise the total becomes `at_least`.
+
+**Refusals.** Those in the table have `retryable: false` and no `retry_after_ms`, except `read_attempt_expired`.
+
+| Code | `details` | An agent receives |
+|---|---|---|
+| `location_malformed`, `invalid_arguments`, `recipe_filter_unsupported` | none | the same code |
+| `continuation_invalid`, `continuation_mismatch`, `stale_continuation` | none | the same code |
+| `read_context_changed` | `{"kind":"changed","what":…}`, with `scope` or `publication` | the same code, no `details` |
+| `read_attempt_expired` (`retryable: true`) | none, and never a `context` | the same code |
+| `scope_name_ambiguous`, `location_folder_required` | `{"kind":"candidates","names":[…]}`, at most 32 | `scoped_read_unavailable` |
+| `group_review_required` | `{"kind":"rules","rules":[{"id","review"}]}` | `scoped_read_unavailable` |
+| `scope_required`, `scope_name_unknown`, `location_not_found`, `repository_not_found`, `repository_unresolved`, `selection_empty`, `agent_scope_too_large` | none | `scoped_read_unavailable` |
+| `scoped_read_unavailable` | none, no `context` | the same code |
+| `worker_start_exhausted` | none, no `context`, with the guidance "Review the project worker startup log, then use Restart project to retry." The old tool shape adds `query_submitted: false` | the same code and guidance |
+
+- `read_attempt_expired`: the call's `read_attempt` deadline passed before the read could start or deliver. A `read_attempt` that cannot be decoded or is out of range is `invalid_arguments`.
+- T10's document codes pass through under their own names: `unsupported_format`, `use_file_tools`, `source_missing`, `source_unverified`, `originating_index_required`, `stale` and `index_unavailable`. The last two are retryable. Its `scope_refused` and `not_indexed` become `location_not_found`, and `invalid_input` becomes `invalid_arguments`.
+- Service codes keep their retry fields. A worker that finds its storage busy before it reads any evidence gives `publication_busy` or `selection_busy`, retryable, with its own delay (25 ms). A scan, an automatic check or another read never gives `publication_busy`: that is only the real replacement of an index slot or an exclusive gate.
+- `worker_start_exhausted` is the refusal when no folder answers, or when nothing else is known about the place that the request names. When another folder holds the place, the refusal is `location_folder_required` with both names for an owner, and the fixed refusal for an agent. For a resumed read it comes first, because a silent folder decides nothing about its token. Beside a folder that answers a search it is a `member_unavailable` gap.
+- `unsupported_format` reaches an agent only as "A file with an unsupported format" says. Otherwise the agent gets `scoped_read_unavailable` without `context` or `details`.
+- A folder without a publication: a search succeeds with the gap and no rows. A read of a document in it is the retryable `index_unavailable` for an owner and `scoped_read_unavailable` for an agent. A typed location that such a folder was asked for refuses with `scoped_read_unavailable`, because its first publication may bring the place.
+- `location_not_found` describes the published tree that was examined, which the refusal's `context` names.
+- **Order for a resumed search.** The request digest is computed before the base resolves. If the selection no longer resolves, or a typed location is no longer held, the version and the request of the token are judged first (`continuation_invalid`, `continuation_mismatch`). Otherwise an owner gets `stale_continuation`, or `read_context_changed` when the request carried a context. If access or the selection itself is lost, an agent gets the scope refusal.
+
+**Examples.** A first page, its reply and a refusal, whitespace added. `IDX`, `SRC`, `REV`, `HASH` and `SCOPE` stand for the identities in `complete_protocol_3_frames_keep_their_written_bytes`, which holds the exact bytes:
+
+```json
+{"protocol":3,"method":{"evidence_read":{"request":{
+  "base":{"kind":"named","name":"group:Payouts"},"locations":{},
+  "operation":{"op":"search","input":{"query":"payout","match":"terms","kind":null,"filters":{},"order":"best","limit":1,"detail":false}},
+  "limits":{"time_ms":null,"max_bytes":null},"usage_client":"cli",
+  "read_attempt":{"schema":1,"request_id":"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a","clock":"windows_performance_counter","expires_monotonic_ns":9000000000,"remaining_ns":5000000000}}}}}
+```
+
+```json
+{"status":"evidence_read","reply":{
+  "status":{"scope":"group:Payouts","members":[{"index_id":"IDX","name":"Payments","revision":"REV"}],
+    "selection":{"include":[{"mode":"subtree","at":{"index_id":"IDX","source_root_id":"SRC","path":"src"}}]},
+    "coverage":"complete","index_freshness":"current",
+    "folders":[{"index_id":"IDX","describes":"selection","state":"current","checked_unix_ms":1766000000000}]},
+  "result":{"op":"search","output":{"results":[{"at":{"index_id":"IDX","source_root_id":"SRC","path":"src/payout.rs"},
+    "path":"src/payout.rs","revision":"REV","content_hash":"HASH","category":"code","hit":"definition","text":"pub fn settle_payout()",
+    "definition":{"name":"settle_payout","start_line":12,"end_line":30},"verification":"matched",
+    "citation":{"at":{"index_id":"IDX","source_root_id":"SRC","path":"src/payout.rs"},"revision":"REV","content_hash":"HASH","location":{"Lines":{"start":12,"end":12}}}}],
+    "total":{"kind":"exact","count":9}}},
+  "continuation":"p_016fff052e510db7ad86b86c9eb3c4f854fb5fe5edbb941d219667febd0db26c0800000001",
+  "context":{"scope":"SCOPE","publications":[{"index_id":"IDX","revision":"REV"}]}}}
+```
+
+```json
+{"status":"evidence_read_failed","error":{"code":"location_folder_required",
+  "message":"more than one folder could hold this path. Name the folder","retryable":false,
+  "details":{"kind":"candidates","names":["folder:idx_01010101010101010101010101010101","folder:idx_02020202020202020202020202020202"]}}}
+```
+
+Request digest `6fff052e510db7ad86b86c9eb3c4f8541c733c90c68899806e9c368123d81d5d`, state digest `fb5fe5edbb941d219667febd0db26c082195e4bc289c452dce22308cfff3457f`. `scripts/dev/read_vectors.py`, which shares no code with AIRK, derives both and the token.
+
+**The old tool shape.** `find_code` answers the same reply object with `"schema":"airk.agent.find/2"` added. `read_document` answers T10's `airk.agent.document/2`. Page token and read context travel as the arguments `continuation` and `context`. `project_ids` and `index_ids` only narrow the held grant, `max_bytes` becomes the request's limit, and `member_availability: "report"` is accepted. Refused with `invalid_arguments`: `member_availability: "require"`, `origin_publication`, `limit_per_index`, `project`, `index_set_ids`, `workspace`, `configured_scope`, and a group or folder outside the grant. `response_mode`, `reply_detail` and `include_status` are accepted only with a value that the full reply already satisfies, and any other value is `invalid_arguments`. The outer mode of the call counts as `response_mode` when the argument is absent. The recording channel, a combined session and a worker asked directly refuse both tools.
+
+**`ResultFilters` for references, diagnostics and recipes.** `evidence_kind` maps `code` to `code` and `tests`, `document` to `documents`, `configuration` to `configuration`, and `unknown` to `misc`. Category comes from the saved path and language. `exclude_path_prefix` is refused with `recipe_filter_unsupported`: MCP accepts the argument without advertising it so that it can refuse it by name, and `airk` no longer has the option.
+
+**`DocumentLocation::Page`** no longer exists and does not decode.
+
+### Row 17: `ReadStatus`
+
+`ReadStatus` gains two members after `coverage_gaps`, in this order. The whole order is `scope`, `members`, `selection`, `coverage`, `coverage_gaps`, `index_freshness`, `folders`.
+
+- `index_freshness`: the least certain state among `folders`. With any `member_unavailable` gap it is always `unknown`, whatever the other folders report. No other gap changes it.
+- `folders`: exactly one `FolderFreshness` (row 6) for each member in `members`, in the same order. A folder that could not be read is in neither list and has a `member_unavailable` gap. When no folder could be read, `folders` is empty and omitted.
+
+An evidence reply always has `index_freshness`. The folder tree has neither member. Decoding refuses anything else.
+
+`describes` is decided for each member. It is `folder` for a member that a search reads whole and that no permanent policy restricts, also when that member is one of a group or of a mixed selection. Every other member has `selection`, and so does a direct read of one file. A `selection` record is either `current` with its date and no `reason`, or `unknown` with `evidence_unavailable` and no date. It never has `changes`, `job` or `failure`. If the reply's own source check finds a changed or missing file, the folder is not `current`.
+
+**Gaps that do not fit.** A reply has at most 256 gaps. Gaps that name a folder, place or count may use at most a quarter of one folder's payload. `size_budget` stands for the ones left out. `restricted`, `time_budget`, `size_budget` and `depth_limit` are never left out, and neither is the first `member_unavailable`, because the `unknown` summary rests on it. The final reply gives up named gaps before it gives up a row.
+
+### Row 18: authority digests
+
+Each is `framed_digest(domain, [compact serde_json of the struct])`, in memory only, keys in this order. `withheld` is omitted when empty, so an authority without denials keeps its bytes.
+
+| Domain or struct | Keys |
+|---|---|
+| `airk/scoped-read-authority/selection/2` | `schema` (2), `backing`, `index_id`, `project_ids`, `selection` (`SelectionScopeRef`), `arms` (`[[project_id, ReadArm]]`), `exclude`, `withheld`?, `availability_revision` (or `null`), `scope`, `sources`, `membership_revisions`, `source_revision`, `policy_epoch`, `policy_digest` (or `null`) |
+| `airk/scoped-read-authority/open/2` | `schema` (2), `backing`, `index_id`, `selection` (`SelectionScopeRef`), `member` (`MemberSelection`), `scope`, `sources`, `source_revision`, `policy_epoch`, `policy_digest` (or `null`) |
+| `airk/combined-selection/2` | `project_ids`, `members` (`[{index_id, memberships: [GrantedArms], scope: MemberSelection}]`), `selection` (`ScopeSelectionObservation`), `member_availability` |
+| `SelectionScopeRef` | `owner`, `grant_nonce`, `service_instance`, `scope_identity`, `catalog_revision` |
+| `ScopeSelectionObservation` | `owner`, `scope_identity`, `catalog_revision` |
+| `ReadArm` | `include`: `EffectiveArm` (`at`, `repository` or `null`) |
+| `MemberSelection` | `index_id`, `arms`, `exclude`, `withheld`? |
+| `GrantedArms` | `project_id`, `index_id`, `revision`, `arms`, `exclude`, `withheld`?, `source_revision`, `policy_epoch`, `policy_digest` (or `null`) |
+
+- `scope` in the two authorities is row 2's scope digest.
+- `exclude` holds the saved exclusions of every read group and closes its exact path for the whole folder. `withheld` holds an agent's denials and closes every spelling of the directory. Only an agent's authority may have it, together with `availability_revision`. `withheld` never reaches a reply. It shows only as the one `restricted` gap. The saved exclusions may be shown to an owner, in the `selection` of the status, and never to an agent.
+- **A page token does not bind these digests.** The two private fingerprints, `airk/scoped-read-authority/selection/2` and `airk/scoped-read-authority/open/2`, hold the grant nonce, which changes with every connection. `airk/combined-selection/2` does not hold it: its `selection` is a `ScopeSelectionObservation`. A token binds the request digest and the scope digest (rows 2 and 3), and both stay the same after a reconnect.
+- `airk/scoped-cursor/admin-selection/1` stays removed, as written before.
+
+Vectors, all derived by `python -I scripts/dev/read_vectors.py`, which shares no code with AIRK:
+
+| Case | Digest |
+|---|---|
+| `fixtures/split/i1/selection_authority.json` | `bd2c36defd97690a113924132a25aaf74fa1f78671f0b32bf01bab6c07df26bb` |
+| The same for an agent, fence 41, `private` withheld | `3f553a341a877302b6a34ce3bcc0968c812095947f2858faa19917a087d210fc` |
+| `fixtures/split/agents/open_access.json` | `18d29dad2037a418c82c12bdfe796e5af6f69a661bce29686559e9c07b836fb2` |
+| The same with `private` withheld | `6b8e041cc4c491153ef666832bce54d215e9a49ef231d5a8ae9812165672f58c` |
+| Combined, a window, one group with `api` less `api/old` | `26724524aefe016bfedea8d7034dba610e31e79bd04677d911eb897865904a88` |
+| Combined, an agent, `api/private` also withheld | `b3b47cf5a088d7a72179684027c1b930864a631c42946dd8b551c3df7407e053` |
+
+Row 2 gains these vectors: an agent's scope over two folders and two groups, and the same scope with one fact changed.
+
+| Scope | Digest |
+|---|---|
+| As in `several_members_are_digested_in_one_fixed_order` | `141c1d709cc3216e3537d66c7af0a5c241d6567700498d7e9e47ff844e501cfa` |
+| Source revision 4 | `9010b797867f97c0d0b32ce2b079f3932881369650fafdd1031870b3ac88b942` |
+| Policy epoch 3 | `33ba46e7342a89c8eea50bc133192c6a0d0209a10ffe05066929759917037371` |
+| Another policy digest | `0404c793b8850b2ef3c219220eda2130c1866bee90105a258ccbc668359f5a6b` |
+| Group revision 5 | `d28c98b71269a3b256d4cf8f6d0a431f03cf60ac65e43bb620946c869fb1deb7` |
+| Availability fence 20 | `fc1dcd7cc18d43217025071943122f9952336972f663b2125672c3d4d39a950e` |
+
+### Row 19: ranking
+
+Nothing to freeze. The ranking version is `airk.rank.selected-evidence/1`, and row 16 holds its rules.
 
 ## S0 as written
 

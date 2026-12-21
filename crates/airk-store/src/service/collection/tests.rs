@@ -600,53 +600,63 @@ fn integrity_fixture() -> Result<IntegrityFixture> {
     Ok((temporary, collection, registry, bound, lease, store, scope))
 }
 
-/// A held publication excludes every writer of the collection and a slot
-/// switch, and no reader. A writer that holds the collection refuses a hold as
-/// contention that the same request can retry.
+/// The look at the selected publication sees a slot switch between its two
+/// readings of the slot, and refuses at once where it would have to wait.
 #[test]
-fn a_held_publication_excludes_writers_and_replacement_but_not_readers() -> Result<()> {
-    use crate::current::CurrentGateContention;
+fn a_look_at_the_selected_publication_notices_a_switch_and_never_waits() -> Result<()> {
     let (_temporary, collection, _registry, _bound, _lease, store, scope) = integrity_fixture()?;
     let published = store.current_read(&scope)?.token()?;
-    let held = collection.hold_publication()?;
+    assert_eq!(collection.look_at_selected(|| ())?, Some(published));
+
+    // A busy manifest lock is tried once.
+    let replacing = acquire_file(&collection.directory, "manifest.lock")?;
+    let mut attempts = 0;
+    let acquire = || {
+        attempts += 1;
+        super::super::acquire_shared_file(&collection.directory, "manifest.lock")
+    };
+    let refused = collection
+        .look_with(acquire, || panic!("no slot was read"))
+        .expect_err("a replacement holds the manifest");
+    assert_eq!(attempts, 1);
+    assert!(matches!(
+        refused.downcast_ref(),
+        Some(std::fs::TryLockError::WouldBlock)
+    ));
+    drop(replacing);
+
+    // So is a busy database. An ordinary reader would wait five seconds.
+    let database = store.directory().join(crate::index::DATABASE_FILE);
+    let owner = rusqlite::Connection::open(&database)?;
+    owner.execute_batch("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE;")?;
+    let began = Instant::now();
+    let refused = collection
+        .look_at_selected(|| ())
+        .expect_err("the database is held");
+    assert!(
+        began.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        began.elapsed()
+    );
     assert_eq!(
-        held.token(),
-        Some(airk_core::identity::RevisionToken {
-            incarnation: published.incarnation,
-            generation: published.sequence,
-            revision: published.digest,
-        })
+        refused
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(|error| error.sqlite_error_code()),
+        Some(rusqlite::ErrorCode::DatabaseBusy)
     );
-    let refused = store
-        .lock()
-        .err()
-        .context("a writer published under a hold")?;
-    assert!(
-        format!("{refused:#}").contains("index writer locked"),
-        "{refused:#}"
-    );
-    assert!(acquire_file(&collection.directory, "manifest.lock").is_err());
-    drop(collection.select()?);
-    let again = collection
-        .hold_publication()
-        .err()
-        .context("two holds of one collection")?;
-    assert!(
-        again.downcast_ref::<CurrentGateContention>().is_some(),
-        "{again:#}"
-    );
-    drop(held);
-    let writer = store.lock()?;
-    let busy = collection
-        .hold_publication()
-        .err()
-        .context("a hold while a writer holds the collection")?;
-    assert!(
-        busy.downcast_ref::<CurrentGateContention>().is_some(),
-        "{busy:#}"
-    );
-    drop(writer);
-    drop(collection.hold_publication()?);
+    owner.execute_batch("ROLLBACK;")?;
+    drop(owner);
+
+    // The switch after the first reading. The old slot still answers.
+    let mut manifest = collection.manifest()?;
+    let slot = Incarnation::from_bytes([0x5a; 16]);
+    fs::create_dir(collection.slot(slot))?;
+    manifest.active = slot;
+    manifest.epoch += 1;
+    let seen = collection.look_at_selected(|| {
+        write(&collection, "active.json", &manifest).expect("the look holds no lock");
+    })?;
+    assert_eq!(seen, None);
     Ok(())
 }
 

@@ -22,7 +22,7 @@ fn natural_reap_during_preparation_does_not_become_a_catalog_issued_effect() -> 
     // A native authority/reap boundary fixture, not an OS worker or grant-
     // issuance qualification. The Store rejection and absence read are real.
     let authority = SelectionReadAuthority {
-        schema: 1,
+        schema: 2,
         backing: worker.project,
         index_id,
         project_ids: vec![project_id],
@@ -33,14 +33,18 @@ fn natural_reap_during_preparation_does_not_become_a_catalog_issued_effect() -> 
             scope_identity: Sha256Digest::from_bytes([74; 32]),
             catalog_revision: request.expected_catalog_revision,
         },
-        atoms: vec![(
+        arms: vec![(
             project_id,
-            ScopeAtom {
+            airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                index_id,
                 source_root_id: source_id,
-                kind: PathScope::Subtree,
                 path: String::new(),
-            },
+            }),
         )],
+        exclude: Vec::new(),
+        withheld: Vec::new(),
+        availability_revision: None,
+        scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
         sources: vec![SourceDescriptor {
             source_root_id: source_id,
             original_root: root.path().to_str().unwrap().into(),
@@ -60,13 +64,7 @@ fn natural_reap_during_preparation_does_not_become_a_catalog_issued_effect() -> 
         std::time::Instant::now() + std::time::Duration::from_secs(60),
     )?;
     gate.acknowledge_install(install, worker, install.scope())?;
-    let sql = Connection::open(root.path().join("service-1.4.sqlite3"))?;
-    for n in 0..1023u64 {
-        sql.execute(
-            "INSERT INTO index_operation_receipts VALUES(?1,'capacity_fixture','saved',1,?2)",
-            params![format!("eeeeeeeeeeeeeeee{n:016x}"), b"fixture".as_slice()],
-        )?;
-    }
+    fill_receipts(&root)?;
     let mut coordinator = CatalogCoordinator::new(gate.clone(), NoTargets { gate: gate.clone() })?;
     let error = coordinator
         .apply_with_hook(&mut registry, &request, preview, || {
@@ -75,6 +73,7 @@ fn natural_reap_during_preparation_does_not_become_a_catalog_issued_effect() -> 
         .err()
         .context("receipt capacity must refuse before preparing")?;
     assert!(error.is::<CatalogApplyRejectedNoEffects>());
+    assert_eq!(error.downcast_ref(), Some(&FencePrepareRejected::Capacity));
     assert!(registry.catalog_pending_fence()?.is_none());
     assert!(gate.worker_was_reaped(worker)?);
     assert!(gate.check_issue(old_issue).is_err());

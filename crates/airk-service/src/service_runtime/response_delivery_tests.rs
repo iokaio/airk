@@ -136,7 +136,15 @@ async fn native_delivery_diagnostics_follow_the_final_admin_chunk() -> Result<()
                 done,
             },
         };
-        super::policy_writer::write_response(&mut writer, &context, None, &response, 1024).await?;
+        super::policy_writer::write_response(
+            &mut writer,
+            &context,
+            None,
+            super::policy_writer::Form::Other,
+            &response,
+            1024,
+        )
+        .await?;
         if done {
             observed.try_recv()?;
         } else {

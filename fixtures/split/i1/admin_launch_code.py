@@ -44,7 +44,7 @@ def stored(value):
 
 
 def pipe(at, method, instance=INSTANCE):
-    return {"at_ms": at, "channel": "pipe", "send": {"protocol": 2, "expected_instance": instance, "method": method}}
+    return {"at_ms": at, "channel": "pipe", "send": {"protocol": 3, "expected_instance": instance, "method": method}}
 
 
 def issued(at, number):

@@ -394,8 +394,8 @@ fn semantic_body_preserves_unicode_and_rejects_invalid_or_cross_location_spans()
     let hit = materialize(&retained, &members)?;
     assert_eq!(hit.text, "alpha\nβeta\nlast");
     assert_eq!((hit.citation.start_line, hit.citation.end_line), (1, 3));
-    retained.artifact.chunks[0].location = airk_core::DocumentLocation::Page { number: 1 };
-    retained.artifact.chunks[1].location = airk_core::DocumentLocation::Page { number: 2 };
+    retained.artifact.chunks[0].location = airk_core::DocumentLocation::Slide { number: 1 };
+    retained.artifact.chunks[1].location = airk_core::DocumentLocation::Slide { number: 2 };
     assert!(materialize(&retained, &members).is_err());
     retained.artifact.chunks[0].location = airk_core::DocumentLocation::Lines { start: 1, end: 1 };
     retained.artifact.chunks[1].location = airk_core::DocumentLocation::Lines { start: 2, end: 3 };
@@ -1006,7 +1006,7 @@ fn plain_interrupted_publication_child() -> Result<()> {
     let transaction = database.transaction()?;
     assert_eq!(
         transaction.execute(
-            "UPDATE resources SET body=zeroblob(1048576) WHERE key='crash-fixture/initial'",
+            "UPDATE resources SET body=zeroblob(1048576) WHERE key='scan-work'",
             []
         )?,
         1
@@ -1024,8 +1024,15 @@ fn interrupted_plain_wal_rolls_back_and_large_publication_preserves_pinned_snaps
 {
     use plain_writer::{PlainPublication, PlainResource};
     use std::io::BufRead;
-    const RESOURCE_COUNT: usize = 768;
-    const RESOURCE_BYTES: usize = 96 << 10;
+    // Keys the writer accepts, with bodies that together exceed 64 MiB.
+    const RESOURCES: [&str; 4] = [
+        "legacy-adoption",
+        "semantic-work",
+        "semantic-policy",
+        "source-controls/1",
+    ];
+    const RESOURCE_BYTES: usize = 18 << 20;
+    let body = |n: usize| vec![n as u8 + 1; RESOURCE_BYTES];
 
     let fixture = Fixture::plain()?;
     let start = {
@@ -1036,7 +1043,7 @@ fn interrupted_plain_wal_rolls_back_and_large_publication_preserves_pinned_snaps
             .publish(PlainPublication {
                 changes: vec![],
                 resources: vec![PlainResource {
-                    key: "crash-fixture/initial".into(),
+                    key: "scan-work".into(),
                     body: Some(b"published before crash".to_vec()),
                 }],
                 configuration: None,
@@ -1083,7 +1090,7 @@ fn interrupted_plain_wal_rolls_back_and_large_publication_preserves_pinned_snaps
     );
     assert_eq!(pinned.token()?, start);
     assert_eq!(
-        pinned.resource_body("crash-fixture/initial")?.as_deref(),
+        pinned.resource_body("scan-work")?.as_deref(),
         Some(b"published before crash".as_slice())
     );
     drop(child);
@@ -1091,15 +1098,17 @@ fn interrupted_plain_wal_rolls_back_and_large_publication_preserves_pinned_snaps
     let recovered = fixture.store.current_read(&fixture.scope)?;
     assert_eq!(recovered.token()?, start);
     assert_eq!(
-        recovered.resource_body("crash-fixture/initial")?.as_deref(),
+        recovered.resource_body("scan-work")?.as_deref(),
         Some(b"published before crash".as_slice())
     );
     drop(recovered);
 
-    let resources = (0..RESOURCE_COUNT)
-        .map(|n| PlainResource {
-            key: format!("crash-fixture/{n:04}"),
-            body: Some(vec![(n % 251) as u8; RESOURCE_BYTES]),
+    let resources = RESOURCES
+        .iter()
+        .enumerate()
+        .map(|(n, key)| PlainResource {
+            key: (*key).into(),
+            body: Some(body(n)),
         })
         .collect();
     let lock = fixture.store.lock()?;
@@ -1116,14 +1125,11 @@ fn interrupted_plain_wal_rolls_back_and_large_publication_preserves_pinned_snaps
     assert_eq!(final_token.sequence, start.sequence + 1);
     assert!(fs::metadata(wal)?.len() > 64 << 20);
     assert_eq!(pinned.token()?, start);
-    assert!(pinned.resource_body("crash-fixture/0000")?.is_none());
+    assert!(pinned.resource_body(RESOURCES[0])?.is_none());
     let fresh = fixture.store.current_read(&fixture.scope)?;
     assert_eq!(fresh.token()?, final_token);
-    for n in 0..RESOURCE_COUNT {
-        assert_eq!(
-            fresh.resource_body(&format!("crash-fixture/{n:04}"))?,
-            Some(vec![(n % 251) as u8; RESOURCE_BYTES])
-        );
+    for (n, key) in RESOURCES.iter().enumerate() {
+        assert!(fresh.resource_body(key)? == Some(body(n)), "{key}");
     }
     Ok(())
 }

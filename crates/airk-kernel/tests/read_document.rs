@@ -8,7 +8,7 @@ use airk_core::{
     },
     extraction::IndexDetail,
     identity::{Incarnation, Sha256Digest},
-    index_catalog::{CatalogRevision, IndexId, PathScope, QueryProjectId, ScopeAtom, SourceRootId},
+    index_catalog::{CatalogRevision, IndexId, QueryProjectId, SourceRootId},
     scoped_reads::{SelectionOwnerKind, SelectionScopeRef, SourceDescriptor},
     service::ProjectRegistration,
 };
@@ -29,9 +29,15 @@ const PDF: &[u8] = include_bytes!("../../../fixtures/split/agent_document/policy
 const XLSX: &[u8] =
     include_bytes!("../../../fixtures/workbench-v2/workspace/payments/Payments.xlsx");
 
+/// The caller's binding of every direct document read here.
+const BOUND: Sha256Digest = Sha256Digest::from_bytes([9; 32]);
+
 fn read(kernel: &Kernel, request: Value) -> Result<DocumentReply> {
+    let request: DocumentRequest = serde_json::from_value(request)?;
     kernel.read_document(
-        &serde_json::from_value(request)?,
+        &request,
+        BOUND,
+        request.max_bytes(),
         Instant::now() + TIME_LIMIT,
     )
 }
@@ -142,7 +148,7 @@ fn read_document_refuses_unavailable_publication_and_expired_deadline_without_te
     let request = serde_json::from_value(arguments)?;
     let expired = Instant::now() - Duration::from_secs(1);
     let error = kernel
-        .read_document(&request, expired)
+        .read_document(&request, BOUND, 12_288, expired)
         .expect_err("an expired read must return no document reply");
     let refusal = error
         .downcast_ref::<AgentToolError>()
@@ -574,22 +580,6 @@ fn a_requirement_id_leads_to_its_workbook_and_then_to_the_cell_under_a_header() 
         json!({"phrase": "PAY-1047", "header": "Owner"}),
     )?;
     assert_eq!(unknown["outcome"], "nothing_found");
-    Ok(())
-}
-
-#[test]
-fn find_code_names_the_workbook_for_a_requirement_id() -> Result<()> {
-    let office = office()?;
-    let reply = office
-        .kernel
-        .find_code(&serde_json::from_value(json!({"query": "PAY-1047"}))?)?;
-    assert!(
-        reply
-            .results
-            .iter()
-            .any(|result| result.path == REQUIREMENTS),
-        "{reply:?}"
-    );
     Ok(())
 }
 
@@ -1717,7 +1707,7 @@ fn restricted(owner: &Kernel, index_id: IndexId, subtree: &str) -> Result<Kernel
     let root = owner.root().to_string_lossy().into_owned();
     owner
         .with_selection_reads(SelectionReadAuthority {
-            schema: 1,
+            schema: 2,
             backing: ProjectRegistration::new(
                 root.clone(),
                 owner.data_dir().to_string_lossy().into_owned(),
@@ -1733,14 +1723,18 @@ fn restricted(owner: &Kernel, index_id: IndexId, subtree: &str) -> Result<Kernel
                 scope_identity: Sha256Digest::from_bytes([12; 32]),
                 catalog_revision: CatalogRevision::try_from(5_u64)?,
             },
-            atoms: vec![(
+            arms: vec![(
                 project,
-                ScopeAtom {
+                airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                    index_id,
                     source_root_id: source,
-                    kind: PathScope::Subtree,
                     path: subtree.into(),
-                },
+                }),
             )],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
             sources: vec![SourceDescriptor {
                 source_root_id: source,
                 original_root: root,
@@ -1840,5 +1834,167 @@ fn a_continuation_is_bound_to_every_selector_that_produced_it() -> Result<()> {
         let detailed = read(&reader, resumed(sent, &json!({"detail": true})))?;
         assert!(!detailed.locations.is_empty());
     }
+    Ok(())
+}
+
+/// One worker read of `path` with `selectors`, as the evidence executor
+/// sends it to the member whose session holds the whole primary root.
+fn member_read(
+    owner: &Kernel,
+    index_id: IndexId,
+    selectors: Value,
+    lines: Option<airk_core::evidence_read::LineSpan>,
+) -> Result<airk_core::evidence_read::EvidenceMemberReply> {
+    use airk_core::{
+        evidence_read::{DEFAULT_REPLY_BYTES, EvidenceMember, MemberOperation},
+        location_tree::TreeRoot,
+        scoped_reads::{MemberSelection, ReadArm},
+    };
+    let source = SourceRootId::from_identity(Incarnation::from_bytes([3; 16]));
+    let binding = ProjectRegistration::new(
+        owner.root().to_string_lossy().into_owned(),
+        owner.data_dir().to_string_lossy().into_owned(),
+        owner.collection().to_owned(),
+    )?
+    .binding;
+    let member = EvidenceMember {
+        audience: airk_core::read_scope::ReadAudience::Owner,
+        index_id,
+        roots: vec![TreeRoot {
+            source_root_id: source,
+            aliases: Vec::new(),
+        }],
+        selection: MemberSelection {
+            index_id,
+            arms: vec![ReadArm::below(airk_core::location_selection::Location {
+                index_id,
+                source_root_id: source,
+                path: String::new(),
+            })],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+        },
+        included: Vec::new(),
+        excluded: Vec::new(),
+        repositories: Vec::new(),
+        refresh: None,
+        operation: MemberOperation::Read {
+            request: serde_json::from_value(selectors)?,
+            lines,
+            binding: BOUND,
+            payload_bytes: DEFAULT_REPLY_BYTES,
+        },
+    };
+    restricted(owner, index_id, "")?.scoped_evidence_member(
+        binding,
+        &member,
+        Instant::now() + TIME_LIMIT,
+    )
+}
+
+#[test]
+fn the_worker_read_keeps_t10s_typed_outcomes_and_its_next_page() -> Result<()> {
+    use airk_core::{
+        agent_assist::tools::AgentToolErrorCode,
+        evidence_read::{EvidenceMemberReply, EvidenceRefused, LineSpan, MemberOutput, ReadOutput},
+    };
+    let root = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    fs::create_dir(root.path().join("payments"))?;
+    fs::write(
+        root.path().join(REQUIREMENTS),
+        workbook(&ambiguous_sheets()),
+    )?;
+    fs::write(root.path().join("policy.pdf"), PDF)?;
+    let long = format!("# Long text\n\n{}", "A cited paragraph.\n".repeat(1800));
+    fs::write(root.path().join("long.md"), &long)?;
+    let owner = Kernel::open_service_collection(root.path(), Some(data.path().into()), "default")?;
+    owner.configure_vectors(false)?;
+    owner.index()?;
+    let index_id = IndexId::from_identity(Incarnation::from_bytes([2; 16]));
+    let document = |selectors: Value| -> Result<Value> {
+        match member_read(&owner, index_id, selectors, None)? {
+            EvidenceMemberReply::Page(page) => match page.output {
+                MemberOutput::Read(output) => match *output {
+                    ReadOutput::Document(reply) => Ok(serde_json::to_value(*reply)?),
+                    ReadOutput::Code(_) => anyhow::bail!("a document is never read as code"),
+                },
+                MemberOutput::Search(_) | MemberOutput::Located(_) => {
+                    anyhow::bail!("a read returns read output")
+                }
+            },
+            other => anyhow::bail!("expected a page, got {other:?}"),
+        }
+    };
+    let refused = |selectors: Value, lines: Option<LineSpan>| -> Result<EvidenceMemberReply> {
+        member_read(&owner, index_id, selectors, lines)
+    };
+
+    // An ambiguous header keeps T10's candidates and gives no cell text.
+    let ambiguous = document(json!({
+        "path": REQUIREMENTS, "sheet": "Repeated header", "header": "Owner"
+    }))?;
+    assert_eq!(ambiguous["outcome"], "ambiguous");
+    assert_eq!(ambiguous["locations"], json!([]));
+    assert_eq!(ambiguous["candidates"].as_array().map(Vec::len), Some(2));
+
+    // A document that needs another page continues with T10's own token.
+    let first = document(json!({"path": "long.md"}))?;
+    let next = first["continuation"].clone();
+    assert!(next.is_string(), "{first}");
+    let second = document(json!({"path": "long.md", "continuation": next}))?;
+    assert!(
+        second["locations"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    );
+
+    // Lines name a place in a document that is stored by lines, and never one
+    // in a workbook.
+    let span = Some(LineSpan { start: 1, end: 3 });
+    let EvidenceMemberReply::Page(page) = refused(json!({"path": "long.md"}), span)? else {
+        anyhow::bail!("the lines of a Markdown file open");
+    };
+    let MemberOutput::Read(output) = page.output else {
+        anyhow::bail!("a read returns read output");
+    };
+    let ReadOutput::Code(lines) = *output else {
+        anyhow::bail!("lines were asked for");
+    };
+    assert_eq!(lines.text, "# Long text\n\nA cited paragraph.");
+    assert!(matches!(
+        refused(json!({"path": REQUIREMENTS}), span)?,
+        EvidenceMemberReply::Refused {
+            code: EvidenceRefused::InvalidArguments,
+            ..
+        }
+    ));
+    // T10 tells an unsupported format from a path that is not indexed.
+    assert!(matches!(
+        refused(json!({"path": "policy.pdf"}), None)?,
+        EvidenceMemberReply::DocumentRefused {
+            code: AgentToolErrorCode::UnsupportedFormat,
+            ..
+        }
+    ));
+    assert!(matches!(
+        refused(json!({"path": "absent.docx"}), None)?,
+        EvidenceMemberReply::Refused {
+            code: EvidenceRefused::LocationNotFound,
+            ..
+        }
+    ));
+    // A source that changed after publication is T10's `stale`.
+    fs::write(root.path().join(REQUIREMENTS), b"changed")?;
+    assert!(matches!(
+        refused(
+            json!({"path": REQUIREMENTS, "sheet": "Stacked", "header": "Status"}),
+            None
+        )?,
+        EvidenceMemberReply::DocumentRefused {
+            code: AgentToolErrorCode::Stale,
+            ..
+        }
+    ));
     Ok(())
 }

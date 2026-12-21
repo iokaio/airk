@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::budget::StopToken;
+use super::super::search::{FindReply, decode_reply, fixture as find};
 use super::*;
 use airk_core::agent_assist::hook::line_sha256;
+use airk_core::agent_assist::tools::{FindKind, LimitReached, Outcome};
 use std::sync::atomic::AtomicBool;
 
 const DOC: &str = "docs/guide.md";
@@ -194,17 +196,19 @@ fn a_conflicting_or_truncated_definition_is_omitted() {
     )
     .unwrap();
     assert!(!got.fact.unwrap().into_text().contains("coverage_check"));
-    let mut full = definition_page();
-    full["results"] = serde_json::json!(
-        (0..SEARCH_LIMIT)
-            .map(|n| {
-                let mut result = definition_page()["results"][0].clone();
-                result["path"] = format!("docs/d{n}.md").into();
-                result
-            })
-            .collect::<Vec<_>>()
-    );
-    full["total"] = SEARCH_LIMIT.into();
+    let hits = (0..SEARCH_LIMIT)
+        .map(|n| {
+            find::hit(
+                &format!("docs/d{n}.md"),
+                3,
+                "text",
+                "documents",
+                None,
+                "matched",
+            )
+        })
+        .collect();
+    let full = decode_reply(find::body(hits, SEARCH_LIMIT, Vec::new()), "widget").unwrap();
     let cancel = AtomicBool::new(false);
     assert!(markdown_hits(full, "widget", DOC, &budget(&cancel)).is_none());
 }
@@ -265,23 +269,9 @@ fn over_cap_lines_and_items_are_refused() {
     assert!(run(tree.path(), &long, 3, 3, &[]).is_none());
 }
 
-fn definition_page() -> Value {
-    serde_json::json!({
-        "schema": airk_core::agent_assist::tools::FIND_SCHEMA,
-        "query": "widget",
-        "kind": "text",
-        "revision": "revision-one",
-        "outcome": "found",
-        "results": [{
-            "path": OTHER,
-            "line": 3,
-            "kind": "text",
-            "role": "document",
-            "live": "current"
-        }],
-        "total": 1,
-        "dropped": 0
-    })
+fn definition_page() -> FindReply {
+    let hit = find::hit(OTHER, 3, "text", "documents", None, "matched");
+    decode_reply(find::body(vec![hit], 1, Vec::new()), "widget").unwrap()
 }
 
 #[test]
@@ -293,24 +283,26 @@ fn a_definition_candidate_requires_a_complete_find_page() {
         markdown_hits(full.clone(), "widget", DOC, &scan),
         Some(vec![OTHER.to_owned()])
     );
-    for (field, incomplete) in [
-        ("limit_reached", serde_json::json!("time")),
-        ("dropped", serde_json::json!(1)),
-        ("total", serde_json::json!(2)),
-        ("outcome", serde_json::json!("not_indexed")),
-        ("changed", serde_json::json!([OTHER])),
-        ("query", serde_json::json!("another term")),
-        ("kind", serde_json::json!("definition")),
-    ] {
+    let changes: [(&str, find::Change); 6] = [
+        ("limit", |reply| {
+            reply.limit_reached = Some(LimitReached::Time)
+        }),
+        ("dropped", |reply| reply.dropped = 1),
+        ("total", |reply| reply.total = 2),
+        ("outcome", |reply| reply.outcome = Outcome::NotIndexed),
+        ("changed", |reply| reply.changed = vec![OTHER.into()]),
+        ("query", |reply| reply.query = "another term".into()),
+    ];
+    for (name, change) in changes {
         let mut reply = full.clone();
-        reply[field] = incomplete;
+        change(&mut reply);
         assert!(
             markdown_hits(reply, "widget", DOC, &scan).is_none(),
-            "{field}"
+            "{name}"
         );
     }
     let mut wrong_hit = full;
-    wrong_hit["results"][0]["kind"] = serde_json::json!("definition");
+    wrong_hit.results[0].kind = FindKind::Definition;
     assert!(markdown_hits(wrong_hit, "widget", DOC, &scan).is_none());
 }
 

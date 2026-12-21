@@ -6,7 +6,7 @@ use airk_core::identity::RevisionToken;
 use airk_core::{Artifact, FactsResponse, SearchQuery, SearchResponse, Snapshot};
 use airk_store::current::{CurrentRead, CurrentScope, CurrentToken, postings::Lookup};
 use anyhow::{Context, Result, ensure};
-use std::sync::Arc;
+use std::{ops::RangeInclusive, sync::Arc};
 
 /// Selection is resolved after the same strict source/extraction checks as before.
 #[derive(Clone, Copy)]
@@ -41,6 +41,108 @@ impl LineSelection {
             }
         }
     }
+}
+
+/// The lines of one span of a file, and how many lines the whole file has.
+pub(crate) struct CodeLines {
+    pub(crate) language: String,
+    pub(crate) content_hash: String,
+    pub(crate) lines: Vec<CodeLine>,
+    pub(crate) total: usize,
+}
+
+pub(crate) struct CodeLine {
+    pub(crate) text: String,
+    /// The original locator, where a line number is not one.
+    pub(crate) native: Option<airk_core::DocumentLocation>,
+}
+
+/// Lines of a file that are passed over between two looks at the clock.
+const LINES_PER_CHECK: usize = 1024;
+
+/// One line more was passed over, of a file whose lines are not worth a look
+/// at the clock each.
+fn passed(line: usize, stopped: &dyn Fn() -> bool) -> Result<()> {
+    ensure!(
+        !line.is_multiple_of(LINES_PER_CHECK) || !stopped(),
+        "the read of the lines ran out of time"
+    );
+    Ok(())
+}
+
+/// The lines of `span` in a file's saved text, and how many lines there are.
+fn saved_lines(
+    text: &str,
+    span: &RangeInclusive<usize>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(Vec<CodeLine>, usize)> {
+    let (mut lines, mut total) = (Vec::new(), 0);
+    for line in text.lines() {
+        total += 1;
+        passed(total, stopped)?;
+        if span.contains(&total) {
+            lines.push(CodeLine {
+                text: line.into(),
+                native: None,
+            });
+        }
+    }
+    Ok((lines, total))
+}
+
+/// The same from a file's passages. A line longer than one passage continues
+/// at the start of the next, and a line that no passage holds is empty.
+fn joined_lines(
+    artifact: &Artifact,
+    span: &RangeInclusive<usize>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(Vec<CodeLine>, usize)> {
+    let mut lines: Vec<CodeLine> = Vec::new();
+    let (mut total, mut pieces, mut open) = (0, 0, false);
+    for chunk in &artifact.chunks {
+        let native = match &chunk.location {
+            airk_core::DocumentLocation::Lines { .. } => None,
+            native => Some(native),
+        };
+        for (offset, piece) in chunk.text.split_inclusive('\n').enumerate() {
+            pieces += 1;
+            passed(pieces, stopped)?;
+            let number = chunk.start_line + offset;
+            let text = piece.trim_end_matches('\n');
+            if number == total && open {
+                if span.contains(&number)
+                    && let Some(line) = lines.last_mut()
+                {
+                    line.text.push_str(text);
+                }
+            } else if number > total {
+                // The lines before this one that no passage holds.
+                for _ in (total + 1).max(*span.start())..number.min(span.end().saturating_add(1)) {
+                    lines.push(CodeLine {
+                        text: String::new(),
+                        native: native.cloned(),
+                    });
+                }
+                if span.contains(&number) {
+                    lines.push(CodeLine {
+                        text: text.into(),
+                        native: native.cloned(),
+                    });
+                }
+                total = number;
+            } else {
+                // Another passage already holds this line.
+                continue;
+            }
+            open = !piece.ends_with('\n');
+        }
+    }
+    for line in &mut lines {
+        if line.text.ends_with('\r') {
+            line.text.pop();
+        }
+    }
+    Ok((lines, total))
 }
 
 pub(crate) fn revision(token: CurrentToken) -> RevisionToken {
@@ -255,7 +357,7 @@ impl Kernel {
         Ok(reader)
     }
 
-    pub(crate) fn open_current_reader(&self) -> Result<Arc<CurrentRead>> {
+    fn open_current_reader(&self) -> Result<Arc<CurrentRead>> {
         self.store.require_current_runtime_format()?;
         let scope = self
             .current_scope()?
@@ -407,7 +509,7 @@ impl Kernel {
             query,
             mode,
             snippet_bytes,
-            &airk_core::SearchFilters::default(),
+            &airk_core::result_page::ResultFilters::default(),
         )
     }
 
@@ -417,7 +519,7 @@ impl Kernel {
         query: &SearchQuery,
         mode: super::CurrentSearchMode,
         snippet_bytes: Option<usize>,
-        filters: &airk_core::SearchFilters,
+        filters: &airk_core::result_page::ResultFilters,
     ) -> Result<SearchResponse> {
         self.search_response_on_read(
             query,
@@ -439,7 +541,7 @@ impl Kernel {
         query: &SearchQuery,
         mode: super::CurrentSearchMode,
         snippet_bytes: Option<usize>,
-        filters: &airk_core::SearchFilters,
+        filters: &airk_core::result_page::ResultFilters,
     ) -> Result<super::SearchWithDefinitionsResponse> {
         self.search_response_in_node(
             query,
@@ -456,7 +558,7 @@ impl Kernel {
         query: &SearchQuery,
         mode: super::CurrentSearchMode,
         snippet_bytes: Option<usize>,
-        filters: &airk_core::SearchFilters,
+        filters: &airk_core::result_page::ResultFilters,
         node: &airk_core::SearchNodeFilter,
     ) -> Result<super::SearchWithDefinitionsResponse> {
         self.search_response_on_read(
@@ -477,7 +579,7 @@ impl Kernel {
         query: &SearchQuery,
         mode: super::CurrentSearchMode,
         snippet_bytes: Option<usize>,
-        filters: &airk_core::SearchFilters,
+        filters: &airk_core::result_page::ResultFilters,
         read: Arc<CurrentRead>,
         presentation: SearchPresentation<'_>,
     ) -> Result<super::SearchWithDefinitionsResponse> {
@@ -565,6 +667,42 @@ impl Kernel {
             )?);
         }
         Ok(artifact)
+    }
+
+    /// The lines of `span` in one indexed file, without their line endings,
+    /// whatever passages the index cut them into. Its saved text supplies them
+    /// when the index holds that text. The rest of the file is only counted.
+    /// `stopped` is asked between the steps and while the lines are counted.
+    pub(crate) fn current_code_lines(
+        &self,
+        read: &CurrentRead,
+        path: &str,
+        span: RangeInclusive<usize>,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<CodeLines> {
+        let check = || -> Result<()> {
+            ensure!(!stopped(), "the read of the lines ran out of time");
+            Ok(())
+        };
+        let compact = read.artifact(path)?.context("indexed file not found")?;
+        check()?;
+        let (lines, total) = if read.retained_source_available(&compact) {
+            let text = String::from_utf8(read.read_retained_source(&compact)?)?;
+            check()?;
+            saved_lines(&text, &span, stopped)?
+        } else {
+            read.verify_retained_source(&compact)?;
+            check()?;
+            let artifact = read.load_retained(&compact)?;
+            check()?;
+            joined_lines(&artifact, &span, stopped)?
+        };
+        Ok(CodeLines {
+            language: compact.language,
+            content_hash: compact.content_hash,
+            lines,
+            total,
+        })
     }
 
     /// Authenticate the complete retained inputs, then prepare only selected text.
@@ -851,3 +989,6 @@ mod range_preparation_tests;
 
 #[cfg(test)]
 mod projected_consumer_tests;
+
+#[cfg(test)]
+mod joined_lines_tests;

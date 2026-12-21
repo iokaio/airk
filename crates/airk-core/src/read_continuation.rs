@@ -110,6 +110,27 @@ pub fn issue(request: &Sha256Digest, state: &Sha256Digest, position: u32) -> Res
     Ok(format!("p_{digits}"))
 }
 
+/// The position a token claims once its version and request match, so the
+/// service knows how deep each member must read. It may be out of range: a
+/// changed state comes before an invalid position, so only [`resume`] judges
+/// it, against the state those reads observed. The caller bounds its work.
+pub fn position(token: &str, request: &Sha256Digest) -> Result<u32, ContinuationRefused> {
+    let bytes = decode(token).ok_or(ContinuationRefused::Invalid)?;
+    if bytes[0] != VERSION {
+        return Err(ContinuationRefused::Invalid);
+    }
+    if bytes[1..=BOUND] != request.as_bytes()[..BOUND] {
+        return Err(ContinuationRefused::Mismatch);
+    }
+    Ok(claimed(&bytes))
+}
+
+fn claimed(bytes: &[u8; BYTES]) -> u32 {
+    let mut position = [0; 4];
+    position.copy_from_slice(&bytes[1 + 2 * BOUND..]);
+    u32::from_be_bytes(position)
+}
+
 /// Check one token after the caller's access was established, in this order:
 /// version, request, state, position. `maximum` is the last position that the
 /// sequence and the depth limit allow.
@@ -129,9 +150,7 @@ pub fn resume(
     if bytes[1 + BOUND..=2 * BOUND] != state.as_bytes()[..BOUND] {
         return Err(ContinuationRefused::Stale);
     }
-    let mut position = [0; 4];
-    position.copy_from_slice(&bytes[1 + 2 * BOUND..]);
-    match u32::from_be_bytes(position) {
+    match claimed(&bytes) {
         position if (1..=maximum).contains(&position) => Ok(position),
         _ => Err(ContinuationRefused::Invalid),
     }

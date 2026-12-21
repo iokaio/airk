@@ -19,18 +19,17 @@ use super::evidence::{Evidence, ReadLimits};
 use super::render::{
     CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
 };
-use super::search::{SearchCompleteness, classify, decode_reply};
+use super::search::{FindReply, SearchCompleteness, classify};
 use super::text::{TextFormat, live_spans};
-use super::{Context, HookReason, HookReply, admit_after_read, generated, read_within, tool_reply};
+use super::{Context, HookReason, HookReply, admit_after_read, generated, read_within};
 use airk_core::agent_assist::{
     hook::{Observation, line_sha256},
     secret_marker,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
-    tools::{FIND_SCHEMA, FindKind, Outcome},
+    tools::{FindKind, Outcome},
 };
 use airk_core::identity::framed_digest;
-use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 #[cfg(test)]
@@ -966,8 +965,7 @@ fn render(rows: &[Row], term: &str, shown: &Settings) -> Option<FactText> {
 
 /// The Markdown files, other than the one read, that a complete text search of the index returned;
 /// none when the reply is capped or partial, or names a path that may not be shown or read.
-fn indexed_markdown(value: Value, read: &str, term: &str, limit: usize) -> Option<Vec<String>> {
-    let reply = decode_reply(value)?;
+fn indexed_markdown(reply: FindReply, read: &str, limit: usize) -> Option<Vec<String>> {
     let SearchCompleteness::Complete(complete) = classify(&reply, limit) else {
         return None;
     };
@@ -976,7 +974,7 @@ fn indexed_markdown(value: Value, read: &str, term: &str, limit: usize) -> Optio
         (reply.outcome, reply.results.is_empty()),
         (Outcome::Found, false) | (Outcome::NothingFound, true)
     );
-    if reply.query != term || reply.kind != Some(FindKind::Text) || !consistent {
+    if !consistent {
         return None;
     }
     let mut found = Vec::new();
@@ -1044,29 +1042,22 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     if !clean(&read) {
         return nothing();
     }
-    let mut arguments = Map::new();
-    arguments.insert("query".into(), json!(term));
-    arguments.insert("kind".into(), json!("text"));
-    arguments.insert("limit".into(), json!(limit));
-    if let Some(profile) = &cx.profile {
-        arguments.insert("assist_profile".into(), json!(profile));
-    }
-    arguments.insert("assist_hook".into(), json!(false));
+    let arguments = super::search::find_arguments(&term, FindKind::Text, limit);
     let search_cutoff = cutoff.checked_sub(RETURNED_SCAN_RESERVE).unwrap_or(cutoff);
     let remaining = search_cutoff.saturating_duration_since(Instant::now());
     let extra = job
         .search(Box::pin(read_within(
             cx,
             index,
-            "airk_find_code",
+            super::search::TOOL,
             arguments,
             remaining,
         )))
         .await
         .ok()
         .flatten()
-        .and_then(|response| tool_reply(&response, FIND_SCHEMA))
-        .and_then(|reply| indexed_markdown(reply, &read, &term, limit));
+        .and_then(|response| super::search::find_reply(&response, &term))
+        .and_then(|reply| indexed_markdown(reply, &read, limit));
     let root_path = Path::new(root).to_owned();
     let returned = returned.to_vec();
     let shown = Settings {

@@ -43,9 +43,15 @@ The result adds no paths or diagnostic details.
 
 An agent-owned combined selection can contain membership-backed members and
 directly selected members. Membership-backed members retain the same Project
-IDs, exact revisions and canonical union of path atoms as I3 and W4.
-A direct member has an empty membership list and a whole-source atom for
-each enabled source. A ranked origin from an agent-owned result may carry
+IDs, exact revisions and read arms as I3 and W4. A read arm
+(`scoped_reads::ReadArm`) is one subtree or repository location.
+`GrantedArms::union` combines the arms of several grants for one index. The
+saved exclusions (`exclude`) and an agent's denials (`withheld`) of every grant
+then hold for the whole member, so no grant reopens what another one closes. An
+exclusion covers its exact path. A denial also covers every spelling that a
+file system may treat as that directory. The selection identity uses `airk/combined-selection/2`.
+A direct member has an empty membership list and a whole-subtree arm for
+each enabled source (`MemberSelection::whole`). A ranked origin from an agent-owned result may carry
 Project attribution when the read uses memberships. Materialization checks
 those Project IDs against the selected roster. A direct origin carries no
 Project IDs. The selection identity includes the effective scope. Core compiles the

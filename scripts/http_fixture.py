@@ -22,7 +22,7 @@ import uuid
 # Only transport IDs and observed timing vary between equivalent native reads.
 # Delivery result_digest binds those timing fields; callers retain complete raw
 # proofs and validate native delivery before using this comparison copy.
-TIMING_FIELDS = {"request_id", "observed_unix_ms", "observed_from_unix_ms", "observed_to_unix_ms", "cache_age_ms", "cached", "elapsed_ms"}
+TIMING_FIELDS = {"request_id", "observed_unix_ms", "checked_unix_ms", "observed_from_unix_ms", "observed_to_unix_ms", "cache_age_ms", "cached", "elapsed_ms"}
 
 
 def parity_value(value):
@@ -52,6 +52,26 @@ def parity_envelope(envelope):
             except ValueError:
                 pass
     return parity_value(value)
+
+
+# What loopback HTTP answers an evidence read until a protected route opens
+# (airk-service CONTRACT, "Trim agent evidence admission").
+READ_REFUSAL = {"error": {"code": "scoped_read_unavailable",
+                          "message": "Open read refused: scoped_read_unavailable."}}
+
+
+def is_read_refusal(envelope):
+    """Whether a reply is the fixed read refusal and nothing else.
+
+    A client can read either representation, so the text and the structured body
+    must both be exactly the refusal, with no other field, block or metadata.
+    """
+    try:
+        text = envelope["content"][0]["text"]
+        return json.loads(text) == READ_REFUSAL and envelope["isError"] is True and envelope == {
+            "content": [{"type": "text", "text": text}], "structuredContent": READ_REFUSAL, "isError": True}
+    except (KeyError, IndexError, TypeError, ValueError):
+        return False
 
 
 def endpoint_of(record):

@@ -23,6 +23,10 @@ mod browser_workbench;
 mod case_receipts;
 pub(crate) mod checkpoint;
 mod configuration;
+mod evidence_read;
+/// The `EvidenceRead` delivery seam of a disposable I4 service (tests only).
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub use evidence_read::delivery_gate::ENV as EVIDENCE_DELIVERY_GATE_ENV;
 mod first_start;
 mod folders;
 pub(crate) use folders::shown as display_path;
@@ -592,6 +596,21 @@ async fn connection(
                 tool, read_attempt, ..
             } => Some(tools_call::read_context(tool, *read_attempt)),
             ControlMethod::LocationTree { request } => Some(location_tree::read_context(request)),
+            ControlMethod::EvidenceRead { request: read } => {
+                match evidence_read::read_context(read) {
+                    Ok(context) => Some(Ok(context)),
+                    // The typed refusal of section 5, never the legacy tool form.
+                    Err(error) => {
+                        return local_ipc::write_message_limited(
+                            &mut stream,
+                            &ControlResponse::EvidenceReadFailed { error },
+                            Duration::from_secs(5),
+                            request.method.response_frame_budget(),
+                        )
+                        .await;
+                    }
+                }
+            }
             _ => None,
         };
         match minted {
@@ -613,6 +632,7 @@ async fn connection(
         None
     };
     let mut window_read = None;
+    let mut reply_form = policy_writer::Form::of_method(&request.method);
     let admin_delivery = match &request.method {
         ControlMethod::AdminNativeCall {
             session,
@@ -726,7 +746,7 @@ async fn connection(
                 }
             }
             ControlMethod::WorkbenchRecordsOwner { request } => {
-                record_transfer::respond(state.clone(), request).await
+                on_heap(|| record_transfer::respond(state.clone(), request)).await
             }
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             ControlMethod::WindowOpen { label, owner_pid } => {
@@ -806,7 +826,7 @@ async fn connection(
                         }
                         event.failure_link = None;
                         ControlResponse::AgentHook {
-                            reply: agent_hooks::event(&state, event).await,
+                            reply: on_heap(|| agent_hooks::event(&state, event)).await,
                         }
                     }
                     Err(code) => ControlResponse::Failure { code: code.into() },
@@ -847,10 +867,21 @@ async fn connection(
             }
         }
     };
-    if matches!(response, ControlResponse::AdminNativeChunk { .. })
+    if let ControlResponse::AdminNativeChunk { chunk } = &response
         && let Some((session, id)) = admin_delivery
     {
-        delivery_context = state.admin.native_delivery_context(&session, id)?;
+        let delivery = state.admin.native_delivery(&session, id)?;
+        // Only a reply that has not started can still be replaced.
+        if let Some(expiry) = delivery.expiry.filter(|_| chunk.offset == 0) {
+            reply_form = policy_writer::Form::AdminEvidence(expiry);
+        }
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        let _ = evidence_read::delivery_gate::hold(
+            evidence_read::delivery_gate::Step::Chunk,
+            &delivery.context,
+        )
+        .await;
+        delivery_context = Some(delivery.context);
     }
     if let ControlResponse::Failure { code, .. }
     | ControlResponse::CatalogOutcomeUnknown { code, .. }
@@ -878,6 +909,7 @@ async fn connection(
                 &mut stream,
                 context,
                 window_read.as_deref(),
+                reply_form,
                 &response,
                 response_budget,
             )
@@ -907,6 +939,21 @@ fn portable_data_root(locations: &airk_core::install_record::Locations, path: &P
 type ControlFuture<'a> = std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<(ControlResponse, bool)>> + Send + 'a>,
 >;
+
+/// The future of one operation, on the heap. It is built in the frame of this
+/// function, which ends before the future runs. Built where it is awaited, an
+/// unoptimized build keeps copies of it in the frame of the dispatcher, and the
+/// frames of every other operation then lie on top of them.
+#[inline(never)]
+fn on_heap<'a, T, F>(
+    make: impl FnOnce() -> F,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>
+where
+    F: std::future::Future<Output = T> + Send + 'a,
+{
+    Box::pin(make())
+}
+
 fn canonical_control(
     state: Arc<State>,
     method: ControlMethod,
@@ -1324,9 +1371,31 @@ fn canonical_control(
             // Only the native pipe captures this context and delivers the page
             // under its guards. Any other caller of this function is refused.
             ControlMethod::LocationTree { request } => match captured_context {
-                Some(context) => location_tree::response(&state, *request, context).await,
+                Some(context) => {
+                    on_heap(|| location_tree::response(&state, *request, context)).await
+                }
                 None => ControlResponse::Failure {
                     code: scope_grant::SCOPE_UNAVAILABLE.into(),
+                },
+            },
+            // The protected pipe reads as the owner. Only it captures the
+            // context, and delivers the reply under its guards.
+            ControlMethod::EvidenceRead { request } => match captured_context {
+                Some(context) => {
+                    on_heap(|| {
+                        evidence_read::response(
+                            &state,
+                            *request,
+                            context,
+                            airk_core::read_scope::ReadAudience::Owner,
+                        )
+                    })
+                    .await
+                }
+                None => ControlResponse::EvidenceReadFailed {
+                    error: Box::new(
+                        airk_core::evidence_read::EvidenceRefused::ScopedReadUnavailable.error(),
+                    ),
                 },
             },
             // M3 under a window's W4 grant (selection authority §3.2).
@@ -1344,15 +1413,17 @@ fn canonical_control(
                     Ok(context) => context,
                     Err(error) => return Ok((tools_call::failed(&error), false)),
                 };
-                let (response, hold) = tools_call::window_response(
-                    &state,
-                    (window_id, lease),
-                    tool,
-                    arguments,
-                    response_mode,
-                    usage_client,
-                    context,
-                )
+                let (response, hold) = on_heap(|| {
+                    tools_call::window_response(
+                        &state,
+                        (window_id, lease),
+                        tool,
+                        arguments,
+                        response_mode,
+                        usage_client,
+                        context,
+                    )
+                })
                 .await;
                 *window_read = hold;
                 response
@@ -1378,21 +1449,17 @@ fn canonical_control(
                     Ok(context) => context,
                     Err(error) => return Ok((tools_call::failed(&error), false)),
                 };
-                open_reads::response_with_context(
-                    &state,
-                    open_reads::OpenCall {
-                        index_names: index_ids,
-                        set_names: index_set_ids,
-                        workspace,
-                        configured_scope: None,
-                        tool,
-                        arguments,
-                        mode: response_mode,
-                        client: usage_client,
-                    },
-                    context,
-                )
-                .await
+                let call = open_reads::OpenCall {
+                    index_names: index_ids,
+                    set_names: index_set_ids,
+                    workspace,
+                    configured_scope: None,
+                    tool,
+                    arguments,
+                    mode: response_mode,
+                    client: usage_client,
+                };
+                on_heap(|| open_reads::response_with_context(&state, call, context)).await
             }
             ControlMethod::ToolsCall {
                 tool,
@@ -1408,16 +1475,39 @@ fn canonical_control(
                     Ok(context) => context,
                     Err(error) => return Ok((tools_call::failed(&error), false)),
                 };
-                tools_call::response(
-                    &state.control_root,
-                    tool,
-                    arguments,
-                    selection,
-                    response_mode,
-                    usage_client,
-                    context,
-                )
-                .await
+                // The owner's Find and Read of one registered folder run on
+                // the one executor, never on the raw worker (T07 B9).
+                if let airk_core::service::ToolSelection::Project { binding } = &selection
+                    && evidence_read::is_tool(&tool)
+                {
+                    ControlResponse::ToolResult {
+                        result: on_heap(|| {
+                            evidence_read::project_tool(
+                                &state,
+                                *binding,
+                                &tool,
+                                arguments,
+                                response_mode,
+                                usage_client,
+                                context,
+                            )
+                        })
+                        .await,
+                    }
+                } else {
+                    on_heap(|| {
+                        tools_call::response(
+                            &state.control_root,
+                            tool,
+                            arguments,
+                            selection,
+                            response_mode,
+                            usage_client,
+                            context,
+                        )
+                    })
+                    .await
+                }
             }
             ControlMethod::AgentHookCapabilities {} => ControlResponse::AgentHookCapabilities {
                 instance: state.instance,
@@ -1434,7 +1524,7 @@ fn canonical_control(
             },
             // Client hook events (agent_assist decision A4): answered in the service, never failed.
             ControlMethod::AgentHook { event } => ControlResponse::AgentHook {
-                reply: agent_hooks::event(&state, event).await,
+                reply: on_heap(|| agent_hooks::event(&state, event)).await,
             },
             ControlMethod::AgentHookReceipt { .. } => ControlResponse::Failure {
                 code: "console_method_not_reviewed".into(),
@@ -1622,6 +1712,7 @@ pub async fn serve_i4_fixture(
     let _metadata = i4_fixture::admit(root, control)?;
     #[cfg(feature = "test-support")]
     airk_kernel::agent_code_fixture_clock::enable_for_admitted_i4();
+    evidence_read::delivery_gate::enable_for_admitted_i4();
     serve_with_idle(control, idle_grace).await
 }
 
@@ -2018,7 +2109,7 @@ async fn run_resident(
                     let state = state.clone();
                     let connection_log=log.clone();
                     connections.spawn(async move { let _permit = permit;
-                        let result=connection(stream, state, #[cfg(windows)] peer).await;
+                        let result=on_heap(|| connection(stream, state, #[cfg(windows)] peer)).await;
                         if result.is_err(){connection_log.record(airk_core::service_logs::LogKind::ConnectionFailed,None,None);}
                         result
                     });

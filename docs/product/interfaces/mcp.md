@@ -115,7 +115,7 @@ Build receipts are bounded and checked against the local inventory and observed 
 
 | Tool | Main inputs | Result |
 |---|---|---|
-| search | query; mode, path_prefix, language, evidence_kind, exclude_path_prefix, limit, max_bytes, full_chunks | Lexical evidence with focused snippets, original locations, truncation and bounded native-definition pointers |
+| search | query; mode, path_prefix, language, evidence_kind, limit, max_bytes, full_chunks | Lexical evidence with focused snippets, original locations, truncation and bounded native-definition pointers |
 | read_file | path, start_line, end_line; max_bytes | Inclusive indexed line range |
 | list_files | prefix, limit, max_bytes, cursor | Indexed paths only |
 | status | none | Lightweight published counts, exact publication, freshness and semantic coverage; no editor/runtime probes |
@@ -126,7 +126,7 @@ Build receipts are bounded and checked against the local inventory and observed 
 | symbols | name, name_match, include_count, language, path_prefix; limit, max_bytes, cursor | Exact-default native definitions; explicit exact/suffix/contains requires a name; qualified count precision, or omit name/mode to list |
 | imports | name substring, name_match, include_count, language, path_prefix; limit, max_bytes, cursor | Selected native import/use/include declarations; omitted mode retains substring matching, explicit modes require a name |
 | document_facts | compact; kind, name substring, language, path_prefix; limit, max_bytes, cursor | Requirements, dates, design/architecture/features/decisions, sections, keys and asset facts with document metadata and original locations |
-| references | identifier name, path_prefix, language, evidence_kind, exclude_path_prefix; order, cursor, include_files, include_count, limit, max_bytes | Verified lexical-candidate matches; optional paging, bounded returned-page summaries/count precision and explicit line/token coverage; whole-query totals unknown, no resolution |
+| references | identifier name, path_prefix, language, evidence_kind; order, cursor, include_files, include_count, limit, max_bytes | Verified lexical-candidate matches; optional paging, bounded returned-page summaries/count precision and explicit line/token coverage; whole-query totals unknown, no resolution |
 | context | path, indexed line; before, after, max_bytes | Neighboring indexed lines |
 | capabilities | adapter, rich | Compact adapter catalog; exact adapter capabilities or rich profiles on request, even before indexing |
 | code_facts | compact or minimal; exact-default name/qualified name/symbol ID, name_match, include_count, kind, language, path_prefix or exact path with start_line/end_line (overlap); limit, max_bytes, cursor | Enriched syntax and optional hash-bound SCIP facts with scopes/signatures/producer coverage; explicit matching/count precision retains bounded discovery |

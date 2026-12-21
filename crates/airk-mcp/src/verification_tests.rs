@@ -64,10 +64,7 @@ async fn actual_combined_capabilities_and_parse_fit_their_public_body_budgets() 
     use airk_core::{
         combined_reads::{MemberAvailability, QuerySelection, SharedBudgets},
         identity::{Incarnation, Sha256Digest},
-        index_catalog::{
-            CatalogRevision, GrantedMembership, IndexId, Membership, PathScope, QueryProjectId,
-            ScopeAtom, SourceRootId,
-        },
+        index_catalog::{CatalogRevision, IndexId, QueryProjectId, SourceRootId},
     };
     use airk_kernel::combined_reads::{CompositionRequest, MemberInput, compose_capabilities};
 
@@ -76,29 +73,33 @@ async fn actual_combined_capabilities_and_parse_fit_their_public_body_budgets() 
     let project = QueryProjectId::from_identity(Incarnation::from_bytes([1; 16]));
     let second_project = QueryProjectId::from_identity(Incarnation::from_bytes([2; 16]));
     let indexes = [1_u8, 2].map(|n| IndexId::from_identity(Incarnation::from_bytes([n; 16])));
-    let memberships: Vec<GrantedMembership> = [
+    let memberships: Vec<airk_core::combined_reads::GrantedArms> = [
         (project, 0, "api"),
         (second_project, 0, "impl"),
         (project, 1, "api"),
     ]
     .into_iter()
-    .map(|(project_id, position, path)| GrantedMembership {
-        membership: Membership {
+    .map(
+        |(project_id, position, path)| airk_core::combined_reads::GrantedArms {
             project_id,
             index_id: indexes[position],
             revision: CatalogRevision::INITIAL,
-            scope: vec![ScopeAtom {
-                source_root_id: SourceRootId::from_identity(Incarnation::from_bytes(
-                    [position as u8 + 1; 16],
-                )),
-                kind: PathScope::Subtree,
-                path: path.into(),
-            }],
+            arms: vec![airk_core::scoped_reads::ReadArm::below(
+                airk_core::location_selection::Location {
+                    index_id: indexes[position],
+                    source_root_id: SourceRootId::from_identity(Incarnation::from_bytes(
+                        [position as u8 + 1; 16],
+                    )),
+                    path: path.into(),
+                },
+            )],
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            source_revision: CatalogRevision::INITIAL,
+            policy_epoch: 0,
+            policy_digest: None,
         },
-        source_revision: CatalogRevision::INITIAL,
-        policy_epoch: 0,
-        policy_digest: None,
-    })
+    )
     .collect();
     let observed = airk_core::scoped_reads::ScopeSelectionObservation {
         owner: airk_core::scoped_reads::SelectionOwnerKind::Window,
@@ -138,7 +139,7 @@ async fn actual_combined_capabilities_and_parse_fit_their_public_body_budgets() 
         )?
         .binding;
         let authority = airk_kernel::scoped_reads::SelectionReadAuthority {
-            schema: 1,
+            schema: 2,
             backing,
             index_id: indexes[position],
             project_ids: if position == 0 {
@@ -153,21 +154,24 @@ async fn actual_combined_capabilities_and_parse_fit_their_public_body_budgets() 
                 scope_identity: observed.scope_identity,
                 catalog_revision: observed.catalog_revision,
             },
-            atoms: memberships
+            arms: memberships
                 .iter()
-                .filter(|granted| granted.membership.index_id == indexes[position])
+                .filter(|granted| granted.index_id == indexes[position])
                 .flat_map(|granted| {
                     granted
-                        .membership
-                        .scope
+                        .arms
                         .iter()
-                        .map(|atom| (granted.membership.project_id, atom.clone()))
+                        .map(|arm| (granted.project_id, arm.clone()))
                 })
                 .collect(),
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: Sha256Digest::from_bytes([13; 32]),
             membership_revisions: memberships
                 .iter()
-                .filter(|granted| granted.membership.index_id == indexes[position])
-                .map(|granted| (granted.membership.project_id, granted.membership.revision))
+                .filter(|granted| granted.index_id == indexes[position])
+                .map(|granted| (granted.project_id, granted.revision))
                 .collect(),
             source_revision: CatalogRevision::INITIAL,
             policy_epoch: 0,
@@ -355,8 +359,9 @@ async fn actual_combined_capabilities_and_parse_fit_their_public_body_budgets() 
 #[tokio::test]
 async fn search_execution_survives_verification_results_and_all_reply_projections() -> Result<()> {
     use airk_core::{
-        SearchFilters, SearchQuery,
+        SearchQuery,
         reply::ReplyDetail,
+        result_page::ResultFilters,
         search_execution::{RequestedMode, SearchExecution},
     };
     let temp = tempfile::tempdir()?;
@@ -377,7 +382,7 @@ async fn search_execution_survives_verification_results_and_all_reply_projection
         },
         airk_kernel::current::CurrentSearchMode::Lexical,
         None,
-        &SearchFilters::default(),
+        &ResultFilters::default(),
     )?)?;
     let execution = serde_json::to_value(SearchExecution::lexical(RequestedMode::Default))?;
     // Exercise actual framing, projection and source verification of a completed

@@ -312,7 +312,7 @@ impl QueryProject {
 }
 
 /// The compiled positive atoms of one saved or temporary selection member. A
-/// saved group reaches this form only through [`QueryProject::plain_atoms`].
+/// saved group reaches this form only through [`QueryProject::subtree_atoms`], for stored Workbench shapes only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Membership {

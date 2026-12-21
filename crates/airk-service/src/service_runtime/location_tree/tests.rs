@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use airk_core::location_tree::TreeRefused;
 use serde_json::json;
 
 fn stopped_by(value: Value) -> ControlResponse {
@@ -21,18 +20,47 @@ fn a_typed_worker_answer_keeps_its_page_or_refusal() {
     let page = json!({"state": "page", "value": {
         "revision": "airk-r1:44444444444444444444444444444444:7:5555555555555555555555555555555555555555555555555555555555555555",
         "rows": [], "total": {"kind": "at_least", "count": 3},
-        "gaps": [{"reason": "time_budget"}], "continuation": null}});
-    let typed = |value| member_reply(value).ok().expect("typed worker answer");
+        "gaps": [{"reason": "time_budget"}], "selected": true}});
+    let typed = |value| match member_reply(value) {
+        Ok(Ok(reply)) => reply,
+        _ => panic!("typed worker answer expected"),
+    };
     let read = typed(page.clone());
     assert!(matches!(read, LocationTreeMemberReply::Page(_)));
     assert_eq!(serde_json::to_value(read).unwrap(), page);
+    let refused = json!({"state": "refused", "value": {
+        "revision": page["value"]["revision"], "code": "repository_unresolved"}});
+    let read = typed(refused.clone());
+    assert!(matches!(
+        read,
+        LocationTreeMemberReply::Refused {
+            code: TreeRefused::RepositoryUnresolved,
+            ..
+        }
+    ));
+    assert_eq!(serde_json::to_value(read).unwrap(), refused);
     assert_eq!(
-        typed(json!({"state": "refused", "value": "stale_continuation"})),
-        LocationTreeMemberReply::Refused(TreeRefused::StaleContinuation)
+        typed(json!({"state": "unpublished"})),
+        LocationTreeMemberReply::Unpublished
     );
     // A changed worker shape is a fault, never an empty tree.
     let response = stopped_by(json!({"state": "page", "value": {"rows": []}}));
     assert!(matches!(response, ControlResponse::ToolCallFailed { .. }));
+}
+
+/// A worker that used up its starts is a folder that could not answer, and the
+/// tree knows why.
+#[test]
+fn a_worker_that_cannot_start_is_a_silent_folder() {
+    let exhausted = json!({"isError": true, "structuredContent": {"error": {
+        "code": "worker_start_exhausted", "retryable": false}}});
+    let Ok(Err(error)) = member_reply(exhausted) else {
+        panic!("a silent folder expected")
+    };
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(ConnectionSetupPending::RestartExhausted)
+    ));
 }
 
 #[test]
@@ -52,6 +80,20 @@ fn a_setup_refusal_keeps_its_retry_and_hides_everything_else() {
         assert_eq!(retry.code, "index_worker_busy");
         assert_eq!(retry.retry_after_ms.get(), 40);
     }
+    // A worker that found the storage busy has its retry in the body itself.
+    let hint = json!({"status": "retry", "retryable": true, "code": "publication_busy",
+        "retry_after_ms": 25, "action": "repeat_same_request"});
+    for envelope in [
+        hint.clone(),
+        json!({"isError": true, "structuredContent": hint}),
+        json!({"isError": true, "content": [{"type": "text", "text": hint.to_string()}]}),
+    ] {
+        let ControlResponse::Retry(retry) = stopped_by(envelope) else {
+            panic!("retry expected")
+        };
+        assert_eq!(retry.code, "publication_busy");
+        assert_eq!(retry.retry_after_ms.get(), 25);
+    }
     let private = json!({"code": "private_setup_detail", "retryable": false});
     for envelope in busy(private).into_iter().chain([
         json!({}),
@@ -62,9 +104,9 @@ fn a_setup_refusal_keeps_its_retry_and_hides_everything_else() {
 }
 
 #[test]
-fn only_a_refused_spelling_is_named_before_the_worker_starts() {
+fn a_refused_page_is_named_and_a_fault_of_this_service_is_not() {
     for (refused, expected) in [
-        (TreeRefused::ScopeNameUnknown, "scope_name_unknown"),
+        (TreeRefused::StaleContinuation, "stale_continuation"),
         (TreeRefused::SelectionEmpty, "selection_empty"),
         (TreeRefused::Limits, "invalid_arguments"),
     ] {
@@ -72,6 +114,23 @@ fn only_a_refused_spelling_is_named_before_the_worker_starts() {
     }
     let fault = tree_failure(anyhow::anyhow!("a fault of this service"));
     assert!(matches!(*fault, ControlResponse::ToolCallFailed { .. }));
+}
+
+/// The shared executor's refusals keep their code here, and a busy service or
+/// publication keeps its retry.
+#[test]
+fn a_refusal_of_the_shared_executor_keeps_its_code_or_its_retry() {
+    use airk_core::evidence_read::EvidenceRefused;
+    let mut error = EvidenceRefused::ScopedReadUnavailable.error();
+    assert_eq!(code(*from_evidence(&error)), "scoped_read_unavailable");
+    error.code = "publication_busy".into();
+    error.retryable = true;
+    error.retry_after_ms = Some(250);
+    let ControlResponse::Retry(retry) = *from_evidence(&error) else {
+        panic!("retry expected")
+    };
+    assert_eq!(retry.code, "publication_busy");
+    assert_eq!(retry.retry_after_ms.get(), 250);
 }
 
 /// Listing, opening the worker and every other step end at the narrowed

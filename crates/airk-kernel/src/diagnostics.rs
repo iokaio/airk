@@ -295,7 +295,7 @@ impl Kernel {
     pub(crate) fn observe_lexical_replay_time(
         &self,
         query: &airk_core::SearchQuery,
-        filters: &airk_core::SearchFilters,
+        filters: &airk_core::result_page::ResultFilters,
         response: &airk_core::SearchResponse,
         elapsed: std::time::Duration,
     ) {
@@ -307,7 +307,7 @@ impl Kernel {
         if elapsed.is_zero()
             || response.truncated
             || hit.truncated
-            || *filters != airk_core::SearchFilters::default()
+            || *filters != airk_core::result_page::ResultFilters::default()
             || query.path_prefix.as_deref() != Some(hit.citation.path.as_str())
             || !response.execution.as_ref().is_some_and(|execution| {
                 execution.requested_mode == RequestedMode::Lexical
@@ -365,7 +365,7 @@ impl Kernel {
         original: &airk_core::SearchResponse,
         query: &airk_core::SearchQuery,
         snippet_bytes: Option<usize>,
-        filters: &airk_core::SearchFilters,
+        filters: &airk_core::result_page::ResultFilters,
     ) -> Result<Option<crate::current::SearchWithDefinitionsResponse>> {
         use sha2::{Digest, Sha256};
         let Some(old) = original.publication.as_ref() else {
@@ -417,7 +417,7 @@ impl Kernel {
         &self,
         read: &airk_store::current::CurrentRead,
         query: &airk_core::SearchQuery,
-        filters: &airk_core::SearchFilters,
+        filters: &airk_core::result_page::ResultFilters,
         response: &airk_core::SearchResponse,
     ) -> Result<bool> {
         use airk_core::search_execution::{RequestedMode, ServedMode};
@@ -427,7 +427,7 @@ impl Kernel {
         };
         if self.service_selection.is_none()
             || query.path_prefix.as_ref().is_none_or(String::is_empty)
-            || *filters != airk_core::SearchFilters::default()
+            || *filters != airk_core::result_page::ResultFilters::default()
             || !response.hits.is_empty()
             || response.truncated
             || !response.execution.as_ref().is_some_and(|execution| {

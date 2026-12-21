@@ -1574,9 +1574,10 @@ impl NativeCatalogAdmission {
         Ok(())
     }
     /// Register an agent nonce that reads one folder for a live owner
-    /// selection, such as the worker of an owner's folder tree. It is bounded
-    /// and revoked like any agent nonce, except that an edit of agent
-    /// availability leaves it, and revoking the owner revokes it too.
+    /// selection, such as the worker of an owner's folder tree or of an
+    /// evidence read under a window or Admin grant. It is bounded and revoked
+    /// like any agent nonce, except that an edit of agent availability leaves
+    /// it, and revoking the owner revokes it too.
     pub fn register_owner_read(
         &self,
         reader: &SelectionScopeRef,
@@ -1590,11 +1591,13 @@ impl NativeCatalogAdmission {
             .count();
         ensure!(
             reader.owner == SelectionOwnerKind::Agent
-                && owner.owner == SelectionOwnerKind::Admin
+                && matches!(
+                    owner.owner,
+                    SelectionOwnerKind::Admin | SelectionOwnerKind::Window
+                )
                 && reader.service_instance == state.service
                 && owner.service_instance == state.service
-                && state.live_selections.get(&owner.grant_nonce)
-                    == Some(&SelectionOwnerKind::Admin)
+                && state.live_selections.get(&owner.grant_nonce) == Some(&owner.owner)
                 && !state.live_selections.contains_key(&reader.grant_nonce)
                 && agents < MAX_AGENT_SELECTIONS,
             ScopeReadRefused

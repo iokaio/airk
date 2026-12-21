@@ -171,9 +171,9 @@ impl ChangeDetail {
             let valid = match location {
                 DocumentLocation::Mapped { region } => region.validate_shape().is_ok(),
                 DocumentLocation::Lines { start, end } => *start > 0 && end >= start,
-                DocumentLocation::Page { number }
-                | DocumentLocation::Block { number }
-                | DocumentLocation::Slide { number } => *number > 0,
+                DocumentLocation::Block { number } | DocumentLocation::Slide { number } => {
+                    *number > 0
+                }
                 DocumentLocation::TableRow { table, row } => *table > 0 && *row > 0,
                 DocumentLocation::WorksheetRow { sheet, row } => {
                     !sheet.is_empty() && sheet.len() <= 4096 && *row > 0

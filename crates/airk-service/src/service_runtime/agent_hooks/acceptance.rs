@@ -42,18 +42,17 @@ use super::render::{
     AbsenceClaim, CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact, render_citation,
     render_token,
 };
-use super::search::{SearchCompleteness, classify, decode_reply};
+use super::search::{FindReply, SearchCompleteness, classify};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::{
-    FileRole,
     hook::Observation,
     secret_marker,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
-    tools::{FindKind, FindReply, Outcome},
+    tools::{FindKind, Outcome},
 };
 use airk_core::identity::framed_digest;
-use serde_json::Value;
+use airk_core::result_page::ResultCategory;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -404,10 +403,10 @@ fn test_path(path: &str) -> bool {
     path.split('/').any(|part| part == "tests") || name == "tests.rs" || name.ends_with("_tests.rs")
 }
 
-fn class_of(path: &str, role: FileRole) -> Class {
-    if role == FileRole::Test || test_path(path) {
+fn class_of(path: &str, category: ResultCategory) -> Class {
+    if category == ResultCategory::Tests || test_path(path) {
         Class::Test
-    } else if role == FileRole::Document || is_prose(path) {
+    } else if category == ResultCategory::Documents || is_prose(path) {
         Class::Doc
     } else {
         Class::Code
@@ -416,14 +415,13 @@ fn class_of(path: &str, role: FileRole) -> Class {
 
 /// The hits of one text search for `query`. Only a reply that `search::classify` proves complete
 /// is kept, so every later absence statement has its proof.
-fn hits_of(reply: Value, query: &str, doc: &str) -> Option<Searched> {
-    let reply: FindReply = decode_reply(reply)?;
+fn hits_of(reply: FindReply, doc: &str) -> Option<Searched> {
     let consistent = match reply.outcome {
         Outcome::Found => !reply.results.is_empty(),
         Outcome::NothingFound => reply.results.is_empty(),
         Outcome::NotIndexed => false,
     };
-    if !consistent || reply.query != query || reply.kind != Some(FindKind::Text) {
+    if !consistent {
         return None;
     }
     let SearchCompleteness::Complete(_) = classify(&reply, SEARCH_LIMIT) else {
@@ -438,7 +436,7 @@ fn hits_of(reply: Value, query: &str, doc: &str) -> Option<Searched> {
             return None;
         }
         let line = u32::try_from(item.line).ok()?;
-        let class = class_of(&item.path, item.role);
+        let class = class_of(&item.path, item.category);
         let hit = Hit {
             path: item.path.clone(),
             line,
@@ -694,7 +692,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
                 cx,
                 index,
                 &query,
-                "text",
+                FindKind::Text,
                 SEARCH_LIMIT,
                 cutoff,
             )))
@@ -702,7 +700,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         else {
             return nothing();
         };
-        let Some(found) = hits_of(reply, &query, &plan.doc) else {
+        let Some(found) = hits_of(reply, &plan.doc) else {
             return nothing();
         };
         hits.insert(query, found);

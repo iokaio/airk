@@ -464,13 +464,14 @@ fn cancellation_refuses_a_single_numeric_run_and_the_backward_cue_scan() {
 // they cannot crowd out a public guide, and too many remaining candidates refuse.
 #[test]
 fn internal_hits_are_excluded_before_candidates_and_overflow_refuses() {
-    let mut results: Vec<Value> = (0..7)
-        .map(|n| json!({ "path": format!("docs/design/note{n}.md") }))
+    use super::super::search::{decode_reply, fixture as find};
+    let hits: Vec<_> = (0..7)
+        .map(|n| format!("docs/design/note{n}.md"))
+        .chain(["docs/guides/public.md", GUIDE, "src/lib.rs"].map(str::to_owned))
+        .map(|path| find::hit(&path, 1, "text", "documents", None, "matched"))
         .collect();
-    results.push(json!({ "path": "docs/guides/public.md" }));
-    results.push(json!({ "path": GUIDE }));
-    results.push(json!({ "path": "src/lib.rs" }));
-    let (candidates, internal) = indexed_markdown(&json!({ "results": results }), GUIDE);
+    let reply = decode_reply(find::body(hits, 10, Vec::new()), "guide").unwrap();
+    let (candidates, internal) = indexed_markdown(&reply, GUIDE);
     assert_eq!(candidates, ["docs/guides/public.md"]);
     assert_eq!(internal, 7);
 

@@ -17,7 +17,7 @@ pub(super) fn authority(
     let index = IndexId::from_identity(Incarnation::from_bytes([2; 16]));
     let source = SourceRootId::from_identity(Incarnation::from_bytes([3; 16]));
     Ok(airk_kernel::scoped_reads::SelectionReadAuthority {
-        schema: 1,
+        schema: 2,
         backing: airk_core::service::ProjectRegistration::new(
             kernel.root().to_str().unwrap().into(),
             kernel.data_dir().to_str().unwrap().into(),
@@ -33,14 +33,18 @@ pub(super) fn authority(
             scope_identity: airk_core::identity::Sha256Digest::from_bytes([12; 32]),
             catalog_revision: airk_core::index_catalog::CatalogRevision::try_from(5_u64).unwrap(),
         },
-        atoms: vec![ScopeAtom {
-            source_root_id: source,
-            kind: PathScope::Subtree,
-            path: "public".into(),
-        }]
-        .into_iter()
-        .map(|atom| (project, atom))
-        .collect(),
+        arms: vec![(
+            project,
+            airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                index_id: index,
+                source_root_id: source,
+                path: "public".into(),
+            }),
+        )],
+        exclude: Vec::new(),
+        withheld: Vec::new(),
+        availability_revision: None,
+        scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
         sources: vec![SourceDescriptor {
             source_root_id: source,
             original_root: kernel.root().to_str().unwrap().into(),
@@ -291,7 +295,7 @@ async fn a_limited_agent_learns_nothing_of_the_folders_work_from_a_read() -> Res
 
     let part = authority(&kernel)?;
     let mut whole = part.clone();
-    whole.atoms[0].1.path = String::new();
+    whole.arms[0].1.include.at.path = String::new();
     let mut owner = local::LocalTools::new(kernel.clone()).await?;
     let mut whole = owner
         .selection_session_with_client(whole, ClientFamily::Cli)

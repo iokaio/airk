@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from combined_evidence import HEADER_REFERENCE, HEADER_SCHEMA, header_templates, member_result  # noqa: E402
 from http_fixture import (  # noqa: E402
     McpClient,
+    is_read_refusal,
     parity_envelope,
     parity_value,
     read_endpoint,
@@ -429,6 +430,20 @@ def plane_neutral(envelope):
     return value
 
 
+def check_routes(cli_envelope, i3_envelope, mcp_envelope):
+    """CLI and I3 answer alike; loopback MCP refuses evidence until T15 protects it."""
+    for reply in (cli_envelope, i3_envelope):
+        if reply.get("isError") or not reply.get("content"):
+            raise ValueError("The CLI or I3 omitted a successful result.")
+        body = reply.get("structuredContent") or json.loads(reply["content"][0]["text"])
+        if body.get("schema") != "airk.agent.find/2" or not body["result"]["output"]["results"]:
+            raise ValueError("The CLI or I3 returned no Find results.")
+    if plane_neutral(i3_envelope) != plane_neutral(cli_envelope):
+        raise ValueError("Complete result differs from CLI for I3")
+    if not is_read_refusal(mcp_envelope):
+        raise ValueError("Loopback MCP did not answer the evidence read with the fixed refusal alone.")
+
+
 def check_parity(argv):
     control, health, cli, admin = argv
     saved = load(admin)
@@ -463,16 +478,7 @@ def check_parity(argv):
         "request": client.with_scope(request), "reply": received,
         "normalizer": "scripts/integrated-suite/compare-reads.py:plane_neutral",
     }), flush=True)
-    for reply in (cli_envelope, i3_envelope, mcp_envelope):
-        if reply.get("isError") or not reply.get("content"):
-            raise ValueError("At least one of the three routes omitted a successful result.")
-    cli_value = plane_neutral(cli_envelope)
-    differences = [
-        label for label, reply in [("I3", i3_envelope), ("MCP", mcp_envelope)]
-        if plane_neutral(reply) != cli_value
-    ]
-    if differences:
-        raise ValueError("Complete result differs from CLI for " + ", ".join(differences))
+    check_routes(cli_envelope, i3_envelope, mcp_envelope)
 
 
 if __name__ == "__main__":

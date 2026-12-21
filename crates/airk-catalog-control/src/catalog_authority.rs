@@ -3,14 +3,20 @@
 //! The two authority sources are an in-memory W4/A2 selection and a U105 open
 //! agent read; reviewed catalog grants were removed (change-log entry 68 part 3).
 use airk_core::{
+    agent_availability::AvailabilitySnapshot,
     catalog_management::{CatalogEntity, CatalogItem, CatalogSource},
     group_rules::GroupMember,
     identity::Incarnation,
     index_catalog::{
-        IndexDefinition, IndexId, MAX_SELECTION, MAX_SOURCE_ROOTS, Membership, PathScope,
-        QueryProject, QueryProjectId, SourceImportState, unique_bounded,
+        CatalogRevision, IndexDefinition, IndexId, MAX_SELECTION, MAX_SOURCE_ROOTS, QueryProject,
+        QueryProjectId, SourceImportState, unique_bounded,
     },
-    scoped_reads::{ScopeReadRefused, SelectionScopeRef, SourceDescriptor},
+    location_selection::Location,
+    read_scope::{EffectiveMember, EffectiveScope, GroupRevision, ReadAudience, ResolvedBase},
+    scoped_reads::{
+        MemberSelection, ReadArm, ScopeReadRefused, SelectionOwnerKind, SelectionScopeRef,
+        SourceDescriptor,
+    },
     service::WindowScopeSelection,
 };
 use airk_kernel::scoped_reads::{OpenReadAuthority, SelectionReadAuthority};
@@ -194,6 +200,11 @@ impl<'a> CatalogReadPlan<'a> {
         let mut memberships = Vec::new();
         let mut source_ids = BTreeSet::new();
         let selected = &request.window_selection.project_ids;
+        let availability = if self.selection.owner == SelectionOwnerKind::Agent {
+            Some(self.registry.agent_availability_snapshot()?)
+        } else {
+            None
+        };
         for id in selected {
             if !self.projects.contains_key(id) {
                 ensure!(self.projects.len() < MAX_SELECTION, ScopeReadRefused);
@@ -204,19 +215,33 @@ impl<'a> CatalogReadPlan<'a> {
                 self.projects.insert(*id, group);
             }
             let (project, members) = &self.projects[id];
-            // One rule that this reader cannot apply, or that needs review,
-            // refuses the whole group and not only the folder that holds it.
-            project.require_plain()?;
-            if let Some(member) = members
+            // The same rule as the resolver's: only a rule inside what this
+            // read asks for, and an agent may reach, can hold it for review.
+            let set = project.location_set_within(members, |rule| {
+                rule.at.index_id == request.index_id
+                    && availability
+                        .as_ref()
+                        .is_none_or(|snapshot| snapshot.permits(&rule.at))
+            })?;
+            let arms = ReadArm::of_set(&set, request.index_id);
+            if members
                 .iter()
-                .find(|member| member.index_id == request.index_id)
+                .any(|member| member.index_id == request.index_id)
             {
-                let member = project.plain_atoms(member)?;
-                source_ids.extend(member.scope.iter().map(|atom| atom.source_root_id));
+                source_ids.extend(arms.iter().map(|arm| arm.include.at.source_root_id));
                 ensure!(source_ids.len() <= MAX_SOURCE_ROOTS, ScopeReadRefused);
-                memberships.push(member);
+                memberships.push(GrantedArms {
+                    project_id: *id,
+                    revision: project.scope_revision,
+                    arms,
+                    exclude: ReadArm::saved_exclusions(&set, request.index_id),
+                });
             }
         }
+        let withheld = availability
+            .as_ref()
+            .map(|snapshot| agent_denials(snapshot, request.index_id))
+            .transpose()?;
         let mut sources = Vec::with_capacity(source_ids.len());
         for id in source_ids {
             let Some(CatalogItem::Source(source)) = self.detail(CatalogEntity::Source { id })?
@@ -227,8 +252,14 @@ impl<'a> CatalogReadPlan<'a> {
             sources.push(source);
         }
         let projects = self.projects(selected)?;
-        let authority =
-            validate_selection_snapshot(request, &index, &projects, &memberships, &sources)?;
+        let authority = validate_selection_snapshot(
+            request,
+            &index,
+            &projects,
+            &memberships,
+            &sources,
+            withheld,
+        )?;
         Ok(ObservedReadMember {
             index,
             sources,
@@ -283,8 +314,16 @@ impl<'a> CatalogReadPlan<'a> {
             self.selection.catalog_revision,
             request.index_id,
         )?;
-        let authority = validate_open_snapshot(request, &index, &sources)?;
-        sources.retain(|source| source.enabled);
+        let withheld = match request.member {
+            Some(_) => None,
+            None => Some(agent_denials(
+                &self.registry.agent_availability_snapshot()?,
+                request.index_id,
+            )?),
+        };
+        let authority = validate_open_snapshot(request, &index, &sources, withheld)?;
+        let read = authority.member.roots();
+        sources.retain(|source| source.enabled && read.contains(&source.id));
         sources.sort_by_key(|source| source.id);
         Ok(ObservedReadMember {
             index,
@@ -308,8 +347,8 @@ impl ObservedReadMember<SelectionReadAuthority> {
         // Child fingerprints include wire order. Preserve each Project's atom order and
         // place the Projects and their revisions in the requested child order.
         let order: BTreeMap<_, _> = projects.iter().copied().zip(0..).collect();
-        authority.atoms.retain(|(id, _)| order.contains_key(id));
-        authority.atoms.sort_by_key(|(id, _)| order[id]);
+        authority.arms.retain(|(id, _)| order.contains_key(id));
+        authority.arms.sort_by_key(|(id, _)| order[id]);
         authority
             .membership_revisions
             .retain(|(id, _)| order.contains_key(id));
@@ -318,29 +357,113 @@ impl ObservedReadMember<SelectionReadAuthority> {
             .sort_by_key(|(id, _)| order[id]);
         authority.project_ids = projects.to_vec();
         let roots: BTreeSet<_> = authority
-            .atoms
+            .arms
             .iter()
-            .map(|(_, atom)| atom.source_root_id)
+            .map(|(_, arm)| arm.include.at.source_root_id)
             .collect();
         authority
             .sources
             .retain(|source| roots.contains(&source.source_root_id));
         self.sources.retain(|source| roots.contains(&source.id));
+        authority.scope = selection_scope(
+            authority.selection.owner,
+            &authority.membership_revisions,
+            authority.availability_revision,
+            &authority.member()?,
+            authority.source_revision,
+            authority.policy_epoch,
+            authority.policy_digest,
+        )?;
         authority.validate()
     }
 }
 
+/// One selected project's arms of the requested folder at its group revision,
+/// and the group's saved exclusions there, which end the whole member.
+#[derive(Clone)]
+pub(crate) struct GrantedArms {
+    project_id: QueryProjectId,
+    revision: CatalogRevision,
+    arms: Vec<ReadArm>,
+    exclude: Vec<Location>,
+}
+
+/// The shared denials of one folder for an agent, with the service-wide fence.
+/// A folder that agents cannot reach at all refuses.
+pub(crate) fn agent_denials(
+    snapshot: &AvailabilitySnapshot,
+    index_id: IndexId,
+) -> Result<(u64, Vec<Location>)> {
+    let denials = snapshot.folder(index_id).ok_or(ScopeReadRefused)?;
+    let mut withheld: Vec<Location> = denials.iter().map(|denial| denial.at.clone()).collect();
+    withheld.sort();
+    withheld.dedup();
+    Ok((snapshot.revision, withheld))
+}
+
+/// `airk/read-scope/1` of one member of a grant: the selected groups at their
+/// revisions, or the folder of an open read, with the fence for an agent.
+fn selection_scope(
+    owner: SelectionOwnerKind,
+    groups: &[(QueryProjectId, CatalogRevision)],
+    availability_revision: Option<u64>,
+    member: &MemberSelection,
+    source_revision: CatalogRevision,
+    policy_epoch: u64,
+    policy_digest: Option<airk_core::identity::Sha256Digest>,
+) -> Result<airk_core::identity::Sha256Digest> {
+    let base = match groups {
+        [] => ResolvedBase::Folder {
+            index_id: member.index_id,
+        },
+        [(group_id, revision)] => ResolvedBase::Group {
+            group_id: *group_id,
+            revision: *revision,
+        },
+        many => ResolvedBase::Selection {
+            folders: Vec::new(),
+            groups: many
+                .iter()
+                .map(|(group_id, revision)| GroupRevision {
+                    group_id: *group_id,
+                    revision: *revision,
+                })
+                .collect(),
+        },
+    };
+    EffectiveScope {
+        audience: if owner == SelectionOwnerKind::Agent {
+            ReadAudience::Agent
+        } else {
+            ReadAudience::Owner
+        },
+        base,
+        availability_revision,
+        members: vec![EffectiveMember {
+            index_id: member.index_id,
+            source_revision,
+            policy_epoch,
+            policy_digest,
+            include: member.include(),
+            exclude: Vec::new(),
+        }],
+    }
+    .canonical()?
+    .digest()
+}
+
 /// Pure checks of `build_selection_read_authority` over the observed catalog
 /// items: those of `validate_snapshot` minus the grant, plus: every read
-/// project has a current membership of the index with a non-empty scope (an
-/// empty scope grants nothing, F7/N6), the read-project subset is non-empty,
-/// the import is complete and every source is enabled and owned by the index.
+/// project has arms in the index (a project whose rules reach nothing here
+/// grants nothing, F7/N6), the read-project subset is non-empty, the import is
+/// complete and every source is enabled and owned by the index.
 fn validate_selection_snapshot(
     request: &SelectionConnectRequest,
     index: &IndexDefinition,
     projects: &[QueryProject],
-    memberships: &[Membership],
+    memberships: &[GrantedArms],
     sources: &[CatalogSource],
+    withheld: Option<(u64, Vec<Location>)>,
 ) -> Result<SelectionReadAuthority> {
     request.validate()?;
     index.validate()?;
@@ -360,31 +483,34 @@ fn validate_selection_snapshot(
             .validate()?;
     }
     let mut project_ids = Vec::new();
-    let mut atoms = Vec::new();
+    let mut arms = Vec::new();
+    let mut saved: Vec<Location> = Vec::new();
     let mut membership_revisions = Vec::new();
     for id in selected {
-        let Some(member) = memberships
-            .iter()
-            .find(|m| m.project_id == *id && m.index_id == request.index_id)
-        else {
+        let Some(member) = memberships.iter().find(|m| m.project_id == *id) else {
             continue;
         };
-        member.validate()?;
-        if member.scope.is_empty() {
+        // A selected group's exclusions hold for the whole union, also where
+        // the group itself grants nothing.
+        saved.extend(member.exclude.iter().cloned());
+        if member.arms.is_empty() {
             continue;
         }
         project_ids.push(*id);
-        atoms.extend(member.scope.iter().map(|atom| (*id, atom.clone())));
+        arms.extend(member.arms.iter().map(|arm| (*id, arm.clone())));
         membership_revisions.push((*id, member.revision));
     }
     ensure!(
         !project_ids.is_empty()
-            && memberships.iter().all(|member| {
-                member.index_id == request.index_id && selected.contains(&member.project_id)
-            }),
+            && memberships
+                .iter()
+                .all(|member| selected.contains(&member.project_id)),
         ScopeReadRefused
     );
-    let used: BTreeSet<_> = atoms.iter().map(|(_, atom)| atom.source_root_id).collect();
+    let used: BTreeSet<_> = arms
+        .iter()
+        .map(|(_, arm)| arm.include.at.source_root_id)
+        .collect();
     ensure!(sources.len() <= MAX_SOURCE_ROOTS, ScopeReadRefused);
     let mut descriptors = Vec::new();
     for source in sources {
@@ -392,8 +518,8 @@ fn validate_selection_snapshot(
             source.index_id == request.index_id && source.enabled,
             ScopeReadRefused
         );
-        // Sources of dropped (empty-scope) memberships are not loaded twice;
-        // only the used set is described, and it must be complete below.
+        // Sources of dropped memberships are not loaded twice; only the used
+        // set is described, and it must be complete below.
         if used.contains(&source.id) {
             descriptors.push(SourceDescriptor {
                 source_root_id: source.id,
@@ -401,25 +527,46 @@ fn validate_selection_snapshot(
             });
         }
     }
-    let authority = SelectionReadAuthority {
-        schema: 1,
+    // Saved exclusions of every selected project end the whole union (read
+    // contract, section 2, step 6), and so do an agent's shared denials,
+    // which compare names differently and stay a list of their own.
+    let (availability_revision, withheld) = match withheld {
+        Some((revision, withheld)) => (Some(revision), withheld),
+        None => (None, Vec::new()),
+    };
+    saved.sort();
+    saved.dedup();
+    let mut authority = SelectionReadAuthority {
+        schema: SelectionReadAuthority::SCHEMA,
         backing: index.backing.binding,
         index_id: request.index_id,
         project_ids,
         selection: request.selection_ref,
-        atoms,
+        arms,
+        exclude: saved,
+        withheld,
+        availability_revision,
+        scope: airk_core::identity::Sha256Digest::from_bytes([0; 32]),
         sources: descriptors,
         membership_revisions,
         source_revision: index.source_revision,
         policy_epoch: index.policy.as_ref().map_or(0, |policy| policy.epoch.get()),
         policy_digest: index.policy.as_ref().map(|policy| policy.digest),
     };
-    // Kernel validation: source set equals the atom union, per-project atoms
+    authority.scope = selection_scope(
+        authority.selection.owner,
+        &authority.membership_revisions,
+        authority.availability_revision,
+        &authority.member()?,
+        authority.source_revision,
+        authority.policy_epoch,
+        authority.policy_digest,
+    )?;
+    // Kernel validation: source set equals the arm union, per-project arms
     // and revisions, nothing newer than the grant's revision, 48 KiB.
     authority.validate()?;
     Ok(authority)
 }
-
 /// One named index of a U105 open agent read (U106(d)), as the service's
 /// agent plane resolved it: the agent-owned selection ref (its live nonce
 /// was registered with the gate) and the namespace it was resolved in.
@@ -429,6 +576,10 @@ pub struct OpenConnectRequest {
     pub selection_ref: SelectionScopeRef,
     pub namespace: Incarnation,
     pub index_id: IndexId,
+    /// What one member of an `EvidenceRead` may reach, as the executor
+    /// resolved it, with that read's scope digest. Absent for an open agent
+    /// read, which reads every enabled root less the agent denials.
+    pub member: Option<(MemberSelection, airk_core::identity::Sha256Digest)>,
 }
 impl OpenConnectRequest {
     fn validate(&self) -> Result<()> {
@@ -490,11 +641,13 @@ pub fn require_whole_corpus(
             .iter()
             .filter(|source| source.enabled)
             .all(|source| {
-                authority.atoms.iter().any(|(_, atom)| {
-                    atom.source_root_id == source.id
-                        && atom.kind == PathScope::Subtree
-                        && atom.path.is_empty()
-                })
+                authority.exclude.is_empty()
+                    && authority.withheld.is_empty()
+                    && authority.arms.iter().any(|(_, arm)| {
+                        arm.include.at.source_root_id == source.id
+                            && arm.include.at.path.is_empty()
+                            && arm.include.repository.is_none()
+                    })
             }),
         PartialCorpusScope
     );
@@ -545,6 +698,7 @@ fn validate_open_snapshot(
     request: &OpenConnectRequest,
     index: &IndexDefinition,
     sources: &[CatalogSource],
+    withheld: Option<(u64, Vec<Location>)>,
 ) -> Result<OpenReadAuthority> {
     request.validate()?;
     index.validate()?;
@@ -566,15 +720,52 @@ fn validate_open_snapshot(
         }
     }
     descriptors.sort_by_key(|source| source.source_root_id);
+    let policy_epoch = index.policy.as_ref().map_or(0, |policy| policy.epoch.get());
+    let policy_digest = index.policy.as_ref().map(|policy| policy.digest);
+    let (member, scope) = match (&request.member, withheld) {
+        (Some((member, scope)), None) => {
+            // The executor's member names only enabled roots of this folder.
+            ensure!(
+                member.index_id == request.index_id
+                    && member.roots().iter().all(|root| descriptors
+                        .iter()
+                        .any(|source| source.source_root_id == *root)),
+                ScopeReadRefused
+            );
+            (member.clone(), *scope)
+        }
+        (None, Some((revision, withheld))) => {
+            let mut member = MemberSelection::whole(
+                request.index_id,
+                descriptors.iter().map(|source| source.source_root_id),
+            );
+            member.withheld = withheld;
+            let scope = selection_scope(
+                SelectionOwnerKind::Agent,
+                &[],
+                Some(revision),
+                &member,
+                index.source_revision,
+                policy_epoch,
+                policy_digest,
+            )?;
+            (member, scope)
+        }
+        _ => return Err(ScopeReadRefused.into()),
+    };
+    let read = member.roots();
+    descriptors.retain(|source| read.contains(&source.source_root_id));
     let authority = OpenReadAuthority {
-        schema: 1,
+        schema: OpenReadAuthority::SCHEMA,
         backing: index.backing.binding,
         index_id: request.index_id,
         selection: request.selection_ref,
+        member,
+        scope,
         sources: descriptors,
         source_revision: index.source_revision,
-        policy_epoch: index.policy.as_ref().map_or(0, |policy| policy.epoch.get()),
-        policy_digest: index.policy.as_ref().map(|policy| policy.digest),
+        policy_epoch,
+        policy_digest,
     };
     // Kernel validation: agent owner, at least one source, unique roots,
     // nothing newer than the selection's revision, 48 KiB.
@@ -614,7 +805,8 @@ mod tests {
     use super::*;
     use airk_core::{
         identity::Sha256Digest,
-        index_catalog::{CatalogRevision, PathScope, QueryProjectId, ScopeAtom, SourceRootId},
+        index_catalog::{CatalogRevision, QueryProjectId, SourceRootId},
+        scoped_reads::ReadArm,
         service::ProjectRegistration,
     };
 
@@ -626,7 +818,7 @@ mod tests {
         project_ids: Vec<QueryProjectId>,
         index: IndexDefinition,
         projects: Vec<QueryProject>,
-        members: Vec<Membership>,
+        members: Vec<GrantedArms>,
         sources: Vec<CatalogSource>,
     }
     impl Fixture {
@@ -638,15 +830,15 @@ mod tests {
             let revision = CatalogRevision::INITIAL;
             let root = std::env::current_dir()?.to_string_lossy().into_owned();
             let backing = ProjectRegistration::new(root.clone(), root.clone(), "fixture".into())?;
-            let member = Membership {
+            let member = GrantedArms {
                 project_id,
-                index_id,
                 revision,
-                scope: vec![ScopeAtom {
+                arms: vec![ReadArm::below(Location {
+                    index_id,
                     source_root_id: source_id,
-                    kind: PathScope::Subtree,
                     path: String::new(),
-                }],
+                })],
+                exclude: Vec::new(),
             };
             Ok(Self {
                 namespace: identity,
@@ -709,7 +901,7 @@ mod tests {
         f: &Fixture,
         request: &SelectionConnectRequest,
     ) -> Result<SelectionReadAuthority> {
-        validate_selection_snapshot(request, &f.index, &f.projects, &f.members, &f.sources)
+        validate_selection_snapshot(request, &f.index, &f.projects, &f.members, &f.sources, None)
     }
 
     #[test]
@@ -723,14 +915,14 @@ mod tests {
         // narrowed "selected" atom: a selection has no reviewed grant.
         assert_eq!(authority.project_ids, vec![project]);
         assert_eq!(
-            authority.atoms,
+            authority.arms,
             vec![(
                 project,
-                ScopeAtom {
+                ReadArm::below(Location {
+                    index_id: f.index_id,
                     source_root_id: source,
-                    kind: PathScope::Subtree,
                     path: String::new(),
-                }
+                })
             )]
         );
         assert_eq!(
@@ -762,11 +954,11 @@ mod tests {
             fixture.projects.push(project);
             let mut member = fixture.members[0].clone();
             member.project_id = id;
-            member.scope[0].source_root_id = root;
-            member.scope[0].path = path.into();
+            member.arms[0].include.at.source_root_id = root;
+            member.arms[0].include.at.path = path.into();
             fixture.members.push(member);
         }
-        fixture.members[0].scope[0].path = "src".into();
+        fixture.members[0].arms[0].include.at.path = "src".into();
         fixture.project_ids = vec![third, second, first];
         let request = selection_request(&fixture);
         let observed = || -> Result<_> {
@@ -791,9 +983,13 @@ mod tests {
         assert_eq!(
             child
                 .authority
-                .atoms
+                .arms
                 .iter()
-                .map(|(id, atom)| (*id, atom.source_root_id, atom.path.as_str()))
+                .map(|(id, arm)| (
+                    *id,
+                    arm.include.at.source_root_id,
+                    arm.include.at.path.as_str()
+                ))
                 .collect::<Vec<_>>(),
             [(first, root, "src"), (third, root, "src/v1")]
         );
@@ -829,7 +1025,7 @@ mod tests {
         f.projects.push(project);
         let mut empty = f.members[0].clone();
         empty.project_id = second;
-        empty.scope.clear();
+        empty.arms.clear();
         f.members.push(empty);
         let mut request = selection_request(&f);
         request.window_selection.project_ids.push(second);
@@ -841,11 +1037,159 @@ mod tests {
         assert_eq!(build_selection(&absent, &request)?.project_ids, vec![first]);
         // With every membership empty or absent, the subset is empty: refused.
         let mut none = f.clone();
-        none.members[0].scope.clear();
+        none.members[0].arms.clear();
         assert!(build_selection(&none, &request).is_err());
         let mut gone = f;
         gone.members.clear();
         assert!(build_selection(&gone, &request).is_err());
+        Ok(())
+    }
+
+    /// Section 2, step 6: a group that grants nothing here still closes what it
+    /// excludes, whichever sibling group grants the folder.
+    #[test]
+    fn a_group_that_grants_nothing_still_applies_its_exclusions() -> Result<()> {
+        let mut f = Fixture::new()?;
+        let first = f.project_ids[0];
+        let second = QueryProjectId::from_identity(Incarnation::from_bytes([2; 16]));
+        let mut project = f.projects[0].clone();
+        project.id = second;
+        f.projects.push(project);
+        let private = Location {
+            path: "private".into(),
+            ..f.members[0].arms[0].include.at.clone()
+        };
+        let mut closing = f.members[0].clone();
+        closing.project_id = second;
+        closing.arms.clear();
+        closing.exclude = vec![private.clone()];
+        f.members.push(closing);
+        f.project_ids.push(second);
+        let authority = build_selection(&f, &selection_request(&f))?;
+        assert_eq!(authority.project_ids, vec![first]);
+        assert_eq!(authority.exclude, vec![private]);
+        assert_eq!(authority.withheld, Vec::new());
+        // Without that group the same folder has no exclusion.
+        f.members.pop();
+        assert_eq!(
+            build_selection(&f, &selection_request(&f))?.exclude,
+            Vec::new()
+        );
+        Ok(())
+    }
+
+    /// B1: an agent's shared denials stay a list of their own, because they
+    /// cover every spelling that may name the directory. An owner's exclusion
+    /// of the same name compares exactly.
+    #[test]
+    fn agent_denials_cover_other_spellings_and_owner_exclusions_do_not() -> Result<()> {
+        use airk_core::{
+            agent_availability::{AvailabilitySnapshot, FolderPolicy, RootOverlap},
+            scoped_reads::SelectionOwnerKind,
+        };
+        let mut f = Fixture::new()?;
+        let build = Location {
+            path: "build".into(),
+            ..f.members[0].arms[0].include.at.clone()
+        };
+        let snapshot = |available| {
+            AvailabilitySnapshot::project(
+                41,
+                &[FolderPolicy {
+                    index_id: f.index_id,
+                    roots: [f.sources[0].id].into(),
+                    available,
+                    exclusions: vec![build.clone()],
+                }],
+                &[],
+                &BTreeSet::new(),
+            )
+        };
+        let denials = agent_denials(&snapshot(true), f.index_id)?;
+        assert_eq!(denials, (41, vec![build.clone()]));
+        assert!(agent_denials(&snapshot(false), f.index_id).is_err());
+        let foreign = IndexId::from_identity(Incarnation::from_bytes([9; 16]));
+        assert!(agent_denials(&snapshot(true), foreign).is_err());
+
+        // Another folder registers `apps` of this one and excludes `build`
+        // there. The denial reaches this registration under its own path.
+        let inner = SourceRootId::from_identity(Incarnation::from_bytes([7; 16]));
+        let overlapping = AvailabilitySnapshot::project(
+            42,
+            &[
+                FolderPolicy {
+                    index_id: f.index_id,
+                    roots: [f.sources[0].id].into(),
+                    available: true,
+                    exclusions: Vec::new(),
+                },
+                FolderPolicy {
+                    index_id: foreign,
+                    roots: [inner].into(),
+                    available: true,
+                    exclusions: vec![Location {
+                        index_id: foreign,
+                        source_root_id: inner,
+                        path: "build".into(),
+                    }],
+                },
+            ],
+            &[RootOverlap {
+                outer: f.sources[0].id,
+                inner,
+                path: "apps".into(),
+            }],
+            &BTreeSet::new(),
+        );
+        assert_eq!(
+            agent_denials(&overlapping, f.index_id)?,
+            (
+                42,
+                vec![Location {
+                    path: "apps/build".into(),
+                    ..build.clone()
+                }]
+            )
+        );
+
+        let admits = |authority: &SelectionReadAuthority, path: &str| -> Result<bool> {
+            let root = &authority.sources[0].original_root;
+            let (scope, _) = authority.member()?.compile(
+                Sha256Digest::from_bytes([1; 32]),
+                &authority.sources,
+                &BTreeMap::new(),
+                root,
+                &BTreeMap::new(),
+            )?;
+            let admitted = scope.allows_path(path);
+            assert_eq!(scope.allows_source(root, path), admitted, "{path}");
+            Ok(admitted)
+        };
+        let mut request = selection_request(&f);
+        request.selection_ref.owner = SelectionOwnerKind::Agent;
+        let agent = validate_selection_snapshot(
+            &request,
+            &f.index,
+            &f.projects,
+            &f.members,
+            &f.sources,
+            Some(denials),
+        )?;
+        assert_eq!(agent.exclude, Vec::new());
+        assert_eq!(agent.withheld, vec![build.clone()]);
+        assert_eq!(agent.availability_revision, Some(41));
+        for path in ["build/payments.rs", "Build/payments.rs", "BUILD/x/y.rs"] {
+            assert!(!admits(&agent, path)?, "{path}");
+        }
+        assert!(admits(&agent, "builder/payments.rs")?);
+
+        f.members[0].exclude = vec![build];
+        let owner = build_selection(&f, &selection_request(&f))?;
+        assert_eq!(owner.withheld, Vec::new());
+        assert!(!admits(&owner, "build/payments.rs")?);
+        assert!(admits(&owner, "Build/payments.rs")?);
+        // The two audiences never share a scope identity.
+        assert_ne!(agent.scope, owner.scope);
         Ok(())
     }
 
@@ -895,6 +1239,7 @@ mod tests {
             },
             namespace: f.namespace,
             index_id: f.index_id,
+            member: None,
         }
     }
     fn source(f: &Fixture, byte: u8, enabled: bool) -> CatalogSource {
@@ -914,7 +1259,8 @@ mod tests {
         let request = open_request(&f);
         let mut sources = vec![source(&f, 9, true), f.sources[0].clone()];
         sources.push(source(&f, 8, false));
-        let authority = validate_open_snapshot(&request, &f.index, &sources)?;
+        let nothing_denied = Some((41, Vec::new()));
+        let authority = validate_open_snapshot(&request, &f.index, &sources, nothing_denied)?;
         let mut expected = vec![
             f.sources[0].id,
             SourceRootId::from_identity(Incarnation::from_bytes([9; 16])),
@@ -942,8 +1288,13 @@ mod tests {
         let f = Fixture::new()?;
         let request = open_request(&f);
         let build = |index: IndexDefinition, sources: Vec<CatalogSource>| {
-            validate_open_snapshot(&request, &index, &sources)
+            validate_open_snapshot(&request, &index, &sources, Some((41, Vec::new())))
         };
+        assert!(build(f.index.clone(), f.sources.clone()).is_ok());
+        assert!(
+            validate_open_snapshot(&request, &f.index, &f.sources, None).is_err(),
+            "an agent without an availability snapshot"
+        );
         let mut foreign = f.sources[0].clone();
         foreign.index_id = IndexId::from_identity(Incarnation::from_bytes([7; 16]));
         assert!(build(f.index.clone(), vec![f.sources[0].clone(), foreign]).is_err());
@@ -968,7 +1319,8 @@ mod tests {
             let mut window = open_request(&f);
             window.selection_ref.owner = owner;
             assert!(
-                validate_open_snapshot(&window, &f.index, &f.sources).is_err(),
+                validate_open_snapshot(&window, &f.index, &f.sources, Some((41, Vec::new())))
+                    .is_err(),
                 "{owner:?}"
             );
         }

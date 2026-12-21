@@ -28,7 +28,7 @@ fn authority(kernel: &Kernel, prefix: &str) -> Result<SelectionReadAuthority> {
     )?
     .binding;
     Ok(SelectionReadAuthority {
-        schema: 1,
+        schema: 2,
         backing,
         index_id: index,
         project_ids: vec![project],
@@ -39,14 +39,18 @@ fn authority(kernel: &Kernel, prefix: &str) -> Result<SelectionReadAuthority> {
             scope_identity: airk_core::identity::Sha256Digest::from_bytes([12; 32]),
             catalog_revision: airk_core::index_catalog::CatalogRevision::try_from(5_u64).unwrap(),
         },
-        atoms: vec![ScopeAtom {
-            source_root_id: source,
-            kind: PathScope::Subtree,
-            path: prefix.into(),
-        }]
-        .into_iter()
-        .map(|atom| (project, atom))
-        .collect(),
+        arms: vec![(
+            project,
+            airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+                index_id: index,
+                source_root_id: source,
+                path: prefix.into(),
+            }),
+        )],
+        exclude: Vec::new(),
+        withheld: Vec::new(),
+        availability_revision: None,
+        scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
         sources: vec![SourceDescriptor {
             source_root_id: source,
             original_root: kernel.root().to_str().unwrap().into(),
@@ -899,13 +903,13 @@ async fn native_settings_continuations_bind_authority_publication_and_all_publis
         source_root_id: source,
         original_root: external.to_str().unwrap().into(),
     });
-    complete.atoms.push((
+    complete.arms.push((
         complete.project_ids[0],
-        ScopeAtom {
+        airk_core::scoped_reads::ReadArm::below(airk_core::location_selection::Location {
+            index_id: complete.index_id,
             source_root_id: source,
-            kind: PathScope::Subtree,
             path: String::new(),
-        },
+        }),
     ));
     let mut complete = owner.selection_session(complete).await?;
     std::fs::remove_file(external.join("b.rs"))?;

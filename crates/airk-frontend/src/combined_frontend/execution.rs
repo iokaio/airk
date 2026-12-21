@@ -315,10 +315,17 @@ impl<S: Session> Backend<S> {
         before: Snapshot<S::Authority, S::Child>,
         admission: ReadAdmission,
     ) -> Result<Value> {
-        if tool == airk_core::agent_assist::document::NATIVE_TOOL {
-            return self
-                .execute_document(args, before, &admission.context)
-                .await;
+        // Find and the document read run only on the service's one executor
+        // (`EvidenceRead`). No member of a combined session reads on its own.
+        if matches!(
+            airk_core::tool_names::operation(tool),
+            "find_code" | airk_core::agent_assist::document::TOOL
+        ) {
+            return Ok(failure(
+                airk_core::evidence_read::EvidenceRefused::ScopedReadUnavailable.code(),
+                Some(false),
+                &self.selection.requested(),
+            ));
         }
         if airk_core::combined_reads::agent_evidence::AgentCodeOperation::from_tool(tool).is_some()
         {
@@ -416,9 +423,13 @@ impl<S: Session> Backend<S> {
         } else {
             airk_mcp::combined::validate_native_arguments
         };
-        if validator(tool, &native_validation).is_err() {
+        if let Err(error) = validator(tool, &native_validation) {
             return Ok(failure(
-                if node_search {
+                if let Some(refused) =
+                    error.downcast_ref::<airk_core::evidence_read::EvidenceRefused>()
+                {
+                    refused.code()
+                } else if node_search {
                     "invalid_input"
                 } else {
                     "invalid_native_arguments"

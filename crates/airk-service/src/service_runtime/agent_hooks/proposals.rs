@@ -13,15 +13,15 @@ use super::render::{
     CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation,
     render_token,
 };
-use super::{Context, HookReason, HookReply, admit_after_read, generated, read_within, tool_reply};
+use super::search::FindReply;
+use super::{Context, HookReason, HookReply, admit_after_read, generated, read_within};
 use airk_core::agent_assist::session::TaskKind;
 use airk_core::agent_assist::{
     hook::Observation,
     settings::AssistSettings,
-    tools::{FIND_SCHEMA, FindKind, FindReply, Live, Outcome},
+    tools::{FindKind, Live, Outcome},
 };
 use airk_core::identity::framed_digest;
-use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use tokio::time::Instant;
@@ -755,15 +755,13 @@ fn resolve(shared: &Shared, budget: &ScanBudget<'_>) -> Option<VerifiedFact> {
 }
 
 /// Refuse partial replies before extracting paths; a full page is not a completeness witness.
-fn decision_candidates(reply: Value, id: &str) -> Option<Vec<String>> {
-    let reply: FindReply = serde_json::from_value(reply).ok()?;
+fn decision_candidates(reply: FindReply, id: &str) -> Option<Vec<String>> {
     let expected = if reply.results.is_empty() {
         Outcome::NothingFound
     } else {
         Outcome::Found
     };
     if reply.query != id
-        || reply.kind != Some(FindKind::Text)
         || reply.outcome != expected
         || reply.total != reply.results.len()
         || reply.total >= SEARCH_LIMIT
@@ -798,29 +796,23 @@ fn admitted(settings: &AssistSettings, returned: &[Observation]) -> bool {
             .any(|o| is_prose(&o.path) && safe_path(&o.path))
 }
 
-/// One bounded index search. `None` means the window closed or the read failed.
+/// One bounded index search, as the hooks read it. `None` means the window
+/// closed or the read failed; `Some(None)` that the reply was not a search.
 pub(super) async fn find(
     cx: &Context<'_>,
     index: &str,
     query: &str,
-    kind: &str,
+    kind: FindKind,
     limit: usize,
     deadline: Instant,
-) -> Option<Option<Value>> {
+) -> Option<Option<FindReply>> {
     if Instant::now() >= deadline {
         return None;
     }
-    let mut arguments = Map::new();
-    arguments.insert("query".into(), json!(query));
-    arguments.insert("kind".into(), json!(kind));
-    arguments.insert("limit".into(), json!(limit));
-    if let Some(profile) = &cx.profile {
-        arguments.insert("assist_profile".into(), json!(profile));
-    }
-    arguments.insert("assist_hook".into(), json!(false));
+    let arguments = super::search::find_arguments(query, kind, limit);
     let remaining = deadline.saturating_duration_since(Instant::now());
-    let response = read_within(cx, index, "airk_find_code", arguments, remaining).await?;
-    Some(tool_reply(&response, FIND_SCHEMA))
+    let response = read_within(cx, index, super::search::TOOL, arguments, remaining).await?;
+    Some(super::search::find_reply(&response, query))
 }
 
 pub(in crate::service_runtime::agent_hooks) async fn after_read(
@@ -864,7 +856,14 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let mut candidates = Vec::new();
     for id in &cited.ids {
         let Ok(Some(Some(reply))) = job
-            .search(Box::pin(find(cx, index, id, "text", SEARCH_LIMIT, cutoff)))
+            .search(Box::pin(find(
+                cx,
+                index,
+                id,
+                FindKind::Text,
+                SEARCH_LIMIT,
+                cutoff,
+            )))
             .await
         else {
             return nothing();

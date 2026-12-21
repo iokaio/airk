@@ -426,9 +426,10 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
         "default",
         &["find", "WidgetBuilder"],
     )?;
-    let found = schema_of(&found, "airk.agent.find/1")?;
-    assert_eq!(found["results"][0]["path"], "src/App/Widget.cs", "{found}");
-    assert_eq!(found["results"][0]["kind"], "definition", "{found}");
+    let found = schema_of(&found, "airk.agent.find/2")?;
+    let first = &found["result"]["output"]["results"][0];
+    assert_eq!(first["path"], "src/App/Widget.cs", "{found}");
+    assert_eq!(first["hit"], "definition", "{found}");
     check_indexed_result_transports(&service)?;
     let related = common::call(
         root.path(),

@@ -1078,7 +1078,7 @@ mod tests {
         )?
         .binding;
         kernel.with_selection_reads(crate::scoped_reads::SelectionReadAuthority {
-            schema: 1,
+            schema: 2,
             backing,
             index_id: index,
             project_ids: projects.to_vec(),
@@ -1090,20 +1090,26 @@ mod tests {
                 catalog_revision: airk_core::index_catalog::CatalogRevision::try_from(5_u64)
                     .unwrap(),
             },
-            atoms: projects
+            arms: projects
                 .into_iter()
                 .zip(["shared/a.rs", "shared/b.rs"])
                 .map(|(project_id, path)| {
                     (
                         project_id,
-                        ScopeAtom {
-                            source_root_id: root,
-                            kind: PathScope::Exact,
-                            path: path.into(),
-                        },
+                        airk_core::scoped_reads::ReadArm::below(
+                            airk_core::location_selection::Location {
+                                index_id: index,
+                                source_root_id: root,
+                                path: path.into(),
+                            },
+                        ),
                     )
                 })
                 .collect(),
+            exclude: Vec::new(),
+            withheld: Vec::new(),
+            availability_revision: None,
+            scope: airk_core::identity::Sha256Digest::from_bytes([13; 32]),
             sources: vec![SourceDescriptor {
                 source_root_id: root,
                 original_root: kernel.root_id(),

@@ -172,6 +172,58 @@ class PlaneParityTests(unittest.TestCase):
             COMPARE.plane_neutral(read)
 
 
+class RouteTests(unittest.TestCase):
+    """4.8: the CLI and I3 answer alike, and loopback MCP refuses evidence."""
+
+    @staticmethod
+    def find(*paths, schema="airk.agent.find/2"):
+        body = {"schema": schema, "context": {"publications": [{"index_id": "idx_fictional"}]},
+                "result": {"op": "search", "output": {"results": [{"path": path} for path in paths]}}}
+        return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body}
+
+    BODY = {"error": {"code": "scoped_read_unavailable",
+                      "message": "Open read refused: scoped_read_unavailable."}}
+    REFUSED = {"content": [{"type": "text", "text": json.dumps(BODY)}],
+               "structuredContent": BODY, "isError": True}
+
+    def test_matching_reads_and_the_loopback_refusal_pass(self):
+        COMPARE.check_routes(self.find("a.rs"), self.find("a.rs"), self.REFUSED)
+
+    def test_a_difference_an_empty_read_or_a_public_answer_fails(self):
+        read = self.find("a.rs")
+        for replies in ((read, self.find("b.rs"), self.REFUSED), (self.find(), self.find(), self.REFUSED),
+                        (self.find("a.rs", schema="other"), self.find("a.rs", schema="other"), self.REFUSED),
+                        (self.REFUSED, self.REFUSED, self.REFUSED), (read, read, read)):
+            with self.subTest(replies=replies), self.assertRaises(ValueError):
+                COMPARE.check_routes(*replies)
+
+    def test_only_the_whole_fixed_refusal_is_a_loopback_refusal(self):
+        read = self.find("a.rs")
+        def text(body):
+            return {**self.REFUSED, "content": [{"type": "text", "text": json.dumps(body)}]}
+        def both(error):
+            body = {"error": {**self.BODY["error"], **error}}
+            return {**text(body), "structuredContent": body}
+        evidence = read["structuredContent"]
+        cases = {
+            "evidence in the text": text(evidence),
+            "evidence in the structured body": {**self.REFUSED, "structuredContent": evidence},
+            "no structured body": {key: value for key, value in self.REFUSED.items() if key != "structuredContent"},
+            "another code": both({"code": "scope_name_unknown"}),
+            "another message": both({"message": "The folder Payments is withheld."}),
+            "a context": both({"context": evidence["context"]}),
+            "details": both({"details": {"names": ["folder:Payments"]}}),
+            "rows beside the error": {**text({**self.BODY, "hits": []}), "structuredContent": {**self.BODY, "hits": []}},
+            "a second block": {**self.REFUSED, "content": self.REFUSED["content"] * 2},
+            "metadata": {**self.REFUSED, "_meta": {"scope": "Payments"}},
+            "success": {**self.REFUSED, "isError": False},
+            "no text": {**self.REFUSED, "content": []},
+        }
+        for name, reply in cases.items():
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "fixed refusal"):
+                COMPARE.check_routes(read, read, reply)
+
+
 def combined_search(owner, *, scored=False, cursor="keep-this-position"):
     identity = ("c" if owner == "admin" else "e") * 64
     selection = {"owner": owner, "scope_identity": identity, "catalog_revision": 49}

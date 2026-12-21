@@ -544,7 +544,7 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     writer.publish(PlainPublication {
         changes: vec![],
         resources: vec![super::plain_writer::PlainResource {
-            key: "independent-resource".into(),
+            key: "scan-work".into(),
             body: Some(b"present".to_vec()),
         }],
         configuration: None,
@@ -763,10 +763,7 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
         after.reader().file(CONTROL)?,
         pinned.reader().file(CONTROL)?
     );
-    assert_eq!(
-        after.resource("independent-resource")?,
-        Some(b"present".to_vec())
-    );
+    assert_eq!(after.resource("scan-work")?, Some(b"present".to_vec()));
     Ok(())
 }
 
@@ -780,8 +777,13 @@ fn hit_paths(candidates: &lexical::CurrentLexicalCandidates) -> Vec<(String, u64
 
 fn exact_scope(path: &str) -> Arc<CompiledReadScope> {
     Arc::new(CompiledReadScope {
+        exclude: Vec::new(),
+        source_exclude: Vec::new(),
+        withheld: Vec::new(),
+        source_withheld: Vec::new(),
         fingerprint: Sha256Digest::from_bytes([8; 32]),
         atoms: vec![CompiledPathAtom {
+            stops: Vec::new(),
             kind: PathScope::Exact,
             path: path.into(),
         }],
@@ -889,6 +891,175 @@ fn ranked_lexical_search_applies_prefix_paths_and_scope_before_the_limit() -> Re
     assert_eq!(hit_paths(&result), vec![("a/long.rs".into(), 0)]);
     assert!(!result.incomplete);
     assert!(scoped.artifact("src/def.rs").is_err());
+    Ok(())
+}
+
+/// The selected corpus with `outside` and `filtered` files left out.
+fn selected(
+    read: &CurrentRead,
+    outside: &[&str],
+    filtered: &[&str],
+) -> Result<lexical::SelectedCorpus> {
+    use lexical::FileEligibility::{Admitted, Filtered, Outside};
+    read.selected_corpus(
+        &mut |path, _| {
+            if outside.contains(&path) {
+                Outside
+            } else if filtered.contains(&path) {
+                Filtered
+            } else {
+                Admitted
+            }
+        },
+        || false,
+    )
+}
+
+fn matched(
+    read: &CurrentRead,
+    corpus: &lexical::SelectedCorpus,
+    text: &str,
+    matches: usize,
+    filtered: usize,
+) -> Result<lexical::SelectedMatches> {
+    let bounds = lexical::MatchBounds { matches, filtered };
+    read.selected_matches(corpus, text, true, bounds, || false)
+}
+
+/// Each match as its path, passage and length, in path order.
+fn units(found: &lexical::SelectedMatches) -> Vec<(&str, u64, u64)> {
+    let mut units: Vec<_> = found
+        .matches
+        .iter()
+        .map(|unit| {
+            let candidate = &unit.candidate;
+            (
+                candidate.citation.path.as_str(),
+                candidate.local,
+                unit.length,
+            )
+        })
+        .collect();
+    units.sort();
+    units
+}
+
+/// B3: hidden evidence changes no count, bound or statistic. The lengths are
+/// the distinct terms of each passage and its path, counted by hand.
+#[test]
+fn selected_matches_count_only_eligible_evidence() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let read = fixture.read()?;
+    let all = selected(&read, &[], &[])?;
+    // Two passages in four files and one in `z/short.rs`: 16 + 5, 4 + 6,
+    // 5 + 5, 6 + 5 and 4 terms.
+    assert_eq!((all.chunks, all.length), (9, 56));
+    let found = matched(&read, &all, "alpha", 100, 100)?;
+    assert!(found.complete && found.filtered.is_empty());
+    assert_eq!(
+        units(&found),
+        [
+            ("a/long.rs", 0, 16),
+            ("docs/guide.docx", 1, 6),
+            ("src/def.rs", 1, 5),
+            ("src/use.rs", 1, 5),
+            ("z/short.rs", 0, 4),
+        ]
+    );
+    assert_eq!(found.term_chunks, [("alpha".to_owned(), 5)]);
+
+    let gone = ["docs/guide.docx", "src/def.rs"];
+    let left = [
+        ("a/long.rs", 0, 16),
+        ("src/use.rs", 1, 5),
+        ("z/short.rs", 0, 4),
+    ];
+    // Outside the selection a match leaves no trace at all.
+    let some = selected(&read, &gone, &[])?;
+    assert_eq!((some.chunks, some.length), (5, 36));
+    let found = matched(&read, &some, "alpha", 100, 100)?;
+    assert!(found.complete && found.filtered.is_empty());
+    assert_eq!(units(&found), left);
+    assert_eq!(found.term_chunks, [("alpha".to_owned(), 3)]);
+    // Behind a filter it is known only as a candidate for the filter notice.
+    let some = selected(&read, &[], &gone)?;
+    assert_eq!((some.chunks, some.length), (5, 36));
+    let found = matched(&read, &some, "alpha", 100, 100)?;
+    assert!(found.complete);
+    assert_eq!(units(&found), left);
+    assert_eq!(found.term_chunks, [("alpha".to_owned(), 3)]);
+    let mut filtered: Vec<_> = found
+        .filtered
+        .iter()
+        .map(|unit| unit.citation.path.as_str())
+        .collect();
+    filtered.sort_unstable();
+    assert_eq!(filtered, gone);
+    Ok(())
+}
+
+/// A6: each bound counts what it bounds, and neither hidden nor filtered
+/// matches use up the one on matches.
+#[test]
+fn selected_match_bounds_hold_at_and_one_past() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let read = fixture.read()?;
+    let all = selected(&read, &[], &[])?;
+    let at = matched(&read, &all, "alpha", 5, 5)?;
+    assert_eq!((at.matches.len(), at.complete), (5, true));
+    let past = matched(&read, &all, "alpha", 4, 5)?;
+    assert_eq!((past.matches.len(), past.complete), (4, false));
+
+    let others = ["a/long.rs", "docs/guide.docx", "src/def.rs", "src/use.rs"];
+    for (outside, filtered, kept) in [(&others[..], &[][..], 0), (&[][..], &others[..], 2)] {
+        let one = selected(&read, outside, filtered)?;
+        let found = matched(&read, &one, "alpha", 1, 2)?;
+        assert_eq!(units(&found), [("z/short.rs", 0, 4)]);
+        assert!(found.complete, "four matches left out are no cut");
+        assert_eq!(found.filtered.len(), kept);
+    }
+
+    // Every term is required, so a passage with one of two is no match.
+    let both = matched(&read, &all, "alpha gamma", 1, 1)?;
+    assert_eq!(units(&both), [("src/def.rs", 1, 5)]);
+    assert!(both.complete);
+    assert_eq!(
+        both.term_chunks,
+        [("alpha".to_owned(), 5), ("gamma".to_owned(), 1)]
+    );
+    Ok(())
+}
+
+/// A6: too many terms are refused before any lookup, and a read out of time
+/// does no more work.
+#[test]
+fn a_selected_query_ends_at_its_term_bound_and_deadline() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let read = fixture.read()?;
+    let all = selected(&read, &[], &[])?;
+    let words = |count: usize| -> String { (0..count).map(|n| format!("w{n} ")).collect() };
+    assert!(matched(&read, &all, &words(256), 1, 1)?.complete);
+    assert!(matched(&read, &all, &words(257), 1, 1).is_err());
+    assert!(matched(&read, &all, "", 1, 1).is_err());
+
+    let mut classified = 0;
+    let spent = read.selected_corpus(
+        &mut |_, _| {
+            classified += 1;
+            lexical::FileEligibility::Admitted
+        },
+        || true,
+    );
+    assert!(spent.is_err());
+    assert_eq!(classified, 0);
+    let bounds = lexical::MatchBounds {
+        matches: 1,
+        filtered: 1,
+    };
+    assert!(
+        read.selected_matches(&all, "alpha", true, bounds, || true)
+            .is_err()
+    );
     Ok(())
 }
 

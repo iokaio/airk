@@ -151,6 +151,32 @@ fn find_body(byte: u8, result_line: usize) -> Value {
     })
 }
 
+fn related_body(byte: u8, result_line: usize) -> Value {
+    json!({
+        "structuredContent": {
+            "schema": "airk.agent.related/1",
+            "purpose": "change",
+            "revision": revision(byte).token.to_string(),
+            "outcome": "found",
+            "locations": [{
+                "path": RELATIVE_PATH,
+                "range": line(result_line),
+                "name": "probe_marker",
+                "role": "definition",
+                "file_role": "source",
+                "why": "Definition of probe_marker.",
+                "basis": "fact",
+                "live": "current",
+            }],
+            "more": 0,
+            "dropped": 0,
+            "order": "rule",
+        },
+    })
+}
+
+/// The former combined Find reply. AIRK no longer produces it: only the
+/// Workbench search view still reads this shape, until T12 replaces it.
 fn colliding_definitions() -> Value {
     let budget = budget(5);
     let first_pointer = "/members/0/result/structuredContent/results/0";
@@ -257,8 +283,8 @@ fn relocated_definition() -> Value {
 
 fn missing_publication() -> Value {
     let budget = budget(6);
-    let first = "/members/0/result/structuredContent/results/0";
-    let second = "/members/1/result/structuredContent/results/0";
+    let first = "/members/0/result/structuredContent/locations/0";
+    let second = "/members/1/result/structuredContent/locations/0";
     let error = json!({"error":{
         "code":"index_unavailable",
         "message":"No current publication.",
@@ -279,11 +305,11 @@ fn missing_publication() -> Value {
     json!({
         "name": "selected_index_publication_could_not_be_verified",
         "input": {
-            "operation": "find_code",
+            "operation": "related_code",
             "effective_budget": budget,
             "publication_proofs": [publication_proof(1), publication_proof(2)],
             "admitted_indexes": [index(1), index(2), index(3)],
-            "native_member_results": [find_body(1, 1), find_body(2, 2), {"structuredContent":native_error,"isError":true}],
+            "native_member_results": [related_body(1, 1), related_body(2, 2), {"structuredContent":native_error,"isError":true}],
         },
         "expected": {
             "partial": true,
@@ -291,9 +317,9 @@ fn missing_publication() -> Value {
             "native_member_error": error,
             "report_error": null,
             "require_error": {"code":"member_unavailable","retryable":false,"failed_members":[index(3)]},
-            "agent_evidence": evidence("find_code", budget, vec![
-                coverage(1, "complete", &[], vec![location(first, 1, 1, 1, "current"), supporting_location(first, 1)]),
-                coverage(2, "complete", &[], vec![location(second, 2, 2, 2, "current"), supporting_location(second, 2)]),
+            "agent_evidence": evidence("related_code", budget, vec![
+                coverage(1, "complete", &[], vec![location(first, 1, 1, 1, "current")]),
+                coverage(2, "complete", &[], vec![location(second, 2, 2, 2, "current")]),
                 coverage(3, "unavailable", &["member_unavailable"], vec![]),
             ], no_continuation()),
         },
@@ -302,15 +328,15 @@ fn missing_publication() -> Value {
 
 fn zero_remaining_allocation() -> Value {
     let budget = budget(1);
-    let first = "/members/0/result/structuredContent/results/0";
+    let first = "/members/0/result/structuredContent/locations/0";
     json!({
         "name": "zero_allocated_locations_leave_member_unqueried",
         "input": {
-            "operation": "find_code",
+            "operation": "related_code",
             "effective_budget": budget,
             "admitted_indexes": [index(1), index(2)],
             "publication_proofs": [publication_proof(1), publication_proof(2)],
-            "native_member_results": [find_body(1, 1), null],
+            "native_member_results": [related_body(1, 1), null],
         },
         "expected": {
             "partial": true,
@@ -319,8 +345,8 @@ fn zero_remaining_allocation() -> Value {
             "report_error": null,
             "require_error": {"code":"member_unavailable","retryable":false,"failed_members":[index(2)]},
             "unqueried_member": {"index_id": index(2), "limit": 0, "result": null},
-            "agent_evidence": evidence("find_code", budget, vec![
-                coverage(1, "complete", &[], vec![location(first, 1, 1, 1, "current"), supporting_location(first, 1)]),
+            "agent_evidence": evidence("related_code", budget, vec![
+                coverage(1, "complete", &[], vec![location(first, 1, 1, 1, "current")]),
                 coverage(2, "unqueried", &["shared_budget_exhausted"], vec![]),
             ], no_continuation()),
         },
@@ -495,7 +521,13 @@ fn reviewed_agent_cases_match_kernel_composition_and_scope_binding() -> Result<(
                     project_ids: vec![],
                     member_availability: MemberAvailability::Report,
                 }
-                .resolve_open(&[(index_id, vec![root_id])], observe)?
+                .resolve_open(
+                    &[airk_core::scoped_reads::MemberSelection::whole(
+                        index_id,
+                        [root_id],
+                    )],
+                    observe,
+                )?
                 .observation()?;
                 let mut conversation = ConversationScope::capture(
                     read.clone(),
@@ -517,6 +549,11 @@ fn reviewed_agent_cases_match_kernel_composition_and_scope_binding() -> Result<(
         let Some(native) = input["native_member_results"].as_array() else {
             continue;
         };
+        // Nothing composes a combined Find any more; that case is the
+        // Workbench reader's input only.
+        if input["operation"] == "find_code" {
+            continue;
+        }
         let operation: AgentCodeOperation = serde_json::from_value(input["operation"].clone())?;
         let mut basis = Vec::new();
         let mut members = Vec::new();
@@ -546,20 +583,17 @@ fn reviewed_agent_cases_match_kernel_composition_and_scope_binding() -> Result<(
                     })
                 })
                 .transpose()?;
-            let ranges = if operation == AgentCodeOperation::FindCode {
-                result["structuredContent"]["results"]
+            let ranges = match input["indexed_ranges"].as_array() {
+                Some(rows) => rows
+                    .iter()
+                    .map(|row| serde_json::from_value(row["indexed_range"].clone()))
+                    .collect::<std::result::Result<Vec<_>, _>>()?,
+                None => result["structuredContent"]["locations"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .map(|row| serde_json::from_value(row["range"].clone()))
-                    .collect::<std::result::Result<Vec<_>, _>>()?
-            } else {
-                input["indexed_ranges"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|row| serde_json::from_value(row["indexed_range"].clone()))
-                    .collect::<std::result::Result<Vec<_>, _>>()?
+                    .collect::<std::result::Result<Vec<_>, _>>()?,
             };
             members.push(AgentMemberInput {
                 index_id: id,
@@ -579,7 +613,18 @@ fn reviewed_agent_cases_match_kernel_composition_and_scope_binding() -> Result<(
                 project_ids: vec![],
                 member_availability: availability,
             }
-            .resolve_open(&basis, observe)?;
+            .resolve_open(
+                &basis
+                    .iter()
+                    .map(|(index, roots)| {
+                        airk_core::scoped_reads::MemberSelection::whole(
+                            *index,
+                            roots.iter().copied(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+                observe,
+            )?;
             let composition = CompositionRequest {
                 selection,
                 budgets: serde_json::from_value(input["effective_budget"].clone())?,

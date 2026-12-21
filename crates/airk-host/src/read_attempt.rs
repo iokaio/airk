@@ -192,8 +192,10 @@ fn encode_sampled(
 /// Decode a wire attempt whose tool is known at this entry point: refuses an
 /// attempt longer than that tool's ceiling (`read_budget_for_tool`).
 pub fn decode_for_tool(budget: ReadAttemptBudget, tool: &str) -> Result<ReadAttemptContext> {
-    budget.remaining_for_tool(tool, clock(), airk_process::monotonic::now_ns()?)?;
-    decode(budget)
+    let now = Instant::now();
+    let ticks = airk_process::monotonic::now_ns()?;
+    budget.remaining_for_tool(tool, clock(), ticks)?;
+    decode_sampled(budget, now, ticks)
 }
 
 /// Decode a wire attempt. The attempt may be an Answer's (up to its 605 s);
@@ -205,7 +207,9 @@ pub fn decode(budget: ReadAttemptBudget) -> Result<ReadAttemptContext> {
     decode_sampled(budget, now, ticks)
 }
 
-fn decode_sampled(
+/// [`decode`] at a sample that the caller took and may already have judged the
+/// attempt by: `now` first, then the monotonic `ticks`.
+pub fn decode_sampled(
     budget: ReadAttemptBudget,
     now: Instant,
     ticks: u64,

@@ -479,6 +479,8 @@ fn trim_payments_lexical_read_preserves_independent_witnesses() -> Result<()> {
     }))?;
     let cell = kernel.read_document(
         &cell_request,
+        airk_core::identity::Sha256Digest::from_bytes([9; 32]),
+        12_288,
         std::time::Instant::now() + airk_core::agent_assist::document::TIME_LIMIT,
     )?;
     assert!(!cell.truncated);

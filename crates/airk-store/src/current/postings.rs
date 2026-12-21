@@ -41,6 +41,22 @@ impl Lookup<'_> {
         };
         framed_digest(b"current-posting-selector/1", &[kind, value.as_bytes()])
     }
+
+    fn engine(self) -> crate::index::PathLookup {
+        use crate::index::{PathLookup, Selector, SelectorKind};
+        let (kind, value) = match self {
+            Self::Files => return PathLookup::Files,
+            Self::Language(value) => return PathLookup::Language(value.to_owned()),
+            Self::FactName(value) => (SelectorKind::FactName, value),
+            Self::FactKind(value) => (SelectorKind::FactKind, value),
+            Self::EdgeSource(value) => (SelectorKind::EdgeSource, value),
+            Self::EdgeTarget(value) => (SelectorKind::EdgeTarget, value),
+        };
+        PathLookup::Selector(Selector {
+            kind,
+            value: value.to_owned(),
+        })
+    }
 }
 
 fn shard(path: &str) -> u8 {
@@ -453,6 +469,35 @@ impl CurrentRead {
         self.live()?;
         Ok(true)
     }
+    /// Visit the files that `lookup` names under `prefix`, in path order and
+    /// with their languages, until `visit` returns false.
+    /// Returns whether the last one was reached. Only files that this reader's
+    /// scope and source policy admit are visited, and nothing is collected or
+    /// counted here, so a file that the caller passes over uses up no bound.
+    /// `visit` runs while the index is held and must not reenter this reader.
+    /// `stopped` ends the walk with an error, before each file and also inside
+    /// SQLite.
+    pub fn walk_paths(
+        &self,
+        lookup: Lookup<'_>,
+        prefix: &str,
+        stopped: impl Fn() -> bool + Clone + Send + 'static,
+        mut visit: impl FnMut(&str, &str) -> Result<bool>,
+    ) -> Result<bool> {
+        let engine = lookup.engine();
+        let finished = self.interruptible(stopped.clone(), |index| {
+            index.walk(&engine, prefix, |path, language| {
+                ensure!(!stopped(), "the path walk ran out of time");
+                if self.accepts_path(path) {
+                    visit(path, language)
+                } else {
+                    Ok(true)
+                }
+            })
+        })?;
+        self.token()?;
+        Ok(finished)
+    }
     /// Authenticates all fixed shards before deciding absence or pagination.
     /// Only at most limit+1 matching paths are retained in memory. A caller's
     /// continuation must additionally bind the exact current token and filters.
@@ -498,27 +543,7 @@ impl CurrentRead {
                 && (1..=100_000).contains(&limit),
             "invalid current path lookup bounds"
         );
-        use crate::index::{MAX_PAGE, PathLookup, Selector, SelectorKind};
-        let engine = match lookup {
-            Lookup::Files => PathLookup::Files,
-            Lookup::Language(value) => PathLookup::Language(value.to_owned()),
-            Lookup::FactName(value) => PathLookup::Selector(Selector {
-                kind: SelectorKind::FactName,
-                value: value.to_owned(),
-            }),
-            Lookup::FactKind(value) => PathLookup::Selector(Selector {
-                kind: SelectorKind::FactKind,
-                value: value.to_owned(),
-            }),
-            Lookup::EdgeSource(value) => PathLookup::Selector(Selector {
-                kind: SelectorKind::EdgeSource,
-                value: value.to_owned(),
-            }),
-            Lookup::EdgeTarget(value) => PathLookup::Selector(Selector {
-                kind: SelectorKind::EdgeTarget,
-                value: value.to_owned(),
-            }),
-        };
+        let engine = lookup.engine();
         // Pages arrive in path order; filters run before the caller's limit.
         let mut paths = Vec::new();
         let mut bytes = 0usize;
@@ -526,8 +551,9 @@ impl CurrentRead {
         let mut truncated = false;
         'pages: loop {
             checkpoint()?;
-            let page = self
-                .with_index(|index| index.lookup(&engine, prefix, cursor.as_deref(), MAX_PAGE))?;
+            let page = self.with_index(|index| {
+                index.lookup(&engine, prefix, cursor.as_deref(), crate::index::MAX_PAGE)
+            })?;
             for path in page.paths {
                 checkpoint()?;
                 if self.accepts_path(&path) && select(&path)? {

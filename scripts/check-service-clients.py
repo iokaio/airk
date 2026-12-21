@@ -304,7 +304,14 @@ def assert_agent_pair(owner, tool, arguments, index_id, mcp, api):
     transport = http_transport()
     left, right = (transport.parity_value(tool_value(reply)) for reply in (mcp, api))
     expected_scope = {"source": "named", "index_ids": [index_id]}
-    same_inputs = (tool == "airk_help" or (all(body.get("read_scope") == expected_scope for body in (left, right))
+    if tool == "find_code":
+        # find/2 names each folder it read, and its publication, in `context`.
+        publications = [body.get("context", {}).get("publications") for body in (left, right)]
+        same_inputs = (publications[0] == publications[1] and isinstance(publications[0], list)
+                       and [row.get("index_id") for row in publications[0]] == [index_id]
+                       and str(publications[0][0].get("revision")).startswith("airk-r1:"))
+    else:
+        same_inputs = (tool == "airk_help" or (all(body.get("read_scope") == expected_scope for body in (left, right))
                    and isinstance(left.get("revision"), str) and left["revision"].startswith("airk-r1:")
                    and left["revision"] == right.get("revision") and left.get("settings") == right.get("settings")))
     if not same_inputs or left != right:
@@ -340,13 +347,21 @@ def scope_refusal(envelope, *, configured=True):
 
 
 def loopback_scope_refusal(envelope):
-    """The public transport refuses this evidence before resolving the index."""
-    assert envelope.get("isError") is True, envelope
-    body = tool_value(envelope)
-    if "structuredContent" in envelope:
-        assert envelope["structuredContent"] == body, envelope
-    assert body.get("error", {}).get("code") == "scoped_read_unavailable", envelope
-    assert not any(field in body for field in ("read_scope", "hits", "results", "publication")), body
+    """The public transport refuses this evidence before resolving the index, and says nothing else."""
+    assert http_transport().is_read_refusal(envelope), envelope
+
+
+def assert_evidence(tool, body, index_id, path=None):
+    """The complete answer of a protected Find: its schema, its one folder and what it found."""
+    assert tool == "find_code" and body.get("schema") == "airk.agent.find/2", body
+    publications = body["context"]["publications"]
+    assert [row["index_id"] for row in publications] == [index_id], body
+    assert all(str(row.get("revision")).startswith("airk-r1:") for row in publications), body
+    assert body["result"]["op"] == "search", body
+    results = body["result"]["output"]["results"]
+    assert isinstance(results, list), body
+    if path is not None:
+        assert any(row["path"] == path for row in results), body
 
 
 def assert_legacy_query_scope(value):
@@ -1742,8 +1757,11 @@ class Fixture:
                     assert envelope.get("isError") is not True, envelope
                     body = tool_value(envelope)
                     if tool == "find_code":
-                        assert body["schema"] == "airk.agent.find/1" and any(
-                            row["path"] == "fixture_0.py" and row["line"] == 1 for row in body["results"]), body
+                        assert_evidence(tool, body, self.scopes[name]["index_id"], "fixture_0.py")
+                        assert any(
+                            row["path"] == "fixture_0.py"
+                            and row.get("citation", {}).get("location", {}).get("Lines", {}).get("start") == 1
+                            for row in body["result"]["output"]["results"]), body
                     else:
                         assert body["question"] == arguments["question"] and any(
                             doc["id"] == "hooks-install" for doc in body["documents"]), body
@@ -2304,8 +2322,24 @@ def qualify(runtime, files, *, preserve_pair_metadata=False):
         return report
 
 
+def check_retained_read(tool, index_id, mcp, api, native):
+    """One tool of the retained fixture on its three routes."""
+    if tool in DEFAULT_OFF_AGENT_TOOLS:
+        for reply in (mcp, api, native):
+            assert_tool_disabled(reply, tool, DEFAULT_OFF_AGENT_TOOLS[tool])
+        return
+    loopback_scope_refusal(mcp)
+    loopback_scope_refusal(api)
+    assert native.get("isError") is not True, native
+    assert_evidence(tool, tool_value(native), index_id, "fixture_0.py")
+
+
 def retained_agent_parity(runtime, owner):
-    """Read the two transports and CLI on an already running, retained 16-file fixture."""
+    """Check one retained 16-file fixture: the CLI reads evidence, and loopback HTTP does not.
+
+    MCP and the JSON API over loopback serve only Help until T15 opens a
+    protected route, so a success there fails this check.
+    """
     owner = owner.resolve(strict=True)
     assert owner.name.startswith("airk-service-clients-") and (owner / "project-a/fixture_0.py").is_file()
     original = json.loads((owner / "managed-start.json").read_text(encoding="utf-8"))
@@ -2314,9 +2348,10 @@ def retained_agent_parity(runtime, owner):
     service, cli = paired_images(runtime)
     assert file_sha256(service) == original["health"]["executable_sha256"]
     assert file_sha256(cli) == file_sha256(Path(original["inspect"]["executable"]).with_name(cli.name))
-    def run(*args, stdin=None):
+    def run(*args, stdin=None, codes=(0,)):
         result = subprocess.run([str(cli), *args], cwd=owner, input=stdin, capture_output=True,
-                                text=True, encoding="utf-8", timeout=90, check=True)
+                                text=True, encoding="utf-8", timeout=90)
+        assert result.returncode in codes, f"{args}: exit {result.returncode}: {result.stderr[-4096:]}"
         return json.loads(result.stdout)
     health = run("service", "rpc", "--runtime-dir", str(control), "--stdin", stdin=json.dumps("health"))["observation"]
     for field in ("runtime_sha256", "executable_sha256"):
@@ -2326,7 +2361,9 @@ def retained_agent_parity(runtime, owner):
     transport.validate_native_identity(endpoint, health)
     net = transport.McpClient(endpoint, control)
     try:
-        listed = tool_value(net.api_read("list_scopes", {}))["indexes"]
+        loopback_scope_refusal(net.api_read("list_scopes", {}))
+        listed = tool_value(run("--service-runtime-dir", str(control), "tools", "call", "list_scopes",
+                                "--args", "{}"))["indexes"]
         index, = (row for row in listed if row["name"] == "project-a")
         source_path, = index["paths"]
         assert Path(source_path).samefile(owner / "project-a")
@@ -2343,7 +2380,8 @@ def retained_agent_parity(runtime, owner):
                 return net.receive(identifier, until)["result"]
             mcp, api = read_agent_pair(read, net.api_read, tool, args)
             native = run("--service-runtime-dir", str(control), "tools", "call", "airk_" + tool,
-                         "--index", index["id"], "--args", json.dumps(args))
+                         "--index", index["id"], "--args", json.dumps(args), codes=(0, 1))
+            check_retained_read(tool, index["id"], mcp, api, native)
             calls.append({"tool":tool, "arguments":args, "mcp":mcp, "json_api":api, "cli":native})
         return {"mode":"retained_agent_parity", "instance":health["instance"], "namespace":endpoint["namespace"],
                 "runtime_sha256":health["runtime_sha256"], "executable_sha256":health["executable_sha256"],
@@ -2360,7 +2398,7 @@ def main():
                         help="Stage the original verified split pair, including its original manifest and build receipt")
     parser.add_argument("--cold-clients-only", action="store_true", help="Fresh sequential and concurrent four-client HTTPS first-status checks")
     parser.add_argument("--retained-agent-parity", type=Path, metavar="FIXTURE",
-                        help="Capture original MCP, JSON API and CLI reads on an already running retained split fixture")
+                        help="Check and capture the CLI reads and the MCP and JSON API refusals of a running retained split fixture")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.retained_agent_parity:
@@ -2369,7 +2407,7 @@ def main():
         result = retained_agent_parity(runtime_root(args.runtime_dir), args.retained_agent_parity)
         with args.report.open("x", encoding="utf-8") as output:
             json.dump(result, output, indent=2)
-        print("Retained complete native agent parity inputs at", args.report)
+        print("Retained the complete CLI reads and loopback refusals at", args.report)
         return
     if not 1 <= args.files <= 2048:
         parser.error("files must be 1..2048")

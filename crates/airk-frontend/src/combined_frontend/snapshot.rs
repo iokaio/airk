@@ -3,10 +3,9 @@
 use super::*;
 use airk_catalog_control::catalog_authority::CatalogReadPlan;
 
-/// Each read project's current non-empty membership of the authority's
-/// index, in the shape the shared resolver reads a reviewed grant's frozen
-/// memberships in.
-fn granted_memberships(authority: &SelectionReadAuthority) -> Result<Vec<GrantedMembership>> {
+/// Each read project's arms of the authority's index, in the shape the
+/// shared resolver reads a grant in.
+fn granted_memberships(authority: &SelectionReadAuthority) -> Result<Vec<GrantedArms>> {
     authority
         .project_ids
         .iter()
@@ -17,18 +16,18 @@ fn granted_memberships(authority: &SelectionReadAuthority) -> Result<Vec<Granted
                 .find(|(id, _)| id == project)
                 .map(|(_, revision)| *revision)
                 .ok_or(ScopeReadRefused)?;
-            Ok(GrantedMembership {
-                membership: Membership {
-                    project_id: *project,
-                    index_id: authority.index_id,
-                    revision,
-                    scope: authority
-                        .atoms
-                        .iter()
-                        .filter(|(id, _)| id == project)
-                        .map(|(_, atom)| atom.clone())
-                        .collect(),
-                },
+            Ok(GrantedArms {
+                project_id: *project,
+                index_id: authority.index_id,
+                revision,
+                arms: authority
+                    .arms
+                    .iter()
+                    .filter(|(id, _)| id == project)
+                    .map(|(_, arm)| arm.clone())
+                    .collect(),
+                exclude: authority.exclude.clone(),
+                withheld: authority.withheld.clone(),
                 source_revision: authority.source_revision,
                 policy_epoch: authority.policy_epoch,
                 policy_digest: authority.policy_digest,
@@ -36,7 +35,6 @@ fn granted_memberships(authority: &SelectionReadAuthority) -> Result<Vec<Granted
         })
         .collect()
 }
-
 /// The selection snapshot (§3.6), read at exactly the selection's catalog
 /// revision, never rolled forward. Every selected index is first built over
 /// all selected projects, so an index without a non-empty membership refuses
@@ -165,23 +163,10 @@ pub(super) fn read_selection_snapshot_with(
         ))
     };
     let identity = digest(b"airk/combined-selection-authority/1", &fingerprints)?;
-    // The Admin request's live nonce still binds its children and receipt.
-    // Only its continuation can span another independently admitted request.
-    let cursor_identity = if selection_ref.owner == SelectionOwnerKind::Admin {
-        let cursor_fingerprints = members
-            .iter()
-            .map(|member| {
-                let fingerprint = member
-                    .authority
-                    .http_cursor_fingerprint()?
-                    .ok_or(ScopeReadRefused)?;
-                Ok((member.index.id, fingerprint))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        digest(b"airk/combined-admin-cursor/1", &cursor_fingerprints)?
-    } else {
-        identity
-    };
+    // A continuation binds the admitted grant, so it never spans another
+    // independently admitted request. A page token carries evidence reads
+    // across requests instead.
+    let cursor_identity = identity;
     Ok(Snapshot {
         namespace: window.namespace,
         revision,
@@ -262,16 +247,10 @@ pub(super) fn read_open_snapshot(
             selection_ref: *selection_ref,
             namespace,
             index_id: *index_id,
+            member: None,
         };
         let (index, sources, authority) = plan.direct_member(&child)?.into_parts();
-        bases.push((
-            *index_id,
-            authority
-                .sources
-                .iter()
-                .map(|source| source.source_root_id)
-                .collect::<Vec<_>>(),
-        ));
+        bases.push(authority.member.clone());
         members.push(Member {
             index,
             authority: OpenMemberAuthority::Direct(authority),

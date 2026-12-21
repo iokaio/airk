@@ -18,7 +18,7 @@ use airk_core::{
     agent_assist::{
         hook::Observation,
         session::{TaskKind, TaskPayload},
-        tools::{FindReply, Outcome},
+        tools::{FindKind, Outcome},
     },
     identity::framed_digest,
 };
@@ -359,7 +359,7 @@ fn finish(
     rendered(&result, names, wording, scan)?.finish(files.verify_cited(root)?)
 }
 
-fn lookup_is_complete(reply: &FindReply) -> bool {
+fn lookup_is_complete(reply: &super::search::FindReply) -> bool {
     reply.outcome != Outcome::NotIndexed
         && reply.results.len() < LOOKUP_LIMIT
         && reply.total == reply.results.len()
@@ -380,13 +380,13 @@ async fn paths_for(
             cx,
             index,
             name,
-            "text",
+            FindKind::Text,
             LOOKUP_LIMIT,
             deadline,
         ))
         .await??;
-        let reply: FindReply = serde_json::from_value(result).ok()?;
-        if reply.query != *name || !lookup_is_complete(&reply) {
+        let reply = result;
+        if !lookup_is_complete(&reply) {
             return None;
         }
         for hit in reply.results {

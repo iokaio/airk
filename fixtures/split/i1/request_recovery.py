@@ -61,7 +61,7 @@ def receipt_request(nonce=NONCE, epoch=EPOCH):
 
 
 def send(method, instance=INSTANCE):
-    return {"step": "send", "frame": {"protocol": 2, "expected_instance": instance, "method": method}}
+    return {"step": "send", "frame": {"protocol": 3, "expected_instance": instance, "method": method}}
 
 
 def reply(response):

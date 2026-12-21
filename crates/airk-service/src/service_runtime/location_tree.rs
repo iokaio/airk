@@ -1,33 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The folder tree of one folder, for the owner on the protected pipe.
+//! The folder tree of a selection, for the owner on the protected pipe.
 //!
-//! The owner's custody is a selection of its own kind, held until the last
-//! byte is written. The worker reads under a lease that this custody backs and
-//! that ends with its answer. An edit of agent availability ends neither.
+//! The base, the locations and the custody are those of the shared read
+//! executor; only the operation is the tree's own. Each selected folder's
+//! worker reads its part under a lease that the owner's custody backs and that
+//! ends with the last answer. An edit of agent availability ends neither.
 //! Delivery keeps the owner's catalog issue, which any other catalog change
-//! ends, the owner's selection, and custody of the publication of the page,
-//! which no writer can replace until the last byte. A page whose publication
-//! moved before that custody is never transmitted. Losing the issue or the
-//! selection leaves only `scoped_read_unavailable`, or ends a reply already
-//! being written.
+//! ends, and the owner's selection. Losing either leaves only
+//! `scoped_read_unavailable`, or ends a reply already being written. The page
+//! and a refusal describe the publications that the folders answered from. A
+//! writer never waits for a reply, and a publication that replaces one of them
+//! later changes nothing of it.
 use super::{
-    State, agent_plane, open_reads, revoke_nonces_in_gate, revoke_scopes,
-    scope_grant::SCOPE_UNAVAILABLE, source_delivery, tools_call,
+    State, evidence_read, open_reads, revoke_nonces_in_gate, revoke_scopes,
+    scope_grant::SCOPE_UNAVAILABLE, tools_call,
 };
 use airk_core::{
-    identity::Incarnation,
-    location_tree::{self, LocationTreeMemberReply, LocationTreeRequest, TREE_OPERATION},
-    location_tree_base,
-    read_scope::EvidenceBase,
-    scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
-    service::{ControlResponse, ManagementRetry, REGISTRY_BUSY_RETRY_MS},
+    evidence_read::{EvidenceReadError, EvidenceRefused},
+    identity::{Incarnation, Sha256Digest},
+    location_tree::{
+        LocationTreeMember, LocationTreeMemberReply, LocationTreeRequest, TREE_OPERATION,
+        TreeAnswer, TreeCursor, TreeRead, TreeRefused,
+    },
+    read_continuation,
+    read_scope::ReadAudience,
+    scoped_reads::SelectionScopeRef,
+    service::{ControlResponse, ManagementRetry},
+    service_resources::WORKER_START_EXHAUSTED,
+};
+use airk_kernel::location_resolution::{
+    ReadSelection, ResolveRefused, ResolvedRead, Target, Within,
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
+use airk_supervisor::project_supervisor::ConnectionSetupPending;
 use anyhow::{Context, Result};
+use evidence_read::{Envelope, Silence, Unresolved};
 use serde_json::Value;
 use std::{
     future::Future,
-    path::PathBuf,
     sync::Arc,
     task::Poll,
     time::{Duration, Instant},
@@ -59,7 +69,7 @@ pub(super) async fn within<T>(
 }
 
 /// A nonce registered with the catalog gate, revoked when this is dropped.
-struct Lease {
+pub(super) struct Lease {
     state: Arc<State>,
     nonce: Incarnation,
 }
@@ -71,7 +81,7 @@ impl Drop for Lease {
         );
     }
 }
-fn lease(state: &Arc<State>, selection: &SelectionScopeRef) -> Result<Lease, Stopped> {
+pub(super) fn lease(state: &Arc<State>, selection: &SelectionScopeRef) -> Result<Lease, Stopped> {
     let gate = state
         .catalog_gate
         .as_ref()
@@ -85,7 +95,7 @@ fn lease(state: &Arc<State>, selection: &SelectionScopeRef) -> Result<Lease, Sto
 }
 
 /// The worker's lease, backed by the owner's custody.
-fn owner_read(
+pub(super) fn owner_read(
     state: &Arc<State>,
     reader: &SelectionScopeRef,
     owner: &SelectionScopeRef,
@@ -101,49 +111,6 @@ fn owner_read(
         nonce: reader.grant_nonce,
     })
 }
-
-/// Hold the publication of the folder's index until the last byte, under the
-/// read deadline. A writer or a replacement that holds the index now answers
-/// `publication_busy`, to repeat the same request; any other failure leaves
-/// the fixed refusal.
-async fn hold_publication(
-    context: &ReadAttemptContext,
-    registration: &airk_core::service::ProjectRegistration,
-) -> Result<airk_store::service::collection::HeldPublication, Stopped> {
-    use airk_store::{current::CurrentGateContention, service::collection};
-    let (data_root, root, name) = (
-        PathBuf::from(&registration.data_root),
-        registration.root.clone(),
-        registration.collection.clone(),
-    );
-    let held = within(context, async {
-        tokio::task::spawn_blocking(move || {
-            collection::Collection::existing(&data_root, &root, &name)?.hold_publication()
-        })
-        .await
-        .map_err(|error| failed(error.into()))
-    })
-    .await?;
-    held.map_err(|error| {
-        if error.downcast_ref::<CurrentGateContention>().is_some()
-            || error
-                .downcast_ref::<collection::SelectionContention>()
-                .is_some()
-        {
-            Box::new(ControlResponse::Retry(ManagementRetry {
-                code: PUBLICATION_BUSY.into(),
-                retry_after_ms: PUBLICATION_BUSY_RETRY_MS,
-            }))
-        } else {
-            refused(SCOPE_UNAVAILABLE)
-        }
-    })
-}
-
-/// The index of the folder is being written or replaced. The same request can
-/// be repeated.
-const PUBLICATION_BUSY: &str = "publication_busy";
-const PUBLICATION_BUSY_RETRY_MS: std::num::NonZeroU64 = std::num::NonZeroU64::new(250).unwrap();
 
 /// A reply that ends the read early. Boxed, because a reply can be large.
 pub(super) type Stopped = Box<ControlResponse>;
@@ -163,7 +130,7 @@ pub(super) async fn response(
     request: LocationTreeRequest,
     context: ReadAttemptContext,
 ) -> ControlResponse {
-    let answer = read(state, &request, &context).await;
+    let answer = Box::pin(read(state, &request, &context)).await;
     // Nothing that was resolved may describe a folder that is no longer
     // readable, so this comes before every other outcome.
     if matches!(
@@ -185,7 +152,7 @@ async fn read(
 ) -> Result<ControlResponse, Stopped> {
     tools_call::require_live(context).map_err(failed)?;
     // `read_context` narrowed the deadline by these limits.
-    request
+    let limits = request
         .limits
         .settle()
         .map_err(|code| refused(code.code()))?;
@@ -195,136 +162,335 @@ async fn read(
             .map_err(stopped)
     })
     .await?;
-    let defaults;
-    let stored = match &request.base {
-        EvidenceBase::Named { .. } => None,
-        EvidenceBase::Workspace { path } => {
-            defaults = within(context, async {
-                open_reads::load_workspace_defaults(state, listing.namespace)
-                    .await
-                    .map_err(failed)
-            })
-            .await?;
-            defaults.matching(path)
+    let revision = listing.revision.ok_or_else(|| refused(SCOPE_UNAVAILABLE))?;
+    // The catalog is held before any name of it is resolved.
+    let custody = evidence_read::custody(
+        state,
+        context,
+        None,
+        ReadAudience::Owner,
+        listing.namespace,
+        revision,
+    )
+    .map_err(|error| from_evidence(&error))?;
+    let digest = request.digest(&limits).map_err(failed)?;
+    // A resumed request is judged by its token before its base and its
+    // locations: a selection that no longer resolves has changed state.
+    let located = |code: ResolveRefused| match &request.continuation {
+        Some(token) => refused(read_continuation::unresolved(token, &digest).code()),
+        None => refused(code.code.code()),
+    };
+    let base = match within(context, async {
+        evidence_read::choose_base(state, &listing, &request.base)
+            .await
+            .map_err(|error| from_evidence(&error))
+    })
+    .await?
+    {
+        Ok(base) => base,
+        Err(code) => return Err(located(code)),
+    };
+    let selection = ReadSelection {
+        listing: &listing,
+        base: &base,
+        within: Within::default(),
+        audience: ReadAudience::Owner,
+        availability: None,
+        request: &request.locations,
+        target: match &request.input.parent {
+            None => Target::Selection,
+            Some(parent) => Target::Directory {
+                folder: parent.folder.as_deref(),
+                path: &parent.path,
+            },
+        },
+    };
+    let mut evaluated = evidence_read::Evaluated::default();
+    let proved = evidence_read::prove(
+        state,
+        context,
+        &custody,
+        &selection,
+        airk_core::usage::ClientFamily::Cli,
+        &mut evaluated,
+    )
+    .await
+    .map_err(|error| from_evidence(&error))?;
+    let outcome = match proved {
+        Ok(proved) => {
+            let page = page(
+                state,
+                request,
+                &limits,
+                digest,
+                context,
+                proved,
+                &mut evaluated,
+            );
+            Box::pin(page).await
+        }
+        // A folder that could not start leaves the selection undecided.
+        Err(Unresolved::Selection(missing) | Unresolved::Location(missing))
+            if evaluated.exhausted()
+                && (request.continuation.is_some()
+                    || missing.code == EvidenceRefused::ScopedReadUnavailable) =>
+        {
+            Err(refused(WORKER_START_EXHAUSTED))
+        }
+        // What is missing may be in a folder that did not answer.
+        Err(_) if evaluated.silent() && request.continuation.is_some() => {
+            Err(refused(SCOPE_UNAVAILABLE))
+        }
+        // A place that is missing where nothing is published may appear with
+        // the first publication, so its absence is not reported.
+        Err(Unresolved::Selection(missing))
+            if missing.code == EvidenceRefused::LocationNotFound
+                && evaluated.unpublished()
+                && request.continuation.is_none() =>
+        {
+            Err(refused(SCOPE_UNAVAILABLE))
+        }
+        Err(Unresolved::Selection(refused) | Unresolved::Location(refused)) => {
+            Err(located(refused))
         }
     };
-    let folder =
-        location_tree_base::one_folder(&listing, &request.base, stored).map_err(refused)?;
-    let revision = listing.revision.ok_or_else(|| refused(SCOPE_UNAVAILABLE))?;
-    let member = request.member(&listing, folder).map_err(tree_failure)?;
+    // A resumed read whose publications moved is stale. Nothing else describes
+    // a folder that answered from two of them.
+    if evaluated.mixed && request.continuation.is_none() {
+        return Err(refused(SCOPE_UNAVAILABLE));
+    }
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    evidence_read::delivery_gate::hold(evidence_read::delivery_gate::Step::Tree, context)
+        .await
+        .map_err(|error| from_evidence(&error))?;
+    outcome
+}
 
-    let identity = agent_plane::open_scope_identity(listing.namespace, revision, &[folder.id])
-        .map_err(failed)?;
-    let nonce =
-        || airk_kernel::service_broker::new_instance_id().map_err(|error| failed(error.into()));
-    // The owner's custody, until the context ends.
-    let owner = SelectionScopeRef {
-        owner: SelectionOwnerKind::Admin,
-        scope_identity: identity,
-        catalog_revision: revision,
-        service_instance: state.instance,
-        grant_nonce: nonce()?,
+/// The page of a selection that resolved. Each selected folder answers its own
+/// part, from what the parts before it left over.
+async fn page(
+    state: &Arc<State>,
+    request: &LocationTreeRequest,
+    limits: &read_continuation::ReadLimits,
+    digest: Sha256Digest,
+    context: &ReadAttemptContext,
+    proved: evidence_read::Proved,
+    evaluated: &mut evidence_read::Evaluated,
+) -> Result<ControlResponse, Stopped> {
+    let evidence_read::Proved {
+        resolution,
+        proofs,
+        worker,
+        reading: _reading,
+    } = proved;
+    let parent = resolution.target();
+    // What lies below one directory is read from its folder alone.
+    let reads: Vec<&ResolvedRead> = match &parent {
+        Some((read, _)) => vec![*read],
+        None => resolution.members.iter().collect(),
     };
-    context
-        .retain_lifetime_guard(Arc::new(lease(state, &owner)?))
-        .map_err(failed)?;
-    let delivery =
-        source_delivery::retain(state, context, owner).map_err(|_| refused(SCOPE_UNAVAILABLE))?;
-    // The worker reads for the owner, under a lease that the owner's custody
-    // backs: an edit of agent availability leaves it, and it ends with its
-    // answer or with the owner's custody.
-    let reader = SelectionScopeRef {
-        owner: SelectionOwnerKind::Agent,
-        grant_nonce: nonce()?,
-        ..owner
+    let parent = parent.map(|(_, at)| at);
+    let scope = resolution.scope.digest().map_err(failed)?;
+    let selection = resolution.shown();
+    let proved = proofs.publications();
+    let mut tree = TreeRead {
+        label: &resolution.label,
+        selection: &selection,
+        scope,
+        proved: &proved,
+        unproved: &resolution.unproved,
+        located: parent.is_some()
+            || request.locations.include.is_some()
+            || !request.locations.exclude.is_empty(),
+        undecided: false,
+        mixed: false,
+        request: digest,
+        continuation: request.continuation.as_deref(),
+        limit: request.input.limit,
+        max_bytes: limits.max_bytes,
     };
-    let reading = owner_read(state, &reader, &owner)?;
-    let (backend, registration) = within(context, async {
+    // Access is held from here on; only now are the token's fields read.
+    let position = tree.position().map_err(|code| refused(code.code()))?;
+
+    let mut cursor = TreeCursor::new(position, request.input.limit);
+    let mut answers = Vec::with_capacity(reads.len());
+    let mut lost = None;
+    for (done, read) in reads.iter().enumerate() {
+        let share = cursor.next();
+        let member = LocationTreeMember {
+            index_id: read.index.id,
+            roots: read.roots.clone(),
+            include: read
+                .member
+                .arms
+                .iter()
+                .map(|arm| arm.include.clone())
+                .collect(),
+            exclude: read.member.exclude.clone(),
+            required: read
+                .included
+                .iter()
+                .chain(&read.excluded)
+                .cloned()
+                .collect(),
+            repositories: read.repositories.clone(),
+            parent: parent.cloned(),
+            depth: request.input.depth,
+            repositories_only: request.input.repositories_only,
+            position: share.position,
+            limit: share.limit,
+            max_bytes: limits.max_bytes,
+            directories: share.directories,
+            gaps: share.gaps,
+        };
+        // Each folder may use its share of the time that is left, so a slow
+        // one leaves the others room to answer.
+        let now = Instant::now();
+        let time = context.deadline().saturating_duration_since(now)
+            / u32::try_from(reads.len() - done).unwrap_or(u32::MAX);
+        let answer = part(
+            state,
+            (worker.reader, worker.namespace, scope),
+            read,
+            member,
+            context,
+            now + time,
+        )
+        .await?;
+        let reply = match answer {
+            Ok(reply) => {
+                let published = match &reply {
+                    LocationTreeMemberReply::Page(page) => {
+                        cursor.take(page);
+                        Some(page.revision)
+                    }
+                    LocationTreeMemberReply::Refused { revision, .. } => Some(*revision),
+                    LocationTreeMemberReply::Unpublished => None,
+                };
+                evaluated.add(read.index.id, Ok(published));
+                Some(reply)
+            }
+            Err(error) => {
+                let silence = match error.downcast_ref() {
+                    Some(ConnectionSetupPending::RestartExhausted) => Silence::Exhausted,
+                    _ => Silence::Lost,
+                };
+                evaluated.add(read.index.id, Err(silence));
+                lost = Some(error);
+                None
+            }
+        };
+        answers.push(TreeAnswer {
+            index_id: read.index.id,
+            name: read.index.name.clone(),
+            reply,
+        });
+    }
+    // A fault of every folder is this read's fault, never an empty tree.
+    if answers.iter().all(|answer| answer.reply.is_none())
+        && let Some(error) = lost
+    {
+        if evaluated.exhausted() {
+            return Err(refused(WORKER_START_EXHAUSTED));
+        }
+        return Err(failed(error));
+    }
+    tree.undecided = evaluated.silent();
+    tree.mixed = evaluated.mixed;
+    let published = answers.iter().any(|answer| {
+        matches!(
+            answer.reply,
+            Some(LocationTreeMemberReply::Page(_) | LocationTreeMemberReply::Refused { .. })
+        )
+    });
+    tree.reply(answers)
+        .map(|reply| ControlResponse::LocationTree {
+            reply: Box::new(reply),
+        })
+        .map_err(|error| match error.downcast_ref() {
+            // Missing only because nothing is published yet.
+            Some(TreeRefused::LocationNotFound) if !published => refused(SCOPE_UNAVAILABLE),
+            _ => tree_failure(error),
+        })
+}
+
+/// One folder's part, through a session that holds exactly its selection. The
+/// inner error is a folder that could not answer.
+async fn part(
+    state: &Arc<State>,
+    (reader, namespace, scope): (SelectionScopeRef, Incarnation, Sha256Digest),
+    read: &ResolvedRead,
+    member: LocationTreeMember,
+    context: &ReadAttemptContext,
+    deadline: Instant,
+) -> Result<Result<LocationTreeMemberReply>, Stopped> {
+    let (backend, _) = within(context, async {
         tools_call::open_folder_session(
             state,
             reader,
-            listing.namespace,
-            folder.id,
+            namespace,
+            read.index.id,
+            Some((read.base.clone(), scope)),
             airk_core::usage::ClientFamily::Cli,
         )
         .await
         .map_err(stopped)
     })
     .await?;
-    let answer = backend.location_tree(member.clone(), context.clone()).await;
+    let answer = backend
+        .location_tree(member, context.narrowed(deadline))
+        .await;
     // Releasing the session is part of the read, so it has the same deadline.
     let answer = within(context, async {
-        tools_call::released(backend.as_ref(), answer)
-            .await
-            .map_err(|error| {
-                if error.is::<airk_core::scoped_reads::ScopeReadRefused>() {
-                    refused(SCOPE_UNAVAILABLE)
-                } else {
-                    failed(error)
-                }
-            })
+        match tools_call::released(backend.as_ref(), answer).await {
+            Err(error) if error.is::<airk_core::scoped_reads::ScopeReadRefused>() => {
+                Err(refused(SCOPE_UNAVAILABLE))
+            }
+            answer => Ok(answer),
+        }
     })
     .await?;
-    drop(reading);
-    match member_reply(answer)? {
-        LocationTreeMemberReply::Refused(code) => Err(refused(code.code())),
-        LocationTreeMemberReply::Page(page) => {
-            // The page is transmitted only from the publication it was read
-            // from, held until the last byte.
-            let custody = hold_publication(context, &registration).await?;
-            delivery
-                .pin(source_delivery::PublicationPin {
-                    revision: page.revision,
-                    deadline: context.deadline(),
-                    custody: Box::new(custody),
-                })
-                .map_err(|_| refused(SCOPE_UNAVAILABLE))?;
-            Ok(ControlResponse::LocationTree {
-                reply: Box::new(member.reply(&folder.name, page).map_err(failed)?),
-            })
+    Ok(match answer {
+        Ok(value) => member_reply(value)?,
+        Err(error) => Err(error),
+    })
+}
+
+/// A refusal of the shared executor on this method's own reply: a busy
+/// service or publication keeps its retry, and anything else is its code.
+fn from_evidence(error: &EvidenceReadError) -> Stopped {
+    match error.retry_after_ms.and_then(std::num::NonZeroU64::new) {
+        Some(retry_after_ms) if error.retryable => {
+            Box::new(ControlResponse::Retry(ManagementRetry {
+                code: error.code.clone(),
+                retry_after_ms,
+            }))
         }
+        _ => refused(&error.code),
     }
 }
 
-/// A refusal of the typed spelling, or a fault of this service.
+/// A refusal of the page, or a fault of this service.
 fn tree_failure(error: anyhow::Error) -> Stopped {
-    match error.downcast::<location_tree::TreeRefused>() {
+    match error.downcast::<TreeRefused>() {
         Ok(code) => refused(code.code()),
         Err(error) => failed(error),
     }
 }
 
-/// The worker's typed answer. Anything else is a setup refusal envelope, which
-/// was made before the worker read any evidence.
-fn member_reply(value: Value) -> Result<LocationTreeMemberReply, Stopped> {
+/// The worker's typed answer, or what its envelope says instead.
+fn member_reply(value: Value) -> Result<Result<LocationTreeMemberReply>, Stopped> {
     if value.get("state").is_some() {
         return serde_json::from_value(value)
             .context("invalid native location tree reply")
+            .map(Ok)
             .map_err(failed);
     }
-    let body = value
-        .pointer("/content/0/text")
-        .and_then(Value::as_str)
-        .and_then(|text| serde_json::from_str::<Value>(text).ok());
-    let error = value
-        .pointer("/structuredContent/error")
-        .or_else(|| body.as_ref()?.get("error"));
-    let (Some(error), true) = (
-        error,
-        error.is_some_and(|error| error["retryable"] == Value::Bool(true)),
-    ) else {
-        return Err(refused(SCOPE_UNAVAILABLE));
-    };
-    Err(match error["code"].as_str() {
-        Some(code) => Box::new(ControlResponse::Retry(ManagementRetry {
-            code: code.into(),
-            retry_after_ms: error["retry_after_ms"]
-                .as_u64()
-                .and_then(std::num::NonZeroU64::new)
-                .unwrap_or(REGISTRY_BUSY_RETRY_MS),
-        })),
-        None => refused(SCOPE_UNAVAILABLE),
-    })
+    match evidence_read::envelope(&value) {
+        Envelope::Exhausted => Ok(Err(ConnectionSetupPending::RestartExhausted.into())),
+        Envelope::Retry(busy) => Err(Box::new(ControlResponse::Retry(busy))),
+        Envelope::Unavailable => Err(refused(SCOPE_UNAVAILABLE)),
+    }
 }
 
 #[cfg(test)]

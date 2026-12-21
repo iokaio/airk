@@ -9,7 +9,7 @@ use airk_core::{
     references::{
         ReferenceCoverage, ReferenceFileSummary, ReferenceOptions, ReferenceOrder, ReferencePage,
     },
-    search_filters::{EvidenceKind, evidence_kind},
+    result_page::ResultCategory,
 };
 use airk_store::current::lexical::LexicalReferencePosition;
 use anyhow::{Context, Result, ensure};
@@ -383,6 +383,14 @@ fn summaries(hits: &[Hit]) -> Result<(Vec<ReferenceFileSummary>, bool)> {
     Ok((result, false))
 }
 
+/// `code_first` puts tests with the code they are written in.
+fn is_code(artifact: &Artifact) -> bool {
+    matches!(
+        ResultCategory::of(&artifact.path, &artifact.language),
+        ResultCategory::Code | ResultCategory::Tests
+    )
+}
+
 /// Use complete bounded metadata selectors before FTS LIMIT when possible. A
 /// capped roster must never become an allowlist: fall back to resumable
 /// candidate filtering rather than silently dropping paths beyond that cap.
@@ -395,10 +403,7 @@ fn selected_paths(
         return Ok(None);
     }
     let deadline = Instant::now() + Duration::from_millis(25);
-    let lookup = options.filters.language.as_deref().map_or(
-        airk_store::current::postings::Lookup::Files,
-        airk_store::current::postings::Lookup::Language,
-    );
+    let lookup = current::language_lookup(&options.filters);
     let mut after = None;
     let mut scanned = 0;
     let mut bytes = 2usize;
@@ -418,10 +423,8 @@ fn selected_paths(
                 .artifact(&path)?
                 .context("reference filter path missing")?;
             if options.filters.matches(&artifact) {
-                let phase = usize::from(
-                    options.order == ReferenceOrder::CodeFirst
-                        && evidence_kind(&artifact) != EvidenceKind::Code,
-                );
+                let phase =
+                    usize::from(options.order == ReferenceOrder::CodeFirst && !is_code(&artifact));
                 selected[phase].insert(path);
             }
         }
@@ -452,7 +455,6 @@ impl Kernel {
                 && name.chars().all(|c| c.is_alphanumeric() || c == '_'),
             "reference name must be a single identifier"
         );
-        options.filters.validate()?;
         let read = self.current_reader()?;
         let publication = current::runtime::envelope(&read)?;
         let binding = airk_core::discovery::binding(
@@ -559,7 +561,7 @@ impl Kernel {
                 let entry = read
                     .artifact(path)?
                     .context("reference candidate missing from current index")?;
-                let is_code = evidence_kind(&entry) == EvidenceKind::Code;
+                let is_code = is_code(&entry);
                 if !options.filters.matches(&entry)
                     || (options.order == ReferenceOrder::CodeFirst
                         && (position.phase == 0) != is_code)

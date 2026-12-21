@@ -37,17 +37,14 @@ use super::render::{
 };
 use super::search::{self, SearchCompleteness};
 use super::text::{LiveSpan, StructuralSpans, TextFormat, markup_spans};
-use super::{
-    Context, HookReason, HookReply, Wording, admit_after_read, generated, read_within, tool_reply,
-};
+use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated, read_within};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
 use airk_core::agent_assist::{
     hook::{Observation, line_sha256},
     settings::AssistSettings,
-    tools::{FIND_SCHEMA, Live},
+    tools::{FindKind, Live},
 };
 use airk_core::identity::framed_digest;
-use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -1150,13 +1147,12 @@ fn render(
 
 /// Current embedding-page candidates from a complete, scoped index reply.
 pub(super) fn indexed_pages(
-    reply: Value,
+    typed: search::FindReply,
     read: &str,
     limit: usize,
     accepts_page: impl Fn(&str) -> bool,
     scan: &ScanBudget<'_>,
 ) -> Option<Vec<String>> {
-    let typed = search::decode_reply(reply)?;
     let SearchCompleteness::Complete(found) = search::classify(&typed, SEARCH_LIMIT) else {
         return None;
     };
@@ -1282,20 +1278,13 @@ async fn resolve_after_read(
     // An SVG's caption source is a Markdown file that embeds it; the index finds them by name.
     let embedding = if is_svg(&read) {
         let name = read.rsplit('/').next().unwrap_or(&read).to_owned();
-        let mut arguments = Map::new();
-        arguments.insert("query".into(), json!(name));
-        arguments.insert("kind".into(), json!("text"));
-        arguments.insert("limit".into(), json!(SEARCH_LIMIT));
-        if let Some(profile) = &cx.profile {
-            arguments.insert("assist_profile".into(), json!(profile));
-        }
-        arguments.insert("assist_hook".into(), json!(false));
+        let arguments = search::find_arguments(&name, FindKind::Text, SEARCH_LIMIT);
         let remaining = cutoff.saturating_duration_since(Instant::now());
         let Ok(Some(response)) = job
             .search(Box::pin(read_within(
                 cx,
                 index,
-                "airk_find_code",
+                search::TOOL,
                 arguments,
                 remaining,
             )))
@@ -1303,7 +1292,7 @@ async fn resolve_after_read(
         else {
             return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
         };
-        let Some(reply) = tool_reply(&response, FIND_SCHEMA) else {
+        let Some(reply) = search::find_reply(&response, &name) else {
             return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
         };
         Some(reply)

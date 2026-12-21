@@ -10,7 +10,7 @@ use super::proposals;
 use super::render::{
     CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
 };
-use super::search::{SearchCompleteness, classify, decode_reply};
+use super::search::{FindReply, SearchCompleteness, classify};
 use super::text::{OperandKind, TextFormat, structural_spans};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::{
@@ -20,7 +20,6 @@ use airk_core::agent_assist::{
     tools::{FindKind, Live, Outcome},
 };
 use airk_core::identity::framed_digest;
-use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -480,8 +479,7 @@ fn plan_bounded(root: &Path, returned: &[Observation], budget: &ScanBudget<'_>) 
     })
 }
 
-fn docs_of(reply: Value, id: &str, budget: &ScanBudget<'_>) -> Option<BTreeSet<String>> {
-    let reply = decode_reply(reply)?;
+fn docs_of(reply: FindReply, id: &str, budget: &ScanBudget<'_>) -> Option<BTreeSet<String>> {
     let SearchCompleteness::Complete(proof) = classify(&reply, SEARCH_LIMIT) else {
         return None;
     };
@@ -491,11 +489,7 @@ fn docs_of(reply: Value, id: &str, budget: &ScanBudget<'_>) -> Option<BTreeSet<S
     } else {
         Outcome::Found
     };
-    if reply.query != id
-        || reply.kind != Some(FindKind::Text)
-        || reply.outcome != expected
-        || !reply.changed.is_empty()
-    {
+    if reply.query != id || reply.outcome != expected || !reply.changed.is_empty() {
         return None;
     }
     let mut documents = BTreeSet::new();
@@ -665,7 +659,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
                 cx,
                 index,
                 id,
-                "text",
+                FindKind::Text,
                 SEARCH_LIMIT,
                 cutoff,
             )))

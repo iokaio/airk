@@ -100,6 +100,7 @@ fn input(source: SourceObservation) -> FreshnessInput {
         index_id: None,
         now_unix_ms: NOW,
         publication: Some(token(5)),
+        superseded: false,
         sources: Some(job(90)),
         reconciliation: Some(proof(5)),
         source: Some(source),
@@ -591,6 +592,30 @@ fn a_reconciliation_proves_only_its_own_publication_and_sources() {
     expect(&silent, State::Unknown, Some(Reason::EvidenceUnavailable));
 }
 
+/// The sample and the record can still agree on a publication that is no longer
+/// the selected one. Only a running scan says more than that.
+#[test]
+fn a_superseded_publication_is_never_current() {
+    let superseded = |source| FreshnessInput {
+        superseded: true,
+        ..input(source)
+    };
+    let interrupted = Some(Reason::ReconciliationInterrupted);
+    expect(&input(watched()), State::Current, None);
+    expect(&superseded(watched()), State::Unknown, interrupted);
+    let mut changed = watched();
+    changed.reading.as_mut().expect("a reading").mark.changes += 1;
+    expect(&input(changed.clone()), State::ChangesDetected, None);
+    expect(&superseded(changed), State::Unknown, interrupted);
+    let mut running = watched();
+    running.active = Some(RefreshJob {
+        job_id: job(2),
+        processed: 0,
+        total: None,
+    });
+    expect(&superseded(running), State::Refreshing, None);
+}
+
 #[test]
 fn an_old_sample_reports_facts_and_supports_nothing() {
     let old = |source| FreshnessInput {
@@ -833,4 +858,58 @@ fn the_scanned_roots_are_digested_once_in_any_order() {
         scanned_roots_digest(vec![first]).to_string(),
         "408cbf443313a1b3f7271250a28b1dfc531439f5bdf9f78ed770f5fcc42df506"
     );
+}
+
+/// B7: a narrowed read keeps only `current` and its date; every count, job,
+/// failure and reason of the whole folder is dropped.
+#[test]
+fn a_narrowed_read_keeps_only_current_and_its_date() {
+    let index_id = Some(crate::index_catalog::IndexId::from_identity(
+        Incarnation::from_bytes([9; 16]),
+    ));
+    let folder = |state, reason| FolderFreshness {
+        index_id,
+        describes: FreshnessCoverage::Folder,
+        state,
+        reason,
+        checked_unix_ms: COMPLETED,
+        last_reconciled_unix_ms: Some(COMPLETED),
+        changes: Some(3),
+        job: Some(RefreshJob {
+            job_id: job(1),
+            processed: 1,
+            total: Some(2),
+        }),
+        failure: Some(FailureCode::RefreshFailed),
+    };
+    assert_eq!(
+        folder(State::Current, Some(Reason::Polled)).narrowed(NOW),
+        FolderFreshness {
+            index_id,
+            describes: FreshnessCoverage::Selection,
+            state: State::Current,
+            reason: None,
+            checked_unix_ms: COMPLETED,
+            last_reconciled_unix_ms: Some(COMPLETED),
+            changes: None,
+            job: None,
+            failure: None,
+        }
+    );
+    for state in [State::ChangesDetected, State::Refreshing, State::Unknown] {
+        assert_eq!(
+            folder(state, Some(Reason::WatchGap)).narrowed(NOW),
+            FolderFreshness {
+                index_id,
+                describes: FreshnessCoverage::Selection,
+                state: State::Unknown,
+                reason: Some(Reason::EvidenceUnavailable),
+                checked_unix_ms: NOW,
+                last_reconciled_unix_ms: None,
+                changes: None,
+                job: None,
+                failure: None,
+            }
+        );
+    }
 }

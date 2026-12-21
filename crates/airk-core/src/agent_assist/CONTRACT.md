@@ -432,35 +432,38 @@ section 6.10, "The session map" and "Map size").
   same map to the CLI (`airk tools call airk_session_map`); it is not
   on MCP (A13).
 
-## Decision A9: the `find_code` reply, `airk.agent.find/1`
+## Decision A9: the `find_code` reply, `airk.agent.find/2`
 
-Recorded 28 November 2026 for Phase 4 (plan section 10.4), before code; the
-names and schemas are the accepted answer to question 23 of section 6.10.
-Shapes: `airk-core/src/agent_assist/tools.rs`; lookup:
-`airk-kernel/src/agent_assist/find.rs`.
+Recorded 28 November 2026 for Phase 4 (plan section 10.4). Version 2 replaced
+version 1 in Trim T07 (contract row 16 of
+`docs/campaigns/trim/t06-t11-read-contract.md`). Nothing produces or reads
+version 1 in the service, the hooks or the CLI; only the Workbench search view
+still decodes it, until T12 replaces that view.
 
 Input, `FindRequest`: `query` (a name, a dotted or `::` name, or a phrase; 1 to
 512 bytes, no NUL), optional `kind` (`definition`, `uses`, `text`), optional
-`path` (an indexed path prefix, never absolute), optional `limit` (1 to 32,
-default 8) and `detail` (default false). Without `kind` the order is
-definitions first, then uses, then text. A phrase (anything that is not one
-name) is searched as text only.
+`path` (an indexed file or folder, matched by whole path components, never
+absolute), optional `limit` (1 to 32, default 8) and `detail` (default false).
+A continuing call also sends `continuation` and may send `context`, both from
+the previous reply. `max_bytes` bounds the reply.
 
-Output, `FindReply`:
+Output: `schema` and one `EvidenceReadReply` of a search
+(`airk-core/src/evidence_read.rs`), produced by the service's one executor:
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | `airk.agent.find/1` |
-| `query`, `kind` | The input, echoed (`kind` absent when the default order was used) |
-| `revision` | The index revision the reply describes (`airk-r1:...`) |
-| `outcome` | `found`, `nothing_found` or `not_indexed` (the `path` filter names nothing indexed); all three are answers, not failures |
-| `results` | At most `limit` locations, each with `path`, `line`, `kind` (what matched), `role` (the file's role, decision A2), `name` and `range` of the enclosing definition when one is indexed, and `live` (`current` or `moved`). A definition also carries `uses` (how many places the lexical index finds the name, other than its own definitions), up to 3 `first_uses` (`path:line`) and up to 3 covering test files (`tests`, from `covering_tests`) |
-| `total` | Every location found before the cut; `total > results.len()` is a visible cut |
-| `dropped` | Locations left out because live confirmation could not confirm them |
-| `changed` | Cited files whose live bytes differ from the indexed ones |
-| `limit_reached` | `time` or `size` when a bound stopped the work; absent otherwise |
+| `schema` | `airk.agent.find/2` |
+| `status` | The scope, the folders read at which revisions, coverage with its gaps, and freshness |
+| `result.output.results` | At most `limit` results, each with `at` (index, source root, path within it), `path` (the indexed spelling), `revision`, `content_hash`, `category`, `hit`, and when known `text`, `definition`, `verification` and `citation` |
+| `result.output.total` | The number of results, exact or at least |
+| `result.output.filtered` | Present when filters hid matches |
+| `continuation` | The token of the next page, absent on the last |
+| `context` | The scope digest and the publications this page describes |
 
-`detail` adds each definition's `syntax_kind` and `signature` when indexed.
+`detail` adds each definition's `syntax_kind` and `signature` when indexed. An
+empty result is a success. The version 1 fields `uses`, `first_uses`, `tests`,
+`live`, `dropped`, `changed` and `settings` have no successor. The query is not
+echoed.
 
 ## Decision A10: the `related_code` reply, `airk.agent.related/1`
 
@@ -493,8 +496,9 @@ Rules for both tools:
   location is re-located by its first indexed line, else by its name, nearest
   the indexed line: found is `moved` with the shifted range; not found, a
   missing file, or a file that cannot be read is dropped and counted.
-- **Short by default.** A concise reply is at most 8 KiB of JSON for
-  `find_code` and 12 KiB for `related_code`; `detail` raises both to 32 KiB.
+- **Short by default.** A concise `related_code` reply is at most 12 KiB of
+  JSON; `detail` raises it to 32 KiB. A `find_code` reply is fitted to its
+  byte limit by the evidence executor.
   Entries are cut from the end and the cut is stated.
 - Scope is the connection's; a path outside it is refused as for every read.
   Built from index structure only: no passage text is returned.
@@ -503,14 +507,16 @@ Rules for both tools:
 
 ### Workbench combined reads
 
-The A9 and A10 single-index reply schemas retain their established fields.
+This section describes `related_code`, until T11 replaces it. Find runs on the
+evidence executor and has no combined composition. The A10 single-index reply
+schema retains its established fields.
 The combined agent-code path captures its additional provenance during the
 same native read. It uses the authenticated revision and source projection
 for that read and preserves the original indexed range before live
 relocation. A live range describes the working file. A source mismatch,
 missing file or incomplete check remains visible through the native
 `changed`, `dropped`, limit and error fields and combined member
-coverage. Supporting first-use, test and target references remain indexed
+coverage. Supporting test and target references remain indexed
 unless they have their own live observation. The full native payload stays
 available in its own member result.
 
@@ -523,7 +529,9 @@ document changes.
 
 ## Decision A11: time limits and typed errors
 
-- `find_code` works for at most 5 s; `related_code` for 15 s, or the caller's
+- `find_code` has the time limit of the evidence executor and refuses with its
+  typed error (`EvidenceReadError`); the rest of this decision is about
+  `related_code`. It works for at most 15 s, or the caller's
   `deadline_ms` up to 30 s (section 6.10, "Time limits"). At the limit the
   reply holds what was found, with `limit_reached: time`. A late reply is
   never padded with unconfirmed locations.
@@ -684,11 +692,12 @@ before loading document text. In a multi-index scope admit the unique
 matching indexed document. An ambiguous match asks the caller to retry
 with `index`. A selector outside the admitted selection is `scope_refused`, whether or not the file exists. Enforce the
 virtual path and original source root restrictions and make no
-out-of-scope existence checks. Pin the current publication across native
-reads. Confirm the live source digest using the native guarded
-verification, without relocation, and recheck publication, authority
-and source freshness before delivering text. An edited or missing live
-file cannot yield old text. The operation is read-only.
+out-of-scope existence checks. Pin one publication across native reads.
+The reply answers from that publication and names it in `revision`. A
+publication that is committed during the read does not end it. Confirm the live
+source digest using the native guarded verification, without relocation, and
+recheck authority and the saved file before delivering text. An edited or
+missing live file cannot yield old text. The operation is read-only.
 
 The tokenless same-user loopback returns the bounded indexed document
 text under the same admission as the other MCP agent tools. Workbench
@@ -724,6 +733,21 @@ same caller. The caller cannot reach another index, path, publication or scope,
 select hidden cells in a range, read a changed source or exceed a budget, because
 every page goes through the same admission and checks as a first request. A
 position outside the reply is `invalid_input`.
+
+The service's one evidence executor runs this read since Trim T07. It decides
+the selection, the folder that holds `path` and every refusal below that is
+about scope, freshness or the page token, and returns them as its typed
+`EvidenceReadError` (`invalid_arguments`, `scoped_read_unavailable`,
+`stale_continuation`, `continuation_invalid`, `read_attempt_expired`). The codes
+in this table are the kernel's reasons for one document; the executor passes on
+those that reach it, and names a code file `use_file_tools`.
+
+In that executor a continuation is bound to the digest of the whole request and
+to the scope digest, not to a grant. An unchanged request therefore continues
+after a reconnect, and a changed selector, limit, `detail`, scope or publication
+refuses it. Every page also holds to the bytes that the service leaves for it
+(`payload_bytes`), which may be less than the caps above. A page that cannot
+deliver anything new is refused with `invalid_input` and issues no token.
 
 Refusals use the A11 `{"error":{"code","message"}}` tool-error form, with
 stable messages that disclose no other source roots or file content.
@@ -873,7 +897,7 @@ the supported inputs in transient session working state for relevant checks
 and clears previous clues at the next prompt. The state file and hook traces
 omit prompt clues.
 
-**Receipts.** Every hook reply, `find_code`, `related_code`,
+**Receipts.** Every hook reply, `related_code`,
 `covering_tests` and session map reply carries `settings`
 (`SettingsStamp`: profile, 16-hex digest of the values in force, trace label).
 With `trace.level` on, each hook event appends one JSON line to

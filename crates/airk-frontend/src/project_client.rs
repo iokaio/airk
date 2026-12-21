@@ -596,6 +596,7 @@ impl Connection {
             &request,
             airk_mcp::local::NativeRead::AgentCode(_)
                 | airk_mcp::local::NativeRead::LocationTree(_)
+                | airk_mcp::local::NativeRead::EvidenceRead(_)
                 | airk_mcp::local::NativeRead::SourceProjection { .. }
                 | airk_mcp::local::NativeRead::VerifyProjection { .. }
         ) {
@@ -1215,6 +1216,18 @@ impl Backend {
     ) -> airk_mcp::remote::RemoteFuture<'_> {
         self.call_native_with_context(
             airk_core::native_reads::NativeRead::LocationTree(Box::new(member)),
+            context,
+        )
+    }
+    /// One member of an evidence read in this session's one folder. The
+    /// worker answers with an EvidenceMemberReply, or a setup refusal envelope.
+    pub fn evidence_member(
+        &self,
+        member: airk_core::evidence_read::EvidenceMember,
+        context: airk_mcp::read_attempt::ReadAttemptContext,
+    ) -> airk_mcp::remote::RemoteFuture<'_> {
+        self.call_native_with_context(
+            airk_core::native_reads::NativeRead::EvidenceRead(Box::new(member)),
             context,
         )
     }

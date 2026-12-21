@@ -586,11 +586,10 @@ async fn query(mut stream: Stream, state: Arc<State>) -> Result<()> {
             // The permit and revision materialization survive transport cancellation.
             let native_read = request.native.is_some();
             // An Answer reply needs the Answer frame (change-log entry 53).
-            let reply_frame = if native_read {
-                MAX_FRAME_BYTES
-            } else {
-                airk_core::service::query_reply_frame(&request.tool)
-            };
+            let reply_frame = request.native.as_ref().map_or_else(
+                || airk_core::service::query_reply_frame(&request.tool),
+                airk_core::service::native_reply_frame,
+            );
             let response = match tokio::time::timeout_at(query_deadline, async {
                 match request.native {
                     Some(native) => match &read_context {

@@ -787,60 +787,6 @@ fn nonhistorical_tombstone_cannot_adopt_inactive_backfill_finalization() -> Resu
 }
 
 #[test]
-fn schema_eleven_configuration_claim_and_completion_never_query_catalog_tables() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let base = root.path().canonicalize()?;
-    let control = base.join("control");
-    std::fs::create_dir(&control)?;
-    std::fs::create_dir(base.join("source"))?;
-    let mut registry = ServiceRegistry::open(&control, Incarnation::from_bytes([111; 16]))?;
-    let registration = ProjectRegistration::new(
-        base.join("source").to_str().unwrap().into(),
-        base.join("data").to_str().unwrap().into(),
-        "legacy-configure".into(),
-    )?;
-    registry.register(&registration)?;
-    let tables: u32 = registry.connection.query_row(
-        "SELECT count(*) FROM sqlite_schema WHERE name='index_operation_receipts'",
-        [],
-        |row| row.get(0),
-    )?;
-    assert_eq!(
-        tables, 0,
-        "regression requires the actual legacy physical format"
-    );
-    let (namespace, epoch) = registry.request_epoch()?;
-    let request = ConfigurationRequest {
-        prepare: false,
-        incarnation: namespace,
-        settings: registration.binding,
-        configuration: ProjectConfiguration::Usage {
-            mode: airk_core::usage::RecordingMode::Disabled,
-        },
-    };
-    let job = registry.enqueue_configuration(
-        registration.binding,
-        Incarnation::from_bytes([112; 16]),
-        &RequestKey {
-            namespace,
-            epoch,
-            nonce: Incarnation::from_bytes([113; 16]),
-        },
-        &request,
-        Sha256Digest::from_bytes([114; 32]),
-    )?;
-    let mut lease = ProjectLease::acquire(&control, registration.binding)?;
-    registry.admit_worker(&mut lease)?;
-    assert!(registry.claim_job_id(&lease, job.id)?.is_some());
-    assert!(registry.catalog_source_work(&lease, job.id)?.is_none());
-    let result = serde_json::json!({"legacy_configuration_applied": true});
-    registry.record_configuration_result(&lease, job.id, &result)?;
-    registry.complete_job(&lease, job.id, JobOutcome::Succeeded { revision: None })?;
-    assert_eq!(registry.configuration_result(job.id)?, Some(result));
-    Ok(())
-}
-
-#[test]
 fn source_work_legacy_mode_requires_supported_activated_format_and_owner_admission() -> Result<()> {
     let (_root, registry, request) = fixture_for_authority(0)?;
     let plan = source_plan(&request);

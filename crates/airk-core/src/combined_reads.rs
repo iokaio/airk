@@ -4,9 +4,11 @@ use crate::{
     evidence::RevisionEnvelope,
     identity::{Sha256Digest, framed_digest},
     index_catalog::{
-        GrantedMembership, IndexId, MAX_SELECTION, QueryProjectId, ScopeAtom, SourceRootId,
-        encoded_size, relative_path, unique_bounded,
+        CatalogRevision, IndexId, MAX_SELECTION, QueryProjectId, SourceRootId, encoded_size,
+        relative_path, unique_bounded,
     },
+    location_selection::Location,
+    scoped_reads::{MemberSelection, ReadArm},
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -147,12 +149,12 @@ impl QuerySelection {
     }
 
     /// Resolve an open agent read (U106(d)): every named index is a member
-    /// read whole, one Subtree `""` atom per enabled source, with no Project
-    /// membership. `members` are the native owner's `(index, sources)` read
-    /// at exactly the agent selection's catalog revision, one per named index.
+    /// with no Project membership, reading every enabled root less the agent
+    /// denials. `members` are what the native owner admitted at exactly the
+    /// agent selection's catalog revision, one per named index.
     pub fn resolve_open(
         &self,
-        members: &[(IndexId, Vec<SourceRootId>)],
+        members: &[MemberSelection],
         selection: crate::scoped_reads::ScopeSelectionObservation,
     ) -> Result<ResolvedSelection> {
         self.validate_open()?;
@@ -166,26 +168,26 @@ impl QuerySelection {
             .flatten()
             .copied()
             .collect::<BTreeSet<_>>();
-        let observed = members.iter().map(|(id, _)| *id).collect::<BTreeSet<_>>();
+        let observed = members
+            .iter()
+            .map(|member| member.index_id)
+            .collect::<BTreeSet<_>>();
         ensure!(
             members.len() == observed.len() && named == observed,
             "open members differ from the named indexes"
         );
         let mut resolved = members
             .iter()
-            .map(|(index_id, sources)| {
+            .map(|member| {
                 ensure!(
-                    !sources.is_empty() && sources.len() <= crate::index_catalog::MAX_SOURCE_ROOTS,
+                    member.roots().len() <= crate::index_catalog::MAX_SOURCE_ROOTS,
                     "an open member reads 1 to 17 sources"
                 );
+                member.validate()?;
                 Ok(ResolvedMember {
-                    index_id: *index_id,
+                    index_id: member.index_id,
                     memberships: Vec::new(),
-                    scope: canonical_scope_union(sources.iter().map(|source| ScopeAtom {
-                        source_root_id: *source,
-                        kind: crate::index_catalog::PathScope::Subtree,
-                        path: String::new(),
-                    }))?,
+                    scope: member.clone(),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -204,8 +206,8 @@ impl QuerySelection {
     /// membership-backed indexes retain the precise Project rows used for attribution.
     pub fn resolve_open_members(
         &self,
-        direct: &[(IndexId, Vec<SourceRootId>)],
-        memberships: &[GrantedMembership],
+        direct: &[MemberSelection],
+        memberships: &[GrantedArms],
         selection: crate::scoped_reads::ScopeSelectionObservation,
     ) -> Result<ResolvedSelection> {
         use crate::scoped_reads::SelectionOwnerKind;
@@ -221,7 +223,7 @@ impl QuerySelection {
             return self.resolve_open(direct, selection);
         }
         self.validate()?;
-        let direct_ids: Vec<_> = direct.iter().map(|(id, _)| *id).collect();
+        let direct_ids: Vec<_> = direct.iter().map(|member| member.index_id).collect();
         let mut members = if direct.is_empty() {
             Vec::new()
         } else {
@@ -264,7 +266,7 @@ impl QuerySelection {
     /// A granted Project with no nonempty membership in the observed roster contributes nothing.
     pub fn resolve_observed_memberships(
         &self,
-        memberships: &[GrantedMembership],
+        memberships: &[GrantedArms],
         selection: crate::scoped_reads::ScopeSelectionObservation,
     ) -> Result<ResolvedSelection> {
         self.validate()?;
@@ -273,17 +275,15 @@ impl QuerySelection {
             "selection membership capacity exceeded"
         );
         let mut query = self.clone();
-        query.project_ids.retain(|id| {
-            memberships
-                .iter()
-                .any(|row| row.membership.project_id == *id)
-        });
+        query
+            .project_ids
+            .retain(|id| memberships.iter().any(|row| row.project_id == *id));
         query.resolve_selection(memberships, selection)
     }
 
     pub fn resolve_selection(
         &self,
-        memberships: &[GrantedMembership],
+        memberships: &[GrantedArms],
         selection: crate::scoped_reads::ScopeSelectionObservation,
     ) -> Result<ResolvedSelection> {
         self.validate()?;
@@ -304,16 +304,16 @@ impl QuerySelection {
 
     fn resolve_memberships(
         &self,
-        memberships: &[GrantedMembership],
+        memberships: &[GrantedArms],
     ) -> Result<(Vec<QueryProjectId>, Vec<ResolvedMember>)> {
         let projects = self.project_ids.iter().copied().collect::<BTreeSet<_>>();
-        let mut permitted = BTreeMap::<IndexId, Vec<GrantedMembership>>::new();
+        let mut permitted = BTreeMap::<IndexId, Vec<GrantedArms>>::new();
         let mut seen_projects = BTreeSet::new();
         for membership in memberships {
-            if projects.contains(&membership.membership.project_id) {
-                seen_projects.insert(membership.membership.project_id);
+            if projects.contains(&membership.project_id) {
+                seen_projects.insert(membership.project_id);
                 permitted
-                    .entry(membership.membership.index_id)
+                    .entry(membership.index_id)
                     .or_default()
                     .push(membership.clone());
             }
@@ -332,21 +332,19 @@ impl QuerySelection {
         );
         let mut members = Vec::with_capacity(permitted.len());
         for (index_id, mut memberships) in permitted {
-            memberships.sort_by_key(|member| member.membership.project_id);
+            memberships.sort_by_key(|member| member.project_id);
             let first = &memberships[0];
             ensure!(
                 memberships.iter().all(|member| {
                     member.source_revision == first.source_revision
                         && member.policy_epoch == first.policy_epoch
                         && member.policy_digest == first.policy_digest
+                        && member.exclude == first.exclude
+                        && member.withheld == first.withheld
                 }),
                 "inconsistent shared-index authority"
             );
-            let scope = canonical_scope_union(
-                memberships
-                    .iter()
-                    .flat_map(|member| member.membership.scope.iter().cloned()),
-            )?;
+            let scope = GrantedArms::union(index_id, &memberships)?;
             members.push(ResolvedMember {
                 index_id,
                 memberships,
@@ -413,15 +411,15 @@ impl ResolvedSelection {
         );
         for member in &self.members {
             if agent && member.memberships.is_empty() {
-                // A directly selected index reads whole, without a membership.
+                // A directly selected index reads its enabled roots, less the
+                // agent denials, without a membership.
+                member.scope.validate()?;
                 ensure!(
-                    !member.scope.is_empty()
-                        && member.scope.len() <= crate::index_catalog::MAX_SOURCE_ROOTS
-                        && member.scope.iter().all(|atom| {
-                            atom.kind == crate::index_catalog::PathScope::Subtree
-                                && atom.path.is_empty()
-                        })
-                        && member.scope == canonical_scope_union(member.scope.iter().cloned())?,
+                    member.scope.index_id == member.index_id
+                        && member.scope.roots().len() <= crate::index_catalog::MAX_SOURCE_ROOTS
+                        && member.scope.arms.iter().all(|arm| {
+                            arm.include.at.path.is_empty() && arm.include.repository.is_none()
+                        }),
                     "an open member is not read whole"
                 );
                 continue;
@@ -439,26 +437,21 @@ impl ResolvedSelection {
             );
             let first = &member.memberships[0];
             for membership in &member.memberships {
-                membership.membership.validate()?;
+                membership.validate()?;
                 ensure!(
-                    membership.membership.index_id == member.index_id
+                    membership.index_id == member.index_id
                         && membership.source_revision == first.source_revision
                         && membership.policy_epoch == first.policy_epoch
                         && membership.policy_digest == first.policy_digest
+                        && membership.exclude == first.exclude
+                        && membership.withheld == first.withheld
                         && membership.policy_epoch <= i64::MAX as u64
                         && (membership.policy_epoch == 0) == membership.policy_digest.is_none(),
                     "inconsistent selected member identity"
                 );
             }
             ensure!(
-                member.scope
-                    == canonical_scope_union(
-                        member.memberships.iter().flat_map(|membership| membership
-                            .membership
-                            .scope
-                            .iter()
-                            .cloned())
-                    )?,
+                member.scope == GrantedArms::union(member.index_id, &member.memberships)?,
                 "selected scope differs from membership union"
             );
         }
@@ -467,7 +460,7 @@ impl ResolvedSelection {
     pub fn identity(&self) -> Result<Sha256Digest> {
         self.validate()?;
         Ok(framed_digest(
-            b"airk/combined-selection/1",
+            b"airk/combined-selection/2",
             &[&serde_json::to_vec(self)?],
         ))
     }
@@ -476,66 +469,105 @@ impl ResolvedSelection {
     }
 }
 
+/// One selected group's arms of one folder at its group revision, with the
+/// folder's publication identity, the saved exclusions of the whole folder
+/// and, for an agent, the shared denials, as the native owner admitted them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrantedArms {
+    pub project_id: QueryProjectId,
+    pub index_id: IndexId,
+    pub revision: CatalogRevision,
+    pub arms: Vec<ReadArm>,
+    pub exclude: Vec<Location>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld: Vec<Location>,
+    pub source_revision: CatalogRevision,
+    pub policy_epoch: u64,
+    pub policy_digest: Option<Sha256Digest>,
+}
+
+impl GrantedArms {
+    pub fn validate(&self) -> Result<()> {
+        self.selection().validate()
+    }
+
+    /// What this grant alone reaches.
+    fn selection(&self) -> MemberSelection {
+        MemberSelection {
+            index_id: self.index_id,
+            arms: self.arms.clone(),
+            exclude: self.exclude.clone(),
+            withheld: self.withheld.clone(),
+        }
+    }
+
+    /// The member every grant of one folder reaches together.
+    pub fn union(index_id: IndexId, grants: &[Self]) -> Result<MemberSelection> {
+        let mut arms: Vec<ReadArm> = grants
+            .iter()
+            .flat_map(|grant| grant.arms.iter().cloned())
+            .collect();
+        arms.sort();
+        arms.dedup();
+        // Every grant's exclusions end the whole union (read contract,
+        // section 2, step 6), so one group can never reopen another's.
+        let every = |held: fn(&Self) -> &Vec<Location>| {
+            let mut every: Vec<Location> = grants.iter().flat_map(held).cloned().collect();
+            every.sort();
+            every.dedup();
+            every
+        };
+        let member = MemberSelection {
+            index_id,
+            arms,
+            exclude: every(|grant| &grant.exclude),
+            withheld: every(|grant| &grant.withheld),
+        };
+        member.validate()?;
+        Ok(member)
+    }
+
+    /// Whether this grant reaches `at` by position. Repository stops need the
+    /// published roster, which the worker applies.
+    pub fn covers(&self, at: &Location) -> bool {
+        self.selection().covers(at)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolvedMember {
     pub index_id: IndexId,
-    pub memberships: Vec<GrantedMembership>,
-    /// A positive canonical union; disjoint scopes never become an ancestor.
-    pub scope: Vec<ScopeAtom>,
+    pub memberships: Vec<GrantedArms>,
+    /// The union of the memberships' arms less the folder's exclusions.
+    pub scope: MemberSelection,
 }
 
 impl ResolvedMember {
     pub fn project_ids(&self) -> Vec<QueryProjectId> {
         self.memberships
             .iter()
-            .map(|member| member.membership.project_id)
+            .map(|member| member.project_id)
             .collect()
     }
     /// The supplied path is canonical source-relative text, never a virtual
     /// alias path. Source identity must come from the native retained reader.
     pub fn projects_for(&self, root: SourceRootId, path: &str) -> Result<Vec<QueryProjectId>> {
         relative_path(path, false)?;
+        let at = Location {
+            index_id: self.index_id,
+            source_root_id: root,
+            path: path.into(),
+        };
         Ok(self
             .memberships
             .iter()
-            .filter_map(|member| {
-                member
-                    .membership
-                    .scope
-                    .iter()
-                    .any(|atom| atom.matches_canonical(root, path))
-                    .then_some(member.membership.project_id)
-            })
+            .filter(|member| member.covers(&at))
+            .map(|member| member.project_id)
             .collect())
     }
 }
-
-pub fn canonical_scope_union(atoms: impl IntoIterator<Item = ScopeAtom>) -> Result<Vec<ScopeAtom>> {
-    let mut unique = BTreeSet::new();
-    // Bound before collection as well as after canonicalization. Redundant
-    // input cannot turn this metadata helper into an unbounded allocation.
-    for (offset, atom) in atoms.into_iter().enumerate() {
-        ensure!(
-            offset < MAX_SELECTION * crate::index_catalog::MAX_ATOMS,
-            "scope union capacity exceeded"
-        );
-        atom.validate()?;
-        unique.insert(atom);
-    }
-    Ok(unique
-        .iter()
-        .filter(|atom| {
-            !unique.iter().any(|other| {
-                other != *atom
-                    && other.kind == crate::index_catalog::PathScope::Subtree
-                    && other.matches_canonical(atom.source_root_id, &atom.path)
-            })
-        })
-        .cloned()
-        .collect())
-}
-
 /// One total budget, allocated without multiplying allowances by member count.
 /// Zero allocations are explicit unqueried members, never successful zero hits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

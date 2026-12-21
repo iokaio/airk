@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::budget::StopToken;
+use super::super::search::{decode_reply, fixture as find};
 use super::*;
-use airk_core::agent_assist::tools::FIND_SCHEMA;
+use airk_core::agent_assist::tools::{LimitReached, Live};
 use serde_json::json;
 use std::sync::atomic::AtomicBool;
 
@@ -125,52 +126,54 @@ fn unrelated_test_words_and_mixed_durations_do_not_become_evidence() {
     }
 }
 
-fn result(path: &str) -> Value {
-    json!({"path":path,"line":5,"kind":"text","role":"document","live":"current"})
+fn result(path: &str) -> serde_json::Value {
+    find::hit(path, 5, "text", "documents", None, "matched")
 }
 
-fn reply(id: &str, hit: Value) -> Value {
-    json!({"schema":FIND_SCHEMA,"query":id,"kind":"text","outcome":"found","revision":"index","results":[hit],"total":1,"dropped":0})
+fn reply(id: &str, hits: Vec<serde_json::Value>) -> FindReply {
+    let total = hits.len();
+    let mut body = find::body(hits, total, Vec::new());
+    body["request_id"] = json!("synthetic-request");
+    body["read_scope"] = json!("current");
+    body["scope_observation"] = json!({});
+    decode_reply(body, id).unwrap()
 }
 
 #[test]
 fn incomplete_index_envelopes_refuse_before_resolving_paths() {
     let id = "P1";
-    let hit = result(EXTERNAL);
-    let mut good = reply(id, hit.clone());
-    good["request_id"] = json!("synthetic-request");
-    good["read_scope"] = json!("current");
-    good["scope_observation"] = json!({});
+    let good = reply(id, vec![result(EXTERNAL)]);
     let stop = AtomicBool::new(false);
     let budget = ScanBudget::new(StopToken::new(&stop, None), DISCOVERY);
     assert_eq!(
         docs_of(good.clone(), id, &budget),
         Some(BTreeSet::from([EXTERNAL.to_owned()]))
     );
-    for (field, value) in [
-        ("outcome", json!("not_indexed")),
-        ("limit_reached", json!("time")),
-        ("dropped", json!(1)),
-        ("total", json!(0)),
-        ("total", json!(2)),
-        (
-            "results",
-            json!([{"line":5,"kind":"text","role":"document","live":"current"}]),
-        ),
-        ("results", json!([result("docs/api_key_handoff.md")])),
-        (
-            "results",
-            json!([{"path":EXTERNAL,"line":5,"kind":"text","role":"document","live":"moved"}]),
-        ),
-        ("query", json!("P9")),
-    ] {
+    let changes: [(&str, find::Change); 7] = [
+        ("outcome", |reply| reply.outcome = Outcome::NotIndexed),
+        ("limit", |reply| {
+            reply.limit_reached = Some(LimitReached::Time)
+        }),
+        ("dropped", |reply| reply.dropped = 1),
+        ("total 0", |reply| reply.total = 0),
+        ("total 2", |reply| reply.total = 2),
+        ("live", |reply| reply.results[0].live = Live::Moved),
+        ("query", |reply| reply.query = "P9".into()),
+    ];
+    for (name, change) in changes {
         let mut partial = good.clone();
-        partial[field] = value;
-        assert!(docs_of(partial, id, &budget).is_none(), "{field}");
+        change(&mut partial);
+        assert!(docs_of(partial, id, &budget).is_none(), "{name}");
     }
-    let mut full = good;
-    full["results"] = json!(vec![hit; SEARCH_LIMIT]);
-    full["total"] = json!(SEARCH_LIMIT);
+    assert!(
+        docs_of(
+            reply(id, vec![result("docs/api_key_handoff.md")]),
+            id,
+            &budget
+        )
+        .is_none()
+    );
+    let full = reply(id, vec![result(EXTERNAL); SEARCH_LIMIT]);
     assert!(docs_of(full, id, &budget).is_none());
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::budget::StopToken;
+use super::super::search::{FindReply, decode_reply, fixture as find};
 use super::*;
 use airk_core::agent_assist::{hook::line_sha256, tools::Outcome};
 use std::sync::atomic::AtomicBool;
@@ -876,39 +877,32 @@ fn definitions_and_replies_are_read_strictly() {
     let flag = AtomicBool::new(false);
     let scan = ScanBudget::new(StopToken::new(&flag, None), SCAN);
     assert!(definitions_of(&empty_reply(), &scan).unwrap().is_empty());
-    let mut response = empty_reply();
-    response.results = serde_json::from_value(serde_json::json!([
-        {"path":"tests/helper.rs","line":9,"kind":"definition","role":"test","live":"current"},
-        {"path":"src/lib.rs","line":3,"kind":"definition","role":"source","live":"current"},
-        {"path":"src/lib.rs","line":3,"kind":"definition","role":"source","live":"current"},
-        {"path":"docs/api.md","line":3,"kind":"definition","role":"document","live":"current"},
-        {"path":"src/lib.rs","line":5,"kind":"uses","role":"source","live":"current"}
-    ]))
-    .unwrap();
+    let definition = |path: &str, line, category| {
+        find::hit(
+            path,
+            line,
+            "definition",
+            category,
+            Some(("retry", line, line)),
+            "matched",
+        )
+    };
+    let hits = vec![
+        definition("tests/helper.rs", 9, "tests"),
+        definition("src/lib.rs", 3, "code"),
+        definition("src/lib.rs", 3, "code"),
+        definition("docs/api.md", 3, "documents"),
+        find::hit("src/lib.rs", 5, "reference", "code", None, "matched"),
+    ];
+    let response = decode_reply(find::body(hits, 5, Vec::new()), "retry").unwrap();
     assert_eq!(
         definitions_of(&response, &scan).unwrap(),
         [("src/lib.rs".to_owned(), 3)]
     );
-
-    let mut invalid = serde_json::to_value(empty_reply()).unwrap();
-    invalid["results"] = serde_json::json!(3);
-    assert!(serde_json::from_value::<FindReply>(invalid).is_err());
 }
 
 fn empty_reply() -> FindReply {
-    FindReply {
-        schema: airk_core::agent_assist::tools::FIND_SCHEMA.to_owned(),
-        query: "retry".into(),
-        kind: Some(FindKind::Text),
-        revision: "test-revision".into(),
-        outcome: Outcome::NothingFound,
-        results: Vec::new(),
-        total: 0,
-        dropped: 0,
-        changed: Vec::new(),
-        limit_reached: None,
-        settings: None,
-    }
+    decode_reply(find::body(Vec::new(), 0, Vec::new()), "retry").unwrap()
 }
 
 fn assert_inconclusive(reply: FindReply, limit: usize) {
@@ -969,10 +963,10 @@ fn an_inconsistent_search_total_cannot_establish_absence() {
 
 #[test]
 fn a_full_result_page_cannot_establish_absence() {
-    let results = serde_json::from_value(serde_json::json!([
-        {"path":"docs/other.md","line":1,"kind":"text","role":"document","live":"current"}
-    ]))
-    .unwrap();
+    let hit = find::hit("docs/other.md", 1, "text", "documents", None, "matched");
+    let results = decode_reply(find::body(vec![hit], 1, Vec::new()), "retry")
+        .unwrap()
+        .results;
     assert_inconclusive(
         FindReply {
             outcome: Outcome::Found,

@@ -25,6 +25,10 @@ mod combined_reads {
     mod catalog_cli_scope;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod console_projects;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    pub(super) mod evidence_delivery;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod evidence_scenarios;
     pub(crate) mod fixture_changes;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     pub(super) mod management_evidence;
@@ -1502,6 +1506,9 @@ impl Fixture {
                 ],
             )?;
         }
+        for index in &indexes {
+            common::group_fixture::let_agents_read(&tx, *index)?;
+        }
         for (n, project) in projects.iter().enumerate() {
             tx.execute(
                 "INSERT INTO query_projects VALUES(?1,?2,1,1,1)",
@@ -2150,7 +2157,16 @@ fn member_body(combined: &Value, member: &Value) -> Result<Value> {
 
 fn logical_comparison_copy(raw: &Value) -> Result<Value> {
     if raw["schema"] != "airk.combined-read/1" {
-        return Ok(raw.clone());
+        let mut reply = raw.clone();
+        if raw["schema"] == "airk.agent.find/2" {
+            for freshness in reply["status"]["folders"]
+                .as_array_mut()
+                .context("missing folder freshness")?
+            {
+                normalize_freshness_time(freshness)?;
+            }
+        }
+        return Ok(reply);
     }
     // Reauthenticate even when a caller already peeled its transport envelope.
     // Never normalize a receipt or a dictionary before checking the actual wire.
@@ -2163,6 +2179,7 @@ fn logical_comparison_copy(raw: &Value) -> Result<Value> {
         .context("strictly reconstruct complete combined logical view")?;
     normalize_member_verification_timing(&mut logical)?;
     normalize_member_allocation_timing(&mut logical)?;
+    normalize_member_freshness_time(&mut logical)?;
     if let Some(dictionary) = logical.get("shared_values") {
         ensure!(
             dictionary["schema"]
@@ -2181,6 +2198,26 @@ fn logical_comparison_copy(raw: &Value) -> Result<Value> {
             .remove("shared_values");
     }
     Ok(logical)
+}
+
+/// Each read dates its own freshness report, so only that time varies between
+/// equivalent reads. The state, its coverage and its reason stay literal.
+fn normalize_freshness_time(freshness: &mut Value) -> Result<()> {
+    let _: airk_core::index_freshness::FolderFreshness = serde_json::from_value(freshness.clone())?;
+    *freshness = current_observations(freshness, &["/checked_unix_ms"], false)?;
+    Ok(())
+}
+
+fn normalize_member_freshness_time(logical: &mut Value) -> Result<()> {
+    for member in logical["members"]
+        .as_array_mut()
+        .context("missing comparison members")?
+    {
+        if let Some(freshness) = member.pointer_mut("/result/freshness") {
+            normalize_freshness_time(freshness)?;
+        }
+    }
+    Ok(())
 }
 
 /// Only these per-member receipt fields contain an elapsed allowance, not
@@ -3427,7 +3464,7 @@ async fn actual_native_cli_and_mcp_preserve_shared_index_scope_and_complete_resu
     let find = json!({"query":"boundaryneedle"});
     http::assert_open_read_refused(&agent.call_mcp(4, "find_code", find.clone())?)?;
     let agent_body = body(&agent.pipe(&f, "find_code", &find).await?)?;
-    ensure!(agent_body["schema"] == "airk.agent.find/1", "{agent_body}");
+    ensure!(agent_body["schema"] == "airk.agent.find/2", "{agent_body}");
     let checked = native_read(
         backend.as_ref(),
         "airk_search",
@@ -5228,10 +5265,8 @@ fn current_member_copy(raw: &Value, status: bool) -> Result<Value> {
     // never recursively interpreted as these owned headers.
     let mut result = current_observations(raw, &[], true)?;
     // Only the time of the report varies between equivalent reads.
-    if let Some(freshness) = raw.get("freshness") {
-        let _: airk_core::index_freshness::FolderFreshness =
-            serde_json::from_value(freshness.clone())?;
-        result["freshness"] = current_observations(freshness, &["/checked_unix_ms"], false)?;
+    if raw.get("freshness").is_some() {
+        normalize_freshness_time(&mut result["freshness"])?;
     }
     if let Some(receipt) = raw.get("source_verification")
         && receipt["schema"] == "airk.saved-source-verification/1"
@@ -5759,6 +5794,251 @@ async fn pipe_read(
         };
         tokio::time::sleep(retry.delay).await;
     }
+}
+
+/// T07 B6: `find_code` reads the grant its adapter holds, on the one
+/// executor. A legacy `project_ids`/`index_ids` subset narrows that grant
+/// before anything resolves; a folder or group outside it, `index_ids`
+/// without `project_ids`, and `member_availability: require` are refused,
+/// never widened or ignored; a released window reads nothing. Expectations
+/// come from the fixture's memberships: group 0 holds folders 0 and 1 (`api`),
+/// group 2 holds folder 2 whole, and `wb_probe` is defined in folders 0 and 2.
+#[tokio::test]
+async fn find_reads_its_held_grant_narrowed_by_an_explicit_subset() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let (folders, groups) = (&fixture.indexes, &fixture.projects);
+    let find = |extra: Value| {
+        let mut arguments = json!({"query":"wb_probe","kind":"definition"});
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            arguments[key] = value.clone();
+        }
+        arguments
+    };
+    let members = |reply: &Value| -> Result<Vec<Value>> {
+        ensure!(reply["isError"] == false, "find refused: {reply}");
+        let body = &reply["structuredContent"];
+        ensure!(body["schema"] == "airk.agent.find/2", "{body}");
+        Ok(body["status"]["members"]
+            .as_array()
+            .context("status members")?
+            .iter()
+            .map(|member| member["index_id"].clone())
+            .collect())
+    };
+    let code = |reply: &Value| reply["structuredContent"]["error"]["code"].clone();
+
+    // Window: folders 0 and 2 through groups 0 and 2.
+    let window = pipe::open_window(
+        &fixture.control,
+        "find subset",
+        vec![folders[0], folders[2]],
+        vec![groups[0], groups[2]],
+    )
+    .await?;
+    let whole = find_via(&fixture, window.tool_selection(), find(json!({})))
+        .await?
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    assert_eq!(members(&whole)?, vec![json!(folders[0]), json!(folders[2])]);
+    let narrowed = find_via(
+        &fixture,
+        window.tool_selection(),
+        find(json!({"project_ids":[groups[0]],"index_ids":[folders[0]]})),
+    )
+    .await?
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    assert_eq!(members(&narrowed)?, vec![json!(folders[0])]);
+    let group = find_via(
+        &fixture,
+        window.tool_selection(),
+        find(json!({"project_ids":[groups[2]],"member_availability":"report"})),
+    )
+    .await?
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    assert_eq!(members(&group)?, vec![json!(folders[2])]);
+    for refused in [
+        // Folder 1 is in group 0 but outside the window's folders.
+        json!({"project_ids":[groups[0]],"index_ids":[folders[1]]}),
+        // Group 1 is not the window's.
+        json!({"project_ids":[groups[1]]}),
+        json!({"index_ids":[folders[0]]}),
+        json!({"project_ids":[groups[0]],"member_availability":"require"}),
+        json!({"project_ids":[groups[0]],"origin_publication":"p"}),
+    ] {
+        let reply = find_via(&fixture, window.tool_selection(), find(refused.clone()))
+            .await?
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        assert_eq!(code(&reply), "invalid_arguments", "{refused}: {reply}");
+    }
+    assert!(matches!(
+        crate::common::registry::request_for_instance(
+            &fixture.control,
+            ControlMethod::WindowScopeRelease {
+                window_id: window.window_id,
+                lease: window.lease.clone(),
+            },
+            window.service_instance,
+        )
+        .await?,
+        ControlResponse::WindowScopeReleased {}
+    ));
+    let released = find_via(&fixture, window.tool_selection(), find(json!({}))).await?;
+    let released = match released {
+        Ok(reply) => code(&reply),
+        Err(refused) => refused["code"].clone(),
+    };
+    assert_eq!(released, "window_scope_not_granted", "{released}");
+
+    // Open: the agent's group 0 and direct folder 2, narrowed to group 0.
+    let open = open_selection(&[&folders[2].to_string()], &[&groups[0].to_string()]);
+    let opened = pipe_read(&fixture, open.clone(), "find_code", &find(json!({})))
+        .await?
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    assert!(members(&opened)?.contains(&json!(folders[2])), "{opened}");
+    let narrowed = pipe_read(
+        &fixture,
+        open.clone(),
+        "find_code",
+        &find(json!({"project_ids":[groups[0]]})),
+    )
+    .await?
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    assert_eq!(members(&narrowed)?, vec![json!(folders[0])]);
+    let outside = pipe_read(
+        &fixture,
+        open,
+        "find_code",
+        &find(json!({"project_ids":[groups[2]]})),
+    )
+    .await?
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    assert_eq!(code(&outside), "invalid_arguments", "{outside}");
+
+    // Admin: the session's A2 grant, narrowed the same way.
+    let mut session = AgentParitySession::start(&fixture)?;
+    let ControlResponse::Health { observation } =
+        crate::common::registry::request(&fixture.control, ControlMethod::Health).await?
+    else {
+        anyhow::bail!("fixture health unavailable")
+    };
+    let clock = observation.catalog_clock.context("fixture catalog clock")?;
+    let scope = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+        "index_ids":[folders[0],folders[2]],"project_ids":[groups[0],groups[2]]});
+    let granted = session.admin(
+        "search.select_scope",
+        json!({"admin_scope_grant":{"selection":scope}}),
+    )?;
+    ensure!(
+        granted["result"]["status"] == "admin_scope_granted",
+        "{granted}"
+    );
+    for (arguments, expected) in [
+        (
+            find(json!({"project_ids":[groups[2]]})),
+            Some(vec![json!(folders[2])]),
+        ),
+        (find(json!({"project_ids":[groups[1]]})), None),
+    ] {
+        let admin = session.admin(
+            "search.call",
+            json!({"tools_call":{
+                "tool":"find_code","arguments":arguments,"selection":"admin",
+                "response_mode":"full","usage_client":"unknown",
+            }}),
+        )?;
+        ensure!(admin["result"]["status"] == "tool_result", "{admin}");
+        let reply = &admin["result"]["result"];
+        match expected {
+            Some(expected) => assert_eq!(members(reply)?, expected),
+            None => assert_eq!(code(reply), "invalid_arguments", "{reply}"),
+        }
+    }
+    Ok(())
+}
+
+/// T07 S4: a discovery and a references continuation bind the live Admin
+/// grant that issued them. The same grant resumes both; an otherwise equal
+/// grant admitted separately (another Admin session, same selection and
+/// revision) gets the combined facade's existing refusal of a cursor from
+/// another scope, never the next page. Discovery names no cause; a member tool
+/// calls the cursor expired.
+#[tokio::test]
+async fn admin_continuations_follow_the_same_live_grant_only() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let ControlResponse::Health { observation } =
+        crate::common::registry::request(&fixture.control, ControlMethod::Health).await?
+    else {
+        anyhow::bail!("fixture health unavailable")
+    };
+    let clock = observation.catalog_clock.context("fixture catalog clock")?;
+    let (folders, groups) = (&fixture.indexes, &fixture.projects);
+    let scope = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+        "index_ids":[folders[0],folders[2]],"project_ids":[groups[0],groups[2]]});
+    let grant = |session: &mut AgentParitySession| -> Result<()> {
+        let granted = session.admin(
+            "search.select_scope",
+            json!({"admin_scope_grant":{"selection":scope}}),
+        )?;
+        ensure!(
+            granted["result"]["status"] == "admin_scope_granted",
+            "{granted}"
+        );
+        Ok(())
+    };
+    let call = |session: &mut AgentParitySession, tool: &str, arguments: &Value| -> Result<Value> {
+        let admin = session.admin(
+            "search.call",
+            json!({"tools_call":{
+                "tool":tool,"arguments":arguments,"selection":"admin",
+                "response_mode":"full","usage_client":"unknown",
+            }}),
+        )?;
+        ensure!(admin["result"]["status"] == "tool_result", "{admin}");
+        Ok(admin["result"]["result"].clone())
+    };
+    let mut first = AgentParitySession::start(&fixture)?;
+    grant(&mut first)?;
+    let mut second = AgentParitySession::start(&fixture)?;
+    grant(&mut second)?;
+    for (tool, arguments, refused) in [
+        (
+            "query_scope",
+            json!({"view":"projects","limit":1,"max_bytes":16384}),
+            "combined_read_unavailable",
+        ),
+        (
+            "airk_references",
+            json!({"name":"wb_trace_leaf","limit_per_index":1,"max_bytes":8192,"verification":"off"}),
+            "combined_cursor_expired",
+        ),
+    ] {
+        let page = call(&mut first, tool, &arguments)?;
+        ensure!(page["isError"] != true, "{tool}: {page}");
+        let mut resumed = arguments.clone();
+        resumed["cursor"] = body(&page)?["cursor"]
+            .as_str()
+            .map(Value::from)
+            .with_context(|| format!("{tool}: the first page needs a cursor: {page}"))?;
+        let next = call(&mut first, tool, &resumed)?;
+        ensure!(next["isError"] != true, "{tool}: same grant: {next}");
+        let other = call(&mut second, tool, &resumed)?;
+        assert_eq!(other["isError"], true, "{tool}: {other}");
+        assert_eq!(
+            other["structuredContent"]["error"]["code"], refused,
+            "{tool}: {other}"
+        );
+    }
+    Ok(())
+}
+
+/// One `find_code` over the pipe under `selection`.
+async fn find_via(
+    f: &Fixture,
+    selection: airk_core::service::ToolSelection,
+    arguments: Value,
+) -> Result<std::result::Result<Value, Value>> {
+    pipe_read(f, selection, "find_code", &arguments).await
 }
 
 /// One in-process `airk` run on the fixture's control root with full
@@ -10139,6 +10419,33 @@ mod surface_closure {
         fixture.assert_sources_unchanged()
     }
 
+    /// The owner sees the status of a folder that no agent may read.
+    #[tokio::test]
+    async fn admin_index_status_reads_a_folder_that_is_not_shared_with_agents() -> Result<()> {
+        let fixture = Fixture::new(true)?;
+        let index = fixture.indexes[2];
+        {
+            let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+            let off = "UPDATE agent_availability SET enabled=0 WHERE index_id=?1";
+            assert_eq!(db.execute(off, [index.to_string()])?, 1);
+        }
+        let _service = fixture.start().await?;
+        let endpoint = McpSession::start_scope(&fixture, http::Scope::none())?;
+        let reply = browser_call(
+            &fixture,
+            &endpoint.transport.endpoint,
+            None,
+            "indexes.status",
+            json!({"index_id": index}),
+        )
+        .await?;
+        assert_eq!(reply["status"], "tool_result", "{reply}");
+        let status = body(&reply["result"])?;
+        assert_eq!(status["index_state"], "available", "{status}");
+        assert_eq!(status["files"], 4, "{status}");
+        fixture.assert_sources_unchanged()
+    }
+
     #[tokio::test]
     async fn admin_status_observes_a_live_index_without_a_first_publication() -> Result<()> {
         let fixture = Fixture::with_agent_code(false, false)?;
@@ -11474,13 +11781,39 @@ mod surface_closure {
             args == &recipe["inputs"],
             "transfer lost exact search arguments"
         );
-        let mut destination_read = browser_read(
+        // The record keeps its retired exclusion, and running it is refused by
+        // name instead of searching more than the saved search did.
+        let refused = browser_read(
             fixture,
             &endpoint,
             destination,
             &destination_scope,
             "airk_search",
             args,
+        )
+        .await?;
+        ensure!(
+            refused["error"]["code"] == "recipe_filter_unsupported"
+                && refused["error"]["retryable"] == false
+                && refused.get("hits").is_none(),
+            "a saved exclusion was not refused: {refused}"
+        );
+        let runnable = |inputs: &Value| -> Result<Value> {
+            let mut inputs = inputs.clone();
+            inputs
+                .as_object_mut()
+                .context("saved inputs")?
+                .remove("exclude_path_prefix")
+                .context("saved exclusion")?;
+            Ok(inputs)
+        };
+        let mut destination_read = browser_read(
+            fixture,
+            &endpoint,
+            destination,
+            &destination_scope,
+            "airk_search",
+            &runnable(args)?,
         )
         .await?;
         ensure!(
@@ -11496,7 +11829,7 @@ mod surface_closure {
             destination,
             &destination_scope,
             "airk_search",
-            &recipe["inputs"],
+            &runnable(&recipe["inputs"])?,
         )
         .await?;
         for response in [&mut destination_read, &mut regrouped] {
