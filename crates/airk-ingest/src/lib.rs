@@ -13,7 +13,6 @@ pub mod adapters;
 mod build_cmake;
 mod build_facts;
 mod build_make;
-pub mod change_witness;
 pub mod chunking;
 mod compose;
 mod composite;

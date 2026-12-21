@@ -2,9 +2,10 @@
 //! Privacy parity through the native Records and exact detail transports.
 
 use super::super::{
-    Fixture, McpSession, assert_record_mcp_refused, http, open_selection, owner_read, pipe,
+    Fixture, McpSession, assert_record_mcp_refused, http, loopback_full_text, open_selection,
+    owner_read, pipe,
     surface_closure::{browser, browser_read},
-    window_read, workbench_policy,
+    window_read,
 };
 use airk_core::{
     combined_reads::{MemberPublication, PublicationVector},
@@ -341,10 +342,7 @@ impl Reads<'_> {
 
     async fn assert_mcp_refuses_witness_reads(&self, mcp: &mut McpSession) -> Result<()> {
         for (request_id, full_text) in [(100, false), (110, true)] {
-            assert_eq!(
-                workbench_policy(self.fixture, Some(full_text)).await?["full_text"],
-                full_text
-            );
+            loopback_full_text(self.fixture, full_text)?;
             assert_record_mcp_refused(
                 mcp,
                 request_id,
@@ -362,10 +360,7 @@ impl Reads<'_> {
                 )?;
             }
         }
-        assert_eq!(
-            workbench_policy(self.fixture, Some(false)).await?["full_text"],
-            false
-        );
+        loopback_full_text(self.fixture, false)?;
         Ok(())
     }
 }

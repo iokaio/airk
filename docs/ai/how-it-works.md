@@ -6,7 +6,7 @@ Part of the [agent entry set](README.md). Labels: **[current]**, **[plan]**, **[
 
 - **[current]** One resident process per user and installation: the service, `airksvc`. Project workers, cleanup and the source watcher run inside it. Source: [process model](../architecture/process-model.md).
 - **[current]** Temporary processes only: `airk` commands, one helper per VS Code window, installer steps, at most one PDF parser child, and the Workbench host. Source: process model; [AGENTS.md](../../AGENTS.md), "Source and architecture".
-- **[current]** The Workbench host is a temporary process started by `airk workbench`. It, not the service, launches the agent CLI a user selects for a turn, and any sub-agents that agent starts while the user's Allow sub-agents setting is on. Source: [Workbench decisions](../campaigns/workbench-v2/decisions.md) 1, 2, 16 and 31.
+- **[historical]** AIRK 1.9 had a temporary Workbench host that launched the agent CLI a user selected for a turn. AIRK 1.10 removed it and starts no agent. Source: [Workbench decisions](../campaigns/workbench-v2/decisions.md) 1, 2, 16 and 31.
 
 ## Components
 

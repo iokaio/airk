@@ -124,8 +124,6 @@ struct Window {
     grant: Option<WindowGrant>,
     /// Bumped on every grant store, release and replace (§3.7).
     grant_sequence: u64,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    recording_peer: Option<std::sync::Arc<airk_ipc::endpoint::NativePeer>>,
 }
 
 impl Window {
@@ -289,52 +287,6 @@ impl WindowPlane {
             .ok_or_else(|| WINDOW_SCOPE_NOT_GRANTED.into())
     }
 
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    pub(super) fn pin_recording_peer(
-        &mut self,
-        window_id: Incarnation,
-        lease: &WindowLease,
-        peer: std::sync::Arc<airk_ipc::endpoint::NativePeer>,
-    ) {
-        if let Ok(index) = locate(&self.windows, &window_id, lease, (self.clock)()) {
-            self.windows[index].recording_peer = Some(peer);
-        }
-    }
-
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    pub(super) fn check_recording_grant_peer(
-        &mut self,
-        window_id: Incarnation,
-        lease: &WindowLease,
-        peer: Option<&airk_ipc::endpoint::NativePeer>,
-    ) {
-        if let Ok(index) = locate(&self.windows, &window_id, lease, (self.clock)()) {
-            let pin = &mut self.windows[index].recording_peer;
-            if !pin
-                .as_deref()
-                .zip(peer)
-                .is_some_and(|(a, b)| airk_ipc::endpoint::same_live_peer(a, b))
-            {
-                *pin = None;
-            }
-        }
-    }
-
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    pub(super) fn recording_scope(
-        &self,
-        window_id: Incarnation,
-        lease: &WindowLease,
-        issuer: &airk_ipc::endpoint::NativePeer,
-    ) -> Option<WindowGrant> {
-        let index = locate(&self.windows, &window_id, lease, (self.clock)()).ok()?;
-        let pinned = self.windows[index].recording_peer.as_ref()?;
-        if !airk_ipc::endpoint::same_live_peer(pinned, issuer) {
-            return None;
-        }
-        self.windows[index].grant.clone()
-    }
-
     /// Expired windows release their grant nonces for revocation.
     fn sweep(&mut self, now: u64) -> Dropped {
         let mut dropped = Dropped::default();
@@ -383,8 +335,6 @@ impl WindowPlane {
             active_reads: Vec::new(),
             grant: None,
             grant_sequence: 0,
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            recording_peer: None,
         });
         Ok(ControlResponse::WindowOpened {
             window_id: id,
@@ -778,35 +728,6 @@ pub(super) mod tests {
     const FIXTURE: &str = include_str!("../../../../fixtures/split/i1/window_plane.json");
     const INSTANCE_1: &str = "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1";
     const INSTANCE_2: &str = "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2";
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn pid_reuse_window_grant_clears_the_dead_pin() -> anyhow::Result<()> {
-        use airk_ipc::endpoint::NativePeer;
-        use std::process::{Command, Stdio};
-        let mut child = Command::new("/bin/cat")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()?;
-        let pinned = Arc::new(NativePeer::from_child(&mut child)?);
-        let candidate = NativePeer::from_child(&mut child)?;
-        let mut plane = fixture_plane(INSTANCE_1, &Arc::new(AtomicU64::new(1)));
-        let Ok(ControlResponse::WindowOpened {
-            window_id, lease, ..
-        }) = plane.open("test", 1)
-        else {
-            anyhow::bail!("window did not open");
-        };
-        plane.pin_recording_peer(window_id, &lease, pinned.clone());
-        plane.check_recording_grant_peer(window_id, &lease, Some(&candidate));
-        assert!(plane.windows[0].recording_peer.is_some());
-        drop(child.stdin.take());
-        assert!(child.wait()?.success());
-        assert_eq!(pinned.pid(), candidate.pid());
-        plane.check_recording_grant_peer(window_id, &lease, Some(&candidate));
-        assert!(plane.windows[0].recording_peer.is_none());
-        Ok(())
-    }
 
     fn synthetic(tag: u8, number: u64) -> [u8; 16] {
         let mut bytes = [tag; 16];

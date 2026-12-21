@@ -26,10 +26,6 @@ pub mod reply;
 pub mod retired;
 mod schema;
 pub mod strict;
-pub mod workbench_admission;
-pub mod workbench_agent;
-pub mod workbench_owner;
-pub use airk_core::service_events::workbench::WorkbenchTrailReadRequest;
 pub use schema::document as schema_document;
 
 /// The I2 contract version this build implements. Bumped only with a reviewed

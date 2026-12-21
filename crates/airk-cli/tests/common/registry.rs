@@ -23,16 +23,14 @@ enum Settlement {
     Idempotent,
     Status,
     Unknown,
-    SessionRead,
     LoginStatus,
-    DisclosureStatus,
     OwnerRecords,
 }
 
 /// Source of the Python fixture's settlement table as well. Keep this match
 /// exhaustive. Split contracts §§2.2, 2.4 and 2.5 distinguish reads, keys,
-/// idempotent operations and receipts. A private grant, streamed Admin reply
-/// or hook receipt has no generic replay after an unknown outcome.
+/// idempotent operations and receipts. A private grant or streamed Admin reply
+/// has no generic replay after an unknown outcome.
 fn settlement(method: &Method) -> Settlement {
     match method {
         Method::ObserveUpgradeCheckpoint { .. }
@@ -90,8 +88,6 @@ fn settlement(method: &Method) -> Settlement {
         | Method::PlanRegistration { .. }
         | Method::PrepareConfiguration { .. }
         | Method::UsageDocument { .. }
-        | Method::AgentHookCapabilities {}
-        | Method::AgentHookPromptContext { .. }
         | Method::AgentSettings { .. } => Settlement::Observe,
         Method::PlanCreate { .. }
         | Method::ConfigureProject { .. }
@@ -135,16 +131,11 @@ fn settlement(method: &Method) -> Settlement {
         | Method::StoragePurge { .. }
         | Method::RecordClientError { .. }
         | Method::ClientRequestForget { .. }
-        | Method::AgentHook { .. }
-        | Method::AgentHookReceipt { .. }
-        | Method::WorkbenchPermissionApply { .. }
         | Method::WindowOpen { .. }
         | Method::WindowRenew { .. }
         | Method::WindowScopeGrant { .. }
         | Method::AdminScopeGrant { .. } => Settlement::Unknown,
-        Method::AgentSessions { .. } => Settlement::SessionRead,
         Method::LoginStartup { .. } => Settlement::LoginStatus,
-        Method::WorkbenchRecordDisclosure { .. } => Settlement::DisclosureStatus,
         Method::WorkbenchRecordsOwner { .. } => Settlement::OwnerRecords,
     }
 }
@@ -183,19 +174,12 @@ pub fn observation(method: &Method) -> bool {
 
     match settlement(method) {
         Settlement::Observe => true,
-        Settlement::SessionRead => matches!(method, Method::AgentSessions { clear: false, .. }),
         Settlement::LoginStatus => matches!(
             method,
             Method::LoginStartup {
                 action: LoginStartupAction::Status
             }
         ),
-        Settlement::DisclosureStatus => {
-            matches!(
-                method,
-                Method::WorkbenchRecordDisclosure { full_text: None }
-            )
-        }
         Settlement::OwnerRecords => {
             let Method::WorkbenchRecordsOwner { request } = method else {
                 unreachable!("owner records classification");

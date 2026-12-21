@@ -66,8 +66,8 @@ the two authority fingerprints and the combined selection identity. The Core and
 kernel tests pin the same values. It reads and writes nothing.
 
 Repository checks run [the Linux peer custody lint](dev/check-native-peer-custody.py).
-It checks the Workbench attestation sources for Linux start ticks or direct
-numeric process lookups outside the native peer owner.
+It checks the native peer sources for Linux start ticks or direct numeric process
+lookups outside the native peer owner.
 
 The container smoke uses `test_time.py` to scale its service startup, index
 job and readiness waits with `AIRK_TEST_TIME_SCALE` (default 1). Evidence

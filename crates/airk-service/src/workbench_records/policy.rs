@@ -4,9 +4,6 @@
 use airk_core::workbench_records::{MAX_JSON_INTEGER, reads::WorkAccess};
 use anyhow::{Context, Result};
 
-pub const WARNING: &str =
-    "Local programs running as you can read saved records when full text is enabled.";
-
 #[derive(Default)]
 pub(super) struct Policy {
     full_text: bool,

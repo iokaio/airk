@@ -361,30 +361,3 @@ temporary folder), `source_read.rs`
 `file_values/tests.rs`. `file_checks::Environment` holds the working
 directory, home directory and git configuration locations that the walk and
 the controls digest share.
-
-## Turn change witness (decision 88)
-
-`change_witness.rs` owns "what changed" in a Workbench turn's write folder.
-`source_scope::WitnessRules` classifies each path with the indexer's own
-rules, in walk order: hard build exclusions (`build_excluded`), the private
-data directory and permanent-policy exclusions are ignored and counted;
-sensitive names (`sensitive_name`) and the credential defaults are kept
-with path and change kind only; then the user's ignore files decide. The
-walk starts at the write folder, never follows links or junctions, and
-counts them. Reads use the no-follow, root-contained `source_read::read`,
-bracketed by size and modification-time checks. Sensitive files are never
-opened: their size and modification time alone give the path and change
-kind, and a same-stat change inside the coarse-timestamp window is counted
-as unlisted with the `unreadable` limit. Paths keep the walk's exact
-spelling. A baseline file counts as still present only when a regular file
-has exactly that spelling in its directory listing and every ancestor is a
-real directory, checked with `symlink_metadata` so no link is followed. A
-case-only or Unicode-only rename on an insensitive or normalizing volume is
-a removal plus an addition, and a file replaced by a link, junction or
-directory, or under a folder replaced by a link, is a removal. No content
-outlives a read. `excluded` keeps its behavior as the union of
-`build_excluded` and `sensitive_name`.
-
-```console
-cargo nextest run --profile ci -p airk-ingest --lib --locked --timings -E 'test(witness_) | test(line_counts_)'
-```

@@ -48,4 +48,4 @@ All **[historical]**. Do not report them as current.
 | Loopback HTTPS with a local certificate authority | Plain loopback HTTP (23 November 2026) |
 | Browser launch codes, CSRF tokens and page leases | Decisions 20 and 25 (2 December 2026) |
 | Freshness refusals on saved evidence | Snapshot with a "may be out of date" warning (decision 69) |
-| Hooks that add context to an agent | Hooks record only (decision 9) |
+| Hooks that add context to an agent | AIRK installs no hooks (1.10) |

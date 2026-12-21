@@ -189,7 +189,6 @@ REVIEW_PATHS = (
     "scripts/ci-*-sign.py",
     "scripts/github-release.py",
     "crates/airk-service/src/setup_role*",
-    "crates/airkctl/src/workbench/broker*",
 )
 
 # Every rule covers only the spelling on its matching span. An executable

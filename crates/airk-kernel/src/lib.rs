@@ -11,10 +11,8 @@ pub use airk_store::current::CurrentGateContention;
 mod agent_assist;
 #[cfg(all(debug_assertions, feature = "test-support"))]
 pub use agent_assist::fixture_clock as agent_code_fixture_clock;
-/// Agent settings for one read (decision A14): `with_assist(resolved, caller, || ...)`.
-pub use agent_assist::{Caller as AssistCaller, with_assist};
-/// Decision 88: the Workbench turn change witness, owned by ingest.
-pub use airk_ingest::change_witness;
+/// Agent settings for one read (decision A14): `with_assist(resolved, || ...)`.
+pub use agent_assist::with_assist;
 pub use airk_ingest::syntax::rust_failure_link;
 pub mod analysis;
 pub mod changes;

@@ -22,7 +22,7 @@ The design holds to a few commitments. Source for each: [architecture guide, pri
 - **Read-only sources.** The user's files are the authority. Indexes are derived state that can be rebuilt.
 - **Cited results.** A result carries its original location, its indexed revision, and its errors and gaps. Truncation is disclosed.
 - **Bounded work.** Each read has a budget that nested calls cannot reset.
-- **No orchestration.** AIRK does not plan, does not start agents on its own and does not route models. The one exception, decided 1 December 2026, is that a Workbench turn the user starts with a click may launch one selected agent CLI.
+- **No orchestration.** AIRK does not plan, does not start agents on its own and does not route models. The Workbench host that could launch an agent CLI for a turn was removed in 1.10.
 
 ## What two campaigns taught
 
@@ -30,7 +30,7 @@ Read these before proposing that AIRK push information into an agent's context o
 
 - **[historical] Arbiter** (November 2026) tested whether local models that rerank and gather evidence reduce an agent's cost on software tasks. Its legacy models and commands were removed on 4 December 2026 (decision 72). Source: [Arbiter overview](../history/campaigns/arbiter/README.md).
 - **[historical] Bearing** (29 November to 1 December 2026) tried to deliver one relevant repository fact to an agent through agent hooks. It was closed as a failure: an actor study delivered no facts in 36 treatment sessions, and two independent evaluations put the chance of a measurable benefit at about 1 percent. Source: [closure record](../history/campaigns/bearing/FAILURE.md).
-- **[current]** As a result, hooks record activity and add no context (decision 9). The agent asks AIRK through tools; AIRK does not interrupt the agent.
+- **[current]** AIRK installs no hooks and adds no context through them. The agent asks AIRK through tools; AIRK does not interrupt the agent.
 
 ## Workbench in 1.9.0
 

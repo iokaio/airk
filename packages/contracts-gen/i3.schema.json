@@ -2091,7 +2091,7 @@
       "type": "string"
     },
     "HookClient": {
-      "description": "The clients with an adapter. `Copilot` is GitHub Copilot's CLI and its VS Code agent, which share\none hook runtime and one user hook configuration (decision A4, amended for Phase 6).",
+      "description": "`Copilot` is GitHub Copilot's CLI and its VS Code agent, which share one user\nhook configuration.",
       "enum": [
         "claude-code",
         "codex",

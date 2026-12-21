@@ -133,7 +133,7 @@ skills, examples, generated references and citations use `airk` for the
 client and all Workbench commands and `airksvc` for the resident service.
 Use `airk` only in historical descriptions and source paths.
 [CLI parser](../../../crates/airkctl/src/cli.rs) ·
-[Workbench CLI owner](../../../crates/airkctl/src/workbench.rs)
+[Workbench CLI owner](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench.rs)
 
 ## Existing content dispositions
 

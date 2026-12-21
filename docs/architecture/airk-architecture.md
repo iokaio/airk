@@ -6,7 +6,7 @@ AIRK is a local Artifact Indexing and Retrieval Kernel. Original workspaces are
 authoritative; indexes are derived. Users and AI agents obtain scoped evidence
 through native service APIs. Optional Workbench scoring uses a built-in local
 model, is on by default, can be switched off and runs inside the existing service.
-When the user chooses Send, the temporary Workbench host can launch one selected agent CLI. The agent may start children only when the user allows sub-agents and the client supports them. The resident service indexes and searches locally. Clients access stored evidence through the service APIs.
+AIRK starts no agent and records nothing about one. The resident service indexes and searches locally. Clients access stored evidence through the service APIs.
 
 The figures use blue for ordinary components, teal for authority/source
 boundaries and amber for optional model work. Arrows show the named request,

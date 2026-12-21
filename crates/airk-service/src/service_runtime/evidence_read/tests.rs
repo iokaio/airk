@@ -1328,33 +1328,6 @@ fn the_outer_response_mode_is_accepted_or_refused_like_the_argument() {
     }
 }
 
-/// Every search a hook sends, as its own builder writes it, is a request that
-/// the adapter accepts. The workflow search names its directory as a location.
-#[test]
-fn every_hook_search_is_a_request_the_find_adapter_accepts() {
-    use super::super::agent_hooks::search_arguments_for_tests;
-    use airk_core::usage::ClientFamily;
-    let context =
-        ReadAttemptContext::for_tool("find_code", tokio_util::sync::CancellationToken::new());
-    let searches = search_arguments_for_tests();
-    assert_eq!(searches.len(), 4);
-    for (name, mut arguments) in searches {
-        let request = find_request(
-            &mut arguments,
-            ToolResponseMode::Full,
-            ClientFamily::ClaudeCode,
-            &context,
-        )
-        .unwrap_or_else(|code| panic!("{name}: {code:?}"));
-        let include = request.locations.include;
-        if name == "workflow" {
-            assert_eq!(include.unwrap()[0].at.path, ".github/workflows");
-        } else {
-            assert_eq!(include, None, "{name}");
-        }
-    }
-}
-
 /// The excerpt token goes out sealed to the `index` a caller sent and comes
 /// back only under the same one; every selector travels as given.
 #[test]

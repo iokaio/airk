@@ -305,6 +305,51 @@ fn retired_embedding_controls_are_unknown_control_methods() {
     }
 }
 
+/// The frames of the agent host and of hook capture, as AIRK 1.9 sent them.
+#[test]
+fn retired_agent_methods_are_unknown_control_methods() {
+    let event = serde_json::json!({
+        "schema": "airk.agent.hook/1", "client": "claude_code", "session": "fixture",
+        "cwd": "/fixture/source", "event": "session_end",
+    });
+    for (name, input) in [
+        ("agent_hook", serde_json::json!({"event": event})),
+        (
+            "agent_hook_receipt",
+            serde_json::json!({"service_sha256": "2".repeat(64), "event": event}),
+        ),
+        ("agent_hook_capabilities", serde_json::json!({})),
+        (
+            "agent_hook_prompt_context",
+            serde_json::json!({"cwd": "/fixture/source", "budget_ms": 10}),
+        ),
+        ("agent_sessions", serde_json::json!({"clear": false})),
+        (
+            "workbench_permission_apply",
+            serde_json::json!({"update": {}}),
+        ),
+        (
+            "workbench_record_disclosure",
+            serde_json::json!({"full_text": true}),
+        ),
+    ] {
+        let frame = serde_json::json!({
+            "protocol": PROTOCOL_VERSION,
+            "method": {(name): input},
+        });
+        let Err(error) = serde_json::from_value::<ControlRequest>(frame) else {
+            panic!("retired {name} request decoded");
+        };
+        assert_eq!(error.classify(), serde_json::error::Category::Data);
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("unknown variant `{name}`")),
+            "{error}"
+        );
+    }
+}
+
 #[test]
 fn retired_workbench_scoring_is_an_unknown_control_method() {
     for request in [

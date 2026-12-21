@@ -110,6 +110,28 @@ pub(super) enum ServiceCommand {
     },
 }
 
+impl ServiceCommand {
+    /// Whether a session refuses the command. The editor starts `setup-receipt`
+    /// as its own process and calls none of the others, so every one is refused.
+    /// A new command needs a decision here.
+    pub(super) fn needs_owner(&self) -> bool {
+        match self {
+            // They stop the service, settle its lifecycle record or remove it.
+            Self::Uninstall { .. } | Self::Shutdown { .. } | Self::AbandonLifecycle { .. } => true,
+            // Setup, recovery, containers, upgrade and qualification.
+            Self::SetupReceipt
+            | Self::RecordError { .. }
+            | Self::Health { .. }
+            | Self::Register { .. }
+            | Self::PrepareRegistration { .. }
+            | Self::PrepareConfiguration { .. }
+            | Self::PrepareStorage { .. }
+            | Self::Requests { .. }
+            | Self::Rpc { .. } => true,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 pub(super) enum RequestsCommand {

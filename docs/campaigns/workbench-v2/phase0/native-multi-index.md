@@ -35,7 +35,7 @@ and the typed unavailable-publication error in A11.
 [MCP argument dispatcher](../../../../crates/airk-mcp/src/combined.rs) ·
 [Open service reads](../../../../crates/airk-service/src/service_runtime/open_reads.rs) ·
 [Core named scope resolution](../../../../crates/airk-core/src/agent_scope.rs) ·
-[Core folder resolver](../../../../crates/airk-core/src/agent_assist/locate.rs)
+[Core folder resolver](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-core/src/agent_assist/locate.rs)
 
 Existing kernel `agent_tools` coverage uses one published root at a time.
 Combined kernel unit cases use generic evidence for collision, source alias,

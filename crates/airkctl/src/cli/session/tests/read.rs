@@ -521,63 +521,27 @@ fn a_read_that_names_a_member_twice_is_malformed() {
 }
 
 /// An ID names one request in flight, whichever decoder took it.
-#[cfg(windows)]
 #[test]
-fn a_read_cannot_take_the_id_of_a_workbench_request() {
-    use crate::contract::workbench_owner::WorkbenchOwnerRequestFrame;
-    use crate::workbench::broker::Broker;
-    use airk_ipc::frame::{read_frame_limited, write_frame_limited};
-    let (mut requests, input) = std::io::pipe().unwrap();
-    let (output, mut replies) = std::io::pipe().unwrap();
-    let broker = Broker::with_owner_streams(input, output).unwrap();
-    let (seen, waiting) = channel();
-    let (release, done) = channel::<()>();
-    let host = std::thread::spawn(move || {
-        let mut answer = |outcome: Value, before: &mut dyn FnMut()| {
-            let frame: WorkbenchOwnerRequestFrame =
-                read_frame_limited(&mut requests, MAX_REQUEST_FRAME_BYTES)
-                    .unwrap()
-                    .unwrap();
-            before();
-            write_frame_limited(
-                &mut replies,
-                &json!({"id": frame.id, "outcome": outcome}),
-                MAX_RESPONSE_FRAME_BYTES,
-            )
-            .unwrap();
-            replies.flush().unwrap();
-        };
-        answer(
-            json!({"status": "hello", "protocol": 1, "owner_id": id(99), "lease_ms": 30000}),
-            &mut || {},
-        );
-        answer(
-            json!({"status": "refused", "code": "fixture_original_reply", "retryable": false}),
-            &mut || {
-                seen.send(()).unwrap();
-                done.recv_timeout(OBSERVE).unwrap();
-            },
-        );
-    });
+fn a_read_cannot_take_the_id_of_an_outstanding_command() {
     let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
     script.extend(close_a0());
     let service = FakeService::new(E1, script.clone());
-    let mut options = options(
+    let release = Gate::default();
+    release.set(true);
+    let held = release.clone();
+    let mut client = Client::start(options(
         &Arc::new(ManualClock::default()),
         Some(service.clone()),
-        unused,
-    );
-    options.owner = Some(Box::new(|| false));
-    let mut client = Client::start_with(options, |input, output, options| {
-        serve_streams_with(input, output, options, broker)
-    });
-    client.ask(&hello());
-    client.ask(&frame(
-        2,
-        json!({"hello": {"protocol": 1, "owner_kind": "vscode_panel"}}),
+        move |_, _| {
+            held.pass();
+            0
+        },
     ));
-    client.send(&frame(3, json!({"feedback_form": {}})));
-    waiting.recv_timeout(OBSERVE).unwrap();
+    client.ask(&hello());
+    client.send(&frame(
+        3,
+        json!({"invoke": {"argv": ["search"], "deadline_ms": 60000}}),
+    ));
     let base = json!({"base": {"kind": "named", "name": "payments"}});
     for read in [evidence(3, search()), tree(3, base)] {
         assert_eq!(
@@ -585,14 +549,13 @@ fn a_read_cannot_take_the_id_of_a_workbench_request() {
             failure(3, "session_invalid_request", false)
         );
     }
-    release.send(()).unwrap();
+    release.set(false);
     let original = client.next();
     assert_eq!(original["id"], id(3));
-    assert_eq!(original["outcome"]["code"], "fixture_original_reply");
+    assert_eq!(original["outcome"]["status"], "invoked");
     assert_eq!(client.eof().1, 0);
     // The script holds the window's calls only, so neither read was sent.
     service.finished(&script);
-    host.join().unwrap();
 }
 
 /// A native reply holds at most 4 MiB. A typed one near that size, with text

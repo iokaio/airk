@@ -738,20 +738,6 @@ fn agent_refusals(service: &I4Service, index: IndexId) -> Result<()> {
             .with_context(|| format!("JSON HTTP refusal for {operation}"))?;
     }
     mcp.close()?;
-    let hook = service.request(ControlMethod::AgentHookPromptContext {
-        cwd: service
-            .installation()
-            .root
-            .to_str()
-            .context("fixture hook cwd")?
-            .into(),
-        profile: None,
-        budget_ms: 10,
-    })?;
-    ensure!(
-        matches!(hook, ControlResponse::Failure { code } if code == "scoped_read_unavailable"),
-        "native legacy agent hook admitted evidence access"
-    );
     Ok(())
 }
 

@@ -31,15 +31,8 @@ pub use handle_policy::{
 };
 pub use platform::{Listener, Stream, connect, current_user, prepare_root, require_owner_private};
 
-#[cfg(windows)]
-pub type NativePeer = WindowsPipePeer;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use airk_process::unix_peer::UnixPeer as NativePeer;
-
-#[cfg(windows)]
-pub fn server_peer(stream: &Stream) -> Result<NativePeer> {
-    stream.server_peer()
-}
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn server_peer(stream: &Stream) -> Result<NativePeer> {
@@ -47,47 +40,13 @@ pub fn server_peer(stream: &Stream) -> Result<NativePeer> {
 }
 
 #[cfg(windows)]
-pub fn peer_birth(peer: &NativePeer) -> u64 {
-    peer.created_filetime()
-}
-
-#[cfg(target_os = "macos")]
-pub fn peer_birth(peer: &NativePeer) -> u64 {
-    peer.birth()
-}
-/// Both witnesses must identify the same live native process.
-#[cfg(windows)]
-pub fn same_live_peer(a: &NativePeer, b: &NativePeer) -> bool {
-    a.pid() == b.pid()
-        && a.created_filetime() == b.created_filetime()
-        && a.is_live()
-        && b.is_live()
-        && a.is_live()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub fn same_live_peer(a: &NativePeer, b: &NativePeer) -> bool {
-    a.same_live_process(b)
-}
-
-#[cfg(windows)]
 pub use platform::{
-    WindowsPipePeer, create_root, open_verified_process, process_creation_filetime,
-    process_handle_user, process_user, require_job_user, require_not_writable_by_others,
+    create_root, process_handle_user, process_user, require_job_user,
+    require_not_writable_by_others,
 };
 
 #[cfg(windows)]
 pub use platform::with_current_user_job_security;
-
-#[cfg(windows)]
-pub fn peer_image_is_current(peer: &NativePeer) -> bool {
-    peer.is_live()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub fn peer_image_is_current(peer: &NativePeer) -> bool {
-    peer.image_is_current()
-}
 
 /// Windows access rights that let a holder change a folder or what it holds:
 /// write/add file, append/add subfolder, write extended attributes, delete
@@ -632,74 +591,6 @@ mod tests {
         assert_eq!(request, Some(vec![1, 2, 3]));
         write_message(&mut stream, &vec![3u32, 2, 1], Duration::from_secs(5)).await?;
         client.await??;
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn windows_pipe_attestation_retains_the_connected_process_across_exit() -> Result<()> {
-        use std::process::{Child, Command, Stdio};
-        struct Fixture(Child);
-        impl Drop for Fixture {
-            fn drop(&mut self) {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-            }
-        }
-
-        let owner = tempfile::tempdir()?;
-        let root = owner.path().join("private");
-        prepare_root(&root)?;
-        let address = endpoint(&root, "process-identity-test")?;
-        let mut listener = Listener::bind(&address)?;
-        let executable = std::env::current_exe()?;
-        let mut child = Fixture(
-            Command::new(&executable)
-                .args([
-                    "--exact",
-                    "endpoint::tests::attested_pipe_fixture",
-                    "--ignored",
-                ])
-                .env("AIRK_TEST_ATTESTED_PIPE", &address)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()?,
-        );
-        let (mut stream, peer) =
-            tokio::time::timeout(Duration::from_secs(8), listener.accept_attested()).await??;
-        assert_eq!(peer.pid(), child.0.id());
-        let birth = peer.created_filetime();
-        assert_ne!(birth, 0);
-        assert_eq!(
-            peer.image_path().canonicalize()?,
-            executable.canonicalize()?
-        );
-        assert_eq!(process_handle_user(peer.process_handle())?, current_user()?);
-        assert!(peer.is_live());
-        // The claimed PID is deliberately false. It plays no part in admission.
-        let request: Option<u32> = read_message(&mut stream, Duration::from_secs(5)).await?;
-        assert_eq!(request, Some(0));
-        write_message(&mut stream, &true, Duration::from_secs(5)).await?;
-        drop(child.0.stdin.take());
-        assert!(child.0.wait()?.success());
-        assert!(!peer.is_live());
-        assert_eq!(peer.created_filetime(), birth);
-        assert_eq!(process_handle_user(peer.process_handle())?, current_user()?);
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    #[ignore = "launched by the Windows endpoint attestation test"]
-    async fn attested_pipe_fixture() -> Result<()> {
-        use std::io::Read;
-        let address = std::env::var("AIRK_TEST_ATTESTED_PIPE")?;
-        let mut stream = connect(&address).await?;
-        write_message(&mut stream, &0u32, Duration::from_secs(5)).await?;
-        let response: Option<bool> = read_message(&mut stream, Duration::from_secs(5)).await?;
-        assert_eq!(response, Some(true));
-        assert_eq!(std::io::stdin().read(&mut [0u8; 1])?, 0);
         Ok(())
     }
 

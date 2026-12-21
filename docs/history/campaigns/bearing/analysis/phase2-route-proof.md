@@ -29,11 +29,11 @@ The first probe limited the catalog to Bash. A second probe used the default too
 
 ## Receipt loss at the capability deadline
 
-The installed adapter received the same failed Cargo capture twice on a private diagnostic listener. The immediate reply yielded an instance-fenced `finished_tests` receipt with one failed target. With the capability reply delayed by 150.174 ms, the adapter closed the probe and sent one ordinary event without `command_result` or `expected_instance`. Both adapter invocations exited 0. The native adapter test at the exact 50 ms deadline expects the same fallback. [Adapter](../../../../../crates/airkctl/src/hook/command_result.rs), [deadline test](../../../../../crates/airkctl/src/hook/command_result/tests.rs)
+The installed adapter received the same failed Cargo capture twice on a private diagnostic listener. The immediate reply yielded an instance-fenced `finished_tests` receipt with one failed target. With the capability reply delayed by 150.174 ms, the adapter closed the probe and sent one ordinary event without `command_result` or `expected_instance`. Both adapter invocations exited 0. The native adapter test at the exact 50 ms deadline expects the same fallback. [Adapter](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook/command_result.rs), [deadline test](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook/command_result/tests.rs)
 
 Use a local compatibility decision from the verified installed adapter/service pair, then send the typed receipt with the original hook event in one request. Have the receiving service validate its own instance, capability, settings and scope at admission. Keep the normal delivery deadline for that single request. The decision to attach the receipt then has no shorter transport deadline. Service unavailability and failure-completion events for background Bash remain separate issues.
 
-Two fixture runs also showed a parser limitation. An initial compilation and a run that waited for the Cargo build lock each yielded an exit-101 observation with zero target rows. At the time, the parser expected the merged capture to begin with Cargo's `Finished` line. The repeat with a prebuilt, separate fixture target produced the named failed row. [Cargo merged capture parser](../../../../../crates/airk-core/src/agent_assist/receipt/cargo.rs)
+Two fixture runs also showed a parser limitation. An initial compilation and a run that waited for the Cargo build lock each yielded an exit-101 observation with zero target rows. At the time, the parser expected the merged capture to begin with Cargo's `Finished` line. The repeat with a prebuilt, separate fixture target produced the named failed row. [Cargo merged capture parser](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-core/src/agent_assist/receipt/cargo.rs)
 
 ## Source corrections and stock rerun
 
@@ -90,7 +90,7 @@ failures, two passes, and one skip. These were fixture preflights without a
 Claude session. The frozen source also limits A21's service admission to
 Cargo libtest and its prompt selector to Rust-qualified test names. The .NET
 reader parses the console output in the adapter. Installed .NET delivery
-remains unmeasured. [Receipt service](../../../../../crates/airk-service/src/service_runtime/agent_hooks/receipts.rs) · [Prompt selector](../../../../../crates/airk-core/src/agent_assist/prompt.rs)
+remains unmeasured. [Receipt service](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-service/src/service_runtime/agent_hooks/receipts.rs) · [Prompt selector](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-core/src/agent_assist/prompt.rs)
 
 Private run evidence is in `evidence/gates-212/` under the route runtime
 root listed above. The Inno log `live-upgrade-inno.log` has SHA-256
@@ -175,7 +175,7 @@ suppresses the typed receipt before the service sees the request. The old
 relay also only recognizes the previous hook request shape. The stock service's
 A21 receipt producer accepts Cargo libtest. The .NET reader can construct a typed
 observation, and the corresponding stock note producer remains to be proved.
-[Adapter compatibility](../../../../../crates/airkctl/src/install.rs) · [Service receipt admission](../../../../../crates/airk-service/src/service_runtime/agent_hooks/receipts.rs)
+[Adapter compatibility](../../../../../crates/airkctl/src/install.rs) · [Service receipt admission](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-service/src/service_runtime/agent_hooks/receipts.rs)
 
 | Installed gate | Switch on | Switch off | Claude Code cost |
 | --- | --- | --- | --- |
@@ -224,7 +224,7 @@ service image. This explains both misses on the authorized private route.
 The replay isolated adapter transport. .NET receipt admission on a matching
 endpoint remains unmeasured. The stock A21 note producer separately requires
 a supported Cargo libtest
-observation. [Installed endpoint check](../../../../../crates/airkctl/src/install.rs) · [A21 note admission](../../../../../crates/airk-service/src/service_runtime/agent_hooks/receipts.rs)
+observation. [Installed endpoint check](../../../../../crates/airkctl/src/install.rs) · [A21 note admission](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-service/src/service_runtime/agent_hooks/receipts.rs)
 
 The native shutdown receipt closed successfully and the private control
 stopped answering. The disposable private instance and catalog were removed,
@@ -266,7 +266,7 @@ Receipt eligibility depends on the selected verified per-user pair. A
 portable install occupying that slot would face the same checks as an Inno
 install. The adapter checks the version, canonical executable path, and
 canonical service control path against the verified record. On a mismatch,
-it sends the ordinary hook event without the typed receipt. [Receipt eligibility](../../../../../crates/airkctl/src/install.rs#L74) · [Hook request selection](../../../../../crates/airkctl/src/hook/command_result.rs#L250)
+it sends the ordinary hook event without the typed receipt. [Receipt eligibility](../../../../../crates/airkctl/src/install.rs#L74) · [Hook request selection](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook/command_result.rs#L250)
 
 The setup refusal left no portable service for wire replay. Both portable
 gates stopped before trial 1, including their controls. Claude Code spend
@@ -309,14 +309,14 @@ round trips. At 20 ms and 10 ms the probes likewise returned empty after
 31.94 ms and 17.35 ms. The live prompt-context path reads the catalog's
 source listing under its short deadline. Supplying the prompt clue
 separately let the otherwise unchanged stock failure path deliver the
-note. [Prompt probe](../../../../../crates/airkctl/src/hook/prompt_context.rs) · [Service prompt context](../../../../../crates/airk-service/src/service_runtime/agent_hooks.rs) · [Catalog source listing](../../../../../crates/airk-service/src/service_runtime/open_reads.rs)
+note. [Prompt probe](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook/prompt_context.rs) · [Service prompt context](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-service/src/service_runtime/agent_hooks.rs) · [Catalog source listing](../../../../../crates/airk-service/src/service_runtime/open_reads.rs)
 
 Both paid trials used Claude Code 2.1.330 and `claude-haiku-5-5` with the
 ordinary stock hook sequence. Each completed one foreground Bash failure
 followed immediately by a newly generated final answer. Each had a
 USD 0.08 cap. The .NET case filtered xUnit to `BasicTests`. In this
 build, the stock service's A21 note admission requires a Cargo libtest
-observation. [A21 admission](../../../../../crates/airk-service/src/service_runtime/agent_hooks/receipts.rs)
+observation. [A21 admission](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-service/src/service_runtime/agent_hooks/receipts.rs)
 
 | Gate | Trial 1 | Tool result → final answer | Switch-off control | Cost |
 | --- | --- | --- | --- | --- |

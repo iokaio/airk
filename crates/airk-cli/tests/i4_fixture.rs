@@ -162,16 +162,6 @@ fn isolated_i4_uses_the_private_pointer_for_start_recording_and_inventory() -> a
     assert_eq!(plan.files[0].relative, "fixture.bin");
     assert_eq!(plan.digest()?, plan_digest);
     assert!(fixture.pointer.with_file_name("install.lock").is_file());
-    let address =
-        airk_ipc::endpoint::endpoint(&fixture.control, airk_ipc::workbench_recording::ROLE)?;
-    common::block_on(async {
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            airk_ipc::endpoint::connect(&address),
-        )
-        .await??;
-        Ok(())
-    })?;
     let current = fixture.root.join("logs/logs-1.4/current.jsonl");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {

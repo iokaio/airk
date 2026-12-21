@@ -354,13 +354,6 @@
     },
     {
       "kind": "path",
-      "file": "crates/airk-cli/tests/helper_outage_reads.rs",
-      "value": "mcp/source_runtime.rs",
-      "reason_class": "multi-declaration",
-      "reason": "The file is reached from more than one module declaration, so it has no single canonical location."
-    },
-    {
-      "kind": "path",
       "file": "crates/airk-cli/tests/mcp.rs",
       "value": "mcp/source_runtime.rs",
       "reason_class": "multi-declaration",
@@ -400,13 +393,6 @@
       "value": "../../src/reconciliation.rs",
       "reason_class": "parent-dir-mount",
       "reason": "A ../ mount that leaves its directory or Cargo target (shared test protocol or source)."
-    },
-    {
-      "kind": "path",
-      "file": "crates/airk-process/src/child_job_named.rs",
-      "value": "child_job_named_tests.rs",
-      "reason_class": "platform-switch-child",
-      "reason": "Declared by a file loaded through a kept platform-switch mount; its canonical location follows the switch, so it moves only with that switch."
     },
     {
       "kind": "path",

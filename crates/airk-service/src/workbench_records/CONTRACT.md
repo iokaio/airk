@@ -71,39 +71,9 @@ up to eight candidate locations under the original deadline. When it cannot
 establish exact provenance, the response discloses partial or unavailable
 coverage. An observed open of the same location removes that lead.
 
-The verified owner can inspect and change the saved-work loopback setting
-with airk records settings disclosure. Omit flags to read. Pass
---full-text true or --full-text false to change it. Every response includes the
-local-program warning. [Persisted setting](READ_POLICY_CONTRACT.md)
-
-The Workbench lifecycle host supplies the live owner, exact index and
-session, current W4 scope identity and verified issuance of the incoming
-notice cursor. It reads a canonical outline page with the exact session,
-since_seq from that cursor and a limit of 32. The internal Core I2 projector
-takes the admitted TrailPage, owner ID, W4 identity and verified-range
-boolean. The host retains issuance, rechecks scope and owner before delivery,
-and carries the projected body in the existing frame. Current agent-host
-session registration is needed to distinguish live empty or unsupported
-sessions without a sequence head. Historical reads use exact session IDs.
 Browser Records and editor Record settings expose an outline for an exact
 session and retain the original request, response, and continuation. The
 CLI uses the same owner through `tools call trail_query` with a named index.
-
-## Recording qualified console results
-
-The installed Windows receipt route applies the hook event flag and
-silenced-folder rule independently of the retired injection settings.
-It resolves the submitted working directory once and uses the same
-canonical path to check policy and match the live turn. An unresolvable
-directory opts out. A denial on either the submitted or canonical path
-wins. The route checks current policy before asking for host membership
-and again after membership is witnessed, within the original deadline.
-The Activity policy applies in the append transaction. Only an exact
-verified image, live peer and uniquely bound
-Workbench participant can create a console receipt. Failed test labels
-are retained only when the parser provides a list of safe structured
-identifiers. Counts cover a single reconciled suite when its totals are
-available. Command, console and vendor text are omitted.
 
 ## Workbench records and transfer on the owner pipe
 

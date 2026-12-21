@@ -83,10 +83,10 @@ The picker runs an account-only command for Claude Code and Codex. It reports
 the other clients' version and effective Workbench capability. A vendor login
 instruction follows a correlated authentication refusal. See the
 [qualification receipt](../ledger.md#6-december-2026--decision-79-windows-agent-qualification)
-and the [Workbench host contract](../../../../crates/airkctl/src/workbench/CONTRACT.md).
+and the [Workbench host contract](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench/CONTRACT.md).
 
 The picker keeps its last observation until an explicit refresh. Status checks
-send no model prompt. See the [Workbench host contract](../../../../crates/airkctl/src/workbench/CONTRACT.md)
+send no model prompt. See the [Workbench host contract](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench/CONTRACT.md)
 and [Codex startup evidence](codex-hang.md).
 
 ## Clients and transport
@@ -156,7 +156,7 @@ streams, show recording gaps and offer the vendor transcript where available.
   guarded startup, rejected assignment, blocked I/O, abort during approval,
   graceful cancellation, and bounded force-stop. Report “Stop unconfirmed”
   when the OS cannot confirm drain. Keep capacity reserved while ownership is
-  uncertain. [Windows process owner](../../../../crates/airk-process/src/child_job_named.rs),
+  uncertain. [Windows process owner](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-process/src/child_job_named.rs),
   [Client owner observation](../../../../crates/airk-process/src/client_owner.rs)
 - Discover subagent controls per launch. Use a vendor-tool or session control
   that demonstrably disables spawning when unchecked. Candidate controls include
@@ -243,4 +243,4 @@ The next execution step for 1C is to connect the verified Claude control
 exchange to a gated `airkctl workbench open` process owner, then qualify ACP
 permission responses and outside-folder refusals against each enabled vendor
 route. Diagnose the Codex app-server startup separately. See the
-[probe harness](../../../../scripts/dev/workbench-probes/README.md).
+[probe harness](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/scripts/dev/workbench-probes/README.md).

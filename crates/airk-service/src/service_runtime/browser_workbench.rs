@@ -82,23 +82,6 @@ impl Registry {
             .cloned()
     }
 
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    pub(super) fn recording_helper(
-        &self,
-        generation: Incarnation,
-        peer: &local_ipc::NativePeer,
-    ) -> Option<RecordingHelper> {
-        self.entries
-            .lock()
-            .ok()?
-            .values()
-            .find(|helper| helper.generation == generation)?
-            .recording
-            .as_ref()
-            .filter(|registered| registered.matches(peer))
-            .cloned()
-    }
-
     fn reserve(
         &self,
         project: QueryProjectId,
@@ -143,28 +126,6 @@ struct Helper {
     ready: AtomicBool,
     closed: CancellationToken,
     requests: mpsc::Sender<Command>,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    recording: Option<RecordingHelper>,
-}
-
-/// Immutable evidence from the retained, installed-image-verified helper
-/// registration. Only the native registration owns this credential.
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-#[derive(Clone)]
-pub(super) struct RecordingHelper {
-    pub(super) peer: Arc<local_ipc::NativePeer>,
-    pub(super) closed: CancellationToken,
-}
-
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-impl RecordingHelper {
-    pub(super) fn live(&self) -> bool {
-        !self.closed.is_cancelled() && local_ipc::peer_image_is_current(&self.peer)
-    }
-
-    fn matches(&self, peer: &local_ipc::NativePeer) -> bool {
-        self.live() && local_ipc::same_live_peer(&self.peer, peer)
-    }
 }
 
 struct Command {
@@ -224,9 +185,7 @@ pub(super) async fn register(
     project: Option<QueryProjectId>,
     folder: &str,
     generation: Incarnation,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))] peer: Option<
-        Arc<local_ipc::NativePeer>,
-    >,
+    #[cfg(any(target_os = "linux", target_os = "macos"))] peer: Option<Arc<local_ipc::NativePeer>>,
 ) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if !peer.as_ref().is_some_and(|peer| peer.is_live()) {
@@ -241,31 +200,12 @@ pub(super) async fn register(
     let (requests, commands) = mpsc::channel(2);
     let closed = registry.closed.child_token();
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let live_peer = peer.clone().expect("native helper peer verified");
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    let recording = match (peer, state.recording.get()) {
-        (Some(peer), Some(recording))
-            if tokio::time::timeout(
-                std::time::Duration::from_secs(2),
-                recording.qualified(&peer),
-            )
-            .await
-            .is_ok_and(|qualified| qualified) =>
-        {
-            Some(RecordingHelper {
-                peer,
-                closed: closed.clone(),
-            })
-        }
-        _ => None,
-    };
+    let live_peer = peer.expect("native helper peer verified");
     let helper = Arc::new(Helper {
         generation,
         requests,
         ready: AtomicBool::new(false),
         closed,
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        recording,
     });
     let registration = match registry.reserve(project, helper.clone()) {
         Ok(registration) => registration,

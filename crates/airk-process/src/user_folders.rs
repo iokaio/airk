@@ -267,13 +267,6 @@ pub fn windows_search_folders() -> WindowsSearchFolders {
     }
 }
 
-/// Resolve a fixed executable candidate which may be an installer-managed link.
-#[cfg(windows)]
-pub fn resolve_executable(candidate: &Path) -> Option<PathBuf> {
-    let path = candidate.canonicalize().ok()?;
-    path.is_file().then_some(path)
-}
-
 /// Look for a fixed program name on the absolute directories in the process PATH.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn path_executable(name: &str) -> Option<PathBuf> {

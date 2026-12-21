@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native process lifetime primitives shared by supervision and extraction.
-pub mod background_thread;
 pub mod bounded_command;
 pub mod cert_trust;
 pub mod child_job;
@@ -19,9 +18,9 @@ pub mod user_folders;
 mod windows_launch;
 #[cfg(windows)]
 pub mod windows_owner;
-pub use child_job::ChildJob;
 #[cfg(windows)]
-pub use child_job::{AtomicJobChild, NamedJobOpen};
+pub use child_job::AtomicJobChild;
+pub use child_job::ChildJob;
 #[cfg(unix)]
 pub mod child_group;
 #[cfg(unix)]

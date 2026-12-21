@@ -202,12 +202,6 @@ enum Command {
         #[command(subcommand)]
         command: AgentsCommand,
     },
-    /// Processes that AIRK starts itself.
-    #[command(hide = true)]
-    Workbench {
-        #[command(subcommand)]
-        command: crate::workbench::Command,
-    },
 }
 
 #[derive(Subcommand)]
@@ -224,23 +218,6 @@ enum AgentsCommand {
 enum HooksCommand {
     /// Remove predecessor activity recording hooks. Works without a service.
     RemoveAll,
-}
-
-impl Command {
-    /// A private command keeps the global options and bare output that its
-    /// one consumer uses.
-    fn is_private(&self) -> bool {
-        matches!(
-            self,
-            Self::Session { .. }
-                | Self::Hook { .. }
-                | Self::Agents { .. }
-                | Self::Workbench { .. }
-                | Self::Service {
-                    command: ServiceCommand::Private(_)
-                }
-        )
-    }
 }
 
 /// This user's installation as the I4 reader verified it (step 3b.1c), with
@@ -917,7 +894,6 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                     command: HooksCommand::RemoveAll,
                 },
         } => finish_agent_result(cx, crate::agents::manage::remove_all_hooks()),
-        Command::Workbench { command } => workbench::enter(cx, &command),
     }
 }
 
@@ -1213,37 +1189,32 @@ fn run_command_line(mut arguments: Vec<OsString>, io: &mut Io, native_owner: boo
     };
     // A command that an editor session relays has no desktop and no console.
     if !native_owner && needs_owner(&cli.command) {
-        if cli.command.is_private() {
-            return fail(
-                &mut cx,
-                &ErrorLine::new(
-                    ExitClass::Refused,
-                    "workbench_owner_unverified",
-                    false,
-                    "Workbench requires its private native owner channel.",
-                ),
-            );
-        }
-        let failure = CliFailure::new(
-            ExitClass::Refused,
-            CliError::new(
-                "native_owner_required",
-                false,
-                "Run this command in a terminal. An editor session cannot relay it.",
-            ),
+        let (code, message) = (
+            "native_owner_required",
+            "Run this command in a terminal. An editor session cannot relay it.",
         );
+        // A private command's consumer reads `airkctl_error:1`.
+        if output == Output::Json && format == Format::Text {
+            let line = ErrorLine::new(ExitClass::Refused, code, false, message);
+            return fail(&mut cx, &line);
+        }
+        let failure = CliFailure::new(ExitClass::Refused, CliError::new(code, false, message));
         return reads::fail(&mut cx, &envelope_command(given), format, &failure);
     }
     dispatch(&mut cx, cli.command, selection)
 }
 
-/// Commands that open the desktop, change files outside AIRK or are a private
-/// process of their own.
+/// Commands that open the desktop, change files outside AIRK, or serve only
+/// setup, recovery and qualification.
 fn needs_owner(command: &Command) -> bool {
     match command {
         Command::Open(_) => true,
         Command::Help(command) => command.web,
-        Command::Workbench { .. } => true,
+        // The installer's hook cleanup.
+        Command::Agents { .. } => true,
+        Command::Service {
+            command: ServiceCommand::Private(command),
+        } => command.needs_owner(),
         _ => false,
     }
 }
@@ -1341,4 +1312,3 @@ mod recorded_tests;
 pub mod session;
 #[cfg(test)]
 mod tests;
-mod workbench;

@@ -18,7 +18,6 @@ use airk_core::{
     index_catalog::{
         CatalogRevision, IndexId, Membership, PathScope, QueryProjectId, ScopeAtom, SourceRootId,
     },
-    service::ControlResponse,
     workbench_records::reads::{
         ProjectWorkList, ProjectWorkListResult, READ_WORK_TOOL, ReadRefusal, TrailQuery,
         TrailQueryResult, WorkList, WorkListProject, WorkListResult,
@@ -432,14 +431,4 @@ fn admit_project(
         atoms,
         whole_index,
     })
-}
-
-pub(super) async fn policy(state: &Arc<State>, full_text: Option<bool>) -> ControlResponse {
-    let state = Arc::clone(state);
-    match tokio::task::spawn_blocking(move || state.workbench_reads.policy(full_text)).await {
-        Ok(Ok(response)) => response,
-        Ok(Err(_)) | Err(_) => ControlResponse::Failure {
-            code: "workbench_record_disclosure_unavailable".into(),
-        },
-    }
 }

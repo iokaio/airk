@@ -2261,4 +2261,4 @@ Each table describes the dated baseline in the [UI review inventory](ui-review-i
 [opts]: ../../../packages/ui/src/workbench/composeDraft.ts
 [gp]: ../../../packages/admin/src/AgentTrailSessions.tsx
 [vr]: ../../../packages/vscode/src/management/serviceWebview.ts
-[ch]: ../../../crates/airkctl/src/workbench/host/children.rs
+[ch]: https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench/host/children.rs

@@ -157,6 +157,50 @@ async fn native_admin_retains_complete_unicode_response_and_refuses_replay() {
     );
 }
 
+/// Key refusals of the owner's Admin route: a key that does not exist comes
+/// first, then a key that this route does not change.
+#[tokio::test]
+async fn native_admin_settings_refuse_unknown_keys_before_owner_keys() {
+    let plane = plane();
+    let session = open(&plane);
+    let count = Arc::new(AtomicUsize::new(0));
+    let owner = "settings_owner_required";
+    let unknown = "settings_unknown_key";
+    let records = json!({"key":"workbench.records.activity.capture","value":"full_text"});
+    let child_limit = json!({"key":"workbench.childLimit","value":8});
+    let accepted = json!({"key":"workbench.childLimitCautionAcceptedFor","value":8});
+    let permission = json!({"key":"workbench.permissions.unlisted","value":"automatic"});
+    for (request, (changes, code)) in (1..).zip([
+        (json!([records]), owner),
+        (json!([permission]), owner),
+        (json!([child_limit]), unknown),
+        (json!([accepted]), unknown),
+        (json!([records, child_limit]), unknown),
+    ]) {
+        let input = json!({"agent_settings_apply":{"request":{
+            "expected_revision":"absent", "changes":changes,
+        }}});
+        let reply = plane
+            .native_call(
+                session.clone(),
+                id(request),
+                "agents.settings_apply".into(),
+                body(&input.to_string()),
+                deadline(),
+                observed(count.clone()),
+                Arc::new(|| true),
+            )
+            .await;
+        let ControlResponse::AdminNativeChunk { chunk } = reply else {
+            panic!("missing chunk");
+        };
+        assert_eq!(chunk.http_status, 409);
+        let reply: Value = serde_json::from_slice(&chunk.data).unwrap();
+        assert_eq!(reply["error"]["code"], code, "{changes}");
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn native_admin_cancellation_after_dispatch_suppresses_late_reply() {
     let plane = plane();

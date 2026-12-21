@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! One mixed-index save through the project browser, the owner pipe and framed editor.
+//! One mixed-index save through the project browser and the owner pipe.
 use super::super::*;
 use crate::common::i4_fixture::I4Fixture;
 
@@ -20,13 +20,8 @@ pub(super) fn record_owner(control: &Path, request: Value) -> Result<Value> {
 }
 
 #[test]
-fn project_disposition_returns_the_same_receipt_on_three_transports() -> Result<()> {
+fn project_disposition_returns_the_same_receipt_on_browser_and_owner_routes() -> Result<()> {
     with_project(|fixture| common::block_on(compare(fixture)))
-}
-
-#[test]
-fn multi_index_recording_preserves_scoped_witnesses_on_three_transports() -> Result<()> {
-    with_project(|fixture| common::block_on(compare_trail(fixture)))
 }
 
 #[test]
@@ -763,7 +758,7 @@ fn with_project_setup(
     with_project_image(Path::new(&cli), prepare, run)
 }
 
-pub(super) fn with_project_image(
+fn with_project_image(
     image: &Path,
     prepare: fn(&Fixture) -> Result<()>,
     run: impl FnOnce(&Fixture) -> Result<()>,
@@ -825,23 +820,6 @@ async fn compare(f: &Fixture) -> Result<()> {
         )
     };
     assert_eq!(owner(&input)?, browser);
-    let mut editor = AgentParitySession::spawn(
-        &f.control,
-        true,
-        airkctl::cli::session::serve_record_fixture,
-    )?;
-    let frame = json!({"project_disposition":{"project":project,"request":input}});
-    assert_eq!(
-        editor.call(frame.clone())?["code"],
-        "workbench_disposition_scope_changed"
-    );
-    assert_eq!(
-        editor.call(json!({"scope_select":{"selection":selection}}))?["status"],
-        "scope"
-    );
-    let response = editor.call(frame.clone())?;
-    assert_eq!(response["status"], "project_disposition", "{response}");
-    assert_eq!(response["result"], browser);
     let mut reopened = input.clone();
     reopened["request"] = json!({"action":"reopen"});
     let open = surface_closure::browser(
@@ -866,14 +844,6 @@ async fn compare(f: &Fixture) -> Result<()> {
     assert_eq!(
         narrowed["citations"][1],
         json!({"status":"unavailable","id":evidence[1]["id"],"reason":"out_of_scope"})
-    );
-    assert_eq!(
-        editor.call(json!({"scope_select":{"selection":reopened["selection"]}}))?["status"],
-        "scope"
-    );
-    assert_eq!(
-        editor.call(frame)?["code"],
-        "workbench_disposition_scope_changed"
     );
     reopened["request"] = json!({"action":"read_detail","record_id":note});
     let detail = surface_closure::browser(
@@ -905,10 +875,6 @@ async fn compare(f: &Fixture) -> Result<()> {
             .contains("workbench_disposition_out_of_scope"),
         "{outcome:#}"
     );
-    assert_eq!(
-        editor.call(json!({"scope_select":{"selection":input["selection"]}}))?["status"],
-        "scope"
-    );
     let mut wrong_hash = evidence[0].clone();
     wrong_hash["locator"]["content_sha256"] = json!("ab".repeat(32));
     let mut sensitive_excerpt = evidence[0].clone();
@@ -932,9 +898,6 @@ async fn compare(f: &Fixture) -> Result<()> {
         .await
         .unwrap_err();
         assert!(denied.to_string().contains(code), "{denied:#}");
-        let native =
-            editor.call(json!({"project_disposition":{"project":project,"request":refused}}))?;
-        assert_eq!(native["code"], code, "{native}");
         refused["request"] = json!({"action":"reopen"});
         let reopened = surface_closure::browser(
             f,
@@ -987,14 +950,6 @@ async fn compare(f: &Fixture) -> Result<()> {
     assert_eq!(saved["status"], "saved");
     assert_eq!(saved["evidence"][1]["locator"], evidence[1]["locator"]);
     assert_eq!(owner(&snapshot)?, saved);
-    assert_eq!(
-        editor.call(json!({"scope_select":{"selection":snapshot["selection"]}}))?["status"],
-        "scope"
-    );
-    assert_eq!(
-        editor.call(json!({"project_disposition":{"project":project,"request":snapshot}}))?["result"],
-        saved
-    );
     snapshot["request"] = json!({"action":"reopen"});
     let summary = surface_closure::browser(
         f,
@@ -1024,10 +979,6 @@ async fn compare(f: &Fixture) -> Result<()> {
     assert_eq!(opened["snapshot_status"], "changed");
     assert_eq!(opened["locator"], evidence[1]["locator"]);
     assert_eq!(owner(&snapshot)?, opened);
-    assert_eq!(
-        editor.call(json!({"project_disposition":{"project":project,"request":snapshot}}))?["result"],
-        opened
-    );
     std::fs::write(path, bytes)?;
     Ok(())
 }
@@ -1065,125 +1016,6 @@ async fn published_evidence(f: &Fixture, indices: [usize; 3]) -> Result<Vec<Valu
             "publication":revision,"source_relative_path":path,"content_sha256":hash,"lines":null}}));
     }
     Ok(evidence)
-}
-
-async fn compare_trail(f: &Fixture) -> Result<()> {
-    use airk_core::workbench_records::{Action, Client, Observation, SourceLocator, WorkbenchId};
-    use airk_service::workbench_records::binding::{
-        HostObservation, Origin, Registry, TurnBinding,
-    };
-    let positions = [0, 1, 3];
-    let selected = positions.map(|n| f.indexes[n]);
-    let project = f.projects[0];
-    let clock = pipe::clock(&f.control).await?;
-    let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,"project_ids":[project],"index_ids":selected});
-    let sources: Vec<SourceLocator> = published_evidence(f, positions)
-        .await?
-        .into_iter()
-        .map(|item| serde_json::from_value(item["locator"].clone()))
-        .collect::<serde_json::Result<_>>()?;
-    let id = |value| WorkbenchId::try_from(Incarnation::from_bytes([value; 16])).unwrap();
-    let instance = Incarnation::from_bytes([20; 16]);
-    let registry = Registry::new(instance, &f.control)?;
-    let owner = sources[0].index_id;
-    let handle = registry.register_fixture(
-        TurnBinding {
-            service_instance: instance,
-            owner: Incarnation::from_bytes([21; 16]),
-            conversation: id(22),
-            click: id(23),
-            process_owner: Incarnation::from_bytes([24; 16]),
-            scope: Sha256Digest::from_bytes([25; 32]),
-            index: owner,
-            roots: [sources[0].source_root_id].into(),
-            other_indexes: sources[1..]
-                .iter()
-                .map(|source| (source.index_id, [source.source_root_id].into()))
-                .collect(),
-            write_folder_outside_project: true,
-            write_root: None,
-            cwd: f.owner.path().canonicalize()?,
-            client: Client::ClaudeCode,
-            expected_vendor_session: None,
-        },
-        || true,
-    )?;
-    for (n, source) in sources.iter().enumerate() {
-        registry.append_host(
-            handle,
-            HostObservation {
-                id: id(n as u8 + 28),
-                at_ms: 100 + n as u64,
-                publication: Some(source.publication),
-                gaps: vec![],
-                event: Observation::FileAction {
-                    action: Action::Read,
-                    source: source.clone(),
-                },
-                origin: Origin::Host,
-                execution: None,
-            },
-        )?;
-    }
-    let native = McpSession::start_scope(f, http::Scope::indexes([owner]))?;
-    let endpoint = native.transport.endpoint.clone();
-    let query = json!({"recording_index":owner,"session":handle.session(),"capture":"outline"});
-    let full =
-        surface_closure::browser_read(f, &endpoint, project, &selection, "trail_query", &query)
-            .await?;
-    let page = &full["result"];
-    assert_eq!(page["write_folder_outside_project"], true, "{page}");
-    let locators: Vec<_> = page["events"]
-        .as_array()
-        .context("events")?
-        .iter()
-        .filter_map(|row| row.pointer("/row/event/source"))
-        .cloned()
-        .collect();
-    assert_eq!(
-        locators,
-        serde_json::to_value(&sources)?.as_array().unwrap().clone()
-    );
-    let window = serde_json::from_value(selection.clone())?;
-    assert_eq!(
-        window_body(&f.control, &window, "trail_query", &query)?,
-        full
-    );
-    let indices = selected.map(|id| id.to_string());
-    let named = open_selection(&[&indices[0], &indices[1], &indices[2]], &[]);
-    assert_eq!(owner_read(f, named, "trail_query", &query).await?, full);
-    let mut narrow = selection.clone();
-    narrow["index_ids"] = json!([selected[0], selected[2]]);
-    let hidden =
-        surface_closure::browser_read(f, &endpoint, project, &narrow, "trail_query", &query)
-            .await?;
-    let page = &hidden["result"];
-    assert_eq!(
-        page["unavailable"],
-        json!([{"sequence":3,"turn_id":id(23),"reason":"out_of_scope"}])
-    );
-    assert!(
-        !hidden
-            .to_string()
-            .contains(&sources[1].source_root_id.to_string())
-    );
-    let forged = json!({"session":id(90),"recording_index":owner,"capture":"outline"});
-    let miss =
-        surface_closure::browser_read(f, &endpoint, project, &narrow, "trail_query", &forged)
-            .await?;
-    assert_eq!(miss["result"]["status"], "no_session");
-    assert!(miss["result"]["events"].as_array().unwrap().is_empty());
-    let foreign =
-        json!({"session":handle.session(),"recording_index":selected[1],"capture":"outline"});
-    let refusal =
-        surface_closure::browser_read(f, &endpoint, project, &narrow, "trail_query", &foreign)
-            .await
-            .unwrap_err();
-    assert!(
-        refusal.to_string().contains("scoped_read_unavailable"),
-        "{refusal:#}"
-    );
-    Ok(())
 }
 
 #[test]

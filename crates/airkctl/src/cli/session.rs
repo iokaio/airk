@@ -36,7 +36,7 @@ use crate::contract::{
     SessionResponse, WindowSelection,
 };
 use airk_core::{
-    identity::{Incarnation, Sha256Digest},
+    identity::Incarnation,
     index_catalog::CatalogRevision,
     service::{ControlMethod, ControlResponse, WindowLease, WindowScopeSelection},
     service_events::{EventCursor, EventKind, EventPage, ServiceEvent},
@@ -44,8 +44,6 @@ use airk_core::{
 use serde_json::Value;
 mod admin;
 mod read;
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-mod workbench;
 use std::{
     collections::{HashMap, VecDeque},
     ffi::OsString,
@@ -294,63 +292,6 @@ where
     R: Read + Send + 'static,
     W: Write + Send + 'static,
 {
-    serve_streams_with(
-        input,
-        output,
-        options,
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        crate::workbench::broker::Broker::default(),
-    )
-}
-
-/// Exercise the real I2 and W4 broker paths with a disposable host process.
-#[cfg(all(windows, feature = "test-support"))]
-pub fn serve_scope_fixture<R, W>(
-    input: R,
-    output: W,
-    mut options: Options,
-    child: std::process::Child,
-) -> u8
-where
-    R: Read + Send + 'static,
-    W: Write + Send + 'static,
-{
-    let Ok(broker) = crate::workbench::broker::Broker::with_scope_fixture(child) else {
-        return ExitClass::Internal.code();
-    };
-    fixture_window_owner(&mut options);
-    serve_streams_with(input, output, options, broker)
-}
-
-#[cfg(all(windows, feature = "test-support"))]
-fn fixture_window_owner(options: &mut Options) {
-    options.owner = Some(Box::new(|| false));
-    options.capabilities.push(workbench::CAPABILITY.into());
-}
-
-/// Exercise only the installed records transport through a real W4 in I4.
-/// Disposition requests use I1 directly and do not launch a vendor helper.
-#[cfg(all(windows, feature = "test-support"))]
-pub fn serve_record_fixture<R: Read + Send + 'static, W: Write + Send + 'static>(
-    input: R,
-    output: W,
-    mut options: Options,
-) -> u8 {
-    fixture_window_owner(&mut options);
-    serve_streams(input, output, options)
-}
-
-fn serve_streams_with<R, W>(
-    input: R,
-    output: W,
-    options: Options,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    workbench: crate::workbench::broker::Broker,
-) -> u8
-where
-    R: Read + Send + 'static,
-    W: Write + Send + 'static,
-{
     let Options {
         control_root,
         version,
@@ -425,10 +366,6 @@ where
             admin: admin::Admin::default(),
             #[cfg(feature = "test-support")]
             fixture_admin_failure,
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            owner_renewals: workbench.renewals.clone(),
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            workbench: Mutex::new(workbench),
             clock: timing.clock.clone(),
         }),
         received: Received::now(timing.clock.as_ref()),
@@ -452,12 +389,6 @@ where
         poll_at: u64::MAX,
         closing: None,
         window_closing: false,
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        workbench_pending: None,
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        workbench_feedback_pending: None,
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        workbench_renew_pending: None,
         admin_closing: 0,
     };
     session.run(&receiver)
@@ -574,8 +505,6 @@ enum Event {
     SubscriptionsPolled(Box<Effects>),
     WindowClosed,
     AdminClosed,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    WorkbenchFinished(Box<crate::contract::workbench_owner::WorkbenchOwnerReply>),
     OutputClosed,
 }
 
@@ -776,7 +705,6 @@ struct Snapshot {
     window: Option<Window>,
     /// The held W4 grant's selection.
     scope: Option<WindowScopeSelection>,
-    scope_generation: u64,
 }
 
 /// What a worker observed, applied by the session loop. Everything except
@@ -911,10 +839,7 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         // admin session, which a window session never is.
         | M::AdminScopeGrant { .. }
         | M::ScopedLogs { .. }
-        | M::AgentSettingsApplyOwner { .. }
-        | M::WorkbenchPermissionApply { .. }
-        | M::WorkbenchRecordsOwner { .. }
-        | M::WorkbenchRecordDisclosure { .. } => Relay::Refuse,
+        | M::AgentSettingsApplyOwner { .. } => Relay::Refuse,
         _ if method_name(method).is_some_and(|name| session_methods().contains(&name)) => {
             Relay::Forward
         }
@@ -943,8 +868,8 @@ fn command_words(argv: &[String]) -> Vec<&str> {
 fn refused_command(argv: &[String]) -> bool {
     let words = command_words(argv);
     match words.split_first() {
-        // The interactive loop, the desktop and the private agent processes.
-        Some((&"session" | &"open" | &"workbench", _)) => true,
+        // The interactive loop and the desktop.
+        Some((&"session" | &"open", _)) => true,
         // One folder's log, which the pipe also refuses to a session.
         Some((&"service", ["logs", ..]))
             if argv
@@ -1076,10 +1001,6 @@ struct Shared {
     admin: admin::Admin,
     #[cfg(feature = "test-support")]
     fixture_admin_failure: Option<FixtureAdminFailureObserver>,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    owner_renewals: crate::workbench::broker::OwnerRenewals,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    workbench: Mutex<crate::workbench::broker::Broker>,
     clock: Arc<dyn Clock>,
     version: String,
     executable_sha256: String,
@@ -1099,23 +1020,13 @@ struct Shared {
 
 #[derive(Default)]
 struct ScopeState {
-    generation: u64,
     held: Option<WindowScopeSelection>,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    identity: Option<airk_core::identity::Sha256Digest>,
     closing: bool,
 }
 
 impl Shared {
     fn scope(&self) -> MutexGuard<'_, ScopeState> {
         self.scope.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn scope_current(&self, epoch: u64, generation: u64) -> bool {
-        let scope = self.scope();
-        !scope.closing
-            && self.epoch.load(Ordering::SeqCst) == epoch
-            && scope.generation == generation
     }
 
     fn scope_open(&self, epoch: u64) -> bool {
@@ -1125,22 +1036,12 @@ impl Shared {
 
     /// Called under scope_mutation after native success. A plane reset/close
     /// invalidates an in-flight commit without waiting for its pipe call.
-    fn commit_scope(
-        &self,
-        epoch: u64,
-        held: Option<WindowScopeSelection>,
-        identity: Option<Sha256Digest>,
-    ) -> bool {
+    fn commit_scope(&self, epoch: u64, held: Option<WindowScopeSelection>) -> bool {
         let mut scope = self.scope();
         if scope.closing || self.epoch.load(Ordering::SeqCst) != epoch {
             return false;
         }
-        scope.generation = scope.generation.wrapping_add(1);
         scope.held = held;
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        {
-            scope.identity = identity;
-        }
         true
     }
 }
@@ -1231,11 +1132,7 @@ impl Worker {
                         catalog_revision,
                         expires_at_ms,
                     }) => {
-                        if self.shared.commit_scope(
-                            snapshot.epoch,
-                            Some(selection),
-                            Some(scope_identity),
-                        ) {
+                        if self.shared.commit_scope(snapshot.epoch, Some(selection)) {
                             SessionOutcome::Scope {
                                 scope_identity: scope_identity.to_string(),
                                 catalog_revision: catalog_revision.get(),
@@ -1258,7 +1155,7 @@ impl Worker {
                 }
                 if snapshot.window.is_none() {
                     // Nothing is granted without a window; release is idempotent.
-                    if self.shared.commit_scope(snapshot.epoch, None, None) {
+                    if self.shared.commit_scope(snapshot.epoch, None) {
                         SessionOutcome::ScopeReleased
                     } else {
                         failed(SessionFailure::ServiceRestarted)
@@ -1271,7 +1168,7 @@ impl Worker {
                         }
                     }) {
                         Ok(ControlResponse::WindowScopeReleased {}) => {
-                            if self.shared.commit_scope(snapshot.epoch, None, None) {
+                            if self.shared.commit_scope(snapshot.epoch, None) {
                                 SessionOutcome::ScopeReleased
                             } else {
                                 failed(SessionFailure::ServiceRestarted)
@@ -1682,12 +1579,6 @@ struct Session {
     closing: Option<u64>,
     window_closing: bool,
     admin_closing: usize,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    workbench_pending: Option<Incarnation>,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    workbench_feedback_pending: Option<Incarnation>,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    workbench_renew_pending: Option<Incarnation>,
 }
 
 impl Session {
@@ -1766,19 +1657,6 @@ impl Session {
                     self.polling = false;
                     self.apply(*effects, false);
                 }
-                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-                Some(Event::WorkbenchFinished(reply)) => {
-                    if self.workbench_renew_pending == Some(reply.id) {
-                        self.workbench_renew_pending = None;
-                    } else if self.workbench_feedback_pending == Some(reply.id) {
-                        self.workbench_feedback_pending = None;
-                    } else if self.workbench_pending == Some(reply.id) {
-                        self.workbench_pending = None;
-                    }
-                    if self.closing.is_none() {
-                        self.workbench_reply(*reply);
-                    }
-                }
                 Some(Event::WindowClosed) => self.window_closing = false,
                 Some(Event::AdminClosed) => {
                     self.admin_closing = self.admin_closing.saturating_sub(1)
@@ -1789,23 +1667,7 @@ impl Session {
 
     /// Whether `id` names a request in flight, of either decoder.
     fn in_use(&self, id: Incarnation) -> bool {
-        let held = self.entries.contains_key(&id);
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        let held = held
-            || self.workbench_pending == Some(id)
-            || self.workbench_feedback_pending == Some(id)
-            || self.workbench_renew_pending == Some(id);
-        held
-    }
-
-    fn in_flight(&self) -> usize {
-        let count = self.entries.len();
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        let count = count
-            + usize::from(self.workbench_pending.is_some())
-            + usize::from(self.workbench_feedback_pending.is_some())
-            + usize::from(self.workbench_renew_pending.is_some());
-        count
+        self.entries.contains_key(&id)
     }
 
     fn next_due(&self) -> Option<u64> {
@@ -1893,7 +1755,6 @@ impl Session {
             instance: self.instance,
             window: self.window.clone(),
             scope: scope.held.clone(),
-            scope_generation: scope.generation,
         }
     }
 
@@ -1945,15 +1806,8 @@ impl Session {
         {
             let mut scope = self.shared.scope();
             self.shared.epoch.fetch_add(1, Ordering::SeqCst);
-            scope.generation = scope.generation.wrapping_add(1);
             scope.held = None;
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            {
-                scope.identity = None;
-            }
         }
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        self.close_workbench();
         self.shared.admin.verified_context();
         if let Some(subscription) = self.subscription.as_mut() {
             subscription.native = None;
@@ -2099,16 +1953,9 @@ impl Session {
         self.close_admin_owner(true);
         {
             let mut scope = self.shared.scope();
-            scope.generation = scope.generation.wrapping_add(1);
             scope.held = None;
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            {
-                scope.identity = None;
-            }
             scope.closing = true;
         }
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        self.close_workbench();
         if self.subscription.take().is_some() {
             self.emit(SessionEvent::Closing);
         }
@@ -2152,14 +1999,6 @@ impl Session {
         } else {
             Vec::new()
         };
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        let capabilities = {
-            let mut capabilities = capabilities;
-            if self.owner.is_some() && self.window.is_some() {
-                capabilities.push(workbench::CAPABILITY.into());
-            }
-            capabilities
-        };
         let outcome = SessionOutcome::Hello {
             protocol: SESSION_PROTOCOL,
             version: self.shared.version.clone(),
@@ -2199,13 +2038,6 @@ impl Session {
             .and_then(|hello| serde_json::from_str::<Hello>(hello.get()).ok())
             .is_some_and(|hello| hello.protocol != u64::from(SESSION_PROTOCOL));
         let Ok(request) = serde_json::from_str::<SessionRequest>(raw.get()) else {
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            if self.greeted
-                && let Some((id, request)) = workbench::decode(raw)
-            {
-                self.start_workbench(id, request);
-                return;
-            }
             if self.greeted
                 && let Some((id, read)) = read::decode(raw.get())
                 && !self.in_use(id)
@@ -2298,7 +2130,7 @@ impl Session {
             }
             SessionMethod::AdminCancel { target } => self.admin_cancel_request(id, target),
             SessionMethod::AdminClose {} => {
-                if self.in_flight() >= MAX_IN_FLIGHT {
+                if self.entries.len() >= MAX_IN_FLIGHT {
                     return self.respond(id, failed(SessionFailure::SessionBusy));
                 }
                 let ticket = self.shared.admin.invalidate(false);
@@ -2337,7 +2169,7 @@ impl Session {
             // Ids name exactly one in-flight request; a reuse is malformed.
             return self.respond(id, failed(SessionFailure::SessionInvalidRequest));
         }
-        if self.in_flight() >= MAX_IN_FLIGHT {
+        if self.entries.len() >= MAX_IN_FLIGHT {
             return self.respond(id, failed(SessionFailure::SessionBusy));
         }
         let (worker, snapshot, sender) = (self.worker(), self.snapshot(), self.sender.clone());

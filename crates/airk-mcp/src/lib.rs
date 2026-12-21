@@ -299,22 +299,10 @@ pub struct PathArgs {
     pub path: String,
 }
 
-/// The agent settings of one call (decision A14): the hook's profile, else
-/// `profile.active`, with the repository section of the kernel's root.
-fn assist_scope(
-    kernel: &airk_kernel::Kernel,
-    profile: Option<&str>,
-    hook: Option<bool>,
-) -> (
-    airk_core::agent_assist::settings::Resolved,
-    airk_kernel::AssistCaller,
-) {
-    let root = kernel.root().to_string_lossy().into_owned();
-    let resolved = airk_core::agent_assist::settings::resolve(profile, Some(&root));
-    let caller = hook.map_or(airk_kernel::AssistCaller::Tool, |_| {
-        airk_kernel::AssistCaller::Hook
-    });
-    (resolved, caller)
+/// The agent settings of one call (decision A14): `profile.active`, with the
+/// repository section of the kernel's root.
+fn assist_scope(kernel: &airk_kernel::Kernel) -> airk_core::agent_assist::settings::Resolved {
+    airk_core::agent_assist::settings::resolve(None, Some(&kernel.root().to_string_lossy()))
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -322,14 +310,6 @@ fn assist_scope(
 pub struct CoveringTestsArgs {
     #[serde(flatten)]
     pub response: ResponseArgs,
-    /// The hook path's settings profile (decision A14); not advertised.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub assist_profile: Option<String>,
-    /// Hook requests can include source witnesses; this marker is not advertised.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub assist_hook: Option<bool>,
     /// Collection-relative indexed path of the code under test, never an absolute path.
     pub path: String,
     /// One name the file defines, to narrow the links to that symbol.
@@ -363,14 +343,6 @@ pub struct FindCodeArgs {
 pub struct RelatedCodeArgs {
     #[serde(flatten)]
     pub response: ResponseArgs,
-    /// The hook path's settings profile (decision A14); not advertised.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub assist_profile: Option<String>,
-    /// Hook requests can include source witnesses; this marker is not advertised.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub assist_hook: Option<bool>,
     /// A path, a path:line, or a symbol. Give this or change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
@@ -1219,13 +1191,12 @@ impl AirkServer {
             path: args.path,
             symbol: args.symbol,
         };
-        let (profile, hook) = (args.assist_profile, args.assist_hook);
         self.execute_response(
             UsageOperation::CoveringTests,
             args.response,
             move |kernel| {
-                let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
-                airk_kernel::with_assist(resolved, caller, || kernel.covering_tests(&target))
+                let resolved = assist_scope(&kernel);
+                airk_kernel::with_assist(resolved, || kernel.covering_tests(&target))
             },
         )
         .await
@@ -1261,10 +1232,9 @@ impl AirkServer {
             deadline_ms: args.deadline_ms,
             detail: args.detail,
         };
-        let (profile, hook) = (args.assist_profile, args.assist_hook);
         self.execute_response(UsageOperation::RelatedCode, args.response, move |kernel| {
-            let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
-            airk_kernel::with_assist(resolved, caller, || kernel.related_code(&request))
+            let resolved = assist_scope(&kernel);
+            airk_kernel::with_assist(resolved, || kernel.related_code(&request))
         })
         .await
     }

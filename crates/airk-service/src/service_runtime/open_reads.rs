@@ -201,26 +201,6 @@ pub(super) async fn listing_for_logs(
         .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
 }
 
-/// Every live index's enabled source folders, their aliases and their source identities.
-pub(super) async fn catalog_sources(
-    state: &State,
-) -> anyhow::Result<Vec<airk_core::catalog_management::CatalogSource>> {
-    let listing = listing(state, true)
-        .await
-        .map_err(|code| anyhow::anyhow!(code))?;
-    let live: std::collections::BTreeSet<_> = listing
-        .indexes
-        .iter()
-        .filter(|index| !index.tombstone)
-        .map(|index| index.id)
-        .collect();
-    Ok(listing
-        .sources
-        .into_iter()
-        .filter(|source| source.enabled && live.contains(&source.index_id))
-        .collect())
-}
-
 /// Answer one open read (M3 `ToolSelection::Open`).
 pub(super) async fn response(state: &Arc<State>, call: OpenCall) -> ControlResponse {
     match tools_call::read_context(&call.tool, None) {

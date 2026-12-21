@@ -258,7 +258,7 @@ pub struct RelatedReply {
     pub note: Option<String>,
     /// The settings that produced the reply (decision A14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settings: Option<super::hook::SettingsStamp>,
+    pub settings: Option<super::settings::SettingsStamp>,
 }
 
 /// A query that is one name (`Widget`, `app.Widget`, `crate::Widget`): its last segment.

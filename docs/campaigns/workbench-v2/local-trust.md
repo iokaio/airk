@@ -177,7 +177,7 @@ The web confirmation returns status. Scope change, preview replacement,
 private transfer deadline and helper loss invalidate unused admission.
 Status recovery or reconnect never starts or resends work.
 
-The helper owns each agent job and drains the tree on explicit close, loss of its private service connection or exit. The service drops the exact registration on EOF and sends an owner-ended observation to subscribers it can still reach. The OS containment handles abrupt helper death. No tab timer or browser-process exit controls the job under decision 20. A service replacement ends the private connection. A replacement helper has a new generation and receives no old claim or automatic Send. If the old outcome was unconfirmed, report unknown. [Native lifecycle](../../../crates/airkctl/src/workbench/CONTRACT.md)
+The helper owns each agent job and drains the tree on explicit close, loss of its private service connection or exit. The service drops the exact registration on EOF and sends an owner-ended observation to subscribers it can still reach. The OS containment handles abrupt helper death. No tab timer or browser-process exit controls the job under decision 20. A service replacement ends the private connection. A replacement helper has a new generation and receives no old claim or automatic Send. If the old outcome was unconfirmed, report unknown. [Native lifecycle](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench/CONTRACT.md)
 
 Decision 26 records confirmed browser turns through the user-started helper.
 The service retains the helper's installed-image and OS process proof from
@@ -190,7 +190,7 @@ sub-agents remain disabled. The browser receives the existing turn outcome
 and never handles recording grants or challenges. A local program that can
 already confirm a turn under decisions 24 and 25 can initiate a recorded
 turn with an active helper. The resulting trail still requires the verified
-helper, scope and hook process membership. [Private recording contract](../../../crates/airk-service/src/workbench_records/BINDING_CONTRACT.md#private-host-to-service-handoff)
+helper, scope and hook process membership. [Private recording contract](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-service/src/workbench_records/BINDING_CONTRACT.md#private-host-to-service-handoff)
 
 ## Migration and deletion evidence
 

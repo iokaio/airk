@@ -674,16 +674,12 @@ impl AdminPlane {
         let method: ControlMethod =
             serde_json::from_value(body).map_err(|_| AdminCode::AdminMalformedRequest)?;
         if let ControlMethod::AgentSettingsApply { request } = &method
-            && request
-                .changes
-                .iter()
-                .any(|change| airk_core::agent_assist::settings::is_workbench_key(&change.key))
+            && let Some(code) =
+                airk_core::agent_assist::settings::generic_key_refusal(&request.changes)
         {
             return Ok(native(
                 operation,
-                ControlResponse::Failure {
-                    code: "settings_owner_required".into(),
-                },
+                ControlResponse::Failure { code: code.into() },
             ));
         }
         if let Some(rule) = row.confirmation {

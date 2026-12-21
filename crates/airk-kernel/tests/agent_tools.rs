@@ -9,7 +9,6 @@ use airk_core::agent_assist::{
     },
 };
 use airk_core::{
-    agent_assist::locate::{IndexRoot, locate},
     combined_reads::{
         MemberAvailability, ResolvedMember, ResolvedSelection, SharedBudgets,
         agent_evidence::{AgentCodeMemberRead, AgentCodeOperation},
@@ -374,42 +373,6 @@ fn multi_index_agent_reads_report_a_selected_index_without_a_publication() -> Re
         assert_eq!(failure.code, "member_unavailable");
         assert_eq!(failure.failed_members, [index_id(2)]);
         assert!(!failure.retryable);
-    }
-    Ok(())
-}
-
-#[test]
-fn multi_index_agent_reads_choose_the_innermost_containing_index() -> Result<()> {
-    let fixture = MultiIndexFixture::new()?;
-    let [outer, inner] = [&fixture.roots[0], &fixture.roots[1]].map(|root| root.to_string_lossy());
-    let roots = [
-        IndexRoot {
-            index: "outer".into(),
-            root: outer.into_owned(),
-        },
-        IndexRoot {
-            index: "inner".into(),
-            root: inner.into_owned(),
-        },
-    ];
-    let file = fixture.roots[1].join(PROBE_PATH);
-    // A6 chooses a containing root by depth regardless of enumeration order.
-    for order in [roots.clone(), [roots[1].clone(), roots[0].clone()]] {
-        let folder = file.parent().context("fixture file has no parent")?;
-        let located = locate(
-            &order,
-            &folder.to_string_lossy(),
-            cfg!(any(windows, target_os = "macos")),
-        )
-        .context("neither indexed root contains the working folder")?;
-        assert_eq!(located.index, "inner");
-        assert_eq!(located.root, roots[1].root);
-        assert_eq!(located.relative, "src");
-        for (rows, read) in MULTI_INDEX_READS {
-            let inner = read(&fixture.kernels[1])?;
-            assert_eq!(inner[rows][0]["path"], PROBE_PATH);
-            assert_eq!(inner["revision"], fixture.revisions[1].token.to_string());
-        }
     }
     Ok(())
 }

@@ -32,9 +32,6 @@ ALLOWED = {
     ("crates/airk-ipc/src/test_support.rs", "enter_git_test"):
         "opt-in test-support: run exactly one named libtest case with the same "
         "verified executable and a private Git configuration home",
-    ("crates/airkctl/src/workbench/broker.rs", "launch"):
-        "one private Workbench host for a verified per-window or interactive console owner "
-        "under decision 1 and the native recording handoff; each provider job drains on host exit",
 }
 # Legacy-only sites that a single-executable runtime refuses or never reaches.
 # Each is reported on every run and must be deleted by its owner; it is not
@@ -55,27 +52,6 @@ LEGACY_PENDING = {
 STARTS = {
     ("crates/airk-ipc/src/test_support.rs", "enter_git_test"):
         "test harness: await one exact child with fixture-only Git controls",
-    ("crates/airkctl/src/workbench/broker.rs", "launch"):
-        "one-shot: native W4 owner launches exactly one private-channel Workbench host and reaps it",
-    ("crates/airkctl/src/workbench/auth.rs", "capture"):
-        "external: explicit picker-only account status in a native Workbench job",
-    ("crates/airkctl/src/workbench/claude.rs", "spawn_command"):
-        "external: open the selected adapter in the turn or nested leaf job, with a dedicated Help argument policy; "
-        "under decision 78 the vendor may open the attached stdio helper inside that same leaf",
-    ("crates/airk-process/src/child_job/posix.rs", "spawn"):
-        "one-shot: the temporary Workbench reaper runs the same CLI image and retains the private owner socket",
-    ("crates/airk-process/src/child_job/posix.rs", "serve_reaper"):
-        "primitive: the reaper starts the admitted vendor in its private group and confirms drain after owner EOF",
-    ("crates/airk-process/src/child_job_named.rs", "spawn_admitted_command"):
-        "primitive: assign the suspended image to the owned Job and require the "
-        "caller's admission before allowing the child to execute",
-    ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_command_with_parent"):
-        "primitive: verified native argv, cwd and environment; assigns the job chain at creation",
-    ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_pipe"):
-        "primitive: atomic job assignment with explicit inherited stdio; no ambient handles",
-    ("crates/airkctl/src/feedback/gh.rs", "invocation"):
-        "external: a foreground feedback client checks gh sign-in and submits exact "
-        "reviewed issue bytes to the pinned tracker through the bounded runner",
     ("crates/airk-process/src/bounded_command.rs", "run_login_path"):
         "external: the user's trusted POSIX login shell for an explicit Admin agent inventory request",
     ("crates/airk-process/src/bounded_command.rs", "execute_native_observation"):
@@ -192,12 +168,9 @@ STARTS = {
         "The single-instance lease refuses a second resident on the same control root.",
     ("crates/airk-process/src/child_group.rs", "spawn"):
         "primitive: Unix owned process group start",
-    ("crates/airk-process/src/child_job_named.rs", "spawn_guarded"):
-        "primitive: Windows start inside a named job",
-    ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_io"):
-        "primitive: CreateProcessW atomically inside a named job",
-    ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_with_stderr"):
-        "primitive: Windows start inside a named job with a stderr handle",
+    ("crates/airk-process/src/child_job/atomic.rs", "spawn_guarded_command"):
+        "primitive: Windows start assigned to its job at creation, with one stderr pipe; "
+        "only the installed-product test fixture calls it",
     ("crates/airk-process/src/signature.rs", "codesign"):
         "external: /usr/bin/codesign --verify --strict against the C10 team requirement "
         "through the bounded native command runner (macOS I4 reader and setup, step 3b.1c-sig)",
@@ -210,7 +183,7 @@ SELF = re.compile(r"\bcurrent_exe\s*\(")
 START = re.compile(
     r"\bCommand::new\s*\(|\.spawn\s*\(\s*\)|\bspawn_provider\s*\(|\bProviderCommand\s*\{"
     r"|\bnative_process::spawn\s*\(|\brun_limited\s*\(|\bspawn_detached(?:_releasing)?\s*\("
-    r"|\bspawn_guarded(?:_with_stderr|_io|_command|_pipe)?\s*\(|\bspawn_admitted_command\s*\("
+    r"|\bspawn_guarded_command\s*\("
     r"|\bCreateProcess(?:AsUser)?W\s*\("
     r"|\bShellExecute(?:Ex)?W\s*\(|\bposix_spawnp?\s*\(|\bfork\s*\(\s*\)"
     r"|\bexecv[pe]*\s*\(|\bInvocation::new\s*\("

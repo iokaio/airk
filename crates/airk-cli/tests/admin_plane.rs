@@ -720,7 +720,7 @@ fn compare_agent_management_transports(
         "[profile:qa]"
     );
     let mutation = json!({"expected_revision": before["revision"], "section": "",
-        "changes": [{"key": "hooks.timeoutSeconds.postToolUse", "value": 17},
+        "changes": [{"key": "related.locations", "value": 17},
             {"key": "help.documents", "value": 1}, {"key":"find.defaultLimit", "value": 5}]});
     let apply_body = json!({"agent_settings_apply": {"request": mutation}});
     let raw = http("agents.settings_apply", &apply_body)?;
@@ -749,13 +749,10 @@ fn compare_agent_management_transports(
             .cloned()
             .context("requested setting is absent")
     };
-    let mut expected = entry(&before, "hooks.timeoutSeconds.postToolUse")?;
+    let mut expected = entry(&before, "related.locations")?;
     expected["value"] = json!(17);
     expected["stored"] = json!(true);
-    assert_eq!(
-        entry(&applied, "hooks.timeoutSeconds.postToolUse")?,
-        expected
-    );
+    assert_eq!(entry(&applied, "related.locations")?, expected);
     assert_eq!(compare_read(0xe3, "")?, applied);
     assert_eq!(entry(&applied, "find.defaultLimit")?["value"], 5);
     assert_eq!(entry(&applied, "help.documents")?["value"], 1);

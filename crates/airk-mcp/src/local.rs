@@ -273,8 +273,8 @@ impl LocalTools {
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 let _lifetime_guard = lifetime_guard;
-                let (settings, caller) = crate::assist_scope(&kernel, None, None);
-                let reply = airk_kernel::with_assist(settings, caller, || {
+                let settings = crate::assist_scope(&kernel);
+                let reply = airk_kernel::with_assist(settings, || {
                     reader.scoped_agent_code(project, request, deadline)
                 })?;
                 Ok::<_, anyhow::Error>(serde_json::to_value(reply)?)
@@ -319,8 +319,8 @@ impl LocalTools {
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 let _lifetime_guard = lifetime_guard;
-                let (settings, caller) = crate::assist_scope(&kernel, None, None);
-                let reply = airk_kernel::with_assist(settings, caller, || {
+                let settings = crate::assist_scope(&kernel);
+                let reply = airk_kernel::with_assist(settings, || {
                     reader.scoped_evidence_member(project, &member, deadline)
                 })?;
                 Ok::<_, anyhow::Error>(serde_json::to_value(reply)?)

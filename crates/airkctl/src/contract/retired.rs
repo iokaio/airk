@@ -215,14 +215,8 @@ const RETIRED_EVERYWHERE: &[&str] = &[
     "--project-binding",
 ];
 
-/// Private commands below a removed name. AIRK's own installer and processes
-/// start them.
-const PRIVATE: &[&[&str]] = &[
-    &["agents", "hooks", "remove-all"],
-    &["workbench", "owner-stdio"],
-    &["workbench", "child-mcp"],
-    &["workbench", "evidence-mcp"],
-];
+/// Private commands below a removed name. AIRK's own installer starts them.
+const PRIVATE: &[&[&str]] = &[&["agents", "hooks", "remove-all"]];
 
 /// Global options that take a separate value, so their value is never read
 /// as the command word.

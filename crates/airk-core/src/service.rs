@@ -502,36 +502,6 @@ pub enum ControlMethod {
         project: ProjectBinding,
         read: UsageDocumentRead,
     },
-    /// Read the agent hook extensions this running service consumes.
-    AgentHookCapabilities {},
-    /// Resolve enabled prompt detectors for a bounded cwd/profile probe (A64-W).
-    AgentHookPromptContext {
-        cwd: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        profile: Option<String>,
-        budget_ms: u8,
-    },
-    /// `airk.agent.hook/1`: one client hook event from `airk hook <client> <event>`
-    /// (`agent_assist/CONTRACT.md` decision A4). Answered fast and never failed: an error is
-    /// an empty reply.
-    AgentHook {
-        event: crate::agent_assist::hook::HookEvent,
-    },
-    /// One hook with a receipt from an adapter bound to the verified installed service image.
-    AgentHookReceipt {
-        service_sha256: Sha256Digest,
-        event: crate::agent_assist::hook::HookEvent,
-    },
-    /// `airk agents sessions`: the tracked client sessions, after clearing one session
-    /// (`client` and `session`) or, with `clear` and neither, every session.
-    AgentSessions {
-        #[serde(default)]
-        clear: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        client: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        session: Option<String>,
-    },
     /// `airk.agent.settings/1` (`agent_assist/CONTRACT.md` decision A14): the agent
     /// settings of the global part (`section` empty) or one section.
     AgentSettings {
@@ -546,18 +516,9 @@ pub enum ControlMethod {
     AgentSettingsApplyOwner {
         request: crate::agent_assist::settings::SettingsApply,
     },
-    /// Change one reviewed agent level or acknowledge/revoke the Full access warning.
-    WorkbenchPermissionApply {
-        update: crate::agent_assist::settings::workbench_permissions::PermissionUpdate,
-    },
     /// Saved Workbench records and transfers on the direct owner pipe.
     WorkbenchRecordsOwner {
         request: crate::workbench_records::transfer::owner::Request,
-    },
-    /// Read or explicitly change loopback disclosure on the private owner pipe.
-    WorkbenchRecordDisclosure {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        full_text: Option<bool>,
     },
     /// W1 (contracts §2.5; split step 3f): the service mints a window for
     /// one session. The lease is returned once and only on this pipe.
@@ -653,17 +614,10 @@ impl ControlMethod {
             | Self::WorkspaceScopeDefault(_)
             | Self::WorkspaceScopeDefaults {}
             | Self::AdminScopeGrant { .. }
-            | Self::AgentHookCapabilities {}
-            | Self::AgentHookPromptContext { .. }
-            | Self::AgentHook { .. }
-            | Self::AgentHookReceipt { .. }
-            | Self::AgentSessions { .. }
             | Self::AgentSettings { .. }
             | Self::AgentSettingsApply { .. }
             | Self::AgentSettingsApplyOwner { .. }
-            | Self::WorkbenchPermissionApply { .. }
-            | Self::WorkbenchRecordsOwner { .. }
-            | Self::WorkbenchRecordDisclosure { .. } => {
+            | Self::WorkbenchRecordsOwner { .. } => {
                 return Some("console_method_not_reviewed");
             }
             // Exhaustive review: a new service method must be considered here before
@@ -968,7 +922,6 @@ impl ControlMethod {
             Self::LocationTree { .. } => MAX_LOCATION_TREE_RESPONSE_BYTES,
             Self::CatalogPreview { .. } => MAX_CATALOG_PREVIEW_RESPONSE_BYTES,
             Self::UsageDocument { .. } => MAX_USAGE_DOCUMENT_RESPONSE_BYTES,
-            Self::AgentHookPromptContext { .. } => 4 * 1024,
             _ => MAX_FRAME_BYTES,
         }
     }
@@ -982,7 +935,6 @@ impl ControlMethod {
             Self::ToolsCall { .. } | Self::EvidenceRead { .. } | Self::RecordClientError { .. } => {
                 MAX_TOOLS_CALL_REQUEST_BYTES
             }
-            Self::AgentHookPromptContext { .. } => 32 * 1024,
             _ => MAX_FRAME_BYTES,
         }
     }
@@ -1453,26 +1405,6 @@ pub enum ControlResponse {
     },
     /// W4b: the grant is released (or there was none).
     WindowScopeReleased {},
-    /// The answer to [`ControlMethod::AgentHookCapabilities`].
-    AgentHookCapabilities {
-        instance: Incarnation,
-        #[serde(rename = "command_result/1")]
-        command_result: bool,
-    },
-    /// The resolver agreed to consume only these closed task detector IDs.
-    AgentHookPromptContext {
-        instance: Incarnation,
-        detectors: Vec<crate::agent_assist::hook::PromptDetector>,
-    },
-    /// The answer to [`ControlMethod::AgentHook`] or [`ControlMethod::AgentHookReceipt`].
-    AgentHook {
-        reply: crate::agent_assist::hook::HookReply,
-    },
-    /// The answer to [`ControlMethod::AgentSessions`].
-    AgentSessions {
-        sessions: Vec<crate::agent_assist::session::SessionSummary>,
-        cleared: usize,
-    },
     /// The answer to [`ControlMethod::AgentSettings`] and [`ControlMethod::AgentSettingsApply`].
     AgentSettings {
         document: crate::agent_assist::settings::SettingsDocument,
@@ -1480,11 +1412,6 @@ pub enum ControlResponse {
     /// Result of an explicit owner-pipe saved-record operation.
     WorkbenchRecords {
         result: serde_json::Value,
-    },
-    /// Owner-pipe policy result with the warning shown on every read or change.
-    WorkbenchRecordDisclosure {
-        full_text: bool,
-        warning: String,
     },
     /// N1: the complete document `airk` printed (a report in CSV or Markdown
     /// is a string).

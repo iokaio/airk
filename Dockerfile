@@ -253,12 +253,8 @@ COPY fixtures/split/agent_document/export.docx ./fixtures/split/agent_document/e
 COPY fixtures/split/agent_document/policy.pdf ./fixtures/split/agent_document/policy.pdf
 COPY fixtures/split/catalog/public_tool_names.json ./fixtures/split/catalog/public_tool_names.json
 COPY fixtures/split/i1/window_connection.json ./fixtures/split/i1/window_connection.json
-COPY fixtures/split/i1/workbench_recording_proposal.json ./fixtures/split/i1/workbench_recording_proposal.json
 COPY fixtures/split/i2/workbench_lifecycle/agent_permissions.json ./fixtures/split/i2/workbench_lifecycle/agent_permissions.json
 COPY fixtures/split/i2/workbench_lifecycle/cases.json ./fixtures/split/i2/workbench_lifecycle/cases.json
-COPY fixtures/split/i2/workbench_lifecycle/child-supervision-wire.json ./fixtures/split/i2/workbench_lifecycle/child-supervision-wire.json
-COPY fixtures/split/i2/workbench_lifecycle/copilot_trust_feedback.json ./fixtures/split/i2/workbench_lifecycle/copilot_trust_feedback.json
-COPY fixtures/split/i2/workbench_lifecycle/native-admission-claim.json ./fixtures/split/i2/workbench_lifecycle/native-admission-claim.json
 COPY fixtures/split/i3/browser_access_cases.json ./fixtures/split/i3/browser_access_cases.json
 COPY fixtures/split/i3/browser_feedback_cases.json ./fixtures/split/i3/browser_feedback_cases.json
 COPY fixtures/split/i3/browser_feedback_owner_cases.json ./fixtures/split/i3/browser_feedback_owner_cases.json
@@ -429,7 +425,6 @@ COPY packages/vscode/src/workbench/reviewIntents.ts ./packages/vscode/src/workbe
 COPY packages/vscode/src/workbench/evidenceReads.ts ./packages/vscode/src/workbench/evidenceReads.ts
 COPY packages/vscode/src/workbenchRecipeScope.ts ./packages/vscode/src/workbenchRecipeScope.ts
 COPY scripts/arbiter-answer-eval/tool_names.py ./scripts/arbiter-answer-eval/tool_names.py
-COPY scripts/dev/workbench-probes/fake_client.py ./scripts/dev/workbench-probes/fake_client.py
 RUN python3 scripts/build-admin-assets.py --output /build/artifacts/admin/admin-assets.json
 
 FROM source AS test

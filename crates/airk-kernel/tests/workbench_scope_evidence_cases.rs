@@ -367,64 +367,6 @@ fn emit_workbench_scope_evidence_semantic_cases() -> Result<()> {
                 "input": {"operation": "related_code", "request": {"target":"probe_marker","cursor":"opaque"}},
                 "expected": {"error": "invalid_native_arguments"},
             },
-            {
-                "name": "equal_depth_owners_require_explicit_selection",
-                "input": {
-                    "eligible_roots": [
-                        {"index_id":index(1),"source_root_id":root(1),"folder":"/fixture/inner"},
-                        {"index_id":index(2),"source_root_id":root(2),"folder":"/fixture/inner"},
-                    ],
-                    "initial_folder": "/fixture/inner/src",
-                },
-                "expected": {"error": "originating_index_required"},
-            },
-            {
-                "name": "canonical_and_alias_spellings_share_an_owner",
-                "input": {
-                    "eligible_roots": [
-                        {"index_id":index(1),"source_root_id":root(1),"folder":"C:/fixture/inner"},
-                        {"index_id":index(1),"source_root_id":root(1),"folder":"c:\\FIXTURE\\INNER\\"},
-                    ],
-                    "initial_folder": "C:/Fixture/Inner/src",
-                    "case_insensitive": true,
-                },
-                "expected": {
-                    "initial_index_id": index(1),
-                    "initial_source_root_id": root(1),
-                    "working_root": "C:/fixture/inner",
-                    "relative": "src",
-                },
-            },
-            {
-                "name": "sibling_prefix_is_not_containment",
-                "input": {
-                    "eligible_roots": [
-                        {"index_id":index(1),"source_root_id":root(1),"folder":"/fixture"},
-                        {"index_id":index(2),"source_root_id":root(2),"folder":"/fixture/inner"},
-                    ],
-                    "initial_folder": "/fixture/inner-other/src",
-                },
-                "expected": {"initial_index_id":index(1),"initial_source_root_id":root(1)},
-            },
-            {
-                "name": "nested_folder_binds_once_and_active_file_cannot_rebind",
-                "input": {
-                    "eligible_roots": [
-                        {"index_id":index(1),"source_root_id":root(1),"folder":"/fixture"},
-                        {"index_id":index(2),"source_root_id":root(2),"folder":"/fixture/inner"},
-                    ],
-                    "initial_folder": "/fixture/inner/src",
-                    "intended_write_folder": "/fixture/inner",
-                    "new_active_file": "/fixture/src/probe.rs",
-                },
-                "expected": {
-                    "initial_index_id": index(2),
-                    "initial_source_root_id": root(2),
-                    "index_id_after_active_file_change": index(2),
-                    "source_root_id_after_active_file_change": root(2),
-                    "intended_write_folder_after_active_file_change": "/fixture/inner",
-                },
-            },
         ],
     });
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -447,9 +389,8 @@ fn emit_workbench_scope_evidence_semantic_cases() -> Result<()> {
 }
 
 #[test]
-fn reviewed_agent_cases_match_kernel_composition_and_scope_binding() -> Result<()> {
+fn reviewed_agent_cases_match_kernel_composition() -> Result<()> {
     use airk_core::{
-        agent_assist::locate::{IndexRoot, bind_folder},
         combined_reads::{
             MemberAvailability, QuerySelection,
             agent_evidence::{AgentCodeMemberRead, AgentCodeOperation},
@@ -459,7 +400,6 @@ fn reviewed_agent_cases_match_kernel_composition_and_scope_binding() -> Result<(
             MemberSourceProjection, ScopeSelectionObservation, ScopedSourceProjection,
             SelectionOwnerKind,
         },
-        workbench::ConversationScope,
     };
     use airk_kernel::combined_reads::{AgentMemberInput, CompositionRequest, compose_agent};
     use anyhow::Context;
@@ -476,76 +416,6 @@ fn reviewed_agent_cases_match_kernel_composition_and_scope_binding() -> Result<(
     for case in document["cases"].as_array().context("cases absent")? {
         let input = &case["input"];
         let expected = &case["expected"];
-        if let Some(roots) = input["eligible_roots"].as_array() {
-            let eligible_roots: Vec<_> = roots
-                .iter()
-                .map(|root| IndexRoot {
-                    index: root["index_id"].as_str().unwrap().into(),
-                    root: root["folder"].as_str().unwrap().into(),
-                })
-                .collect();
-            let folder = input["initial_folder"].as_str().unwrap();
-            let case_insensitive = input["case_insensitive"].as_bool().unwrap_or(false);
-            let outcome = bind_folder(&eligible_roots, folder, case_insensitive, || {
-                panic!("an indexed folder must not fall back to its main checkout")
-            });
-            if let Some(error) = expected["error"].as_str() {
-                assert_eq!(outcome.unwrap_err().code().as_str(), error);
-                let fallback = bind_folder(&eligible_roots, "/detached", case_insensitive, || {
-                    Some(("/detached".into(), folder.into()))
-                });
-                assert_eq!(fallback.unwrap_err().code().as_str(), error);
-                continue;
-            }
-            let binding = outcome.expect("unambiguous root").context("no root")?;
-            let located = binding.folder;
-            assert_eq!(located.index, expected["initial_index_id"]);
-            let located_root = roots
-                .iter()
-                .find(|root| root["folder"] == located.root && root["index_id"] == located.index)
-                .context("binding did not retain an eligible root")?;
-            assert_eq!(
-                located_root["source_root_id"],
-                expected["initial_source_root_id"]
-            );
-            if let Some(working_root) = expected["working_root"].as_str() {
-                assert_eq!(binding.working_root, working_root);
-                assert_eq!(located.relative, expected["relative"]);
-            }
-            if let Some(active_file) = input["new_active_file"].as_str() {
-                let root_id: SourceRootId =
-                    serde_json::from_value(expected["initial_source_root_id"].clone())?;
-                let index_id: IndexId = located.index.parse()?;
-                let read = QuerySelection {
-                    index_ids: Some(vec![index_id]),
-                    project_ids: vec![],
-                    member_availability: MemberAvailability::Report,
-                }
-                .resolve_open(
-                    &[airk_core::scoped_reads::MemberSelection::whole(
-                        index_id,
-                        [root_id],
-                    )],
-                    observe,
-                )?
-                .observation()?;
-                let mut conversation = ConversationScope::capture(
-                    read.clone(),
-                    input["intended_write_folder"].as_str().unwrap().into(),
-                )?;
-                conversation.observe_active_file(Some(active_file.into()))?;
-                conversation.require_read_scope(&read)?;
-                let mut rebound = read;
-                rebound.index_ids = vec![index(1)];
-                assert!(conversation.require_read_scope(&rebound).is_err());
-                assert_eq!(conversation.active_file(), Some(active_file));
-                assert_eq!(
-                    conversation.intended_write_folder(),
-                    expected["intended_write_folder_after_active_file_change"]
-                );
-            }
-            continue;
-        }
         let Some(native) = input["native_member_results"].as_array() else {
             continue;
         };

@@ -58,7 +58,7 @@ within the original budget. An uncertain send is never replayed. The adapter
 continues to exit 0 with the ordinary client output or silence. An older
 adapter sends the previous event shape and the newer service handles it as
 before. Test both pairings and the restart race.
-[Adapter request path](../../../../crates/airkctl/src/hook.rs) · [Fenced control client](../../../../crates/airkctl/src/service.rs)
+[Adapter request path](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook.rs) · [Fenced control client](../../../../crates/airkctl/src/service.rs)
 
 Claude Code and Codex use the snake-case normalizer. Copilot accepts that
 form or camelCase with the event named on the command line. Today shell
@@ -67,7 +67,7 @@ not qualify its result. A client-specific extractor must identify the
 actual invocation, result channels, completion and capture limits. 0E
 proves one such surface on one version and platform. Other adapters and
 event shapes retain their ordinary behavior until separately qualified.
-[Client amendment](../../../../crates/airk-core/src/agent_assist/CONTRACT.md#a4-and-a7-amended-28-november-2026-codex-and-github-copilot-phase-6) · [Current observation extractor](../../../../crates/airkctl/src/hook/observations.rs)
+[Client amendment](../../../../crates/airk-core/src/agent_assist/CONTRACT.md#a4-and-a7-amended-28-november-2026-codex-and-github-copilot-phase-6) · [Current observation extractor](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook/observations.rs)
 
 ## Shared parser and replay fixtures
 
@@ -84,7 +84,7 @@ candidate evidence. `CandidateEvidence` distinguishes `InvocationOnly`,
 `CompletionWorktree` and `SealedExecutable`. A sealed executable can
 carry the completion-worktree binding as well. Only the host result
 supplies input to the parser, and the service consumes typed output.
-[Architecture and owners](../../../architecture/airk-architecture.md#component-contract-map) · [Hook adapter](../../../../crates/airkctl/src/hook.rs)
+[Architecture and owners](../../../architecture/airk-architecture.md#component-contract-map) · [Hook adapter](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook.rs)
 
 | Dialect | Admissible attribution |
 | --- | --- |
@@ -119,7 +119,7 @@ completed step to a follow-up prompt. For R4 the later event uses a
 distinct actor ID or session within the same case, so the real cache
 lookup proves isolation. Sealed expectations
 stay in the evaluator's external file.
-[0G case format](../../../../crates/airk-cli/tests/bearing/README.md) · [Phase 1 fixtures](product-roadmap.md#phase-1--one-receipt-three-decisions)
+[0G case format](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airk-cli/tests/bearing/README.md) · [Phase 1 fixtures](product-roadmap.md#phase-1--one-receipt-three-decisions)
 
 R1 requires complete zero evidence for the scoped selector. R2 keeps the
 later executable that actually ran T. R3 changes a relevant file before
@@ -150,7 +150,7 @@ from the envelope and leaves command output out of read/search observations.
 An eligible live capture must separately establish a direct invocation
 and its effective scope, process termination, complete capture and target
 roster. Until then the parser fixtures establish grammar and limits only.
-[Hook input](https://code.claude.com/docs/en/hooks#posttooluse-input) · [Bash result shape](https://code.claude.com/docs/en/hooks#posttooluse-decision-control) · [Failure input](https://code.claude.com/docs/en/hooks#posttoolusefailure-input) · [Bash output limits](https://code.claude.com/docs/en/tools-reference#output-limits) · [AIRK normalizer](../../../../crates/airkctl/src/hook.rs) · [Observation extractor](../../../../crates/airkctl/src/hook/observations.rs)
+[Hook input](https://code.claude.com/docs/en/hooks#posttooluse-input) · [Bash result shape](https://code.claude.com/docs/en/hooks#posttooluse-decision-control) · [Failure input](https://code.claude.com/docs/en/hooks#posttoolusefailure-input) · [Bash output limits](https://code.claude.com/docs/en/tools-reference#output-limits) · [AIRK normalizer](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook.rs) · [Observation extractor](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook/observations.rs)
 
 Fixtures pin Cargo 1.98.0 (`797e8a9bc`) and libtest's uncolored `pretty`
 format from rustc 1.98.0 (`88d9e12ae`), matching the repository toolchain.

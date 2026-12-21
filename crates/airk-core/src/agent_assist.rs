@@ -8,16 +8,9 @@
 //! `src/agent_assist/CONTRACT.md`.
 use serde::{Deserialize, Serialize};
 
-pub mod hook;
-mod prompt;
-pub use prompt::{
-    history_receipt_selector, readiness_version, secret_marker, valid_history_path,
-    valid_history_ref, valid_release_tag, version_tag,
-};
 pub mod document;
-pub mod locate;
+pub mod hook;
 pub mod receipt;
-pub mod session;
 pub mod settings;
 pub mod test_catalog;
 pub mod tools;
@@ -71,26 +64,6 @@ pub enum Confidence {
     Low,
 }
 
-/// An indexed target symbol on a particular line of an enclosing definition in the linked file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TestWitness {
-    pub test: String,
-    pub symbol: String,
-    pub line: usize,
-}
-
-/// A qualified call from an attributed test to a particular indexed source member.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VerifiedReference {
-    pub test: String,
-    pub symbol: String,
-    pub line: usize,
-    pub source_start: usize,
-    pub source_end: usize,
-}
-
 /// One test file that covers the target, with the names it uses and the tests inside it that use them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -103,14 +76,6 @@ pub struct TestLink {
     /// Test definitions (functions, methods, classes) whose ranges use them, in file order; bounded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<String>,
-    /// Hook evidence for checking whether a returned line already showed this particular relationship.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub witnesses: Vec<TestWitness>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub verified_references: Vec<VerifiedReference>,
-    /// SHA-256 of the indexed test file for each hook link, including links without line witnesses.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content_hash: Option<String>,
     /// The framework the catalog recognized in the file, when one was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framework: Option<String>,
@@ -134,12 +99,6 @@ pub enum CommandTrust {
 pub struct TestCommand {
     pub command: String,
     pub trust: CommandTrust,
-    /// Exact xUnit method selected by a hook command, unique within its one selected file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub method: Option<String>,
-    /// The runner selects this one test file directly, for a file-level hook relationship.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub whole_file: bool,
     /// The project file the command runs, when the ecosystem has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -156,11 +115,6 @@ pub struct TestCommand {
 pub struct CoveringTests {
     pub schema: String,
     pub target: TestsTarget,
-    /// Indexed source digest for a hook to verify a source-read observation in the working copy.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hook_publication: Option<String>,
     pub role: FileRole,
     pub language: String,
     /// Catalog entry of the target's language.
@@ -179,5 +133,5 @@ pub struct CoveringTests {
     pub examination_truncated: bool,
     /// The settings that produced the reply (decision A14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settings: Option<hook::SettingsStamp>,
+    pub settings: Option<settings::SettingsStamp>,
 }

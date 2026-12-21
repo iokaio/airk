@@ -62,8 +62,6 @@ def context_admitted(name, rules):
 def external_rust_inputs(root):
     """Resolve static includes and manifest-relative reads plus the CLI source map."""
     generated = {
-        "crates/airkctl/src/workbench/host/tests.rs": "temp",
-        "crates/airkctl/src/workbench/standalone_canary.rs": "temp",
         "crates/airkctl/tests/start_retained_fixture.rs": "artifacts",
     }
     found = set()

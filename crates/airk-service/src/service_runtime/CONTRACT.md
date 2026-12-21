@@ -87,15 +87,14 @@ binds both selectors to the same authorized publication. A foreign selector
 returns `scoped_read_unavailable`. Coverage and truncation keep the ordinary
 search contract. [Decision 61](../../../../docs/campaigns/workbench-v2/decisions.md)
 
-## Agent hook control methods
+## Retired agent methods
 
-Agent hook methods preserve their legacy control message shapes during the
-Workbench v2 transition. The service returns an empty addition, no prompt
-detectors, and receipt capability unavailable while I1 hook requests lack
-an admitted Workbench session. The hook path performs no automatic reads,
-scoring or legacy cache writes. The installed receipt route still checks the
-original service image and producer boundaries.
-[Workbench hook recording contract](../../../../docs/campaigns/workbench-v2/hooks-retirement.md)
+The control methods `AgentHook`, `AgentHookReceipt`, `AgentHookCapabilities`,
+`AgentHookPromptContext`, `AgentSessions`, `WorkbenchPermissionApply` and
+`WorkbenchRecordDisclosure` are deleted (Trim T03c). A frame that names one is an
+unknown variant and is refused at decoding, before dispatch. The protocol version
+stays 3. The service has no recording listener and stores no observation of an
+agent.
 
 ## Setup exclusion at startup
 
@@ -430,9 +429,7 @@ admission, decoding and response envelopes.
 Project scope, recipe and disposition dispatch independently of the
 helper. Capabilities, profiles and feedback still use the project-pinned
 helper registration. Scope drop still revokes the selection through the
-native catalog control owner. The private recording listener retains its
-Windows case witness and native peer/owner checks. Its browser-helper
-peer custody can still be established, with no browser turn claim issuer.
+native catalog control owner. No private recording listener exists.
 Shutdown continues to close the helper registry and drain the ordinary
 service paths.
 
@@ -480,9 +477,7 @@ report `member_deadline_exhausted` if member work exceeds its actual deadline.
 During T02 the MCP and local JSON HTTP tool routes refuse index discovery,
 evidence, records and scoped Help with `scoped_read_unavailable` before
 resolving a selection or leasing an index. Unscoped release Help remains
-available. Native agent hook event, receipt, capabilities and prompt-context
-frames refuse with
-the same code before observation or recording. The native human CLI and
+available. The native human CLI and
 protected Admin and editor reads retain their own admission. Exposing agent
 evidence requires the reviewed shared availability policy, including stable
 folder identity, exceptions, policy revision and delivery rechecks.

@@ -1,28 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
-#[cfg(target_os = "linux")]
-#[test]
-fn pid_reuse_browser_helper_cannot_reuse_a_dead_registration() -> anyhow::Result<()> {
-    use std::process::{Command, Stdio};
-    let mut child = Command::new("/bin/cat")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()?;
-    let peer = Arc::new(local_ipc::NativePeer::from_child(&mut child)?);
-    let checking = local_ipc::NativePeer::from_child(&mut child)?;
-    let helper = RecordingHelper {
-        peer,
-        closed: CancellationToken::new(),
-    };
-    assert!(helper.matches(&checking));
-    drop(child.stdin.take());
-    assert!(child.wait()?.success());
-    assert_eq!(checking.pid(), helper.peer.pid());
-    assert!(!helper.matches(&checking));
-    Ok(())
-}
-
 #[tokio::test]
 async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Result<()> {
     let project: QueryProjectId = "prj_01010101010101010101010101010101".parse()?;
@@ -34,8 +12,6 @@ async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Re
         ready: AtomicBool::new(false),
         closed: registry.closed.child_token(),
         requests,
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        recording: None,
     });
     let registration = registry.reserve(project, helper.clone()).unwrap();
     assert!(registry.reserve(project, helper.clone()).is_err());
@@ -121,56 +97,6 @@ async fn retained_helper_connection_is_project_pinned_and_eof_revokes_it() -> Re
     drop(registration);
     assert!(helper.closed.is_cancelled());
     assert!(registry.lookup(project).is_none());
-    Ok(())
-}
-
-#[cfg(windows)]
-#[tokio::test]
-async fn browser_recording_open_requires_the_registered_live_helper_generation() -> Result<()> {
-    let registry = Registry::default();
-    let project: QueryProjectId = "prj_01010101010101010101010101010101".parse()?;
-    let foreign: QueryProjectId = "prj_02020202020202020202020202020202".parse()?;
-    let generation = new_instance_id()?;
-    let address = format!(r"\\.\pipe\airk-1.4-wb-recording-helper-{generation}");
-    let mut listener = local_ipc::Listener::bind(&address)?;
-    let (_control, (_service, peer)) =
-        tokio::try_join!(local_ipc::connect(&address), listener.accept_attested())?;
-    let (_recording, (_service_recording, recording_peer)) =
-        tokio::try_join!(local_ipc::connect(&address), listener.accept_attested())?;
-    let closed = registry.closed.child_token();
-    let recording = RecordingHelper {
-        peer: Arc::new(peer),
-        closed: closed.clone(),
-    };
-    let (requests, _commands) = mpsc::channel(1);
-    let helper = Arc::new(Helper {
-        generation,
-        ready: AtomicBool::new(false),
-        closed,
-        requests,
-        recording: Some(recording),
-    });
-    let registration = registry.reserve(project, helper.clone()).unwrap();
-    assert!(registry.reserve(foreign, helper).is_err());
-    assert!(
-        registry
-            .recording_helper(new_instance_id()?, &recording_peer)
-            .is_none()
-    );
-    let held = registry
-        .recording_helper(generation, &recording_peer)
-        .expect("second pipe from the retained process");
-    assert!(held.live());
-    drop(registration);
-    assert!(
-        !held.live(),
-        "a retained proof loses authority when the registration ends"
-    );
-    assert!(
-        registry
-            .recording_helper(generation, &recording_peer)
-            .is_none()
-    );
     Ok(())
 }
 

@@ -12,7 +12,6 @@ use super::{bind, policy};
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
     index_catalog::{IndexId, SourceRootId},
-    service::ControlResponse,
     workbench_records::{
         Observation, WitnessReference, WorkbenchId, reads::*, trail_management::*,
     },
@@ -205,26 +204,6 @@ impl Owner {
         live: &impl Fn() -> Result<()>,
     ) -> Result<TrailSessionsPage> {
         bind(control)?.read_snapshot(|snapshot| trail::sessions(&snapshot, scope, query, live))
-    }
-
-    pub fn policy(&self, full_text: Option<bool>) -> Result<ControlResponse> {
-        let mut policy = self
-            .disclosure
-            .lock()
-            .map_err(|_| anyhow!("Workbench policy unavailable"))?;
-        let settings = airk_core::agent_assist::settings::store()
-            .ok_or_else(|| anyhow!("AgentSettings unavailable"))?;
-        policy.observe(settings.loopback_full_text())?;
-        if let Some(enabled) = full_text {
-            settings
-                .set_loopback_full_text(enabled)
-                .map_err(|(code, _)| anyhow!(code))?;
-        }
-        let resolved = policy.observe(settings.loopback_full_text())?;
-        Ok(ControlResponse::WorkbenchRecordDisclosure {
-            full_text: resolved.level() == WorkDisclosureLevel::FullText,
-            warning: policy::WARNING.into(),
-        })
     }
 
     pub fn read(

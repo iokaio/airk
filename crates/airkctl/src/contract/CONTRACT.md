@@ -1,12 +1,5 @@
 # `airk` contract module (I2)
 
-The private Workbench owner protocol shares `feedback_form` and
-`feedback_prepare` with the VS Code owner. A browser helper accepts
-`feedback_request_review` and `feedback_status` for a held review. It
-returns `feedback_review_pending` or `feedback_review_finished`. Only the
-VS Code panel owner accepts `feedback_submit`. See the
-[project helper contract](../workbench/CONTRACT.md#project-helper-feedback).
-
 Owner of the I2 contract between `airk` and its callers: the VS Code
 extension, scripts and users (split plan §4.2; draft in
 [contracts](../../../../docs/split/contracts.md) §3).
@@ -418,13 +411,21 @@ then the best guide for a question with up to four others. Nothing found is
 These stay out of Help, completion and the CLI reference. Their arguments and
 output can change with their one consumer.
 
+A session relays only the `airk editor agents …` commands of this table, without
+`skills`. It refuses `agents hooks remove-all` and every private `service`
+command before it reads an input or contacts the service: `service uninstall`
+and `service rpc` with `session_command_refused`, the others with
+`native_owner_required`. The extension starts `service setup-receipt` as its own
+process and calls no other private `service` command. The match in
+`cli/private.rs` is exhaustive, so a new private command needs a decision.
+Test: `private_commands_are_refused_in_a_session_and_still_run_directly`.
+
 | Interface | Form | Consumer |
 |---|---|---|
 | `airk editor agents list`, `connect`, `repair`, `remove`, `manual`, `endpoint` | `--json`, `airk.cli/1` | The VS Code extension, until T16 |
 | `airk agents hooks remove-all --output json` | Own documents, `airkctl_error:1` | The installers; see [Installer hook removal](#installer-hook-removal) |
 | `airk session` | Protocol 2 | The VS Code extension |
 | `airk hook <client> [event]` | Silent, exit 0 | Client files that still name it |
-| `airk workbench owner-stdio`, `child-mcp`, `evidence-mcp` | Framed | Processes that AIRK starts itself |
 | `service setup-receipt`, `uninstall`, `record-error`, `abandon-lifecycle` | Own documents, `airkctl_error:1` | Setup, uninstall and recovery |
 | `service health`, `shutdown`, `register`, `prepare-…`, `requests …`, `rpc` | Own documents, `airkctl_error:1` | Containers, upgrade and qualification. Each needs `--runtime-dir` or `--service-runtime-dir` and exits 2 without one |
 
@@ -464,15 +465,17 @@ for a tree) fit in the 192 KiB request frame. The native reply limits (4 MiB
 and 2 MiB) fit in the 16 MiB reply frame.
 [Tests](../cli/session/tests/read.rs)
 
-### Trim turn caller retirement
+### The retired agent host (Trim T03c)
 
-Native editor and terminal owner callers refuse agent Prepare, admission,
-Send, turn reads, permission decisions and Stop before obtaining turn or
-recording authority. The editor retains the owner channel for feedback and
-project record disposition, with the existing protocol and close behavior.
-The browser helper remains a separate caller. Legacy hook event callbacks
-exit silently without reading stdin or contacting the service. Connect and
-repair edit MCP entries only. The installer can still remove hooks.
+AIRK starts no agent. `airk workbench` and everything under it is a removed
+command: the reply is `command_removed` and points to `airk open workbench`.
+A session offers no `workbench-owner-broker/1` capability, and an owner frame is
+an unknown frame. `airk hook <client> [event]`, which client files of an older
+AIRK can still name, exits with 0 without reading stdin or contacting the
+service. Connect and repair edit MCP entries only. The installer can still
+remove hooks.
+
+### Browser launch for tests
 
 The Windows integration client built with both debug assertions and
 `test-support` accepts `--test-browser-entry` before `open` or
@@ -655,7 +658,7 @@ client" means that this `airk` must be the client that the record names.
 | `service start`, `service stop`, `service restart` | Full | As each command defines |
 | `service status`, `doctor`, `version` | Full | Reported |
 | `service repair` | None before the review. A damaged installation does not pass one, and the review names what is wrong | Not asked. With `--installer`, setup stops and starts the service |
-| `session`, `workbench owner-stdio` | Full | As each command defines |
+| `session` | Full | As each command defines |
 | `service uninstall`, `setup-receipt`, `record-error`, `abandon-lifecycle` | Full | As each command defines |
 | `service health`, `shutdown`, `register`, `prepare-…`, `requests …`, `rpc` | None. They need an explicit endpoint | Refused |
 | `help` without `--web`, `completion`, `skills list` without `--client`, `skills show`, `skills guide`, `agents hooks remove-all`, `hook`, `--version`, parser help | None | Not applicable |
@@ -778,441 +781,6 @@ that qualification uses the matched pair.
   `session_invalid_request` on a frame with a valid request ID, before the
   session forwards any request on the pipe.
 
-## Workbench lifecycle
-
-`workbench-lifecycle/1` is an additive I2 capability served by `airk
-workbench open`. Its private owner channel reuses the four-byte big-endian
-length and JSON codec, canonical AIRK frame IDs, and the I2 request, reply and
-event bounds. Existing `session` protocol 2, W4 and Admin authority keep their
-own framing. No Workbench control passes through generic Invoke, Control or MCP.
-Advertise only the implemented capabilities.
-[Lifecycle and process ownership](../workbench/CONTRACT.md)
-
-The browser bridge checks the existing same-user and Admin session proof, then
-authenticates a separate per-page session. One page session binds one-to-one
-to one host owner generation before `hello`. It cannot be claimed by a sibling
-tab sharing the browser process or Admin cookie. The VS Code bridge binds
-its live panel generation. On Windows both stdio pipe servers must identify
-the same live, same-user launcher captured by the host's owner observer.
-Owner and coordinator authority is local to the
-authenticated channels. The host discloses no lease secret, page credential,
-or native handle in I2 payloads.
-
-Prompts, frozen packet bytes, streamed output text and permission decisions
-never enter the public trail, `trail_query`, `/mcp` or unredacted logs.
-Owner-authorized I2 delivery and the private recording policy are their
-authorized AIRK destinations. Project public metadata separately using an
-allowlist. Raw I2 frames, vendor diagnostics, rejected input, and complete
-permission payloads stay out of unredacted application and transport logs.
-
-### Owner frames
-
-The native I2 session schedules Window W2 independently of reads and event
-polling. A panel's bound host can accept one outstanding
-`RenewOwner` while another Workbench request awaits its reply. It uses the
-original bound channel and scope generation. Closing, regranting and
-disposal still invalidate the corresponding authority. The original request
-and the renewal retain their own response IDs.
-[Workbench owner contract](../workbench/CONTRACT.md)
-
-
-The connection negotiates version 1 in `hello`. Requests are
-`{"id":...,"request":{method:{...}}}`. Replies are
-`{"id":...,"outcome":{"status":...}}`. Events are `{"event":{"kind":...}}`.
-AIRK frame, owner, conversation, click, process owner, permission and child
-identities are canonical Incarnation strings. Vendor identifiers are opaque
-nonempty strings of up to 4,096 UTF-8 bytes, scoped to the adapter and
-vendor session. Reject unknown or missing fields, invalid discriminants,
-noncanonical IDs and oversized input before effects. In the shapes below,
-`?` means the field may be omitted. Fields called nullable are present with
-a JSON null when no value is known.
-
-| Request method and fields | Outcome and authority |
-| --- | --- |
-| `hello {protocol,owner_kind}` | First frame only. Version 1 binds `vscode_panel` or `terminal_console` to the verified I2 launcher and returns `hello {protocol,owner_id,lease_ms}`. `terminal_console` requires the live console proof below. The native stdio channel refuses `browser_page`. `lease_ms` is 30,000. |
-| `renew_owner {}` | `owner_renewed {lease_ms}` for the original live panel or terminal owner before expiry. Browser page renewal uses the versioned I3 page route. Invalid native or per-view binding, expiry and explicit closure have separate refusals below. |
-| `capabilities {}` | `capabilities {clients}`. Read the native client picker roster with current route availability, edit modes and billing disclosure. This read starts no adapter. |
-| `prepare_turn {conversation_id,draft,viewed_revision,captured_scope,adapter_id,working_directory,history,turn_kind,edit_mode,preview_binding?}` | `turn_prepared {result,binding,preview_binding?,billing}`. Bind Core preparation to a native observation of the entire selection and resolve the approved adapter binding. The issuing native relay supplies `preview_binding` on the private host request. This operation starts no adapter and grants no Send authority. |
-| `workbench_admission_claim {prepared:{conversation_id,click_id,packet_id,current_scope,preview_binding?,current_binding?}}` | `workbench_admission_held {}`. Confirm the exact retained ready preview against a fresh observation of the entire selection. The issuing native relay supplies `current_binding` on the private host request. The host uses the same one-use admission ledger as native transfer. |
-| `workbench_admission_claim {transfer:{claim,expires_at_ms}}` | The authenticated native launcher supplies `airk.workbench.admission-claim/1` for this owner. Reply `workbench_admission_held {}`. This private method is outside `SessionMethod`. |
-| `workbench_admission_claim {scope_changed:{owner_generation,conversation_id}}` | The native issuer revokes pending claims for the conversation. Reply `workbench_admission_revoked {}`. |
-| `send {conversation_id,click_id,packet,adapter_id,history,turn_kind,edit_mode,allow_subagents}` | `turn {turn}`. `packet` is the complete frozen 1B request. `history` is `{kind:"fresh"}` or `{kind:"resume",vendor_session_id}`. `turn_kind` is `work` or `read_only`. `edit_mode` is `automatic`, `ask_before_editing`, or `read_only`. Propose Options and Help use `read_only` with child admission off. |
-| `read {conversation_id,click_id,cursor?}` | `turn_read {turn,events,next_cursor,gap}` for this owner. The cursor observes events and cannot authorize a send. |
-| `decide_permission {conversation_id,click_id,permission_id,choice_id}` | `permission_relayed {permission_id}` once an offered answer is forwarded to the exact active vendor turn. The human answers a child's request under the parent conversation and click. |
-| `stop {conversation_id,click_id,child_id?}` | `turn {turn}` for whole-turn Stop, or `child {child}` for just the exact child when `child_id` is supplied. Repeat observes the same settlement. |
-| `close_owner {}` | `owner_closed {}` closes admission for this owner. Existing snapshots retain their observed settlement. |
-
-A turn is `{receipt,phase,vendor_session_id,vendor_turn_id,terminal_kind,
-uncertain_reason,stop_status}`. The two vendor IDs and the two reason fields
-are nullable. The receipt pins `{owner_id,conversation_id,click_id,
-process_owner_id,adapter_id,packet_id,packet_sha256,intended_write_folder,
-read_scope_id,executable,adapter_version,destination,effective_edit_mode,
-history,turn_kind,allow_subagents,child_limit}`. `packet_sha256` is the
-32-byte digest encoded as 64 lowercase hex characters from 1B, without
-redigesting a reshaped packet. `read_scope_id` is the canonical 1A
-`ScopeSelectionObservation.scope_identity` on the 1B binding, encoded as
-64 lowercase hex characters for the 32-byte `Sha256Digest`. `executable`
-and a present `intended_write_folder` are resolved
-absolute native paths. The latter is nullable when no write folder applies.
-`adapter_version` identifies the exact adapter build. `destination` is the
-verified configured route disclosed before Send. `history` uses the request
-union and pins the bound vendor session on resume. `effective_edit_mode`
-records the actual verified mode. `child_limit` is the captured unsigned
-settings limit, zero with children disabled. A reserved process owner does
-not witness a native spawn.
-
-`phase` is `admitted`, `acknowledged`, `streaming`, `waiting_for_approval`,
-`terminal` or `uncertain`. `terminal_kind` is one of `completed`, `failed`,
-`cancelled`, `refused` only in `terminal`. `uncertain_reason` is one of
-`vendor_ack_missing`, `vendor_completion_missing`, `owner_lost_after_fence`,
-`restart_outcome_unknown` only in `uncertain`. Owner loss without a terminal
-witness uses `owner_lost_after_fence` when an attempt crossed the fence.
-Recovery without sufficient receipt evidence uses `restart_outcome_unknown`.
-Other transport loss uses the acknowledgment or completion variant according to
-the last verified vendor evidence. `stop_status` is `not_started`, `running`,
-`stopping`, `stopped` or `stop_unconfirmed`. These enums apply to children too.
-
-Every event has a turn cursor
-`{owner_id,conversation_id,click_id,sequence}`. `sequence` is u32, starting at
-one, increasing per turn, and never wrapping. On eviction return `gap:true`
-with the retained snapshot. `next_cursor` is the last emitted event cursor
-and is explicitly null on an empty read. A scoped continuation must match
-every identity field, and may not claim an unobserved future sequence.
-
-| `event.kind` | Other exact fields |
-| --- | --- |
-| `turn` | `turn`. A failed or uncertain turn can include `agent_failure` with `reason`, `message`, `recovery`, an optional original refusal `code`, and optional `steps` and display-only `command` ([Copilot folder trust steps](../workbench/CONTRACT.md#copilot-folder-trust-steps)). |
-| `output` | `text` |
-| `permission_request` | `permission_id,child_id,action,options,target_path,target_root,outside_write_root`. Each option is `{choice_id,label}`. `child_id`, `target_path`, `target_root` and `outside_write_root` are nullable. |
-| `permission_resolved` | `permission_id,resolution` where `resolution` is `answered`, `expired` or `unresolved`. Optional `choice_id` records the selected presentation value `allow` or `deny` for the bound human owner. |
-| `child` | `child` |
-
-`target_root` is the host-bound intended write root. `target_path` is the
-adapter's observed target, resolved without granting access to it.
-`outside_write_root` is true for a known outside path, false for a verified
-inside path, and null when the comparison cannot be made. A missing
-comparison does not establish in-root write authority. The private host
-retains vendor request IDs and the mapping from presentation option IDs to
-offered vendor responses.
-
-### Prepare, claim and send
-
-Use the generated `WorkbenchOwnerRequestFrame` and
-`WorkbenchOwnerOutputFrame` roots for the private `workbench open` stream.
-The outer frame ID correlates one request and reply. The I2 request
-bound is 192 KiB of JSON, including the draft and frame fields. Active output and
-permission events are available through `read`. Retain the last non-null
-cursor and reuse it when a read is empty. After Stop, read until the
-snapshot reports `stopped` or `stop_unconfirmed`. Renew on the bound owner
-channel before its lease ends. Treat EOF or replacement as a distinct
-owner and never replay an earlier Send.
-
-The Windows terminal client starts `workbench open` in its existing
-console with private owner pipes. The host verifies both pipe servers,
-the retained same-user launcher and its membership in the host's live
-console in the same interactive Windows session. Use the ordinary
-inherited console startup path. A detached host refuses
-`terminal_console`. The Windows client exposes this owner through `workbench` or
-`workbench --console`. The `--web` form uses the existing browser route.
-The client checks live terminal input and collects explicit human confirmation.
-The console displays on the interactive diagnostics lane. A separate stdout
-carries typed JSON events when requested. Non-terminal console entry returns
-typed usage with one-shot guidance. After binding, console disconnection
-closes that owner even while the pipes remain open. Both terminal and
-panel owners use the same W4 preparation and native claim operations.
-
-On `capabilities`, preserve the client rows returned by the native picker.
-A row carries `adapter_id`, `adapter_version`, `destination`, nullable
-`executable`, `available`, `edit_modes`, nullable `status_label`,
-`write_root_enforced`, `children_available` and `billing`. Both this read
-and the standalone client picker use the same roster. Billing is
-`unknown` until there is a trustworthy account observation. The
-configured vendor destination identifies the route, not the billing
-terms of the current account. Discovery does not start an account probe.
-
-For `prepare_turn`, send an immutable 1B `TurnDraft`, its visible
-`viewed_revision` and the complete window-owned
-`SelectedScopeObservation` captured by the native W4 scope owner. Use the
-observation emitted by the scoped native read. A scope digest alone cannot
-stand in for the complete observation. Supply qualified origins from
-the admitted native reads in the draft. The draft's `read_scope_id` must
-equal the captured selection's `scope_identity`. The native owner checks
-the chosen adapter and mode, canonicalizes its configured executable and
-requested working directory, and requires the draft destination to match
-that configured route. It assigns a fresh packet ID and calls Core
-`freeze_turn`. Its reply carries the complete Core `TurnResult`, the
-native `WorkbenchAdmissionBinding`, `preview_binding` and `billing`.
-The publication binding includes the complete selected-scope observation and
-publication vector, including every selected index and its member publication.
-The native owner verifies every included source origin against that vector.
-The route binding provides
-the resolved executable, working directory, intended write folder and the
-route shown before confirmation. Read-only has an explicit null intended
-write folder. Core's blocked outcome has no packet. Prepare neither
-opens a vendor session nor creates a native job.
-
-The host retains at most one ready preview per conversation, up to 32
-conversations per owner. Each decoded Prepare on the bound owner channel
-discards the previous preview for that conversation before route, scope
-and draft validation. A validation refusal or blocked result therefore
-leaves no claimable preview from that refresh.
-Scope invalidation, owner close, lease expiry or owner loss discards the
-retained preview. Only the live native launcher can assert the captured
-and current W4 observations. The observations carry no authority outside
-that channel. The authenticated launcher holds the native
-selection fence while sampling the current observation and confirming
-the preview. On selection replacement, it sends `scope_changed` before
-claiming or sending under the new selection. The existing
-`scope_changed` operation invalidates both previews and held claims.
-
-After the person confirms the displayed binding and preview, send
-`workbench_admission_claim.prepared` with its `packet_id`, the new human
-`click_id` and the retained `preview_binding`. The native window broker
-reads the current vector through the live W4 grant. The browser service
-reads through the admitted project selection. The private host requires the
-exact retained preview binding and compares it with the fresh observation.
-Scope, selection authority and index identities must match. A scope change
-returns `workbench_scope_changed`. A substituted binding or packet returns
-`workbench_packet_binding_mismatch`.
-
-Decision 69 compares the member publications at confirmation. When changed
-or unobserved members exist, the host returns `snapshot_warning` with
-the affected index IDs and their `changed` or `could_not_verify` status.
-The preview remains ready and admission has not reserved the click. The
-person can confirm the same preview with `send_anyway` or prepare a fresh
-preview. The native window broker supplies its retained preview when the
-console submits a confirmation without an echo. Observation timestamps
-describe the read interval.
-
-The relay checks selection authority through the final handoff.
-Publication observations describe the confirmation point. A later publication
-during recording authorization or relay leaves the reviewed snapshot intact.
-
-On success the host builds the private 1C claim from the retained packet and
-route, reserves the click and consumes the preview. The claim expires at the
-earlier of five seconds and the owner lease and can be consumed once by the
-original host. Direct native claim transfer uses the existing 1C protocol.
-
-Use the exact `TurnResult.outcome.request` from the ready preview in
-`send` with the disclosed adapter, history, turn kind and edit mode.
-Set `allow_subagents:false` while child admission is unavailable. Do not
-re-run preparation or rebuild the attachment at Send. The host compares
-the complete request and binding against the held claim and releases
-only the original frozen content. The packet's attachment length,
-digest, omissions and included item IDs come from Core.
-[Core packet contract](../../../airk-core/src/workbench_packet/CONTRACT.md)
-
-#### VS Code and terminal broker integration
-
-On Windows, the verified per-window session advertises
-`workbench-owner-broker/1` in its protocol 2 hello once it has a W1 window.
-The session accepts the existing `WorkbenchOwnerRequestFrame` and replies
-with `WorkbenchOwnerReply` over that same I2 pipe. Use the existing
-4-byte big-endian frame prefix. Keep request IDs unique across the session
-and Workbench requests. The session admits one ordinary Workbench exchange
-and one feedback Submit concurrently, within the shared in-flight bound.
-The broker routes every reply to its request ID. Workbench Stop and
-CloseOwner are ordinary Workbench operations and do not wait for Submit.
-
-The VS Code panel sends its protocol 1 Workbench hello and subsequent
-owner frames through the session that selected W4 and read scoped evidence.
-The native session starts and owns the host. The extension binds each
-exchange to the session child and greeting that advertised the capability
-and its current service epoch. It decodes the reply by pending request
-domain because both hello replies use the same status string. After child
-retirement or service replacement, queued and sent Workbench work fails
-on the old channel. A replacement never gets the old Send or permission
-answer or feedback Submit. The panel renews that owner and sends CloseOwner
-on disposal. When a service restart races an ordinary owner request, the
-broker closes the old host as soon as that exchange returns.
-
-The feedback form, preparation, delivery and discard use the existing
-typed owner replies. The session dispatches Submit on the retained host
-pipe and releases its owner and scope locks while the host performs the
-10-second sign-in check and 30-second issue-delivery operation. The
-50-second feedback observation bound includes transport and cleanup
-time. Expired observation reports an unknown outcome. On panel Close,
-session EOF or owner loss, the host drains its turn jobs and retains
-custody of any feedback delivery it already admitted. Its durable
-dispatch record precedes the GitHub CLI start and is preserved for
-duplicate-risk refusal after success or uncertainty.
-[Native feedback](../workbench/CONTRACT.md#standalone-feedback)
-
-The terminal Chat process retains W1 and W4 and uses the same native broker
-to start its pipe-bound host. Its scope observation is verified against
-that grant. The console renews its owner while waiting for input and
-serializes renewal with exchanges. On console loss or a failed W1 renewal
-it requires a fresh native owner and human confirmation. It sends
-CloseOwner on exit.
-
-Both paths forward the complete native scope observation to Prepare. After
-human confirmation, they send Prepared with the exact packet ID, current
-scope and fresh click. The broker stages Prepared and authorizes recording
-with its native W4 lease after the host confirms the hold. Send then
-forwards the exact frozen request. The broker compares digest, revision,
-project IDs and index IDs at Prepare and Prepared. Scope replacement
-revokes held authority and invalidates the previous ready preview.
-The lease, recording challenge and private claim ID stay in native code.
-
-A typed private I1 recording refusal leaves otherwise valid 1C Send
-available. The issuer retains the refusal code for native diagnostics.
-Terminal Chat displays that code on its error stream. The VS Code
-session adds no I2 recording outcome field. Durable recording gaps
-continue to use the existing 1D record projection.
-[Private recording handoff](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md#private-host-to-service-handoff)
-
-### Scoped trail read and I3 parity
-
-This additive `workbench-lifecycle/1` amendment uses the existing
-authenticated `workbench open` owner framing. Advertise `trail_read`
-only when the owner and selected native trail read support it.
-
-- Request method `trail_read {index_id,session_id,cursor?}`. The active
-  W4 selection must admit the exact index, selected roots and current 1D
-  policy. Recheck the bound owner and scope before a native read or result
-  delivery. It does not use generic Invoke or the MCP `trail_query` catalog.
-- Outcome `{status:"trail_read",events,next_cursor,gap}`. Each event is
-  `{cursor,notice}`. The cursor is
-  `{owner_id,index_id,session_id,scope_identity,sequence}` with a canonical
-  64-lowercase-hex W4 scope identity and the original 1D sequence. Match
-  the live owner generation, exact index, session and current grant. A
-  cursor names a previous admitted position and grants no authority. The
-  I2 owner checks its retained issuance under the live grant before using
-  the projection helper, including when the same scope is reselected.
-- The notice is `{event_id,index_id,session_id,turn_id,sequence,status,observation_kind}`.
-  Its nullable `turn_id` is present as null for a session-level record.
-  Retain the admitted row's status and observation kind. Decision 88 adds
-  the kinds `workspace_change` and `workspace_change_coverage`; their
-  root and path pass the same canonical root test as a locator. The 1D owner
-  supplies detail under its own policy. Private output, prompts and
-  permission answers are outside this projection.
-- Page to at most 32 notices under the existing I2 frame bound.
-  `next_cursor` is the last notice cursor, or explicitly null if the
-  page is empty. `gap:true` means the native owner cannot verify the
-  requested retained range. A numeric hole in admitted sequences or an
-  authorized 1D row with `observation_kind:"gap"` does not set that flag.
-  Suppress out-of-root rows and publish no cursor for them.
-
-For parity, compare projections of the same admitted native observations
-in order. From I2 remove request IDs, owner reply and event wrappers, and
-the projected trail cursors. From I3 remove the NDJSON line and checkpoint
-wrappers, opaque delivery cursors and HTTP headers. Drop only transport
-timing and compare equivalent gap coverage separately, keeping I3 reason
-codes and I2's explicit gap in their respective transport contracts.
-
-The retained trail notice must match in all seven fields listed above.
-The owner event keeps its native `kind`, native turn cursor and complete
-event-specific fields. The retained turn snapshot keeps its complete
-`receipt`, `phase`, vendor session and turn IDs, nullable terminal and
-uncertain dispositions and `stop_status`. Keep the owner and process
-identities and both receipt digests inside it. Snapshot equivalence
-requires the same native turn receipt and observation. Reconnect and
-`trail_read` only observe, and replacement authority cannot claim the old
-owner's turn buffer.
-[Native observation owner](../../../airk-core/src/service_events/CONTRACT.md) ·
-[I3 delivery](../../../airk-https/src/admin_plane/CONTRACT.md#workbench-events)
-
-### Coordinator command frames
-
-The exact command prefix is `airk workbench agent`. It opens a private
-coordinator-only channel to the original parent process owner. The endpoint
-selector has no authority. The broker verifies the OS peer in the live
-exclusive coordinator domain. Child runs use separate containment and inherit
-neither that endpoint's handles nor its bootstrap data. Neither a foreground
-agent nor any other CLI can answer a human permission request through this
-channel.
-
-The command emits the exact `workbench-agent/1` reply JSON as one line on
-stdout for success and refusal. An exchange refusal exits with the existing
-I2 refusal class and writes no duplicate `ErrorLine` to stderr.
-One version-1 frame uses
-`{"protocol":1,"id":...,"request":{method:{...}}}`. Its reply uses
-`{"protocol":1,"id":...,"outcome":{"status":...}}`. Apply the same frame
-limits and strict decode as the owner channel. The CLI supplies the
-frame ID. Policy refusals use the table below and a nonzero CLI exit. A local
-parser error uses the existing I2 usage error without sending a frame.
-CLI and I2 shapes are pinned in the
-[Rust-emitted vectors](../../../../fixtures/split/i2/workbench_lifecycle/README.md).
-
-| CLI tail after `workbench agent` | Method and exact arguments | Successful outcome |
-| --- | --- | --- |
-| `start --adapter <id> --child-request-id <id> --prompt-stdin` | `start {adapter_id,child_request_id,prompt}` | `child {child}` |
-| `send --child-id <id> --message-id <id> --message-stdin` | `send {child_id,message_id,message}` | `child {child}` |
-| `read --child-id <id> [--cursor <json>]` | `read {child_id,cursor?}` | `child_read {child,events,next_cursor,gap}` |
-| `wait --child-id <id> --deadline-ms <ms> [--cursor <json>]` | `wait {child_id,deadline_ms,cursor?}` | `child_read {child,events,next_cursor,gap}` |
-| `stop --child-id <id>` | `stop {child_id}` | `child {child}` |
-| `list` | `list {}` | `children {children}` |
-
-The start prompt and subsequent message are bounded UTF-8 text read
-unchanged from stdin and excluded from argv. The host builds the child
-packet from the verified parent admission. Start accepts no packet,
-destination, read scope or budget from the coordinator. A
-cursor argument is a strict JSON child cursor. Wait observes only the
-specified child. Its one deadline starts at complete frame receipt and uses
-I2's 1–125,000 ms envelope. Expiry
-can return an empty read with a snapshot. A child observation contains
-`{child_id,child_request_id,parent_click_id,parent_process_owner_id,
-process_owner_id,adapter_id,phase,stop_status,vendor_session_id,
-vendor_turn_id,terminal_kind,uncertain_reason}`. The four vendor and outcome
-fields follow the same nullable and enum rules as a turn. Child events on this
-channel use a cursor `{owner_id,conversation_id,click_id,
-parent_process_owner_id,child_id,sequence}` scoped to that exact child.
-They contain only `child` snapshots and `output` text. The coordinator learns a
-child is waiting for approval from its phase. The actual request and answer
-remain on the human channel. Child `next_cursor` is explicitly null for an
-empty read. Reads and waits cause no launch or message dispatch.
-
-### Refusals
-
-Both channels use `refused {code,retryable}`. No refusal in v1 authorizes an
-automatic retry. Where a later explicit human action is available, it follows
-ordinary admission. A frame with no trustworthy request ID is closed without
-a fabricated reply. Permission authorization is checked before looking up the
-turn or its option. A foreign owner, absent, expired or answered permission, or
-a coordinator reaching the human endpoint returns `workbench_permission_stale`
-intentionally to withhold permission existence and state.
-
-| Code | Retryable | Boundary |
-| --- | --- | --- |
-| `workbench_invalid_request` | false | Malformed, unknown, oversized or caller-supplied settings data. |
-| `workbench_protocol_mismatch` | false | Unsupported, out-of-sequence or repeated handshake. |
-| `workbench_owner_unverified` | false | Initial page, panel, launcher or native peer proof failed. |
-| `workbench_owner_renew_invalid` | false | Renewal from a foreign view or channel. |
-| `workbench_owner_expired` | false | Owner lease expired. No renewal or revived authority. |
-| `workbench_owner_closed` | false | Owner admission closed, including an operation after explicit Close. |
-| `workbench_turn_not_found` | false | Turn unavailable to the owner for Read or Stop. Permission calls follow the non-disclosure rule above. |
-| `workbench_click_conflict` | false | A repeated click supplies a different frozen binding. |
-| `workbench_active_turn_conflict` | false | A different click targets a conversation whose previous turn has yet to settle. |
-| `workbench_admission_capacity` | false | No bounded owner, receipt, event-owner or native job capacity for new work. |
-| `workbench_admission_unavailable` | false | Receipt or send fence cannot be established before dispatch. |
-| `workbench_packet_binding_mismatch` | false | Frozen bytes, 1B digest or authorized scope do not match. |
-| `workbench_send_claim_expired` | false | The approved click expired before dispatch. Preview and confirm a new click. |
-| `workbench_history_binding_mismatch` | false | Resume history cannot use the exact approved vendor/adapter binding. |
-| `workbench_edit_mode_unavailable` | false | Effective edit mode or read-only constraint cannot be upheld, or Ask lacks a relay. |
-| `workbench_route_unavailable` | false | The adapter, vendor destination, executable or capability is unavailable or unapproved. |
-| `workbench_cursor_scope_mismatch` | false | Wrong owner, turn or child, expired cursor, or future sequence. |
-| `workbench_permission_stale` | false | Foreign, forbidden, absent, expired or already consumed permission authority. |
-| `workbench_permission_choice_refused` | false | A live owner offered an answer outside the allowed options. |
-| `workbench_permission_relay_unavailable` | false | The consumed answer could not be confirmed forwarded to the original endpoint. |
-| `workbench_subagents_off` | false | Child start with children disabled, including a read-only turn. An enabled turn also refuses while the Phase 2 coordinator and settings owners are unavailable. |
-| `workbench_child_authority_refused` | false | Unverified coordinator, child or target outside this parent, or expired parent authority. |
-| `workbench_child_not_live` | false | A live, bound parent tries to message a child that cannot accept it. |
-| `workbench_child_limit_reached` | false | The parent exhausted its reserved child starts. |
-| `workbench_child_request_conflict` | false | Duplicate child request ID with changed binding or payload. |
-| `workbench_child_message_conflict` | false | Duplicate message ID with changed child or text. |
-| `workbench_settings_unavailable` | false | Owner-verified canonical settings observation absent or invalid. |
-| `workbench_child_limit_caution_required` | false | Canonical settings request above four lacks confirmation for that exact limit. |
-
-The owner-verified native settings read is `ControlMethod::AgentSettings
-{section:""}` from the verified service instance's owner control channel.
-It returns the canonical global values and revision. Proposed global keys
-`workbench.childLimit` and `workbench.childLimitCautionAcceptedFor` are owned by
-the existing settings store. Read both from one revision. A caller cannot pass
-either key in a packet or coordinator frame. Missing verified settings block
-enabled child admission. The settings owner must land the keys before enabled
-child admission is advertised. The shared generated I2 schema gains these
-private roots with the reviewed implementation.
-
 ## Editor native consent and browser launch
 
 The editor's User-level native-execution setting controls all AIRK process
@@ -1289,14 +857,6 @@ the latter uses the existing outcome-unknown exit class. Conflict explicitly
 discloses that proposed bytes may be published. Under U110 connect names no
 connection; the private manual-recovery location remains visible on later
 failure.
-
-For a refused recording hooks edit during an otherwise successful
-`agents connect`, decision 146 retains `hooks.skipped` with its original message.
-If the hook editor supplies a typed file refusal, `hooks` also carries the same
-`reason`, `detail`, `file` and `manual` fields as the native connection-file
-refusal. The hook result may report `conflict_retained` or `outcome_unknown`
-even when the connection entry saved successfully. It does not claim a
-successful recovery copy for either outcome.
 
 Repair/remove preserve per-action errors and omit `reason` for a general
 refusal. The optional `recovery_copy_unavailable` reason identifies a retention
@@ -1434,7 +994,7 @@ drive or UNC syntax when that spelling preserves the name within the Win32
 path limit. Paths that require extended syntax keep it. Free-space refusal
 names the independent disk limit. Repair and remove report
 recovery on the affected action. Connect can
-also report it in the hook result, and hook remove-all reports it for every
+also report it, and hook remove-all reports it for every
 successful affected client even if another client fails. The field is absent
 for new files, no-ops, refused edits and uncertain outcomes. In text mode,
 stderr also shows one notice per copy. JSON mode keeps the existing error

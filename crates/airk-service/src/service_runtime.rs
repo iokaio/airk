@@ -16,8 +16,8 @@ use tokio::{
     sync::{Notify, Semaphore},
     task::JoinSet,
 };
-mod agent_hooks;
 mod agent_plane;
+mod agent_settings;
 mod agents;
 mod browser_workbench;
 mod case_receipts;
@@ -42,8 +42,6 @@ mod open_reads;
 mod policy_writer;
 mod read_delivery;
 mod record_transfer;
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-mod recording;
 mod registration;
 mod resolve;
 mod scope_grant;
@@ -125,13 +123,9 @@ struct State {
     admin: Arc<airk_https::admin_plane::AdminPlane>,
     /// U105/U106(d): open agent selection leases, in memory.
     agents: Mutex<agent_plane::AgentPlane>,
-    /// Client hook sessions (`agent_hooks`): working state in memory, supplied facts also in a file.
-    agent_hooks: Mutex<agent_hooks::Hooks>,
     workbench_reads: crate::workbench_records::reads::Owner,
     browser_workbench: browser_workbench::Registry,
     record_transfer_reviews: record_transfer::Reviews,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    recording: std::sync::OnceLock<Arc<recording::Recording>>,
 }
 
 /// The system clock in Unix milliseconds, as the planes read it.
@@ -501,47 +495,7 @@ where
     work.await
 }
 
-/// These direct hook methods predate the shared agent availability policy.
-async fn refuse_trim_hook(
-    stream: &mut (impl tokio::io::AsyncWrite + Unpin),
-    request: &ControlRequest,
-    instance: Incarnation,
-) -> Result<bool> {
-    if request.protocol != PROTOCOL_VERSION
-        || request
-            .expected_instance
-            .is_some_and(|expected| expected != instance)
-        || !matches!(
-            &request.method,
-            ControlMethod::AgentHook { .. }
-                | ControlMethod::AgentHookReceipt { .. }
-                | ControlMethod::AgentHookCapabilities {}
-                | ControlMethod::AgentHookPromptContext { .. }
-        )
-    {
-        return Ok(false);
-    }
-    local_ipc::write_message_limited(
-        stream,
-        &ControlResponse::Failure {
-            code: airk_core::agent_scope::SCOPE_UNAVAILABLE.into(),
-        },
-        Duration::from_secs(5),
-        request.method.response_frame_budget(),
-    )
-    .await?;
-    Ok(true)
-}
-
-async fn connection(
-    mut stream: Stream,
-    state: Arc<State>,
-    #[cfg(windows)] peer: Option<local_ipc::NativePeer>,
-) -> Result<()> {
-    #[cfg(windows)]
-    let peer = peer.map(Arc::new);
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    let hook_deadline = Instant::now() + Duration::from_secs(5);
+async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
     let Some((request, length)): Option<(ControlRequest, usize)> = local_ipc::read_message_sized(
         &mut stream,
         Duration::from_secs(5),
@@ -557,16 +511,10 @@ async fn connection(
         length <= request.method.request_frame_budget(),
         "invalid native frame length"
     );
-    if refuse_trim_hook(&mut stream, &request, state.instance).await? {
-        return Ok(());
-    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let attestation = if matches!(
         &request.method,
         ControlMethod::WorkbenchRegisterHelper { .. }
-            | ControlMethod::WindowOpen { .. }
-            | ControlMethod::WindowScopeGrant { .. }
-            | ControlMethod::AgentHookReceipt { .. }
     ) {
         Some(local_ipc::server_peer(&stream))
     } else {
@@ -608,7 +556,7 @@ async fn connection(
             *project,
             working_directory,
             *owner_id,
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             peer,
         )
         .await;
@@ -671,12 +619,7 @@ async fn connection(
     };
     if request.protocol == PROTOCOL_VERSION
         && instance_matches
-        && !matches!(
-            request.method,
-            ControlMethod::Health
-                | ControlMethod::AgentHookCapabilities {}
-                | ControlMethod::AgentHookPromptContext { .. }
-        )
+        && !matches!(request.method, ControlMethod::Health)
         && let Ok(mut activity) = state.last_client_activity.lock()
     {
         *activity = Instant::now();
@@ -771,112 +714,10 @@ async fn connection(
             ControlMethod::WorkbenchRecordsOwner { request } => {
                 on_heap(|| record_transfer::respond(state.clone(), request)).await
             }
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            ControlMethod::WindowOpen { label, owner_pid } => {
-                let (response, shutdown) = canonical_control(
-                    state.clone(),
-                    ControlMethod::WindowOpen { label, owner_pid },
-                    None,
-                    delivery_context.clone(),
-                    &mut window_read,
-                )
-                .await?;
-                if let (
-                    ControlResponse::WindowOpened {
-                        window_id, lease, ..
-                    },
-                    Some(peer),
-                ) = (&response, &peer)
-                    && let Ok(mut windows) = state.windows.lock()
-                {
-                    windows.pin_recording_peer(*window_id, lease, peer.clone());
-                }
-                debug_assert!(!shutdown);
-                response
-            }
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            ControlMethod::WindowScopeGrant {
-                window_id,
-                lease,
-                selection,
-            } => {
-                if let Ok(mut windows) = state.windows.lock() {
-                    windows.check_recording_grant_peer(window_id, &lease, peer.as_deref());
-                }
-                canonical_control(
-                    state.clone(),
-                    ControlMethod::WindowScopeGrant {
-                        window_id,
-                        lease,
-                        selection,
-                    },
-                    None,
-                    delivery_context.clone(),
-                    &mut window_read,
-                )
-                .await?
-                .0
-            }
-            ControlMethod::WorkbenchPermissionApply { update } => {
-                agent_hooks::permission_apply(&update)
-            }
             ControlMethod::AgentSettingsApplyOwner { request } => {
-                agent_hooks::settings_apply(&request, true)
+                agent_settings::apply(&request, true)
             }
-            ControlMethod::AgentHookReceipt {
-                service_sha256,
-                mut event,
-            } => {
-                use crate::workbench_records::binding::{ReceiptFence, qualify_legacy_receipt};
-                match qualify_legacy_receipt(
-                    &event,
-                    ReceiptFence::InstalledImage {
-                        expected: service_sha256,
-                        actual: &state.executable_sha256,
-                    },
-                    cfg!(any(windows, target_os = "linux", target_os = "macos")),
-                    agent_hooks::recording_receipts_enabled(&state),
-                ) {
-                    Ok(qualified) => {
-                        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-                        if let (Some(recording), Some(peer), Some(receipt)) =
-                            (state.recording.get(), peer.as_deref(), qualified.as_ref())
-                        {
-                            recording.hook(peer, receipt, hook_deadline).await;
-                        }
-                        if qualified.is_none() {
-                            event.command_result = None;
-                        }
-                        event.failure_link = None;
-                        ControlResponse::AgentHook {
-                            reply: on_heap(|| agent_hooks::event(&state, event)).await,
-                        }
-                    }
-                    Err(code) => ControlResponse::Failure { code: code.into() },
-                }
-            }
-            mut method => {
-                if let ControlMethod::AgentHook { event } = &mut method {
-                    use crate::workbench_records::binding::{ReceiptFence, qualify_legacy_receipt};
-                    let fence = if request.expected_instance.is_some() {
-                        ReceiptFence::Instance
-                    } else {
-                        ReceiptFence::Ordinary
-                    };
-                    if qualify_legacy_receipt(
-                        event,
-                        fence,
-                        cfg!(any(windows, target_os = "linux", target_os = "macos")),
-                        false,
-                    )
-                    .ok()
-                    .flatten()
-                    .is_none()
-                    {
-                        event.command_result = None;
-                    }
-                    event.failure_link = None;
-                }
+            method => {
                 let watched = matches!(
                     method,
                     ControlMethod::EvidenceRead { .. } | ControlMethod::LocationTree { .. }
@@ -1400,9 +1241,6 @@ fn canonical_control(
                     code: lifecycle::failure_code(&error),
                 },
             },
-            ControlMethod::WorkbenchRecordDisclosure { full_text } => {
-                workbench_reads::policy(&state, full_text).await
-            }
             // Only the native pipe captures this context and delivers the page
             // under its guards. Any other caller of this function is refused.
             ControlMethod::LocationTree { request } => match captured_context {
@@ -1563,35 +1401,9 @@ fn canonical_control(
                     .await
                 }
             }
-            ControlMethod::AgentHookCapabilities {} => ControlResponse::AgentHookCapabilities {
-                instance: state.instance,
-                command_result: agent_hooks::recording_receipts_enabled(&state),
-            },
-            ControlMethod::AgentHookPromptContext {
-                cwd,
-                profile,
-                budget_ms,
-            } => ControlResponse::AgentHookPromptContext {
-                instance: state.instance,
-                detectors: agent_hooks::prompt_context(&state, &cwd, profile.as_deref(), budget_ms)
-                    .await,
-            },
-            // Client hook events (agent_assist decision A4): answered in the service, never failed.
-            ControlMethod::AgentHook { event } => ControlResponse::AgentHook {
-                reply: on_heap(|| agent_hooks::event(&state, event)).await,
-            },
-            ControlMethod::AgentHookReceipt { .. } => ControlResponse::Failure {
-                code: "console_method_not_reviewed".into(),
-            },
-            ControlMethod::AgentSessions { .. } => ControlResponse::Failure {
-                code: "workbench_trail_scope_required".into(),
-            },
-            ControlMethod::AgentSettings { section } => agent_hooks::settings_read(&section),
-            ControlMethod::AgentSettingsApply { request } => {
-                agent_hooks::settings_apply(&request, false)
-            }
+            ControlMethod::AgentSettings { section } => agent_settings::read(&section),
+            ControlMethod::AgentSettingsApply { request } => agent_settings::apply(&request, false),
             ControlMethod::WorkbenchRecordsOwner { .. }
-            | ControlMethod::WorkbenchPermissionApply { .. }
             | ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
                 code: "settings_owner_required".into(),
             },
@@ -1635,11 +1447,9 @@ fn admin_dispatch(
             if matches!(
                 &method,
                 ControlMethod::AgentSettingsApplyOwner { .. }
-                    | ControlMethod::WorkbenchPermissionApply { .. }
                     | ControlMethod::WorkbenchRegisterHelper { .. }
                     | ControlMethod::AgentSettingsApply { .. }
                     | ControlMethod::WorkbenchRecordsOwner { .. }
-                    | ControlMethod::WorkbenchRecordDisclosure { .. }
             ) {
                 return Ok(ControlResponse::Failure {
                     code: "owner_control_required".into(),
@@ -2087,20 +1897,11 @@ async fn run_resident(
         selection_control,
         admin: Arc::new(admin),
         agents: Mutex::new(agents(instance, catalog_gate_for_agents)),
-        agent_hooks: Mutex::new(agent_hooks::Hooks::default()),
         workbench_reads: crate::workbench_records::reads::Owner::new()?,
         browser_workbench: browser_workbench::Registry::default(),
         record_transfer_reviews: record_transfer::Reviews::default(),
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        recording: std::sync::OnceLock::new(),
     });
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    let _recording = if is_portable {
-        None
-    } else {
-        recording::Recording::start(&state).ok()
-    };
-    agent_hooks::install_settings(&state.control_root);
+    agent_settings::install_settings(&state.control_root);
     let _ = reader_state.set(Arc::downgrade(&state));
     let mut http_task = if let Some((owner, task)) =
         http::Owner::start(&state, ownership.clone()).context(terminal::Failure::HttpStart)?
@@ -2144,12 +1945,7 @@ async fn run_resident(
                 terminal::Failure::HttpOwner.join(outcome)?;
                 return Err(terminal::Failure::HttpOwner.into());
             },
-            stream = async {
-                #[cfg(windows)]
-                { listener.accept_observed().await }
-                #[cfg(not(windows))]
-                { listener.accept().await }
-            } => {
+            stream = listener.accept() => {
                 let stream = match stream {
                     Ok(stream) => stream,
                     Err(error) if error.downcast_ref::<local_ipc::PeerRejected>().is_some() => {
@@ -2157,13 +1953,11 @@ async fn run_resident(
                     },
                     Err(error) => return Err(error.context(terminal::Failure::ControlAccept)),
                 };
-                #[cfg(windows)]
-                let (stream, peer) = stream;
                 if let Ok(permit) = admission.clone().try_acquire_owned() {
                     let state = state.clone();
                     let connection_log=log.clone();
                     connections.spawn(async move { let _permit = permit;
-                        let result=on_heap(|| connection(stream, state, #[cfg(windows)] peer)).await;
+                        let result=on_heap(|| connection(stream, state)).await;
                         if result.is_err(){connection_log.record(airk_core::service_logs::LogKind::ConnectionFailed,None,None);}
                         result
                     });
@@ -2276,15 +2070,21 @@ mod connection_failure_tests {
     use tokio::io::AsyncReadExt;
 
     #[tokio::test]
-    async fn web_forwarder_rejects_record_policy_before_opening_owner_pipe() -> Result<()> {
+    async fn web_forwarder_rejects_an_owner_change_before_opening_the_owner_pipe() -> Result<()> {
         let temp = airk_host::test_support::tempdir()?;
         let forward = admin_dispatch(
             temp.path().join("unavailable-owner-control"),
             Incarnation::from_bytes([15; 16]),
             None,
         );
-        let denied = forward(ControlMethod::WorkbenchRecordDisclosure {
-            full_text: Some(true),
+        let denied = forward(ControlMethod::AgentSettingsApplyOwner {
+            request: airk_core::agent_assist::settings::SettingsApply {
+                expected_revision: "1".into(),
+                section: String::new(),
+                changes: Vec::new(),
+                restore_all: true,
+                remove_section: false,
+            },
         })
         .await?;
         assert!(matches!(

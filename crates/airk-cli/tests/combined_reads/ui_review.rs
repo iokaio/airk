@@ -9,71 +9,18 @@ use std::os::windows::process::CommandExt;
 fn capture_ui_review() -> Result<()> {
     let node = std::env::var_os("AIRK_TEST_UI_NODE").context("select the review Node runtime")?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let real_turn = std::env::var("AIRK_VERIFY_REAL_TURN").ok();
-    let (install, fixture) = review_fixture_for(real_turn.is_some())?;
+    let (install, fixture) = review_fixture()?;
     let service = install.start()?;
     let capture = (|| -> Result<()> {
         let installed = service.installation();
         let project = fixture.projects[2];
-        let host_controls = std::env::var("AIRK_UI_REVIEW_HOST_CONTROLS").as_deref() == Ok("1");
-        let destination = if host_controls {
-            format!("/admin/spaces/{project}/workbench/records")
-        } else {
-            "/admin/spaces/service/manage/index-library".into()
-        };
         let entry = airkctl::admin::browser_entry_for_fixture(
             &installed.control,
             env!("CARGO_PKG_VERSION"),
-            &destination,
+            "/admin/spaces/service/manage/index-library",
         )
         .map_err(|error| anyhow::anyhow!("Browser launch refused: {}", error.code))?;
         let mut driver = fixture_child_command(node);
-        if let Some(agent) = &real_turn {
-            ensure!(
-                matches!(agent.as_str(), "claude" | "codex" | "copilot"),
-                "invalid real-turn gate agent"
-            );
-            driver.env("AIRK_VERIFY_GATE_INDEX", fixture.indexes[2].to_string());
-        }
-        let editor_activity = std::env::var("AIRK_WORKBENCH_SWEEP")
-            .is_ok_and(|modes| modes.split(',').any(|mode| mode == "activity"));
-        if real_turn.is_none() && (host_controls || editor_activity) {
-            use airk_core::workbench_records::{Client, Gap, GapKind, TrailEvent};
-            use airk_service::workbench_records::{RecordScope, WriteResult, bind};
-            let owner = bind(&installed.control)?;
-            let index = fixture.indexes[2];
-            let scope = RecordScope::new(index, []);
-            let fixture = include_str!(
-                "../../../airk-core/tests/fixtures/workbench_records/trail-event-v1.jsonl"
-            );
-            for (position, row) in fixture.lines().take(2).enumerate() {
-                let mut event = TrailEvent::decode(row.as_bytes())?.draft();
-                event.index_id = index;
-                if editor_activity {
-                    event.witness.client = Some(Client::Codex);
-                    if position == 0 {
-                        driver.env(
-                            "AIRK_VERIFY_TRAIL_STARTED_MS",
-                            event.observed_at_ms.to_string(),
-                        );
-                    }
-                }
-                if position == 0 {
-                    event.gaps.push(Gap {
-                        kind: GapKind::CaptureTruncated,
-                        count: Some(2),
-                    });
-                    driver.env(
-                        "AIRK_HOST_CONTROL_TRAIL_SESSION",
-                        event.session_id.to_string(),
-                    );
-                }
-                assert!(matches!(
-                    owner.append(&scope, event)?,
-                    WriteResult::Accepted(_)
-                ));
-            }
-        }
         let status = driver
             .creation_flags(0x0800_0000)
             .current_dir(&root)
@@ -153,14 +100,10 @@ async fn browser_code_search_preserves_the_review_fixture_citation() -> Result<(
 }
 
 fn review_fixture() -> Result<(I4Fixture, Fixture)> {
-    review_fixture_for(false)
-}
-
-fn review_fixture_for(real_turn_source: bool) -> Result<(I4Fixture, Fixture)> {
     let client = std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("select the matching CLI")?;
     let mut install =
         I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
-    let fixture = Fixture::prepare_review_topology(
+    let fixture = Fixture::prepare_topology(
         RuntimeTopology {
             dedicated_is_indexed: true,
             count: 3,
@@ -170,7 +113,6 @@ fn review_fixture_for(real_turn_source: bool) -> Result<(I4Fixture, Fixture)> {
             agent_code: true,
         },
         Some((&install.airk, &install.control)),
-        real_turn_source,
     )?;
     install.set_source_git_owner(fixture.owner.path());
     Connection::open(install.control.join("service-1.4.sqlite3"))?.execute(
@@ -181,61 +123,6 @@ fn review_fixture_for(real_turn_source: bool) -> Result<(I4Fixture, Fixture)> {
         ],
     )?;
     Ok((install, fixture))
-}
-
-#[tokio::test]
-async fn native_window_list_files_supplies_workbench_publication_binding() -> Result<()> {
-    use airk_core::{service::ToolResponseMode, workbench_admission::WorkbenchPublicationBinding};
-
-    let (install, fixture) = review_fixture()?;
-    let service = install.start()?;
-    let index = fixture.indexes[2];
-    let project = fixture.projects[2];
-    let window = pipe::open_window(
-        &fixture.control,
-        "Workbench publication read",
-        vec![index],
-        vec![project],
-    )
-    .await?;
-    let response = crate::common::registry::request_for_instance(
-        &fixture.control,
-        ControlMethod::ToolsCall {
-            tool: "airk_list_files".into(),
-            arguments: serde_json::from_value(json!({
-                "index_ids": [index], "project_ids": [project],
-                "limit_per_index": 1, "member_availability": "report"
-            }))?,
-            selection: window.tool_selection(),
-            response_mode: ToolResponseMode::Full,
-            usage_client: airk_core::usage::ClientFamily::Workbench,
-            read_attempt: None,
-        },
-        window.service_instance,
-    )
-    .await;
-    pipe::close_window(&fixture.control, &window).await?;
-    let response = response?;
-    let ControlResponse::ToolResult { result } = response else {
-        anyhow::bail!(
-            "native publication read was refused: {}",
-            serde_json::to_string(&response)?
-        );
-    };
-    let binding = WorkbenchPublicationBinding::from_snapshot_read(&result)
-        .map_err(|code| anyhow::anyhow!("native publication read failed: {code}: {result}"))?;
-    assert_eq!(binding.scope.selection, window.source());
-    assert_eq!(binding.scope.index_ids, [index]);
-    assert_eq!(binding.scope.project_ids, [project]);
-    let [member] = binding.publication_vector.members.as_slice() else {
-        anyhow::bail!("expected the selected index publication");
-    };
-    assert_eq!(member.index_id, index);
-    assert!(
-        member.current().is_some(),
-        "selected index has no current publication"
-    );
-    service.shutdown()
 }
 
 #[tokio::test]

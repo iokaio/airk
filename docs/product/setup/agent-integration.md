@@ -38,8 +38,8 @@ MiniLM encodes indexed evidence for local retrieval. Use `find_code` to locate c
 ## Select scope and provision the actual client
 
 **Connect (U110).** In VS Code, run **AIRK: Connect Coding Agent…** and pick a
-folder and agent. Review the AIRK configuration entry and user-level activity
-recording hooks, then choose **Connect**. AIRK reports the result and offers
+folder and agent. Review the AIRK configuration entry, then
+choose **Connect**. AIRK reports the result and offers
 **Set folder default** when the folder has no saved default. From a terminal,
 choose the client you want to connect:
 

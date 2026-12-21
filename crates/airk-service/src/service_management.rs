@@ -1257,17 +1257,10 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::ToolsCall { .. }
         | ControlMethod::EvidenceRead { .. }
         | ControlMethod::LocationTree { .. }
-        | ControlMethod::AgentHookCapabilities {}
-        | ControlMethod::AgentHookPromptContext { .. }
-        | ControlMethod::AgentHook { .. }
-        | ControlMethod::AgentHookReceipt { .. }
-        | ControlMethod::AgentSessions { .. }
         | ControlMethod::AgentSettings { .. }
         | ControlMethod::AgentSettingsApply { .. }
         | ControlMethod::AgentSettingsApplyOwner { .. }
-        | ControlMethod::WorkbenchPermissionApply { .. }
         | ControlMethod::WorkbenchRecordsOwner { .. }
-        | ControlMethod::WorkbenchRecordDisclosure { .. }
         | ControlMethod::Lifecycle { .. }
         | ControlMethod::LifecycleStatus
         | ControlMethod::RecordClientError { .. }

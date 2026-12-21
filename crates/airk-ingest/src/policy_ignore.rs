@@ -387,11 +387,6 @@ impl ProtectedIgnore {
         withheld
     }
 
-    /// Every branch withheld so far.
-    pub(crate) fn withheld(&self) -> &BTreeSet<PathBuf> {
-        &self.withheld
-    }
-
     /// The withheld directory at or above a path.
     pub(crate) fn branch_of<'a>(&self, path: &'a Path) -> Option<&'a Path> {
         path.ancestors()

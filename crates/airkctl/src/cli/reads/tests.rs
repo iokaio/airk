@@ -871,7 +871,6 @@ fn current_forms_are_not_taken_for_retired_ones() {
             "--runtime-dir",
             "x",
         ],
-        &["workbench", "owner-stdio"],
     ] {
         assert_eq!(removed(line), None, "{line:?}");
     }

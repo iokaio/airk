@@ -376,15 +376,10 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::AdminNativeCancelled {}
         | ControlResponse::AdminNativeClosed {}
         | ControlResponse::WorkbenchHelperRegistered { .. }
-        // Hook capabilities, events and sessions, the folder tree and evidence
-        // reads are confined to the owner pipe.
+        // The folder tree and evidence reads are confined to the owner pipe.
         | ControlResponse::LocationTree { .. }
         | ControlResponse::EvidenceRead { .. }
-        | ControlResponse::EvidenceReadFailed { .. }
-        | ControlResponse::AgentHookCapabilities { .. }
-        | ControlResponse::AgentHookPromptContext { .. }
-        | ControlResponse::AgentHook { .. }
-        | ControlResponse::AgentSessions { .. } => NativeOutcome::Refused("admin_internal".into()),
+        | ControlResponse::EvidenceReadFailed { .. } => NativeOutcome::Refused("admin_internal".into()),
         ControlResponse::Job { job } if job.outcome.is_none() => {
             NativeOutcome::Success(RequestState::Accepted)
         }
@@ -450,7 +445,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         // Agent settings: the Admin Settings page reads and applies them (A14).
         | ControlResponse::AgentSettings { .. }
         | ControlResponse::WorkbenchRecords { .. }
-        | ControlResponse::WorkbenchRecordDisclosure { .. }
         | ControlResponse::Maintenance { .. }
         | ControlResponse::Watch { .. }
         | ControlResponse::Progress { .. }

@@ -173,10 +173,6 @@ fn parse_agent_code_arguments(
         AgentCodeOperation::RelatedCode => {
             let parsed: crate::RelatedCodeArgs = serde_json::from_value(arguments)?;
             ensure!(
-                parsed.assist_profile.is_none() && parsed.assist_hook.is_none(),
-                "private agent settings"
-            );
-            ensure!(
                 matches!((&parsed.target, &parsed.change),
                 (Some(target), None) if present(target, 4096))
                     || matches!((&parsed.target, &parsed.change),

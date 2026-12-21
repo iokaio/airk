@@ -13,8 +13,6 @@ const STARTUP_HEALTH_RESPONSE: Duration = Duration::from_secs(60);
 #[derive(Clone, Copy)]
 enum Connection {
     Standard,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    Attested,
     Observe,
 }
 
@@ -75,7 +73,7 @@ pub async fn request_once(
     version: &str,
     expected_instance: Option<airk_core::identity::Incarnation>,
 ) -> Result<ControlResponse> {
-    Ok(request_once_inner(
+    request_once_inner(
         root,
         method,
         version,
@@ -84,8 +82,7 @@ pub async fn request_once(
         Connection::Standard,
         None,
     )
-    .await?
-    .0)
+    .await
 }
 
 /// A one-shot request confined to the caller's original monotonic deadline.
@@ -96,7 +93,7 @@ pub async fn request_once_before(
     expected_instance: Option<airk_core::identity::Incarnation>,
     deadline: tokio::time::Instant,
 ) -> Result<ControlResponse> {
-    Ok(request_once_inner(
+    request_once_inner(
         root,
         method,
         version,
@@ -105,8 +102,7 @@ pub async fn request_once_before(
         Connection::Standard,
         None,
     )
-    .await?
-    .0)
+    .await
 }
 
 /// Send one read-only Health probe during start, including the probe before launch.
@@ -116,7 +112,7 @@ pub async fn startup_health(
     version: &str,
     deadline: Option<tokio::time::Instant>,
 ) -> Result<ControlResponse> {
-    Ok(request_once_inner(
+    request_once_inner(
         root,
         ControlMethod::Health,
         version,
@@ -125,8 +121,7 @@ pub async fn startup_health(
         Connection::Standard,
         Some(STARTUP_HEALTH_RESPONSE),
     )
-    .await?
-    .0)
+    .await
 }
 
 /// Observe the existing control endpoint without creating a Unix socket directory
@@ -136,7 +131,7 @@ pub async fn observe_health(
     version: &str,
     deadline: Option<tokio::time::Instant>,
 ) -> Result<ControlResponse> {
-    Ok(request_once_inner(
+    request_once_inner(
         root,
         ControlMethod::Health,
         version,
@@ -145,31 +140,7 @@ pub async fn observe_health(
         Connection::Observe,
         Some(STARTUP_HEALTH_RESPONSE),
     )
-    .await?
-    .0)
-}
-
-/// Retain the native service process before making a one-shot request.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub async fn request_once_attested(
-    root: &Path,
-    method: ControlMethod,
-    version: &str,
-) -> Result<(ControlResponse, local_ipc::NativePeer)> {
-    let (response, peer) = request_once_inner(
-        root,
-        method,
-        version,
-        None,
-        None,
-        Connection::Attested,
-        None,
-    )
-    .await?;
-    Ok((
-        response,
-        peer.context("native service witness unavailable")?,
-    ))
+    .await
 }
 
 /// How long one control request waits for its response.
@@ -249,7 +220,7 @@ async fn request_once_inner(
     caller_deadline: Option<tokio::time::Instant>,
     connection: Connection,
     response_override: Option<Duration>,
-) -> Result<(ControlResponse, Option<local_ipc::NativePeer>)> {
+) -> Result<ControlResponse> {
     let response_deadline = response_override.unwrap_or_else(|| response_budget(&method));
     let original_deadline = native_deadline(&method)?;
     let original_deadline = original_deadline.into_iter().chain(caller_deadline).min();
@@ -282,11 +253,6 @@ async fn request_once_inner(
     } else {
         tokio::time::timeout(Duration::from_secs(5), connect).await??
     };
-    let peer = match connection {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        Connection::Attested => Some(local_ipc::server_peer(&stream)?),
-        _ => None,
-    };
     let request = ControlRequest {
         protocol: PROTOCOL_VERSION,
         expected_instance,
@@ -309,7 +275,7 @@ async fn request_once_inner(
             "incompatible native service identity"
         );
     }
-    Ok((response, peer))
+    Ok(response)
 }
 
 fn host_read_clock() -> airk_core::read_attempt::ReadClock {

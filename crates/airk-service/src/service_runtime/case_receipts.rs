@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Canonical case qualification over pinned source and retained output bytes.
 use crate::workbench_records::{Lookup, RecordRepository, RecordScope};
-#[cfg(windows)]
-use airk_core::workbench_records::CASE_BUILD_LIMIT;
 use airk_core::{
     agent_scope::CatalogListing,
     catalog_management::CatalogSource,
@@ -15,23 +13,12 @@ use airk_core::{
     },
 };
 use airk_ipc::{
+    case_files::{DOCUMENT, PinnedInput, bounded_bytes, open_run_dir},
     endpoint::require_private_metadata_handle,
-    workbench_recording::case_files::{DOCUMENT, PinnedInput, bounded_bytes, open_run_dir},
 };
 use airk_store::service::workbench_records::{CitationUnavailable, DispositionPublication};
 use sha2::{Digest, Sha256};
-#[cfg(windows)]
-use std::path::PathBuf;
 use std::{ffi::OsStr, path::Path};
-
-#[cfg(windows)]
-pub(super) struct CheckedInputs {
-    pub build_path: PathBuf,
-    pub fixture_path: PathBuf,
-    pub build: PinnedInput,
-    pub fixture: PinnedInput,
-    _publication: DispositionPublication,
-}
 
 fn source<'a>(
     listing: &'a CatalogListing,
@@ -95,75 +82,6 @@ fn scoped_sources<'a>(
         &case.fixture.source_relative_path,
     )?;
     Ok((build_root, fixture_root))
-}
-
-#[cfg(windows)]
-pub(super) fn checked_inputs(
-    listing: &CatalogListing,
-    resolved: &ResolvedSelection,
-    project: QueryProjectId,
-    index: IndexId,
-    case: &CaseSelection,
-) -> Result<CheckedInputs, CaseRefusal> {
-    let (build_root, fixture_root) = scoped_sources(listing, resolved, project, index, case)?;
-    if !cfg!(windows) {
-        return Err(CaseRefusal::CustodyUnavailable);
-    }
-    let build_path = Path::new(&build_root.canonical_path).join(&case.build.relative_path);
-    let build = PinnedInput::open(&build_path, true).map_err(|error| match not_found(&error) {
-        true => CaseRefusal::BuildMismatch,
-        false => CaseRefusal::CustodyUnavailable,
-    })?;
-    if build
-        .sha256(CASE_BUILD_LIMIT)
-        .map_err(|_| CaseRefusal::CustodyUnavailable)?
-        != case.build.artifact_sha256
-    {
-        return Err(CaseRefusal::BuildMismatch);
-    }
-    let fixture_path =
-        Path::new(&fixture_root.canonical_path).join(&case.fixture.source_relative_path);
-    let fixture =
-        PinnedInput::open(&fixture_path, false).map_err(|error| match not_found(&error) {
-            true => CaseRefusal::FixtureChanged,
-            false => CaseRefusal::CustodyUnavailable,
-        })?;
-    if Some(
-        fixture
-            .sha256(CASE_FIXTURE_LIMIT)
-            .map_err(|_| CaseRefusal::CustodyUnavailable)?,
-    ) != case.fixture.content_sha256
-    {
-        return Err(CaseRefusal::FixtureChanged);
-    }
-    let backing = &index_definition(listing, index)?.backing;
-    let publication = DispositionPublication::open(backing).map_err(|_| CaseRefusal::Stale)?;
-    let virtual_path = if fixture_root.owner {
-        case.fixture.source_relative_path.clone()
-    } else {
-        let alias = fixture_root
-            .aliases
-            .first()
-            .ok_or(CaseRefusal::OutOfScope)?;
-        format!("@{alias}/{}", case.fixture.source_relative_path)
-    };
-    let status = publication
-        .check(&virtual_path, &fixture_root.canonical_path, &case.fixture)
-        .map_err(|reason| match reason {
-            CitationUnavailable::OutOfScope => CaseRefusal::OutOfScope,
-            CitationUnavailable::Missing => CaseRefusal::FixtureChanged,
-            _ => CaseRefusal::Stale,
-        })?;
-    if status != SnapshotStatus::Current {
-        return Err(CaseRefusal::Stale);
-    }
-    Ok(CheckedInputs {
-        build_path,
-        fixture_path,
-        build,
-        fixture,
-        _publication: publication,
-    })
 }
 
 fn not_found(error: &anyhow::Error) -> bool {

@@ -5,7 +5,6 @@
 //! stored folder containing that path. Pure: the service owns the file
 //! (`agent-workspace-defaults.json`) and its writes.
 use crate::{
-    agent_assist::locate::normalize,
     identity::Incarnation,
     index_catalog::{IndexId, MAX_SELECTION, QueryProjectId, unique_bounded},
 };
@@ -75,6 +74,26 @@ pub fn validate_path(path: &str) -> Result<()> {
         "workspace must be an absolute folder path"
     );
     Ok(())
+}
+
+/// Normalize separators to `/`, drop a trailing separator, and fold case when the platform's
+/// paths are case-insensitive.
+fn normalize(path: &str, case_insensitive: bool) -> String {
+    let mut text = path.replace('\\', "/");
+    // Windows' verbatim prefix (`\\?\C:\...`, `\\?\UNC\server\...`) names the same folder.
+    if let Some(rest) = text.strip_prefix("//?/UNC/") {
+        text = format!("//{rest}");
+    } else if let Some(rest) = text.strip_prefix("//?/") {
+        text = rest.to_owned();
+    }
+    while text.len() > 1 && text.ends_with('/') && !text.ends_with(":/") {
+        text.pop();
+    }
+    if case_insensitive {
+        text.to_lowercase()
+    } else {
+        text
+    }
 }
 
 /// The comparison key of a path: its [`normalize`]d spelling, case-folded on

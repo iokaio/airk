@@ -493,8 +493,8 @@ export type HistoryEntry = {
 export type HistoryRole = "user" | "assistant";
 
 /**
- * The clients with an adapter. `Copilot` is GitHub Copilot's CLI and its VS Code agent, which share
- * one hook runtime and one user hook configuration (decision A4, amended for Phase 6).
+ * `Copilot` is GitHub Copilot's CLI and its VS Code agent, which share one user
+ * hook configuration.
  */
 export type HookClient = "claude-code" | "codex" | "copilot";
 

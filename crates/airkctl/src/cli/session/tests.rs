@@ -7,8 +7,6 @@
 use super::*;
 mod admin;
 mod backpressure;
-#[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
-mod editor_recording;
 mod read;
 use serde_json::json;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -502,9 +500,6 @@ fn one_shot_commands_and_budget_violations_are_refused_before_running() {
         json!(["service", "logs", "--in", "docs"]),
         json!(["service", "logs", "--in=docs"]),
         json!(["session"]),
-        json!(["workbench", "owner-stdio"]),
-        json!(["workbench", "child-mcp"]),
-        json!(["workbench", "evidence-mcp"]),
         json!(["--service-runtime-dir", "C:\\x", "service", "rpc", "health"]),
     ] {
         let invoke = frame(9, json!({"invoke": {"argv": argv, "deadline_ms": 1000}}));
@@ -647,6 +642,148 @@ fn real_command_invoker_carries_exact_agent_entries_through_the_session() {
     assert!(after.contains("\"airk-keep\":{ \"command\" : \"airk\" }"));
     assert!(!root.join("missing-control").exists());
     assert_eq!(client.eof().1, 0);
+}
+
+/// The installer's hook cleanup and the private service commands need a process
+/// that their caller started itself. The session refuses each before dispatch.
+#[test]
+fn private_commands_are_refused_in_a_session_and_still_run_directly() {
+    use crate::agents::config::{EditableFixture, hooks};
+    const HOMES: &str = "AIRK_TEST_CLIENT_HOMES";
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
+    // A failed refusal must meet this test's client files, never the user's.
+    let Some(home) = std::env::var_os(HOMES).map(std::path::PathBuf::from) else {
+        let home = EditableFixture::new();
+        let source = hooks::install_with(
+            hooks::HookFlavor::Claude,
+            r#"{"keep":true}"#,
+            "/fictional/deleted-airk/airk",
+            &hooks::Wanted::compiled(),
+        )
+        .unwrap();
+        std::fs::write(home.path().join("settings.json"), source).unwrap();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", std::thread::current().name().unwrap()]);
+        for name in [
+            HOMES,
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "COPILOT_HOME",
+            "USERPROFILE",
+            "HOMEPATH",
+        ] {
+            command.env(name, home.path());
+        }
+        let ran = command.output().unwrap();
+        assert!(
+            ran.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        return;
+    };
+    let settings = home.join("settings.json");
+    let source = std::fs::read_to_string(&settings).unwrap();
+    assert!(source.contains("deleted-airk"));
+    let control = home.join("missing-control");
+    let lifecycle = "1".repeat(64);
+    let service: [&[&str]; 10] = [
+        &["setup-receipt"],
+        &["record-error", "--operation", "service_setup"],
+        &["abandon-lifecycle", "--request-id", &lifecycle],
+        &["health"],
+        &["shutdown"],
+        &["register"],
+        &["prepare-registration"],
+        &["prepare-configuration"],
+        &["prepare-storage"],
+        &["requests", "list"],
+    ];
+    // `uninstall` and `rpc` have the refusal that names a one-shot only.
+    let mut covered: Vec<&str> = service.iter().map(|command| command[0]).collect();
+    covered.extend(["uninstall", "rpc"]);
+    covered.sort_unstable();
+    let command = <crate::cli::Cli as clap::CommandFactory>::command();
+    let mut private: Vec<&str> = command
+        .find_subcommand("service")
+        .unwrap()
+        .get_subcommands()
+        .filter(|command| command.is_hide_set())
+        .map(clap::Command::get_name)
+        .collect();
+    private.sort_unstable();
+    assert_eq!(private, covered);
+
+    let line = |command: &[&str]| -> Vec<String> {
+        let mut line = vec![
+            "--service-runtime-dir".to_owned(),
+            control.to_str().unwrap().to_owned(),
+        ];
+        line.extend(command.iter().map(|word| (*word).to_owned()));
+        line.extend(["--output".into(), "json".into()]);
+        line
+    };
+    let hooks: &[&str] = &["agents", "hooks", "remove-all"];
+    let commands = std::iter::once(hooks.to_vec()).chain(
+        service
+            .iter()
+            .map(|command| [&["service"], *command].concat()),
+    );
+    let mut actual = options(&Arc::new(ManualClock::default()), None, unused);
+    actual.invoker = None;
+    let mut client = Client::start(actual);
+    client.ask(&hello());
+    for command in commands {
+        let reply = client.ask(&frame(
+            30,
+            json!({"invoke": {"argv": line(&command), "deadline_ms": 1000}}),
+        ));
+        let outcome = &reply["outcome"];
+        assert_eq!(outcome["exit_code"], 1, "{command:?}: {reply}");
+        assert_eq!(outcome["error"]["code"], "native_owner_required", "{reply}");
+        assert_eq!(outcome["error"]["retryable"], false, "{reply}");
+        assert_eq!(outcome["stdout"], "", "{reply}");
+    }
+    assert_eq!(client.eof().1, 0);
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), source);
+    assert!(!control.exists());
+
+    // The installer and recovery start `airk` themselves.
+    let direct = |command: &[&str]| {
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let arguments = std::iter::once("airk".to_owned())
+            .chain(line(command))
+            .map(OsString::from)
+            .collect();
+        let code = crate::cli::run(
+            arguments,
+            &mut crate::cli::Io {
+                read_attempt: None,
+                stdin: &mut std::io::empty(),
+                stdout: &mut stdout,
+                stderr: &mut stderr,
+                full_responses: false,
+                window_scope: false,
+            },
+        );
+        (
+            code,
+            String::from_utf8(stdout).unwrap(),
+            String::from_utf8(stderr).unwrap(),
+        )
+    };
+    for command in [service[2], service[3], service[4]] {
+        let (code, _, stderr) = direct(&[&["service"], command].concat());
+        assert_eq!(code, ExitClass::ServiceMissing.code(), "{stderr}");
+    }
+    let (code, stdout, stderr) = direct(hooks);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains(r#""action":"remove-all""#), "{stdout}");
+    let after = std::fs::read_to_string(&settings).unwrap();
+    assert!(!after.contains("deleted-airk") && after.contains("keep"));
 }
 
 #[test]
@@ -820,91 +957,6 @@ fn editor_session_renews_its_original_window_while_a_read_is_held() {
     assert_eq!(client.next()["outcome"]["status"], "invoked");
     assert_eq!(client.eof().1, 0);
     service.finished(&script);
-}
-
-#[cfg(windows)]
-#[test]
-fn editor_renews_the_host_channel_and_window_while_a_workbench_request_is_pending() {
-    use crate::contract::workbench_owner::WorkbenchOwnerRequestFrame;
-    use crate::workbench::broker::Broker;
-    use airk_ipc::frame::{read_frame_limited, write_frame_limited};
-    let (mut requests, input) = std::io::pipe().unwrap();
-    let (output, mut replies) = std::io::pipe().unwrap();
-    let broker = Broker::with_owner_streams(input, output).unwrap();
-    let (seen, waiting) = channel();
-    let (release, done) = channel();
-    let host = std::thread::spawn(move || {
-        let mut next = || -> WorkbenchOwnerRequestFrame {
-            read_frame_limited(&mut requests, MAX_REQUEST_FRAME_BYTES)
-                .unwrap()
-                .unwrap()
-        };
-        let mut reply = |id: Incarnation, outcome: Value| {
-            write_frame_limited(
-                &mut replies,
-                &json!({"id":id,"outcome":outcome}),
-                MAX_RESPONSE_FRAME_BYTES,
-            )
-            .unwrap();
-            replies.flush().unwrap();
-        };
-        let hello = next();
-        assert!(hello.request.get().contains("vscode_panel"));
-        reply(
-            hello.id,
-            json!({"status":"hello","protocol":1,"owner_id":id(99),"lease_ms":30000}),
-        );
-        let slow = next();
-        assert_eq!(
-            serde_json::from_str::<Value>(slow.request.get()).unwrap(),
-            json!({"feedback_form":{}})
-        );
-        seen.send(()).unwrap();
-        let renew = next();
-        assert_eq!(
-            serde_json::from_str::<Value>(renew.request.get()).unwrap(),
-            json!({"renew_owner":{}})
-        );
-        reply(renew.id, json!({"status":"owner_renewed","lease_ms":30000}));
-        done.recv_timeout(OBSERVE).unwrap();
-        reply(
-            slow.id,
-            json!({"status":"refused","code":"fixture_original_reply","retryable":false}),
-        );
-    });
-    let clock = Arc::new(ManualClock::default());
-    let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
-    script.extend(pipe("renew_and_expiry", &["window_renew"], 1));
-    script.extend(close_a0());
-    let service = FakeService::new(E1, script.clone());
-    let mut options = options(&clock, Some(service.clone()), unused);
-    options.owner = Some(Box::new(|| false));
-    let mut client = Client::start_with(options, |input, output, options| {
-        serve_streams_with(input, output, options, broker)
-    });
-    client.ask(&hello());
-    let hello = client.ask(&frame(
-        2,
-        json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}),
-    ));
-    assert_eq!(hello["outcome"]["status"], "hello");
-    client.send(&frame(3, json!({"feedback_form":{}})));
-    waiting.recv_timeout(OBSERVE).unwrap();
-    clock.advance(10_000);
-    service.wait_calls(2);
-    let renewal = client.ask(&frame(4, json!({"renew_owner":{}})));
-    assert_eq!(renewal["id"], id(4));
-    assert_eq!(
-        renewal["outcome"],
-        json!({"status":"owner_renewed","lease_ms":30000})
-    );
-    release.send(()).unwrap();
-    let original = client.next();
-    assert_eq!(original["id"], id(3));
-    assert_eq!(original["outcome"]["code"], "fixture_original_reply");
-    assert_eq!(client.eof().1, 0);
-    service.finished(&script);
-    host.join().unwrap();
 }
 
 #[test]
@@ -1286,146 +1338,5 @@ fn current_i2_transport_budget_cases_match_native_invoke_and_admin_admission() {
             serde_json::to_string_pretty(&observed).unwrap() + "\n",
         )
         .unwrap();
-    }
-}
-
-#[cfg(windows)]
-#[test]
-fn feedback_bridge_refuses_turn_stop_and_keeps_close_live_during_slow_gh() {
-    use crate::{
-        feedback::tests::FakeGh,
-        workbench::{
-            broker::Broker, feedback_bridge_fixture, feedback_issue_pid, fixture_process_handle,
-            native_handles, require_handles_signalled_until,
-        },
-    };
-    use std::{os::windows::io::AsRawHandle, path::PathBuf};
-    use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
-
-    struct ReleaseOnDrop(PathBuf);
-    impl Drop for ReleaseOnDrop {
-        fn drop(&mut self) {
-            let _ = std::fs::write(&self.0, []);
-        }
-    }
-
-    for action in ["stop", "close", "eof"] {
-        let fake = FakeGh::new();
-        let release = ReleaseOnDrop(fake.path().join("release-issue"));
-        std::fs::write(fake.path().join("behavior"), "close-then-post").unwrap();
-        let host = feedback_bridge_fixture(&fake);
-        let host_handle = fixture_process_handle(host.id());
-        let broker = Broker::with_feedback_fixture(host).unwrap();
-        let clock = Arc::new(ManualClock::default());
-        let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
-        script.extend(close_a0());
-        let service = FakeService::new(E1, script.clone());
-        let mut options = options(&clock, Some(service.clone()), unused);
-        options.owner = Some(Box::new(|| false));
-        let mut client = Client::start_with(options, |input, output, options| {
-            serve_streams_with(input, output, options, broker)
-        });
-        assert!(
-            client.ask(&hello())["outcome"]["capabilities"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|capability| capability == "workbench-owner-broker/1")
-        );
-        let owner = client.ask(&frame(
-            2,
-            json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}),
-        ));
-        assert_eq!(owner["outcome"]["status"], "hello");
-        let form = client.ask(&frame(3, json!({"feedback_form":{}})));
-        assert_eq!(form["outcome"]["status"], "feedback_form");
-        let prepared = client.ask(&frame(
-            4,
-            json!({"feedback_prepare":{
-                "kind":"feedback","title":"Public suggestion",
-                "fields":["Workbench","Useful example","Café",""],"include_diagnostics":false
-            }}),
-        ));
-        assert_eq!(prepared["outcome"]["status"], "feedback_prepared");
-        let review = &prepared["outcome"]["review"];
-        client.send(&frame(
-            5,
-            json!({"feedback_submit":{
-                "review_id":review["review_id"],"duplicate_risk_digest":null
-            }}),
-        ));
-        let issue = fixture_process_handle(feedback_issue_pid(fake.path()));
-        let members = std::fs::read(fake.path().join("members.json")).unwrap();
-        let jobs = native_handles(serde_json::from_slice(&members).unwrap());
-        let custody: Value = serde_json::from_slice(
-            &std::fs::read(fake.path().join(".airk-feedback-custody/dispatches.json")).unwrap(),
-        )
-        .unwrap();
-        assert!(
-            custody["dispatches"][review["review_sha256"].as_str().unwrap()].is_number(),
-            "the reviewed digest must already be durable when gh receives delivery"
-        );
-
-        let drain = Instant::now() + Duration::from_secs(3);
-        if action == "stop" {
-            let reply = client.ask(&frame(
-                6,
-                json!({"stop":{"conversation_id":id(1),"click_id":id(2)}}),
-            ));
-            assert_eq!(reply["id"], id(6));
-            assert_eq!(
-                reply["outcome"],
-                json!({
-                    "status":"refused","code":"workbench_agent_turns_retired","retryable":false
-                })
-            );
-            // SAFETY: the fixture owns this process handle throughout the zero-time check.
-            assert_eq!(
-                unsafe { WaitForSingleObject(issue.as_raw_handle(), 0) },
-                WAIT_TIMEOUT
-            );
-        }
-
-        if action == "eof" {
-            let (frames, status, _) = client.eof();
-            assert!(frames.is_empty());
-            assert_eq!(status, 0);
-            require_handles_signalled_until(&jobs, drain, 0);
-        } else {
-            let reply = client.ask(&frame(7, json!({"close_owner":{}})));
-            assert_eq!(reply["id"], id(7));
-            assert_eq!(reply["outcome"]["status"], "owner_closed");
-            require_handles_signalled_until(&jobs, drain, 0);
-            // The editor's I2 connection and W1 lease outlive the panel.
-            assert_eq!(service.calls.lock().unwrap().len(), 1);
-            std::fs::write(&release.0, []).unwrap();
-            let posted = client.next();
-            assert_eq!(posted["id"], id(5));
-            assert_eq!(posted["outcome"]["result"]["status"], "posted");
-            assert_eq!(client.eof().1, 0);
-        }
-
-        if action == "eof" {
-            // SAFETY: both native process handles are owned for this assertion.
-            assert_eq!(
-                unsafe { WaitForSingleObject(issue.as_raw_handle(), 0) },
-                WAIT_TIMEOUT
-            );
-            assert_eq!(
-                unsafe { WaitForSingleObject(host_handle.as_raw_handle(), 0) },
-                WAIT_TIMEOUT
-            );
-            std::fs::write(&release.0, []).unwrap();
-        }
-        require_handles_signalled_until(
-            &[issue, host_handle],
-            Instant::now() + Duration::from_secs(8),
-            0,
-        );
-        assert_eq!(
-            std::fs::read_to_string(fake.path().join("events")).unwrap(),
-            "auth\nissue\n"
-        );
-        service.finished(&script);
     }
 }

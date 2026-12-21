@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resident service admission for the Store-owned Workbench repository.
 
-pub mod binding;
 mod policy;
 pub(crate) mod reads;
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-pub(crate) mod recording_admission;
 
 use airk_core::workbench_records::{Capture, RetentionMode};
 use airk_ipc::{

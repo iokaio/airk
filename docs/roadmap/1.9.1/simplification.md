@@ -1198,8 +1198,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-180 | T10 | `airk workbench send` in help | **Remove.** Hide it from help, keep the refusal, and have the refusal say how to send from the live console. | Nobody loses a working route. Same as 1.9.1 #19. | [workbench.rs:77](../../../crates/airkctl/src/cli/workbench.rs#L77) |
-| S-181 | T10 | `clients`, `preview`, the `agent` operations, launch scope, browser hand-off | **Keep.** Report the real failure or the real destination, and how long the helper lives. | 1.9.1 #19 adds specific `--web` errors and a success line. | [workbench.rs:116](../../../crates/airkctl/src/workbench.rs#L116) · [workbench.rs:702](../../../crates/airkctl/src/workbench.rs#L702) |
+| S-180 | T10 | `airk workbench send` in help | **Remove.** Hide it from help, keep the refusal, and have the refusal say how to send from the live console. | Nobody loses a working route. Same as 1.9.1 #19. | [workbench.rs:77](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/cli/workbench.rs#L77) |
+| S-181 | T10 | `clients`, `preview`, the `agent` operations, launch scope, browser hand-off | **Keep.** Report the real failure or the real destination, and how long the helper lives. | 1.9.1 #19 adds specific `--web` errors and a success line. | [workbench.rs:116](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench.rs#L116) · [workbench.rs:702](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench.rs#L702) |
 
 **Proposed first view.** `airk workbench [project]` → terminal or `--web` → live session → `/preview`, `/send`.
 

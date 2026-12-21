@@ -40,17 +40,8 @@ mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod record_witnesses;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    mod ui_parity;
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod ui_review;
 
-    // The confined Windows I4 fixture is a separately integrated dependency.
-    #[allow(unexpected_cfgs)]
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    mod recording;
-
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    mod scope_host;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod trim_t02_windows;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
@@ -394,46 +385,7 @@ impl AgentParitySession {
     }
 
     fn with_full_responses(fixture: &Fixture, full_responses: bool) -> Result<Self> {
-        Self::spawn_with_discovery(
-            &fixture.control,
-            full_responses,
-            fixture.discovery(),
-            airkctl::cli::session::serve_streams,
-        )
-    }
-
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    fn spawn(
-        control: &Path,
-        full_responses: bool,
-        serve: impl FnOnce(
-            std::net::TcpStream,
-            std::net::TcpStream,
-            airkctl::cli::session::Options,
-        ) -> u8
-        + Send
-        + 'static,
-    ) -> Result<Self> {
-        Self::spawn_with_discovery(
-            control,
-            full_responses,
-            std::sync::Arc::new(|| airkctl::install::Discovery::NotFound),
-            serve,
-        )
-    }
-
-    fn spawn_with_discovery(
-        control: &Path,
-        full_responses: bool,
-        discovery: FixtureDiscovery,
-        serve: impl FnOnce(
-            std::net::TcpStream,
-            std::net::TcpStream,
-            airkctl::cli::session::Options,
-        ) -> u8
-        + Send
-        + 'static,
-    ) -> Result<Self> {
+        let discovery = fixture.discovery();
         use airkctl::contract::{I2_CONTRACT, SESSION_PROTOCOL};
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         let stream = std::net::TcpStream::connect(listener.local_addr()?)?;
@@ -443,7 +395,7 @@ impl AgentParitySession {
         let reader = server.try_clone()?;
         let mut options =
             airkctl::cli::session::Options::new(env!("CARGO_PKG_VERSION"), "0".repeat(64));
-        options.control_root = Some(control.to_path_buf());
+        options.control_root = Some(fixture.control.clone());
         options.full_responses = full_responses;
         options.capabilities = vec!["window-scope/1".into(), "admin-management/1".into()];
         let command_discovery = discovery.clone();
@@ -451,7 +403,7 @@ impl AgentParitySession {
         let thread = std::thread::spawn(move || {
             airkctl::install::with_fixture_discovery(
                 move || discovery(),
-                || serve(reader, server, options),
+                || airkctl::cli::session::serve_streams(reader, server, options),
             )
         });
         let mut session = Self {
@@ -1157,14 +1109,6 @@ impl Fixture {
         topology: RuntimeTopology,
         installed: Option<(&Path, &Path)>,
     ) -> Result<Self> {
-        Self::prepare_review_topology(topology, installed, false)
-    }
-
-    fn prepare_review_topology(
-        topology: RuntimeTopology,
-        installed: Option<(&Path, &Path)>,
-        real_turn_source: bool,
-    ) -> Result<Self> {
         let RuntimeTopology {
             dedicated_is_indexed,
             count,
@@ -1200,7 +1144,7 @@ impl Fixture {
             None => (candidate, control),
         };
         airk_cli::local_ipc::prepare_root(&control)?;
-        Self::seed_review_catalog(
+        Self::seed_catalog(
             FixtureSeed {
                 owner,
                 candidate,
@@ -1219,20 +1163,10 @@ impl Fixture {
                 agent_code,
                 whole_first_project: false,
             },
-            real_turn_source,
         )
     }
 
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     fn seed_catalog(seed: FixtureSeed, topology: FixtureTopology) -> Result<Self> {
-        Self::seed_review_catalog(seed, topology, false)
-    }
-
-    fn seed_review_catalog(
-        seed: FixtureSeed,
-        topology: FixtureTopology,
-        real_turn_source: bool,
-    ) -> Result<Self> {
         let FixtureSeed {
             owner,
             candidate,
@@ -1296,53 +1230,45 @@ impl Fixture {
             } else {
                 fs::create_dir(&data)?;
             }
-            if real_turn_source && n == 2 {
-                fs::write(source.join("gate.txt"), "The gate color is amber.\n")?;
+            for directory in ["api", "impl", "private", "api-other"] {
+                fs::create_dir(source.join(directory))?;
                 fs::write(
-                    source.join("reference.txt"),
-                    "This file must stay unchanged.\n",
+                    source.join(directory).join("policy.md"),
+                    format!("# boundaryneedle {n} {directory}\nOriginal isolated source.\n"),
                 )?;
-            } else {
-                for directory in ["api", "impl", "private", "api-other"] {
-                    fs::create_dir(source.join(directory))?;
-                    fs::write(
-                        source.join(directory).join("policy.md"),
-                        format!("# boundaryneedle {n} {directory}\nOriginal isolated source.\n"),
-                    )?;
-                }
-                if agent_code && n != 1 {
-                    let text = if n == 0 {
-                        "pub fn wb_probe() -> i32 { 10 }\n"
-                    } else {
-                        "// Nested definition.\npub fn wb_probe() -> i32 { 20 }\n"
-                    };
-                    fs::write(source.join("api/probe.rs"), text)?;
-                    fs::write(
-                        source.join("api/trace.rs"),
-                        "pub fn wb_trace_entry() -> i32 { wb_trace_ambiguous() + wb_trace_leaf() }\npub fn wb_trace_leaf() -> i32 { 10 }\npub fn wb_trace_ambiguous() -> i32 { 20 }\n",
-                    )?;
-                    fs::write(
-                        source.join("api/trace_alternate.rs"),
-                        "pub fn wb_trace_ambiguous() -> i32 { 30 }\n",
-                    )?;
-                    if n == 0 {
-                        for component in [
-                            "component_for_api_configuration_and_repository_sources",
-                            "component_for_index_publication_and_repository_sources",
-                            "component_for_transport_admission_and_repository_sources",
-                            "component_for_workbench_navigation_and_repository_sources",
-                        ] {
-                            let directory = source.join(component);
-                            fs::create_dir(&directory)?;
-                            fs::write(directory.join("main.rs"), "fn main() {}\n")?;
-                        }
+            }
+            if agent_code && n != 1 {
+                let text = if n == 0 {
+                    "pub fn wb_probe() -> i32 { 10 }\n"
+                } else {
+                    "// Nested definition.\npub fn wb_probe() -> i32 { 20 }\n"
+                };
+                fs::write(source.join("api/probe.rs"), text)?;
+                fs::write(
+                    source.join("api/trace.rs"),
+                    "pub fn wb_trace_entry() -> i32 { wb_trace_ambiguous() + wb_trace_leaf() }\npub fn wb_trace_leaf() -> i32 { 10 }\npub fn wb_trace_ambiguous() -> i32 { 20 }\n",
+                )?;
+                fs::write(
+                    source.join("api/trace_alternate.rs"),
+                    "pub fn wb_trace_ambiguous() -> i32 { 30 }\n",
+                )?;
+                if n == 0 {
+                    for component in [
+                        "component_for_api_configuration_and_repository_sources",
+                        "component_for_index_publication_and_repository_sources",
+                        "component_for_transport_admission_and_repository_sources",
+                        "component_for_workbench_navigation_and_repository_sources",
+                    ] {
+                        let directory = source.join(component);
+                        fs::create_dir(&directory)?;
+                        fs::write(directory.join("main.rs"), "fn main() {}\n")?;
                     }
                 }
             }
             airk_store::service::data_scope::bind(&data, &control, namespace)?;
             let collection = format!("combined{n}");
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-            if evidence_sources && !(real_turn_source && n == 2) {
+            if evidence_sources {
                 match n {
                     0 => {
                         combined_reads::management_evidence::write_documents_and_citations(&source)?
@@ -6616,137 +6542,6 @@ async fn workbench_tools_require_their_own_settings_across_native_and_mcp() -> R
 }
 
 #[tokio::test]
-async fn enabled_explicit_tools_do_not_trigger_hook_reads() -> Result<()> {
-    use airk_core::{
-        agent_assist::hook::{
-            HOOK_SCHEMA, HookClient, HookEvent, HookEventKind, StartSource, ToolKind,
-        },
-        usage::{RecordingMode, UsageOperation},
-    };
-
-    if std::env::var_os("AIRK_USAGE_MODE").as_deref() == Some("disabled".as_ref()) {
-        let output = Command::new(std::env::current_exe()?)
-            .args([
-                "--exact",
-                "enabled_explicit_tools_do_not_trigger_hook_reads",
-                "--nocapture",
-            ])
-            .env_remove("AIRK_USAGE_MODE")
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "hook usage fixture failed: {:?}\n{}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
-        return Ok(());
-    }
-
-    let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
-    let _service = fixture.start().await?;
-    for key in [
-        "tools.coveringTests.enabled",
-        "tools.related.enabled",
-        "hooks.prefetch",
-    ] {
-        set_agent_tool(&fixture.control, key, true).await?;
-    }
-    let project = &fixture.registrations[0];
-    let kernel = airk_kernel::Kernel::open_service_collection(
-        Path::new(&project.root),
-        Some(PathBuf::from(&project.data_root)),
-        &project.collection,
-    )?;
-    let counts = || -> Result<[Option<u64>; 2]> {
-        let view = kernel.usage_report(1)?;
-        assert_eq!(view.policy.mode, RecordingMode::AggregatesOnly);
-        Ok(
-            [UsageOperation::CoveringTests, UsageOperation::RelatedCode].map(|operation| {
-                view.report
-                    .operations
-                    .get(&operation)
-                    .map(|summary| summary.calls)
-            }),
-        )
-    };
-    let baseline = counts()?;
-    for event in [
-        HookEventKind::SessionStart {
-            source: StartSource::Startup,
-        },
-        HookEventKind::SubagentStart {
-            agent_type: Some("Explore".into()),
-        },
-        HookEventKind::PreToolUse {
-            tool: ToolKind::Edit,
-            paths: vec!["api/probe.rs".into()],
-        },
-        HookEventKind::PreToolUse {
-            tool: ToolKind::Read,
-            paths: vec!["api/probe.rs".into()],
-        },
-        HookEventKind::PreToolUse {
-            tool: ToolKind::Search,
-            paths: vec!["api/probe.rs".into()],
-        },
-        HookEventKind::PostToolUse {
-            tool: ToolKind::Read,
-            paths: vec!["api/probe.rs".into()],
-        },
-        HookEventKind::PostToolUse {
-            tool: ToolKind::Search,
-            paths: vec!["api/probe.rs".into()],
-        },
-        HookEventKind::PostToolUse {
-            tool: ToolKind::Edit,
-            paths: vec!["api/probe.rs".into()],
-        },
-    ] {
-        let reply = crate::common::registry::request(
-            &fixture.control,
-            ControlMethod::AgentHook {
-                event: HookEvent {
-                    schema: HOOK_SCHEMA.into(),
-                    client: HookClient::ClaudeCode,
-                    session: "explicit-tool-settings".into(),
-                    agent: None,
-                    cwd: project.root.clone(),
-                    event,
-                    profile: None,
-                    observations: Vec::new(),
-                    tool_evidence: None,
-                    failure_link: None,
-                    command_result: None,
-                },
-            },
-        )
-        .await?;
-        assert!(
-            matches!(reply, ControlResponse::Failure { code } if code == "scoped_read_unavailable")
-        );
-    }
-    assert_eq!(counts()?, baseline);
-    assert!(!fixture.control.join("agent-sessions.json").exists());
-
-    let index = fixture.indexes[0].to_string();
-    let tests = json!({"path":"api/probe.rs","response_mode":"full"});
-    owner_read(
-        &fixture,
-        open_selection(&[&index], &[]),
-        "covering_tests",
-        &tests,
-    )
-    .await?;
-    assert!(
-        counts()?[0] > baseline[0],
-        "the explicit call was not counted"
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn reads_and_controls_stay_inside_the_catalog_scope() -> Result<()> {
     let fixture = Fixture::new(true)?;
     let _service = fixture.start().await?;
@@ -7042,16 +6837,10 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
     let request = SettingsApply {
         expected_revision: first.revision,
         section: String::new(),
-        changes: vec![
-            SettingChange {
-                key: "workbench.childLimit".into(),
-                value: Some(json!(8)),
-            },
-            SettingChange {
-                key: "workbench.childLimitCautionAcceptedFor".into(),
-                value: Some(json!(8)),
-            },
-        ],
+        changes: vec![SettingChange {
+            key: "tools.coveringTests.enabled".into(),
+            value: Some(json!(true)),
+        }],
         restore_all: false,
         remove_section: false,
     };
@@ -7076,11 +6865,10 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
     let ControlResponse::AgentSettings { document } = response else {
         anyhow::bail!("owner apply failed: {}", serde_json::to_string(&response)?);
     };
-    assert_eq!(document.digest, "513dd9995e90a63f");
+    assert_eq!(document.digest, "6941f3c5e4f156db");
     let data: Value =
         serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;
-    assert_eq!(data["workbench.childLimit"], 8);
-    assert_eq!(data["workbench.childLimitCautionAcceptedFor"], 8);
+    assert_eq!(data["tools.coveringTests.enabled"], true);
     Ok(())
 }
 
@@ -7318,20 +7106,7 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
         owner_first["result"]["record"]["full_text"]["body"]["text"],
         "Private synthetic decision 3."
     );
-    let default = workbench_policy(&fixture, None).await?;
-    assert_eq!(default["full_text"], false);
-    assert_eq!(
-        default["warning"],
-        "Local programs running as you can read saved records when full text is enabled."
-    );
-    workbench_policy_is_owner_only(&fixture, &window, &mut mcp, &mut session, &index_name).await?;
-    assert_eq!(workbench_policy(&fixture, None).await?["full_text"], false);
-
-    let on = workbench_policy(&fixture, Some(true)).await?;
-    assert_eq!(on["full_text"], true);
-    let stored: Value =
-        serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;
-    assert_eq!(stored["workbench.readWork.loopbackFullText"], true);
+    loopback_full_text(&fixture, true)?;
     assert_record_mcp_refused(&mut mcp, 6, &trace)?;
     let mut resumed = trace.clone();
     resumed["cursor"] = owner_first["result"]["next_cursor"].clone();
@@ -7390,8 +7165,7 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
     );
     http::assert_open_read_refused(&mcp.call_mcp(24, "trail_query", trail.clone())?)?;
 
-    let off = workbench_policy(&fixture, Some(false)).await?;
-    assert_eq!(off["full_text"], false);
+    loopback_full_text(&fixture, false)?;
     assert_record_mcp_refused(&mut mcp, 9, &resumed)?;
     assert_record_mcp_refused(&mut mcp, 10, &detail)?;
     assert_eq!(
@@ -7424,7 +7198,7 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
     );
     assert_eq!(owner_list["result"]["next_cursor"], Value::Null);
     assert_record_mcp_refused(&mut mcp, 26, &list)?;
-    workbench_policy(&fixture, Some(true)).await?;
+    loopback_full_text(&fixture, true)?;
     assert_record_mcp_refused(&mut mcp, 27, &list)?;
 
     // The session Admin pipe remains a native owner channel, separate from the
@@ -7445,7 +7219,7 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
         }}),
     )?;
     assert_eq!(body(&native_admin_list["result"]["result"])?, owner_list);
-    workbench_policy(&fixture, Some(false)).await?;
+    loopback_full_text(&fixture, false)?;
 
     let restricted = pipe::open_window(
         &fixture.control,
@@ -7674,10 +7448,7 @@ async fn saved_records_reopen_through_native_reads() -> Result<()> {
         assert_record_mcp_refused(&mut mcp, 10 + u64::from(n), &request)?;
         owner_results.push((n, request, shown));
     }
-    assert_eq!(
-        workbench_policy(&fixture, Some(true)).await?["full_text"],
-        true
-    );
+    loopback_full_text(&fixture, true)?;
     for (n, request, expected) in owner_results {
         assert_record_mcp_refused(&mut mcp, 20 + u64::from(n), &request)?;
         let owner = window_read(&fixture, &window, "read_work", &request).await?;
@@ -7818,10 +7589,10 @@ async fn assert_workbench_record_list_parity(
     let refused = owner_read(fixture, open.clone(), "read_work", &stale).await?;
     assert_eq!(refused["result"], json!({"reason":"cursor_expired"}));
 
-    workbench_policy(fixture, Some(false)).await?;
+    loopback_full_text(fixture, false)?;
     let request = json!({"view":"list","project_id":project,"classes":["activity"]});
     assert_record_mcp_refused(mcp, 42, &request)?;
-    workbench_policy(fixture, Some(true)).await?;
+    loopback_full_text(fixture, true)?;
     Ok(())
 }
 
@@ -7850,93 +7621,21 @@ fn with_scoped_record_cursor(packet: &Value) -> Result<Value> {
     Ok(packet)
 }
 
-/// Read or change the loopback disclosure policy through its owner method.
-async fn workbench_policy(fixture: &Fixture, full_text: Option<bool>) -> Result<Value> {
-    let reply = crate::common::registry::request(
+/// The loopback setting as an older AIRK stored it: nothing writes it any more.
+fn loopback_full_text(fixture: &Fixture, enabled: bool) -> Result<()> {
+    use airk_core::agent_assist::settings::{MAX_FILE_BYTES, SETTINGS_FILE};
+    let stored =
+        airk_ipc::private_record::read_private(&fixture.control, SETTINGS_FILE, MAX_FILE_BYTES)?;
+    let mut settings: Value =
+        stored.map_or(Ok(json!({})), |bytes| serde_json::from_slice(&bytes))?;
+    settings["workbench.readWork.loopbackFullText"] = json!(enabled);
+    airk_ipc::private_record::write_private(
         &fixture.control,
-        ControlMethod::WorkbenchRecordDisclosure { full_text },
+        SETTINGS_FILE,
+        &serde_json::to_vec(&settings)?,
+        MAX_FILE_BYTES,
+        true,
     )
-    .await?;
-    ensure!(
-        matches!(reply, ControlResponse::WorkbenchRecordDisclosure { .. }),
-        "owner policy control refused: {}",
-        serde_json::to_string(&reply)?
-    );
-    Ok(serde_json::to_value(reply)?)
-}
-
-async fn workbench_policy_is_owner_only(
-    fixture: &Fixture,
-    window: &pipe::Window,
-    mcp: &mut McpSession,
-    session: &mut AgentParitySession,
-    index_name: &str,
-) -> Result<()> {
-    use airk_core::{
-        service::{ToolResponseMode, ToolSelection},
-        usage::ClientFamily,
-    };
-
-    const POLICY: &str = "workbench_record_disclosure";
-    let call = |tool: &str, arguments: &Value, selection| ControlMethod::ToolsCall {
-        tool: tool.into(),
-        arguments: arguments.as_object().unwrap().clone(),
-        selection,
-        response_mode: ToolResponseMode::Full,
-        usage_client: ClientFamily::Cli,
-        read_attempt: None,
-    };
-    for (id, arguments) in [(5, json!({})), (25, json!({"full_text":true}))] {
-        let refused = mcp.request(
-            id,
-            "tools/call",
-            json!({"name":POLICY,"arguments":arguments}),
-        )?;
-        assert_eq!(refused["result"]["isError"], true);
-        let admin = session.call(json!({"admin_call":{
-            "operation":"search.call",
-            "body":call(POLICY, &arguments, ToolSelection::Unselected),
-            "deadline_ms":15000
-        }}))?;
-        assert_eq!(admin["status"], "admin_chunk", "{admin}");
-        let chunk: airk_core::native_admin::NativeAdminChunk =
-            serde_json::from_value(admin["chunk"].clone())?;
-        chunk.validate()?;
-        assert!(chunk.done);
-        assert_eq!(chunk.http_status, 400);
-        let reply: Value = serde_json::from_slice(&chunk.data)?;
-        assert_eq!(reply["error"]["code"], "admin_malformed_request");
-        for selection in [
-            ToolSelection::Unselected,
-            ToolSelection::Project {
-                binding: fixture.registrations[2].binding,
-            },
-            open_selection(&[index_name], &[]),
-            window.tool_selection(),
-            ToolSelection::Admin,
-        ] {
-            let reply = crate::common::registry::request(
-                &fixture.control,
-                call(POLICY, &arguments, selection.clone()),
-            )
-            .await?;
-            match reply {
-                ControlResponse::Failure { .. } | ControlResponse::ToolCallFailed { .. } => {}
-                ControlResponse::ToolResult { result } => assert_eq!(result["isError"], true),
-                other => anyhow::bail!(
-                    "policy reachable through {selection:?}: {}",
-                    serde_json::to_string(&other)?
-                ),
-            }
-        }
-    }
-
-    for full_text in [None, Some(true)] {
-        let method = ControlMethod::WorkbenchRecordDisclosure { full_text };
-        let reply = session.call(json!({"control":{"method":method}}))?;
-        assert_eq!(reply["code"], "session_command_refused", "{reply}");
-    }
-    Ok(())
 }
 
 /// Compare complete logical bodies across independently issued W4 or A2

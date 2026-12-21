@@ -96,15 +96,6 @@ The same-user local transport between `airk` and its clients:
 - `endpoint::process_handle_user` (Windows) reads the user SID of a retained
   process handle. The caller owns peer and process-lifetime verification.
   The SID read uses that exact handle and requires no PID lookup.
-- `Listener::accept_attested` (Windows) captures the connected pipe's
-  client PID before decoding any frame. It opens a non-inheritable process
-  handle with query and wait rights, verifies the SID on that handle,
-  checks creation time against the admission observation and rechecks
-  the pipe's client PID. `WindowsPipePeer` retains the handle and supplies
-  process identity, liveness and the OS-reported image path for an
-  admission owner. The path observation alone grants no image or job
-  membership authority. The ordinary `accept` method keeps its existing
-  same-user contract.
 - `frame`: the 4-byte big-endian length-prefixed JSON codec shared by the
   control, query and session protocols.
 - `control`: one framed I1 control request per connection with bounded
@@ -370,46 +361,6 @@ After the first byte of a frame, the remainder has a five-second deadline. Reque
 replies at 2 MiB. Invalid or truncated frames, a wrong reply ID and EOF end
 the connection. Each mutating relay writes under the exact selection guard
 at the native write and flush boundary. No failed exchange retries a Send.
-[Workbench host contract](../airkctl/src/workbench/CONTRACT.md)
-
-## Agent hook capabilities
-
-`AgentHookCapabilities {}` is an owner-checked I1 read. The reply has
-`status: "agent_hook_capabilities"`, the serving `instance` and the
-boolean `command_result/1`. It uses the ordinary 64 KiB control frame
-limits. The read does not change Health, hook replies, hook state or
-the service's last-client-activity clock.
-
-The `1.8.211` adapter used this capability read with a 50 ms deadline and
-sent an ordinary event whenever the read failed. A delayed reply could thus
-lose a parsed receipt. Keep this read and the instance-fenced `AgentHook`
-handling for legacy adapters. Unfenced `AgentHook` events are ordinary events.
-
-### Installed receipt admission, 1 December 2026
-
-An installed Windows adapter that has verified the I4 pair and matched its
-running executable, version and selected control root to that installation
-uses one I1 request for a hook with a typed command receipt. The method is
-`agent_hook_receipt` with `service_sha256` from the verified pair and the
-original `event`, including `command_result`. Cargo, `dotnet test` and pytest
-use this same admission path. The adapter makes this decision
-locally, without a capability read or a shorter deadline. The request uses the
-ordinary hook deadline and frame budgets. If local compatibility is unavailable,
-the adapter sends one ordinary `agent_hook` without the extension. A failed
-extended exchange never authorizes a second send.
-
-Only the direct owner-authenticated control listener admits
-`agent_hook_receipt`. It binds the request to the instance accepting that
-connection and checks any supplied `expected_instance` with the existing
-fence. The installed adapter has no prior instance observation for this
-method, so it omits the field. The listener checks the executable hash and
-the Claude Code receipt shape before dispatch on Windows, Linux and macOS.
-A different image
-returns `agent_hook_service_image_changed` before hook admission. When the
-global receipt switch is off, it admits the original hook as an ordinary event
-on the same request. The canonical hook handler owns event validation, scope,
-profile settings, receipt admission and delivery. The reply is the existing
-`agent_hook` reply. Neither metadata relay nor native Admin accepts this method.
 
 ## Shared I4 filesystem reader
 
@@ -557,15 +508,6 @@ Admin preserve the complete vector; I2 flattens only the descriptor as before
 and appends the same `manual` field.
 
 
-### Workbench loopback disclosure
-
-The authenticated same-user owner pipe accepts workbench_record_disclosure
-with an optional full_text boolean. Omission reads the current setting.
-A boolean applies it. The workbench_record_disclosure response includes
-full_text and the local-program warning. Console, Admin dispatch,
-generic ToolsCall and editor Invoke cannot reach this operation.
-[Service policy contract](../airk-service/src/workbench_records/READ_POLICY_CONTRACT.md)
-
 ### Workbench settings mutation
 
 AgentSettingsApplyOwner is accepted on the direct authenticated I1
@@ -574,67 +516,5 @@ AgentSettings document or a typed refusal. The CLI and VS Code submit
 the revision they just read. The Admin broker and generic console or
 session relays cannot invoke this method. The general AgentSettingsApply
 method refuses explicit changes to the Workbench catalog keys.
-The direct owner listener also accepts `WorkbenchPermissionApply` with the agent, closed change and reviewed settings revision. Its response is the current global settings document. The generic settings operations preserve these agent preferences and acknowledgement, including when restoring defaults. Only the typed owner change can update them. A local browser helper validates its last review before invoking this owner operation. Every editable preview and launch uses a fresh settings read.
 
 [Settings owner](../airk-core/src/agent_assist/CONTRACT.md#workbench-v2-settings)
-
-For the native recording registration, the optional
-`admitted.capture_child_policy` requests one owner-verified global
-settings snapshot on the parent service binding. `TurnRegistered` may
-carry `child_policy` with the settings revision, initial count, limit
-and caution acceptance. Existing registrations omit both fields.
-Readback of the same live admission retains the captured policy.
-
-`BindChildParticipant` names an existing parent session, the child ID,
-its process owner, its adapter and its separate vendor session. The
-recording service associates evidence with the child only after the
-retained host confirms exact leaf-job membership. `CloseChild` closes
-that participant's admission and keeps its binding reserved for the
-parent lifetime. Parent closure revokes all child recording authority.
-
-### Workbench native peer observations
-
-Linux and macOS use owner-private Unix sockets. Linux reads SO_PEERCRED
-and retains the socket-bound process through SO_PEERPIDFD. Without that
-option, accepted connections cannot prove process identity. Inherited
-Workbench owner stdio can retain a pidfd for its direct parent if
-getppid identifies the socket credential before pidfd_open and still
-identifies that parent immediately afterward. Later Linux liveness,
-group and image checks rely on the retained pidfd. No procfs start-time
-comparison grants acceptance. Without a pidfd the owner is refused
-with a typed peer-proof error. macOS combines LOCAL_PEERCRED,
-getpeereid and LOCAL_PEERPID with live process birth and membership
-observations. Recording and the children route add issuer or live-group
-checks. Ordinary native I1 operations use the same-user connection path.
-
-The private Linux recording stream can relay one close-on-exec pidfd with
-the first byte of a bounded frame. The Open request carries the host's
-retained direct-parent witness. The membership request carries the
-service's socket-attested hook witness. The sender must already be the
-verified installed process for its role. The receiver checks the fd type,
-its kernel-reported PID and liveness before using it. The Linux creation
-fields carry the reserved string value `"1"` and the recording JSON frame shape is
-unchanged. Windows and macOS retain their existing native creation values.
-An absent Linux witness in a request that needs one yields
-`recording_peer_proof_unavailable`. An unexpected frame-start descriptor
-or multiple descriptors at a frame start are rejected. The recording client compares the health and recording
-peers while both process witnesses are live.
-
-On the project helper route the permission review issues an instance-local, single-use action token bound to the agent and global settings revision. The helper consumes it before the I1 write. Direct native commands use explicit owner consent and the reviewed settings revision. The owner advances a protected generation even for unchanged-value writes. Child launches perform a fresh owner read before process creation. The I2 skill mutation outcome retains the complete Rust `SkillFailure` in `skill_error`, including recovery locations following uncertain publication.
-
-### Workbench host activity (decision 65)
-
-The existing `workbench-recording` channel accepts `report_host_activity` from the attested host. It carries the registered conversation, original click, recording session and process-owner identities, the observation time, and one of launch, attributed client output, a decision 81 observation or OS exit. The native acknowledgement reports the admitted capture level, or its absence when recording is off. Client output is bounded to 8 KiB before JSON encoding. The service verifies every observation against the live connection and registry. No HTTP, I2 or MCP submit operation exists. [Native recording contract](../airk-service/src/workbench_records/BINDING_CONTRACT.md#host-observed-turn-activity-decision-65) · [Rust-generated private protocol cases](../../fixtures/split/i1/workbench_recording_proposal.json)
-
-
-### Workbench turn evidence
-
-Decision 78 adds TurnEvidence on the verified host recording stream. The host
-names the complete registered turn binding. Prepare captures the startup
-publication vector, List returns the native public evidence roster, and Call
-stages an attempt, including invalid and unknown requests. Finish applies
-the host's current release fence, commits the typed outcome and returns the
-result on the same stream. Only the authenticated host can submit an audit-only
-revocation. Refused results contain no citations. Dropping the recording connection closes
-its registrations. Vendor MCP bridges never obtain the recording stream or
-window lease.

@@ -40,7 +40,7 @@ AIRK needs little of the rest. `workflow/` holds the plan workflow's rules and [
 
 ### What a replacement for Orca must supply
 
-**Observed** in the skills, in Orca's help, and in AIRK's [Workbench host contract](../../crates/airkctl/src/workbench/CONTRACT.md). A small addition fits inside an existing owner. A large addition needs a new contract or a new stored format.
+**Observed** in the skills, in Orca's help, and in AIRK's [Workbench host contract](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench/CONTRACT.md). A small addition fits inside an existing owner. A large addition needs a new contract or a new stored format.
 
 | Need | From Orca today | AIRK today | For a pair coordinator |
 | --- | --- | --- | --- |

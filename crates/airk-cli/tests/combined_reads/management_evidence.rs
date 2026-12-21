@@ -371,6 +371,74 @@ fn management_evidence_reads_the_same_owned_i4_publication() -> Result<()> {
     exercise
 }
 
+/// Two replies to one window selection, before and after one folder publishes:
+/// the selection and the other folder stay as they were.
+#[tokio::test]
+async fn a_window_file_list_advances_only_the_published_folder() -> Result<()> {
+    let fixture = Fixture::new(false)?;
+    let project = fixture.projects[0];
+    let indexes = [fixture.indexes[0], fixture.indexes[2]];
+    {
+        let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+        common::group_fixture::add_subtree(&db, project, indexes[1], "api")?;
+    }
+    let _service = fixture.start().await?;
+    let clock = pipe::clock(&fixture.control).await?;
+    let selection = airk_core::service::WindowScopeSelection {
+        namespace: clock.namespace,
+        expected_catalog_revision: clock.revision,
+        index_ids: indexes.into(),
+        project_ids: vec![project],
+    };
+    let arguments = json!({"index_ids":selection.index_ids,"project_ids":selection.project_ids,
+        "limit_per_index":2,"max_bytes":8192,"verification":"off","member_availability":"report"});
+    let list = || window_body(&fixture.control, &selection, "airk_list_files", &arguments);
+    let before = list()?;
+
+    let resumed = common::registry::request(
+        &fixture.control,
+        ControlMethod::Pause {
+            project: fixture.registrations[2].binding,
+            paused: false,
+        },
+    )
+    .await?;
+    ensure!(
+        matches!(resumed, ControlResponse::Registered { project } if !project.paused),
+        "fixture index was not resumed"
+    );
+    let path = Path::new(&fixture.registrations[2].root).join("api/policy.md");
+    let original = fs::read(&path)?;
+    let mut changed = original.clone();
+    changed.extend_from_slice(b"\nA new publication of one folder.\n");
+    fs::write(&path, changed)?;
+    publish_job(&fixture, 2, airk_core::service::JobKind::Index, [83; 16]).await?;
+    let after = list()?;
+    fs::write(&path, original)?;
+
+    assert_eq!(after["selection"], before["selection"]);
+    let members = |reply: &Value| -> Result<Vec<Value>> {
+        Ok(reply["publication_vector"]["members"]
+            .as_array()
+            .context("publication members")?
+            .clone())
+    };
+    let (before, after) = (members(&before)?, members(&after)?);
+    assert_eq!((before.len(), after.len()), (2, 2));
+    for (previous, current) in before.iter().zip(&after) {
+        assert_eq!(previous["index_id"], current["index_id"]);
+        if current["index_id"] == json!(indexes[1]) {
+            assert_ne!(
+                previous["publication"]["token"],
+                current["publication"]["token"]
+            );
+        } else {
+            assert_eq!(previous, current);
+        }
+    }
+    fixture.assert_sources_unchanged()
+}
+
 async fn publish_evidence(fixture: &Fixture) -> Result<()> {
     use airk_core::service::JobKind;
 

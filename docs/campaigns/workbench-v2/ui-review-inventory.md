@@ -507,7 +507,7 @@ Git history records source-open authority in `60469f136`, catalog management in 
 [opts]: ../../../packages/ui/src/workbench/composeDraft.ts
 [gp]: ../../../packages/admin/src/AgentTrailSessions.tsx
 [vr]: ../../../packages/vscode/src/management/serviceWebview.ts
-[ch]: ../../../crates/airkctl/src/workbench/host/children.rs
+[ch]: https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/workbench/host/children.rs
 
 ## Accepted images2 visual baseline
 

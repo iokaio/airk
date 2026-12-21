@@ -1676,7 +1676,7 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
         expected_revision: "1111111111111111".into(),
         section: section.into(),
         changes: vec![SettingChange {
-            key: "hooks.facts.claimSources".into(),
+            key: "find.vectorFallback".into(),
             value: Some(json!(false)),
         }],
         restore_all: false,
@@ -1697,8 +1697,8 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
             "section": section,
             "digest": "3333333333333333",
             "entries": [{
-                "key": "hooks.facts.claimSources", "group": "Hook facts",
-                "description": "Claim sources", "kind": "boolean",
+                "key": "find.vectorFallback", "group": "find_code",
+                "description": "Vector fallback", "kind": "boolean",
                 "default": false, "value": true, "stored": false, "global_only": false
             }],
             "sections": [{"name": section, "kind": "profile", "values": {}}],

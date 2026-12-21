@@ -41,67 +41,6 @@ async fn a_closed_connection_cancels_the_read_and_a_waiting_one_does_not() {
     assert_eq!(answer, "cancelled");
 }
 
-#[tokio::test]
-async fn trim_native_hook_frames_refuse_before_service_dispatch() -> Result<()> {
-    use airk_core::agent_assist::hook::{HOOK_SCHEMA, HookClient, HookEvent, HookEventKind};
-    use airk_core::identity::Sha256Digest;
-
-    let event = HookEvent {
-        schema: HOOK_SCHEMA.into(),
-        client: HookClient::ClaudeCode,
-        session: "hook-refusal-fixture".into(),
-        agent: None,
-        cwd: "/fixture/source".into(),
-        event: HookEventKind::SessionEnd,
-        observations: Vec::new(),
-        tool_evidence: None,
-        failure_link: None,
-        command_result: None,
-        profile: None,
-    };
-    let instance = Incarnation::from_bytes([1; 16]);
-    for method in [
-        ControlMethod::AgentHook {
-            event: event.clone(),
-        },
-        ControlMethod::AgentHookReceipt {
-            service_sha256: Sha256Digest::from_bytes([2; 32]),
-            event,
-        },
-        ControlMethod::AgentHookCapabilities {},
-        ControlMethod::AgentHookPromptContext {
-            cwd: "/fixture/source".into(),
-            profile: None,
-            budget_ms: 10,
-        },
-    ] {
-        let mut request = ControlRequest {
-            method,
-            protocol: PROTOCOL_VERSION,
-            expected_instance: Some(instance),
-        };
-        let (mut writer, mut reader) = tokio::io::duplex(1024);
-        assert!(refuse_trim_hook(&mut writer, &request, instance).await?);
-        let response: ControlResponse =
-            local_ipc::read_message(&mut reader, Duration::from_secs(1))
-                .await?
-                .expect("one refusal frame");
-        assert!(
-            matches!(response, ControlResponse::Failure { code } if code == "scoped_read_unavailable")
-        );
-        request.expected_instance = Some(Incarnation::from_bytes([3; 16]));
-        assert!(!refuse_trim_hook(&mut writer, &request, instance).await?);
-    }
-    let (mut writer, _) = tokio::io::duplex(1024);
-    let health = ControlRequest {
-        method: ControlMethod::Health,
-        protocol: PROTOCOL_VERSION,
-        expected_instance: Some(instance),
-    };
-    assert!(!refuse_trim_hook(&mut writer, &health, instance).await?);
-    Ok(())
-}
-
 async fn accepted_lifecycle_survives_failed_delivery(action: LifecycleAction) -> Result<()> {
     let directory = airk_host::test_support::tempdir()?;
     let root = directory.path().canonicalize()?;

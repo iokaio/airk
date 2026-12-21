@@ -121,7 +121,6 @@ The journey exercises the JSON status and doctor paths. Default text output,
 interrupted publication and live read cancellation need separate evidence.
 The prior pending-job cancellation and kernel revocation checks cover their
 own boundaries. The live refusal matrix covers Search, list_scopes and Find on both
-transports, plus one prompt-context hook. It leaves unscoped Help,
-changed or omitted headers, other tool names and the other legacy hook
-frames outside this live run. The service unit suite checks the Help
-admission predicate and the four native hook frame refusals.
+transports. It leaves unscoped Help, changed or omitted headers and other tool
+names outside this live run. The service unit suite checks the Help admission
+predicate.
