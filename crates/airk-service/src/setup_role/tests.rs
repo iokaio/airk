@@ -534,11 +534,11 @@ fn receipts_share_one_safe_folder_summary_and_keep_all_report_rows() -> anyhow::
     use super::{Leftover, leftovers};
 
     let temporary = airk_host::test_support::tempdir()?;
-    let directory = temporary
-        .path()
-        .join("launcher")
-        .join("extension-uninstall");
-    let report_path = temporary.path().join("leftovers.txt");
+    // Setup writes only below a private folder, whatever the temporary folder allows.
+    let folder = temporary.path().join("private");
+    airk_ipc::endpoint::prepare_root(&folder)?;
+    let directory = folder.join("launcher").join("extension-uninstall");
+    let report_path = folder.join("leftovers.txt");
     let items: Vec<_> = (1..=26)
         .map(|i| Leftover {
             item: directory.join(format!("{i:064x}.json")).display().to_string(),
@@ -548,12 +548,8 @@ fn receipts_share_one_safe_folder_summary_and_keep_all_report_rows() -> anyhow::
             restarts_old_service: false,
         })
         .collect();
-    leftovers::publish(
-        temporary.path(),
-        &items,
-        &temporary.path().join("receipt.json"),
-    )?;
-    let summary = std::fs::read_to_string(temporary.path().join("leftovers-summary.txt"))?;
+    leftovers::publish(&folder, &items, &folder.join("receipt.json"))?;
+    let summary = std::fs::read_to_string(folder.join("leftovers-summary.txt"))?;
     assert_eq!(
         summary,
         format!(
@@ -585,7 +581,8 @@ fn unavailable_leftover_outputs_point_to_the_surviving_record() -> anyhow::Resul
     use super::{Leftover, leftovers};
 
     let directory = airk_host::test_support::tempdir()?;
-    let folder = directory.path();
+    let folder = &directory.path().join("private");
+    airk_ipc::endpoint::prepare_root(folder)?;
     let receipt = folder.join("receipt.json");
     let report = folder.join("leftovers.txt");
     let summary = folder.join("leftovers-summary.txt");
@@ -1179,6 +1176,7 @@ async fn live_linux_setup_plan_observes_desktop_processes() -> anyhow::Result<()
         cli_alias: None,
         cli_alias_search_path: None,
         managed_placement: None,
+        wait_until: None,
     })
     .await?;
     let plan: Value = serde_json::from_slice(&std::fs::read(root.join("plan.json"))?)?;

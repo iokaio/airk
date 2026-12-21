@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use std::{
     io::Read,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 /// `airk-service-payload/1`: the complete placed payload, written by the
@@ -190,21 +191,55 @@ fn pointer_folder() -> Result<PathBuf> {
 /// The installation lock beside the pointer: one setup operation per user
 /// at a time, whatever locations it chose (§5.6 phase 1).
 pub(crate) fn lock() -> Result<PrivateLock> {
-    let folder = pointer_folder()?;
-    airk_ipc::endpoint::prepare_root(&folder)?;
-    setup_lock(&folder, std::thread::sleep)
+    lock_until(contention_deadline())
 }
 
-fn setup_lock(folder: &Path, mut pause: impl FnMut(std::time::Duration)) -> Result<PrivateLock> {
-    use std::time::{Duration, Instant};
+/// The one time budget for another setup to finish. A run that needs both the
+/// wrapper lease and the installation lock spends it once.
+const CONTENTION: Duration = Duration::from_secs(5);
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match private_record::lock(
+pub(super) fn contention_deadline() -> Instant {
+    Instant::now() + CONTENTION
+}
+
+/// The budget of a native step below an outer installer, which began it and
+/// passes its end in Unix milliseconds. After that the step does not wait. A
+/// changed computer clock cannot give more than one whole budget.
+pub(super) fn remaining_deadline(until: Option<u64>, now: u64) -> Instant {
+    let left = until.map_or(CONTENTION, |until| {
+        Duration::from_millis(until.saturating_sub(now)).min(CONTENTION)
+    });
+    Instant::now() + left
+}
+
+pub(super) fn lock_until(deadline: Instant) -> Result<PrivateLock> {
+    let folder = pointer_folder()?;
+    airk_ipc::endpoint::prepare_root(&folder)?;
+    setup_lock(&folder, deadline, std::thread::sleep)
+}
+
+fn setup_lock(
+    folder: &Path,
+    deadline: Instant,
+    pause: impl FnMut(Duration),
+) -> Result<PrivateLock> {
+    wait_for_lock(deadline, pause, || {
+        private_record::lock(
             folder,
             LOCK_FILE,
             "installation_in_progress: another AIRK Service setup or uninstall is running for this user",
-        ) {
+        )
+    })
+}
+
+/// Retry a held lock until `deadline`. Any other failure returns at once.
+pub(super) fn wait_for_lock(
+    deadline: Instant,
+    mut pause: impl FnMut(Duration),
+    mut attempt: impl FnMut() -> Result<PrivateLock>,
+) -> Result<PrivateLock> {
+    loop {
+        match attempt() {
             Err(error)
                 if matches!(
                     error.downcast_ref::<std::fs::TryLockError>(),
@@ -701,12 +736,39 @@ mod lock_tests {
             "fixture holds setup",
         )?);
         let mut pauses = 0;
-        let lock = setup_lock(&root, |_| {
+        let lock = setup_lock(&root, contention_deadline(), |_| {
             pauses += 1;
             drop(held.take());
         })?;
         assert_eq!(pauses, 1);
         drop(lock);
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_after_the_wrappers_budget_does_not_wait_for_a_held_lock() -> Result<()> {
+        let temp = airk_host::test_support::tempdir()?;
+        let root = temp.path().canonicalize()?.join("install-pointer");
+        airk_ipc::endpoint::prepare_root(&root)?;
+        let held = private_record::lock(&root, LOCK_FILE, "fixture holds setup")?;
+        let refused = setup_lock(&root, remaining_deadline(Some(9_000), 9_000), |_| {
+            panic!("the wrapper has already waited")
+        })
+        .err()
+        .context("a held lock was taken")?;
+        assert!(
+            refused
+                .to_string()
+                .starts_with("installation_in_progress: ")
+        );
+        // Some of the budget is left, so the step waits for that long only.
+        let mut held = Some(held);
+        setup_lock(&root, remaining_deadline(Some(12_000), 9_000), |_| {
+            drop(held.take());
+        })?;
+        let latest = Instant::now() + CONTENTION;
+        assert!(remaining_deadline(Some(12_000), 9_000) < latest);
+        assert!(remaining_deadline(Some(900_000), 9_000) <= Instant::now() + CONTENTION);
         Ok(())
     }
 }

@@ -83,7 +83,8 @@ def split_installer_files(version, target, inventory_sha256, roster_sha256, airk
               "PAYLOAD_SUMS_SHA256": roster_sha256, "AIRK_SHA256": airk_sha256,
               "PAYLOAD_FILE_COUNT": str(file_count), "TEAM_ID": TEAM}
     return {"Install AIRK.command": template("Install AIRK.command.in", **values),
-            "README.txt": template("README.txt.in", VERSION=version, ARCH=TARGETS[target])}
+            "README.txt": template("README.txt.in", VERSION=version, ARCH=TARGETS[target]),
+            "GUIDE.txt": module("standalone_macos_guide", "install_guide.py").plain(version).encode("utf-8")}
 
 
 def service_layout(runtime, files, layout):

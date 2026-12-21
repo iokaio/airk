@@ -23,6 +23,7 @@ mod predecessor_reset;
 mod predecessor_roster;
 mod recovery;
 mod removal_copies;
+mod reuse;
 mod shortcuts;
 mod transaction;
 #[cfg(all(test, unix))]
@@ -110,6 +111,14 @@ pub enum SetupMode {
     RecoveryField(RecoveryField),
     WrapperLease,
     AliasProbe,
+    /// Repeat the review's decision under the wrapper lease, before any
+    /// platform step that would refuse another installer's finished work.
+    ConfirmReview,
+    /// Publish the installer result after the wrapper's last platform step.
+    /// `failed`: the wrapper could not finish; its text is in `failure.txt`.
+    Report {
+        failed: bool,
+    },
 }
 
 /// An admitted `setup` request (role admission checked its syntax).
@@ -122,6 +131,9 @@ pub struct SetupRequest {
     pub cli_alias: Option<CliAliasSelection>,
     pub cli_alias_search_path: Option<String>,
     pub managed_placement: Option<ManagedPlacement>,
+    /// When the outer installer's one wait for another setup ends, in Unix
+    /// milliseconds. Without it this step has a whole budget of its own.
+    pub wait_until: Option<u64>,
 }
 
 /// What a managed placement does with storage. The wrappers carry these names
@@ -244,10 +256,17 @@ pub async fn run(mut request: SetupRequest) -> Result<()> {
     let operation_path = request.operation.clone();
     let complete = request.mode == SetupMode::Complete;
     let places = complete || request.mode == SetupMode::Prepare;
+    let reviews = matches!(
+        request.mode,
+        SetupMode::Plan | SetupMode::ConfirmReview | SetupMode::WrapperLease
+    );
     let result = run_with_placement(request, system_clock, placement, true).await;
     if let (Err(error), Some(folder)) = (&result, folder) {
         let message = format!("{error:#}\n");
         let _ = files::write_owner_file(&folder, "error.txt", message.as_bytes());
+        if places || reviews {
+            reuse::publish_failure(&folder, &operation_path, message.trim_end());
+        }
         if complete && unix_replacement::is_direct_request(&operation_path) {
             eprintln!(
                 "Fix the issue shown by setup, then run the same installer again and follow its recovery command."
@@ -296,12 +315,21 @@ async fn run_with_placement(
         };
         return wrapper_lease::exec_script(&request, clock, reviewed);
     }
+    if let SetupMode::Report { failed } = request.mode {
+        ensure!(
+            placement.is_none(),
+            "setup_review_refused: a setup result takes no placement arguments"
+        );
+        return reuse::report(&request.operation, failed);
+    }
     ensure!(
         match &placement {
             Some(ManagedPlacement::Review { .. }) => request.mode == SetupMode::Plan,
             Some(ManagedPlacement::InstalledLocations { .. }) => false,
-            Some(ManagedPlacement::Initial(_)) => request.mode == SetupMode::Prepare,
-            None => true,
+            Some(ManagedPlacement::Initial(_)) => {
+                matches!(request.mode, SetupMode::Prepare | SetupMode::ConfirmReview)
+            }
+            None => request.mode != SetupMode::ConfirmReview,
         },
         "setup_review_refused: invalid setup mode for placement arguments"
     );
@@ -336,7 +364,7 @@ async fn run_with_placement(
         && preview.kind == airk_core::install_record::OperationKind::Install
         && matches!(
             request.mode,
-            SetupMode::Plan | SetupMode::AliasProbe | SetupMode::Prepare
+            SetupMode::Plan | SetupMode::AliasProbe | SetupMode::ConfirmReview | SetupMode::Prepare
         ) {
         predecessor_reset::inspect(&pointer_path)?
     } else {
@@ -396,8 +424,9 @@ async fn run_with_placement(
         !require_managed_review || !unix_placement || unix_outer || inherited,
         "setup_review_refused: fresh Unix placement requires the original installer wrapper lease"
     );
+    let deadline = files::remaining_deadline(request.wait_until, system_clock());
     let _outer_lock = if unix_outer && !inherited {
-        Some(wrapper_lease::acquire()?)
+        Some(wrapper_lease::acquire(deadline)?)
     } else {
         None
     };
@@ -425,10 +454,13 @@ async fn run_with_placement(
             .map_err(|code| anyhow::anyhow!("{code}: operation {}", operation.operation_id))?;
     }
     let mode = match request.mode {
-        SetupMode::Plan | SetupMode::AliasProbe | SetupMode::Prepare | SetupMode::SealInno => {
-            Mode::Prepare
-        }
+        SetupMode::Plan
+        | SetupMode::AliasProbe
+        | SetupMode::ConfirmReview
+        | SetupMode::Prepare
+        | SetupMode::SealInno => Mode::Prepare,
         SetupMode::RecoveryField(_)
+        | SetupMode::Report { .. }
         | SetupMode::WrapperLease
         | SetupMode::RetirePredecessor
         | SetupMode::FinishInnoRemoval => {
@@ -452,18 +484,21 @@ async fn run_with_placement(
     let inventory_path = match request.mode {
         SetupMode::Complete | SetupMode::AdmitRemoval => program.join(INVENTORY_FILE),
         SetupMode::RecoveryField(_)
+        | SetupMode::Report { .. }
         | SetupMode::WrapperLease
         | SetupMode::RetirePredecessor
         | SetupMode::FinishInnoRemoval => {
             unreachable!("recovery dispatched before setup")
         }
-        SetupMode::Plan | SetupMode::AliasProbe | SetupMode::Prepare | SetupMode::SealInno => {
-            request
-                .operation
-                .parent()
-                .context("operation folder")?
-                .join(INVENTORY_FILE)
-        }
+        SetupMode::Plan
+        | SetupMode::AliasProbe
+        | SetupMode::ConfirmReview
+        | SetupMode::Prepare
+        | SetupMode::SealInno => request
+            .operation
+            .parent()
+            .context("operation folder")?
+            .join(INVENTORY_FILE),
     };
     let external_inventory = request
         .operation
@@ -515,7 +550,7 @@ async fn run_with_placement(
     let _lock = if read_only {
         None
     } else {
-        Some(files::lock()?)
+        Some(files::lock_until(deadline)?)
     };
     let mut managed_plan = None;
     if let Some(placement) = placement {
@@ -556,13 +591,17 @@ async fn run_with_placement(
                             && reviewed.operation_digest == Some(operation_sha256),
                     "setup_review_refused: original request is not bound to the inherited wrapper lease"
                 );
-                in_place::validate_review(
+                reuse::settle_review(
                     host,
+                    &request.operation,
                     &operation,
                     &inventory,
                     installed.as_ref(),
                     &reviewed,
                 )?;
+                if request.mode == SetupMode::ConfirmReview {
+                    return Ok(());
+                }
             }
             ManagedPlacement::InstalledLocations { .. } => unreachable!("dispatched before setup"),
         }
@@ -1270,6 +1309,9 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         );
         return Ok(());
     }
+    if !removing {
+        reuse::withdraw_review(&request.operation)?;
+    }
     if let Err(error) = setup.bind_purge_control() {
         return setup.fail(error);
     }
@@ -1813,7 +1855,7 @@ impl Setup {
             let checked = if owner == path {
                 files::owned_folder(&owner)
             } else {
-                files::safe_parent(&owner)
+                in_place::require_parent(&owner, &path)
             };
             if let Err(error) = checked {
                 problems.push(format!("{role} location: {error:#}"));
@@ -3585,7 +3627,7 @@ impl Setup {
                 );
                 let shell = if cfg!(windows) { " in PowerShell" } else { "" };
                 bail!(
-                    "purge_refused: The project at {} has an index stored in {}.\nWhen retirement finishes successfully, AIRK deletes the index files it made in that folder. Your source files stay in place.\nIn AIRK Management, open the index in Indexes and sources. Under Settings > Advanced, choose Check what will change, then Review retirement.\nYou can also run this command{shell}.\nairk library retire --index {id} --yes --confirm={name}\nLet retirement finish before trying again.",
+                    "purge_refused: The project at {} has an index stored in {}.\nWhen retirement finishes successfully, AIRK deletes the index files it made in that folder. Your source files stay in place.\nIn AIRK Management, open the index in Indexes and sources. Under Settings > Advanced, choose Check what will change, then Review retirement.\nYou can also run these commands{shell}. The first shows what will change and prints the request_id for the second.\nairk folder remove {id} --preview --json\nairk folder remove {id} --apply <request_id> --confirm={name}\nLet retirement finish before trying again.",
                     display_path(Path::new(&registration.root)),
                     display_path(&storage)
                 );
@@ -4071,6 +4113,16 @@ impl Setup {
         let refused_unix_installer =
             placement.is_err() && in_place::is_unix_installer_request(self.host, &self.operation);
         let replacing = self.owns_in_place_locations() || self.replaces_predecessor();
+        let health = self.existing.as_ref().map(|installed| {
+            reuse::verify_healthy(self.host, &self.operation, &self.inventory, installed)
+        });
+        let offer = managed_plan.map(|selected| {
+            reuse::Offer::choose(
+                selected.transition,
+                selected.kind,
+                matches!(health, Some(Ok(()))),
+            )
+        });
         if let Some(selected) = managed_plan {
             ensure!(
                 selected.prior_digest
@@ -4160,6 +4212,9 @@ impl Setup {
         if let Some(installed) = &self.existing {
             use airk_core::install_record::OperationKind;
             let action = match kind {
+                _ if offer == Some(reuse::Offer::Reuse) => {
+                    "contains the same release and found no damage, so nothing needs to change. Choose repair only to place its files again"
+                }
                 OperationKind::Upgrade if self.replaces_predecessor() => {
                     "replaces the program and creates fresh storage in the folders shown. Earlier data, state, cache and logs stay in their original folders. Setup does not open the earlier registry or indexes; it reads only the records that prove the installation and its sign-in entry. Afterwards, review your source folders and agent availability again in AIRK Management; indexes are then rebuilt"
                 }
@@ -4276,12 +4331,32 @@ impl Setup {
         files::write_owner_file(folder, "plan.json", format!("{report}\n").as_bytes())?;
         files::write_owner_file(folder, "plan.txt", text.as_bytes())?;
         if let Some(selected) = managed_plan {
+            let needs_acknowledgement = !removed.is_empty() || reset.is_some();
             selected.write_scalars(
                 folder,
                 !problems.is_empty(),
                 !blockers.is_empty(),
-                !removed.is_empty() || reset.is_some(),
+                needs_acknowledgement,
                 self.operation.operation_id,
+            )?;
+            let offer = offer.context("setup review has no action")?;
+            let damage = health
+                .and_then(Result::err)
+                .filter(|_| offer == reuse::Offer::Repair)
+                .map(|error| format!("{error:#}"));
+            let stopped: Vec<String> = problems.iter().chain(&blockers).cloned().collect();
+            reuse::publish_review(
+                folder,
+                &self.operation,
+                &self.inventory,
+                self.existing.as_ref(),
+                &reuse::Review {
+                    offer,
+                    damage: damage.as_deref(),
+                    blockers: &stopped,
+                    needs_acknowledgement,
+                    summary: &text,
+                },
             )?;
         }
         println!("{report}");
@@ -4326,7 +4401,10 @@ fn retire_inno_predecessor(
     if let Some(blocker) = effects::old_extension_blocker(VERSION) {
         bail!("{blocker}");
     }
-    let _lock = files::lock()?;
+    let _lock = files::lock_until(files::remaining_deadline(
+        request.wait_until,
+        system_clock(),
+    ))?;
     let predecessor = predecessor_reset::inspect(pointer)?.context(
         "predecessor_reset_refused: the disclosed uninstall leftovers changed. Run Setup again.",
     )?;
@@ -4397,7 +4475,7 @@ pub(crate) fn start_gate(control: &Path) -> Result<Option<airk_ipc::private_reco
 }
 
 /// U101: the login registration of this user's installation, as the service
-/// manages it for the admin Service page and `airk service login`. The
+/// manages it for the admin Service page and `airk service settings`. The
 /// identity (`ServiceManager::for_installation`) and the register/unregister
 /// effects are the ones the setup transaction uses; changes hold the setup
 /// lock, so they never interleave with a setup or removal.
@@ -4493,7 +4571,7 @@ fn login_left(host: Host, reason: &str) -> String {
         "left as it was found: {reason}. Setup did not turn on sign-in startup for this version. If this is an old AIRK entry, remove it in the OS sign-in settings.{}",
         // Linux offers sign-in startup only during setup.
         if host == Host::Windows {
-            " To turn on sign-in startup after that, run: airk service login uninstall, then: airk service login install"
+            " To turn on sign-in startup after that, run: airk service settings --login off, then: airk service settings --login on"
         } else {
             ""
         }
@@ -4505,7 +4583,7 @@ fn login_record_left(host: Host, removing: bool, reason: &str) -> String {
     format!(
         "left as it was found, because it could not be confirmed and cleared as this installation's sign-in startup record: {reason}. Move this file to another folder, and check the AIRK entries in the OS sign-in settings.{}",
         if host == Host::Windows && !removing {
-            " Until it is moved, airk service login install and airk service login uninstall refuse to run"
+            " Until it is moved, airk service settings --login refuses to run"
         } else {
             ""
         }

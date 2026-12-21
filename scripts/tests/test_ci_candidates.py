@@ -87,12 +87,12 @@ class CandidateTests(unittest.TestCase):
             with patch.object(candidates, "attest_signed_release", side_effect=[record, {**record, "attempt": "2"}]), \
                     patch.object(candidates, "download") as download:
                 with self.assertRaisesRegex(ValueError, "changed during download"):
-                    candidates.download_signed_release(record, COMMIT, destination, "1.8.8", "stable")
+                    candidates.download_signed_release(record, COMMIT, destination, RELEASE, "stable")
                 download.assert_called_once()
                 self.assertFalse(destination.exists())
             for bad in ({**record, "commit": "b" * 40}, {**record, "repository": "foreign/airk"}):
                 with self.assertRaisesRegex(ValueError, "another commit/schema"):
-                    candidates.download_signed_release(bad, COMMIT, destination, "1.8.8", "stable")
+                    candidates.download_signed_release(bad, COMMIT, destination, RELEASE, "stable")
 
     def test_failed_publish_only_retry_retains_original_signed_assembly_identity(self):
         run, _, artifact, respond = self.signed_release_fixture()
@@ -123,7 +123,7 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(current["artifact"]["id"], 10)
             with patch.object(candidates, "download") as download:
                 with self.assertRaisesRegex(ValueError, "changed after preflight"):
-                    candidates.download_signed_release(original, COMMIT, Path(temporary) / "out", "1.8.8", "stable")
+                    candidates.download_signed_release(original, COMMIT, Path(temporary) / "out", RELEASE, "stable")
                 download.assert_not_called()
             # A damaged superseding upload is not permission to choose old bytes.
             replacement["expired"] = True
@@ -372,27 +372,29 @@ SPLIT = "1.8.24"
 LINUX, WINDOWS, ARM, INTEL = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
                               "aarch64-apple-darwin", "x86_64-apple-darwin")
 # Reviewed, checked-in split catalog names (split plan §10.5.4, docs/split/inventory/build.md A.7):
-# four native pair candidates and one universal VSIX per producer run; nine same-run release inputs.
+# four native pair candidates and one base VSIX per producer run; five same-run release inputs per target.
 SPLIT_PRODUCER = {f"airk-native-{LINUX}-{COMMIT}-123-1", f"airk-native-{WINDOWS}-{COMMIT}-123-1",
                   f"airk-native-{ARM}-{COMMIT}-123-1", f"airk-native-{INTEL}-{COMMIT}-123-1",
                   f"airk-vsix-universal-{COMMIT}-123-1"}
 SPLIT_PROMOTED = {f"airk-native-{LINUX}-{MERGE}-777-1", f"airk-native-{WINDOWS}-{MERGE}-777-1",
                   f"airk-native-{ARM}-{MERGE}-777-1", f"airk-vsix-universal-{MERGE}-777-1",
                   f"airk-native-{INTEL}-{COMMIT}-123-1"}
-SPLIT_RELEASE_INPUTS = {f"airk-vsix-universal-{COMMIT}-456",
-                        f"airk-native-{LINUX}-{COMMIT}-456", f"airk-source-{LINUX}-{COMMIT}-456",
-                        f"airk-signed-native-{WINDOWS}-{COMMIT}-456", f"airk-source-{WINDOWS}-{COMMIT}-456",
-                        f"airk-signed-native-{ARM}-{COMMIT}-456", f"airk-source-{ARM}-{COMMIT}-456",
-                        f"airk-signed-native-{INTEL}-{COMMIT}-456", f"airk-source-{INTEL}-{COMMIT}-456"}
-SPLIT_STABLE_ASSETS = {"airk-1.8.24.vsix", "airk-1.8.24.vsix-manifest.json",
-                       *(f"airk-1.8.24-{target}{suffix}" for target in (LINUX, WINDOWS, ARM, INTEL)
-                         for suffix in (".zip", ".native-manifest.json", "-installer.manifest.json")),
-                       f"airk-1.8.24-{LINUX}-installer.tar.gz", f"airk-1.8.24-{WINDOWS}-installer.exe",
-                       f"airk-1.8.24-{ARM}-installer.dmg", f"airk-1.8.24-{INTEL}-installer.dmg"}
+RELEASE = "1.10.0"
+RELEASE_INPUTS = {f"airk-native-{LINUX}-{COMMIT}-456", f"airk-signed-native-{WINDOWS}-{COMMIT}-456",
+                  f"airk-signed-native-{ARM}-{COMMIT}-456", f"airk-signed-native-{INTEL}-{COMMIT}-456",
+                  *(f"airk-{kind}-{target}-{COMMIT}-456" for kind in ("source", "installer", "vsix", "portable")
+                    for target in (LINUX, WINDOWS, ARM, INTEL))}
+RELEASE_ASSETS = {*(f"airk-1.10.0-{platform}.vsix{suffix}" for suffix in ("", "-manifest.json")
+                    for platform in ("linux-x64", "win32-x64", "darwin-arm64", "darwin-x64")),
+                  *(f"airk-1.10.0-{target}{suffix}" for target in (LINUX, WINDOWS, ARM, INTEL)
+                    for suffix in (".zip", ".native-manifest.json", "-installer.manifest.json", "-portable.zip",
+                                   "-portable.manifest.json")),
+                  f"airk-1.10.0-{LINUX}-installer.tar.gz", f"airk-1.10.0-{WINDOWS}-installer.exe",
+                  f"airk-1.10.0-{ARM}-installer.dmg", f"airk-1.10.0-{INTEL}-installer.dmg"}
 
 
 def split_artifacts(names, run_id=123, head_sha=COMMIT, head_branch="main", first=1):
-    return [dict(id=first + index, name=name, expired=False, digest="sha256:" + f"{index:x}" * 64,
+    return [dict(id=first + index, name=name, expired=False, digest="sha256:" + f"{index:02x}" * 32,
                  workflow_run=dict(id=run_id, head_sha=head_sha, head_branch=head_branch))
             for index, name in enumerate(sorted(names))]
 
@@ -432,15 +434,10 @@ class ReleaseCandidateTests(unittest.TestCase):
             "actions/runs/123/attempts/1/jobs?per_page=100": [{"jobs": self.outcomes}],
         }[path]
 
-    def test_signed_19_archive_accepts_exact_catalog_and_refuses_substitution(self):
-        targets = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin")
-        names = {"SHA256SUMS", "release.json", "release-notes.md", "airk-1.9.0.vsix", "airk-1.9.0.vsix-manifest.json",
-                 "airk-admin-web.png", "airk-workbench-console.png", "airk-workbench-vscode.png", "airk-workbench-web.png"}
-        for target, installer, portable in zip(targets, (".tar.gz", ".exe", ".dmg", ".dmg"), (".tar.gz", ".zip", ".zip", ".zip")):
-            base = "airk-1.9.0-" + target
-            names.update(base + end for end in (".zip", ".native-manifest.json", "-installer" + installer,
-                         "-installer.manifest.json", "-portable" + portable, "-portable.manifest.json"))
-        self.assertEqual(len(names), 33)
+    def test_signed_archive_accepts_exact_catalog_and_refuses_substitution(self):
+        names = RELEASE_ASSETS | {"SHA256SUMS", "release.json", "release-notes.md", "airk-admin-web.png",
+                                  "airk-workbench-console.png", "airk-workbench-vscode.png", "airk-workbench-web.png"}
+        self.assertEqual(len(names), 39)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             archive = root / "release.zip"
@@ -552,20 +549,17 @@ class SplitCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one universal"):
             candidates.universal_artifact({"artifacts": {f"airk-native-{LINUX}-{COMMIT}-123-1": {}}})
 
-    def test_split_release_inputs_are_one_universal_vsix_and_two_per_target(self):
-        self.assertEqual(candidates.release_input_names(COMMIT, 456, version=SPLIT), SPLIT_RELEASE_INPUTS)
-        self.assertEqual(candidates.release_input_names(COMMIT, 456, version=SPLIT), candidates.contract.catalog_names(
-            SPLIT, "stable", COMMIT, dict(run_id="123", attempt="1"), dict(run_id="456"))[1])
-        with self.assertRaisesRegex(ValueError, "current native and universal VSIX catalog"):
-            candidates.release_input_names(COMMIT, 456, version="1.8.23")
+    def test_release_inputs_are_five_artifacts_for_each_target(self):
+        self.assertEqual(len(RELEASE_INPUTS), 20)
+        self.assertEqual(candidates.publication.release_inputs(COMMIT, 456), RELEASE_INPUTS)
         run = {**run_fixture(), "id": 456, "event": "workflow_dispatch", "path": ".github/workflows/github-release.yml",
                "status": "in_progress"}
-        for case in (None, "per_target_vsix", "missing_source"):
-            names = set(SPLIT_RELEASE_INPUTS)
-            if case == "per_target_vsix":
-                names = (names - {f"airk-vsix-universal-{COMMIT}-456"}) | {f"airk-vsix-{LINUX}-{COMMIT}-456"}
-            elif case == "missing_source":
-                names.discard(f"airk-source-{ARM}-{COMMIT}-456")
+        for case in (None, "base_vsix", *("missing " + kind for kind in ("source", "installer", "vsix", "portable"))):
+            names = set(RELEASE_INPUTS)
+            if case == "base_vsix":
+                names = (names - {f"airk-vsix-{LINUX}-{COMMIT}-456"}) | {f"airk-vsix-universal-{COMMIT}-456"}
+            elif case:
+                names.discard(f"airk-{case.split()[1]}-{ARM}-{COMMIT}-456")
             artifacts = split_artifacts(names, run_id=456)
             def api(path, paginate=False):
                 if path == "actions/runs/456":
@@ -581,12 +575,12 @@ class SplitCatalogTests(unittest.TestCase):
                     patch.object(candidates, "download", side_effect=download) as fetched:
                 output = Path(temporary) / "inputs"
                 if case:
-                    with self.assertRaisesRegex(ValueError, "exactly 9 unique"):
-                        candidates.release_inputs(COMMIT, 456, output, version=SPLIT)
+                    with self.assertRaisesRegex(ValueError, "exactly 20 unique"):
+                        candidates.release_inputs(COMMIT, 456, output, version=RELEASE)
                     fetched.assert_not_called()
                 else:
-                    candidates.release_inputs(COMMIT, 456, output, version=SPLIT)
-                    self.assertEqual({path.name for path in output.iterdir()}, SPLIT_RELEASE_INPUTS)
+                    candidates.release_inputs(COMMIT, 456, output, version=RELEASE)
+                    self.assertEqual({path.name for path in output.iterdir()}, RELEASE_INPUTS)
 
     def test_split_downloads_select_the_universal_vsix_once_and_never_per_target(self):
         record = dict(artifacts={name: dict(id=index + 1, digest="sha256:" + "1" * 64)
@@ -599,38 +593,47 @@ class SplitCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "current native and universal VSIX catalog"):
             candidates.download_names(record, "vsix", WINDOWS, version="1.8.23")
 
-    def test_split_tag_verifies_exactly_the_split_release_catalog(self):
+    def test_tag_verifies_exactly_the_twelve_package_catalog(self):
         producer = dict(schema="airk-ci-producer/1", commit=COMMIT, run_id="123", attempt="1")
-        def check(assets, record_changes=None):
-            record = {"schema": "airk-github-release/1", "tag": "v1.8.24", "package_version": SPLIT,
-                      "commit": COMMIT, "channel": "stable", "run_id": "456", "attempt": "1",
-                      "producer": producer, "assets": {name: "0" * 64 for name in assets}, **(record_changes or {})}
+        headless = {"arguments": ["--silent"], "stdin": "closed", "prompts": False, "certificate_trust": "skip",
+                    "requires_reset_acknowledgement": True, "success_requires": "native_setup_and_readiness"}
+        installers = {target: {"artifact": f"airk-1.10.0-{target}-installer.{extension}",
+                               "manifest": f"airk-1.10.0-{target}-installer.manifest.json", "headless": headless}
+                      for target, extension in ((LINUX, "tar.gz"), (WINDOWS, "exe"), (ARM, "dmg"), (INTEL, "dmg"))}
+        def check(assets, record_changes=None, absent=()):
+            record = {"schema": "airk-github-release/2", "tag": "v1.10.0", "package_version": RELEASE,
+                      "commit": COMMIT, "tree": "b" * 40, "channel": "stable", "run_id": "456", "attempt": "1",
+                      "producer": producer, "installers": installers,
+                      "assets": {name: "0" * 64 for name in assets}, **(record_changes or {})}
             data = json.dumps(record).encode()
-            published = [dict(id=index + 1, name=name, size=1, digest="sha256:" + "0" * 64) for index, name in enumerate(assets)]
+            published = [dict(id=index + 1, name=name, size=1, digest="sha256:" + "0" * 64) for index, name in enumerate(sorted(set(assets) - set(absent)))]
             published.append(dict(id=900, name="release.json", size=len(data), digest="sha256:" + hashlib.sha256(data).hexdigest()))
             published += [dict(id=901, name="release-notes.md", size=1, digest="sha256:" + "1" * 64),
-                          dict(id=902, name="SHA256SUMS", size=1, digest="sha256:" + "2" * 64)]
+                          dict(id=902, name="SHA256SUMS", size=1, digest="sha256:" + "2" * 64),
+                          *(dict(id=910 + index, name=name, size=1, digest="sha256:" + "3" * 64) for index, name in enumerate(
+                              ("airk-admin-web.png", "airk-workbench-console.png", "airk-workbench-vscode.png",
+                               "airk-workbench-web.png")))]
             def api(path, paginate=False):
-                if path == "releases/tags/v1.8.24":
-                    return dict(draft=False, tag_name="v1.8.24", assets=published)
-                if path == "git/ref/tags/v1.8.24":
+                if path == "releases/tags/v1.10.0":
+                    return dict(draft=False, tag_name="v1.10.0", assets=published)
+                if path == "git/ref/tags/v1.10.0":
                     return dict(object=dict(sha=COMMIT))
                 raise AssertionError(path)
             with patch.object(candidates, "api", side_effect=api), \
                     patch.object(candidates.subprocess, "check_output", return_value=data), \
                     patch.object(candidates, "verify_record") as verified:
-                candidates.verify_tag("v1.8.24", COMMIT)
-                verified.assert_called_once_with(producer, COMMIT, version=SPLIT)
-        check(SPLIT_STABLE_ASSETS)
-        pre_split = {f"airk-1.8.24-{target}.{suffix}" for target in (LINUX, WINDOWS, ARM, INTEL)
-                     for suffix in ("zip", "native-manifest.json")}
-        pre_split |= {f"airk-1.8.24-{platform}.vsix{suffix}" for platform in ("linux-x64", "win32-x64", "darwin-arm64", "darwin-x64")
-                      for suffix in ("", "-manifest.json")}
-        for name, assets, changes in (("platform VSIX catalog", pre_split, None),
-                                      ("missing installer", SPLIT_STABLE_ASSETS - {f"airk-1.8.24-{ARM}-installer.dmg"}, None),
-                                      ("other version", SPLIT_STABLE_ASSETS, {"package_version": "1.8.25"})):
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "split release catalog|another package version"):
-                check(assets, changes)
+                candidates.verify_tag("v1.10.0", COMMIT)
+                verified.assert_called_once_with(producer, COMMIT, version=RELEASE)
+        check(RELEASE_ASSETS)
+        portable = f"airk-1.10.0-{INTEL}-portable.zip"
+        for name, assets, changes, absent, message in (
+                ("base VSIX", RELEASE_ASSETS | {"airk-1.10.0.vsix"}, None, (), "asset inventory"),
+                ("missing installer", RELEASE_ASSETS - {f"airk-1.10.0-{ARM}-installer.dmg"}, None, (), "asset inventory"),
+                ("missing VSIX", RELEASE_ASSETS - {"airk-1.10.0-linux-x64.vsix"}, None, (), "asset inventory"),
+                ("other version", RELEASE_ASSETS, {"package_version": "1.10.1"}, (), "another package version"),
+                ("unpublished portable", RELEASE_ASSETS, None, (portable,), "Published asset set differs")):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
+                check(assets, changes, absent)
 
 
 if __name__ == "__main__":

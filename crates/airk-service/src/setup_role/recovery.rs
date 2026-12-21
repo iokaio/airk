@@ -370,6 +370,9 @@ fn matching_inno_request(
             super::display_path(&path)
         );
     }
+    if !removing {
+        reuse::publish_resume(folder, original)?;
+    }
     Ok(path
         .to_str()
         .context("non-UTF-8 recovery request path")?
@@ -422,6 +425,32 @@ fn inno_removal_request(request: &SetupRequest, clock: Clock) -> Result<String> 
 }
 
 pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -> Result<()> {
+    // An installer asks for its lease before it waits for another installer, so
+    // that question neither waits nor judges what the other one is doing. A
+    // removal still learns first which unfinished setup it would meet.
+    if matches!(
+        field,
+        RecoveryField::WrapperLockHandle | RecoveryField::WrapperLeaseHeld
+    ) {
+        let raw = files::read_operation(&request.operation)?;
+        let operation: SetupOperation = serde_json::from_slice(&raw)?;
+        if !plan::removes(operation.kind) {
+            return project(request, field, &lease(field)?);
+        }
+    }
+    // Setup asks this during a review, which must leave a new account untouched.
+    if field == RecoveryField::MatchingInnoRequest
+        && transaction::read_active(&files::pointer_path()?)?.is_none()
+    {
+        return files::write_owner_file(
+            request
+                .operation
+                .parent()
+                .context("operation folder missing")?,
+            &format!("recovery-{}.txt", field.name()),
+            b"",
+        );
+    }
     let _lock = files::lock()?;
     if matches!(
         field,
@@ -465,19 +494,6 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
         ensure!(
             setup.owner.is_some(),
             "setup_owner_refused: initial placement needs a reviewed operation and wrapper lease"
-        );
-    }
-    let folder = airk_process::directory::OpenedDirectory::open(
-        request
-            .operation
-            .parent()
-            .context("operation parent missing")?,
-    )?;
-    let output = format!("recovery-{}.txt", field.name());
-    if field == RecoveryField::WrapperLockHandle {
-        ensure!(
-            airk_ipc::private_record::read_private_at(&folder, &output, 4096)?.is_none(),
-            "opaque handle projection requires a fresh private context"
         );
     }
     let value = match field {
@@ -539,9 +555,33 @@ pub(super) fn emit(request: &SetupRequest, field: RecoveryField, clock: Clock) -
             ))
         .to_string(),
         RecoveryField::WrapperLockName => wrapper_lease::name()?,
-        RecoveryField::WrapperLockHandle => wrapper_lease::windows_handle()?.to_string(),
-        RecoveryField::WrapperLeaseHeld => wrapper_lease::inherited()?.to_string(),
+        RecoveryField::WrapperLockHandle | RecoveryField::WrapperLeaseHeld => lease(field)?,
     };
+    project(request, field, &value)
+}
+
+fn lease(field: RecoveryField) -> Result<String> {
+    Ok(if field == RecoveryField::WrapperLockHandle {
+        wrapper_lease::windows_handle()?.to_string()
+    } else {
+        wrapper_lease::inherited()?.to_string()
+    })
+}
+
+fn project(request: &SetupRequest, field: RecoveryField, value: &str) -> Result<()> {
+    let folder = airk_process::directory::OpenedDirectory::open(
+        request
+            .operation
+            .parent()
+            .context("operation parent missing")?,
+    )?;
+    let output = format!("recovery-{}.txt", field.name());
+    if field == RecoveryField::WrapperLockHandle {
+        ensure!(
+            airk_ipc::private_record::read_private_at(&folder, &output, 4096)?.is_none(),
+            "opaque handle projection requires a fresh private context"
+        );
+    }
     ensure!(
         !value.chars().any(char::is_control),
         "recovery projection refuses control characters"

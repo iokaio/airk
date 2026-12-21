@@ -121,6 +121,20 @@ STARTS = {
         "external: resolved Git outside the target/current worktrees, no shell, "
         "five-second bounded rev-parse/ls-files/check-ignore observations only; "
         "GIT_ overrides refuse, fsmonitor and optional locks disabled (config CONTRACT)",
+    ("crates/airkctl/src/repair/host.rs", "launch"):
+        "external: `airk service repair --installer` starts its own private copy of the released "
+        "Windows installer, after the publisher, signed product and exact installed version of that "
+        "copy were checked; it is created suspended under the held copy and released before it runs; "
+        "it outlives this CLI, whose program file it replaces, and owns its lease, recovery and result",
+    ("crates/airkctl/src/repair/host.rs", "run"):
+        "external: the same command on Linux and macOS awaits the install script of the package that "
+        "it verified (release-page digest and bounded archive listing, or Developer ID, notarization "
+        "and signed app version in a read-only image); shell start-up variables are removed; there is "
+        "no timeout, because a stopped repair must go through setup recovery",
+    ("crates/airkctl/src/repair/host.rs", "tool"):
+        "external: bounded, awaited system tools of that check by absolute path: tar lists and "
+        "extracts, spctl assesses, hdiutil mounts and detaches, PlistBuddy reads the app version; "
+        "fixed PATH and locale, and no option variables",
     ("crates/airkctl/src/uninstall.rs", "admit_removal"):
         "one-shot: retained verified recovery airksvc private --admit-removal, bounded "
         "and awaited; exact original operation/I4 Active owner must be observed "

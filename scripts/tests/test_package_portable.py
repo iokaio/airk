@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fictional payloads prove packaging boundaries, never native qualification."""
 import hashlib
-import html
 import importlib.util
 import json
 from pathlib import Path
 import subprocess
-import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -45,19 +43,26 @@ def candidate(base, version=TRIM_VERSION, *, target="x86_64-unknown-linux-gnu"):
     return native,receipt
 
 
-def matching_vsix(directory):
-    extension = directory / f"airk-{TRIM_VERSION}.vsix"
+PLATFORMS = {"x86_64-pc-windows-msvc": "win32-x64", "x86_64-unknown-linux-gnu": "linux-x64",
+             "aarch64-apple-darwin": "darwin-arm64", "x86_64-apple-darwin": "darwin-x64"}
+
+
+def matching_packages(directory, target, **changes):
+    """Release verification accepted this target's installer and VSIX; only the packager runs."""
+    extension = directory / f"airk-{TRIM_VERSION}-{PLATFORMS[target]}.vsix"
     extension.write_bytes(VSIX_BYTES)
-    promoter = mock.Mock()
-    promoter.verified_universal.return_value = (
-        {"pre_release": False, "archive_sha256": hashlib.sha256(VSIX_BYTES).hexdigest()},
-        extension,
-    )
+    release = mock.Mock()
+    release.verify_installer.return_value = ({"installer": "receipt"}, directory / "installer")
+    release.vsix_packages.read_directory.return_value = ({
+        "tree": "d" * 40, "archive_bytes": len(VSIX_BYTES),
+        "archive_sha256": hashlib.sha256(VSIX_BYTES).hexdigest(), **changes}, extension)
     module = package.module
-    return mock.patch.object(
+    patcher = mock.patch.object(
         package, "module",
-        side_effect=lambda name, filename: promoter if filename == "promote-vsix.py" else module(name, filename),
+        side_effect=lambda name, filename: release if filename == "github-release.py" else module(name, filename),
     )
+    patcher.release = release
+    return patcher
 
 
 class PortablePackage(unittest.TestCase):
@@ -70,13 +75,21 @@ class PortablePackage(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=ROOT / "artifacts") as directory:
             base = Path(directory)
             native, original = candidate(base, target=target)
-            with matching_vsix(base):
-                first = package.package(native, base / "first", vsix_dir=base)
-                second = package.package(native, base / "second", vsix_dir=base)
+            packages = matching_packages(base, target)
+            with packages:
+                first = package.package(native, base / "first", vsix_dir=base, installer_dir=base / "setup")
+                second = package.package(native, base / "second", vsix_dir=base, installer_dir=base / "setup")
+            # The ZIP takes its VSIX only after that VSIX is checked against this pair's installer.
+            packages.release.verify_installer.assert_called_with(base / "setup", target, "c" * 40, TRIM_VERSION, original)
+            self.assertEqual(packages.release.vsix_packages.verify.call_args.kwargs, {
+                "target": target, "commit": "c" * 40, "version": TRIM_VERSION, "channel": "stable",
+                "installer": {"installer": "receipt"}, "installer_path": base / "installer"})
+            self.assertEqual(first["schema"], "airk-portable-candidate/2")
             self.assertEqual(first["archive"], f"airk-{TRIM_VERSION}-{target}-portable.zip")
+            self.assertEqual(first["archive_bytes"], (base / "first/publish" / first["archive"]).stat().st_size)
             self.assertEqual(first["archive_sha256"], second["archive_sha256"])
             metadata = {"README.txt", "manual.html", "payload-inventory.json", "portable-manifest.json"}
-            outer = {"rk.cmd", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", f"extension/airk-{TRIM_VERSION}.vsix"}
+            outer = {"rk.cmd", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", f"extension/airk-{TRIM_VERSION}-win32-x64.vsix"}
             self.assertEqual(set(first["payload"]), metadata | outer | {"runtime/" + name for name in original["payload"]})
             with zipfile.ZipFile(base / "first/publish" / first["archive"]) as archive:
                 for name, digest in original["payload"].items():
@@ -97,26 +110,31 @@ class PortablePackage(unittest.TestCase):
     def test_current_linux_bundle_binds_legal_files_extension_and_modes(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "artifacts") as directory:
             base = Path(directory)
+            target = "x86_64-unknown-linux-gnu"
             native, original = candidate(base)
             pack = base / "pack"
-            with self.assertRaisesRegex(ValueError, "require the matching universal VSIX"):
-                package.package(native, pack)
-            self.assertFalse(pack.exists())
-            with matching_vsix(base):
-                result = package.package(native, pack, vsix_dir=base)
-            self.assertEqual(result["archive"], f"airk-{TRIM_VERSION}-x86_64-unknown-linux-gnu-portable.tar.gz")
-            self.assertEqual(result["payload"][f"extension/airk-{TRIM_VERSION}.vsix"], hashlib.sha256(VSIX_BYTES).hexdigest())
+            for changes in ({"tree": "e" * 40}, {"archive_bytes": (1 << 30) + 1}):
+                with self.subTest(changes=changes), matching_packages(base, target, **changes):
+                    with self.assertRaisesRegex(ValueError, "Portable VSIX source or size differs"):
+                        package.package(native, pack, vsix_dir=base, installer_dir=base)
+                self.assertFalse(pack.exists())
+            with matching_packages(base, target):
+                result = package.package(native, pack, vsix_dir=base, installer_dir=base)
+            self.assertEqual(result["archive"], f"airk-{TRIM_VERSION}-x86_64-unknown-linux-gnu-portable.zip")
+            self.assertEqual(result["payload"][f"extension/airk-{TRIM_VERSION}-linux-x64.vsix"],
+                             hashlib.sha256(VSIX_BYTES).hexdigest())
             self.assertEqual(result["payload"]["LICENSE"], original["payload"]["LICENSE"])
-            with tarfile.open(pack / "publish" / result["archive"], "r:gz") as archive:
-                launcher = archive.getmember("rk")
-                self.assertEqual(launcher.mode, 0o755)
-                self.assertEqual(archive.extractfile(launcher).read(), b'#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\ncase "$0" in\n  */*) rk_dir=${0%/*} ;;\n  *) rk_dir=. ;;\nesac\nexec "$rk_dir/runtime/airk" --portable-launch "$@"\n')
-                inventory = json.load(archive.extractfile("payload-inventory.json"))
-                self.assertEqual(set(archive.getnames()) - {"payload-inventory.json"}, set(inventory["files"]))
+            with zipfile.ZipFile(pack / "publish" / result["archive"]) as archive:
+                modes = {member.filename: member.external_attr >> 16 for member in archive.infolist()}
+                for name, mode in modes.items():
+                    self.assertEqual(mode, 0o100755 if name in ("rk", "runtime/airk", "runtime/airksvc") else 0o100644, name)
+                self.assertEqual(archive.read("rk"), b'#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\ncase "$0" in\n  */*) rk_dir=${0%/*} ;;\n  *) rk_dir=. ;;\nesac\nexec "$rk_dir/runtime/airk" --portable-launch "$@"\n')
+                inventory = json.loads(archive.read("payload-inventory.json"))
+                self.assertEqual(set(archive.namelist()) - {"payload-inventory.json"}, set(inventory["files"]))
                 self.assertEqual(inventory["executables"], {"airk": "runtime/airksvc", "airkctl": "runtime/airk"})
-                embedded = json.load(archive.extractfile("portable-manifest.json"))
-                self.assertEqual(set(archive.getnames()) - {"portable-manifest.json", "payload-inventory.json"}, set(embedded["files"]))
-                self.assertFalse(any(name.endswith(".safetensors") for name in archive.getnames()))
+                embedded = json.loads(archive.read("portable-manifest.json"))
+                self.assertEqual(set(archive.namelist()) - {"portable-manifest.json", "payload-inventory.json"}, set(embedded["files"]))
+                self.assertFalse(any(name.endswith(".safetensors") for name in archive.namelist()))
             with self.assertRaisesRegex(ValueError, "bundled VSIX differs"):
                 package.verify(pack / "publish", original, package.native.sha256(native / "manifest.json"),
                                vsix_sha256="1" * 64)
@@ -127,27 +145,26 @@ class PortablePackage(unittest.TestCase):
                 base = Path(directory)
                 native, _ = candidate(base, target=target)
                 output = base / "pack"
-                with matching_vsix(base):
-                    result = package.package(native, output, vsix_dir=base)
+                with matching_packages(base, target):
+                    result = package.package(native, output, vsix_dir=base, installer_dir=base)
                 self.assertEqual(result["archive"], f"airk-{TRIM_VERSION}-{target}-portable.zip")
                 with zipfile.ZipFile(output / "publish" / result["archive"]) as archive:
                     readme = archive.read("README.txt")
                     exported_manual = archive.read("manual.html")
-                    text = readme.decode("utf-8")
-                    self.assertIn("Use a physical extraction path.", text)
-                    self.assertIn("use /private/tmp rather than\n/tmp", text)
+                    text = readme.decode("ascii")
+                    self.assertIn("/private/tmp instead of /tmp", " ".join(text.split()))
                     self.assertIn("./rk open", text)
                     self.assertIn("./rk service stop", text)
                     self.assertIn(b'exec "$rk_dir/runtime/AIRK.app/Contents/MacOS/airk" --portable-launch "$@"',
                                   archive.read("rk"))
-                    self.assertIn(html.escape(text), exported_manual.decode("utf-8"))
+                    self.assertIn(b"/private/tmp instead of /tmp", b" ".join(exported_manual.split()))
                     inventory = json.loads(archive.read("payload-inventory.json"))
                     for name, content in (("README.txt", readme), ("manual.html", exported_manual)):
                         self.assertEqual(inventory["files"][name], {
                             "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content),
                         })
 
-    def test_universal_vsix_refuses_service_model_assets(self):
+    def test_base_vsix_refuses_service_model_assets(self):
         extension = package.module("portable_extension_test", "package-extension.py")
         self.assertEqual(extension.native_content("runtime-data/arbitrary.safetensors", b"fixture", 0),
                          "service model payload")
@@ -160,8 +177,8 @@ class PortablePackage(unittest.TestCase):
             base = Path(directory)
             native, receipt = candidate(base, "1.9.15")
             output = base / "output"
-            with self.assertRaisesRegex(ValueError, "requires a Trim package"):
-                package.package(native, output)
+            with self.assertRaisesRegex(ValueError, "Unsupported portable candidate"):
+                package.package(native, output, vsix_dir=base, installer_dir=base)
             self.assertFalse(output.exists())
             with self.assertRaisesRegex(ValueError, "requires a Trim package"):
                 package.verify(base, receipt, package.native.sha256(native / "manifest.json"))
@@ -171,25 +188,23 @@ class PortablePackage(unittest.TestCase):
             base=Path(directory);native,receipt=candidate(base)
             (native / receipt["archive"]).write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError,"digest differs"):
-                package.package(native,base / "output")
+                package.package(native, base / "output", vsix_dir=base, installer_dir=base)
             self.assertFalse((base / "output").exists())
 
-    def test_four_target_manuals_teach_extract_and_run(self):
-        targets = (
-            "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu",
-            "aarch64-apple-darwin", "x86_64-apple-darwin",
-        )
-        for target in targets:
-            with self.subTest(target=target):
-                text = package.instructions(TRIM_VERSION, target)
-                self.assertIn("Extract the complete", text)
-                for command in (r".\rk.cmd open", "./rk open", r".\rk.cmd service stop", "./rk service stop"):
-                    self.assertIn(command, text)
-                self.assertIn("Approve each source folder separately", text)
-                self.assertIn(".airk-portable", text)
-                self.assertNotIn("service setup", text)
-                self.assertNotIn("service uninstall", text)
-                self.assertNotIn("code --install-extension", text)
-                self.assertEqual("/private/tmp" in text, target.endswith("apple-darwin"))
+    def test_one_manual_covers_every_target_and_the_existing_vsix(self):
+        files = package.manual(TRIM_VERSION)
+        self.assertEqual(set(files), {"README.txt", "manual.html"})
+        text = files["README.txt"].decode("ascii")
+        self.assertIn("Extract the whole ZIP", text)
+        for command in (r".\rk.cmd open", "./rk open", r".\rk.cmd service stop", "./rk service stop"):
+            self.assertIn(command, text)
+        for heading in ("If you already installed the VS Code extension", "Use the portable ZIP",
+                        "If an upgrade stops", "Moving from AIRK 1.9"):
+            self.assertIn(heading, text)
+            self.assertIn(heading.encode(), files["manual.html"])
+        self.assertIn(".airk-portable", text)
+        self.assertNotIn("@VERSION@", text)
+        for retired in ("service setup", "airk library", "airk workbench", "agents connect"):
+            self.assertNotIn(retired, text)
 
 if __name__ == "__main__":unittest.main()

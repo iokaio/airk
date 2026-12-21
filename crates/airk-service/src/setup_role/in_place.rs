@@ -347,6 +347,9 @@ fn account_base(_host: Host) -> Result<PathBuf> {
     user_folders::home()
 }
 
+/// `DefaultRootName` of the Windows installer.
+const DEFAULT_ROOT: &str = "AIRK Service";
+
 fn platform_bases(host: Host) -> Result<[PathBuf; 4]> {
     let xdg = ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
         .map(|name| std::env::var_os(name).map(PathBuf::from));
@@ -364,8 +367,26 @@ fn reviewed_path(path: &Path) -> Result<PathBuf> {
     );
     files::no_links(path)?;
     let ancestor = files::existing_ancestor(path).context("location has no accessible ancestor")?;
-    files::safe_parent(&ancestor)?;
+    require_parent(&ancestor, path)?;
     canonical_location(path)
+}
+
+/// The existing folder that will hold a new location. The Windows installer
+/// creates its default root private to this account before it places anything.
+/// A review does not create it, so it accepts that one folder as missing.
+pub(super) fn require_parent(ancestor: &Path, path: &Path) -> Result<()> {
+    if cfg!(windows)
+        && account_base(Host::Windows)? == ancestor
+        && path.ancestors().any(|part| {
+            part.parent() == Some(ancestor)
+                && part
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(DEFAULT_ROOT))
+        })
+    {
+        return files::no_links(ancestor);
+    }
+    files::safe_parent(ancestor)
 }
 
 pub(super) fn placement(
@@ -410,9 +431,9 @@ pub(super) fn placement(
             PathBuf::from(&locations.program)
         } else {
             account_base(host)?.join(match host {
-                Host::Windows => "AIRK Service/program",
-                Host::Linux => ".local/lib/airk-service",
-                Host::Macos => "Library/Application Support/AIRK/program",
+                Host::Windows => Path::new(DEFAULT_ROOT).join("program"),
+                Host::Linux => ".local/lib/airk-service".into(),
+                Host::Macos => "Library/Application Support/AIRK/program".into(),
             })
         };
         locations.program = display_path(&reviewed_path(&program)?);

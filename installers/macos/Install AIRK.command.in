@@ -26,6 +26,7 @@ airk_relative='AIRK.app/Contents/MacOS/airksvc'
 airkctl_relative='AIRK.app/Contents/MacOS/airk'
 
 fail() {
+    failure_text=$*
     printf 'AIRK installer: %s\n' "$*" >&2
     if [ -n "${resume:-}" ]; then
         printf '%s\n' 'No verified next command is available while this refusal persists. Keep the recovery files for AIRK support.' >&2
@@ -37,16 +38,17 @@ program='' data='' state='' cache='' logs='' resume=''
 overrides=false
 program_explicit=false
 initial_handoff=false
-review_operation_digest='' review_transition='' review_prior=''
+review_operation_digest='' review_transition='' review_prior='' wait_until=''
 review_data_base='' review_state_base='' review_cache_base='' review_logs_base=''
 alias_option=false alias_mode=auto alias_name=''
+review_only=false approved_action='' result_path=''
 acknowledged=false unattended=false start=true login=true
 while [[ $# -gt 0 ]]; do
     case $1 in
         --initial-lease-handoff)
             [ "$initial_handoff" = false ] || fail 'duplicate initial lease handoff.'
             initial_handoff=true; shift; continue ;;
-        --review-operation-sha256|--review-transition|--review-prior-record-sha256|--review-data-base|--review-state-base|--review-cache-base|--review-logs-base)
+        --review-operation-sha256|--review-transition|--review-prior-record-sha256|--review-data-base|--review-state-base|--review-cache-base|--review-logs-base|--wait-until)
             [ $# -ge 2 ] || fail "$1 needs one argument."
             case $1 in
                 --review-operation-sha256) review_operation_digest=$2 ;;
@@ -56,8 +58,20 @@ while [[ $# -gt 0 ]]; do
                 --review-state-base) review_state_base=$2 ;;
                 --review-cache-base) review_cache_base=$2 ;;
                 --review-logs-base) review_logs_base=$2 ;;
+                --wait-until) wait_until=$2 ;;
             esac
             shift 2; continue ;;
+        --review) overrides=true; review_only=true; unattended=true; shift; continue ;;
+        --approve)
+            overrides=true
+            [ -z "$approved_action" ] || fail 'approve one setup action.'
+            case ${2:-} in
+                install|repair|upgrade|replace) approved_action=$2; shift 2; continue ;;
+                *) fail '--approve needs install, repair, upgrade or replace.' ;;
+            esac ;;
+        --result)
+            [ -z "$result_path" ] || fail 'choose one result file.'
+            case ${2:-} in /?*) result_path=$2; shift 2; continue ;; *) fail '--result needs an absolute file path.' ;; esac ;;
         --cli-alias)
             overrides=true
             [ "$alias_option" = false ] || fail 'choose only one CLI alias option.'
@@ -88,14 +102,16 @@ while [[ $# -gt 0 ]]; do
         --no-start) overrides=true; start=false; shift ;;
         -h|--help)
             printf '%s\n' 'Options: --resume ORIGINAL-REQUEST (no overrides), --program-dir, --data-dir, --state-dir, --cache-dir, --logs-dir DIR;' \
-                '--acknowledge-reset (unattended, when earlier AIRK installations are found); --silent (or --yes); --no-login-startup; --no-start; --cli-alias NAME; --no-cli-alias.'
+                '--acknowledge-reset (unattended, when earlier AIRK installations are found); --silent (or --yes); --review; --approve install|repair|upgrade|replace; --result FILE; --no-login-startup; --no-start; --cli-alias NAME; --no-cli-alias.'
             exit 0 ;;
         *) fail "unknown option $1 (see --help)." ;;
     esac
 done
 
+[ "$review_only" = false ] || [ -z "$approved_action" ] || fail 'choose --review or --approve.'
 if [ "$initial_handoff" = true ]; then
-    [ -n "$resume" ] && [ -n "$review_operation_digest" ] && [ -n "$review_prior" ] \
+    # The shell that started this one writes the caller's result file.
+    [ -z "$result_path" ] && [ -n "$resume" ] && [ -n "$review_operation_digest" ] && [ -n "$review_prior" ] && [ -n "$wait_until" ] \
         || fail 'incomplete native initial placement handoff.'
     case $review_transition in
         fresh|predecessor_replacement)
@@ -108,7 +124,7 @@ if [ "$initial_handoff" = true ]; then
         *) fail 'invalid native placement transition.' ;;
     esac
 else
-    [ -z "$review_operation_digest$review_transition$review_prior$review_data_base$review_state_base$review_cache_base$review_logs_base" ] \
+    [ -z "$wait_until$review_operation_digest$review_transition$review_prior$review_data_base$review_state_base$review_cache_base$review_logs_base" ] \
         || fail 'placement arguments require the native initial lease handoff.'
 fi
 
@@ -121,6 +137,8 @@ fi
 @@UNIX_FINISH@@
 
 [[ "$(/usr/bin/uname -m)" == "@@ARCH@@" ]] || fail 'this installer is for @@ARCH@@ Macs. Download the installer for your Mac.'
+
+check_result_target
 
 # ---------- Verify the disk image before the first native execution ----------
 installer_dir="$(cd "$(/usr/bin/dirname "$0")" && pwd -P)"
@@ -143,7 +161,9 @@ count=$(/usr/bin/find payload -type f -print | /usr/bin/wc -l | /usr/bin/tr -d '
 home=${HOME:-}
 [[ $home == /?* ]] || fail 'the home folder of this account could not be determined.'
 work=$(/usr/bin/mktemp -d "$home/.airk-setup-recovery.XXXXXXXXXX") || fail 'no temporary folder.'
-trap 'printf "AIRK setup recovery: %s\nOriginal request: %s\n" "$work" "${recovery_request:-${operation:-$resume}}" >&2' EXIT
+run_state=review
+[ -z "$resume" ] || run_state=setup
+trap finish_run EXIT
 
 /bin/cp -R payload/AIRK.app "$work/AIRK.app"
 /usr/bin/codesign --verify --strict -R "$requirement" "$work/AIRK.app" || fail 'the retained setup bundle failed signature verification.'
@@ -213,7 +233,7 @@ lease_wrapper() {
                 esac
             fi
             [ "$unattended" = false ] || set -- "$@" --wrapper-silent
-            AIRK_INSTALLER_INVOKING_PATH=$invoking_path exec "$@" ;;
+            hand_over "$@" ;;
         *) fail 'invalid native wrapper lease observation.' ;;
     esac
 }
@@ -224,7 +244,11 @@ if [ -n "$resume" ]; then
         folder=$(/usr/bin/dirname -- "$operation")
         setup_kind=$(recovery_field kind) || fail 'initial operation kind was refused.'
         [ "$(recovery_field wrapper-lease-held)" = true ] || fail 'initial handoff requires the native wrapper lease.'
+        : >"$folder/wrapper-started"
         run_initial_prepare || {
+            prepare_status=$?
+            # The shell that started this one tells the user.
+            if finished_by_another >/dev/null; then run_state=review; exit "$prepare_status"; fi
             if [ -s "$folder/error.txt" ]; then cat "$folder/error.txt" >&2; fi
             if [ -s "$work/setup.err" ]; then cat "$work/setup.err" >&2; fi
             fail 'initial placement could not be prepared.'
@@ -248,6 +272,7 @@ if [ -n "$resume" ]; then
     recovery_location logs || fail 'original logs custody was refused.'
     case $recovery_kind in
         uninstall|purge)
+            [ -z "$result_path" ] || fail '--result is for setup, and this request removes AIRK.'
             lease_wrapper "$resume"
             completion_required=$(recovery_field completion-required) || fail 'original removal state could not be reconciled.'
             case $completion_required in true|false) ;; *) fail 'invalid native removal observation.' ;; esac
@@ -481,6 +506,7 @@ show_completion "$folder" "$completion_required"
 # ---------- airk on PATH: one receipt-owned link, no shell startup edits ----------
 airkctl="$program/$airkctl_relative"
 if [ "$setup_kind" != install ]; then
+    report_complete
     airk_finish "$version" "$airkctl" "" "$invoking_path" "$start" "$setup_kind" "${review_transition:-}"
     exit 0
 fi
@@ -502,6 +528,7 @@ if [[ -d $home/.local/bin && ! -L $home/.local/bin ]]; then
         fi
     fi
 fi
+report_complete
 # Display the native completion note; it records the actual saved alias and
 # canonical absolute client path, including no-alias recovery.
 if [ -f "$program/airkctl-aliases.txt" ] && [ ! -L "$program/airkctl-aliases.txt" ]; then

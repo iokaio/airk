@@ -3,7 +3,7 @@
 # review choices through exact placement and render the completion message.
 # The wrappers set an OS-only PATH covering both /usr/bin and /bin.
 run_initial_prepare() {
-    set -- "$image" __airk_role setup --operation "$operation" --prepare \
+    set -- "$image" __airk_role setup --operation "$operation" --prepare --wait-until "$wait_until" \
         --initial-lease-handoff --review-operation-sha256 "$review_operation_digest" \
         --review-transition "$review_transition" --review-prior-record-sha256 "$review_prior"
     if [ "$review_transition" != retain_trim ]; then
@@ -52,13 +52,136 @@ read_plan_field() {
     [ "$scalar_bytes" -lt 16384 ] || fail "native projection is too large: $1"
 }
 
+# A caller may ask for the native result. It goes to a new file, so nothing that
+# is already there is replaced or followed.
+check_result_target() {
+    [ -n "$result_path" ] || return 0
+    [ ! -e "$result_path" ] && [ ! -L "$result_path" ] \
+        || fail '--result needs a new file name. That name is already in use.'
+    result_folder=${result_path%/*}/
+    [ ! -L "${result_folder%/}" ] \
+        && [ -n "$(command find "$result_folder" -prune -type d -user "$(command id -u)" ! -perm -002 -print 2>/dev/null)" ] \
+        || fail '--result needs an existing folder of yours that is not a link and that other users cannot change.'
+}
+
+# The result never decides an outcome. It gets its name only when it is complete.
+publish_result() {
+    [ -n "$result_path" ] || return 0
+    [ -n "${folder:-}" ] && [ -f "$folder/installer-result.json" ] || return 1
+    result_new=$(command mktemp "$result_path.XXXXXXXXXX") || return 1
+    result_named=1
+    if command cp -- "$folder/installer-result.json" "$result_new" \
+        && command ln -- "$result_new" "$result_path" 2>/dev/null \
+        && [ ! -L "$result_path" ] && [ "$result_path" -ef "$result_new" ]; then
+        result_named=0
+    fi
+    command rm -f -- "$result_new"
+    return "$result_named"
+}
+
+# Every platform step is done. Native setup confirms it and writes the result.
+report_complete() {
+    "$image" __airk_role setup --operation "$recovery_request" --report-complete \
+        >/dev/null 2>"$work/report.err" || command cat "$work/report.err" >&2
+}
+
+# Native setup records its own refusals. This records a failed wrapper step.
+report_failure() {
+    [ -n "${folder:-}" ] && [ -n "${recovery_request:-}" ] \
+        && [ ! -e "$folder/installer-result.json" ] || return 0
+    printf '%s\n' "${failure_text:-Setup stopped before it finished.}" >"$folder/failure.txt" \
+        && "$image" __airk_role setup --operation "$recovery_request" --report-failure >/dev/null 2>&1
+}
+
+# review: nothing has started, so the run leaves nothing behind.
+# setup:  this shell does the work and keeps its recovery files.
+# handed: another shell did the work under the wrapper lease and reported it.
+finish_run() {
+    run_status=$?
+    trap - EXIT
+    set +e
+    if [ "$run_state" = setup ]; then
+        [ "$run_status" -eq 0 ] || report_failure
+        printf 'AIRK setup recovery: %s\nOriginal request: %s\n' \
+            "$work" "${recovery_request:-${operation:-$resume}}" >&2
+    fi
+    if ! publish_result; then
+        if [ "$run_status" -eq 0 ]; then
+            printf 'AIRK setup itself finished, but its result could not be written to %s\n' "$result_path" >&2
+            run_status=13
+        else
+            printf 'This run has no setup result at %s\n' "$result_path" >&2
+        fi
+    fi
+    case $run_state:${folder:-} in
+        setup:*|handed:"$work"/*) ;;
+        *) command rm -rf -- "$work" ;;
+    esac
+    exit "$run_status"
+}
+
+# Run setup again under the wrapper lease, and pass its outcome on.
+hand_over() {
+    run_state=handed
+    handed_status=0
+    AIRK_INSTALLER_INVOKING_PATH=$invoking_path "$@" || handed_status=$?
+    if [ "$handed_status" -ne 0 ] && [ -z "$resume" ]; then
+        [ -e "$folder/wrapper-started" ] || run_state=review
+        if finished_by_another; then
+            run_state=review
+            exit 0
+        fi
+    fi
+    exit "$handed_status"
+}
+
+keep_installation() {
+    read_plan_field location-program
+    printf 'AIRK Service %s is already installed in %s and passed its check. Nothing was changed.\n' \
+        "$version" "$plan_value"
+    exit 0
+}
+
+# Another installer finished this release first. Its healthy installation is used.
+finished_by_another() {
+    [ -s "$folder/error.txt" ] || return 1
+    IFS= read -r first_line <"$folder/error.txt" || :
+    case $first_line in setup_already_current:*) ;; *) return 1 ;; esac
+    printf '%s\n' "${first_line#setup_already_current: }"
+}
+
+# Compare what native setup offers now with what the caller approved earlier.
+settle_action() {
+    read_plan_field action; plan_action=$plan_value
+    case $plan_action in install|reuse|repair|upgrade|replace) ;; *) fail 'invalid native setup action.' ;; esac
+    if [ -n "$approved_action" ]; then
+        [ "$approved_action:$plan_action" != repair:reuse ] || return 0
+        [ "$plan_action" != reuse ] || keep_installation
+        [ "$approved_action" = "$plan_action" ] \
+            || fail "setup_action_changed: you approved $approved_action, but setup now offers $plan_action. Review setup again."
+        return 0
+    fi
+    [ "$plan_action" = reuse ] || return 0
+    reply=''
+    if [ "$interactive" = true ]; then
+        printf 'Press Enter to reuse this installation, or type "repair" to place its files again: ' >&2
+        IFS= read -r reply || reply=''
+    fi
+    [ "$reply" = repair ] || keep_installation
+}
+
 read_placement_review() {
     read_plan_field operation-id
     [ "$plan_value" = "$id" ] || fail 'native review returned a different operation.'
+    if [ "$review_only" = true ]; then
+        printf '%s\n' 'Review finished. Nothing was changed.'
+        exit 0
+    fi
     read_plan_field has-location-problems
     [ "$plan_value" = false ] || fail 'choose other locations (see above).'
     read_plan_field has-blockers
     [ "$plan_value" = false ] || fail 'resolve the native setup blockers before installation (see above).'
+    settle_action
     read_plan_field kind; setup_kind=$plan_value
     read_plan_field transition; review_transition=$plan_value
     read_plan_field prior-record-sha256; review_prior=$plan_value
@@ -130,7 +253,7 @@ airk_finish() (
             printf '\n%s\n' 'Start AIRK Service with airk service start.'
         fi
         printf '\n%s\n' 'Next: run airk open to add your first folder in AIRK Management.'
-        printf '%s\n' 'When your folder is indexed, go to it and run airk workbench --web to open the browser Workbench.'
+        printf '%s\n' 'When your folder is indexed, go to it and run airk open workbench to open Workbench.'
     else
         if [ -n "$finish_link" ]; then
             printf '\n%s\n' 'Add the command link folder to PATH for this shell:'
@@ -145,8 +268,8 @@ airk_finish() (
             printf '\n%s\n  %s service start\n' 'Start AIRK Service:' "$finish_quoted"
         fi
         printf '\n%s\n  %s open\n' 'Next: add your first folder in AIRK Management:' "$finish_quoted"
-        printf '%s\n  %s workbench --web\n' \
-            'When your folder is indexed, go to it and open the browser Workbench:' "$finish_quoted"
+        printf '%s\n  %s open workbench\n' \
+            'When your folder is indexed, go to it and open Workbench:' "$finish_quoted"
     fi
-    printf '%s\n' 'For VS Code, install the AIRK extension from the Marketplace.'
+    printf '%s\n' 'For VS Code, add the AIRK extension. It reuses this installation. See GUIDE.txt in this package.'
 )

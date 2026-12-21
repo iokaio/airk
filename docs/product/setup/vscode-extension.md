@@ -1,6 +1,6 @@
 # Native VS Code extension
 
-Install [AIRK Service](service-installation.md), then install the extension from the Marketplace or the [universal VSIX](../../../packages/vscode/README.md#install-the-vs-code-extension-from-a-vsix). Choose **AIRK: Open Management** for indexes, jobs and agent connections, or **AIRK: Open Workbench** for evidence and agent turns. Help includes the release guides. The **Dark** switch selects Dark (default) or Light. For setup or reinstall issues, see the [1.9 upgrade guide](../../releases/release-1.9.0.md#upgrade-and-compatibility) and [Windows Keep recovery](../../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use).
+Install the extension from the Marketplace, or install the [VSIX for your platform](../../../packages/vscode/README.md#install-the-vs-code-extension-from-a-vsix). It contains the matching [AIRK installer](service-installation.md) and reuses an AIRK that is already installed. Choose **AIRK: Open Management** for indexes, jobs and agent connections, or **AIRK: Open Workbench** for evidence and agent turns. Help includes the release guides. The **Dark** switch selects Dark (default) or Light. For setup or reinstall issues, see the [1.9 upgrade guide](../../releases/release-1.9.0.md#upgrade-and-compatibility) and [Windows Keep recovery](../../campaigns/workbench-v2/known-issues.md#windows-uninstall-stops-with-file-in-use).
 
 ## Historical pre-split extension (1.8.16–1.8.22)
 

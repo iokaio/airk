@@ -14,14 +14,17 @@ SPEC.loader.exec_module(version)
 
 if __package__:
     from . import release_listing_fixture as fixtures
-    from .test_package_extension import universal_candidate
+    from . import test_extension_release as extension
 else:
     import release_listing_fixture as fixtures
-    from test_package_extension import universal_candidate
+    import test_extension_release as extension
+
+VERSION = "1.9.201"
+PLATFORMS = ("darwin-arm64", "darwin-x64", "linux-x64", "win32-x64")
 
 
-def entries(number="1.8.24"):
-    return [dict(version=number, properties=[])]
+def entries(number=VERSION, platforms=PLATFORMS):
+    return [dict(version=number, targetPlatform=platform, properties=[]) for platform in platforms]
 
 
 class VersionContracts(unittest.TestCase):
@@ -41,9 +44,9 @@ class VersionContracts(unittest.TestCase):
         market = entries(fixtures.VERSION)
         for destination in ("marketplace", "github"):
             decision = self.plan(destination, market, released)
-            self.assertEqual((decision["action"], decision["next_version"]), ("bump", "1.9.1"))
-            decision = self.plan(destination, market + entries("1.9.1"), released, ["v1.9.2", "v1.9.3-build.7"])
-            self.assertEqual(decision["next_version"], "1.9.4")
+            self.assertEqual((decision["action"], decision["next_version"]), ("bump", "1.10.1"))
+            decision = self.plan(destination, market + entries("1.10.1"), released, ["v1.10.2", "v1.10.3-build.7"])
+            self.assertEqual(decision["next_version"], "1.10.4")
             self.assertEqual(self.plan(destination, market, released, attempt=2)["action"], "skip")
 
     def test_partial_release_finishes_without_double_publication(self):
@@ -55,11 +58,15 @@ class VersionContracts(unittest.TestCase):
         self.assertEqual(self.plan("marketplace", releases=released)["action"], "publish")
         self.assertEqual(self.plan(market=[], releases=released)["action"], "publish")
         self.assertEqual(self.plan("github", [], released)["action"], "skip")
+        # Marketplace accepts one platform at a time; three of four are not a finished publication.
+        partial = entries(fixtures.VERSION, PLATFORMS[:3])
+        self.assertEqual(self.plan("marketplace", partial, released)["action"], "publish")
 
     def test_incomplete_releases_and_conflicting_channels_fail_closed(self):
         published, _ = fixtures.release()
         market = entries(fixtures.VERSION)
-        for name in ("airk-1.9.0-x86_64-unknown-linux-gnu-portable.tar.gz", "airk-workbench-console.png"):
+        for name in ("airk-1.10.0-x86_64-unknown-linux-gnu-portable.zip", "airk-1.10.0-linux-x64.vsix",
+                     "airk-1.10.0-aarch64-apple-darwin-installer.dmg", "airk-workbench-console.png"):
             broken = {**published, "assets": [asset for asset in published["assets"] if asset["name"] != name]}
             with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "incomplete"):
                 self.plan(market=market, releases=[broken])
@@ -67,6 +74,8 @@ class VersionContracts(unittest.TestCase):
             self.plan(releases=[fixtures.release(preview=True)[0]])
         with self.assertRaisesRegex(ValueError, "conflicting"):
             self.plan(market=market + market[:1])
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            self.plan(market=[dict(version=fixtures.VERSION, properties=[])])  # A package without a platform.
         preview = entries(fixtures.VERSION)
         preview[0]["properties"] = [dict(key="Microsoft.VisualStudio.Code.PreRelease", value="true")]
         with self.assertRaisesRegex(ValueError, "conflicting"):
@@ -74,11 +83,12 @@ class VersionContracts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "original run"):
             self.plan("github", market, [{**published, "draft": True}])
         with self.assertRaisesRegex(ValueError, "Existing draft/tag"):
-            self.plan("github", tags=["v1.9.0"])
+            self.plan("github", tags=["v1.10.0"])
 
-    def test_release_planner_refuses_the_old_platform_catalog(self):
-        with self.assertRaisesRegex(ValueError, "current native and universal VSIX catalog"):
-            version.plan("1.8.23", "stable", "github", [], [], [], publish=False)
+    def test_release_planner_refuses_a_version_before_the_twelve_packages(self):
+        for old in ("1.8.214", "1.9.0", "1.9.200"):
+            with self.subTest(version=old), self.assertRaisesRegex(ValueError, "current package set"):
+                version.plan(old, "stable", "github", [], [], [], publish=False)
 
     def test_version_edit_keeps_dependency_versions_and_synchronizes_manifests(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -133,136 +143,127 @@ class VersionContracts(unittest.TestCase):
             self.assertEqual(output.read(), data)
 
     def publication_fixture(self, root):
-        _, path = universal_candidate(root / "universal")
+        directory = extension.packages(root)
         inventory = root / "inventory.json"
-        inventory.write_text(json.dumps([str(path)]))
+        inventory.write_text(json.dumps([str(directory / name / f"airk-{VERSION}-{name}.vsix") for name in PLATFORMS]))
         return inventory
 
-    def test_postpublish_reads_the_universal_vsix_and_allows_store_signature_metadata(self):
-        with tempfile.TemporaryDirectory() as temporary:
+    @staticmethod
+    def served(inventory, url):
+        """The Marketplace copy of the package that one download address names."""
+        platform = url.rsplit("targetPlatform=", 1)[1]
+        archive = io.BytesIO()
+        source, = [path for path in json.loads(inventory.read_text()) if path.endswith(f"-{platform}.vsix")]
+        with zipfile.ZipFile(archive, "w") as zipped, zipfile.ZipFile(source) as original:
+            for entry in original.infolist():
+                zipped.writestr(entry, original.read(entry))
+            zipped.writestr("marketplace.signature", b"new store metadata")
+        archive.seek(0)
+        archive.headers = {}
+        return archive
+
+    def test_postpublish_reads_all_four_packages_and_allows_store_signature_metadata(self):
+        with extension.workspace() as temporary:
             inventory = self.publication_fixture(Path(temporary))
+            urls = []
             def response(url, **kwargs):
-                self.assertTrue(url.endswith("/1.8.24/vspackage"))
-                archive = io.BytesIO()
-                with zipfile.ZipFile(archive, "w") as zipped:
-                    with zipfile.ZipFile(Path(json.loads(inventory.read_text())[0])) as original:
-                        for entry in original.infolist():
-                            zipped.writestr(entry, original.read(entry))
-                    zipped.writestr("marketplace.signature", b"new store metadata")
-                archive.seek(0)
-                archive.headers = {}
-                return archive
-            with patch.object(version, "marketplace", side_effect=[[], entries()]), \
-                    patch.object(version, "urlopen", side_effect=response) as downloads, \
+                urls.append(url)
+                return self.served(inventory, url)
+            # One package appears first; the check waits for the others and reads each package once.
+            with patch.object(version, "marketplace", side_effect=[[], entries(platforms=PLATFORMS[:1]), entries()]), \
+                    patch.object(version, "urlopen", side_effect=response), \
                     patch.object(version.time, "sleep") as sleep:
-                version.verify_marketplace_publication(inventory, "1.8.24", "stable")
-            self.assertEqual(downloads.call_count, 1)
-            sleep.assert_called_once_with(10)
-            def corrupted_response(url, **kwargs):
-                archive = io.BytesIO()
-                with zipfile.ZipFile(archive, "w") as zipped:
-                    zipped.writestr("extension/out/extension.js", b"wrong extension build")
-                archive.seek(0)
-                archive.headers = {}
-                return archive
+                version.verify_marketplace_publication(inventory, VERSION, "stable")
+            self.assertEqual(urls, ["https://marketplace.visualstudio.com/_apis/public/gallery/publishers/iokaio/"
+                                    f"vsextensions/airk/1.9.201/vspackage?targetPlatform={platform}" for platform in PLATFORMS])
+            self.assertEqual(sleep.call_count, 2)
             with patch.object(version, "marketplace", return_value=entries()) as catalog, \
-                    patch.object(version, "urlopen", side_effect=corrupted_response) as downloads, \
+                    patch.object(version, "urlopen", side_effect=lambda url, **_: self.served(
+                        inventory, url.replace("darwin-arm64", "darwin-x64"))) as downloads, \
                     patch.object(version.time, "sleep") as sleep:
                 with self.assertRaisesRegex(ValueError, "differs"):
-                    version.verify_marketplace_publication(inventory, "1.8.24", "stable")
+                    version.verify_marketplace_publication(inventory, VERSION, "stable")
                 self.assertEqual((catalog.call_count, downloads.call_count), (1, 1))
                 sleep.assert_not_called()
 
     def test_postpublish_missing_is_bounded_but_payload_or_channel_mismatch_never_retries(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        with extension.workspace() as temporary:
             inventory = self.publication_fixture(Path(temporary))
             with patch.object(version, "marketplace", return_value=entries("0.0.9")) as catalog, \
                     patch.object(version.time, "sleep") as sleep:
                 with self.assertRaisesRegex(RuntimeError, "did not propagate"):
-                    version.verify_marketplace_publication(inventory, "1.8.24", "stable", attempts=3)
+                    version.verify_marketplace_publication(inventory, VERSION, "stable", attempts=3)
             self.assertEqual((catalog.call_count, sleep.call_count), (3, 2))
             for error in (ValueError("payload differs"), version.HTTPError("url", 403, "denied", {}, None)):
                 with patch.object(version, "marketplace", return_value=entries()) as catalog, \
                         patch.object(version, "verify_marketplace_package", side_effect=error), \
                         patch.object(version.time, "sleep") as sleep:
                     with self.assertRaises(type(error)):
-                        version.verify_marketplace_publication(inventory, "1.8.24", "stable")
+                        version.verify_marketplace_publication(inventory, VERSION, "stable")
                 self.assertEqual(catalog.call_count, 1)
                 sleep.assert_not_called()
             with patch.object(version, "marketplace", return_value=entries()), \
                     patch.object(version.time, "sleep") as sleep:
                 with self.assertRaisesRegex(ValueError, "channel"):
-                    version.verify_marketplace_publication(inventory, "1.8.24", "preview")
+                    version.verify_marketplace_publication(inventory, VERSION, "preview")
                 sleep.assert_not_called()
 
     def test_postpublish_retries_package_404_only_and_stops_at_time_deadline(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        with extension.workspace() as temporary:
             inventory = self.publication_fixture(Path(temporary))
             with patch.object(version, "marketplace", return_value=entries()), \
                     patch.object(version, "verify_marketplace_package", side_effect=[
-                        version.HTTPError("url", 404, "missing", {}, None), None]) as downloads, \
+                        version.HTTPError("url", 404, "missing", {}, None), None, None, None, None]) as downloads, \
                     patch.object(version.time, "sleep") as sleep:
-                version.verify_marketplace_publication(inventory, "1.8.24", "stable")
-                self.assertEqual(downloads.call_count, 2)
+                version.verify_marketplace_publication(inventory, VERSION, "stable")
+                self.assertEqual(downloads.call_count, 5)
                 sleep.assert_called_once_with(10)
             with patch.object(version.time, "monotonic", side_effect=[0, 181]), \
                     patch.object(version, "marketplace") as catalog:
                 with self.assertRaisesRegex(RuntimeError, "time limit"):
-                    version.verify_marketplace_publication(inventory, "1.8.24", "stable")
+                    version.verify_marketplace_publication(inventory, VERSION, "stable")
                 catalog.assert_not_called()
 
-    def test_github_plan_reads_a_published_split_release(self):
+    def test_github_plan_reads_a_published_release(self):
         complete, _ = fixtures.release()
         market = entries(fixtures.VERSION)
-        self.assertEqual(self.plan("github", market, [complete])["next_version"], "1.9.1")
+        self.assertEqual(self.plan("github", market, [complete])["next_version"], "1.10.1")
         self.assertEqual(self.plan("github", [], [complete])["action"], "skip")
-        old_vsix = {"airk-1.9.0-win32-x64.vsix"}
-        universal_vsix = {"airk-1.9.0.vsix", "airk-1.9.0.vsix-manifest.json"}
-        legacy, _ = fixtures.release(names=fixtures.STABLE_PACKAGES - universal_vsix | old_vsix)
-        with self.assertRaisesRegex(ValueError, "incomplete or unexpected"):
-            self.plan("github", releases=[legacy])
+        base = {"airk-1.10.0.vsix", "airk-1.10.0.vsix-manifest.json"}
+        for names in (fixtures.PACKAGES | base, fixtures.PACKAGES - {"airk-1.10.0-darwin-x64.vsix"}):
+            changed, _ = fixtures.release(names=names)
+            with self.assertRaisesRegex(ValueError, "incomplete or unexpected"):
+                self.plan("github", releases=[changed])
 
-    def test_split_versions_publish_and_read_back_one_universal_package(self):
-        split = "1.8.24"
-        served = [dict(version=split, properties=[])]  # Marketplace lists a universal package without a target.
-        self.assertEqual(version.market_platforms(served, split, "stable"), {"universal"})
-        self.assertEqual(version.plan(split, "stable", "marketplace", served, [], [], publish=True)["action"], "skip")
-        self.assertEqual(version.plan(split, "stable", "marketplace", [], [], [], publish=True)["action"], "publish")
-        for name, catalog, number in (("platform entry", [dict(version=split, targetPlatform="win32-x64", properties=[])], split),
-                                      ("duplicate", served + served, split),
-                                      ("untargeted pre-split", [dict(version="1.8.23", properties=[])], "1.8.23")):
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "conflicting|current native"):
-                version.market_platforms(catalog, number, "stable")
-        with tempfile.TemporaryDirectory() as temporary:
+    def test_marketplace_publication_is_one_package_for_each_platform(self):
+        served = entries()
+        self.assertEqual(version.market_platforms(served, VERSION, "stable"), set(PLATFORMS))
+        self.assertEqual(version.plan(VERSION, "stable", "marketplace", served, [], [], publish=True)["action"], "skip")
+        self.assertEqual(version.plan(VERSION, "stable", "marketplace", [], [], [], publish=True)["action"], "publish")
+        for name, catalog in (("without a platform", [dict(version=VERSION, properties=[])]),
+                              ("unknown platform", entries(platforms=("linux-arm64",))), ("duplicate", served + served[:1])):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "conflicting"):
+                version.market_platforms(catalog, VERSION, "stable")
+        with extension.workspace() as temporary:
             root = Path(temporary)
-            _, path = universal_candidate(root / "universal")
-            inventory = root / "inventory.json"
-            inventory.write_text(json.dumps([str(path)]))
-            self.assertEqual(version.package_inventory(inventory, split), {"universal": str(path)})
-            platforms = root / "platforms.json"
-            platforms.write_text(json.dumps([str(root / f"airk-1.8.24-{p}.vsix") for p in ("linux-x64", "win32-x64", "darwin-x64", "darwin-arm64")]))
-            with self.assertRaisesRegex(ValueError, "universal VSIX inventory"):
-                version.package_inventory(platforms, split)
+            inventory = self.publication_fixture(root)
+            paths = json.loads(inventory.read_text())
+            self.assertEqual(version.package_inventory(inventory, VERSION), dict(zip(PLATFORMS, paths)))
+            for name, listed in (("three", paths[:3]), ("twice", paths[:3] + paths[:1]),
+                                 ("base", paths[:3] + [str(root / "base" / f"airk-{VERSION}.vsix")])):
+                changed = root / "changed.json"
+                changed.write_text(json.dumps(listed))
+                with self.subTest(inventory=name), self.assertRaisesRegex(ValueError, "four verified VSIX"):
+                    version.package_inventory(changed, VERSION)
             urls = []
             def response(url, **kwargs):
                 urls.append(url)
-                archive = io.BytesIO()
-                with zipfile.ZipFile(archive, "w") as zipped:
-                    with zipfile.ZipFile(path) as original:
-                        for entry in original.infolist():
-                            zipped.writestr(entry, original.read(entry))
-                    zipped.writestr("marketplace.signature", b"store metadata")
-                archive.seek(0)
-                archive.headers = {}
-                return archive
-            with patch.object(version, "marketplace", return_value=served), \
-                    patch.object(version, "urlopen", side_effect=response), patch.object(version.time, "sleep") as sleep:
-                version.verify_marketplace_publication(inventory, split, "stable")
-                self.assertEqual(version.pending_packages(inventory, split, "stable", served), [])
-                self.assertEqual(version.pending_packages(inventory, split, "stable", []), [str(path)])
-            sleep.assert_not_called()
-            self.assertEqual(urls, ["https://marketplace.visualstudio.com/_apis/public/gallery/publishers/iokaio/"
-                                    "vsextensions/airk/1.8.24/vspackage"] * 2)
+                return self.served(inventory, url)
+            with patch.object(version, "urlopen", side_effect=response):
+                self.assertEqual(version.pending_packages(inventory, VERSION, "stable", served), [])
+                self.assertEqual(len(urls), 4)
+                self.assertEqual(version.pending_packages(inventory, VERSION, "stable", served[:1]), paths[1:])
+                self.assertEqual(version.pending_packages(inventory, VERSION, "stable", []), paths)
 
     def test_postpublish_workflow_uses_authenticated_inventory_after_upload(self):
         workflow = (version.ROOT / ".github/workflows/extension-release.yml").read_text()

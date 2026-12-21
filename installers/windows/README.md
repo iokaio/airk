@@ -4,7 +4,25 @@ The Inno Setup package contains the verified AIRK service and client payload
 and legal notices. It installs per user without elevation.
 The packaged service's native setup role owns the installation transaction;
 Inno passes the reviewed operation, places the payload, and completes that same
-operation. The package does not install VS Code or a VSIX.
+operation. The package does not install VS Code or a VSIX. The Windows VSIX
+contains this same signed installer and starts it with the unattended options
+below.
+
+Setup shows the installation guide before it changes anything. The text comes
+from [installers/guide](../guide/README.md).
+
+## Reuse, repair and unattended review
+
+When the same release is installed and healthy, Setup offers **Reuse**, which
+changes nothing, and **Repair**, which places the program files again. A damaged
+copy goes straight to repair, and the review page names the first damaged file.
+
+Unattended callers add these to `--silent`: `/AIRKREVIEW=1` reports the action
+and changes nothing, `/AIRKAPPROVE=<action>` runs only if Setup still offers that
+action, and `/AIRKRESULT=<absolute file>` receives the native result in a new
+file. Setup stops with `setup_action_changed` when the approved action no longer
+applies. Exit code 13 means that setup finished but could not write the result.
+[Wrapper contract](../CONTRACT.md#review-approval-and-result)
 
 After native setup succeeds, the package adds its owned `bin` directory to the
 current user's `PATH`, making the canonical `airk.exe` available in new

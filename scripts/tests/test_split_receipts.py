@@ -34,6 +34,7 @@ FIXTURE_VALIDATORS = {
     "native_candidate_5.json": "native_candidate_5",
     "ci_runtime_2.json": "ci_runtime_2",
     "vsix_universal.json": "vsix_universal",
+    "vsix_target.json": "vsix_target",
     "release_catalog.json": "release_catalog",
     "native-signing-local.json": "native_signing_local",
     "service-pair-signing-local.json": "service_pair_signing_local",
@@ -46,6 +47,7 @@ SPLIT_SCHEMAS = {
     "native_candidate_5": "airk-native-candidate/5",
     "ci_runtime_2": "airk-ci-runtime/2",
     "vsix_universal": "airk-extension-candidate/2",
+    "vsix_target": "airk-extension-candidate/3",
     "release_catalog": "airk-release-catalog/1",
     "native_signing_local": "airk-native-signing-local/1",
     "service_pair_signing_local": "airk-service-pair-signing-local/1",
@@ -148,15 +150,17 @@ class SplitReceiptFixtureTests(unittest.TestCase):
         base = data["base"]
         assets = base["assets"]
         self.assertEqual(len(base["native_targets"]), 4)
-        self.assertEqual([name for name in assets if name.endswith(".vsix")], ["airk-1.9.0.vsix"])
-        self.assertEqual(len([name for name in assets if name.endswith(".zip")]), 4)
-        self.assertEqual(len([name for name in assets if "-installer." in name and not name.endswith(".json")]), 4)
-        self.assertEqual(len(assets), 18)
-        self.assertEqual(len(base["release_inputs"]), 9)
+        self.assertEqual({name for name in assets if name.endswith(".vsix")}, {
+            "airk-1.10.0-win32-x64.vsix", "airk-1.10.0-linux-x64.vsix",
+            "airk-1.10.0-darwin-arm64.vsix", "airk-1.10.0-darwin-x64.vsix"})
+        self.assertEqual({name for name in assets if "-installer." in name and not name.endswith(".json")}, {
+            "airk-1.10.0-x86_64-pc-windows-msvc-installer.exe", "airk-1.10.0-x86_64-unknown-linux-gnu-installer.tar.gz",
+            "airk-1.10.0-aarch64-apple-darwin-installer.dmg", "airk-1.10.0-x86_64-apple-darwin-installer.dmg"})
+        self.assertEqual({name for name in assets if "-portable." in name and not name.endswith(".json")}, {
+            f"airk-1.10.0-{target}-portable.zip" for target in base["native_targets"]})
+        self.assertEqual(len(assets), 32)
+        self.assertEqual(len(base["release_inputs"]), 20)
         self.assertEqual(len(base["producer_artifacts"]), 5)
-        self.assertFalse([name for name in assets if any(p in name for p in ("win32-", "darwin-x64", "darwin-arm64", "linux-x64"))])
-        preview = next(case for case in data["cases"] if case["name"] == "valid preview release without installers")
-        self.assertEqual(len(build(base, preview)["assets"]), 10)
 
     def test_split_validators_refuse_every_pre_split_schema(self):
         for name, kind in FIXTURE_VALIDATORS.items():

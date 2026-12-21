@@ -37,10 +37,18 @@ python3 -B scripts/build-service-runtime.py --profile release \
   --destination "$lane/runtime" --staging-parent "$lane/staging" --admin-inventory "$lane/evidence/admin.json"
 python3 -B scripts/package-native.py --target "$target" --runtime-dir "$lane/runtime" \
   --output artifacts/macos-readiness-native
-python3 -B scripts/package-unsigned-macos.py dmg --target "$target" \
+python3 -B scripts/package-unsigned-macos.py --target "$target" \
   --runtime-dir "$lane/runtime" --native-dir artifacts/macos-readiness-native/publish \
   --output artifacts/macos-readiness-dmg
+python3 -B scripts/package-local.py --target "$target" --runtime-dir "$lane/runtime" \
+  --installer artifacts/macos-readiness-dmg/airk-<version>-"$target"-UNSIGNED-installer.dmg \
+  --installer-receipt artifacts/macos-readiness-dmg/unsigned-candidate.json \
+  --base-vsix <package-extension.py publish directory> --output artifacts/macos-readiness-packages
 ```
+
+`package-local.py` writes the VS Code package around that image and the portable
+ZIP. AIRK setup in the VS Code package refuses the unsigned image, so this package
+checks contents only.
 
 The runtime builder applies its normal ad hoc app seal for native execution.
 The DMG is an unsigned readiness artifact. Run the native client and install

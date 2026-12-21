@@ -150,6 +150,18 @@ fences pending opens and stale deliveries; unknown close keeps the cache closed
 until a verified new context. Recovery handles remain limited to the current
 native cookie: process death/expiry cannot pretend to resume that authority.
 
+`repair` reads the recorded installation and compares each payload file with the
+inventory. That review changes nothing. Setup owns every repair:
+`repair::start` authenticates the installer that the user named, copies it once
+into a private folder, and starts that copy. The checks for each platform are in
+[Review, approval and result](../../../../installers/CONTRACT.md#review-approval-and-result).
+A refusal before the start is `repair_not_started`, or
+`installer_digest_required` on Linux without `--sha256`; its `native` member
+holds the review. A failure after the start is `repair_failed` and keeps the
+private folder. When the installer exits 0 or 13 without a fresh result of this
+format and release, the outcome class is unknown and no text of it is shown. On
+Windows a later repair removes the private copies of finished ones. A portable copy has no repair.
+
 `service uninstall --yes --output json` keeps local data for Windows Inno
 and portable installations. Add `--purge-indexes` to confirm the owned
 local-data purge. The command returns a pending launch observation with `started`, original `operation_id`/`kind`/`delete_indexes`,

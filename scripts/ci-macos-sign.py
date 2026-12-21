@@ -350,7 +350,6 @@ def main():
     parser.add_argument("--cleanup", action="store_true")
     parser.add_argument("--pair", action="store_true")
     parser.add_argument("--standalone-installer", action="store_true",
-                        default=os.environ.get("AIRK_STANDALONE_INSTALLER") == "true",
                         help="Package the native-only installer using this same isolated identity")
     args = parser.parse_args()
     if args.cleanup:

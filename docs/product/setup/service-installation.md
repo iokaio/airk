@@ -1,6 +1,8 @@
 # Offline service installation and lifecycle
 
-For a fresh installation, choose the service installer for your platform from [AIRK downloads](https://airk.ioka.io/). Install the VS Code extension separately if you use it. Add your source folders and create an index in Management.
+Choose one of three packages for your platform from [AIRK downloads](https://airk.ioka.io/): the VS Code package, the standalone installer or the portable ZIP. Each one works offline and is complete. The VS Code package contains the standalone installer. The two share one AIRK installation, so you can use either first. Then add your source folders and create an index in Management.
+
+The [installation guide](../../../installers/guide/installation.md) and the [upgrade guide](../../../installers/guide/upgrades.md) are also inside every package. When the same release is already installed and healthy, setup offers **Reuse** and changes nothing. If it finds damage, it offers **Repair** and keeps your indexes, settings and shortcut. To check an installation yourself, run `airk service repair`.
 
 Windows Setup upgrades a current-format (`airk-install-record/2`) installation in place, including a same-build reinstall. It verifies the retained installation and preserves its identity and indexes. For a schema-1 installation (1.8.213 or earlier), uninstall the old version first and confirm the reset of verified leftovers. Setup creates an empty catalog and leaves the original sources in place. [Upgrade and compatibility](../../releases/release-1.9.0.md#upgrade-and-compatibility)
 

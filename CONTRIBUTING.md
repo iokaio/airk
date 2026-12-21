@@ -48,21 +48,23 @@ build concurrently with separate targets; never share a target between concurren
 owners. Reuse warm targets. Independent tests with isolated state can run in
 parallel, while resource/latency qualification retains its prescribed isolation.
 
-### Local product builds (split, Windows)
+### Local product builds
 
-The split products are built locally, before CI, by three wrappers (split plan §10.5.1, U21/U37). Each requires `-ForceBuild`, writes a fresh timestamped folder under `artifacts/` (never reusing an earlier artifact; the Cargo target and npm caches are still reused), stops at the first failing step with a non-zero exit, prints the produced file and its receipt, and never installs, starts, trusts or publishes anything:
+Each release holds three independent packages for each target: the standalone installer, the VSIX that contains that same installer, and the portable ZIP. On Windows three wrappers build them locally, before CI. Each requires `-ForceBuild`, writes a fresh timestamped folder under `artifacts/` (never reusing an earlier artifact; the Cargo target and npm caches are still reused), stops at the first failing step with a non-zero exit, prints the produced file and its receipt, and never installs, starts, trusts or publishes anything:
 
 ```powershell
 pwsh -NoProfile -File scripts/build-local-installers.ps1 -ForceBuild -Iscc $reviewedIscc
 pwsh -NoProfile -File scripts/build-local-service-installer.ps1 -ForceBuild -Iscc $reviewedIscc
-pwsh -NoProfile -File scripts/build-local-vsix.ps1 -ForceBuild                # universal VSIX
+pwsh -NoProfile -File scripts/build-local-vsix.ps1 -ForceBuild                # base VSIX, a build input
 ```
 
 Set `$reviewedIscc` to the path returned by the [Inno Setup provisioner](scripts/inno-setup/README.md).
 
+- **All three packages** (`build-local-installers.ps1`): runs the two builders below, then `scripts/package-local.py`. That step checks that the installer holds the program files of the signed pair, puts the installer into the `win32-x64` VSIX and writes the portable ZIP. Output: `artifacts/local-packages/<time>/{installer,vsix,portable}` with `packages.json`, which records the size and SHA-256 of each package. With `-Unsigned` the wrapper stops after the installer and the base VSIX.
+- **Linux and macOS**: build the pair and its installer on that system, then run `package-local.py` with the pair, the installer directory and the base VSIX directory. See `python -B scripts/package-local.py --help` and [macOS builds](docs/development/macos-build.md).
 - **Service installer** (`build-local-service-installer.py`): checks Cargo, rustc, Node/npm, PowerShell 7, Git and the authenticated Inno Setup closure; runs the admin bundle check (`scripts/build-admin-assets.py`: `npm ci` and `npm run check` in `packages/admin`); builds one matched release-local service and CLI pair through `build-service-runtime.py`'s Cargo owner (with dependency checks on both images); stages the §9.5 layout and compiles `installers/windows/airk-service.iss`. By default, the implemented local Artifact Signing adapter (`scripts/local_signing.py`) uses the existing Azure CLI credential and pinned `scripts/signing-identity.json` policy/client to sign fresh copies of both images, the Inno uninstaller and the outer EXE. It verifies the signed runtime before sealing the payload and retains local signing receipts; unavailable signing access fails the build. `-Unsigned` explicitly produces a labeled `...-UNSIGNED-installer.exe` packaging check that setup refuses to install. Output: `artifacts/local-service-installer/<time>/`.
-- **VSIX** (`build-local-vsix.py`): checks Node/npm and Git; runs `npm ci --ignore-scripts` in `packages/vscode`, the I2 generated-type drift check (`python scripts/dev/contract_types.py i2 --check`), `npm run compile`, then `scripts/package-extension.py`. It needs no native build and no installed service, but final packaging still requires the genuine current-tag qualified native publication capture. Output: `artifacts/local-vsix/<time>/`.
-- Both refuse a version before the split threshold (`split_receipts.SPLIT_VERSION`, 1.8.24). The source version meets it. Each new private package set takes the next patch number (decision 151). A rebuild of the same set from the same commit after a failed step keeps its number.
+- **Base VSIX** (`build-local-vsix.py`): checks Node/npm and Git; runs `npm ci --ignore-scripts` in `packages/vscode`, the I2 generated-type drift check (`python scripts/dev/contract_types.py i2 --check`), `npm run compile`, then `scripts/package-extension.py`. It needs no native build and no installed service, but final packaging still requires the genuine current-tag qualified native publication capture. The base VSIX holds no installer and is never released. Output: `artifacts/local-vsix/<time>/`.
+- Both builders refuse a version before the split threshold (`split_receipts.SPLIT_VERSION`, 1.8.24). The source version meets it. Each new private package set takes the next patch number (decision 151). A rebuild of the same set from the same commit after a failed step keeps its number.
 - A separate tested Windows pair can be signed with `sign-native.py --local-artifact-signing --runtime-dir <tested-pair>` and consumed by `package-native.py --local-artifact-signing --signed-dir <signed-copy>`. These explicit flags retain local provenance; default hosted readers still refuse local receipts. The EXE wrapper selects its local adapter automatically. See [native signing](docs/development/native-signing.md) for complete commands and unchanged trust/qualification gates.
 - Historical status at 12 November 2026 (not current readiness): the wrappers' command construction, ordering, fail-fast and build-only behavior are covered by mocked Python cases (`scripts/tests/test_local_wrappers.py`), and the VSIX packager had produced and verified a real universal VSIX from the compiled extension. At that checkpoint, no full wrapper run, Cargo build, ISCC compilation, signing or local installation had been performed.
 
@@ -153,11 +155,12 @@ Before creating a release PR, qualify the exact source on Windows, in WSL and on
    - Do not relax deadlines, assertions or retries to pass. A failure that only the small runner shows is a finding to fix, not a reason to loosen the test.
 3. **macOS source qualification on Mac Neo (`192.168.68.60`).** Before the SSH batch, verify that the SSH UID matches the logged-in human's UID. Use the pinned toolchain to run `cargo nextest run --profile ci --workspace --all-features --locked --timings` on the candidate commit. Use a dedicated Cargo target and retain receipts outside it. Verify that the compiler processes have exited and clean that target after the batch, including on failure. [Execution and disk rules](AGENTS.md#working-procedure)
 4. **Installer and installed suite on Windows.**
-   - Build the signed candidate installer, the portable zip and the VSIX ([Local product builds](#local-product-builds-split-windows)). Verify their signatures, contents and the staged service self-test, and record their SHA-256 values.
+   - Build the signed candidate installer, the portable ZIP and the VSIX ([Local product builds](#local-product-builds)). Verify their signatures, contents and the staged service self-test, and record their SHA-256 values.
    - On this workstation, uninstall the previous AIRK with its own uninstaller. The uninstall must succeed; a failure is a release blocker.
    - Run the guarded integrated suite (`scripts/integrated-suite`) from a disposable install of the candidate. It refuses the default installation by design.
    - Run the install-lifecycle and abrupt-kill recovery checks against the candidate runtime on Windows, in WSL and on Mac Neo: `scripts/check-service-install.py --runtime <runtime> --preserve-pair-metadata` and `scripts/check-publication-faults.py --binary <airksvc> --airkctl <airk> --preserve-pair-metadata --attempts 1`. Hosted release CI runs only the lexical indexing canary.
    - Tear the disposable install down, and confirm that the install slot, startup task and PATH are clean.
+   - Run `scripts/check-package-installs.py` for the three packages on an account that has no AIRK. It deletes the AIRK that it installs. Nothing else may install, repair or remove AIRK on that account during the run. See [scripts/README.md](scripts/README.md).
    - Reinstall the candidate for the maintainer, and reindex the evaluation project.
 5. **The maintainer's manual checks.** The maintainer works through the release's manual checklist on the installed candidate, for example `docs/campaigns/workbench-v2/ui-manual-verification-1.9.md`. Any failed item blocks the PR, unless the maintainer explicitly defers it as a known issue.
 
@@ -192,7 +195,8 @@ Restore the locked Admin and extension dependencies and run `npm run compile --p
 | Read-surface parity | Use the [per-surface selections](docs/product/interfaces/read-interface-parity.md#current-per-surface-selections) for CLI/session, MCP, Admin and Workbench |
 | Final workspace gate | `cargo clippy --workspace --all-targets --all-features --locked --timings -- -D warnings`, then `cargo test --workspace --all-features --locked --timings` |
 | Package tested native pair | `python scripts/package-native.py --target <native-target> --runtime-dir <tested-pair-dir> --output artifacts/<fresh-output>` |
-| Package compiled universal VSIX | `python scripts/package-extension.py --channel stable --output artifacts/<fresh-output>` |
+| Package the compiled base VSIX | `python scripts/package-extension.py --channel stable --output artifacts/<fresh-output>` |
+| Package one target's VSIX and ZIP locally | `python -B scripts/package-local.py --help` |
 | Repository / whitespace checks | `pwsh -NoProfile -File scripts/check-repo.ps1`; `git diff --check` |
 
 For a transport-parity failure on a retained 16-file Windows client fixture, the fixture owner may start its existing private installation and run

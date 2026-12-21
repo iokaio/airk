@@ -96,7 +96,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(text.index("if SkipPathAliasCheck or (Trim"),
                         text.index("Text := ProbeAlias(AliasFlags);"))
         prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
-        self.assertLess(prepare.index("if not LoadPlan"), prepare.index("AliasArguments := AliasFlags;"))
+        self.assertLess(prepare.index("Usable := LoadPlan"), prepare.index("AliasArguments := AliasFlags;"))
         self.assertIn("AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);", prepare)
         self.assertIn("ReviewArguments + AliasArguments", prepare)
 
@@ -161,7 +161,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then", text)
         self.assertIn("else if FirstFolder and ServiceReady then", text)
         self.assertIn("Add a folder to index in AIRK Management, then search it in the Workbench.", text)
-        self.assertIn("For VS Code, install the AIRK extension from the Marketplace.", text)
+        self.assertIn("For VS Code, add the AIRK extension. It reuses this installation.", text)
         self.assertIn("Open AIRK Management to add your first folder", text)
 
     def test_only_retained_trim_placement_reports_kept_indexes(self):
@@ -187,10 +187,14 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_failed_and_silent_finishes_do_not_launch_management(self):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("Result := FinalizationSucceeded and not FinalizationFailed and StartConfirmed;", text)
+        # `airk service repair` compares these with the installed release.
+        for line in ("VersionInfoVersion={#AirkVersion}", "VersionInfoProductName=AIRK Service",
+                     "VersionInfoProductTextVersion={#AirkVersion}"):
+            self.assertIn("\n" + line + "\n", text)
         self.assertIn("WizardForm.FinishedHeadingLabel.Caption := 'AIRK setup needs recovery';", text)
         self.assertIn("WizardForm.FinishedLabel.Caption := FinalizationError;", text)
         self.assertIn(
-            r'Filename: "{app}\bin\airk.exe"; Parameters: "open --page overview"; '
+            r'Filename: "{app}\bin\airk.exe"; Parameters: "open"; '
             'Description: "{code:ManagementLaunchDescription}"; Flags: postinstall nowait skipifsilent runhidden; '
             'Check: SetupSucceeded', text,
         )
@@ -308,7 +312,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("Setup will continue the previous AIRK operation using ", plan)
         start = text.index("function PrepareToInstall")
         prepare = text[start:text.index("\nend;", start)]
-        self.assertLess(prepare.index("if not LoadPlan(Text)"),
+        self.assertLess(prepare.index("Usable := LoadPlan(Text);"),
                         prepare.index("SetupOperation := RecoveryOperation;"))
         self.assertLess(prepare.index("SetupOperation := RecoveryOperation;"),
                         prepare.index("SetupOperation := WriteOperationAt(ReviewFolder"))
@@ -336,7 +340,10 @@ class ServiceInstallerSource(unittest.TestCase):
         prepare = text[start:text.index("\nend;", start)]
         ordinary = prepare.index("if not (FreshInstall and (PredecessorResetToken <> '')) and not PlacementRegistrationAllowed")
         reset = prepare.index("if (PredecessorResetToken <> '') and OriginalUninstallRegistrationPresent")
-        self.assertLess(ordinary, prepare.index("WriteOperationAt(ReviewFolder"))
+        # Another installer's finished work is settled before its registration can refuse this run.
+        self.assertLess(prepare.index("'--confirm-review'"), ordinary)
+        self.assertLess(ordinary, prepare.index("Admitted := True;", ordinary))
+        self.assertLess(ordinary, prepare.index("PrepareDefaultRoot;"))
         self.assertLess(prepare.index("'--retire-predecessor'"), reset)
         self.assertLess(reset, prepare.index("ReviewArguments + AliasArguments"))
         start = text.index("function PlacementRegistrationAllowed")
@@ -348,12 +355,14 @@ class ServiceInstallerSource(unittest.TestCase):
             self.assertIn(value, retired)
         self.assertIn("(GetArrayLength(Subkeys) <> 0) then Exit;", retired)
         match = prepare.index("if not RetiredRegistrationMatches")
-        self.assertLess(prepare.index("AcquireWrapperLease(PreflightImage(SetupOperation)", ordinary), match)
+        self.assertLess(prepare.index("AcquireWrapperLease(PreflightImage(SetupOperation)"), match)
         self.assertLess(prepare.index("ReviewOperation,\n        '--plan --managed-placement-review", ordinary), match)
         self.assertLess(match, prepare.index("if not DeleteRetiredRegistration"))
         self.assertIn("Result := RegDeleteKeyIncludingSubkeys(HKCU, AppKey);", retired)
         self.assertIn("'Inno Setup: App Path', RegisteredProgram", registration)
-        self.assertIn("ExpandConstant('{app}')", registration)
+        # {app} has no value yet while an interrupted replacement is being resumed.
+        self.assertIn("RemoveBackslashUnlessRoot(WizardDirValue)", registration)
+        self.assertNotIn("{app}", registration)
 
     def test_predecessor_reset_discloses_gui_choice_and_requires_exact_silent_consent(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -371,12 +380,15 @@ class ServiceInstallerSource(unittest.TestCase):
         prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
         consent = prepare.index("if NeedsAcknowledgement and not Acknowledged")
         retirement = prepare.index("'--retire-predecessor'")
-        self.assertLess(prepare.index("if not LoadPlan(Text)"), consent)
+        self.assertLess(prepare.index("Usable := LoadPlan(Text);"), consent)
         self.assertLess(consent, retirement)
         self.assertIn("predecessor_acknowledgement_required:", prepare)
         self.assertIn("FreshInstall and Acknowledged, FreshInstall, True", prepare)
         self.assertIn("if FreshInstall and (PredecessorResetToken <> '') then begin", prepare)
-        self.assertLess(retirement, prepare.index("AcquireWrapperLease", retirement))
+        lease = prepare.index("AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);\n    if RunSetup")
+        self.assertLess(consent, lease)
+        self.assertLess(lease, prepare.index("'--confirm-review'"))
+        self.assertLess(prepare.index("'--confirm-review'"), retirement)
         self.assertLess(retirement, prepare.index("ReviewArguments + AliasArguments"))
         self.assertIn("SetupFailure(SetupOperation);\n        Exit;", prepare)
 
@@ -389,7 +401,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(gui.index("Result := LoadPlan(Text);"), gui.index("DisclosureMemo.Text := Text;"))
         self.assertRegex(gui, r"except\s+MsgBox\(GetExceptionMessage, mbError, MB_OK\);\s+Result := False;")
         silent = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
-        self.assertLess(silent.index("if not LoadPlan(Text)"), silent.index("if NeedsAcknowledgement and not Acknowledged"))
+        self.assertLess(silent.index("Usable := LoadPlan(Text);"), silent.index("if NeedsAcknowledgement and not Acknowledged"))
         self.assertRegex(silent, r"except\s+Result := GetExceptionMessage;")
 
     def test_both_modes_show_the_native_refusal_and_uninstall_requires_native_cleanup(self):
@@ -399,7 +411,7 @@ class ServiceInstallerSource(unittest.TestCase):
         gui = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
         self.assertRegex(gui, r"if not Result then begin\s+MsgBox\(RecoveryDialogText\(Text")
         silent = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
-        self.assertRegex(silent, r"if not LoadPlan\(Text\) then begin\s+Result := Text;")
+        self.assertRegex(silent, r"Result := UnattendedRefusal\(Usable\);\s+if \(Result = ''\) and not Usable then Result := Text;\s+if Result <> '' then Exit;")
         uninstall = text[text.index("procedure CurUninstallStepChanged"):]
         cleanup = uninstall.index("if RunSetup(Image, Backup, '--finish-inno-removal') <> 0 then")
         failure = uninstall.index("RaiseException('AIRK Service program cleanup did not complete.", cleanup)
@@ -417,13 +429,42 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("ReviewedLocations := FullLocationsJson(ProgramDir, Data, State, Cache, Logs);", plan)
         self.assertNotIn("plan.json", plan)
         prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
-        self.assertLess(prepare.index("if not LoadPlan(Text)"), prepare.index("WriteOperationAt(ReviewFolder"))
+        self.assertLess(prepare.index("Usable := LoadPlan(Text);"), prepare.index("WriteOperationAt(ReviewFolder"))
         self.assertIn("if NeedsAcknowledgement and not Acknowledged then", prepare)
         self.assertIn("SetupOperation := WriteOperationAt(ReviewFolder + '\\operation.json', ReviewId,", prepare)
         self.assertIn("PlacementKind, ReviewedLocations, '{#AirkInventorySHA}', 'keep', ReviewCreated,", prepare)
         self.assertIn("FreshInstall and Acknowledged, FreshInstall, True, True);", prepare)
         self.assertLess(prepare.index("AcquireWrapperLease", prepare.index("WriteOperationAt(ReviewFolder")),
                         prepare.index("ReviewArguments + AliasArguments"))
+
+    def test_unattended_choices_are_checked_before_setup_writes_an_operation(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("InfoBeforeFile={#AirkGuide}", text)
+        plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
+        self.assertLess(plan.index("PlanAction := PlanScalar('action');"),
+                        plan.index("Result := not PlanFlag('has-location-problems')"))
+        prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        self.assertLess(prepare.index("Result := UnattendedRefusal(Usable);"), prepare.index("ConfigureRecovery;"))
+        self.assertLess(prepare.index("Result := UnattendedRefusal(Usable);"), prepare.index("WriteOperationAt("))
+        choices = text[text.index("procedure LoadUnattendedChoices"):text.index("procedure DeinitializeSetup")]
+        for refusal in ("Use /AIRKREVIEW and /AIRKAPPROVE with --silent.",
+                        "Choose /AIRKREVIEW=1 or /AIRKAPPROVE.",
+                        "/AIRKAPPROVE needs install, repair, upgrade, replace or resume.",
+                        "/AIRKRESULT needs an absolute path in an existing folder that is not a link.",
+                        "/AIRKRESULT needs a new file name. That name is already in use."):
+            self.assertIn("RaiseException('" + refusal + "')", choices)
+        recovery = text[text.index("procedure LoadRecovery"):text.index("function ShouldSkipPage")]
+        for name in ("/AIRKREVIEW", "/AIRKAPPROVE"):
+            self.assertIn("Pos('" + name, recovery)
+
+    def test_an_unchanged_run_removes_only_its_own_copies(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        finish = text[text.index("procedure FinishUnchanged"):text.index("function InstalledAlreadyText")]
+        self.assertEqual(re.findall(r"DelTree\(([^,]+),", finish), ["PrivateFolder", "ExpandConstant('{tmp}')"])
+        self.assertLess(finish.index("if not DeliverResult then"), finish.index("DelTree("))
+        self.assertLess(finish.index("DelTree(ExpandConstant"), finish.index("ExitProcess(Code);"))
+        reuse = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
+        self.assertRegex(reuse, r"if Result and \(RecoveryOperation = ''\) and \(PlanAction = 'reuse'\) and ChooseReuse then begin\s+LeaveUnchanged := True;")
 
     def test_silent_setup_leaves_interactive_plan_dialogs_to_interactive_runs(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -432,7 +473,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(page.index("if WizardSilent then Exit;"), page.index("MsgBox("))
         start = text.index("function PrepareToInstall")
         prepare = text[start:text.index("\nend;", start)]
-        self.assertRegex(prepare, r"if WizardSilent and \(RecoveryOperation = ''\) then begin\s+if not LoadPlan\(Text\)")
+        self.assertRegex(prepare, r"if WizardSilent and \(RecoveryOperation = ''\) then begin\s+Usable := LoadPlan\(Text\);")
 
     def test_leftovers_use_a_scrollable_summary_and_reachable_ok(self):
         text = SCRIPT.read_text(encoding="utf-8")

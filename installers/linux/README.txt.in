@@ -1,8 +1,8 @@
 AIRK Service @VERSION@ - Linux x86-64
 
 This package installs AIRK Service for your account: the airk service and the
-airk command-line client. It contains no VSIX and does not install or open
-VS Code; the VS Code extension is a separate download that connects to it.
+airk command-line client. It does not install or open VS Code. The VS Code
+package is separate and reuses this installation.
 
 This Linux package is unsigned. SHA256SUMS, the published release record and
 GitHub build provenance are integrity and provenance checks, not an OS code
@@ -56,8 +56,9 @@ command path. No shell startup file is edited.
 After installation, follow the command path printed by setup. Use
 airk service status to check the service. Run airk open to add a folder in
 AIRK Management. When your folder is indexed, go to it and run
-airk workbench --web to open the browser Workbench.
-For VS Code, install the AIRK extension from the Marketplace.
+airk open workbench to open Workbench.
+For VS Code, add the AIRK extension. It reuses this installation.
+GUIDE.txt covers an existing extension, repair, upgrades and the portable ZIP.
 
 To uninstall and remove the indexes, run:
 
@@ -69,6 +70,17 @@ not uninstall AIRK Service.
 
 Requirements: Linux x86-64, a POSIX shell and GNU coreutils/findutils.
 No Python, jq, network download or editor is required by this installer.
+
+A healthy copy of this version is reused, and nothing changes. Scripts can
+check first and then approve what the check offered:
+
+  ./install.sh --review --result "<absolute JSON path>"
+  ./install.sh --silent --approve upgrade --result "<absolute JSON path>"
+
+--approve takes install, repair, upgrade or replace. Setup stops when it would
+now do something else. Use --approve repair to place the files again.
+--result needs a new file name in an existing folder that only you can change.
+Exit status 13 means that setup finished but could not write that file.
 
 Headless --silent never reads stdin. If native setup fails, it exits nonzero
 and prints a persistent private recovery folder containing the original
@@ -82,5 +94,4 @@ Add --silent only when the original operation did not request consent. Do not
 supply new locations/options, edit the JSON or replace it with a new request.
 This also resumes an original native uninstall request retained by airk;
 completed native work is reconciled before remaining wrapper work runs.
-The portable CLI --resume command is reserved for portable setup requests.
 Unicode paths are accepted.

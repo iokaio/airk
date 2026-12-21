@@ -381,6 +381,7 @@ fn fresh_setup_alias_opt_out(installer: Installer, requested_by: &str, switch: &
         cli_alias: None,
         cli_alias_search_path: None,
         managed_placement: None,
+        wait_until: None,
     };
     let original = canonical(&f.operation);
     write(&request.operation, &original)?;
@@ -1103,6 +1104,78 @@ fn pointer_saved_resume_reseals_same_original_missing_custody_and_refuses_foreig
             .unwrap(),
         saved
     );
+    Ok(())
+}
+
+/// Both Unix wrappers ask for this result after their last step. Only the
+/// settled setup of this exact request has one.
+#[cfg(unix)]
+#[test]
+fn unix_setup_reports_completion_only_after_its_own_request_settled() -> Result<()> {
+    use super::super::{reuse, unix_removal_journey::with_pointer};
+    for (kind, action) in [
+        (OperationKind::Install, "install"),
+        (OperationKind::Repair, "repair"),
+    ] {
+        let mut f = fixture(kind == OperationKind::Install)?;
+        f.operation.kind = kind;
+        f.operation.options.login_startup = false;
+        f.operation.options.start = false;
+        let mut owner = admit(&f, kind == OperationKind::Install)?;
+        owner.ensure_roots()?;
+        owner.advance(Stage::Prepared)?;
+        files::write_record(
+            &owner.pinned_root("program")?.context("program root")?,
+            &f.candidate.record,
+        )?;
+        files::write_pointer(owner.authority(), &f.candidate.pointer)?;
+        owner.advance(Stage::PairPublished)?;
+        let folder = f.pointer.with_file_name("wrapper");
+        airk_ipc::endpoint::prepare_root(&folder)?;
+        let request = folder.join("operation-request.json");
+        write(&request, &canonical(&f.operation))?;
+        let report = || with_pointer(&f.pointer, || reuse::report(&request, false));
+        report().expect_err("an unsettled setup was reported complete");
+        assert!(!folder.join(reuse::RESULT_FILE).exists());
+
+        let mut receipt = failed_receipt(&f.operation);
+        receipt.failure = None;
+        receipt.closed = true;
+        receipt.steps = [
+            (SetupPhase::Placed, "verified"),
+            (SetupPhase::RecordWritten, "written"),
+            (SetupPhase::PointerWritten, "written"),
+            (SetupPhase::Complete, "closed"),
+        ]
+        .map(|(phase, outcome)| SetupStep {
+            phase,
+            outcome: outcome.into(),
+            at_unix_ms: f.operation.created_unix_ms,
+            detail: String::new(),
+        })
+        .to_vec();
+        files::write_receipt(
+            &owner.pinned_root("state")?.context("state root")?,
+            &receipt,
+        )?;
+        owner.settle(&receipt)?;
+        drop(owner);
+        // A resumed wrapper that has only this step left asks again.
+        for _ in 0..2 {
+            report()?;
+            let result: Value =
+                serde_json::from_slice(&fs::read(folder.join(reuse::RESULT_FILE))?)?;
+            assert_eq!(
+                (&result["state"], &result["action"]),
+                (&json!("complete"), &json!(action))
+            );
+            assert_eq!(result["installed"]["version"], f.candidate.record.version);
+        }
+        let mut other = f.operation.clone();
+        other.operation_id = Incarnation::from_bytes([0x57; 16]);
+        write(&request, &canonical(&other))?;
+        report().expect_err("another request was reported complete");
+    }
     Ok(())
 }
 
@@ -2238,7 +2311,7 @@ fn purge_accepts_a_retired_catalog_index_with_a_retained_exclusion() -> Result<(
     );
     assert!(
         initial.contains(&format!(
-            "airk library retire --index {index} --yes --confirm='External review fixture'",
+            "\nairk folder remove {index} --preview --json\nairk folder remove {index} --apply <request_id> --confirm='External review fixture'\n",
         )),
         "{initial}"
     );

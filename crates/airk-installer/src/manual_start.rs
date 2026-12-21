@@ -134,7 +134,7 @@ pub fn started(code: i32, stdout: &str, stderr: &str) -> Outcome {
     }
     Outcome {
         message: format!(
-            "The AIRK service did not start: {}\nIts logs: `airk service logs` (or `airk service logs --all`).",
+            "The AIRK service did not start: {}\nIts logs: `airk service logs`, or `airk service logs --export <file>` for all of them.",
             error_message(stderr).unwrap_or_else(|| stderr.trim().to_owned())
         ),
         code: 1,

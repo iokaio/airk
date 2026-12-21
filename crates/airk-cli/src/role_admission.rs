@@ -288,6 +288,7 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
             let mut review_prior = None;
             let mut review_operation = None;
             let mut initial_handoff = false;
+            let mut wait_until = None;
             let mut project_locations = false;
             let mut installed_program = None;
             let mut projection_directory = None;
@@ -423,6 +424,15 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                     Some("--initial-lease-handoff") if !initial_handoff => {
                         initial_handoff = true;
                     }
+                    Some("--wait-until") if wait_until.is_none() => {
+                        wait_until = Some(
+                            rest.next()
+                                .and_then(|arg| arg.to_str())
+                                .context("role_admission_refused: missing wait limit")?
+                                .parse()
+                                .context("role_admission_refused: invalid wait limit")?,
+                        );
+                    }
                     Some("--project-installed-locations") if !project_locations => {
                         project_locations = true;
                     }
@@ -447,6 +457,15 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                     Some("--prepare") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::Prepare);
                     }
+                    Some("--confirm-review") if mode.is_none() => {
+                        mode = Some(crate::setup_role::SetupMode::ConfirmReview);
+                    }
+                    Some("--report-complete") if mode.is_none() => {
+                        mode = Some(crate::setup_role::SetupMode::Report { failed: false });
+                    }
+                    Some("--report-failure") if mode.is_none() => {
+                        mode = Some(crate::setup_role::SetupMode::Report { failed: true });
+                    }
                     Some("--seal-inno") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::SealInno);
                     }
@@ -464,6 +483,16 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 "role_admission_refused: --wrapper-silent requires wrapper lease script"
             );
             let mode = mode.unwrap_or(crate::setup_role::SetupMode::Complete);
+            ensure!(
+                wait_until.is_none()
+                    || matches!(
+                        mode,
+                        crate::setup_role::SetupMode::ConfirmReview
+                            | crate::setup_role::SetupMode::RetirePredecessor
+                            | crate::setup_role::SetupMode::Prepare
+                    ),
+                "role_admission_refused: a wait limit requires a step that admits setup"
+            );
             let selects_alias = matches!(
                 cli_alias,
                 Some(
@@ -530,7 +559,12 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 } else if has_review_args {
                     ensure!(
                         !program_explicit
-                            && matches!(mode, SetupMode::Prepare | SetupMode::WrapperLease)
+                            && matches!(
+                                mode,
+                                SetupMode::Prepare
+                                    | SetupMode::ConfirmReview
+                                    | SetupMode::WrapperLease
+                            )
                             && initial_handoff == review_operation.is_some()
                             && (!initial_handoff || mode == SetupMode::Prepare),
                         "role_admission_refused: invalid initial placement arguments"
@@ -557,6 +591,10 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                     }))
                 } else {
                     ensure!(
+                        mode != SetupMode::ConfirmReview,
+                        "role_admission_refused: a review can only be confirmed with its values"
+                    );
+                    ensure!(
                         !program_explicit && base_count == 0,
                         "role_admission_refused: review values require native placement review"
                     );
@@ -576,6 +614,7 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 cli_alias,
                 cli_alias_search_path,
                 managed_placement,
+                wait_until,
             };
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             if let Some(root) = fixture_root {

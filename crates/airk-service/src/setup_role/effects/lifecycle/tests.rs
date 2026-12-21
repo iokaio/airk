@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The drain against a stand-in service that answers one control protocol and
-//! owns a real child process. Every wait is for a frame, a closed connection
-//! or a process exit.
+//! owns a real child process. Like the service, it writes its answer, closes the
+//! connection and waits for nothing more from that client. On Windows the
+//! client's end stays open while setup blocks its thread to see the process
+//! exit, because an asynchronous pipe closes only when its runtime runs again.
 use super::*;
 use airk_ipc::{endpoint, test_support::PrivateTempDir};
 use serde_json::{Value, json};
@@ -129,7 +131,13 @@ async fn serve(
             accepted = listener.accept() => accepted?,
             _ = &mut stopped => break false,
         };
-        let Some(request) = endpoint::read_message::<_, Value>(&mut stream, DEADLINE).await? else {
+        let request = tokio::select! {
+            // A request that has arrived counts, even when the test has ended.
+            biased;
+            request = endpoint::read_message::<_, Value>(&mut stream, DEADLINE) => request?,
+            _ = &mut stopped => break false,
+        };
+        let Some(request) = request else {
             continue;
         };
         let reply = service.reply(&request, child.id());
@@ -145,8 +153,6 @@ async fn serve(
             continue;
         }
         endpoint::write_message(&mut stream, &reply, DEADLINE).await?;
-        // The client closes after it has read the reply.
-        let _ = tokio::time::timeout(DEADLINE, stream.read(&mut [0; 1])).await?;
         if reply["status"] == "stopping" {
             break true;
         }

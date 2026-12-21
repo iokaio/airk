@@ -202,9 +202,11 @@ WantedBy=default.target
                 "</Settings>",
                 r#"<Actions Context="User"><Exec><Command>"#,
                 program,
-                "</Command><Arguments>__airk_role service-login --install-id ",
+                // AIRK 1.9 quotes every argument, as its real task shows.
+                "</Command><Arguments>&quot;__airk_role&quot; &quot;service-login&quot; ",
+                "&quot;--install-id&quot; &quot;",
                 install_id,
-                "</Arguments></Exec></Actions></Task>\n",
+                "&quot;</Arguments></Exec></Actions></Task>\n",
             ]
             .concat();
             self.with(|tasks| tasks.entries.insert(name.clone(), task.clone()));

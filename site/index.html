@@ -87,16 +87,16 @@
     <section class="downloads-section wrap section" id="downloads" aria-labelledby="downloads-title">
       <div class="section-heading">
         <div><p class="eyebrow">01 / Get AIRK</p><h2 id="downloads-title">Your workspace.<br>Your platform.</h2></div>
-        <p>Install AIRK Service on the machine that holds your source files, with an installer or as a copy-only portable archive. The VS Code extension is optional. Each file lists its size and SHA-256 from the release's build record.</p>
+        <p>Choose the VS Code package, the installer or the portable ZIP for the machine that holds your source files. Each file lists its size and SHA-256 from the release's build record.</p>
       </div>
       <!-- RELEASE_DOWNLOADS -->
       <div class="install-strip">
         <span class="step-label">Install AIRK</span>
-        <p>Run your platform's installer, or extract the portable archive and run its setup. Then create an index with <code>airk library setup</code> or the Index library in <code>airk open</code>, and open Workbench with <code>airk workbench</code>.</p>
+        <p>Run the installer, install the VS Code package and approve its setup, or extract the portable ZIP and run its launcher. Then add a folder with <code>airk folder add</code> or in <code>airk open</code>, and open Workbench with <code>airk open workbench</code>.</p>
         <a href="https://github.com/iokaio/airk/blob/main/docs/product/setup/service-installation.md">Installation guide <span aria-hidden="true">↗</span></a>
       </div>
       <p class="download-footnote">Using SSH, WSL or a development container? Choose the package for the host holding your source files. Each installer's build and signing record states how it was signed. Linux packages are unsigned. The release workflow signs and notarizes macOS installers for Apple silicon and Intel. Verify the release checksums before installation.</p>
-      <p class="download-footnote">To install the universal VSIX manually, open <strong>Extensions → … → Install from VSIX…</strong> in VS Code and choose the downloaded file. You can also get the <a href="https://marketplace.visualstudio.com/items?itemName=iokaio.airk">AIRK extension from the Visual Studio Marketplace</a>.</p>
+      <p class="download-footnote">You can also get the <a href="https://marketplace.visualstudio.com/items?itemName=iokaio.airk">AIRK extension from the Visual Studio Marketplace</a>.</p>
       <p class="product-help"><a href="/help/html.index/">Open AIRK Product Help</a> for the service, CLI, Workbench, agents and VS Code.</p>
     </section>
     <section class="workflow-section" id="how-it-works" aria-labelledby="workflow-title">
@@ -107,8 +107,8 @@
         </div>
         <ol class="workflow-steps">
           <li><span class="step-number">1</span><h3>Index your source folders</h3><p>Install AIRK, then review the folders and indexing choices in the Index library. AIRK reads saved files and never changes them. Check readiness and any extraction failures before relying on results.</p></li>
-          <li><span class="step-number">2</span><h3>Search and choose evidence</h3><p>Open Workbench with <code>airk workbench</code>, <code>airk workbench --web</code> or <strong>AIRK: Open Workbench</strong> in VS Code. Search, open citations and pick the passages that matter.</p></li>
-          <li><span class="step-number">3</span><h3>Send, review and record</h3><p>Send the previewed evidence to your chosen agent, or connect an agent over MCP with <code>airk agents connect</code>. Save the outcome with its citations so the next person can reopen it.</p></li>
+          <li><span class="step-number">2</span><h3>Search and choose evidence</h3><p>Open Workbench with <code>airk open workbench</code> or <strong>AIRK: Open Workbench</strong> in VS Code. Search, open citations and pick the passages that matter.</p></li>
+          <li><span class="step-number">3</span><h3>Send, review and record</h3><p>Send the previewed evidence to your chosen agent, or connect an agent over MCP with <code>airk mcp connect</code>. Save the outcome with its citations so the next person can reopen it.</p></li>
         </ol>
         <p class="privacy-note">AIRK runs locally without a service account or API key. Your chosen agent controls whether it sends the evidence you give it to its model provider.</p>
       </div>

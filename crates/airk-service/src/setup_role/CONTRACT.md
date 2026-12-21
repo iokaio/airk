@@ -243,6 +243,62 @@ nonempty directories. Directory opens refuse reparse points.
 This section applies when the installed record names this build's state
 identity. Any other identity is a [replacement source](#managed-state-generations).
 
+#### Reuse, repair and the installer result (1.10.0)
+
+`--plan` for a managed installation chooses exactly one action:
+
+| Action | When |
+|---|---|
+| `install` | No managed installation exists |
+| `reuse` | The same release is installed, settled and healthy |
+| `repair` | The same release is installed and one of its checks fails |
+| `upgrade` | The installed release is older and has the current state identity |
+| `replace` | The installed state identity differs, so the program is replaced and storage starts fresh |
+
+A newer installed release has no action: setup refuses with
+`in_place_downgrade_refused`. Reuse has one definition, `reuse::verify_healthy`.
+It needs a settled setup, the current state identity, the same version and
+target, the payload inventory that the completed setup approved, finalized Inno
+custody on Windows, every payload file at its listed length and digest, and
+the recorded signature on both executables. A different build of the same
+version is not reused. The error names the first difference, which becomes the
+repair reason. The check reads only.
+
+The choice is a review. `--plan` still consumes nothing, and a caller that wants
+the files placed again can ask for repair although reuse is offered.
+
+`--prepare` rechecks under the setup lock. When the installed record changed
+since the review and the installation is now a healthy copy of this package,
+another installer finished first. Setup then stops with `setup_already_current`,
+publishes `reuse` with the winner's recorded locations and places nothing. This
+decision is made once, under the wrapper lease and the setup lock, before the
+stale-review refusal. Both waits share one budget of five seconds. It starts with
+the wait of the outer wrapper, which passes its end as `--wait-until` in Unix
+milliseconds to `--confirm-review`, `--retire-predecessor` and `--prepare`. After
+that time these steps take the setup lock without waiting. A setup that
+is not settled is never reported as `reuse`. A changed installation that is not
+healthy takes the ordinary review checks and is never reused.
+
+Each run writes `installer-result.json` (`airk-installer-result/1`) beside its
+operation. This file is the machine-readable outcome for the VS Code extension
+and `airk service repair`. Wrappers copy it and never compose or change it.
+
+| `state` | Written by | Fields besides `schema` and `package_version` |
+|---|---|---|
+| `reviewed` | `--plan`, the `setup_already_current` stop and Windows resume discovery | `action`, `locations`, `installed`, `damage`, `blockers`, `needs_acknowledgement`, `summary` |
+| `complete` | `--report-complete`, after the wrapper's last platform step | `action`, `locations`, `installed` |
+| `failed` | Any refused or interrupted plan or placement of a managed installer, and `--report-failure` when a wrapper step fails | `code`, `message` |
+
+`installed` holds `version`, `program`, `service`, `cli` and `shortcut`, or
+null. `action` also has the value `resume` when Windows finds this package's
+own unfinished setup. A placing run withdraws an older result only when its exact
+request owns setup, and only this user's own file in that slot. A refused or
+invalid operation never removes a result. `--report-complete` first confirms the settled receipt and
+the installed pair. A resumed operation publishes a new result, also when only
+its outer steps were left. The result is information only. No setup, removal or
+recovery decision reads it, and it grants no authority. Removals write none.
+`plan-action.txt` holds the action for the wrappers.
+
 Native setup checks the current state identity, saved registry and catalog
 capabilities, and retained index formats using the store's read-only
 publication readers. The store checks live catalog indexes and registered
@@ -1326,7 +1382,7 @@ missing file means that nothing is recorded.
 
 **Settling.** Whoever finishes the installation settles the record after the
 new pair is published: the same operation, a resume, a later package that took
-over, `airk service login install` or `uninstall`, or removal.
+over, `airk service settings --login on` or `off`, or removal.
 `ServiceManager::settle_login` proves both entries again just before the first
 change:
 
@@ -1346,7 +1402,7 @@ nor looks for an orphaned entry. A `carried_over` record is cleared at once; any
 other stays until the operation closes, so a package that takes over before
 then settles it the same way. A failure keeps the record, closes with
 `login_startup_failed` and says to run the installer again. A later request
-through `airk service login` is the user's own and works as usual.
+through `airk service settings --login` is the user's own and works as usual.
 
 **Clearing.** `forget_login_choice` removes the file only if it reads, at that
 moment, as a valid record of this installation. Any other file in its place
@@ -1358,7 +1414,7 @@ stays byte for byte and changes no entry:
   own proven entry. Without the record it does not know the earlier entry, so
   the leftover says to check the sign-in settings. A purge the user asked for
   still removes the whole state folder except `setup`.
-- `airk service login install` and `uninstall` refuse with
+- `airk service settings --login on` and `off` refuse with
   `login_startup_failed`, name the file, and ask the user to move it to another
   folder and run the command again.
 
@@ -1368,8 +1424,8 @@ which the switch writes before it creates the unit or task. With a valid
 receipt, settling accepts the finished registration, or takes back the exact
 definition that is not enabled and continues. Without one, or when the receipt,
 the definition or the entry differs, the name is occupied. An interruption
-therefore leaves at most one AIRK entry. Uninstall and `airk service login
-uninstall` follow the same proof, settle the record as off and remove a proven
+therefore leaves at most one AIRK entry. Uninstall and `airk service
+settings --login off` follow the same proof, settle the record as off and remove a proven
 earlier entry.
 
 Before an uninstall stops the service, `preflight_uninstall` checks the sign-in

@@ -157,7 +157,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     (root / 'native.sh').chmod(0o700)
                     text=wrapper_source(wrapper)
                     original='/private/original request é/operation-request.json'
-                    script='set -eu\nwork="$CASE_ROOT"\nimage="$CASE_ROOT/native.sh"\nunattended='+('true' if silent else 'false')+'\ninvoking_path="/original path:/bin"\npackage_dir="/verified original"\ninstaller_dir="/verified original"\nfail() { exit 81; }\n'+function(text,'lease_wrapper')+'\nlease_wrapper "'+original+'"\nexit 91\n'
+                    script='set -eu\nwork="$CASE_ROOT"\nimage="$CASE_ROOT/native.sh"\nunattended='+('true' if silent else 'false')+'\ninvoking_path="/original path:/bin"\nresume=yes\npackage_dir="/verified original"\ninstaller_dir="/verified original"\nfail() { exit 81; }\n'+function(text,'hand_over')+'\n'+function(text,'lease_wrapper')+'\nlease_wrapper "'+original+'"\nexit 91\n'
                     (root / 'case.sh').write_text(script,encoding='utf-8',newline='')
                     result=subprocess.run([installer_shell(self, wrapper),(root / 'case.sh').as_posix()],env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
                     self.assertEqual(result.returncode,0,result.stderr.decode('utf-8','replace'))
@@ -233,7 +233,7 @@ class ShellOriginalRecovery(unittest.TestCase):
                     start=text.index('recovery_field() {')
                     end=text.index('\nsupport=',start) if 'macos' in wrapper else text.index('\nd_program=',start)
                     refusal = function(text, 'fail') if 'macos' in wrapper else 'fail() { echo "$*" >&2; exit 1; }'
-                    script='set -eu\ninitial_handoff=false\n'+refusal+'\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninvoking_path=/usr/bin\ninventory_sha256='+'5'*64+'\n'+text[start:end]+'\nexit 91\n'
+                    script='set -eu\ninitial_handoff=false\nresult_path=\n'+refusal+'\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninvoking_path=/usr/bin\ninventory_sha256='+'5'*64+'\n'+text[start:end]+'\nexit 91\n'
                     (root / 'case.sh').write_text(script,encoding='utf-8',newline='')
                     result=subprocess.run([installer_shell(self, wrapper),(root / 'case.sh').as_posix()],cwd=root,env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
                     success = b'Original native removal completed; retained diagnostics are preserved.'
@@ -309,9 +309,13 @@ class ShellFinish(unittest.TestCase):
                 self.assertIn("(defaults below)", readme)
                 self.assertIn(
                     "When your folder is indexed, go to it and run "
-                    "airk workbench --web to open the browser Workbench.",
+                    "airk open workbench to open Workbench.",
                     " ".join(readme.split()),
                 )
+                self.assertIn("GUIDE.txt covers an existing extension", readme)
+                for option in ("--review", "--approve", "--result"):
+                    self.assertIn(option, readme)
+                self.assertNotIn("portable CLI --resume", readme)
                 self.assertIn("airk service uninstall --yes --purge-indexes", readme)
                 self.assertIn("upgrade in place", readme)
                 self.assertIn("keeps the indexes and settings", readme)
@@ -345,9 +349,10 @@ class ShellFinish(unittest.TestCase):
             version = "AIRK Service 1.9.1 is installed.\n"
             workbench = (
                 "Next: run airk open to add your first folder in AIRK Management.\n"
-                "When your folder is indexed, go to it and run airk workbench --web to open the browser Workbench.\n"
+                "When your folder is indexed, go to it and run airk open workbench to open Workbench.\n"
             )
-            vscode = "For VS Code, install the AIRK extension from the Marketplace.\n"
+            vscode = ("For VS Code, add the AIRK extension. It reuses this installation. "
+                      "See GUIDE.txt in this package.\n")
             cases = [
                 ("fresh link on PATH", link_path + "/airk", link_path, "true",
                  version + f"Command link: {link_path}/airk\n\n" + workbench + vscode),
@@ -357,15 +362,15 @@ class ShellFinish(unittest.TestCase):
                  + "\nAdd the folder that holds airk to PATH for this shell:\n"
                  + f"""  export PATH='{program_path}':"$PATH"\n"""
                  + f"\nNext: add your first folder in AIRK Management:\n  '{cli_path}' open\n"
-                 + "When your folder is indexed, go to it and open the browser Workbench:\n"
-                 + f"  '{cli_path}' workbench --web\n" + vscode),
+                 + "When your folder is indexed, go to it and open Workbench:\n"
+                 + f"  '{cli_path}' open workbench\n" + vscode),
                 ("link outside PATH", link_path + "/airk", "/bin", "true",
                  version + f"Command link: {link_path}/airk\n"
                  + "\nAdd the command link folder to PATH for this shell:\n"
                  + f"""  export PATH='{link_path}':"$PATH"\n"""
                  + f"\nNext: add your first folder in AIRK Management:\n  '{cli_path}' open\n"
-                 + "When your folder is indexed, go to it and open the browser Workbench:\n"
-                 + f"  '{cli_path}' workbench --web\n" + vscode),
+                 + "When your folder is indexed, go to it and open Workbench:\n"
+                 + f"  '{cli_path}' open workbench\n" + vscode),
                 ("start skipped", "", program_path, "false", version + "airk is already on PATH.\n"
                  + "\nStart AIRK Service with airk service start.\n\n" + workbench + vscode),
             ]
@@ -467,9 +472,11 @@ class ShellFinish(unittest.TestCase):
             source = (ROOT / wrapper).read_bytes()
             handoff = ["--resume", "/missing", "--initial-lease-handoff",
                        "--review-operation-sha256", "5a" * 32,
-                       "--review-prior-record-sha256", "none"]
+                       "--review-prior-record-sha256", "none", "--wait-until", "9000"]
             cases = [
                 (["--review-transition", "fresh"], b"require the native initial lease handoff"),
+                (["--wait-until", "9000"], b"require the native initial lease handoff"),
+                (handoff[:-2] + ["--review-transition", "fresh"], b"incomplete native initial placement handoff"),
                 (handoff + ["--review-transition", "fresh"], b"incomplete native reviewed placement bases"),
                 (handoff + ["--review-transition", "predecessor_replacement"],
                  b"incomplete native reviewed placement bases"),
@@ -546,7 +553,7 @@ class ShellFinish(unittest.TestCase):
                 locations.update({role: f"{bases[role]}/trim/{install_id}/{suffix}"
                                   for role, suffix in suffixes.items()})
                 fields = {
-                    "kind": "upgrade", "transition": "predecessor_replacement",
+                    "kind": "upgrade", "action": "replace", "transition": "predecessor_replacement",
                     "install-id": install_id, "prior-record-sha256": "3c" * 32,
                     "has-location-problems": "false", "has-blockers": "false",
                     "needs-predecessor-acknowledgement": "false",
@@ -577,7 +584,8 @@ class ShellFinish(unittest.TestCase):
                 source = wrapper_source(wrapper)
                 shell = installer_shell(self, wrapper)
                 helpers = "\n".join(function(source, name) for name in (
-                    "json_path", "write_operation", "read_plan_field", "read_placement_review",
+                    "json_path", "write_operation", "read_plan_field", "hand_over",
+                    "keep_installation", "settle_action", "read_placement_review",
                     "run_placement_review", "lease_wrapper", "run_initial_prepare",
                 ))
                 script = (
@@ -588,6 +596,7 @@ class ShellFinish(unittest.TestCase):
                     'sequence=0; program=/probe; data=/probe; state=/probe; cache=/probe; logs=/probe\n'
                     'program_explicit=false; review_data_base=; review_state_base=; review_cache_base=; review_logs_base=\n'
                     'unattended=true; invoking_path="/foreign path:/bin"\n'
+                    'review_only=false; approved_action=replace; resume=; interactive=false\n'
                     + helpers + '\n'
                     'write_operation install false false false preview\n'
                     'run_placement_review\n'
@@ -631,18 +640,131 @@ class ShellFinish(unittest.TestCase):
                         + function(source, "run_initial_prepare") + "\nrun_initial_prepare\n"
                     ).encode(),
                     env={**os.environ, "CASE_ROOT": root.as_posix(), "ORIGINAL": operation,
-                         "review_operation_digest": digest, "review_transition": "predecessor_replacement",
+                         "wait_until": "9000", "review_operation_digest": digest, "review_transition": "predecessor_replacement",
                          "review_prior": "3c" * 32, **{f"review_{role}_base": base for role, base in bases.items()}},
                 )
                 self.assertEqual(observed.returncode, 0, observed.stderr.decode("utf-8", "replace"))
                 prepare = (root / "argv---prepare").read_bytes().decode().split("\0")[:-1]
                 self.assertEqual(prepare, [
-                    "__airk_role", "setup", "--operation", operation, "--prepare",
+                    "__airk_role", "setup", "--operation", operation, "--prepare", "--wait-until", "9000",
                     "--initial-lease-handoff", "--review-operation-sha256", digest,
                     "--review-transition", "predecessor_replacement", "--review-prior-record-sha256", "3c" * 32,
                     *[token for role, base in bases.items() for token in (f"--review-{role}-base", base)],
                 ])
                 self.assertEqual((root / "operation-1/operation-request.json").read_bytes(), raw)
+
+    def settled(self, wrapper, *, action, approved="", review=False, reply=None, blockers="false"):
+        """Run the real review reader against one native plan and report what it did."""
+        source = wrapper_source(wrapper)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "work/operation-1"
+            folder.mkdir(parents=True)
+            operation_id = "0e" * 16
+            fields = {
+                "operation-id": operation_id, "action": action, "has-location-problems": "false",
+                "has-blockers": blockers, "kind": "repair" if action == "reuse" else "upgrade",
+                "transition": "retain_trim", "prior-record-sha256": "3c" * 32,
+                "needs-predecessor-acknowledgement": "false",
+            }
+            fields.update({f"location-{role}": f"/installed/{role}"
+                           for role in ("program", "data", "state", "cache", "logs")})
+            for name, value in fields.items():
+                (folder / f"plan-{name}.txt").write_bytes((value + "\n").encode())
+            native = json.dumps({"schema": "airk-installer-result/1", "action": action}).encode()
+            (folder / "installer-result.json").write_bytes(native)
+            helpers = "\n".join(function(source, name) for name in (
+                "read_plan_field", "publish_result", "finish_run", "keep_installation",
+                "settle_action", "read_placement_review",
+            ))
+            script = (
+                "set -eu\n"
+                'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
+                f"work=$1/work; folder=$work/operation-1; result_path=$1/result.json; id={operation_id}\n"
+                f"version=1.10.0; review_only={'true' if review else 'false'}; approved_action={approved}\n"
+                f"interactive={'false' if reply is None else 'true'}\n"
+                + helpers + '\nrun_state=review\ntrap finish_run EXIT\nread_placement_review\n'
+                'printf "%s\\n" "continue $setup_kind"\nexit 7\n'
+            )
+            (root / "case.sh").write_text(script, encoding="utf-8", newline="")
+            observed = subprocess.run(
+                [installer_shell(self, wrapper), (root / "case.sh").as_posix(), root.as_posix()],
+                input=(reply or "").encode(), capture_output=True, timeout=20,
+            )
+            self.assertEqual((root / "result.json").read_bytes(), native)
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["case.sh", "result.json"],
+                             "a review leaves only the requested result")
+            return observed.returncode, observed.stdout.decode(), observed.stderr.decode()
+
+    def test_a_reviewed_action_is_the_only_action_setup_takes(self):
+        kept = ("AIRK Service 1.10.0 is already installed in /installed/program and passed its check. "
+                "Nothing was changed.\n")
+        prompt = 'Press Enter to reuse this installation, or type "repair" to place its files again: '
+        cases = [
+            ("unattended reuse", dict(action="reuse"), (0, kept, "")),
+            ("interactive reuse", dict(action="reuse", reply="\n"), (0, kept, prompt)),
+            ("interactive repair", dict(action="reuse", reply="repair\n"), (7, "continue repair\n", prompt)),
+            ("approved repair of a healthy copy", dict(action="reuse", approved="repair"),
+             (7, "continue repair\n", "")),
+            ("approved upgrade that another setup finished", dict(action="reuse", approved="upgrade"),
+             (0, kept, "")),
+            ("approved action unchanged", dict(action="upgrade", approved="upgrade"),
+             (7, "continue upgrade\n", "")),
+            ("approved action changed", dict(action="replace", approved="upgrade"),
+             (83, "", "setup_action_changed: you approved upgrade, but setup now offers replace. "
+                      "Review setup again.\n")),
+            ("no choice made", dict(action="upgrade"), (7, "continue upgrade\n", "")),
+            ("review only", dict(action="upgrade", review=True),
+             (0, "Review finished. Nothing was changed.\n", "")),
+            ("review reports blockers instead of failing", dict(action="upgrade", review=True, blockers="true"),
+             (0, "Review finished. Nothing was changed.\n", "")),
+            ("a damaged setup with blockers is not reused", dict(action="reuse", blockers="true"),
+             (83, "", "resolve the native setup blockers before installation (see above).\n")),
+            ("blocked setup", dict(action="upgrade", approved="upgrade", blockers="true"),
+             (83, "", "resolve the native setup blockers before installation (see above).\n")),
+            ("unknown native action", dict(action="downgrade"), (83, "", "invalid native setup action.\n")),
+        ]
+        for wrapper in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
+            for label, options, expected in cases:
+                with self.subTest(wrapper=wrapper, case=label):
+                    self.assertEqual(self.settled(wrapper, **options), expected)
+
+    def test_an_installation_finished_by_another_installer_is_success_only_for_its_own_code(self):
+        helper = function(wrapper_source("installers/linux/install.sh.in"), "finished_by_another")
+        shell = installer_shell(self, "installers/linux/install.sh.in")
+        cases = [
+            ("setup_already_current: AIRK 1.10.0 was installed by another setup.\n", 0,
+             "AIRK 1.10.0 was installed by another setup.\n"),
+            ("setup_lock_busy: setup_already_current: no\n", 1, ""),
+            ("", 1, ""),
+        ]
+        for diagnostic, code, output in cases:
+            with self.subTest(diagnostic=diagnostic), tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "error.txt").write_text(diagnostic, encoding="utf-8", newline="\n")
+                observed = subprocess.run(
+                    [shell, "-s", "--", Path(directory).as_posix()],
+                    input="folder=$1\n" + helper + "\nfinished_by_another\n",
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual((observed.returncode, observed.stdout), (code, output))
+
+    def test_review_and_approval_options_refuse_ambiguous_requests(self):
+        cases = [
+            (["--review", "--approve", "repair"], b"choose --review or --approve"),
+            (["--approve", "repair", "--approve", "upgrade"], b"approve one setup action"),
+            (["--approve", "reuse"], b"--approve needs install, repair, upgrade or replace"),
+            (["--approve"], b"--approve needs install, repair, upgrade or replace"),
+            (["--result", "relative.json"], b"--result needs an absolute file path"),
+            (["--result", "/one", "--result", "/two"], b"choose one result file"),
+        ]
+        for wrapper in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
+            source = wrapper_source(wrapper).encode()
+            for arguments, message in cases:
+                with self.subTest(wrapper=wrapper, arguments=arguments):
+                    result = subprocess.run([installer_shell(self, wrapper), "-s", "--", *arguments],
+                                            input=source, capture_output=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
 
     def test_resumed_replacement_keeps_the_original_start_choice(self):
         finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
@@ -683,7 +805,8 @@ class ShellFinish(unittest.TestCase):
                         "set -eu\n"
                         'fail() { printf "%s\\n" "$*" >&2; exit 83; }\n'
                         'work="$CASE_ROOT"; resume="$CASE_ROOT/operation-request.json"; image=native; initial_handoff=false\n'
-                        "native() { cat \"$CASE_ROOT/$6\"; }\n"
+                        "native() { if [ \"$5\" = --report-complete ]; then : > \"$CASE_ROOT/reported\"; "
+                        "else cat \"$CASE_ROOT/$6\"; fi; }\n"
                         'version=1.9.1; start=true; unattended=true; interactive=false; invoking_path=$CASE_PATH\n'
                         f"inventory_sha256={'5' * 64}; airkctl_relative=AIRK.app/Contents/MacOS/airk\n"
                         + projection
@@ -696,6 +819,7 @@ class ShellFinish(unittest.TestCase):
                              "CASE_PATH": f"{program}/{client.rsplit('/', 1)[0]}" if on_path else "/bin"},
                     )
                     self.assertEqual(observed.returncode, 0, observed.stderr)
+                    self.assertTrue((root / "reported").exists(), "a resume that finishes outer work reports it")
                     quoted = program.replace("'", "'\\''")
                     command = "airk" if on_path else f"'{quoted}/{client}'"
                     first = f"First run {command} service start to start AIRK Service.\n"

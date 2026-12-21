@@ -26,6 +26,14 @@ pub(super) fn pointer() -> Option<PathBuf> {
     TEST_POINTER.with_borrow(Option::clone)
 }
 
+/// Run `check` with this fixture pointer instead of the account's.
+pub(super) fn with_pointer<T>(pointer: &Path, check: impl FnOnce() -> T) -> T {
+    TEST_POINTER.with_borrow_mut(|selected| *selected = Some(pointer.to_owned()));
+    let checked = check();
+    TEST_POINTER.with_borrow_mut(|selected| *selected = None);
+    checked
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn verify_signature(
     images: &[&Path],
@@ -63,6 +71,7 @@ async fn remove_from_exact_fixture_request() -> Result<()> {
         cli_alias: None,
         cli_alias_search_path: None,
         managed_placement: None,
+        wait_until: None,
     })
     .await;
     TEST_POINTER.with_borrow_mut(|pointer| *pointer = None);
@@ -404,6 +413,7 @@ esac
         cli_alias: None,
         cli_alias_search_path: None,
         managed_placement: None,
+        wait_until: None,
     };
     TEST_POINTER.with_borrow_mut(|tested| *tested = Some(fixture.pointer.clone()));
     let result = async {

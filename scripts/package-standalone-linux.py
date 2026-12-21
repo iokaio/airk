@@ -39,6 +39,16 @@ def load_native():
 
 
 native = load_native()
+_GUIDE = importlib.util.spec_from_file_location("airk_standalone_guide", ROOT / "scripts/install_guide.py")
+guide = importlib.util.module_from_spec(_GUIDE)
+_GUIDE.loader.exec_module(guide)
+
+
+def wrapper_files(values):
+    """The installer script and its two text files, rendered from their one source."""
+    return {"install.sh": render_template("install.sh.in", values).encode("utf-8"),
+            "README.txt": render_template("README.txt.in", values).encode("utf-8"),
+            "GUIDE.txt": guide.plain(values["VERSION"]).encode("utf-8")}
 
 
 def split_receipts():
@@ -218,6 +228,18 @@ def layout_names(files, os_name="linux"):
     return mapping
 
 
+def service_roster(payload, files, os_name):
+    """The `payload/` files of an installer, which must be exactly the validated pair `files`.
+    Returns them with the names that a packager adds: its own inventory and, on Windows, the
+    Inno Setup license."""
+    expected = {"payload/" + placed: files[name] for placed, name in layout_names(files, os_name).items()}
+    added = {"payload/payload-inventory.json", *(("payload/notices/inno-setup/LICENSE.txt",) if os_name == "windows" else ())}
+    service = {path: value for path, value in payload.items() if path.startswith("payload/")}
+    if {path: value for path, value in service.items() if path not in added} != expected:
+        raise ValueError("Standalone installer contains a different native runtime")
+    return service, added
+
+
 def service_layout(runtime, files, layout):
     """The section 9.5 program layout from a validated split runtime; returns layout path -> runtime name.
     The original C7 receipts stay outside the service/ directory."""
@@ -283,7 +305,7 @@ def stage_service(runtime, files, receipt, stage):
 def package_candidate(native_directory, output):
     templates = ROOT / "installers/linux"
     source_paths = (Path(__file__).resolve(), templates / "install.sh.in", templates / "README.txt.in",
-                    ROOT / "installers/unix-finish.sh.in")
+                    ROOT / "installers/unix-finish.sh.in", Path(guide.__file__).resolve(), *guide.paths())
     installer_sources = {path.relative_to(ROOT).as_posix(): native.sha256(path) for path in source_paths}
     receipt, archive = candidate(native_directory)
     output = Path(output).resolve()
@@ -307,8 +329,8 @@ def package_service(receipt, archive, native_directory, output, stage, publish, 
               "PAYLOAD_FILE_COUNT": count, "PAYLOAD_SUMS_SHA256": native.sha256(stage / "payload.sha256"),
               "INVENTORY_SHA256": native.sha256(stage / "payload/payload-inventory.json"),
               "AIRK_SHA256": inventory["files"]["service/airksvc"]["sha256"]}
-    (stage / "install.sh").write_text(render_template("install.sh.in", values), encoding="utf-8", newline="\n")
-    (stage / "README.txt").write_text(render_template("README.txt.in", values), encoding="utf-8", newline="\n")
+    for name, data in wrapper_files(values).items():
+        (stage / name).write_bytes(data)
     (stage / "install.sh").chmod(0o755)
     payload = native.inventory(stage)
     artifact = publish / archive_name

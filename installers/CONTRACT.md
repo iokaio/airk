@@ -12,6 +12,102 @@ Windows uses Inno Setup GetCustomSetupExitCode for sticky post-install failure; 
 
 After native completion and the PATH update, Windows invokes the native `--seal-inno` mode with the retained original operation request. Core's `airk-inno-handoff/1` binds the current I4 identities and both uninstaller EXE and DAT bytes; an EXE signature alone does not bind the compiled Pascal script. A seal failure is a finalization failure with exit 11. Inno 6.7.1 saves and closes its uninstall log before `ssPostInstall`; the compiled inert wrapper test compares both files at that event, `ssDone` and process exit. The native helper owns receipt validation and serialization; Pascal does not mirror its schema.
 
+## Three packages for each target (1.10.0)
+
+Each of the four targets ships a VSIX, a standalone installer and a portable ZIP.
+Each package works offline and needs nothing from the other two. They are built in this order,
+and each step reads the bytes that the step before it verified:
+
+1. One matched, verified `airksvc` and `airk` pair.
+2. The standalone installer that places that pair.
+3. The target VSIX: the tested base extension plus exactly three files under
+   `extension/installer/`. These are the installer from step 2, `setup.json` and
+   `guide.md`. Nothing in the VSIX is executable until the extension copies the
+   installer out.
+4. The portable ZIP: the same pair under `runtime/`, the launcher, the root
+   manual and a copy of the VSIX from step 3.
+
+The names have one owner, `scripts/standalone-installer-contract.py`. A
+release has all twelve packages or none: assembly refuses a set with a missing,
+changed or unverified package. Each package manifest records its size.
+`setup.json` (`airk-extension-setup/1`) names the version, commit, channel,
+platform, installer file with its size, digest and signer, the pair's two
+digests and the headless arguments. The extension must compare the
+installer with it before every start.
+
+`installers/guide/` is the one source of the installation and upgrade text.
+`scripts/install_guide.py` writes it as `guide.md` in the VSIX, `GUIDE.txt` in
+the Linux and macOS installers, the information page in Windows Setup, and
+`README.txt` and `manual.html` in the ZIP. Validators refuse a VSIX or ZIP
+whose text differs from that source.
+
+## Review, approval and result
+
+The extension and `airk service repair` drive the same installers as a person.
+Setup owns the decision; the caller shows it and passes back what the user
+approved. [Actions and result file](../crates/airk-service/src/setup_role/CONTRACT.md#reuse-repair-and-the-installer-result-1100)
+
+| Purpose | Windows, with `--silent` | Linux and macOS |
+| --- | --- | --- |
+| Review and change nothing | `/AIRKREVIEW=1` | `--review` |
+| Approve one reviewed action | `/AIRKAPPROVE=<action>` | `--approve <action>` |
+| Copy the native result to a file | `/AIRKRESULT=<absolute file>` | `--result <absolute file>` |
+
+- Review and approval exclude each other. An approval that no longer matches
+  what setup offers stops with `setup_action_changed` before placement.
+- Without an approval, an unattended run over a healthy copy of the same
+  release changes nothing and exits 0. `repair` can be approved for a healthy
+  copy, and then the files are placed again.
+- Approving an action does not acknowledge a reset. A run that removes an
+  earlier installation still needs its own acknowledgement option.
+- The result goes to a new file. Setup refuses an occupied name, a link and, on
+  Linux and macOS, a folder that belongs to another user or that others can
+  change. It refuses before it starts anything.
+- `complete` appears after the last required platform step, which includes the
+  service start and, on Windows, the sealed uninstaller. If a later step fails,
+  the result is `failed`.
+- Exit 13 means that setup itself finished, but the requested result could not
+  be written. The message says so. Do not run setup again for it.
+- An interrupted setup that is resumed reports the action it continued:
+  `install`, `upgrade` or `repair`.
+- A review writes nothing that stays, except the requested result. It creates no
+  default folder.
+- A run that changed nothing removes its own private copies. A refused or
+  interrupted run keeps them for recovery.
+- In interactive setup, a healthy copy offers **Reuse** (the default) and
+  **Repair**.
+
+Two installers started together use the native setup lock. The wrapper lease and
+the lock share one wait of at most five seconds, on every platform and route. A
+native step that starts after those five seconds takes its lock without waiting.
+If the first has finished by then, the second reuses that healthy installation,
+reports its recorded folders and exits 0. Otherwise it stops with
+`installation_in_progress` and can be started again. An unfinished setup is
+never reported as `reuse`.
+
+`airk service repair` checks the recorded installation without changing it and
+names the installer that repairs it. It places no file itself. With
+`--installer` it starts that installer only after these checks:
+
+| Platform | What identifies the installer |
+| --- | --- |
+| Windows | The pinned publisher, the product name `AIRK Service` and the exact installed version, all from the signed file |
+| macOS | The disk image's Developer ID and notarization, then the same team and the exact version of the signed app in it |
+| Linux | `--sha256` with the digest from `SHA256SUMS` on the release page. The file has no signature. Without the digest the command prints the review and stops with `installer_digest_required` |
+
+`--sha256` is an additional check on Windows and macOS. No check uses the
+network. The command copies the installer once into a new private folder,
+verifies that copy, keeps it unchanged and starts it. On Linux and macOS only this
+user and root may be able to change a name in the path of that folder; a sticky
+folder such as `/tmp` is fine. On Linux the command checks the complete list of
+archive entries before it extracts any of them. Exit 0 counts as success only
+with a fresh result for this version and action. A result of another format,
+version or state is not used at all. On Windows the answer is `started`, because
+the installer replaces the running command. Windows also keeps the file of a
+running program, so that installer cannot remove its own copy (about 500 MB). The
+next `airk service repair` with `--installer` removes such copies when they are
+its own and Windows permits it, which proves that they run no more.
+
 ## Portable packages
 
 Extract the archive into a private writable folder. Start Trim from that folder
@@ -39,10 +135,10 @@ All other portable runtime state stays under `.airk-portable/`.
 ### 1.9.x predecessor package contract
 
 The following setup operation describes the predecessor packages. Trim
-retires portable setup, repair and resume through that command. T14 owns
-ZIP packaging for every supported target.
+retires portable setup, repair and resume through that command. Every target
+now uses a ZIP; the 1.9.x Linux package was a tar.gz.
 
-Windows and macOS use portable ZIPs. Linux uses a tar.gz. The archive's
+The archive's
 `runtime/` contains the canonical C7 files, including the service executable
 with both embedded models. The 1.9.x manual covered the registration
 transaction, replacement, removal and optional VS Code extension

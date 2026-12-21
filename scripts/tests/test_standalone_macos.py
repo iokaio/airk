@@ -156,7 +156,11 @@ class SplitServiceMacInstaller(unittest.TestCase):
                 files = package.split_installer_files(SPLIT_VERSION, target, *pins, 12)
                 script = files["Install AIRK.command"].decode()
                 readme = files["README.txt"].decode()
+                instructions = files["GUIDE.txt"].decode("ascii")
                 self.assertNotIn("@@", script + readme)
+                self.assertNotIn("@VERSION@", instructions)
+                self.assertIn(f"AIRK {SPLIT_VERSION}", instructions)
+                self.assertIn("If you already installed the VS Code extension", instructions)
                 for name, pin in zip(("inventory_sha256", "roster_sha256", "airk_sha256"), pins):
                     self.assertIn(f"{name}='{pin}'", script)
                 self.assertIn("file_count='12'", script)
@@ -208,7 +212,7 @@ class SplitServiceMacInstaller(unittest.TestCase):
             inventory, wrappers = package.stage_service(runtime.resolve(), contents, files, SPLIT_VERSION, target,
                                                         build["admin_assets"])
             self.assertEqual({path.name for path in contents.iterdir()},
-                             {"Install AIRK.command", "README.txt", "payload.sha256", "payload"})
+                             {"Install AIRK.command", "README.txt", "GUIDE.txt", "payload.sha256", "payload"})
             self.assertEqual((contents / "Install AIRK.command").read_bytes(), wrappers["Install AIRK.command"])
             bundle = {name for name in files if name.startswith("AIRK.app/")}
             legal = {"notices/" + name for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")}

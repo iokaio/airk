@@ -447,11 +447,8 @@ def download_signed_release(record, commit, destination, version, channel, *, tr
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="airk-signed-release-", dir=destination.parent) as temporary:
         bundle = Path(temporary) / "bundle"
-        if publication.current(version, channel):
-            names = publication.catalog_names(version, channel, commit, record, record)[2] | publication.record_files(version)
-            download(record["artifact"], bundle, expected_names=names)
-        else:
-            download(record["artifact"], bundle)
+        names = publication.catalog_names(version, channel, commit, record, record)[2] | publication.record_files(version)
+        download(record["artifact"], bundle, expected_names=names)
         if attest_signed_release(record["run_id"], commit, **origin) != record:
             raise ValueError("Signed release changed during download")
         spec = importlib.util.spec_from_file_location("signed_release", Path(__file__).with_name("github-release.py"))
@@ -520,29 +517,14 @@ def download(artifact, destination, *, expected_names=None):
         unpack_artifact(archive, destination, expected_names=expected_names)
 
 
-def release_input_names(commit, run_id, *, version=None):
-    """Same-run release inputs: signed (Linux: promoted) packages and a source receipt per target.
-
-    The release run emits one channel-promoted universal VSIX.
-    """
-    catalog_args(version)
-    expected = {f"{UNIVERSAL}{commit}-{run_id}"}
-    for target in TARGETS:
-        prefix = "airk" if target == "x86_64-unknown-linux-gnu" else "airk-signed"
-        expected.add(f"{prefix}-native-{target}-{commit}-{run_id}")
-        expected.add(f"airk-source-{target}-{commit}-{run_id}")
-    if version is not None and publication.current(version, "stable"):
-        expected |= publication.portable_inputs(commit, run_id)
-    return expected
-
-
 def release_inputs(commit, run_id, destination, *, version=None, branch="main"):
-    """Admit exact same-run signed outputs and small verified source receipts."""
+    """Admit the exact same-run native pairs, installers, VSIX and portable packages and source receipts."""
     run_id = positive(run_id)
     run = api(f"actions/runs/{run_id}")
     verify_run({**run, "status": "completed"}, commit, "github-release.yml", ("workflow_dispatch",), success=False,
                **({"branch": branch} if branch != "main" else {}))
-    expected = release_input_names(commit, run_id, **catalog_args(version))
+    catalog_args(version)
+    expected = publication.release_inputs(commit, run_id)
     selected = {}
     for artifact in run_artifacts(run_id):
         name = artifact.get("name")
@@ -594,21 +576,18 @@ def verify_tag(tag, commit):
     if "sha256:" + hashlib.sha256(data).hexdigest() != receipts[0].get("digest"):
         raise ValueError("Release provenance digest differs")
     record = json.loads(data)
-    if record.get("commit") != commit or record.get("tag") != tag or record.get("schema") not in ("airk-github-release/1", publication.RELEASE):
+    if record.get("commit") != commit or record.get("tag") != tag or record.get("schema") != publication.RELEASE:
         raise ValueError("Release provenance belongs to another source/tag")
     version = record.get("package_version")
     if not isinstance(version, str) or tag.split("-", 1)[0] != f"v{version}":
         raise ValueError("Release provenance names another package version")
-    if publication.current(version, record.get("channel")):
-        publication.validate_release(record)
-    elif record.get("schema") != "airk-github-release/1":
-        raise ValueError("Historical release provenance schema differs")
+    publication.validate_release(record)
     verify_record(record["producer"], commit, **catalog_args(version))
-    # The reviewed split catalog: per-target pair packages (and installers) and one universal VSIX.
+    # Per target: the native pair, VSIX, installer and portable ZIP.
     catalog = publication.catalog_names(version, record.get("channel"), commit, record["producer"],
                                      dict(run_id=record.get("run_id")))[2]
     if set(record["assets"]) != catalog:
-        raise ValueError("Release provenance differs from the split release catalog")
+        raise ValueError("Release provenance differs from the release catalog")
     assets = {asset["name"]: asset.get("digest") for asset in release["assets"]}
     if (len(assets) != len(release["assets"]) or len(record["assets"]) != len(catalog)
             or set(assets) != set(record["assets"]) | publication.record_files(version)
@@ -622,7 +601,7 @@ def download_names(record, kind, target=None, *, version=None):
     catalog_args(version)
     if kind == "vsix":
         if target:
-            raise ValueError("Split versions have one universal VSIX; download it without --target")
+            raise ValueError("The producer has one base VSIX; download it without --target")
         names = [universal_artifact(record)]
     else:
         names = [name for name in record["artifacts"] if name.startswith(f"airk-{kind}-")

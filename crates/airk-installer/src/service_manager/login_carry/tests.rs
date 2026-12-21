@@ -189,7 +189,10 @@ impl Case {
                 }
             }
         }
-        Ok((self.holdings()?, self.tasks.changes(), files))
+        // A resume reloads systemd's units first. That changes no entry.
+        let mut changes = self.tasks.changes();
+        changes.retain(|change| *change != "daemon-reload");
+        Ok((self.holdings()?, changes, files))
     }
 }
 
@@ -304,6 +307,7 @@ fn sign_in_startup_the_user_turned_off_stays_off() -> Result<()> {
         case.observe()?;
         assert_eq!(case.settle()?, Some(CarriedLogin::Off));
         assert_eq!(case.active(), 0);
+        drop(case);
 
         // Removed by the user before setup ran, while its receipt remains, and
         // removed between Prepare and the switch. Neither is an interruption.
@@ -396,6 +400,7 @@ fn an_unproven_entry_is_reported_and_never_changed() -> Result<()> {
         change(&case, &previous)?;
         case.observe()?;
         case.assert_left(&previous, before)?;
+        drop(case);
 
         let case = Case::new(Windows)?;
         let previous = case.earlier()?;
@@ -455,6 +460,7 @@ fn a_resumed_switch_changes_only_what_its_receipt_proves() -> Result<()> {
     current.reload_user_manager()?;
     case.assert_resume_left(NAME, occupied)?;
     assert_eq!(case.tasks.enabled(), BTreeSet::from([previous]));
+    drop(case);
 
     let case = Case::new(Windows)?;
     let previous = case.earlier()?;
@@ -464,6 +470,7 @@ fn a_resumed_switch_changes_only_what_its_receipt_proves() -> Result<()> {
     case.tasks.set(NAME, &airk, ARGUMENTS);
     case.assert_resume_left(NAME, occupied)?;
     assert!(case.tasks.definitions().contains_key(&previous));
+    drop(case);
 
     // The task name was taken just before setup registered it.
     let case = Case::new(Windows)?;
@@ -472,6 +479,7 @@ fn a_resumed_switch_changes_only_what_its_receipt_proves() -> Result<()> {
     case.interrupt_switch(1);
     case.tasks.set(NAME, "C:\\Windows\\notepad.exe", "");
     case.assert_resume_left(NAME, changed)?;
+    drop(case);
 
     for os in [Windows, Linux] {
         // A staged entry whose receipt, or whose definition, is not setup's.

@@ -110,16 +110,20 @@ pub(super) fn protect_inherited() -> Result<()> {
     Ok(())
 }
 
-pub(super) fn acquire() -> Result<airk_ipc::private_record::PrivateLock> {
+pub(super) fn acquire(
+    deadline: std::time::Instant,
+) -> Result<airk_ipc::private_record::PrivateLock> {
     let pointer = files::pointer_path()?;
     let authority_path = pointer.parent().context("authority parent missing")?;
     airk_ipc::endpoint::prepare_root(authority_path)?;
     let authority = airk_process::directory::OpenedDirectory::open(authority_path)?;
-    let lock = airk_ipc::private_record::lock_at(
-        &authority,
-        LOCK,
-        "installation_in_progress: another outer installer owns placement/finalization",
-    )?;
+    let lock = files::wait_for_lock(deadline, std::thread::sleep, || {
+        airk_ipc::private_record::lock_at(
+            &authority,
+            LOCK,
+            "installation_in_progress: another outer installer owns placement/finalization",
+        )
+    })?;
     let named = authority.open_regular_file(std::ffi::OsStr::new(LOCK))?;
     ensure!(
         airk_process::directory::identity(lock.as_file())?
@@ -142,7 +146,11 @@ pub(super) fn exec_script(
     #[cfg(unix)]
     {
         use std::os::{fd::AsRawFd, unix::process::CommandExt};
-        let lock = acquire()?;
+        let deadline = files::contention_deadline();
+        let lock = acquire(deadline)?;
+        // The lease serializes installers. The installation lock keeps one
+        // settled installation in view while this run decides what is left to do.
+        let settled = files::lock_until(deadline)?;
         let mut setup = recovery::review(request, clock)?;
         ensure!(
             matches!(setup.operation.requested_by.as_str(), "install-sh" | "dmg")
@@ -170,8 +178,9 @@ pub(super) fn exec_script(
                     && reviewed.operation_digest.is_none(),
                 "setup_review_refused: resume the original admitted operation without placement review arguments"
             );
-            in_place::validate_review(
+            reuse::settle_review(
                 setup.host,
+                &request.operation,
                 &setup.operation,
                 &setup.inventory,
                 setup.existing.as_ref(),
@@ -183,6 +192,7 @@ pub(super) fn exec_script(
             "setup_owner_refused: initial placement needs a reviewed operation"
         );
         setup.bind_alias_intent(request)?;
+        drop(settled);
         let fd = lock.as_file().as_raw_fd();
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
         ensure!(
@@ -216,6 +226,16 @@ pub(super) fn exec_script(
                     reviewed
                         .prior_digest
                         .map_or_else(|| "none".into(), |digest| digest.to_string()),
+                )
+                .arg("--wait-until")
+                .arg(
+                    system_clock()
+                        .saturating_add(
+                            deadline
+                                .saturating_duration_since(std::time::Instant::now())
+                                .as_millis() as u64,
+                        )
+                        .to_string(),
                 );
             for ((name, _), base) in plan::STORAGE_SUFFIXES.into_iter().zip(&reviewed.bases) {
                 if let Some(base) = base {

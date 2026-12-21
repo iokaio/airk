@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+import hashlib
 import importlib.util
 import json
 import re
@@ -26,6 +27,17 @@ def vsix_manifest(version, platform=None, preview=False):
                            flag='<Property Id="Microsoft.VisualStudio.Code.PreRelease" Value="true"/>' if preview else "")
 
 
+def vsce_content_types(names):
+    """[Content_Types].xml as vsce writes it: one dotted default for each file extension."""
+    known = {".json": "application/json", ".vsixmanifest": "text/xml"}
+    # vsce stores LICENSE as LICENSE.txt.
+    suffixes = sorted({Path(name).suffix.lower() for name in names} - {""} | {".txt", *known})
+    return ('<?xml version="1.0" encoding="utf-8"?>\n'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            + "".join(f'<Default Extension="{suffix}" ContentType="{known.get(suffix, "text/plain")}"/>'
+                      for suffix in suffixes) + "</Types>\n")
+
+
 def write_vsix(archive, values, manifest, modes=None):
     with zipfile.ZipFile(archive, "w") as zipped:
         for name, data in values.items():
@@ -33,15 +45,17 @@ def write_vsix(archive, values, manifest, modes=None):
             info = zipfile.ZipInfo("extension/" + stored)
             info.external_attr = (modes or {}).get(name, 0o100644) << 16
             zipped.writestr(info, data)
-        zipped.writestr("[Content_Types].xml", "<Types/>")
-        zipped.writestr("extension.vsixmanifest", manifest)
+        for name, data in (("[Content_Types].xml", vsce_content_types(values)), ("extension.vsixmanifest", manifest)):
+            info = zipfile.ZipInfo(name)
+            info.external_attr = 0o100644 << 16
+            zipped.writestr(info, data)
 
 
-def universal_values(version=SPLIT):
+def universal_values(version=SPLIT, listing=b"Fictional listing without images"):
     """A sealed, fictional universal stage: the loader graph, legal files and its inventory."""
     values = {name: b"fictional sealed interface asset: " + name.encode() for name in package.update_inventory_paths()}
     values["package.json"] = json.dumps({"name": "airk", "publisher": "iokaio", "version": version}).encode()
-    values["README.md"] = b"Fictional listing without images"
+    values["README.md"] = listing
     values["LICENSE"] = b"fixture license"
     values["airk-update.json"] = package.encode_update_inventory(
         {name: package.digest(values[name]) for name in package.update_inventory_paths()},
@@ -49,10 +63,10 @@ def universal_values(version=SPLIT):
     return values
 
 
-def universal_candidate(directory, version=SPLIT, preview=False, commit=COMMIT, tree=TREE):
+def universal_candidate(directory, version=SPLIT, preview=False, commit=COMMIT, tree=TREE, **values):
     """A complete universal candidate directory (archive, C7 receipt, SHA256SUMS)."""
     directory.mkdir(parents=True)
-    values = universal_values(version)
+    values = universal_values(version, **values)
     archive = directory / f"airk-{version}.vsix"
     write_vsix(archive, values, vsix_manifest(version, preview=preview))
     expected = {name: package.digest(data) for name, data in values.items()}
@@ -390,6 +404,34 @@ class VsixContracts(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, "update inventory|Reviewed extension"):
                             package.verify_vsix(archive, expected, version=SPLIT)
+
+    def test_integrated_inventory_accepts_only_the_setup_a_target_package_declares(self):
+        inventory = Path(__file__).resolve().parents[1] / "integrated-suite" / "extension-inventory.py"
+        spec = importlib.util.spec_from_file_location("target_inventory", inventory)
+        installed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installed)
+        installer = "airk-1.9.201-x86_64-pc-windows-msvc-installer.exe"
+        facts = {"schema": "airk-extension-setup/1", "version": "1.9.201", "platform": "win32-x64", "guide": "guide.md",
+                 "installer": {"file": installer, "bytes": 5, "sha256": hashlib.sha256(b"setup").hexdigest()}}
+        entries = {"extension/installer/setup.json": json.dumps(facts).encode(), "extension/installer/guide.md": b"guide",
+                   "extension/installer/" + installer: b"setup"}
+        cases = (("target", "win32-x64", {}, {"installer/setup.json", "installer/guide.md", "installer/" + installer}),
+                 ("base", None, {}, set()),
+                 ("another platform", "linux-x64", {}, "another package"),
+                 ("changed installer", "win32-x64", {"extension/installer/" + installer: b"other"}, "differs from its setup"))
+        for name, platform, changes, expected in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                path = Path(temporary) / "package.vsix"
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("extension.vsixmanifest", vsix_manifest("1.9.201", platform))
+                    for entry, data in {**entries, **changes}.items():
+                        archive.writestr(entry, data)
+                with zipfile.ZipFile(path) as archive:
+                    if isinstance(expected, set):
+                        self.assertEqual(installed.setup_files(archive, {"version": "1.9.201"}), expected)
+                    else:
+                        with self.assertRaisesRegex(ValueError, expected):
+                            installed.setup_files(archive, {"version": "1.9.201"})
 
     def test_integrated_inventory_uses_the_exact_published_190_predecessor_roster(self):
         inventory = Path(__file__).resolve().parents[1] / "integrated-suite" / "extension-inventory.py"

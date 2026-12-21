@@ -12,11 +12,29 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
   The Windows standalone packager extracts the compiled installer and checks
   its signed images, notices and C7 receipts. The extracted service image reports
   build health through `observe-runtime-build` without running Setup.
-- `python -B scripts/package-portable.py --native-dir <C7 publish dir>
-  --vsix-dir <matching VSIX publish dir> --output artifacts/<fresh dir>`
-  produces a Windows or macOS ZIP or a Linux tar.gz with the selected
-  channel's VSIX. Its manifest binds the same native bytes used by the
-  corresponding installer. See the [portable plan](../docs/history/superseded/alt-installers.md).
+- Three independent packages are built for each target, always in this order:
+  the standalone installer from the verified native pair, the VSIX with that same
+  installer ([package-vsix.py](package-vsix.py)), then the portable ZIP with the
+  same pair and a copy of the VSIX ([package-portable.py](package-portable.py)).
+  Each writes a manifest with the exact name, size and SHA-256. The release
+  assembly refuses a set with a missing, extra or changed package.
+- [package-local.py](package-local.py) writes the same VSIX and ZIP from local
+  inputs. `package-vsix.py` and `package-portable.py` accept only the receipts of
+  a hosted release run.
+- [check-package-installs.py](check-package-installs.py) installs, repairs,
+  interrupts, upgrades and removes the three real packages of one target and
+  writes a JSON report. It **deletes the AIRK that it installs**, so it needs
+  `--delete-airk-from-this-account` and an account that has no AIRK. It records
+  the identity and folders of its own installation and checks them before every
+  change and removal. If anything differs, it stops, removes nothing and keeps
+  its files. Nothing else may install, repair or remove AIRK on that account
+  during the run. `--case <name>` runs one case. `--earlier <1.9.201 installer>`
+  with `--earlier-sha256 <digest>` adds the upgrade, interruption, failure,
+  recovery and downgrade cases. Take the digest from the record of that release. It is
+  part of qualification and is never run in CI.
+- [install_guide.py](install_guide.py) renders the installation and upgrade
+  instructions in every package from one source,
+  [installers/guide](../installers/guide/installation.md).
 - [Release media](release-media.py) validates the public screenshot URLs and
   bytes from published GitHub release asset metadata. The Marketplace publisher
   checks them against the signed assembly, and the downloads page stages those

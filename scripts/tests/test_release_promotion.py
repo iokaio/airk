@@ -63,7 +63,8 @@ class PromotionContracts(unittest.TestCase):
                 elif mutation == "duplicate": altered["assets"].append(altered["assets"][0])
                 output = root / (mutation or "valid")
                 with self.subTest(mutation=mutation), patch.object(release.producers, "verify_record"), \
-                        patch.object(release, "github", side_effect=[altered, altered_tag]):
+                        patch.object(release, "github", side_effect=[altered, altered_tag]), \
+                        patch.object(release.media, "public_screenshot") as screenshot:
                     if mutation:
                         with self.assertRaises(ValueError):
                             release.stage_marketplace_bundle(root / "bundle", output, COMMIT, VERSION,
@@ -72,7 +73,12 @@ class PromotionContracts(unittest.TestCase):
                     else:
                         release.stage_marketplace_bundle(root / "bundle", output, COMMIT, VERSION,
                                                          "stable", "456", "1", published_only=True)
-                        self.assertEqual([p.name for p in output.iterdir()], ["universal"])
+                        # Each published screenshot is read back; the reader has its own tests.
+                        self.assertEqual({call.args[1]["name"] for call in screenshot.call_args_list},
+                                         {"airk-admin-web.png", "airk-workbench-web.png", "airk-workbench-vscode.png",
+                                          "airk-workbench-console.png"})
+                        self.assertEqual(sorted(p.name for p in output.iterdir()),
+                                         ["darwin-arm64", "darwin-x64", "linux-x64", "win32-x64"])
 
     def test_marketplace_detects_byte_drift_during_final_copy(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -82,7 +88,7 @@ class PromotionContracts(unittest.TestCase):
             def changed(source, destination, *args, **kwargs):
                 result = copytree(source, destination, *args, **kwargs)
                 if Path(source).name == "vsix":
-                    path = Path(destination) / "universal" / f"airk-{VERSION}.vsix"
+                    path = Path(destination) / "linux-x64" / f"airk-{VERSION}-linux-x64.vsix"
                     path.write_bytes(b"changed after verification")
                 return result
             with patch.object(release.producers, "verify_record"), \
@@ -97,9 +103,8 @@ class PromotionContracts(unittest.TestCase):
         entries = []
         for target in release.producers.TARGETS:
             prefix = "airk" if target == "x86_64-unknown-linux-gnu" else "airk-signed"
-            names = [f"{prefix}-native-{target}-{COMMIT}-456", f"airk-source-{target}-{COMMIT}-456"]
-            if target == "x86_64-unknown-linux-gnu":
-                names.append(f"airk-vsix-universal-{COMMIT}-456")
+            names = [f"{prefix}-native-{target}-{COMMIT}-456",
+                     *(f"airk-{kind}-{target}-{COMMIT}-456" for kind in ("source", "installer", "vsix", "portable"))]
             for name in names:
                 entries.append(dict(id=len(entries) + 1, name=name, expired=False, digest="sha256:" + "a" * 64,
                                     workflow_run=dict(id=456, head_sha=COMMIT, head_branch="main")))
@@ -131,7 +136,7 @@ class PromotionContracts(unittest.TestCase):
                     fetched.assert_not_called()
                 else:
                     release.producers.release_inputs(COMMIT, "456", destination, version=VERSION)
-                    self.assertEqual(fetched.call_count, 9)
+                    self.assertEqual(fetched.call_count, 20)
 
     def test_pinned_record_checks_are_local_and_refuse_incomplete_or_changed_identity(self):
         for mutation in (None, "commit", "artifact", "digest", "extra", "duplicate_id"):
@@ -163,7 +168,7 @@ class PromotionContracts(unittest.TestCase):
             with patch.object(release.producers, "verify_record") as remote:
                 result = fixture.assemble(inputs, root / "out", "preview", record)
                 remote.assert_not_called()
-            self.assertEqual(len(result["assets"]), 10)
+            self.assertEqual(len(result["assets"]), 32)
             source = root / "in" / f"airk-source-x86_64-unknown-linux-gnu-{COMMIT}-456"
             original = json.loads((source / "source.json").read_text())
             for key, bad in (("producer_sha256", "0" * 64), ("manifest_json", "{}"), ("artifact", {})):
@@ -182,7 +187,7 @@ class PromotionContracts(unittest.TestCase):
                 mutation.assert_not_called()
 
 
-    def test_universal_channel_rewrite_changes_only_the_prerelease_property(self):
+    def test_base_channel_rewrite_changes_only_the_prerelease_property(self):
         package = release.extension.package
         for start, channel in (("stable", "preview"), ("preview", "stable"), ("stable", "stable")):
             with self.subTest(start=start, channel=channel), tempfile.TemporaryDirectory() as temporary:
@@ -205,7 +210,7 @@ class PromotionContracts(unittest.TestCase):
                                     pre_release=channel == "preview", display_name="AIRK")
                 self.assertEqual(json.loads((root / "out" / "manifest.json").read_text()), result)
 
-    def test_universal_promotion_refuses_drift_and_mixed_paths(self):
+    def test_base_promotion_refuses_drift_and_mixed_paths(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             receipt, archive = universal.universal_candidate(root / "ci", commit=COMMIT)
@@ -245,30 +250,49 @@ class PromotionContracts(unittest.TestCase):
         self.assertNotIn("rehearsal_run_id", marketplace)
         self.assertIn("--output artifacts/release --published-only", marketplace)
 
-    def test_split_release_steps_bind_the_pair_alone_and_promote_one_universal_vsix(self):
+    def test_release_builds_each_package_from_the_one_checked_before_it(self):
         workflow = (ROOT / ".github/workflows/github-release.yml").read_text(encoding="utf-8")
+        def job(name, following):
+            return workflow.split(f"\n  {name}:\n", 1)[1].split(f"\n  {following}:\n", 1)[0]
+        for text, target, order in (
+            (job("sign", "package-linux"), "${{ matrix.target }}",
+             ["package-standalone-windows.py record", "ci-macos-sign.py --target ${{ matrix.target }} --pair --standalone-installer",
+              "package-native.py --target ${{ matrix.target }}", "promote-vsix.py channel", "package-vsix.py --target",
+              "package-portable.py --native-dir"]),
+            (job("package-linux", "assemble"), "x86_64-unknown-linux-gnu",
+             ["ci-candidates.py download --pinned --target x86_64-unknown-linux-gnu", "package-standalone-linux.py --native-dir",
+              "promote-vsix.py channel", "package-vsix.py --target", "package-portable.py --native-dir"])):
+            with self.subTest(target=target):
+                self.assertEqual([text.count(command) for command in order], [1] * len(order))
+                positions = [text.index(command) for command in order]
+                self.assertEqual(positions, sorted(positions))
+                self.assertIn("ci-candidates.py download --pinned --kind vsix --output artifacts/tested-vsix", text)
+                vsix = next(line for line in text.splitlines() if "package-vsix.py --target" in line)
+                portable = next(line for line in text.splitlines() if "package-portable.py --native-dir" in line)
+                for line in (vsix, portable):
+                    self.assertIn(f"--native-dir artifacts/native/{target}/publish", line)
+                    self.assertIn(f"--installer-dir artifacts/standalone/{target}/publish", line)
+                self.assertIn("--vsix artifacts/base-vsix", vsix)
+                self.assertIn(f"--output artifacts/extension/{target}", vsix)
+                self.assertIn(f"--vsix-dir artifacts/extension/{target}", portable)
+                # Every channel gets every package: no packaging step or upload has a condition.
+                for step in text.split("\n      - ")[1:]:
+                    if "upload-artifact" in step or "package-vsix.py" in step or "package-portable.py" in step:
+                        self.assertNotIn("\n        if:", step)
+                for kind in ("installer", "vsix", "portable", "source"):
+                    self.assertEqual(text.count(f"name: airk-{kind}-{target}-${{{{ needs.preflight.outputs.source_commit }}}}"), 1)
         steps = workflow.split("\n      - ")
-        def step(name):
-            matches = [text for text in steps if f"name: {name}" in text]
-            self.assertEqual(len(matches), 1, name)
-            return matches[0]
-        sign = step("Download and bind the pinned native candidate")
+        sign, = [text for text in steps if "name: Download and bind the pinned native candidate" in text]
         self.assertIn("scripts/github-release.py source-record --directory artifacts/tested-native", sign)
-        linux = step("Promote unchanged Linux CI packages (adjust channel only when requested)")
-        self.assertIn("ci-candidates.py download --pinned --kind vsix --output artifacts/tested-vsix", linux)
-        self.assertIn("promote-vsix.py channel --vsix", linux)
-        package = step("Package the signed native pair using tested CI metadata")
-        self.assertNotIn("promote-vsix.py", package)
-        producer = step("Authenticate and download the producer's tested universal VSIX")
-        self.assertIn("ci-candidates.py download --pinned --kind vsix --output artifacts/candidates", producer)
-        self.assertLess(workflow.index("ci-candidates.py release-inputs --output artifacts/candidates"),
-                        workflow.index("Authenticate and download the producer's tested universal VSIX"))
-        uploads = [text for text in steps if "airk-vsix-universal-" in text and "upload-artifact" in text]
-        self.assertEqual(len(uploads), 2)
+        assemble = job("assemble", "publish_qualified")
+        self.assertLess(assemble.index("ci-candidates.py release-inputs --output artifacts/candidates"),
+                        assemble.index("ci-candidates.py download --pinned --kind vsix --output artifacts/candidates"))
+        # Only the extension job's build input is platform independent, and no release run renames it.
+        uploads = [text for text in steps if "name: airk-vsix-universal-" in text and "upload-artifact" in text]
+        self.assertEqual(len(uploads), 1)
         self.assertIn("github.run_attempt", uploads[0])
-        self.assertIn("needs.preflight.outputs.source_commit", uploads[1])
-        for name in ("airk-signed-vsix-", "airk-vsix-x86_64-unknown-linux-gnu-"):
-            self.assertNotIn(name, workflow)
+        self.assertNotIn("airk-signed-vsix-", workflow)
+        self.assertNotIn("channel == 'stable'", workflow)
         # The release-assembly TODOs are resolved; scoped ones (signing §9.4, harness row) remain.
         for path in (".github/workflows/github-release.yml", ".github/workflows/extension-release.yml",
                      ".github/workflows/release-tag.yml", ".github/workflows/ci.yml"):

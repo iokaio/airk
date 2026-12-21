@@ -385,7 +385,7 @@ class WindowsInstallerContracts(unittest.TestCase):
                 start = workflow.index(f"- name: Verify cold client startup on the packaged {label} runtime")
                 end = workflow.index("- name: Retain the same-run", start)
                 step = workflow[start:end]
-                self.assertIn("if: ${{ needs.preflight.outputs.portable == 'true' }}", step)
+                self.assertNotIn("if:", step)
                 self.assertIn(f"run: python -B scripts/check-service-clients.py --runtime-dir artifacts/portable/{target}/stage/runtime --cold-clients-only --preserve-pair-metadata", step)
                 self.assertIn(f"--output artifacts/portable/{target}", workflow[:start])
 
@@ -469,8 +469,11 @@ class SplitWindowsInstaller(unittest.TestCase):
             command = execute.call_args.args[0]
             self.assertEqual(command[1], "/Qp")
             self.assertEqual(Path(command[-1]).name, "airk-service.iss")
+            shown = (output / "work/guide.txt").read_text(encoding="ascii")
+            self.assertIn("AIRK 1.8.24", shown)
+            self.assertIn("If you already installed the VS Code extension", shown)
             self.assertEqual(set(command[2:-1]), {
-                "/DAirkVersion=1.8.24", "/DAirkBuildMetadata=1",
+                "/DAirkVersion=1.8.24", "/DAirkBuildMetadata=1", f"/DAirkGuide={output / 'work/guide.txt'}",
                 f"/DAirkOutput={output / 'work/compiled'}",
                 "/DAirkArtifact=airk-1.8.24-x86_64-pc-windows-msvc-installer",
                 f"/DAirkUninstallers={output / 'work/uninstallers'}", f"/DAirkPayload={context['layout']}",
@@ -574,7 +577,9 @@ class SplitWindowsInstaller(unittest.TestCase):
             runtime, native, _, _ = self.fixture(root)
             layout = root / "payload"
             files = windows.stage_service(runtime, native, root / "license.txt", layout)
+            (root / "guide.txt").write_bytes(windows.guide.plain("1.8.213").encode("ascii"))
             command = [iscc, "/Qp", "/DAirkVersion=1.8.213", "/DAirkBuildMetadata=1", f"/DAirkPayload={layout}",
+                       f"/DAirkGuide={root / 'guide.txt'}",
                        f"/DAirkOutput={root}", f"/DAirkInventorySHA={files['payload-inventory.json']}",
                        f"/DAirkBinarySHA={files['service/airksvc.exe']}",
                        f"/DAirkCtlBinarySHA={files['bin/airk.exe']}"]

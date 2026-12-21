@@ -492,6 +492,7 @@ fn setup_takes_an_absolute_operation_and_one_mode() {
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
+                wait_until: None,
             })
         );
     }
@@ -542,6 +543,14 @@ fn removal_admission_and_inno_sealing_are_exclusive_private_setup_modes() {
     for (flag, expected) in [
         ("--seal-inno", crate::setup_role::SetupMode::SealInno),
         (
+            "--report-complete",
+            crate::setup_role::SetupMode::Report { failed: false },
+        ),
+        (
+            "--report-failure",
+            crate::setup_role::SetupMode::Report { failed: true },
+        ),
+        (
             "--finish-inno-removal",
             crate::setup_role::SetupMode::FinishInnoRemoval,
         ),
@@ -565,6 +574,7 @@ fn removal_admission_and_inno_sealing_are_exclusive_private_setup_modes() {
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
+                wait_until: None,
             })
         );
         for second in [
@@ -707,6 +717,7 @@ fn recovery_fields_and_wrapper_lease_are_closed_exclusive_private_modes() {
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
+                wait_until: None,
             })
         );
     }
@@ -793,6 +804,7 @@ fn setup_alias_selection_and_probe_preserve_explicit_inputs() {
                 cli_alias: Some(selection),
                 cli_alias_search_path: search.map(str::to_owned),
                 managed_placement: None,
+                wait_until: None,
             })
         );
     }
@@ -933,6 +945,7 @@ fn setup_wrapper_lease_carries_first_admission_alias_selection() {
                 cli_alias: Some(selection),
                 cli_alias_search_path: search.map(str::to_owned),
                 managed_placement: None,
+                wait_until: None,
             })
         );
     }
@@ -975,7 +988,29 @@ fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
         })
     );
 
+    let digest = "3c".repeat(32);
+    let reviewed = [
+        "--review-transition",
+        "retain_trim",
+        "--review-prior-record-sha256",
+        &digest,
+    ];
+    let RoleRequest::Setup(confirmed) =
+        parse_setup(&[&["--confirm-review"], &reviewed[..]].concat())?
+    else {
+        panic!("expected setup");
+    };
+    assert_eq!(confirmed.mode, SetupMode::ConfirmReview);
+    assert!(matches!(
+        confirmed.managed_placement,
+        Some(ManagedPlacement::Initial(_))
+    ));
+    for mode in ["--report-complete", "--report-failure", "--seal-inno"] {
+        assert!(parse_setup(&[&[mode], &reviewed[..]].concat()).is_err());
+    }
+
     for invalid in [
+        vec!["--confirm-review"],
         vec!["--managed-placement-review"],
         vec!["--plan", "--review-data-base", base],
         vec![
@@ -1000,6 +1035,10 @@ fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
             "none",
         ],
         vec!["--prepare", "--initial-lease-handoff"],
+        vec!["--prepare", "--wait-until"],
+        vec!["--prepare", "--wait-until", "-1"],
+        vec!["--plan", "--wait-until", "9000"],
+        vec!["--recovery-field", "program", "--wait-until", "9000"],
         vec![
             "--initial-lease-handoff",
             "--recovery-field",
@@ -1027,10 +1066,13 @@ fn managed_wrapper_review_arguments_are_private_and_mode_bound() -> Result<()> {
         base,
         "--review-logs-base",
         base,
+        "--wait-until",
+        "9000",
     ])?
     else {
         panic!("expected setup");
     };
+    assert_eq!(request.wait_until, Some(9000));
     let Some(ManagedPlacement::Initial(reviewed)) = request.managed_placement else {
         panic!("expected initial placement");
     };

@@ -35,6 +35,9 @@ spec.loader.exec_module(layouts)
 spec = importlib.util.spec_from_file_location("standalone_inno_setup", ROOT / "scripts/inno_setup.py")
 inno = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inno)
+spec = importlib.util.spec_from_file_location("standalone_windows_guide", ROOT / "scripts/install_guide.py")
+guide = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guide)
 INNO_VERSION = inno.VERSION
 compiler_identity = inno.compiler_identity
 
@@ -141,7 +144,9 @@ def compile_installer(context, work, *, first):
     common = {"AirkVersion": version, "AirkOutput": str(work / "compiled"),
               "AirkArtifact": context["artifact"][:-4], "AirkUninstallers": str(work / "uninstallers")}
     files = context["layout_files"]
-    definitions = {**common, "AirkPayload": context["layout"], "AirkBuildMetadata": "1",
+    instructions = work / "guide.txt"
+    instructions.write_bytes(guide.plain(version).encode("ascii"))
+    definitions = {**common, "AirkGuide": str(instructions), "AirkPayload": context["layout"], "AirkBuildMetadata": "1",
                    "AirkInventorySHA": files["payload-inventory.json"],
                    "AirkBinarySHA": files["service/airksvc.exe"], "AirkCtlBinarySHA": files["bin/airk.exe"]}
     if any(any(char in str(value) for char in ('\r', '\n', '"')) for value in definitions.values()):

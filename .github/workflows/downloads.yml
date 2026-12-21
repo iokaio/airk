@@ -80,8 +80,8 @@ jobs:
           python -m unittest discover -s scripts/tests -p test_downloads_site.py -v
           python -m unittest discover -s scripts/tests -p test_help_site.py -v
           python -m unittest discover -s scripts/tests -p test_published_help.py -v
-      # Split releases (§9.4): Install AIRK Service, then Install VS Code Extension (one universal
-      # VSIX); each asset is advertised only when its GitHub digest matches the release's own
+      # Each platform offers three independent packages: the VSIX, the installer and the portable
+      # ZIP. An asset is advertised only when its GitHub digest matches the release's own
       # release.json, which build-downloads.py downloads and checks first.
       - name: Verify the exact published tag and its tested producer
         if: inputs.published_tag != ''

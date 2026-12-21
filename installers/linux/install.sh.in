@@ -26,7 +26,7 @@ roster_sha256='@PAYLOAD_SUMS_SHA256@'
 airk_sha256='@AIRK_SHA256@'
 file_count='@PAYLOAD_FILE_COUNT@'
 
-fail() { printf 'AIRK installer: %s\n' "$*" >&2; exit 1; }
+fail() { failure_text=$*; printf 'AIRK installer: %s\n' "$*" >&2; exit 1; }
 
 usage() {
     cat <<'EOF'
@@ -41,11 +41,16 @@ Usage: ./install.sh [options]
   --acknowledge-reset confirm that earlier AIRK installations and their
                       indexes are removed (required unattended when found)
   --silent            unattended: no prompts; take the options and defaults
+  --review            show what setup would do, change nothing and exit
+  --approve ACTION    continue only when setup still offers this reviewed action:
+                      install, repair, upgrade or replace
+  --result FILE       write the setup result (JSON) to this new file (absolute path)
   --cli-alias NAME    choose an unoccupied CLI alias instead of automatic rk/rk1/...
   --no-cli-alias      install no shortcut; keep canonical airk
   --no-login-startup  do not start AIRK Service at login
   --no-start          do not start AIRK Service after installing
   --help              show this help
+A healthy copy of this release is reused and nothing changes. Use --approve repair to place its files again.
 Repairs and most updates keep the recorded locations. An update with a new storage format uses fresh storage
 and leaves the earlier folders in place; review your source folders and agent availability again.
 EOF
@@ -55,16 +60,17 @@ program='' data='' state='' cache='' logs='' resume=''
 overrides=false
 program_explicit=false
 initial_handoff=false
-review_operation_digest='' review_transition='' review_prior=''
+review_operation_digest='' review_transition='' review_prior='' wait_until=''
 review_data_base='' review_state_base='' review_cache_base='' review_logs_base=''
 alias_option=false alias_mode=auto alias_name=''
+review_only=false approved_action='' result_path=''
 acknowledged=false unattended=false login=true start=true
 while [ $# -gt 0 ]; do
     case $1 in
         --initial-lease-handoff)
             [ "$initial_handoff" = false ] || fail 'duplicate initial lease handoff.'
             initial_handoff=true; shift; continue ;;
-        --review-operation-sha256|--review-transition|--review-prior-record-sha256|--review-data-base|--review-state-base|--review-cache-base|--review-logs-base)
+        --review-operation-sha256|--review-transition|--review-prior-record-sha256|--review-data-base|--review-state-base|--review-cache-base|--review-logs-base|--wait-until)
             [ $# -ge 2 ] || fail "$1 needs one argument."
             case $1 in
                 --review-operation-sha256) review_operation_digest=$2 ;;
@@ -74,8 +80,20 @@ while [ $# -gt 0 ]; do
                 --review-state-base) review_state_base=$2 ;;
                 --review-cache-base) review_cache_base=$2 ;;
                 --review-logs-base) review_logs_base=$2 ;;
+                --wait-until) wait_until=$2 ;;
             esac
             shift 2; continue ;;
+        --review) overrides=true; review_only=true; unattended=true; shift; continue ;;
+        --approve)
+            overrides=true
+            [ -z "$approved_action" ] || fail 'approve one setup action.'
+            case ${2:-} in
+                install|repair|upgrade|replace) approved_action=$2; shift 2; continue ;;
+                *) fail '--approve needs install, repair, upgrade or replace.' ;;
+            esac ;;
+        --result)
+            [ -z "$result_path" ] || fail 'choose one result file.'
+            case ${2:-} in /?*) result_path=$2; shift 2; continue ;; *) fail '--result needs an absolute file path.' ;; esac ;;
         --cli-alias)
             overrides=true
             [ "$alias_option" = false ] || fail 'choose only one CLI alias option.'
@@ -110,8 +128,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+[ "$review_only" = false ] || [ -z "$approved_action" ] || fail 'choose --review or --approve.'
 if [ "$initial_handoff" = true ]; then
-    [ -n "$resume" ] && [ -n "$review_operation_digest" ] && [ -n "$review_prior" ] \
+    # The shell that started this one writes the caller's result file.
+    [ -z "$result_path" ] && [ -n "$resume" ] && [ -n "$review_operation_digest" ] && [ -n "$review_prior" ] && [ -n "$wait_until" ] \
         || fail 'incomplete native initial placement handoff.'
     case $review_transition in
         fresh|predecessor_replacement)
@@ -124,7 +144,7 @@ if [ "$initial_handoff" = true ]; then
         *) fail 'invalid native placement transition.' ;;
     esac
 else
-    [ -z "$review_operation_digest$review_transition$review_prior$review_data_base$review_state_base$review_cache_base$review_logs_base" ] \
+    [ -z "$wait_until$review_operation_digest$review_transition$review_prior$review_data_base$review_state_base$review_cache_base$review_logs_base" ] \
         || fail 'placement arguments require the native initial lease handoff.'
 fi
 
@@ -139,6 +159,8 @@ fi
 for tool in sha256sum find od tr awk sed head cut cp mv chmod mkdir mktemp date id uname wc readlink ln rm; do
     command -v "$tool" >/dev/null 2>&1 || fail "$tool is required."
 done
+
+check_result_target
 
 # ---------- Verify the package before the first native execution ----------
 package_dir=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)
@@ -173,7 +195,9 @@ case $home in /?*) ;; *) home=$passwd_home ;; esac
 case $home in /?*) ;; *) fail 'the home folder of this account could not be determined.' ;; esac
 xdg() { case ${1:-} in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$home" "$2" ;; esac; }
 work=$(mktemp -d "$home/.airk-setup-recovery.XXXXXXXXXX") || fail 'no temporary folder.'
-trap 'printf "AIRK setup recovery: %s\nOriginal request: %s\n" "$work" "${recovery_request:-${operation:-$resume}}" >&2' EXIT
+run_state=review
+[ -z "$resume" ] || run_state=setup
+trap finish_run EXIT
 
 image="$work/airk-setup"
 cp -- payload/service/airksvc "$image"
@@ -239,7 +263,7 @@ lease_wrapper() {
                 esac
             fi
             [ "$unattended" = false ] || set -- "$@" --wrapper-silent
-            AIRK_INSTALLER_INVOKING_PATH=$invoking_path exec "$@" ;;
+            hand_over "$@" ;;
         *) fail 'invalid native wrapper lease observation.' ;;
     esac
 }
@@ -250,7 +274,11 @@ if [ -n "$resume" ]; then
         folder=$(dirname -- "$operation")
         setup_kind=$(recovery_field kind) || fail 'initial operation kind was refused.'
         [ "$(recovery_field wrapper-lease-held)" = true ] || fail 'initial handoff requires the native wrapper lease.'
+        : >"$folder/wrapper-started"
         run_initial_prepare || {
+            prepare_status=$?
+            # The shell that started this one tells the user.
+            if finished_by_another >/dev/null; then run_state=review; exit "$prepare_status"; fi
             if [ -s "$folder/error.txt" ]; then cat "$folder/error.txt" >&2; fi
             if [ -s "$work/setup.err" ]; then cat "$work/setup.err" >&2; fi
             fail 'initial placement could not be prepared.'
@@ -272,6 +300,7 @@ if [ -n "$resume" ]; then
     recovery_location logs || fail 'original logs custody was refused.'
     case $recovery_kind in
         uninstall|purge)
+            [ -z "$result_path" ] || fail '--result is for setup, and this request removes AIRK.'
             lease_wrapper "$resume"
             completion_required=$(recovery_field completion-required) || fail 'original removal state could not be reconciled.'
             case $completion_required in true|false) ;; *) fail 'invalid native removal observation.' ;; esac
@@ -492,6 +521,7 @@ show_completion "$folder" "$completion_required"
 # ---------- airk on PATH: one receipt-owned link, no shell startup edits ----------
 airkctl="$program/bin/airk"
 if [ "$setup_kind" != install ]; then
+    report_complete
     airk_finish "$version" "$airkctl" "" "$invoking_path" "$start" "$setup_kind" "${review_transition:-}"
     exit 0
 fi
@@ -514,6 +544,7 @@ if [ -d "$bin" ] && [ ! -L "$bin" ]; then
         fi
     fi
 fi
+report_complete
 # Display the native completion note; it records the actual saved alias and
 # canonical absolute client path, including no-alias recovery.
 if [ -f "$program/airkctl-aliases.txt" ] && [ ! -L "$program/airkctl-aliases.txt" ]; then

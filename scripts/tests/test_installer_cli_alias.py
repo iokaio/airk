@@ -19,8 +19,10 @@ def function(text, name):
 
 
 def shell(script, arguments=()):
-    return subprocess.run([SHELL, '--noprofile', '--norc', '-c', script, 'case', *arguments],
-                          capture_output=True, text=True, encoding='utf-8', timeout=15)
+    # Standard input carries a whole wrapper unchanged; a Windows command line does not.
+    result = subprocess.run([SHELL, '--noprofile', '--norc', '-s', '--', *arguments],
+                            input=script.encode(), capture_output=True, timeout=15)
+    return subprocess.CompletedProcess(result.args, result.returncode, result.stdout.decode(), result.stderr.decode())
 
 
 @unittest.skipUnless(SHELL, 'Bash unavailable')
@@ -41,7 +43,7 @@ class InstallerAlias(unittest.TestCase):
         self.assertIn('finish_found=$(PATH="$finish_path" command -v airk)', finish)
         self.assertIn('finish_quoted=$(airk_shell_quote "$finish_cli")', finish)
         self.assertIn(r"  %s open\n", finish)
-        self.assertIn(r"  %s workbench --web\n", finish)
+        self.assertIn(r"  %s open workbench\n", finish)
 
     def select(self, name, mode, interactive, statuses, reply='', native_exit=0):
         text = (ROOT / name).read_text(encoding='utf-8')
@@ -109,11 +111,11 @@ native() {
                 for fresh in (True, False):
                     script = r'''
 set -eu
-work=$1 image=native unattended=true alias_mode=$2 alias_name=custom
+work=$1 image=native unattended=true alias_mode=$2 alias_name=custom result_path=
 invoking_path='/original path:/bin' package_dir='/package' installer_dir='/package'
 fail() { exit 81; }
 native() { printf false; }
-exec() { printf '%s\n' "$@"; exit 0; }
+hand_over() { printf '%s\n' "$@"; exit 0; }
 '''
                     script += function(text, 'lease_wrapper') + '\nlease_wrapper "/original operation"' + (' fresh' if fresh else '')
                     r = shell(script, [Path(work).as_posix(), mode])

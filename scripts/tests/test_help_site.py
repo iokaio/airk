@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -252,12 +253,11 @@ class PublishedHelpTests(unittest.TestCase):
                     self.site.help_from_vsix(path,{**asset,field:value},'1.8.35')
             with self.assertRaisesRegex(ValueError,'identity'):
                 self.site.help_from_vsix(path,asset,'1.8.36')
-    def test_historical_missing_manifest_preserves_downloads_new_product_refuses_it(self):
+    def test_a_package_without_help_is_refused(self):
         with tempfile.TemporaryDirectory() as temporary:
             path,asset=self.archive(Path(temporary),[('extension/old.js',b'old')])
-            self.assertIsNone(self.site.help_from_vsix(path,asset,'1.8.24'))
             with self.assertRaisesRegex(ValueError,'required'):
-                self.site.help_from_vsix(path,asset,'1.8.35')
+                self.site.help_from_vsix(path,asset,'1.10.0')
     def test_archive_does_not_follow_linked_manifest_or_duplicate_entry(self):
         encoded=json.dumps(manifest()).encode()
         with tempfile.TemporaryDirectory() as temporary:
@@ -283,18 +283,22 @@ class PublishedHelpTests(unittest.TestCase):
             self.assertEqual(seen,[('v1.8.35','1.8.35')])
             self.assertEqual((root/'help/manifest.json').read_bytes(),encoded)
             self.assertNotIn('1.8.36',(root/'help/index.html').read_text())
-    def test_historical_stable_can_offer_explicit_published_preview_help(self):
-        encoded=json.dumps(manifest()).encode();seen=[]
-        records=[{'tag':'v1.8.24','version':'1.8.24','verified':True,'channel':'stable'},
-                 {'tag':'v1.8.35-build.1','version':'1.8.35','verified':True,'channel':'preview'}]
-        catalog=[{'tag_name':record['tag'],'draft':False} for record in records]
-        def fetch(release,metadata):
-            seen.append(metadata['version']);return encoded if metadata['version']=='1.8.35' else None
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary);self.site.build_help(records,catalog,root,fetch)
-            self.assertEqual(seen,['1.8.24','1.8.35'])
-            self.assertIn('preview',(root/'help/index.html').read_text(encoding='utf-8'))
-        with tempfile.TemporaryDirectory() as temporary,self.assertRaisesRegex(ValueError,'required Help'):
-            self.site.build_help(records,catalog,Path(temporary),lambda *_:None)
+    def test_missing_published_help_stops_the_page(self):
+        def fetch(*_):raise ValueError('Published product lacks its required shipping Help manifest')
+        records=[{'tag':'v1.10.0','version':'1.10.0','verified':True,'channel':'stable'}]
+        with tempfile.TemporaryDirectory() as temporary,self.assertRaisesRegex(ValueError,'required'):
+            self.site.build_help(records,[{'tag_name':'v1.10.0','draft':False}],Path(temporary),fetch)
+    def test_help_comes_from_one_published_target_package(self):
+        asset={'id':7,'name':'airk-1.10.0-win32-x64.vsix','size':5,'digest':'sha256:'+'a'*64}
+        others=[{'id':index,'name':f'airk-1.10.0-{name}.vsix','size':5} for index,name in enumerate(('linux-x64','darwin-x64','darwin-arm64'),10)]
+        seen=[]
+        def run(command,**options):seen.append(command[-1]);options['stdout'].write(b'bytes')
+        with mock.patch.object(self.site.subprocess,'run',side_effect=run), \
+                mock.patch.object(self.site,'help_from_vsix',side_effect=lambda archive,selected,version:(archive.read_bytes(),selected,version)):
+            result=self.site.published_help({'assets':[*others,asset]},{'version':'1.10.0','verified':True})
+        self.assertEqual(seen,['repos/iokaio/airk/releases/assets/7'])
+        self.assertEqual(result,(b'bytes',asset,'1.10.0'))
+        with self.assertRaisesRegex(ValueError,'oversized'):
+            self.site.published_help({'assets':[{**asset,'size':(1<<30)+1}]},{'version':'1.10.0','verified':True})
 
 if __name__=='__main__':unittest.main()

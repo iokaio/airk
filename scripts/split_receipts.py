@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Split artifact receipts and release catalog (split contract step C7).
 
-The single owner of the receipt schemas that the split service pair, admin
-bundle, universal VSIX, release assembly and local signing adapter will write
+The single owner of the receipt schemas that the service pair, admin bundle, base and
+target VSIX packages, release assembly and local signing adapter write
 (docs/split/contracts.md §9; docs/split/inventory/build.md A.1-A.7, B.3-B.4).
 Each validator takes one decoded JSON value, returns the schema identity it
 accepted and otherwise raises ReceiptError with a stable code naming the first
@@ -30,7 +30,10 @@ BUILD_RECEIPT = 4
 ADMIN_ASSETS = "airk-admin-assets/1"
 NATIVE_CANDIDATE = "airk-native-candidate/5"
 CI_RUNTIME = "airk-ci-runtime/2"
+# The extension job's platform-independent build input. A release never publishes it.
 VSIX = "airk-extension-candidate/2"
+# One published package: the tested base plus one verified standalone installer.
+TARGET_VSIX = "airk-extension-candidate/3"
 RELEASE_CATALOG = "airk-release-catalog/1"
 NATIVE_SIGNING_LOCAL = "airk-native-signing-local/1"
 PAIR_SIGNING_LOCAL = "airk-service-pair-signing-local/1"
@@ -407,26 +410,20 @@ def validate_ci_runtime(document):
     return CI_RUNTIME
 
 
-def validate_vsix(document):
-    """Universal VSIX receipt (U29): UI/host inventory and I2 contracts, no native entry of any kind."""
-    _schema(document, VSIX)
-    for key in NATIVE_VSIX_KEYS:
-        if key in document:
-            raise ReceiptError("native_entry", key)
-    if isinstance(document.get("payload"), dict):
-        for name in document["payload"]:
-            if name.startswith(("native/", "extension/native/")) or name.lower().endswith(NATIVE_SUFFIXES):
-                raise ReceiptError("native_entry", _join("payload", name))
-    _fields(document, "", ("schema", "version", "commit", "tree", "extension_id", "display_name", "pre_release",
-                           "target", "i2_contracts", "required_capabilities", "ui_inventory_sha256", "locks", "node",
-                           "vsce", "archive", "archive_sha256", "payload", "qualification"))
+VSIX_FIELDS = ("schema", "version", "commit", "tree", "extension_id", "display_name", "pre_release", "target",
+               "i2_contracts", "required_capabilities", "ui_inventory_sha256", "locks", "node", "vsce", "archive",
+               "archive_sha256", "payload", "qualification")
+SETUP_FOLDER = "installer/"
+
+
+def _vsix(document, archive):
+    """The fields both VSIX receipts share. `archive` names the file for a version."""
     version = _text(document, "version", "", pattern=_VERSION)
     _git(document, "commit", "")
     _git(document, "tree", "")
     _text(document, "extension_id", "", pattern=r"[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*")
     _text(document, "display_name", "")
     _boolean(document, "pre_release", "")
-    _equal(document, "target", "", "universal")
     _ascending(document, "i2_contracts", "", lambda v: type(v) is int and 1 <= v <= 65_535, allow_empty=False)
     _ascending(document, "required_capabilities", "", lambda v: isinstance(v, str) and _CAPABILITY.fullmatch(v),
                allow_empty=True)
@@ -436,34 +433,88 @@ def validate_vsix(document):
     _text(document, "node", "", pattern="v" + _VERSION)
     _text(document, "vsce", "")
     _text(document, "qualification", "")
-    if document["archive"] != f"airk-{version}.vsix":
-        raise ReceiptError("value_invalid", "archive")
     _inventory(document, "payload", "")
+    if document["archive"] != archive(version):
+        raise ReceiptError("value_invalid", "archive")
+    return version
+
+
+def _no_native_entry(document, allowed=()):
+    for key in NATIVE_VSIX_KEYS:
+        if key in document:
+            raise ReceiptError("native_entry", key)
+    if isinstance(document.get("payload"), dict):
+        for name in document["payload"]:
+            if name in allowed:
+                continue
+            if (name.startswith(("native/", "extension/native/", SETUP_FOLDER))
+                    or name.lower().endswith(NATIVE_SUFFIXES)):
+                raise ReceiptError("native_entry", _join("payload", name))
+
+
+def validate_vsix(document):
+    """Base VSIX receipt (U29): UI/host inventory and I2 contracts, no native entry of any kind."""
+    _schema(document, VSIX)
+    _no_native_entry(document)
+    _fields(document, "", VSIX_FIELDS)
+    _equal(document, "target", "", "universal")
+    _vsix(document, standalone.base_vsix)
     return VSIX
 
 
+def validate_target_vsix(document):
+    """One published VSIX: the base inventory plus exactly one installer, its facts and the guide."""
+    _schema(document, TARGET_VSIX)
+    _fields(document, "", (*VSIX_FIELDS, "vsix_platform", "base_archive_sha256", "archive_bytes", "installer"))
+    target = _text(document, "target", "", choices=TARGETS)
+    version = _vsix(document, lambda value: standalone.vsix_artifact(value, target))
+    _equal(document, "vsix_platform", "", standalone.platform(target))
+    if _sha(document, "base_archive_sha256", "") == document["archive_sha256"]:
+        raise ReceiptError("value_invalid", "base_archive_sha256")
+    size = _integer(document, "archive_bytes", "", 1, 4 << 30)
+    installer = _fields(document["installer"], "installer", ("artifact", "bytes", "sha256", "kind"))
+    _equal(installer, "artifact", "installer", standalone.artifact(version, target))
+    _equal(installer, "kind", "installer", standalone.TARGETS[target][2])
+    _sha(installer, "sha256", "installer")
+    if _integer(installer, "bytes", "installer", 1, 4 << 30) >= size:
+        raise ReceiptError("value_invalid", "installer/bytes")
+    added = {SETUP_FOLDER + name for name in (installer["artifact"], "setup.json", "guide.md")}
+    _no_native_entry(document, added)
+    if not added <= document["payload"].keys():
+        raise ReceiptError("inventory_mismatch", "payload")
+    if document["payload"][SETUP_FOLDER + installer["artifact"]] != installer["sha256"]:
+        raise ReceiptError("inventory_mismatch", "installer/sha256")
+    return TARGET_VSIX
+
+
 def release_assets(version, channel):
-    """The published asset names of one split release (release.json, notes and SHA256SUMS aside):
-    per target the pair zip and native manifest and, when required, the installer and its
-    manifest; one universal VSIX and its manifest."""
-    assets = {f"airk-{version}.vsix", f"airk-{version}.vsix-manifest.json"}
+    """The published asset names of one release (release.json, notes and SHA256SUMS aside): per
+    target the pair ZIP, VSIX, installer and portable ZIP, each with its manifest."""
+    if not standalone.required(version, channel):
+        raise ReceiptError("value_invalid", "package_version")
+    assets = standalone.packages(version)
     for target in TARGETS:
-        assets |= {f"airk-{version}-{target}.zip", f"airk-{version}-{target}.native-manifest.json"}
-        if standalone.required(version, channel):
-            assets |= {standalone.artifact(version, target), standalone.manifest(version, target)}
+        assets |= {f"airk-{version}-{target}.zip", f"airk-{version}-{target}.native-manifest.json",
+                   standalone.vsix_manifest(version, target), standalone.manifest(version, target),
+                   standalone.portable_manifest(version, target)}
     return assets
+
+
+def release_inputs(commit, run_id):
+    """The same-run artifacts that release assembly downloads."""
+    inputs = set()
+    for target in TARGETS:
+        prefix = "airk" if platform_of(target)[0] == "linux" else "airk-signed"
+        inputs |= {f"{prefix}-native-{target}-{commit}-{run_id}", *(
+            f"airk-{kind}-{target}-{commit}-{run_id}" for kind in ("source", "installer", "vsix", "portable"))}
+    return inputs
 
 
 def catalog_names(version, channel, commit, producer, release):
     """The complete producer, release-input and asset name sets for one release."""
     produced = f"{commit}-{producer['run_id']}-{producer['attempt']}"
-    released = f"{commit}-{release['run_id']}"
     artifacts = {f"airk-native-{target}-{produced}" for target in TARGETS} | {f"airk-vsix-universal-{produced}"}
-    inputs = {f"airk-vsix-universal-{released}"}
-    for target in TARGETS:
-        prefix = "airk" if platform_of(target)[0] == "linux" else "airk-signed"
-        inputs |= {f"{prefix}-native-{target}-{released}", f"airk-source-{target}-{released}"}
-    return artifacts, inputs, release_assets(version, channel)
+    return artifacts, release_inputs(commit, release["run_id"]), release_assets(version, channel)
 
 
 def _names(document, key, expected):
@@ -475,7 +526,7 @@ def _names(document, key, expected):
 
 
 def validate_release_catalog(document):
-    """Four native targets, one universal VSIX and (when required) one installer per target."""
+    """Four targets, each with a native pair, a VSIX, an installer and a portable ZIP."""
     _schema(document, RELEASE_CATALOG)
     _fields(document, "", ("schema", "package_version", "channel", "commit", "tree", "producer", "release",
                            "native_targets", "producer_artifacts", "release_inputs", "assets"))
@@ -650,6 +701,7 @@ VALIDATORS = {
     "native_candidate_5": validate_native_candidate,
     "ci_runtime_2": validate_ci_runtime,
     "vsix_universal": validate_vsix,
+    "vsix_target": validate_target_vsix,
     "release_catalog": validate_release_catalog,
     "native_signing_local": validate_native_signing_local,
     "service_pair_signing_local": validate_service_pair_signing_local,

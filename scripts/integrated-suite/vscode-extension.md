@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # VS Code extension on the installed service
 
-Use the separately authenticated native service installer and the reviewed universal VSIX from the same release. Run the [isolated extension suite](Invoke-ExtensionSuite.ps1) from the checkout. The launcher checks the VSIX digest and creates private, human-owned editor profiles and extension directories under the checkout’s receipt root.
+Use the separately authenticated native service installer and the reviewed VSIX for this platform from the same release. Run the [isolated extension suite](Invoke-ExtensionSuite.ps1) from the checkout. The launcher checks the VSIX digest and creates private, human-owned editor profiles and extension directories under the checkout’s receipt root.
 
 ```powershell
 .\scripts\integrated-suite\Invoke-ExtensionSuite.ps1 -Vsix $candidateVsix -VsixSha256 $reviewedSha256 -Case '13.1','13.2','13.3','13.6'

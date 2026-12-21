@@ -13,7 +13,7 @@ later publication dispatch consumes that exact assembly. [Local qualification](.
 | Prose-only PR | Quick checks, final required gate and DCO | Zero |
 | Other PR | Quick, Python contracts on four OS images, Admin and VS Code tests, lightweight Linux CLI compile and launch, one Windows and one macOS process fixture, required gate and DCO | Zero |
 | Main push, manual or called CI | Same code checks | Zero |
-| Manual GitHub release rehearsal | Four native build/test jobs, a Linux image build and smoke, one universal VSIX, restricted signing, packaging and assembly | One native pair per architecture |
+| Manual GitHub release rehearsal | Four native build/test jobs, one base extension, restricted signing, the twelve release packages and assembly | One native pair per architecture |
 | Manual publication | Reauthenticate the successful rehearsal, publish its signed bundle and verify the downloads site | Zero |
 
 The PR classifier reads the complete base-to-head diff and treats a rename as
@@ -28,7 +28,7 @@ DCO check. [CI workflow](../../.github/workflows/ci.yml) · [Planner](../../scri
 
 | Host | Standard label | PR code feedback | Release rehearsal |
 | --- | --- | --- | --- |
-| Linux x64 | `ubuntu-24.04` | Quick, contracts, UI/extension and feature-light `airk --version` | Service and CLI, lexical indexing and search, Linux packaging, VSIX and assembly |
+| Linux x64 | `ubuntu-24.04` | Quick, contracts, UI/extension and feature-light `airk --version` | Service and CLI, lexical indexing and search, Linux packaging, base extension and assembly |
 | Windows x64 | `windows-2025` | Contracts and the token-user/default-owner fixture | Service and CLI, signing copy, Authenticode and installer |
 | Apple Silicon | `macos-15` | Contracts and the child-process group fixture | Native arm64 service and CLI, Developer ID signing and notarization |
 | Intel Mac | `macos-15-intel` | Contracts | Native x64 service and CLI, Developer ID signing and notarization |
@@ -45,7 +45,7 @@ and are not run in CI (owner decision, 13 December 2026).
 
 <a id="split-products-admin-bundle-service-pair-and-universal-vsix-unreleased"></a>
 
-## Split products: admin bundle, service pair and universal VSIX
+## Release products: admin bundle, service pair and packages
 
 The checked Admin inventory precedes native compilation.
 Each architecture builds `airksvc` with local inference and the lightweight
@@ -68,11 +68,13 @@ fresh executable. The Windows failure step identifies open files, PIDs,
 images and parents. The hosted rehearsal is the proof for the actual runner
 agent. [Builder](../../scripts/build-service-runtime.py) · [Native packager](../../scripts/package-native.py)
 
-The extension job packages its one platform-independent VSIX. The native
+The extension job packages one platform-independent base extension. The
+packaging jobs add each target's verified installer to it and publish only those
+four VSIXs. The native
 receipts bind the image and Admin inventories, version, commit, tree
 and locks. Signing uses the tested native receipt and archive. Linux promotes
-the existing archive. The release checks any channel change to the VSIX
-against its tested source. [Release workflow](../../.github/workflows/github-release.yml)
+the existing archive. The release checks any channel change to the base
+extension against its tested source. [Release workflow](../../.github/workflows/github-release.yml)
 
 ## Downloadable candidates
 
@@ -80,7 +82,8 @@ During rehearsal each native job uploads `airk-native-<target>-<commit>-<run>-<a
 after its canary. The extension uploads
 `airk-vsix-universal-<commit>-<run>-<attempt>`. Protected preflight checks the
 workflow, exact commit, all four successful target jobs, the extension
-jobs, and each artifact's GitHub ID and digest. Signing jobs restore the verified
+jobs, and each artifact's GitHub ID and digest. The `universal` artifact is the base
+extension. Signing jobs restore the verified
 inputs from this record. The final assembly is
 `airk-release-<commit>-<run>-<attempt>`. Candidate artifacts have seven-day
 retention. Published assets use GitHub Releases. [Verify a published release](../product/setup/release-verification.md)

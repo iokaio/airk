@@ -20,7 +20,10 @@ pair. Packaging consumes tested artifacts. Exact build and qualification order
 is in [CI and builds](ci-and-builds.md); a source-version check alone proves
 neither runtime behavior nor release readiness.
 
-AIRK Service and the optional universal VSIX are separate products. Current
+Each version has twelve packages: a VSIX, a standalone installer and a portable ZIP
+for each of four targets. Release assembly checks that all of them carry the source
+version, and `release-version.py` treats a Marketplace version as complete only with
+all four VSIXs. The VSIX and the installer share one AIRK installation. Current
 agents use the loopback HTTP endpoint with no MCP token, credential or AIRK
 certificate; Host/Origin checks remain. Each read names indexes, index sets or
 a workspace default. Use `airk agents manual` or **Set up manually** for the
@@ -40,9 +43,9 @@ installation is preserved unless separately authorized.
 
 ## Current publication authority
 
-The [current assignment](../campaigns/agent-current-work.md) defines branch and publication authority. An approved protected-main commit enters the manual four-target release rehearsal. It builds and tests the native pairs, signs Windows and both Mac installers, and assembles the packages and universal VSIX. Record the commit, producer run, attempt and digests.
+The [current assignment](../campaigns/agent-current-work.md) defines branch and publication authority. An approved protected-main commit enters the manual four-target release rehearsal. It builds and tests the native pairs, signs Windows and both Mac installers, and assembles the twelve packages. Record the commit, producer run, attempt and digests.
 
-With separate publication authorization, publish the exact signed assembly. The GitHub tag adds `v` to the tested version. Marketplace consumes the matching VSIX. A retry must use the same identified artifacts. [Release procedure](release-workflow.md) · [1.9.0 publication evidence](../releases/release-1.9.0.md#publication-2026-12-13)
+With separate publication authorization, publish the exact signed assembly. The GitHub tag adds `v` to the tested version. Marketplace consumes the four matching VSIXs. A retry must use the same identified artifacts. [Release procedure](release-workflow.md) · [1.9.0 publication evidence](../releases/release-1.9.0.md#publication-2026-12-13)
 
 <details>
 <summary>Historical development and predecessor installation guidance (9–13 November 2026)</summary>

@@ -149,7 +149,9 @@ class Signer:
 
 def compile_installer(steps, iscc, layout, output, artifact, uninstallers=None, name="iscc", allow_failure=False):
     version = json.loads((layout / "payload-inventory.json").read_text())["version"]
-    definitions = {"AirkVersion": version,
+    instructions = output / "guide.txt"
+    instructions.write_bytes(load_script("install_guide").plain(version).encode("ascii"))
+    definitions = {"AirkVersion": version, "AirkGuide": instructions,
                    "AirkPayload": layout, "AirkOutput": output, "AirkArtifact": artifact,
                    "AirkInventorySHA": digest(layout / "payload-inventory.json"),
                    "AirkBinarySHA": digest(layout / "service/airksvc.exe"),

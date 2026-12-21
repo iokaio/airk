@@ -695,6 +695,7 @@ impl Journey {
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
+                wait_until: None,
             },
             || PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().reinstall_time.get()),
         )
@@ -764,6 +765,15 @@ impl Journey {
             self.operation.operation_id
         );
         assert_eq!(installed.record.locations, self.original.record.locations);
+        let folder = self.request.parent().context("wrapper folder")?;
+        assert!(
+            installer_result(folder).map_or(true, |result| result["state"] != "complete"),
+            "native setup does not claim the wrapper's last step"
+        );
+        self.run(SetupMode::Report { failed: false }).await?;
+        let result = installer_result(folder)?;
+        assert_eq!(result["state"], "complete");
+        assert_eq!(result["installed"]["version"], setup_version());
         assert_ne!(
             installed.record.executables.airk.sha256,
             self.original.record.executables.airk.sha256
@@ -952,6 +962,7 @@ async fn replace_running_source(source: Source) -> Result<()> {
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
+                wait_until: None,
             },
             clock,
             review.map(ManagedPlacement::Initial),
@@ -2309,9 +2320,17 @@ async fn an_unsupported_recorded_protocol_leaves_the_predecessor_running() -> Re
             files::record_bytes(Path::new(&original.record.locations.program))?,
             canonical(&original.record)
         );
+        // Prepare moves the proof of the settled setup to the history unchanged.
+        let settled: Value = serde_json::from_slice(&owner)?;
+        let id = settled["operation"]["operation_id"].as_str().unwrap();
+        let history = fixture.pointer.with_file_name("setup-history");
+        assert_eq!(fs::read(history.join(format!("{id}.json")))?, owner);
+        let installed = files::read_installation_for_placement()?.context("installation")?;
         assert_eq!(
-            fs::read(fixture.pointer.with_file_name("active-setup.json"))?,
-            owner
+            transaction::approved_inventory(&fixture.pointer, &installed)?,
+            Some(serde_json::from_value(
+                settled["operation"]["payload_inventory_sha256"].clone()
+            )?)
         );
         assert!(
             !fixture
@@ -2332,6 +2351,7 @@ fn managed_fixture_request(operation: PathBuf, mode: SetupMode) -> SetupRequest 
         cli_alias: None,
         cli_alias_search_path: None,
         managed_placement: None,
+        wait_until: None,
     }
 }
 
@@ -2480,6 +2500,25 @@ async fn managed_plan_projects_fresh_replacement_and_retained_trim_locations() -
         };
         assert_eq!(read("kind")?, format!("{kind}\n"));
         assert_eq!(read("transition")?, format!("{transition}\n"));
+        let action = match transition {
+            "fresh" => "install",
+            "retain_trim" => "upgrade",
+            _ => "replace",
+        };
+        assert_eq!(read("action")?, format!("{action}\n"));
+        let result = installer_result(&package)?;
+        assert_eq!(result["state"], "reviewed");
+        assert_eq!(result["action"], action);
+        assert_eq!(result["package_version"], version);
+        assert_eq!(result["needs_acknowledgement"], false);
+        assert_eq!(
+            result["summary"],
+            fs::read_to_string(package.join("plan.txt"))?
+        );
+        assert_eq!(
+            result["installed"]["version"].as_str(),
+            prior.as_ref().map(|image| image.record.version.as_str())
+        );
         assert_eq!(
             read("operation-id")?,
             format!("{}\n", operation.operation_id)
@@ -2614,6 +2653,404 @@ async fn managed_plan_projects_fresh_replacement_and_retained_trim_locations() -
     Ok(())
 }
 
+fn installer_result(folder: &Path) -> Result<Value> {
+    let result: Value = serde_json::from_slice(&fs::read(folder.join("installer-result.json"))?)?;
+    assert_eq!(result["schema"], "airk-installer-result/1");
+    Ok(result)
+}
+
+/// The package of the installed release, unpacked again beside it.
+struct SamePackage {
+    _scope: FixtureScope,
+    fixture: Fixture,
+    original: InstallationImage,
+    folder: PathBuf,
+    operation: SetupOperation,
+}
+
+impl SamePackage {
+    const GUIDE: &str = "share/guide.txt";
+
+    fn new() -> Result<Self> {
+        let files: &[(&str, &[u8])] = &[(Self::GUIDE, b"guide")];
+        let fixture = fixture(false)?;
+        let original = seed_installed(&fixture, "1.9.202", files)?;
+        let folder = fixture
+            .pointer
+            .parent()
+            .unwrap()
+            .with_file_name("same package");
+        airk_ipc::endpoint::prepare_root(&folder)?;
+        let inventory = package(
+            &folder,
+            &original.record,
+            "1.9.202",
+            b"original service",
+            files,
+        )?;
+        let mut operation = operation_for(&fixture, OperationKind::Install, &inventory);
+        operation.operation_id = Incarnation::from_bytes([0x0e; 16]);
+        let scope = scoped_platform(
+            &fixture,
+            folder.join(&original.record.executables.airk.path),
+        );
+        PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().version.set("1.9.202"));
+        Ok(Self {
+            _scope: scope,
+            fixture,
+            original,
+            folder,
+            operation,
+        })
+    }
+
+    fn installed_guide(&self) -> PathBuf {
+        Path::new(&self.original.record.locations.program).join(Self::GUIDE)
+    }
+
+    async fn run(&self, mode: SetupMode, placement: ManagedPlacement) -> Result<()> {
+        let request = self.folder.join("operation-request.json");
+        write(&request, &canonical(&self.operation))?;
+        run_with_placement(
+            managed_fixture_request(request, mode),
+            clock,
+            Some(placement),
+            true,
+        )
+        .await
+    }
+
+    async fn review(&self) -> Result<Value> {
+        self.run(
+            SetupMode::Plan,
+            ManagedPlacement::Review {
+                bases: [None, None, None, None],
+                program_explicit: false,
+            },
+        )
+        .await?;
+        installer_result(&self.folder)
+    }
+
+    /// Go on with the approval of another earlier installation record.
+    async fn go_on_after_another_installer(&mut self, mode: SetupMode) -> anyhow::Error {
+        self.operation.kind = OperationKind::Upgrade;
+        self.run(
+            mode,
+            ManagedPlacement::Initial(ReviewedPlacement {
+                transition: Transition::Retain,
+                prior_digest: Some(files::digest_bytes(b"the record that was reviewed")),
+                bases: [None, None, None, None],
+                operation_digest: None,
+            }),
+        )
+        .await
+        .expect_err("a changed installation must stop the approved action")
+    }
+}
+
+#[tokio::test]
+async fn a_healthy_copy_of_this_release_is_reused_and_damage_is_named() -> Result<()> {
+    let same = SamePackage::new()?;
+    let record = fs::read(&same.fixture.pointer)?;
+
+    let healthy = same.review().await?;
+    assert_eq!(healthy["action"], "reuse");
+    assert_eq!(healthy["damage"], Value::Null);
+    assert_eq!(healthy["installed"]["version"], "1.9.202");
+    assert_eq!(
+        healthy["installed"]["program"],
+        same.original.record.locations.program.as_str()
+    );
+
+    write(&same.installed_guide(), b"edited")?;
+    let changed = same.review().await?;
+    assert_eq!(changed["action"], "repair");
+    assert_eq!(
+        changed["damage"],
+        "share/guide.txt changed since installation"
+    );
+
+    fs::remove_file(same.installed_guide())?;
+    let missing = same.review().await?;
+    assert_eq!(missing["action"], "repair");
+    let damage = missing["damage"].as_str().unwrap();
+    assert!(damage.starts_with("share/guide.txt is missing"), "{damage}");
+
+    assert_eq!(
+        fs::read(&same.fixture.pointer)?,
+        record,
+        "a review changes nothing"
+    );
+    Ok(())
+}
+
+/// Every step that may be the first to see the other installer's work.
+const FIRST_LOOKS: [SetupMode; 2] = [SetupMode::ConfirmReview, SetupMode::Prepare];
+
+#[tokio::test]
+async fn setup_that_waited_for_another_installer_uses_its_healthy_result() -> Result<()> {
+    for mode in FIRST_LOOKS {
+        let mut same = SamePackage::new()?;
+        let record = fs::read(&same.fixture.pointer)?;
+        // This run was approved for other folders than the winner's.
+        let proposed = same.folder.with_file_name("proposed").join("indexes");
+        same.operation.locations.data = display_path(&proposed);
+        let error = format!("{:#}", same.go_on_after_another_installer(mode).await);
+        assert!(error.starts_with("setup_already_current: "), "{error}");
+        let result = installer_result(&same.folder)?;
+        assert_eq!(
+            (&result["state"], &result["action"]),
+            (&json!("reviewed"), &json!("reuse"))
+        );
+        let winner = serde_json::to_value(&same.original.record.locations)?;
+        assert_eq!(result["locations"], winner, "{mode:?}");
+        assert_eq!(
+            result["installed"]["program"],
+            same.original.record.locations.program.as_str()
+        );
+        assert_eq!(fs::read(&same.fixture.pointer)?, record);
+        assert!(!proposed.parent().unwrap().exists());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_that_waited_for_another_installer_never_reuses_a_damaged_result() -> Result<()> {
+    for mode in FIRST_LOOKS {
+        let mut same = SamePackage::new()?;
+        write(&same.installed_guide(), b"edited")?;
+        let error = format!("{:#}", same.go_on_after_another_installer(mode).await);
+        assert!(!error.contains("setup_already_current"), "{error}");
+        assert!(!same.folder.join("installer-result.json").exists());
+        assert_eq!(fs::read(same.installed_guide())?, b"edited");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_release_reports_a_typed_downgrade_and_changes_nothing() -> Result<()> {
+    // 1.9.202 is installed. The package is the release before it.
+    let mut same = SamePackage::new()?;
+    let record = fs::read(&same.fixture.pointer)?;
+    let guide = fs::read(same.installed_guide())?;
+    let older = same.folder.with_file_name("older package");
+    airk_ipc::endpoint::prepare_root(&older)?;
+    let inventory = package(
+        &older,
+        &same.original.record,
+        "1.9.201",
+        b"older service",
+        &[(SamePackage::GUIDE, b"older guide")],
+    )?;
+    same.operation.payload_inventory_sha256 = files::digest_bytes(&inventory);
+    same.operation.created_unix_ms = system_clock();
+    same.operation.expires_unix_ms = system_clock() + 60_000;
+    PLATFORM.with_borrow(|platform| {
+        let platform = platform.as_ref().unwrap();
+        platform.version.set("1.9.201");
+        platform
+            .image
+            .replace(older.join(&same.original.record.executables.airk.path));
+    });
+    let request = older.join("operation-request.json");
+    write(&request, &canonical(&same.operation))?;
+    let mut review = managed_fixture_request(request, SetupMode::Plan);
+    review.managed_placement = Some(ManagedPlacement::Review {
+        bases: [None, None, None, None],
+        program_explicit: false,
+    });
+    let error = format!(
+        "{:#}",
+        run(review)
+            .await
+            .expect_err("an older release was offered over a newer one")
+    );
+    assert!(error.starts_with("in_place_downgrade_refused: "), "{error}");
+    let result = installer_result(&older)?;
+    assert_eq!(result["state"], "failed");
+    assert_eq!(result["code"], "in_place_downgrade_refused");
+    assert_eq!(result["package_version"], "1.9.201");
+    assert_eq!(fs::read(&same.fixture.pointer)?, record);
+    assert_eq!(fs::read(same.installed_guide())?, guide);
+    Ok(())
+}
+
+/// The result of an earlier review belongs to one exact request. A request that
+/// setup cannot accept, or that owns nothing, never removes or replaces it.
+#[tokio::test]
+async fn an_invalid_operation_leaves_the_result_beside_it() -> Result<()> {
+    let same = SamePackage::new()?;
+    let request = same.folder.join("operation-request.json");
+    let result = same.folder.join("installer-result.json");
+    let sentinel = b"the result of another run";
+    let mut unknown = serde_json::to_value(&same.operation)?;
+    unknown["schema"] = "airk-setup-operation/99".into();
+    unknown["requested_by"] = "nobody".into();
+    for bytes in [b"{".to_vec(), serde_json::to_vec(&unknown)?] {
+        for mode in [SetupMode::Prepare, SetupMode::Complete] {
+            write(&request, &bytes)?;
+            write(&result, sentinel)?;
+            run(managed_fixture_request(request.clone(), mode))
+                .await
+                .expect_err("an invalid operation was accepted");
+            assert_eq!(fs::read(&result)?, sentinel, "{mode:?}");
+        }
+    }
+    Ok(())
+}
+
+/// The native side of `rollback_after_takeover` in
+/// `scripts/check-package-installs.py`: a hung session keeps the programs in use
+/// after the upgrade took over. Nothing was placed, and the same request finishes.
+#[tokio::test]
+async fn an_upgrade_that_finds_programs_in_use_places_nothing_and_can_be_finished() -> Result<()> {
+    let journey =
+        Journey::new_with_version("1.9.201", "1.9.202", OperationKind::Upgrade, &[], &[])?;
+    let program = Path::new(&journey.original.record.locations.program);
+    let programs = [
+        &journey.original.record.executables.airk.path,
+        &journey.original.record.executables.airkctl.path,
+    ]
+    .map(|path| program.join(path));
+    let before = programs.each_ref().map(|path| fs::read(path).unwrap());
+    let stuck = |stuck| {
+        PLATFORM.with_borrow(|platform| {
+            let probe = SessionWaitProbe {
+                needs_notice: false,
+                stuck,
+                calls: Vec::new(),
+            };
+            let platform = platform.as_ref().unwrap();
+            platform.session_wait.replace(Some(probe));
+        });
+    };
+    stuck(true);
+    let error = format!("{:#}", journey.run(SetupMode::Prepare).await.unwrap_err());
+    assert!(error.contains("installation_files_in_use: "), "{error}");
+    let (active, _) = transaction::read_active(&journey.fixture.pointer)?.context("owner")?;
+    assert_eq!(
+        active.operation.operation_id,
+        journey.operation.operation_id
+    );
+    assert_ne!(active.stage, Stage::Settled);
+    assert_eq!(
+        programs.each_ref().map(|path| fs::read(path).unwrap()),
+        before
+    );
+    assert_eq!(
+        fs::read(&journey.fixture.pointer)?,
+        canonical(&journey.original.pointer)
+    );
+    let installed = files::read_installation()?.context("installation")?;
+    assert_eq!(installed.record, journey.original.record);
+
+    stuck(false);
+    journey.run(SetupMode::Prepare).await?;
+    journey.finish().await
+}
+
+/// Setup withdraws the review when the same request owns the installation.
+#[tokio::test]
+async fn an_admitted_setup_withdraws_its_own_review() -> Result<()> {
+    let journey = Journey::new(VERSION, OperationKind::Repair, &[], &[])?;
+    let result = journey.request.with_file_name("installer-result.json");
+    write(&result, b"the review of this request")?;
+    journey.prepare("repair").await?;
+    assert!(!result.exists());
+    let (active, _) = transaction::read_active(&journey.fixture.pointer)?.context("owner")?;
+    let request: SetupOperation = serde_json::from_slice(&fs::read(&journey.request)?)?;
+    assert_eq!(active.operation, request);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_review_is_confirmed_only_while_it_still_applies() -> Result<()> {
+    let same = SamePackage::new()?;
+    let record = fs::read(&same.fixture.pointer)?;
+    let mut operation = same.operation.clone();
+    operation.kind = OperationKind::Repair;
+    let same = SamePackage { operation, ..same };
+    same.run(
+        SetupMode::ConfirmReview,
+        ManagedPlacement::Initial(ReviewedPlacement {
+            transition: Transition::Retain,
+            prior_digest: Some(same.original.pointer.record_sha256),
+            bases: [None, None, None, None],
+            operation_digest: None,
+        }),
+    )
+    .await?;
+    assert_eq!(fs::read(&same.fixture.pointer)?, record);
+    assert!(!same.folder.join("installer-result.json").exists());
+    assert!(
+        transaction::read_active(&same.fixture.pointer)?
+            .is_none_or(|(active, _)| active.stage == Stage::Settled),
+        "confirming a review admits nothing"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unfinished_setup_is_never_reused_or_reported_complete() -> Result<()> {
+    let journey = Journey::new(VERSION, OperationKind::Repair, &[], &[])?;
+    journey.prepare("repair").await?;
+    let installed = files::read_installation()?.context("installation missing")?;
+    let raw = files::read_operation(&journey.request)?;
+    let operation: SetupOperation = serde_json::from_slice(&raw)?;
+    let folder = journey.request.parent().unwrap();
+    let inventory = files::read_inventory(
+        &folder.join(INVENTORY_FILE),
+        operation.payload_inventory_sha256,
+    )?;
+    let error = reuse::settle_review(
+        Host::current(),
+        &journey.request,
+        &operation,
+        &inventory,
+        Some(&installed),
+        &ReviewedPlacement {
+            transition: Transition::Retain,
+            prior_digest: Some(files::digest_bytes(b"the record that was reviewed")),
+            bases: [None, None, None, None],
+            operation_digest: None,
+        },
+    )
+    .expect_err("an unfinished setup was reused");
+    let error = format!("{error:#}");
+    assert!(error.starts_with("installation_in_progress: "), "{error}");
+    journey
+        .run(SetupMode::Report { failed: false })
+        .await
+        .expect_err("an unfinished setup was reported complete");
+
+    write(&folder.join("failure.txt"), b"the wrapper stopped\n")?;
+    journey.run(SetupMode::Report { failed: true }).await?;
+    let result = installer_result(folder)?;
+    assert_eq!(result["state"], "failed");
+    assert_eq!(result["code"], "setup_failed");
+    assert_eq!(result["message"], "the wrapper stopped");
+    Ok(())
+}
+
+/// The Windows installer creates its default root only after approval, so a
+/// review accepts that one missing folder and leaves it missing.
+#[cfg(windows)]
+#[test]
+fn a_review_accepts_only_the_missing_default_root() -> Result<()> {
+    let base = airk_process::user_folders::known_folder(
+        airk_process::user_folders::KnownFolder::LocalAppData,
+    )?;
+    let named = |root: &str| base.join(root).join("program");
+    let missing = "AIRK Service that no review created";
+    let other = in_place::require_parent(&base, &named(missing)).map_err(|error| error.to_string());
+    let safe = files::safe_parent(&base).map_err(|error| error.to_string());
+    assert_eq!(other, safe, "another folder keeps the ordinary parent rule");
+    in_place::require_parent(&base, &named("airk service"))?;
+    assert!(!base.join(missing).exists());
+    Ok(())
+}
+
 #[tokio::test]
 async fn stopped_predecessor_with_missing_storage_keeps_its_verified_program() -> Result<()> {
     let fixture = fixture(false)?;
@@ -2722,7 +3159,7 @@ async fn same_generation_placement_drains_the_running_service_and_keeps_its_root
 }
 
 struct ReinstallJourney {
-    _scope: FixtureScope,
+    _scope: Option<FixtureScope>,
     fixture: Fixture,
     request: PathBuf,
     payload: Vec<u8>,
@@ -2754,7 +3191,7 @@ impl ReinstallJourney {
             payload_dir.join(&fixture.original.record.executables.airk.path),
         );
         Ok(Self {
-            _scope: scope,
+            _scope: Some(scope),
             fixture,
             request: payload_dir.join("operation-request.json"),
             payload,
@@ -2783,6 +3220,7 @@ impl ReinstallJourney {
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
+                wait_until: None,
             },
             || PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().reinstall_time.get()),
         )
@@ -3449,6 +3887,7 @@ fn finish_with_fixture_inno(journey: &ReinstallJourney) -> Result<()> {
             cli_alias: None,
             cli_alias_search_path: None,
             managed_placement: None,
+            wait_until: None,
         },
         |metadata, handoff| {
             use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -4190,10 +4629,11 @@ async fn login_consent_keeps_the_failure_diagnostic_and_published_owner() -> Res
 async fn login_consent_resume_requires_completion_and_retries_registration() -> Result<()> {
     use airk_installer::service_manager::MacLoginState;
 
-    let journey = ReinstallJourney::new()?;
+    let mut journey = ReinstallJourney::new()?;
+    // The earlier installation below brings its own stand-ins.
+    journey._scope = None;
     let fixture = &journey.fixture;
     let program = journey.program().to_owned();
-    PLATFORM.set(None);
     let original = old_install_with_failed_login(fixture, VERSION)?;
     let _scope = scoped_platform(
         fixture,
@@ -5349,6 +5789,7 @@ async fn fresh_unix_prepare_requires_the_inherited_wrapper_lease() -> Result<()>
             cli_alias: None,
             cli_alias_search_path: None,
             managed_placement: None,
+            wait_until: None,
         },
         clock,
         Some(ManagedPlacement::Initial(ReviewedPlacement {
@@ -5476,6 +5917,7 @@ async fn run_unix_request(operation: PathBuf, mode: SetupMode) -> Result<()> {
             cli_alias: None,
             cli_alias_search_path: None,
             managed_placement: None,
+            wait_until: None,
         },
         clock,
     )
@@ -5564,7 +6006,7 @@ async fn unix_direct_complete_refuses_wrapper_lock_contention() -> Result<()> {
     PLATFORM.with_borrow(|platform| platform.as_ref().unwrap().host.set(Host::Linux));
     run_unix_request(request, SetupMode::Prepare).await?;
 
-    let held = super::wrapper_lease::acquire()?;
+    let held = super::wrapper_lease::acquire(files::contention_deadline())?;
     let program = Path::new(&original.record.locations.program);
     let stage = program.join(format!(".airk-replacement-{}", operation.operation_id));
     let refusal = run_unix_request(stage.join("operation-request.json"), SetupMode::Complete)
@@ -5997,6 +6439,7 @@ async fn check_retained_unix_plan(prepared: bool) -> Result<()> {
                 cli_alias: None,
                 cli_alias_search_path: None,
                 managed_placement: None,
+                wait_until: None,
             },
             clock,
         )
@@ -6049,6 +6492,7 @@ async fn check_retained_unix_plan(prepared: bool) -> Result<()> {
             cli_alias: None,
             cli_alias_search_path: None,
             managed_placement: None,
+            wait_until: None,
         },
         clock,
     )
@@ -7189,6 +7633,11 @@ async fn check_interrupted_inno_starting_state() -> Result<()> {
         .await?;
     let recovery = fs::read_to_string(folder.join("recovery-matching-inno-request.txt"))?;
     assert_eq!(Path::new(&recovery), folder.join("operation-request.json"));
+    let result = installer_result(&folder)?;
+    assert_eq!(
+        (&result["state"], &result["action"]),
+        (&json!("reviewed"), &json!("resume"))
+    );
     assert_eq!(fs::read(&recovery)?, canonical(&journey.operation));
     journey.request = PathBuf::from(recovery);
     write(&service, b"unknown service")?;

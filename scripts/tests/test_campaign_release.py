@@ -15,7 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 COMMIT = "a" * 40
 BRANCH = "feat/advanced-split"
-VERSION = "1.8.35"
+VERSION = "1.10.0"
 
 
 def load(filename):
@@ -159,13 +159,13 @@ class CampaignGuardTests(unittest.TestCase):
     def test_release_context_and_hosted_signing_guards_require_exact_campaign_sha(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "Cargo.toml").write_text('[workspace.package]\nversion="1.8.35"\n')
+            (root / "Cargo.toml").write_text('[workspace.package]\nversion="1.10.0"\n')
             manifest = root / "packages/vscode/package.json"
             manifest.parent.mkdir(parents=True)
-            manifest.write_text('{"version":"1.8.35"}')
+            manifest.write_text('{"version":"1.10.0"}')
             env = {**self.environment(), "RUNNER_TEMP": temporary}
             with patch.dict(os.environ, env, clear=True), patch.object(release, "ROOT", root):
-                self.assertEqual(release.context(), (COMMIT, VERSION, "v1.8.35"))
+                self.assertEqual(release.context(), (COMMIT, VERSION, "v1.10.0"))
                 with patch.object(windows.sys, "platform", "win32"):
                     windows.guard()
                 with patch.object(macos.sys, "platform", "darwin"):
@@ -192,7 +192,7 @@ class CampaignGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             env = {**self.environment(), "GITHUB_OUTPUT": str(root / "output"), "GITHUB_STEP_SUMMARY": str(root / "summary")}
-            decision = {"version": VERSION, "action": "bump", "next_version": "1.8.36"}
+            decision = {"version": VERSION, "action": "bump", "next_version": "1.10.1"}
             with patch.dict(os.environ, env, clear=True), patch.object(sys, "argv", ["release-version.py", "plan", "--destination", "github", "--publish"]), \
                  patch.object(version, "source_version", return_value=VERSION), patch.object(version, "marketplace", return_value=[]), \
                  patch.object(version, "api", return_value=[]), patch.object(version, "plan", return_value=decision), \
