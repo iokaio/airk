@@ -562,9 +562,9 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
   retry on every route: `publication_busy` or `selection_busy`, retryable, with
   the worker's delay. It is never the scope refusal.
 - The caller's `context` binds the scope and the publications that it names. A
-  search is compared with every folder that the context names: one that moved,
-  or that the search does not use, is `read_context_changed`. A document read is
-  compared with the folder that it reads, names only that folder in its own
+  search or an overview is compared with every folder that the context names: one
+  that moved, or that the read does not use, is `read_context_changed`. A document
+  read is compared with the folder that it reads, names only that folder in its own
   context, and ignores the entries of others. That holds as well when its path
   does not resolve: the folder is then the one that the request names, or the
   only one that can hold the path, and without such a folder the missing path is
@@ -655,6 +655,117 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
 - An Admin continuation is bound to its own delivery identity. The removed
   `airk/scoped-cursor/admin-selection/1` cursor has no replacement, so a token
   from another grant refuses with the existing stale-continuation refusal.
+
+### The `overview` operation (`airk.profile/1`, T09a)
+
+`evidence_read/overview.rs` answers `overview` inside the same executor. It adds
+no second scope, custody, token or delivery path. The rules and the page are in
+`airk_kernel::project_profile`; `rules.rs` states what each rule accepts, its
+bounds and when it abstains.
+
+- Each member's worker runs the rules over its own publication, inside the
+  selection, and returns its claims in order with a count for each section. The
+  service merges the parts. A member is never shown a claim of another.
+- The members run one after another in inventory order. They share one budget of
+  4,096 file reads, 64 MiB of text and 65,536 claims, so an early member can
+  leave a later one short. Every section that a budget, the deadline or a
+  missing member cut has an `at_least` total, and `coverage_gaps` names the
+  cause.
+- Custody, the `context`, the order in which a change, a missing place and a
+  silent folder are reported, and delivery are those of a search. A publication
+  that follows a member's answer changes nothing of the reply, which names the
+  one it read. Losing access before the first byte leaves only
+  `scoped_read_unavailable`.
+- `sequence_state` is the one place that says which versions a token binds. A
+  token is issued and judged against it: for an overview the version of every
+  rule (`rule_versions()`), so a changed rule ends old pages with
+  `stale_continuation`, also when the caller's context still holds.
+- Files that indexing left out are reported as for a search, by the same
+  function (row 16, `unsupported_format`). Such a gap makes the Requirements
+  total a lower bound, also when it is of a member that the active path does not
+  concern. Where something is withheld from an agent, the gap is always there and
+  has no count.
+- One rule (`ProfileParts::whole`) says whether something is known of the whole
+  selection. A total is exact, and one component with the requested name is the
+  answer, only when every member read all of it, no folder beside the read is
+  missing and the state of the read is decided.
+- A folder that gave no evidence makes the freshness `unknown` on every page
+  that names it, also when it has no record on that page or none at all. Its
+  gap has the cause `not_indexed` for the owner only. A folder that is no
+  member of the read, and whose typed location nobody could prove, keeps its gap
+  on every page and makes every total `at_least`.
+- `active_path` (`Target::Center`) must lie in exactly one selected member that
+  publishes it, as a file or as a directory. Every member is read all the same.
+  When the folder that could hold it did not answer, the refusal is
+  `scoped_read_unavailable`, or `worker_start_exhausted` when its worker used up
+  its starts. Any other path gets the reader's ordinary location refusal. A
+  request with the `context` of an earlier read gets it only when nothing that
+  the context binds has changed: the scope, and the publication of every selected
+  folder, also of one that cannot hold the path. A typed row of the selection
+  that no longer resolves is a changed scope, whatever the path does; the
+  resolver says which of them refused. The file that proves the path is inside
+  this read's selection too, so a directory whose files are all excluded is
+  refused like one that is not there. A location whose spelling names another
+  source root is no place of this read.
+- A component is the answer only when every component that could be meant was
+  looked at. A member that did not answer, a cut listing, or a manifest that
+  was not read or not named leaves one match as a candidate with an `at_least`
+  Components total and no claim. A name that several components share returns
+  those candidates and no claim. A member sends as many of its first 32 as its
+  payload holds; the total still counts them all, and `size_budget` says that
+  the list was cut there. A name that nothing has gives a zero total.
+  An active path means the component whose manifest it is, otherwise the only
+  component of the nearest directory around it, otherwise each candidate there.
+- Everything outside the selection stays unnamed. An edge needs the written
+  place and the component there inside the selection; any other says only
+  `outside_selection`, cited at the lines that declare it, without the version
+  written beside it.
+- A claim cites every source it needs: the statement, the header that gives it
+  its table, group or entry, and the declaration at the other end of an edge.
+  A status is cited with its label. A test project is marked only by a
+  statement its project reader recognized.
+- A Go requirement joins a local `replace` only when that is the one that
+  applies. When another replacement applies, or a line was not understood, the
+  requirement stays as written and Dependencies is a lower bound.
+- A solution file is a component, named by its file name, that `contains` the
+  projects its top-level blocks list.
+- An Office document is a lead, not a requirement: a claim whose property is
+  `requirement_location` with the value `uninspected`, about the file at its
+  path. Only a requirement that a document states has `requirement_id`. PDF is
+  not named. Either kind makes the Requirements total, a count of claims, a
+  lower bound.
+- `brief` keeps the flat `data` of `airk.cli/1` within 4,096 bytes, counting a
+  token only on a page that has one. When not every member fits, the page holds
+  the members that do and its token names the rest. A subject is named only on
+  the page that carries its member's record. A claim that does not fit with all
+  its sources is left out and counted, and `next` names the detail read. Gaps
+  that name a folder, a place or a count use at most a quarter of the budget:
+  several members share a page only when that holds all their gaps, and a member
+  with more has a page of its own, where `size_budget` stands for the ones cut.
+  When one member alone does not fit without its named gaps, the read refuses
+  with `brief_scope_too_large`. The refusal names no member.
+- A detail page gives up its named gaps before a claim, as every reply does. The
+  first `member_unavailable` stays, because the `unknown` freshness rests on it.
+- What fits a page is measured with the longest freshness and source check
+  states. The states this read found are the ones checked and delivered, and
+  never change its claims, totals or token.
+- `refresh` is refused with `invalid_arguments`.
+- A page resumed over a section that is cut on this read shows no claim and
+  issues no token, because positions in it are not stable. A position past the
+  end of a complete section refuses with `continuation_invalid`.
+- While a folder is silent, nobody can compare the state of a resumed page. A
+  detail page then shows no claim, candidate or token, whatever its position is
+  and whatever the request centers on, and its totals are lower bounds. A briefing
+  starts at that folder, with its gap and the totals and without a claim, a
+  candidate or a token. A token that was issued while the same folder was already
+  without an answer binds exactly that state, so its briefing continues.
+- `verification` holds the live check of each cited file. It is outside the
+  claims, so equal inputs give equal claims.
+
+`crates/airk-core/src/evidence_read/schema.rs` emits the schema of the evidence
+request, reply and error and of the folder tree's request and reply, as they
+serialize. `packages/contracts-gen/evidence.schema.json` pins it, and
+`python scripts/dev/contract_types.py evidence --write` renders `evidence.ts`.
 
 ## Folder tree (`LocationTree`)
 

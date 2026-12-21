@@ -61,9 +61,9 @@ fails when the Unicode version differs.
 
 [The read vector script](dev/read_vectors.py) derives the pinned digests of
 scoped reads from the read contract's digest framing, without the Rust code: the
-worked `EvidenceRead` page token, the scope digests, the two authority
-fingerprints and the combined selection identity. The Core and kernel tests pin
-the same values. It reads and writes nothing.
+worked `EvidenceRead` page tokens of a search and an overview, the scope digests,
+the two authority fingerprints and the combined selection identity. The Core and
+kernel tests pin the same values. It reads and writes nothing.
 
 Repository checks run [the Linux peer custody lint](dev/check-native-peer-custody.py).
 It checks the Workbench attestation sources for Linux start ticks or direct

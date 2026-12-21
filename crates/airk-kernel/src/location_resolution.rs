@@ -50,6 +50,18 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct ResolveRefused {
     pub code: EvidenceRefused,
     pub details: Option<ErrorDetails>,
+    /// The place that the operation addresses refused, inside a selection that
+    /// resolved. Otherwise it was the base or a typed row of the selection.
+    pub target: bool,
+}
+
+impl ResolveRefused {
+    fn of_target(self) -> Self {
+        Self {
+            target: true,
+            ..self
+        }
+    }
 }
 
 impl From<EvidenceRefused> for ResolveRefused {
@@ -57,6 +69,7 @@ impl From<EvidenceRefused> for ResolveRefused {
         Self {
             code,
             details: None,
+            target: false,
         }
     }
 }
@@ -201,6 +214,7 @@ fn name_refusal(listing: &CatalogListing, name: &str, code: &str) -> ResolveRefu
     ResolveRefused {
         code,
         details: Some(ErrorDetails::Candidates { names }),
+        target: false,
     }
 }
 
@@ -403,6 +417,7 @@ fn group_set(
                     details: Some(ErrorDetails::Rules {
                         rules: required.rules,
                     }),
+                    target: false,
                 },
                 Err(_) => EvidenceRefused::ScopedReadUnavailable.into(),
             },
@@ -514,6 +529,20 @@ pub enum Target<'a> {
         folder: Option<&'a str>,
         path: &'a str,
     },
+    /// A file or a directory inside the selection that the answer centers on.
+    /// Every member is read all the same.
+    Center {
+        folder: Option<&'a str>,
+        path: &'a str,
+    },
+}
+
+impl Target<'_> {
+    /// Whether the operation reads every member of the selection, and not
+    /// only the one that holds the target.
+    const fn reads_all(&self) -> bool {
+        matches!(self, Self::Selection | Self::Center { .. })
+    }
 }
 
 /// One selection to resolve. `availability` is required exactly for an agent.
@@ -987,13 +1016,15 @@ impl ReadSelection<'_> {
         let named = match target {
             Target::Selection => None,
             _ if reads.is_empty() => None,
-            Target::File { folder, path } => {
+            Target::File { folder, path } | Target::Center { folder, path } => {
                 let selector = selector(folder, path);
-                locate(&places, &selector, true, covers, proofs, &mut asked)?
+                locate(&places, &selector, true, covers, proofs, &mut asked)
+                    .map_err(ResolveRefused::of_target)?
             }
             Target::Directory { folder, path } => {
                 let selector = selector(folder, path);
-                locate(&places, &selector, true, reaches, proofs, &mut asked)?
+                locate(&places, &selector, true, reaches, proofs, &mut asked)
+                    .map_err(ResolveRefused::of_target)?
             }
         };
         // A typed location of a folder that the operation does not read still
@@ -1001,9 +1032,10 @@ impl ReadSelection<'_> {
         // its own, in the same call as a target question.
         let mut unproved = Vec::new();
         for (index_id, typed) in &typed {
-            let read = match target {
-                Target::Selection => reads.iter().any(|read| read.index.id == *index_id),
-                _ => named.as_ref().is_some_and(|at| at.index_id == *index_id),
+            let read = if target.reads_all() {
+                reads.iter().any(|read| read.index.id == *index_id)
+            } else {
+                named.as_ref().is_some_and(|at| at.index_id == *index_id)
             };
             if read || typed.is_empty() {
                 continue;
@@ -1273,6 +1305,7 @@ fn locate(
             Err(ResolveRefused {
                 code: EvidenceRefused::LocationFolderRequired,
                 details: Some(ErrorDetails::Candidates { names }),
+                target: false,
             })
         }
     }

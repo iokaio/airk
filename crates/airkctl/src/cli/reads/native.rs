@@ -223,6 +223,7 @@ pub(super) fn request(
     let ceiling = match operation {
         EvidenceOperation::Search(_) => airk_core::evidence_read::SEARCH_TIME_MS,
         EvidenceOperation::Read(_) => airk_core::evidence_read::READ_TIME_MS,
+        EvidenceOperation::Overview(_) => airk_core::evidence_read::OVERVIEW_TIME_MS,
     };
     let time_ms = timeout.map(|timeout| {
         u64::try_from(timeout.as_millis())
@@ -297,6 +298,7 @@ pub(super) fn ask(
             let answered = match &reply.result {
                 EvidenceResult::Search(_) => "search",
                 EvidenceResult::Read(_) => "read",
+                EvidenceResult::Overview(_) => "overview",
             };
             if answered != asked {
                 return Err(CliFailure::new(
@@ -416,6 +418,7 @@ pub(super) fn data(reply: &EvidenceReadReply) -> Result<NativeData, CliFailure> 
     let output = match &reply.result {
         EvidenceResult::Search(output) => serde_json::to_value(output),
         EvidenceResult::Read(output) => serde_json::to_value(output),
+        EvidenceResult::Overview(output) => serde_json::to_value(output),
     }
     .map_err(|error| {
         CliFailure::new(
@@ -455,6 +458,27 @@ pub(super) fn observe(reply: &EvidenceReadReply) -> StrictObservation {
                 ReadOutput::Code(code) => code.verification == SourceCheckState::Matched,
                 ReadOutput::Document(_) => true,
             });
+        }
+        // The page states once for each cited file whether it matched. A
+        // file that it does not state was not checked.
+        EvidenceResult::Overview(output) => {
+            let cited = output
+                .claims
+                .iter()
+                .flat_map(|claim| claim.citations.iter().chain(&claim.counterevidence))
+                .chain(
+                    output
+                        .candidates
+                        .iter()
+                        .map(|candidate| &candidate.citation),
+                );
+            for citation in cited {
+                observation.citations += 1;
+                observation.verified_citations +=
+                    u64::from(output.verification.iter().any(|source| {
+                        source.at == citation.at && source.check == SourceCheckState::Matched
+                    }));
+            }
         }
     }
     observation

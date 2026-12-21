@@ -3,7 +3,7 @@
 //! and how a cancelled, closed or cut-off read ends.
 use super::*;
 use crate::cli::reads::tests::native::{
-    code_read, delivered, found, hit, one_folder, refused, tree_status,
+    code_read, delivered, found, hit, one_folder, overview, refused, tree_status,
 };
 
 /// The native pipe with one scripted answer for a read. Everything else is
@@ -111,6 +111,13 @@ fn document() -> Value {
     json!({
         "base": {"kind": "named", "name": "folder:Payments"},
         "operation": {"op": "read", "input": {"path": "src/csv.rs", "lines": {"start": 9, "end": 10}}}
+    })
+}
+
+fn profile() -> Value {
+    json!({
+        "base": {"kind": "named", "name": "folder:Payments"},
+        "operation": {"op": "overview", "input": {}}
     })
 }
 
@@ -326,16 +333,18 @@ fn only_the_reply_of_that_read_reaches_the_window() {
     for (reply, relayed_by) in [
         (found, &["search"][..]),
         (delivered(code_read("matched")), &["read"]),
-        (failed, &["search", "read"]),
+        (overview(&[("a.toml", "matched")]), &["overview"]),
+        (failed, &["search", "read", "overview"]),
         (tree_reply(), &["tree"]),
-        (retry, &["search", "read", "tree"]),
+        (retry, &["search", "read", "overview", "tree"]),
     ] {
-        for kind in ["search", "read", "tree"] {
+        for kind in ["search", "read", "overview", "tree"] {
             let (service, _, _) = ReadService::new(typed(reply.clone()));
             let mut client = started(&service);
             let answer = client.ask(&match kind {
                 "search" => evidence(2, search()),
                 "read" => evidence(2, document()),
+                "overview" => evidence(2, profile()),
                 _ => tree(2, json!({"base": {"kind": "named", "name": "payments"}})),
             });
             let expected = if relayed_by.contains(&kind) {

@@ -40,6 +40,16 @@ class Render(unittest.TestCase):
             with self.assertRaises(TYPES.Unsupported, msg=json.dumps(schema)):
                 TYPES.render(schema)
 
+    def test_a_tag_beside_a_reference_is_kept(self):
+        tagged = {"type": "object", "$ref": "#/$defs/DocumentReply",
+                  "properties": {"kind": {"type": "string", "const": "document"}}, "required": ["kind"]}
+        self.assertEqual(TYPES.render(tagged), '{\n    kind: "document";\n} & DocumentReply')
+        self.assertEqual(TYPES.render({"$ref": "#/$defs/Limits", "default": {}, "description": "x"}), "Limits")
+        for beside in ({"enum": ["a"]}, {"type": "object"}, {"properties": {"a": {"type": "string"}}},
+                       {**tagged, "additionalProperties": False}):
+            with self.assertRaises(TYPES.Unsupported, msg=json.dumps(beside)):
+                TYPES.render({"$ref": "#/$defs/Name", **beside})
+
     def test_native_pure_json_maps_and_literal_task_keys_keep_exact_types(self):
         self.assertEqual(TYPES.render({"type": "object", "additionalProperties": True}), "Record<string, unknown>")
         key = "airk.context_next_read.v1"
@@ -97,6 +107,20 @@ class Render(unittest.TestCase):
 
     def test_checked_in_i3_types_match_their_schema(self):
         self.assertEqual(TYPES.main(["i3", "--check"]), 0)
+
+    def test_checked_in_evidence_types_match_their_schema(self):
+        self.assertEqual(TYPES.main(["evidence", "--check"]), 0)
+        document = json.loads(TYPES.CONTRACTS["evidence"].read_text(encoding="utf-8"))
+        self.assertEqual(document["roots"], ["EvidenceReadRequest", "EvidenceReadReply", "EvidenceReadError",
+                                             "LocationTreeRequest", "LocationTreeReply"])
+        self.assertLessEqual(set(document["roots"]), set(document["$defs"]))
+        operations = [arm["properties"]["op"]["const"] for arm in document["$defs"]["EvidenceOperation"]["oneOf"]]
+        results = [arm["properties"]["op"]["const"] for arm in document["$defs"]["EvidenceResult"]["oneOf"]]
+        self.assertEqual(operations, ["search", "read", "overview"])
+        self.assertEqual(results, operations)
+        rendered = TYPES.generate("evidence")
+        self.assertIn('    kind: "document";\n} & DocumentReply;', rendered)
+        self.assertIn("    section: ProfileFocus;", rendered)
 
     def test_editor_declarations_are_exact_canonical_bytes_and_checked(self):
         contract = "i3"

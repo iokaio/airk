@@ -150,6 +150,7 @@ fn an_agent_sees_only_codes_that_reveal_nothing_and_never_details() {
         details: Some(ErrorDetails::Candidates {
             names: vec!["folder:Payments".into()],
         }),
+        target: false,
     };
     let shown = owner.resolve(refused());
     assert_eq!(shown.code, "scope_name_ambiguous");
@@ -370,7 +371,7 @@ fn reply(total: ResultTotal) -> EvidenceReadReply {
 fn kept(reply: &EvidenceReadReply) -> usize {
     match &reply.result {
         EvidenceResult::Search(output) => output.results.len(),
-        EvidenceResult::Read(_) => 0,
+        EvidenceResult::Read(_) | EvidenceResult::Overview(_) => 0,
     }
 }
 
@@ -392,7 +393,7 @@ fn bytes(reply: &EvidenceReadReply) -> u64 {
 fn total(reply: &EvidenceReadReply) -> ResultTotal {
     match &reply.result {
         EvidenceResult::Search(output) => output.total,
-        EvidenceResult::Read(_) => panic!("a search"),
+        EvidenceResult::Overview(_) | EvidenceResult::Read(_) => panic!("a search"),
     }
 }
 
@@ -815,7 +816,7 @@ fn a_token_is_judged_by_request_then_state_then_position() {
     let mut request = request();
     let digest = request.digest(&request.check().unwrap()).unwrap();
     let issued = answered(&[Some(Some(1))]);
-    let state = issued.context(SCOPE).state(&request.operation).unwrap();
+    let state = sequence_state(&request.operation, &issued.context(SCOPE)).unwrap();
     let good = read_continuation::issue(&digest, &state, 8).unwrap();
     let past = read_continuation::issue(&digest, &state, MAX_DEPTH + 1).unwrap();
     assert_eq!(start(&good, &digest), Ok(8));
@@ -853,7 +854,7 @@ fn a_member_without_an_answer_decides_nothing_about_a_token() {
     let mut request = request();
     let digest = request.digest(&request.check().unwrap()).unwrap();
     let issued = answered(&[Some(Some(1)), Some(Some(1))]).context(SCOPE);
-    let state = issued.state(&request.operation).unwrap();
+    let state = sequence_state(&request.operation, &issued).unwrap();
     let owner = Reader { agent: false };
     for position in [8, MAX_DEPTH + 1] {
         let token = read_continuation::issue(&digest, &state, position).unwrap();
@@ -1044,12 +1045,13 @@ fn an_unresolved_read_is_compared_with_the_folder_that_it_is_about() {
         let missing = || ResolveRefused {
             code: EvidenceRefused::LocationNotFound,
             details: None,
+            target: false,
         };
         let codes = [
             Unresolved::Selection(missing()),
             Unresolved::Location(missing()),
         ]
-        .map(|refused| unproven(call, refused, &now).code);
+        .map(|refused| unproven(call, refused, false, &now).code);
         assert_eq!(codes[0], codes[1]);
         codes[0].clone()
     };

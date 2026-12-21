@@ -30,6 +30,7 @@ mod execution;
 pub mod extraction;
 mod historical;
 mod profile_families;
+pub mod project_profile;
 pub use historical::{HistoryAvailability, HistoryAvailabilityRequest};
 pub mod history_controls;
 pub mod legacy_adoption;

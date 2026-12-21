@@ -40,7 +40,7 @@ pub(super) fn markdown(
         freshness: reply.status.index_freshness,
         total: match &reply.result {
             EvidenceResult::Search(output) => Some(output.total),
-            EvidenceResult::Read(_) => None,
+            EvidenceResult::Read(_) | EvidenceResult::Overview(_) => None,
         },
         items: &items,
         selected,
@@ -57,6 +57,7 @@ pub(super) fn returned(reply: &EvidenceReadReply) -> usize {
             ReadOutput::Code(_) => 1,
             ReadOutput::Document(document) => document.locations.len(),
         },
+        EvidenceResult::Overview(output) => output.claims.len(),
     }
 }
 
@@ -114,6 +115,8 @@ fn items(reply: &EvidenceReadReply) -> Vec<MarkdownItem> {
                 })
                 .collect(),
         },
+        // No command of this build asks for an overview.
+        EvidenceResult::Overview(_) => Vec::new(),
     }
 }
 
@@ -152,6 +155,8 @@ pub(super) fn text(reply: &EvidenceReadReply, next: Option<&str>) -> String {
             ReadOutput::Code(read) => code_text(&mut out, status, read),
             ReadOutput::Document(document) => document_text(&mut out, document),
         },
+        // No command of this build asks for an overview.
+        EvidenceResult::Overview(_) => {}
     }
     for note in notes(reply) {
         let _ = writeln!(out, "\nNote  {note}");
@@ -308,6 +313,7 @@ fn notes(reply: &EvidenceReadReply) -> Vec<String> {
             }
             ReadOutput::Document(document) => document_notes(document, &mut notes),
         },
+        EvidenceResult::Overview(_) => {}
     }
     notes
 }

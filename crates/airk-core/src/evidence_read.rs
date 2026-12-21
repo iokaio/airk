@@ -22,6 +22,7 @@ use crate::{
     index_freshness::{FolderFreshness, RefreshAttempt},
     location_selection::{Location, LocationRequest},
     location_tree::{RequestedLimits, TreeRoot},
+    project_profile::{MemberOverview, MemberProfile, ProfileReply, ProfileRequest},
     read_attempt::ReadAttemptBudget,
     read_continuation::{self, ReadLimits},
     read_scope::{EvidenceBase, MemberPublication, ReadAudience},
@@ -43,7 +44,8 @@ pub const SEARCH_VERSION: &str = "airk.agent.find/2";
 pub const RANKING_VERSION: &str = "airk.rank.selected-evidence/1";
 /// Members merge by equal-weight reciprocal rank, `1/(61 + rank)`.
 pub const FUSION_VERSION: &str = "airk.rank-fusion.rrf-equal/1";
-pub const READ_VERSION: &str = "airk.agent.document/2";
+/// What a search sequence depends on, sorted as the state digest needs it.
+pub const SEARCH_VERSIONS: &[&str] = &[SEARCH_VERSION, FUSION_VERSION, RANKING_VERSION];
 
 /// The deepest position a search sequence offers. Provisional: measured and
 /// reported as a service limit (`depth_limit` beyond it).
@@ -53,18 +55,20 @@ pub const MAX_DEPTH: u32 = 512;
 /// that the response budget adds.
 pub const SEARCH_ALLOWANCE: Duration = Duration::from_secs(125);
 pub const READ_ALLOWANCE: Duration = Duration::from_secs(5);
+pub const OVERVIEW_ALLOWANCE: Duration = Duration::from_secs(125);
 pub const DELIVERY_ALLOWANCE: Duration = Duration::from_secs(10);
 
 /// Defaults and ceilings of `limits`, per operation.
 pub const SEARCH_TIME_MS: u64 = 120_000;
 pub const READ_TIME_MS: u64 = 5_000;
+pub const OVERVIEW_TIME_MS: u64 = 120_000;
 pub const DEFAULT_REPLY_BYTES: u64 = 256 * 1024;
 pub const MIN_REPLY_BYTES: u64 = 16 * 1024;
 pub const MAX_REPLY_BYTES: u64 = 1024 * 1024;
 
 /// One read on the protected pipe. `read_attempt` is the absolute deadline of
 /// this call and no part of the request identity.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceReadRequest {
     pub base: EvidenceBase,
@@ -90,7 +94,7 @@ pub struct EvidenceReadRequest {
 
 /// One folder's finished refresh, as its job record states it. It names a
 /// proof and carries none: the folder's worker looks the proof up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FolderRefresh {
     pub index_id: IndexId,
@@ -101,7 +105,7 @@ pub struct FolderRefresh {
 }
 
 /// The operation and its complete input, tagged beside it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(
     tag = "op",
     content = "input",
@@ -111,6 +115,7 @@ pub struct FolderRefresh {
 pub enum EvidenceOperation {
     Search(SearchInput),
     Read(ReadInput),
+    Overview(ProfileRequest),
 }
 
 impl EvidenceOperation {
@@ -118,24 +123,17 @@ impl EvidenceOperation {
         match self {
             Self::Search(_) => "search",
             Self::Read(_) => "read",
-        }
-    }
-
-    /// The versions of evidence, ranking and rules the sequence depends on,
-    /// sorted as the state digest needs them.
-    pub const fn versions(&self) -> &'static [&'static str] {
-        match self {
-            Self::Search(_) => &[SEARCH_VERSION, FUSION_VERSION, RANKING_VERSION],
-            Self::Read(_) => &[READ_VERSION],
+            Self::Overview(_) => "overview",
         }
     }
 
     /// The tool name whose read budget this operation keeps: 5 seconds for a
-    /// document, and the ordinary ceiling for a search.
+    /// document, and the ordinary ceiling for a search or an overview.
     pub const fn tool(&self) -> &'static str {
         match self {
             Self::Search(_) => "search",
             Self::Read(_) => crate::tool_names::READ_DOCUMENT,
+            Self::Overview(_) => "overview",
         }
     }
 
@@ -143,6 +141,7 @@ impl EvidenceOperation {
         match self {
             Self::Search(_) => SEARCH_ALLOWANCE,
             Self::Read(_) => READ_ALLOWANCE,
+            Self::Overview(_) => OVERVIEW_ALLOWANCE,
         }
     }
 
@@ -152,6 +151,7 @@ impl EvidenceOperation {
         let ceiling = match self {
             Self::Search(_) => SEARCH_TIME_MS,
             Self::Read(_) => READ_TIME_MS,
+            Self::Overview(_) => OVERVIEW_TIME_MS,
         };
         let limits = ReadLimits {
             time_ms: limits.time_ms.unwrap_or(ceiling),
@@ -167,7 +167,7 @@ impl EvidenceOperation {
 }
 
 /// Search, `airk.agent.find/2`. Every field that changes the answer is here.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchInput {
     #[serde(deserialize_with = "query")]
@@ -227,7 +227,7 @@ fn page<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
 /// selectors. `folder` qualifies the path when more than one member of the
 /// base could hold it. A document's excerpt token travels in the request's
 /// `continuation`; a code read has none and asks for its next lines instead.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadInput {
     #[serde(default, deserialize_with = "folder")]
@@ -320,7 +320,7 @@ pub const MAX_READ_LINES: usize = 2_000;
 pub const DEFAULT_READ_LINES: usize = 200;
 
 /// Lines of a text file, counted from one, both ends included.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LineSpan {
     pub start: usize,
@@ -334,7 +334,7 @@ impl LineSpan {
 }
 
 /// The output of `read`: one code span or one T10 document reply.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReadOutput {
     Code(Box<CodeRead>),
@@ -356,7 +356,7 @@ fn closed_document<'de, D: Deserializer<'de>>(
 }
 
 /// Lines of one indexed text file, from the publication the read pinned.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeRead {
     /// The file and its indexed spelling.
@@ -380,7 +380,7 @@ pub struct CodeRead {
 
 /// The bindings a later page or batch line sends back unchanged. It grants
 /// nothing, and it names only members the caller may know.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadContext {
     pub scope: Sha256Digest,
@@ -400,14 +400,17 @@ impl ReadContext {
         Ok(())
     }
 
-    /// The state digest of a sequence read in this context.
-    pub fn state(&self, operation: &EvidenceOperation) -> Result<Sha256Digest> {
-        read_continuation::state_digest(&self.scope, &self.publications, operation.versions())
+    /// The state digest of a sequence read in this context. `versions` names
+    /// the evidence, ranking and rules the operation used, sorted:
+    /// [`SEARCH_VERSIONS`] for a search, and for an overview the versions of
+    /// its rules, which the kernel owns.
+    pub fn state(&self, versions: &[&str]) -> Result<Sha256Digest> {
+        read_continuation::state_digest(&self.scope, &self.publications, versions)
     }
 }
 
 /// One complete answer.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceReadReply {
     #[serde(deserialize_with = "crate::evidence_report::evidence_status")]
@@ -419,7 +422,7 @@ pub struct EvidenceReadReply {
 }
 
 /// The output of the same operation that was requested.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(
     tag = "op",
     content = "output",
@@ -429,9 +432,10 @@ pub struct EvidenceReadReply {
 pub enum EvidenceResult {
     Search(SearchOutput),
     Read(Box<ReadOutput>),
+    Overview(Box<ProfileReply>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchOutput {
     pub results: Vec<SearchResult>,
@@ -442,7 +446,7 @@ pub struct SearchOutput {
 }
 
 /// What the filters of this query left out of the selection's matches.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FilterNotice {
     /// Every match was filtered out. An empty result is still a success.
@@ -454,7 +458,7 @@ pub struct FilterNotice {
 }
 
 /// The enclosing definition of a match.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnclosingDefinition {
     pub name: String,
@@ -470,7 +474,7 @@ pub struct EnclosingDefinition {
 
 /// One result of a search. A citation exists only when the native locator is
 /// exact, so a whole-file hit has none.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchResult {
     /// The file.
@@ -584,7 +588,7 @@ impl SearchResult {
 }
 
 /// A refused or failed read.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvidenceReadError {
     pub code: String,
@@ -601,7 +605,7 @@ pub struct EvidenceReadError {
 /// At most this many candidate names in one refusal.
 pub const MAX_CANDIDATES: usize = 32;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ErrorDetails {
     /// Authorized names that could hold an unqualified path.
@@ -612,7 +616,7 @@ pub enum ErrorDetails {
     Changed { what: ChangedBinding },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangedBinding {
     Scope,
@@ -641,6 +645,8 @@ pub enum EvidenceRefused {
     ContinuationMismatch,
     StaleContinuation,
     ReadContextChanged,
+    /// Not even one member's status fits the 4,096 bytes of a briefing.
+    BriefScopeTooLarge,
     ScopedReadUnavailable,
     /// The call's `read_attempt` deadline passed before the read could
     /// start or deliver. The same request may be sent again with a new
@@ -669,6 +675,7 @@ impl EvidenceRefused {
             Self::ContinuationMismatch => "continuation_mismatch",
             Self::StaleContinuation => "stale_continuation",
             Self::ReadContextChanged => "read_context_changed",
+            Self::BriefScopeTooLarge => "brief_scope_too_large",
             Self::ScopedReadUnavailable => "scoped_read_unavailable",
             Self::ReadAttemptExpired => "read_attempt_expired",
         }
@@ -684,6 +691,8 @@ impl EvidenceRefused {
             Self::ContinuationInvalid | Self::ContinuationMismatch | Self::StaleContinuation => {
                 self
             }
+            // The size of what the agent asked for, which it may know.
+            Self::BriefScopeTooLarge => self,
             Self::ReadContextChanged | Self::ReadAttemptExpired => self,
             _ => Self::ScopedReadUnavailable,
         }
@@ -711,7 +720,7 @@ impl EvidenceRefused {
     }
 }
 
-const ALL: [EvidenceRefused; 19] = [
+const ALL: [EvidenceRefused; 20] = [
     EvidenceRefused::LocationMalformed,
     EvidenceRefused::InvalidArguments,
     EvidenceRefused::ScopeRequired,
@@ -729,6 +738,7 @@ const ALL: [EvidenceRefused; 19] = [
     EvidenceRefused::ContinuationMismatch,
     EvidenceRefused::StaleContinuation,
     EvidenceRefused::ReadContextChanged,
+    EvidenceRefused::BriefScopeTooLarge,
     EvidenceRefused::ScopedReadUnavailable,
     EvidenceRefused::ReadAttemptExpired,
 ];
@@ -758,6 +768,9 @@ impl fmt::Display for EvidenceRefused {
             Self::StaleContinuation => ContinuationRefusedText::STALE,
             Self::ReadContextChanged => {
                 "the selection or a publication changed since this read began. Start again"
+            }
+            Self::BriefScopeTooLarge => {
+                "the selection does not fit a briefing. Choose fewer locations, or ask for the detail"
             }
             Self::ScopedReadUnavailable => {
                 "read is outside the installed authority or cannot be safely scoped"
@@ -837,10 +850,13 @@ impl EvidenceReadRequest {
     pub fn check(&self) -> Result<ReadLimits, EvidenceRefused> {
         let limits = self.operation.settle(self.limits)?;
         match &self.operation {
+            EvidenceOperation::Search(input) => input.check_terms()?,
             EvidenceOperation::Read(input) => input
                 .validate()
                 .map_err(|_| EvidenceRefused::InvalidArguments)?,
-            EvidenceOperation::Search(input) => input.check_terms()?,
+            EvidenceOperation::Overview(input) => input
+                .validate()
+                .map_err(|_| EvidenceRefused::InvalidArguments)?,
         }
         if let Some(context) = &self.context {
             context
@@ -953,6 +969,8 @@ pub enum MemberOperation {
         /// Only a file at exactly the place counts, not a directory above one.
         files: bool,
     },
+    /// The member's claims, no further than the page needs.
+    Overview(Box<MemberOverview>),
 }
 
 /// What a document excerpt token is bound to beside the publication and the
@@ -1005,6 +1023,7 @@ pub enum MemberOutput {
     Read(Box<ReadOutput>),
     /// One answer per place of [`MemberOperation::Locate`].
     Located(Vec<bool>),
+    Overview(Box<MemberProfile>),
 }
 
 /// What one worker read, from exactly one publication.
@@ -1047,6 +1066,9 @@ pub enum EvidenceMemberReply {
         known: bool,
     },
 }
+
+mod schema;
+pub use schema::schema_document;
 
 #[cfg(test)]
 mod tests;

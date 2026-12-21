@@ -17,6 +17,10 @@ use airk_core::{
     index_freshness::{FreshnessCoverage, IndexFreshness},
     location_selection::Location,
     location_tree::TreeRoot,
+    project_profile::{
+        MemberOverview, MemberProfile, ProfileFocus, ProfileWork, Property, Relation,
+        RelationTarget, Statement, SubjectKind,
+    },
     read_scope::ReadAudience,
     result_page::{HitKind, MatchMode, ResultCategory, ResultFilters, ResultOrder, ResultTotal},
     scoped_reads::{
@@ -293,18 +297,30 @@ impl Folder {
         operation: MemberOperation,
         deadline: Instant,
     ) -> Result<EvidenceMemberReply> {
+        self.reply_below(grant, grant, operation, deadline)
+    }
+
+    /// A read of `selected` by a caller who may read all of `base`: an agent
+    /// may read no more than it selects, an owner narrows its own request.
+    fn reply_below(
+        &self,
+        base: &Grant,
+        selected: &Grant,
+        operation: MemberOperation,
+        deadline: Instant,
+    ) -> Result<EvidenceMemberReply> {
         let member = EvidenceMember {
-            audience: grant.audience,
+            audience: selected.audience,
             index_id: index_id(),
-            roots: grant.roots.clone(),
-            selection: grant.selection.clone(),
+            roots: selected.roots.clone(),
+            selection: selected.selection.clone(),
             included: Vec::new(),
             excluded: Vec::new(),
             repositories: Vec::new(),
             refresh: None,
             operation,
         };
-        self.session(grant)?
+        self.session(base)?
             .scoped_evidence_member(self.binding()?, &member, deadline)
     }
 
@@ -1958,5 +1974,585 @@ fn a_windows_alias_of_a_withheld_directory_leads_nowhere() -> Result<()> {
         bail!("a proof returns its answers");
     };
     assert_eq!(located, [false, false, false, true]);
+    Ok(())
+}
+
+/// One member's whole part of an unfocused overview, as the service asks it.
+fn overview(active: Option<&str>) -> Result<MemberOperation> {
+    overview_at(active.map(|path| at(primary(), path)))
+}
+
+fn overview_at(active: Option<Location>) -> Result<MemberOperation> {
+    let mut input = serde_json::json!({ "limit": 32 });
+    if let Some(at) = &active {
+        let written = match (at.source_root_id == primary(), at.path.as_str()) {
+            (true, path) => path.to_owned(),
+            (false, "") => "@notes".to_owned(),
+            (false, path) => format!("@notes/{path}"),
+        };
+        input["active_path"] = serde_json::json!({ "path": written });
+    }
+    Ok(MemberOperation::Overview(Box::new(MemberOverview {
+        input: serde_json::from_value(input)?,
+        folder: "Payouts".into(),
+        active,
+        skip: 0,
+        depth: 32,
+        work: ProfileWork::SELECTION,
+    })))
+}
+
+impl Folder {
+    fn profile(
+        &self,
+        grant: &Grant,
+        active: Option<&str>,
+    ) -> Result<(MemberProfile, Vec<CoverageGap>)> {
+        let page = self.page(grant, overview(active)?, Instant::now() + LIMIT)?;
+        let MemberOutput::Overview(part) = page.output else {
+            bail!("an overview returns profile output");
+        };
+        Ok((*part, page.gaps))
+    }
+}
+
+fn count(part: &MemberProfile, section: ProfileFocus) -> Option<(u64, bool)> {
+    part.sections
+        .iter()
+        .find(|found| found.section == section)
+        .map(|found| (found.count, found.complete))
+}
+
+#[test]
+fn an_overview_of_a_part_names_and_cites_nothing_outside_it() -> Result<()> {
+    let folder = folder(
+        &owned(&[
+            (
+                "api/Cargo.toml",
+                "[package]\nname = \"payout-api\"\n\n[dependencies]\nhidden-ledger = { path = \"../ledger\", version = \"7.7\" }\nhidden-key = { path = \"private\" }\n",
+            ),
+            ("api/src/main.rs", "fn main() {}\n"),
+            (
+                "api/private/Cargo.toml",
+                "[package]\nname = \"hidden-key\"\n",
+            ),
+            ("ledger/Cargo.toml", "[package]\nname = \"hidden-ledger\"\n"),
+            ("ledger/src/lib.rs", "pub fn post() {}\n"),
+        ]),
+        None,
+    )?;
+    let (part, gaps) = folder.profile(&folder.grant("api", &["api/private"]), None)?;
+    assert!(gaps.is_empty(), "{gaps:?}");
+    // The component, its entry point and language, and two dependencies that
+    // say only that their target lies outside the selection.
+    assert_eq!(count(&part, ProfileFocus::Components), Some((2, true)));
+    assert_eq!(count(&part, ProfileFocus::Stack), Some((1, true)));
+    assert_eq!(count(&part, ProfileFocus::Dependencies), Some((2, true)));
+    let targets: Vec<&Statement> = part
+        .claims
+        .iter()
+        .filter(|ranked| ranked.claim.section == ProfileFocus::Dependencies)
+        .map(|ranked| &ranked.claim.statement)
+        .collect();
+    let outside = Statement::Relation {
+        relation: Relation::DependsOn,
+        target: RelationTarget::OutsideSelection {},
+        condition: None,
+    };
+    assert_eq!(targets, [&outside, &outside]);
+    let encoded = serde_json::to_string(&part)?;
+    for denied in ["hidden", "ledger", "private", "7.7"] {
+        assert!(!encoded.contains(denied), "{denied} is named: {encoded}");
+    }
+    // Each cited file was compared with its source.
+    let checks: Vec<(&str, SourceCheckState)> = part
+        .verification
+        .iter()
+        .map(|source| (source.at.path.as_str(), source.check))
+        .collect();
+    assert_eq!(
+        checks,
+        [
+            ("api/Cargo.toml", SourceCheckState::Matched),
+            ("api/src/main.rs", SourceCheckState::Matched),
+        ]
+    );
+    // An edited source is a mismatch beside the unchanged claims.
+    fs::write(
+        folder.root.path().join("api/src/main.rs"),
+        "fn main() { edited(); }\n",
+    )?;
+    let (edited, _) = folder.profile(&folder.grant("api", &["api/private"]), None)?;
+    assert_eq!(edited.claims, part.claims);
+    assert_eq!(edited.verification[1].check, SourceCheckState::Mismatch);
+    Ok(())
+}
+
+#[test]
+fn an_overview_places_every_root_and_a_folder_named_like_an_alias() -> Result<()> {
+    let folder = folder(
+        &owned(&[
+            ("@payouts/ui/package.json", "{\n  \"name\": \"ui\"\n}\n"),
+            ("@payouts/ui/index.ts", "export const ui = 1;\n"),
+        ]),
+        Some(&owned(&[("rules.md", "# Rules\n\n## REQ-9 Cutoff\n")])),
+    )?;
+    let mut both = folder.grant("", &[]);
+    both.sources.push(SourceDescriptor {
+        source_root_id: extra(),
+        original_root: folder.extra_root()?,
+    });
+    both.selection.arms.push(ReadArm::below(at(extra(), "")));
+    let (part, _) = folder.profile(&both, None)?;
+    let place = |section| -> Vec<&Location> {
+        part.claims
+            .iter()
+            .filter(|ranked| ranked.claim.section == section)
+            .map(|ranked| &ranked.claim.subject.at)
+            .collect()
+    };
+    // `@payouts` is a folder of the primary root; only `notes` is an alias.
+    let ui = at(primary(), "@payouts/ui");
+    assert_eq!(place(ProfileFocus::Components), [&ui, &ui]);
+    assert_eq!(
+        place(ProfileFocus::Requirements),
+        [&at(extra(), "rules.md")]
+    );
+    assert!(
+        part.verification
+            .iter()
+            .all(|source| source.check == SourceCheckState::Matched),
+        "{:?}",
+        part.verification
+    );
+    // The primary root alone says nothing about the other one.
+    let (alone, _) = folder.profile(&folder.grant("", &[]), None)?;
+    assert_eq!(count(&alone, ProfileFocus::Requirements), Some((0, true)));
+    assert!(!serde_json::to_string(&alone)?.contains("rules.md"));
+    Ok(())
+}
+
+#[test]
+fn an_active_path_is_refused_unless_it_is_published_and_selected() -> Result<()> {
+    let folder = folder(
+        &owned(&[
+            ("api/Cargo.toml", "[package]\nname = \"payout-api\"\n"),
+            ("api/src/lib.rs", "pub fn pay() {}\n"),
+            ("web/package.json", "{\n  \"name\": \"web\"\n}\n"),
+            ("web/index.ts", "export const web = 1;\n"),
+        ]),
+        None,
+    )?;
+    let whole = folder.grant("", &[]);
+    let (part, _) = folder.profile(&whole, Some("api/src/lib.rs"))?;
+    let subject = part.subject.as_ref().context("the component")?;
+    assert_eq!(
+        (subject.kind, subject.name.as_str(), &subject.at),
+        (SubjectKind::Component, "payout-api", &at(primary(), "api"))
+    );
+    assert!(!serde_json::to_string(&part)?.contains("web"));
+    let refused = |grant: &Grant, path: &str| -> Result<EvidenceRefused> {
+        match folder.reply(grant, overview(Some(path))?, Instant::now() + LIMIT)? {
+            EvidenceMemberReply::Refused { code, .. } => Ok(code),
+            other => bail!("expected a refusal, got {other:?}"),
+        }
+    };
+    // Absent and unselected are the same answer.
+    assert_eq!(
+        refused(&whole, "api/src/absent.rs")?,
+        EvidenceRefused::LocationNotFound
+    );
+    assert_eq!(
+        refused(&folder.grant("web", &[]), "api/src/lib.rs")?,
+        EvidenceRefused::LocationNotFound
+    );
+    Ok(())
+}
+
+/// Both callers of one selection: the owner of the whole folder who asks for
+/// less, and an agent who was given no more. Their parts are the same.
+fn both(folder: &Folder, base: &Grant, selected: &Grant) -> Result<MemberProfile> {
+    let mut parts = Vec::new();
+    for base in [base, selected] {
+        let reply = folder.reply_below(base, selected, overview(None)?, Instant::now() + LIMIT)?;
+        let EvidenceMemberReply::Page(page) = reply else {
+            bail!("expected a page, got {reply:?}");
+        };
+        assert_eq!(page.gaps, []);
+        let MemberOutput::Overview(part) = page.output else {
+            bail!("an overview returns profile output");
+        };
+        parts.push(*part);
+    }
+    assert_eq!(parts[0], parts[1]);
+    Ok(parts.remove(0))
+}
+
+/// The dependency edges of a part, in order.
+fn edges(part: &MemberProfile) -> Vec<&RelationTarget> {
+    part.claims
+        .iter()
+        .filter_map(|ranked| match &ranked.claim.statement {
+            Statement::Relation {
+                relation: Relation::DependsOn,
+                target,
+                ..
+            } => Some(target),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_working_location_is_proved_only_by_files_of_the_selection() -> Result<()> {
+    let folder = folder(
+        &owned(&[
+            ("api/Cargo.toml", "[package]\nname = \"payout-api\"\n"),
+            ("api/guide/open.md", "# Open\n"),
+            ("api/notes/private/more.md", "# More\n"),
+            ("api/notes/private/plan.md", "# Plan\n"),
+        ]),
+        None,
+    )?;
+    let whole = folder.grant("", &[]);
+    let narrowed = folder.grant("api", &["api/notes/private"]);
+    let ask = |base: &Grant, selected: &Grant, path: &str| {
+        folder.reply_below(
+            base,
+            selected,
+            overview(Some(path))?,
+            Instant::now() + LIMIT,
+        )
+    };
+    for base in [&whole, &narrowed] {
+        // `api/notes` lies in the selection and all its files are excluded.
+        // The answer is the one a directory that is not there gets.
+        for path in ["api/notes", "api/notes/private", "api/none"] {
+            let reply = ask(base, &narrowed, path)?;
+            assert!(
+                matches!(
+                    reply,
+                    EvidenceMemberReply::Refused {
+                        code: EvidenceRefused::LocationNotFound,
+                        ..
+                    }
+                ),
+                "{path}: {reply:?}"
+            );
+        }
+        // A directory with one readable file is a working location.
+        let reply = ask(base, &narrowed, "api/guide")?;
+        assert!(matches!(reply, EvidenceMemberReply::Page(_)), "{reply:?}");
+    }
+    // Without the exclusion the same directory is one too.
+    let open = ask(&whole, &folder.grant("api", &[]), "api/notes")?;
+    assert!(matches!(open, EvidenceMemberReply::Page(_)), "{open:?}");
+    Ok(())
+}
+
+#[test]
+fn a_written_path_never_becomes_the_registered_root_it_is_spelled_like() -> Result<()> {
+    let folder = folder(
+        &owned(&[
+            ("@scope/ui/package.json", "{\n  \"name\": \"ui\"\n}\n"),
+            (
+                "api/Cargo.toml",
+                "[package]\nname = \"payout-api\"\n\n[dependencies]\ntool = { path = \"../@notes/tool\", version = \"7.7\" }\n",
+            ),
+            (
+                "web/package.json",
+                "{\n  \"name\": \"web\",\n  \"dependencies\": { \"ui\": \"file:../@scope/ui\" }\n}\n",
+            ),
+        ]),
+        Some(&owned(&[(
+            "tool/Cargo.toml",
+            "[package]\nname = \"tool\"\n",
+        )])),
+    )?;
+    let mut roots = folder.grant("", &[]);
+    roots.sources.push(SourceDescriptor {
+        source_root_id: extra(),
+        original_root: folder.extra_root()?,
+    });
+    roots.selection.arms.push(ReadArm::below(at(extra(), "")));
+    let part = both(&folder, &roots, &roots)?;
+    // `../@notes/tool` is a place in the primary root, where nothing can be:
+    // the root registered as `notes` is elsewhere. `@scope` is only a folder.
+    let targets = edges(&part);
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0], &RelationTarget::OutsideSelection {});
+    let RelationTarget::Resolved { subject } = targets[1] else {
+        bail!("the scoped folder resolves: {:?}", targets[1]);
+    };
+    assert_eq!(
+        (subject.name.as_str(), &subject.at),
+        ("ui", &at(primary(), "@scope/ui"))
+    );
+    // No version is told for the edge that leads nowhere.
+    assert_eq!(count(&part, ProfileFocus::Dependencies), Some((2, true)));
+    assert!(!serde_json::to_string(&part)?.contains("7.7"));
+
+    let ask = |at| folder.reply(&roots, overview_at(Some(at))?, Instant::now() + LIMIT);
+    let spelled_alike = ask(at(primary(), "@notes/tool"))?;
+    assert!(
+        matches!(
+            spelled_alike,
+            EvidenceMemberReply::Refused {
+                code: EvidenceRefused::LocationNotFound,
+                ..
+            }
+        ),
+        "{spelled_alike:?}"
+    );
+    for held in [
+        at(extra(), "tool"),
+        at(extra(), ""),
+        at(primary(), "@scope"),
+    ] {
+        let reply = ask(held.clone())?;
+        assert!(
+            matches!(reply, EvidenceMemberReply::Page(_)),
+            "{held:?}: {reply:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_edge_is_shown_only_when_its_written_directory_is_selected() -> Result<()> {
+    let folder = folder(
+        &owned(&[
+            (
+                "api/Cargo.toml",
+                "[package]\nname = \"api\"\n\n[dependencies]\nlib = { path = \"../lib\", version = \"7.7\" }\n",
+            ),
+            ("lib/Cargo.toml", "[package]\nname = \"lib\"\n"),
+        ]),
+        None,
+    )?;
+    let whole = folder.grant("", &[]);
+    let select = |paths: &[&str]| {
+        let mut grant = folder.grant("", &[]);
+        grant.selection.arms = paths
+            .iter()
+            .map(|path| ReadArm::below(at(primary(), path)))
+            .collect();
+        grant
+    };
+    // Two files and no directory: each is a component of its own, and what
+    // joins them is not told, nor the version written beside it.
+    let files = both(
+        &folder,
+        &whole,
+        &select(&["api/Cargo.toml", "lib/Cargo.toml"]),
+    )?;
+    assert_eq!(edges(&files), [&RelationTarget::OutsideSelection {}]);
+    assert_eq!(count(&files, ProfileFocus::Components), Some((2, true)));
+    assert_eq!(count(&files, ProfileFocus::Dependencies), Some((1, true)));
+    assert!(files.candidates.is_empty());
+    assert!(!serde_json::to_string(&files)?.contains("7.7"));
+    // The directory is selected: the edge and its version are shown.
+    let directory = both(&folder, &whole, &select(&["api/Cargo.toml", "lib"]))?;
+    let targets = edges(&directory);
+    let [RelationTarget::Resolved { subject }] = targets.as_slice() else {
+        bail!("one resolved edge: {targets:?}");
+    };
+    assert_eq!(subject.at, at(primary(), "lib"));
+    assert_eq!(
+        count(&directory, ProfileFocus::Dependencies),
+        Some((2, true))
+    );
+    Ok(())
+}
+
+#[test]
+fn an_office_document_is_named_by_path_and_a_pdf_only_leaves_a_bound() -> Result<()> {
+    let folder = folder(
+        &owned(&[
+            ("api/scan.pdf", "%PDF-1.7\n"),
+            ("api/spec.md", "# Spec\n\n## REQ-1 Pay\n"),
+        ]),
+        None,
+    )?;
+    fs::write(
+        folder.root.path().join("api/plan.docx"),
+        include_bytes!("../../../fixtures/split/agent_document/export.docx"),
+    )?;
+    folder.owner.index()?;
+    let (part, _) = folder.profile(&folder.grant("api", &[]), None)?;
+    let found: Vec<(&str, Property, &str)> = part
+        .claims
+        .iter()
+        .filter(|ranked| ranked.claim.section == ProfileFocus::Requirements)
+        .map(|ranked| {
+            let Statement::Property { property, value } = &ranked.claim.statement else {
+                panic!("a requirement is a property");
+            };
+            (
+                ranked.claim.subject.at.path.as_str(),
+                *property,
+                value.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "api/plan.docx",
+                Property::RequirementLocation,
+                "uninspected"
+            ),
+            ("api/spec.md", Property::RequirementId, "REQ-1"),
+        ]
+    );
+    assert_eq!(count(&part, ProfileFocus::Requirements), Some((2, false)));
+    assert!(!serde_json::to_string(&part)?.contains("scan.pdf"));
+    Ok(())
+}
+
+/// What an agent is told of a folder in which something is withheld, by its
+/// availability or by the permanent policy: the same bytes whatever the
+/// withheld files are, also where indexing left nothing out at all. The gap is
+/// always there, has no count and bounds the requirements.
+#[test]
+fn files_of_a_withheld_folder_change_nothing_an_agent_is_told() -> Result<()> {
+    let base = [
+        ("api/Cargo.toml", "[package]\nname = \"payout-api\"\n"),
+        ("api/private/open.md", "# Open\n"),
+    ];
+    let mut more = owned(&base);
+    more.extend(owned(&[
+        ("api/private/Cargo.toml", "[package]\nname = \"hidden\"\n"),
+        ("api/private/spec.md", "# Spec\n\n## REQ-9 Hidden\n"),
+    ]));
+    // More than the 64 names of a format that the roster holds.
+    more.extend((0..80).map(|n| (format!("api/private/s{n:02}.pdf"), "%PDF-1.7\n".to_owned())));
+    for by_policy in [false, true] {
+        let mut told = Vec::new();
+        for files in [owned(&base), more.clone()] {
+            let mut folder = folder(&files, None)?;
+            let mut agent = if by_policy {
+                folder = folder.restricted("api/private")?;
+                folder.agent(&[])
+            } else {
+                folder.agent(&["api/private"])
+            };
+            agent.selection.arms = vec![ReadArm::below(at(primary(), "api"))];
+            let page = folder.page(&agent, overview(None)?, Instant::now() + LIMIT)?;
+            assert_eq!(page.gaps, [left_out_files(None)]);
+            let MemberOutput::Overview(part) = &page.output else {
+                bail!("an overview returns profile output");
+            };
+            assert_eq!(count(part, ProfileFocus::Requirements), Some((0, false)));
+            assert_eq!(count(part, ProfileFocus::Components), Some((1, true)));
+            assert_eq!(page.freshness.describes, FreshnessCoverage::Selection);
+            // The whole reply. Each folder has a publication of its own and was
+            // read at a time of its own, and nothing else differs.
+            let revision = serde_json::to_value(page.revision)?;
+            let revision = revision.as_str().context("a revision")?;
+            let mut whole = serde_json::to_value(&page)?;
+            for time in ["checked_unix_ms", "last_reconciled_unix_ms"] {
+                if let Some(at) = whole["freshness"].get_mut(time) {
+                    assert!(at.is_u64(), "{time}: {at}");
+                    *at = time.into();
+                }
+            }
+            told.push(whole.to_string().replace(revision, "REVISION"));
+        }
+        assert!(told[0].contains("payout-api") && told[0].contains("REVISION"));
+        assert_eq!(told[0], told[1], "{by_policy}");
+    }
+    Ok(())
+}
+
+fn left_out_files(files: Option<u64>) -> CoverageGap {
+    CoverageGap::UnsupportedFormat {
+        index_id: index_id(),
+        files,
+    }
+}
+
+/// An owner may see everything in the folder. An overview gives the count that
+/// the roster proves for its selection, says that some may exist where it
+/// proves none, and is complete only where it proves that nothing is missing.
+#[test]
+fn an_owners_overview_counts_the_files_that_were_left_out() -> Result<()> {
+    let pdf = "%PDF-1.7\n";
+    let base = owned(&[
+        ("a/spec.md", "# Spec\n\n## REQ-1 Pay\n"),
+        ("a/one.pdf", pdf),
+        ("c/spec.md", "# Spec\n\n## REQ-2 Book\n"),
+    ]);
+    let few = folder(&base, None)?;
+    let mut files = base;
+    files.extend((0..64).map(|n| (format!("b/s{n:02}.pdf"), pdf.to_owned())));
+    let many = folder(&files, None)?;
+    for (folder, grant, gap, requirements) in [
+        (&few, few.grant("a", &[]), Some(Some(1)), 1),
+        (&few, few.grant("", &[]), Some(Some(1)), 2),
+        // Proved absent, so nothing is missing.
+        (&few, few.grant("c", &[]), None, 1),
+        (&many, many.grant("", &[]), Some(Some(65)), 2),
+        // The roster names 64 files, so it cannot say how many are here.
+        (&many, many.grant("a", &[]), Some(None), 1),
+        (&many, many.grant("c", &[]), Some(None), 1),
+        // Under the agent-owned lease that the service gives an owner's read.
+        (&few, few.leased("a"), Some(Some(1)), 1),
+    ] {
+        let (part, gaps) = folder.profile(&grant, None)?;
+        assert_eq!(gaps, Vec::from_iter(gap.map(left_out_files)));
+        assert_eq!(
+            count(&part, ProfileFocus::Requirements),
+            Some((requirements, gap.is_none()))
+        );
+        assert_eq!(count(&part, ProfileFocus::Components), Some((0, true)));
+    }
+    Ok(())
+}
+
+/// The largest part a member sends is cut below the payload of its reply, at a
+/// whole claim, and says so.
+#[test]
+fn a_large_overview_is_cut_below_the_workers_payload() -> Result<()> {
+    // Every claim repeats a path of 433 bytes, and names and versions of 250
+    // bytes: 300 dependencies give 600 claims of about 2 KiB.
+    let directory = "\u{5e33}".repeat(70);
+    let name = |n: usize| format!("dep-{n:03}-{}", "x".repeat(242));
+    let version = format!("1.0.0-{}", "x".repeat(244));
+    let dependencies: serde_json::Map<String, serde_json::Value> = (0..300)
+        .map(|n| (name(n), version.as_str().into()))
+        .collect();
+    let manifest = serde_json::json!({"name": "a".repeat(250), "dependencies": dependencies});
+    let path = format!("{directory}/{directory}/package.json");
+    let folder = folder(&[(path, format!("{manifest:#}"))], None)?;
+    let MemberOperation::Overview(mut ask) = overview(None)? else {
+        bail!("an overview");
+    };
+    ask.input.focus = Some(ProfileFocus::Dependencies);
+    ask.depth = 512;
+    let page = folder.page(
+        &folder.grant("", &[]),
+        MemberOperation::Overview(ask),
+        Instant::now() + LIMIT,
+    )?;
+    let sent = serde_json::to_vec(&page.output)?.len() + serde_json::to_vec(&page.gaps)?.len();
+    let payload = airk_core::evidence_read::MAX_MEMBER_PAYLOAD_BYTES as usize;
+    assert!(sent <= payload && sent > payload - 8 * 1024, "{sent}");
+    assert_eq!(page.gaps, [CoverageGap::SizeBudget {}]);
+    let MemberOutput::Overview(part) = &page.output else {
+        bail!("an overview returns profile output");
+    };
+    assert_eq!(count(part, ProfileFocus::Dependencies), Some((600, false)));
+    // Two claims for each dependency, in the order of the file.
+    let named: Vec<String> = part
+        .claims
+        .iter()
+        .filter(|ranked| matches!(ranked.claim.statement, Statement::Property { .. }))
+        .map(|ranked| ranked.claim.subject.name.clone())
+        .collect();
+    assert_eq!(named, (0..named.len()).map(name).collect::<Vec<_>>());
+    let sent = part.claims.len();
+    assert!(sent.div_ceil(2) >= named.len() && sent < 512, "{sent}");
     Ok(())
 }

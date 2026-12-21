@@ -17,7 +17,7 @@ const BOUND: usize = 16;
 const BYTES: usize = 1 + 2 * BOUND + 4;
 
 /// Both limits after the service filled in its defaults.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadLimits {
     pub time_ms: u64,

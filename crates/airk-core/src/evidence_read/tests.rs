@@ -325,6 +325,7 @@ fn every_refusal_has_its_written_code_and_agent_form() {
         ("continuation_mismatch", "continuation_mismatch", false),
         ("stale_continuation", "stale_continuation", false),
         ("read_context_changed", "read_context_changed", false),
+        ("brief_scope_too_large", "brief_scope_too_large", false),
         ("scoped_read_unavailable", "scoped_read_unavailable", false),
         ("read_attempt_expired", "read_attempt_expired", true),
     ];
@@ -967,7 +968,7 @@ fn complete_protocol_3_frames_keep_their_written_bytes() -> anyhow::Result<()> {
             "continuation":"{TOKEN}",
             "context":{"scope":"{SCOPE}","publications":[{"index_id":"{INDEX}","revision":"{REVISION}"}]}}}"#,
     ))?;
-    let state = page.context.state(&first.operation)?;
+    let state = page.context.state(SEARCH_VERSIONS)?;
     assert_eq!(state.to_string(), STATE_DIGEST);
     // The token the service issues after one result is the worked token, and
     // it resumes at that position under the same request and state.
@@ -1090,7 +1091,7 @@ fn complete_protocol_3_frames_keep_their_written_bytes() -> anyhow::Result<()> {
     // Closed types: an operation not built yet and an unknown field never
     // decode.
     for refused in [
-        r#"{"protocol":3,"method":{"evidence_read":{"request":{"base":{"kind":"named","name":"group:Payouts"},"operation":{"op":"overview","input":{}},"usage_client":"cli",ATTEMPT}}}}"#,
+        r#"{"protocol":3,"method":{"evidence_read":{"request":{"base":{"kind":"named","name":"group:Payouts"},"operation":{"op":"map","input":{}},"usage_client":"cli",ATTEMPT}}}}"#,
         r#"{"protocol":3,"method":{"evidence_read":{"request":{"base":{"kind":"named","name":"group:Payouts"},"operation":{"op":"search","input":{"query":"payout"}},"scope":"all","usage_client":"cli",ATTEMPT}}}}"#,
     ] {
         let text = refused.replace("ATTEMPT", ATTEMPT);
@@ -1200,5 +1201,306 @@ fn a_refresh_is_refused_except_on_the_first_search_page_of_a_whole_base() -> any
         plain["refresh"] = json!([]);
         assert!(after_refresh(plain)?.check().is_ok(), "{name}");
     }
+    Ok(())
+}
+
+const OVERVIEW_TOKEN: &str =
+    "p_019c403eccb5330b3a5fb8d5a8f462736b25daf331786cf696f10676962015aaa700000001";
+const OVERVIEW_REQUEST: &str = "9c403eccb5330b3a5fb8d5a8f462736b5c98ef826832dac3caedf1a5a4195153";
+const OVERVIEW_STATE: &str = "25daf331786cf696f10676962015aaa768e0ab57599ab21664178ddce1b89ff1";
+/// The versions of every profile rule and of the reply's shape, sorted.
+const PROFILE_VERSIONS: [&str; 16] = [
+    "airk.profile.cargo-manifest/1",
+    "airk.profile.composer-manifest/1",
+    "airk.profile.dotnet-project/1",
+    "airk.profile.dotnet-solution/1",
+    "airk.profile.entry-names/1",
+    "airk.profile.go-module/1",
+    "airk.profile.guidance-paths/1",
+    "airk.profile.layout-directories/1",
+    "airk.profile.lockfile-resolved/1",
+    "airk.profile.npm-manifest/1",
+    "airk.profile.office-locations/1",
+    "airk.profile.python-pyproject/1",
+    "airk.profile.requirement-ids/1",
+    "airk.profile.stack-languages/1",
+    "airk.profile.tests-catalog/1",
+    "airk.profile/1",
+];
+
+/// One overview request on the wire: its written input, and what follows the
+/// limits.
+fn overview_request(input: &str, after: &str) -> String {
+    written(&format!(
+        r#"{{"protocol":3,"method":{{"evidence_read":{{"request":{{
+            "base":{{"kind":"named","name":"group:Payouts"}},
+            "locations":{{}},
+            "operation":{{"op":"overview","input":{input}}},
+            "limits":{{"time_ms":null,"max_bytes":null}},{after}
+            "usage_client":"cli",{ATTEMPT}}}}}}}}}"#
+    ))
+    .replace("p_TOKEN", OVERVIEW_TOKEN)
+}
+
+/// One overview reply on the wire: its written output, and what follows it.
+fn overview_reply(output: &str, after: &str) -> String {
+    written(&format!(
+        r#"{{"status":"evidence_read","reply":{{
+            "status":{{"scope":"group:Payouts",
+                "members":[{{"index_id":"{{INDEX}}","name":"Payments","revision":"{{REVISION}}"}}],
+                "selection":{{"include":[{{"mode":"subtree","at":{{"index_id":"{{INDEX}}","source_root_id":"{{ROOT}}","path":""}}}}]}},
+                "coverage":"complete","index_freshness":"current",
+                "folders":[{{"index_id":"{{INDEX}}","describes":"folder","state":"current","checked_unix_ms":1766000000000}}]}},
+            "result":{{"op":"overview","output":{output}}},{after}
+            "context":{CONTEXT}}}}}"#
+    ))
+    .replace("p_TOKEN", OVERVIEW_TOKEN)
+}
+
+#[test]
+fn overview_frames_keep_their_written_bytes() -> anyhow::Result<()> {
+    use crate::{
+        project_profile::{
+            Claim, ClaimBasis, NextRead, ProfileFocus, ProfileRequest, Property, Statement,
+        },
+        read_continuation::{self, ContinuationRefused},
+        verification::SourceCheckState,
+    };
+
+    // The first page of one section, one claim long.
+    let focused = r#"{"focus":"components","brief":false,"limit":1}"#;
+    let first = request_frame(&overview_request(focused, ""))?;
+    let EvidenceOperation::Overview(input) = &first.operation else {
+        anyhow::bail!("an overview");
+    };
+    assert_eq!(
+        *input,
+        ProfileRequest {
+            component: None,
+            active_path: None,
+            focus: Some(ProfileFocus::Components),
+            brief: false,
+            limit: 1,
+        }
+    );
+    assert_eq!(
+        (first.operation.name(), first.operation.tool()),
+        ("overview", "overview")
+    );
+    let limits = first.check().map_err(anyhow::Error::from)?;
+    assert_eq!(
+        limits,
+        ReadLimits {
+            time_ms: 120_000,
+            max_bytes: 262_144
+        }
+    );
+    let request = first.digest(&limits)?;
+    assert_eq!(request.to_string(), OVERVIEW_REQUEST);
+
+    // Its reply, the detail form: one cited claim of two and a token.
+    let page = reply_frame(&overview_reply(
+        r#"{"schema":"airk.profile/1","member_total":{"kind":"exact","count":1},
+            "claims":[{"section":"components",
+                "subject":{"kind":"component","at":{"index_id":"{INDEX}","source_root_id":"{ROOT}","path":"api"},"name":"payout-api"},
+                "statement":{"kind":"property","property":"build_target","value":"cargo~package"},
+                "basis":"observed","rule":{"id":"cargo-manifest","version":1},
+                "citations":[{"at":{"index_id":"{INDEX}","source_root_id":"{ROOT}","path":"api/Cargo.toml"},
+                    "revision":"{REVISION}","content_hash":"{HASH}","location":{"Lines":{"start":2,"end":2}}}]}],
+            "sections":[{"section":"components","shown":1,"total":{"kind":"exact","count":2}}],
+            "verification":[{"at":{"index_id":"{INDEX}","source_root_id":"{ROOT}","path":"api/Cargo.toml"},"check":"matched"}]}"#,
+        r#""continuation":"p_TOKEN","#,
+    ))?;
+    let EvidenceResult::Overview(profile) = &page.result else {
+        anyhow::bail!("an overview output");
+    };
+    let [
+        Claim {
+            section: ProfileFocus::Components,
+            statement:
+                Statement::Property {
+                    property: Property::BuildTarget,
+                    value,
+                },
+            basis: ClaimBasis::Observed,
+            ..
+        },
+    ] = profile.claims.as_slice()
+    else {
+        anyhow::bail!("one component claim: {:?}", profile.claims);
+    };
+    assert_eq!(value, "cargo package");
+    assert_eq!(profile.verification[0].check, SourceCheckState::Matched);
+    let state = page.context.state(&PROFILE_VERSIONS)?;
+    assert_eq!(state.to_string(), OVERVIEW_STATE);
+    assert_eq!(
+        read_continuation::issue(&request, &state, 1)?,
+        OVERVIEW_TOKEN
+    );
+    assert_eq!(page.continuation.as_deref(), Some(OVERVIEW_TOKEN));
+    // A search's versions, or one rule at another version, is another state.
+    let mut changed = PROFILE_VERSIONS;
+    changed[0] = "airk.profile.cargo-manifest/2";
+    for versions in [SEARCH_VERSIONS, &changed] {
+        assert_eq!(
+            read_continuation::resume(
+                OVERVIEW_TOKEN,
+                &request,
+                &page.context.state(versions)?,
+                MAX_DEPTH
+            ),
+            Err(ContinuationRefused::Stale)
+        );
+    }
+
+    // The next page sends the token back under the same request digest.
+    let second = request_frame(&overview_request(
+        focused,
+        &format!(r#""continuation":"p_TOKEN","context":{CONTEXT},"#),
+    ))?;
+    assert_eq!(
+        second.digest(&second.check().map_err(anyhow::Error::from)?)?,
+        request
+    );
+    assert_eq!(second.context.as_ref(), Some(&page.context));
+
+    // A briefing at the caller's working location, and its reply: the
+    // component it centers on, a section with more than it shows and the read
+    // that shows it.
+    let brief = request_frame(&overview_request(
+        r#"{"active_path":{"folder":"Payments","path":"api/src/main.rs"},"brief":true,"limit":8}"#,
+        "",
+    ))?;
+    assert!(matches!(
+        &brief.operation,
+        EvidenceOperation::Overview(ProfileRequest { brief: true, active_path: Some(at), .. })
+            if at.path == "api/src/main.rs"
+    ));
+    let briefing = reply_frame(&overview_reply(
+        r#"{"schema":"airk.profile/1","member_total":{"kind":"exact","count":2},
+            "subject":{"kind":"component","at":{"index_id":"{INDEX}","source_root_id":"{ROOT}","path":"api"},"name":"payout-api"},
+            "claims":[],
+            "sections":[{"section":"stack","shown":0,"total":{"kind":"at_least","count":3}},
+                {"section":"deployment","shown":0,"total":{"kind":"unknown"}}],
+            "next":{"op":"overview","input":{"active_path":{"folder":"Payments","path":"api/src/main.rs"},
+                "focus":"stack","brief":false,"limit":8}}}"#,
+        "",
+    ))?;
+    assert_eq!(briefing.continuation, None);
+    assert!(matches!(
+        &briefing.result,
+        EvidenceResult::Overview(profile)
+            if matches!(&profile.next, Some(NextRead::Overview(next)) if next.focus == Some(ProfileFocus::Stack))
+    ));
+
+    // A component name that two components have: candidates and no claims.
+    let named = request_frame(&overview_request(
+        r#"{"component":"core","brief":false,"limit":8}"#,
+        "",
+    ))?;
+    assert!(named.check().is_ok());
+    let candidate = |path: &str| {
+        format!(
+            r#"{{"subject":{{"kind":"component","at":{{"index_id":"{{INDEX}}","source_root_id":"{{ROOT}}","path":"{path}"}},"name":"core"}},
+                "citation":{{"at":{{"index_id":"{{INDEX}}","source_root_id":"{{ROOT}}","path":"{path}/Cargo.toml"}},
+                    "revision":"{{REVISION}}","content_hash":"{{HASH}}","location":{{"Lines":{{"start":2,"end":2}}}}}}}}"#
+        )
+    };
+    let ambiguous = reply_frame(&overview_reply(
+        &format!(
+            r#"{{"schema":"airk.profile/1","member_total":{{"kind":"exact","count":1}},
+                "candidates":[{},{}],"claims":[],
+                "sections":[{{"section":"components","shown":2,"total":{{"kind":"exact","count":2}}}}]}}"#,
+            candidate("a/core"),
+            candidate("b/core")
+        ),
+        "",
+    ))?;
+    assert!(matches!(
+        &ambiguous.result,
+        EvidenceResult::Overview(profile) if profile.candidates.len() == 2
+    ));
+
+    // The refusals an overview can end with, each as written.
+    for (code, message) in [
+        (
+            "brief_scope_too_large",
+            "the~selection~does~not~fit~a~briefing.~Choose~fewer~locations,~or~ask~for~the~detail",
+        ),
+        (
+            "continuation_invalid",
+            "the~page~token~is~damaged~or~out~of~range",
+        ),
+        (
+            "continuation_mismatch",
+            "the~page~token~belongs~to~another~request",
+        ),
+        (
+            "stale_continuation",
+            "the~results~changed.~Start~again~without~the~page~token",
+        ),
+        (
+            "location_not_found",
+            "nothing~is~published~there~in~this~selection",
+        ),
+        (
+            "location_folder_required",
+            "more~than~one~folder~could~hold~this~path.~Name~the~folder",
+        ),
+        (
+            "scoped_read_unavailable",
+            "read~is~outside~the~installed~authority~or~cannot~be~safely~scoped",
+        ),
+    ] {
+        let error = error_frame(&written(&format!(
+            r#"{{"status":"evidence_read_failed","error":{{"code":"{code}",
+                "message":"{message}","retryable":false}}}}"#
+        )))?;
+        let refused = EvidenceRefused::from_code(code)
+            .ok_or_else(|| anyhow::anyhow!("no refusal is named {code}"))?;
+        assert_eq!(error, refused.error(), "{code}");
+    }
+
+    // Closed input: a bound past the page, two centers, an unknown field and
+    // an empty name never decode, and a claim outside the counted sections is
+    // no reply.
+    for refused in [
+        r#"{"brief":false,"limit":33}"#,
+        r#"{"brief":false,"limit":0}"#,
+        r#"{"component":"core","active_path":{"path":"api"},"brief":false,"limit":8}"#,
+        r#"{"component":"","brief":false,"limit":8}"#,
+        r#"{"depth":2,"brief":false,"limit":8}"#,
+        r#"{"focus":"architecture","brief":false,"limit":8}"#,
+    ] {
+        let text = overview_request(refused, "");
+        assert!(
+            serde_json::from_str::<crate::service::ControlRequest>(&text).is_err(),
+            "{refused}"
+        );
+    }
+    let uncounted = r#"{"schema":"airk.profile/1","member_total":{"kind":"exact","count":1},
+        "claims":[{"section":"tests",
+            "subject":{"kind":"component","at":{"index_id":"{INDEX}","source_root_id":"{ROOT}","path":"api"},"name":"payout-api"},
+            "statement":{"kind":"property","property":"test_command","value":"cargo~test"},
+            "basis":"unknown","rule":{"id":"tests-catalog","version":1},"gaps":["budget"]}],
+        "sections":[{"section":"components","shown":1,"total":{"kind":"exact","count":2}}]}"#;
+    let text = overview_reply(uncounted, "");
+    assert!(serde_json::from_str::<crate::service::ControlResponse>(&text).is_err());
+    // The same reply decodes once the claim's own section is the counted one.
+    let text = text.replace(r#""section":"components""#, r#""section":"tests""#);
+    reply_frame(&text)?;
+    Ok(())
+}
+
+/// Only a search takes a finished refresh. An overview reads what is published.
+#[test]
+fn an_overview_takes_no_refresh() -> anyhow::Result<()> {
+    let mut request = request_frame(&overview_request(r#"{"brief":false,"limit":8}"#, ""))?;
+    assert!(request.check().is_ok());
+    request.refresh = vec![decode(refreshed(INDEX))?];
+    assert_eq!(
+        request.check().err(),
+        Some(EvidenceRefused::InvalidArguments)
+    );
     Ok(())
 }

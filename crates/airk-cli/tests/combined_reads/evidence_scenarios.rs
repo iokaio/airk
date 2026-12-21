@@ -41,13 +41,13 @@ pub(super) async fn publish(
     fixture_pause(fixture, folder, true).await
 }
 
-async fn found(fixture: &Fixture, request: Value) -> Result<EvidenceReadReply> {
+pub(super) async fn found(fixture: &Fixture, request: Value) -> Result<EvidenceReadReply> {
     ask(fixture, request.clone(), LONG)
         .await?
         .map_err(|error| anyhow::anyhow!("{request} refused: {error:?}"))
 }
 
-async fn refusal(fixture: &Fixture, request: Value) -> Result<EvidenceReadError> {
+pub(super) async fn refusal(fixture: &Fixture, request: Value) -> Result<EvidenceReadError> {
     match ask(fixture, request.clone(), LONG).await? {
         Ok(_) => anyhow::bail!("{request} was answered"),
         Err(error) => Ok(error),
@@ -57,7 +57,9 @@ async fn refusal(fixture: &Fixture, request: Value) -> Result<EvidenceReadError>
 fn search(reply: &EvidenceReadReply) -> Result<&SearchOutput> {
     match &reply.result {
         EvidenceResult::Search(output) => Ok(output),
-        EvidenceResult::Read(_) => anyhow::bail!("a search replied with a file"),
+        EvidenceResult::Read(_) | EvidenceResult::Overview(_) => {
+            anyhow::bail!("a search returned another operation's output")
+        }
     }
 }
 

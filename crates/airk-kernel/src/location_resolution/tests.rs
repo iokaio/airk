@@ -1451,6 +1451,112 @@ fn every_typed_location_is_proved_in_its_own_folder() {
     }
 }
 
+/// An overview centers on one place and reads every member. The place is in
+/// the one folder that publishes it, as a file or as a directory, and a typed
+/// location is proved by the member that returns something.
+#[test]
+fn a_center_is_one_place_and_every_member_is_read() {
+    let listing = listing();
+    let whole = LocationRequest::default();
+    let ours = at(PAYMENTS, PAYMENTS_ROOT, "src/api");
+    let theirs = at(EXPORTER, EXPORTER_ROOT, "src/api");
+    let center = |folder| Target::Center {
+        folder,
+        path: "src/api",
+    };
+    let (resolved, asked) = located(
+        &listing,
+        None,
+        &whole,
+        center(Some("Payments")),
+        &[ours.clone(), theirs.clone()],
+    );
+    let resolution = resolved.unwrap();
+    assert_eq!(resolution.target().unwrap().1, &ours);
+    assert_eq!(resolution.members.len(), 2);
+    // One folder can hold it, so its own worker proves it.
+    assert!(asked.is_empty());
+
+    let (resolved, asked) = located(
+        &listing,
+        None,
+        &whole,
+        center(None),
+        std::slice::from_ref(&theirs),
+    );
+    let resolution = resolved.unwrap();
+    assert_eq!(resolution.target().unwrap().1, &theirs);
+    assert_eq!(resolution.members.len(), 2);
+    assert_eq!(asked.len(), 2);
+    for proof in &asked {
+        // A directory counts as well as a file.
+        let MemberOperation::Locate { files, .. } = &proof.member.operation else {
+            panic!("a place is located");
+        };
+        assert!(!files);
+    }
+    for (published, refused) in [
+        (vec![ours, theirs], EvidenceRefused::LocationFolderRequired),
+        (vec![], EvidenceRefused::LocationNotFound),
+    ] {
+        let (resolved, _) = located(&listing, None, &whole, center(None), &published);
+        let error = resolved.unwrap_err();
+        assert_eq!((error.code, error.target), (refused, true));
+    }
+    // Outside what the read selects, or above it: only a tree starts there.
+    let narrow = LocationRequest {
+        include: Some(vec![include(
+            Some("Payments"),
+            "src/api/v2",
+            LocationMode::Subtree,
+        )]),
+        exclude: Vec::new(),
+    };
+    let (resolved, _) = located(&listing, None, &narrow, center(None), &[]);
+    let error = resolved.unwrap_err();
+    assert_eq!(
+        (error.code, error.target),
+        (EvidenceRefused::LocationNotFound, true)
+    );
+    // The same code from a typed row, which the base does not reach, says so.
+    for request in [
+        LocationRequest {
+            include: Some(vec![include(
+                Some("Payments"),
+                "docs",
+                LocationMode::Subtree,
+            )]),
+            exclude: Vec::new(),
+        },
+        LocationRequest {
+            include: None,
+            exclude: vec![LocationSelector {
+                folder: Some("Payments".into()),
+                path: "docs".into(),
+            }],
+        },
+    ] {
+        let (resolved, _) = located(&listing, None, &request, center(Some("Payments")), &[]);
+        let error = resolved.unwrap_err();
+        assert_eq!(
+            (error.code, error.target),
+            (EvidenceRefused::LocationNotFound, false)
+        );
+    }
+
+    // Every member is read, so each proves its typed locations itself.
+    let excluded = LocationRequest {
+        include: None,
+        exclude: vec![LocationSelector {
+            folder: Some("Exporter".into()),
+            path: "old".into(),
+        }],
+    };
+    let (resolved, asked) = located(&listing, None, &excluded, center(Some("Payments")), &[]);
+    assert_eq!(resolved.unwrap().members.len(), 2);
+    assert!(asked.is_empty());
+}
+
 /// An alias on a root that agents never reach does not claim a spelling that
 /// another folder has as an ordinary directory.
 #[test]

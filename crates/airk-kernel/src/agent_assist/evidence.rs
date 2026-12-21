@@ -12,7 +12,10 @@ use super::{
     CodeDeadline,
     document::{ReadForm, read_form},
 };
-use crate::Kernel;
+use crate::{
+    Kernel,
+    project_profile::{ProfileSource, overview_member},
+};
 use airk_core::{
     Artifact, DocumentLocation, Fact,
     agent_assist::{
@@ -51,6 +54,11 @@ const NAMED_GAP_SHARE: u64 = 4;
 const PAYLOAD_FRAME_BYTES: u64 = 512;
 /// The longest matched text one result carries.
 const MAX_TEXT_BYTES: usize = 240;
+/// Files one member checks live for an overview: two for each claim of a page
+/// that shows every section.
+const MAX_OVERVIEW_CHECKED_FILES: usize = 576;
+/// The bytes those checks may hash.
+const MAX_OVERVIEW_CHECKED_BYTES: u64 = 64 * 1024 * 1024;
 /// Bytes of one live file hashed.
 const MAX_FILE_CHECK_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -130,7 +138,7 @@ impl Kernel {
 
     fn evidence_member(
         &self,
-        read: &CurrentRead,
+        read: &Arc<CurrentRead>,
         revision: RevisionToken,
         project: ProjectBinding,
         member: &EvidenceMember,
@@ -194,15 +202,23 @@ impl Kernel {
         let mut gaps = permitted_gaps(&member.roots, uncertain, |directory| {
             read.accepts_directory(directory)
         });
-        let search = matches!(member.operation, MemberOperation::Search { .. });
-        if search {
-            gaps.extend(unsupported(
+        // A search and an overview answer for the whole selection.
+        let discovers = matches!(
+            member.operation,
+            MemberOperation::Search { .. } | MemberOperation::Overview(_)
+        );
+        let left_out = if discovers {
+            unsupported(
                 member,
                 read.source_policy_restricts(),
                 |path| read.accepts_path(path) && narrowed.allows_path(path),
                 |root| read.omitted_files_in(root),
-            )?);
-        }
+            )?
+        } else {
+            None
+        };
+        let omits = left_out.is_some();
+        gaps.extend(left_out);
         let payload = match &member.operation {
             MemberOperation::Read { payload_bytes, .. } => {
                 (*payload_bytes).min(MAX_MEMBER_PAYLOAD_BYTES)
@@ -315,6 +331,26 @@ impl Kernel {
                 }
                 MemberOutput::Located(located)
             }
+            MemberOperation::Overview(ask) => {
+                // What was found by then still has time to reach the caller.
+                let stop = crate::location_tree::stop(Instant::now(), deadline);
+                let mut budget = (MAX_OVERVIEW_CHECKED_FILES, MAX_OVERVIEW_CHECKED_BYTES);
+                let (profile, cuts) = overview_member(
+                    &ProfileSource {
+                        read,
+                        narrowed: &narrowed,
+                        deadline: stop,
+                        entry_names: &super::assist().map_entry_names,
+                        omits,
+                        max_bytes: usize::try_from(left)?,
+                    },
+                    member,
+                    ask,
+                    &mut |path| source_check(read, path, CodeDeadline::real(stop), &mut budget),
+                )?;
+                gaps.extend(cuts);
+                MemberOutput::Overview(Box::new(profile))
+            }
         };
         // A narrowed read reports only what the selection may know of the
         // folder, and a changed or missing file it checked means the folder
@@ -331,7 +367,7 @@ impl Kernel {
             failure: None,
             ..freshness
         };
-        if !search || !member.selection.whole_folder(&roots) || read.source_policy_restricts() {
+        if !discovers || !member.selection.whole_folder(&roots) || read.source_policy_restricts() {
             freshness = freshness.narrowed(now);
         }
         if output_contradicts(&output) {
@@ -682,6 +718,10 @@ fn output_contradicts(output: &MemberOutput) -> bool {
             ReadOutput::Document(_) => false,
         },
         MemberOutput::Located(_) => false,
+        MemberOutput::Overview(profile) => profile
+            .verification
+            .iter()
+            .any(|source| changed(Some(source.check))),
     }
 }
 

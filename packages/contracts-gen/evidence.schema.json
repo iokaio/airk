@@ -1,0 +1,3125 @@
+{
+  "$defs": {
+    "ByteSpan": {
+      "description": "Half-open UTF-8 byte span. Empty spans are valid boundaries.",
+      "properties": {
+        "end": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "CellCandidate": {
+      "description": "One exact range that a header read could mean. It carries no cell text.",
+      "properties": {
+        "header": {
+          "type": "string"
+        },
+        "header_cell": {
+          "type": "string"
+        },
+        "range": {
+          "type": "string"
+        },
+        "sheet": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sheet",
+        "range",
+        "header",
+        "header_cell"
+      ],
+      "type": "object"
+    },
+    "CellFormula": {
+      "description": "Stored formula text. The row text is the cached result only when `cached` is true.",
+      "properties": {
+        "cached": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "cached"
+      ],
+      "type": "object"
+    },
+    "CellHeader": {
+      "description": "The column label of a worksheet cell, its own address and how it was chosen.",
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "cell": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "cell",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "ChangedBinding": {
+      "enum": [
+        "scope",
+        "publication"
+      ],
+      "type": "string"
+    },
+    "CitedSource": {
+      "additionalProperties": false,
+      "description": "The result of comparing one cited file with its saved source at delivery.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Location"
+        },
+        "check": {
+          "$ref": "#/$defs/SourceCheckState"
+        }
+      },
+      "required": [
+        "at",
+        "check"
+      ],
+      "type": "object"
+    },
+    "Claim": {
+      "additionalProperties": false,
+      "description": "One statement about one subject. Every basis except `Unknown` cites at least\none source, and `Unknown` gives at least one gap.",
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/ClaimBasis"
+        },
+        "citations": {
+          "items": {
+            "$ref": "#/$defs/EvidenceCitation"
+          },
+          "type": "array"
+        },
+        "counterevidence": {
+          "description": "Sources that disagree with the statement.",
+          "items": {
+            "$ref": "#/$defs/EvidenceCitation"
+          },
+          "type": "array"
+        },
+        "gaps": {
+          "items": {
+            "$ref": "#/$defs/ClaimGap"
+          },
+          "type": "array"
+        },
+        "rule": {
+          "$ref": "#/$defs/RuleRef"
+        },
+        "section": {
+          "$ref": "#/$defs/ProfileFocus",
+          "description": "The overview section this claim belongs to. The rule that makes the\nclaim sets it, so a reader groups claims without guessing from the\nstatement."
+        },
+        "statement": {
+          "$ref": "#/$defs/Statement"
+        },
+        "subject": {
+          "$ref": "#/$defs/Subject"
+        }
+      },
+      "required": [
+        "section",
+        "subject",
+        "statement",
+        "basis",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "ClaimBasis": {
+      "description": "How well a claim is supported.",
+      "oneOf": [
+        {
+          "const": "observed",
+          "description": "A saved source states or does it directly.",
+          "type": "string"
+        },
+        {
+          "const": "documented",
+          "description": "A document defines it.",
+          "type": "string"
+        },
+        {
+          "const": "inferred",
+          "description": "A rule derived it from cited evidence.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "The evidence does not establish it. The claim's gaps say why.",
+          "type": "string"
+        }
+      ]
+    },
+    "ClaimGap": {
+      "enum": [
+        "no_supporting_evidence",
+        "conflicting",
+        "ambiguous",
+        "outside_selection",
+        "unsupported_format",
+        "budget"
+      ],
+      "type": "string"
+    },
+    "ClientFamily": {
+      "oneOf": [
+        {
+          "enum": [
+            "unknown",
+            "native_scheduler",
+            "cli",
+            "vscode",
+            "claude_code",
+            "codex",
+            "cursor",
+            "gemini",
+            "cline",
+            "roo",
+            "junie",
+            "copilot_cli",
+            "open_code",
+            "kilo",
+            "amazon_q",
+            "windsurf",
+            "workbench"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "explorer",
+          "description": "Historical VS Code evidence-session client. Kept last so\nexisting variant ordering, and therefore report key order, is unchanged.",
+          "type": "string"
+        }
+      ]
+    },
+    "CoverageGap": {
+      "description": "Why a read could not examine everything it was asked to. A further page is\nnot a gap. A gap that names a folder, path or count is reported only to a\ncaller who may see that fact. Anyone else gets `Restricted`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A selected folder gave no evidence. `cause` says why, only to the owner\nand only when the folder itself answered; a worker that failed has none.",
+          "properties": {
+            "cause": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/UnavailableCause"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "index_id": {
+              "$ref": "#/$defs/IndexId"
+            },
+            "reason": {
+              "const": "member_unavailable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "index_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A branch was left out of a repository because its boundary is uncertain.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Location"
+            },
+            "reason": {
+              "const": "repository_uncertain",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index_id": {
+              "$ref": "#/$defs/IndexId"
+            },
+            "reason": {
+              "const": "scan_incomplete",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "index_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "index_id": {
+              "$ref": "#/$defs/IndexId"
+            },
+            "reason": {
+              "const": "extraction_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "index_id",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Files whose format has no extraction. With `files`, the roster of the\nlast complete scan proves that count for the selection this request\nread; a producer that can prove there are none sends no gap. Without\nit, such files may exist there and their number is not known.",
+          "properties": {
+            "files": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "index_id": {
+              "$ref": "#/$defs/IndexId"
+            },
+            "reason": {
+              "const": "unsupported_format",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "index_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A work limit ended the read before its order was established.",
+          "properties": {
+            "reason": {
+              "const": "time_budget",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A byte or count limit cut the work, or this list.",
+          "properties": {
+            "reason": {
+              "const": "size_budget",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "More results exist beyond the deepest page the service offers.",
+          "properties": {
+            "reason": {
+              "const": "depth_limit",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`selection` describes the requested area, and the answer used only the\npart this caller may read. It appears once and says nothing more, so it\ncannot identify or count what was withheld.",
+          "properties": {
+            "reason": {
+              "const": "restricted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CoverageState": {
+      "enum": [
+        "complete",
+        "partial"
+      ],
+      "type": "string"
+    },
+    "DocumentExcerpt": {
+      "properties": {
+        "blocks": {
+          "description": "First and last original Word paragraph numbers inside a table row.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "cell": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_line": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "formula": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CellFormula"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "header": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CellHeader"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "heading_path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hidden": {
+          "description": "The workbook hides this cell or part of this row. Never set by a range read.",
+          "type": "boolean"
+        },
+        "location": {
+          "$ref": "#/$defs/DocumentLocation"
+        },
+        "start_line": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "start_line",
+        "end_line",
+        "location"
+      ],
+      "type": "object"
+    },
+    "DocumentLocation": {
+      "description": "Document adapters use native block, slide and row locations, not invented source lines.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Original host coordinates with explicitly region-local code spans.",
+          "properties": {
+            "Mapped": {
+              "properties": {
+                "region": {
+                  "$ref": "#/$defs/RegionLocation"
+                }
+              },
+              "required": [
+                "region"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Mapped"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Lines": {
+              "properties": {
+                "end": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "start": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Lines"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Block": {
+              "properties": {
+                "number": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "number"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Block"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Slide": {
+              "properties": {
+                "number": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "number"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "Slide"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "TableRow": {
+              "properties": {
+                "row": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "table": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "table",
+                "row"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "TableRow"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "WorksheetRow": {
+              "properties": {
+                "row": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "sheet": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sheet",
+                "row"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "WorksheetRow"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DocumentOutcome": {
+      "oneOf": [
+        {
+          "enum": [
+            "found",
+            "nothing_found",
+            "incomplete"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "ambiguous",
+          "description": "The selection names more than one cell. `candidates` lists them, without text.",
+          "type": "string"
+        }
+      ]
+    },
+    "DocumentReply": {
+      "properties": {
+        "candidates": {
+          "description": "Ranges to choose from after an ambiguous header read.",
+          "items": {
+            "$ref": "#/$defs/CellCandidate"
+          },
+          "type": "array"
+        },
+        "continuation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hidden_cells_omitted": {
+          "description": "The reply left out hidden cells of the requested range, or the text of a\nhidden header.",
+          "type": "boolean"
+        },
+        "indexed_detail_limited": {
+          "type": "boolean"
+        },
+        "limit_reached": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LimitReached"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locations": {
+          "items": {
+            "$ref": "#/$defs/DocumentExcerpt"
+          },
+          "type": "array"
+        },
+        "outcome": {
+          "$ref": "#/$defs/DocumentOutcome"
+        },
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/RevisionToken"
+        },
+        "schema": {
+          "description": "Always `DOCUMENT_SCHEMA`. Decoding refuses a reply of any other version.",
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "unavailable": {
+          "description": "Selected slides, worksheet rows and cells whose content the reply cannot supply.",
+          "items": {
+            "$ref": "#/$defs/UnavailableContent"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema",
+        "path",
+        "revision",
+        "outcome",
+        "locations",
+        "truncated",
+        "indexed_detail_limited"
+      ],
+      "type": "object"
+    },
+    "EnclosingDefinition": {
+      "additionalProperties": false,
+      "description": "The enclosing definition of a match.",
+      "properties": {
+        "end_line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "signature": {
+          "description": "With `detail`: the indexed signature, when the parser recorded one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "syntax_kind": {
+          "description": "With `detail`: the parser's kind of the definition, as `find/1` gave it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "start_line",
+        "end_line"
+      ],
+      "type": "object"
+    },
+    "ErrorDetails": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Authorized names that could hold an unqualified path.",
+          "properties": {
+            "kind": {
+              "const": "candidates",
+              "type": "string"
+            },
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "names"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The rules of a group that need review.",
+          "properties": {
+            "kind": {
+              "const": "rules",
+              "type": "string"
+            },
+            "rules": {
+              "items": {
+                "$ref": "#/$defs/RuleReview"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "rules"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What changed since the read context was issued.",
+          "properties": {
+            "kind": {
+              "const": "changed",
+              "type": "string"
+            },
+            "what": {
+              "$ref": "#/$defs/ChangedBinding"
+            }
+          },
+          "required": [
+            "kind",
+            "what"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "EvidenceBase": {
+      "description": "What a caller may name as the base of a read. The tree and the evidence\nrequest share it. It never holds a resolved identity.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "One folder or group, by ID, name, `folder:<name>` or `group:<name>`.",
+          "properties": {
+            "kind": {
+              "const": "named",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An absolute path: its stored default, then the only folder covering it.",
+          "properties": {
+            "kind": {
+              "const": "workspace",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "EvidenceCitation": {
+      "additionalProperties": false,
+      "description": "One original passage at the revision that was read. It holds everything a\nreference needs to reopen the passage, and grants no access. A result with\nno exact locator names its file instead and has no citation.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Location",
+          "description": "The cited file."
+        },
+        "cells": {
+          "description": "A cell or a range within the cited worksheet row, such as `B18:D18`. A\nrange over several rows is a document read, not one citation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content_hash": {
+          "$ref": "#/$defs/Sha256Digest",
+          "description": "The indexed source bytes."
+        },
+        "location": {
+          "$ref": "#/$defs/DocumentLocation",
+          "description": "The original locator, never an invented line for a document."
+        },
+        "revision": {
+          "$ref": "#/$defs/RevisionToken"
+        }
+      },
+      "required": [
+        "at",
+        "revision",
+        "content_hash",
+        "location"
+      ],
+      "type": "object"
+    },
+    "EvidenceOperation": {
+      "description": "The operation and its complete input, tagged beside it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/SearchInput"
+            },
+            "op": {
+              "const": "search",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/ReadInput"
+            },
+            "op": {
+              "const": "read",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/ProfileRequest"
+            },
+            "op": {
+              "const": "overview",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "input"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "EvidenceReadError": {
+      "additionalProperties": false,
+      "description": "A refused or failed read.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReadContext"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "details": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorDetails"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "retry_after_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "type": "object"
+    },
+    "EvidenceReadReply": {
+      "additionalProperties": false,
+      "description": "One complete answer.",
+      "properties": {
+        "context": {
+          "$ref": "#/$defs/ReadContext"
+        },
+        "continuation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "result": {
+          "$ref": "#/$defs/EvidenceResult"
+        },
+        "status": {
+          "$ref": "#/$defs/ReadStatus"
+        }
+      },
+      "required": [
+        "status",
+        "result",
+        "context"
+      ],
+      "type": "object"
+    },
+    "EvidenceReadRequest": {
+      "additionalProperties": false,
+      "description": "One read on the protected pipe. `read_attempt` is the absolute deadline of\nthis call and no part of the request identity.",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/EvidenceBase"
+        },
+        "context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReadContext"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "continuation": {
+          "description": "The page token of the sequence, or T10's `airk-doc2` token for `read`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limits": {
+          "$ref": "#/$defs/RequestedLimits",
+          "default": {
+            "max_bytes": null,
+            "time_ms": null
+          }
+        },
+        "locations": {
+          "$ref": "#/$defs/LocationRequest",
+          "default": {},
+          "description": "Absent means the whole base."
+        },
+        "operation": {
+          "$ref": "#/$defs/EvidenceOperation"
+        },
+        "read_attempt": {
+          "$ref": "#/$defs/ReadAttemptBudget"
+        },
+        "refresh": {
+          "description": "The refresh that finished just before this first page: one job for\neach folder of the base, in ascending `index_id` order. It dates the\nreply for 60 seconds after its last job ended.",
+          "items": {
+            "$ref": "#/$defs/FolderRefresh"
+          },
+          "type": "array"
+        },
+        "usage_client": {
+          "$ref": "#/$defs/ClientFamily"
+        }
+      },
+      "required": [
+        "base",
+        "locations",
+        "operation",
+        "limits",
+        "usage_client",
+        "read_attempt"
+      ],
+      "type": "object"
+    },
+    "EvidenceResult": {
+      "description": "The output of the same operation that was requested.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "search",
+              "type": "string"
+            },
+            "output": {
+              "$ref": "#/$defs/SearchOutput"
+            }
+          },
+          "required": [
+            "op",
+            "output"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "read",
+              "type": "string"
+            },
+            "output": {
+              "$ref": "#/$defs/ReadOutput"
+            }
+          },
+          "required": [
+            "op",
+            "output"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "overview",
+              "type": "string"
+            },
+            "output": {
+              "$ref": "#/$defs/ProfileReply"
+            }
+          },
+          "required": [
+            "op",
+            "output"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FailureCode": {
+      "description": "Why the newest attempt failed. The list is closed: a code that names an\nerror number, a path or anything else maps to `refresh_failed`.",
+      "enum": [
+        "source_unavailable",
+        "source_changed",
+        "source_limit_exceeded",
+        "protected_source_boundary",
+        "storage_full",
+        "storage_quota_reached",
+        "index_old_format",
+        "index_damaged",
+        "index_busy",
+        "work_stalled",
+        "work_interrupted",
+        "refresh_failed"
+      ],
+      "type": "string"
+    },
+    "FilterNotice": {
+      "additionalProperties": false,
+      "description": "What the filters of this query left out of the selection's matches.",
+      "properties": {
+        "hid_every_match": {
+          "description": "Every match was filtered out. An empty result is still a success.",
+          "type": "boolean"
+        },
+        "hidden": {
+          "description": "Categories of matches that the filters hid and that often hold\nrequirements or checks: `tests` and `documents`.",
+          "items": {
+            "$ref": "#/$defs/ResultCategory"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "hid_every_match"
+      ],
+      "type": "object"
+    },
+    "FolderFreshness": {
+      "additionalProperties": false,
+      "description": "One indexed folder's answer. It never names a file.",
+      "properties": {
+        "changes": {
+          "description": "A measured number of changed files. Absent means not known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "checked_unix_ms": {
+          "description": "For `current`, the reconciliation this state describes. For every\nother state, when this report was derived.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "describes": {
+          "$ref": "#/$defs/FreshnessCoverage"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureCode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the newest attempt failed. Only the owner's folder status has it."
+        },
+        "index_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IndexId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent only where no catalog identity is bound to the read."
+        },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RefreshJob"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_reconciled_unix_ms": {
+          "description": "The last completed full reconciliation, even if it no longer applies.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FreshnessReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/IndexFreshness"
+        }
+      },
+      "required": [
+        "describes",
+        "state",
+        "checked_unix_ms"
+      ],
+      "type": "object"
+    },
+    "FolderRefresh": {
+      "additionalProperties": false,
+      "description": "One folder's finished refresh, as its job record states it. It names a\nproof and carries none: the folder's worker looks the proof up.",
+      "properties": {
+        "attempt": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "job_id": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "publication": {
+          "$ref": "#/$defs/RevisionToken",
+          "description": "The revision that the job succeeded with."
+        }
+      },
+      "required": [
+        "index_id",
+        "job_id",
+        "attempt",
+        "publication"
+      ],
+      "type": "object"
+    },
+    "FreshnessCoverage": {
+      "description": "What a report is about. It never widens what the caller may see.",
+      "oneOf": [
+        {
+          "const": "folder",
+          "description": "The whole indexed folder, also when the read was narrowed to part of it.",
+          "type": "string"
+        },
+        {
+          "const": "selection",
+          "description": "The part of the folder this caller may read. The state is `current` with\nits date or `unknown` with `evidence_unavailable`, and nothing else.",
+          "type": "string"
+        }
+      ]
+    },
+    "FreshnessReason": {
+      "description": "Why a folder is not current, or why a dated check has not been extended.",
+      "oneOf": [
+        {
+          "enum": [
+            "reconciliation_failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "never_indexed",
+          "description": "No full reconciliation has completed for this index.",
+          "type": "string"
+        },
+        {
+          "const": "unwatched",
+          "description": "Watching is off.",
+          "type": "string"
+        },
+        {
+          "const": "polled",
+          "description": "Native watching cannot vouch for this folder, because of its size or the\noperating system. Only a completed check can.",
+          "type": "string"
+        },
+        {
+          "const": "watch_gap",
+          "description": "Change notices may have been missed since the last reconciliation.",
+          "type": "string"
+        },
+        {
+          "const": "reconciliation_interrupted",
+          "description": "Canceled, or a later publication did not complete a reconciliation.",
+          "type": "string"
+        },
+        {
+          "const": "reconciliation_pending",
+          "description": "A requested reconciliation, or the watcher's closing report on the last\none, is outstanding.",
+          "type": "string"
+        },
+        {
+          "const": "paused",
+          "description": "The folder is paused with a reconciliation outstanding.",
+          "type": "string"
+        },
+        {
+          "const": "evidence_unavailable",
+          "description": "The evidence could not be read, or this caller may not see it.",
+          "type": "string"
+        }
+      ]
+    },
+    "HitKind": {
+      "description": "What kind of hit a result is.",
+      "enum": [
+        "definition",
+        "reference",
+        "file",
+        "text"
+      ],
+      "type": "string"
+    },
+    "Incarnation": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "IndexFreshness": {
+      "description": "Ordered worst first, so a mixed selection reports its worst folder.",
+      "oneOf": [
+        {
+          "const": "unknown",
+          "description": "No evidence accounts for the saved files as of now or a dated check.",
+          "type": "string"
+        },
+        {
+          "const": "changes_detected",
+          "description": "Saved files changed after the last reconciliation began.",
+          "type": "string"
+        },
+        {
+          "const": "refreshing",
+          "description": "A reconciliation of this folder is running.",
+          "type": "string"
+        },
+        {
+          "const": "current",
+          "description": "A completed reconciliation covers this publication at `checked_unix_ms`.",
+          "type": "string"
+        }
+      ]
+    },
+    "IndexId": {
+      "pattern": "^idx_[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "LimitReached": {
+      "description": "Which bound stopped the work.",
+      "enum": [
+        "time",
+        "size"
+      ],
+      "type": "string"
+    },
+    "LineSpan": {
+      "additionalProperties": false,
+      "description": "Lines of a text file, counted from one, both ends included.",
+      "properties": {
+        "end": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "Location": {
+      "additionalProperties": false,
+      "description": "One indexed position. `path` is relative to the source root and `\"\"` is the\nroot itself. It never carries a root alias or an absolute path.",
+      "properties": {
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source_root_id": {
+          "$ref": "#/$defs/SourceRootId"
+        }
+      },
+      "required": [
+        "index_id",
+        "source_root_id",
+        "path"
+      ],
+      "type": "object"
+    },
+    "LocationArm": {
+      "additionalProperties": false,
+      "description": "One inclusion over stable identities. A repository arm stops at nested\nrepositories and uncertain branches. Those stops belong to this arm alone:\nan overlapping subtree arm can still include what they leave out.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Location"
+        },
+        "mode": {
+          "$ref": "#/$defs/LocationMode"
+        }
+      },
+      "required": [
+        "mode",
+        "at"
+      ],
+      "type": "object"
+    },
+    "LocationInclude": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/LocationSelector"
+        },
+        "mode": {
+          "$ref": "#/$defs/LocationMode"
+        }
+      },
+      "required": [
+        "mode",
+        "at"
+      ],
+      "type": "object"
+    },
+    "LocationKind": {
+      "oneOf": [
+        {
+          "enum": [
+            "directory",
+            "repository"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "root",
+          "description": "A source root that is not a detected repository.",
+          "type": "string"
+        }
+      ]
+    },
+    "LocationMode": {
+      "oneOf": [
+        {
+          "const": "subtree",
+          "description": "Every eligible descendant, across repository boundaries.",
+          "type": "string"
+        },
+        {
+          "const": "repository",
+          "description": "Files whose nearest detected repository is exactly this directory.",
+          "type": "string"
+        }
+      ]
+    },
+    "LocationRequest": {
+      "additionalProperties": false,
+      "description": "How one read narrows its base. Only an absent `include` starts from the\nwhole effective base. A supplied list must name something, and one that\nresolves to nothing fails closed. Exclusions are always subtrees.",
+      "properties": {
+        "exclude": {
+          "items": {
+            "$ref": "#/$defs/LocationSelector"
+          },
+          "type": "array"
+        },
+        "include": {
+          "items": {
+            "$ref": "#/$defs/LocationInclude"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "LocationRow": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Location"
+        },
+        "children": {
+          "description": "Selected directories lie below this one.",
+          "type": "boolean"
+        },
+        "coverage": {
+          "$ref": "#/$defs/RowCoverage"
+        },
+        "kind": {
+          "$ref": "#/$defs/LocationKind"
+        },
+        "level": {
+          "description": "Levels below the start that this row belongs to.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "The indexed spelling. A caller can paste it back as a path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "path",
+        "kind",
+        "level",
+        "children",
+        "coverage"
+      ],
+      "type": "object"
+    },
+    "LocationSelector": {
+      "additionalProperties": false,
+      "description": "A location as a caller names it. `path` uses the indexed spelling: literal,\nrelative to the folder, `@alias/…` below an additional root, and `.` for the\nroot itself. `folder` is a registered folder's name or ID.",
+      "properties": {
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "LocationSet": {
+      "additionalProperties": false,
+      "description": "The union of `include`, less every `exclude` subtree. An empty `include`\nselects nothing. It never means the whole base.",
+      "properties": {
+        "exclude": {
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "type": "array"
+        },
+        "include": {
+          "items": {
+            "$ref": "#/$defs/LocationArm"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "include"
+      ],
+      "type": "object"
+    },
+    "LocationTreeInput": {
+      "additionalProperties": false,
+      "description": "What shapes the sequence of rows. This is the operation input that the\nrequest digest binds.",
+      "properties": {
+        "depth": {
+          "default": 1,
+          "description": "Levels below each start.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "default": 100,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocationSelector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Show what lies below this directory. Null starts at every included\nlocation and also shows it."
+        },
+        "repositories_only": {
+          "default": false,
+          "description": "Show detected repositories at any depth, and nothing else.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "parent",
+        "depth",
+        "repositories_only",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "LocationTreeReply": {
+      "additionalProperties": false,
+      "properties": {
+        "continuation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/LocationRow"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/ReadStatus"
+        },
+        "total": {
+          "$ref": "#/$defs/ResultTotal"
+        }
+      },
+      "required": [
+        "status",
+        "rows",
+        "total"
+      ],
+      "type": "object"
+    },
+    "LocationTreeRequest": {
+      "additionalProperties": false,
+      "description": "One request on the protected native method. `read_attempt` is the deadline\nof this call and no part of the request identity.",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/EvidenceBase"
+        },
+        "continuation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input": {
+          "$ref": "#/$defs/LocationTreeInput",
+          "default": {
+            "depth": 1,
+            "limit": 100,
+            "parent": null,
+            "repositories_only": false
+          }
+        },
+        "limits": {
+          "$ref": "#/$defs/RequestedLimits",
+          "default": {
+            "max_bytes": null,
+            "time_ms": null
+          }
+        },
+        "locations": {
+          "$ref": "#/$defs/LocationRequest",
+          "default": {},
+          "description": "Absent means the whole base."
+        },
+        "read_attempt": {
+          "$ref": "#/$defs/ReadAttemptBudget"
+        }
+      },
+      "required": [
+        "base",
+        "locations",
+        "input",
+        "limits",
+        "read_attempt"
+      ],
+      "type": "object"
+    },
+    "MatchMode": {
+      "description": "How a query's text must match.",
+      "oneOf": [
+        {
+          "enum": [
+            "terms"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "phrase",
+          "description": "Contiguous text.",
+          "type": "string"
+        },
+        {
+          "const": "exact",
+          "description": "One identifier or requirement ID.",
+          "type": "string"
+        }
+      ]
+    },
+    "MemberPublication": {
+      "additionalProperties": false,
+      "description": "The publication one member was read at, or null when it was unreadable.",
+      "properties": {
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RevisionToken"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "index_id",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "NextRead": {
+      "description": "A narrower read the caller can send next, tagged like the operation.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/ProfileRequest"
+            },
+            "op": {
+              "const": "overview",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "input"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ProfileCandidate": {
+      "additionalProperties": false,
+      "description": "A component that matches the requested name, at the line that declares it.",
+      "properties": {
+        "citation": {
+          "$ref": "#/$defs/EvidenceCitation"
+        },
+        "subject": {
+          "$ref": "#/$defs/Subject"
+        }
+      },
+      "required": [
+        "subject",
+        "citation"
+      ],
+      "type": "object"
+    },
+    "ProfileFocus": {
+      "description": "One section of an overview, in display order.",
+      "enum": [
+        "locations",
+        "stack",
+        "components",
+        "interfaces",
+        "dependencies",
+        "deployment",
+        "tests",
+        "guidance",
+        "requirements"
+      ],
+      "type": "string"
+    },
+    "ProfileReply": {
+      "additionalProperties": false,
+      "description": "The output of the `overview` operation. `ReadStatus`, the continuation and\nthe read context travel in the outer reply. Equal inputs give equal claims:\ntime-dependent source checks stay in `verification`, outside the claims.",
+      "properties": {
+        "candidates": {
+          "description": "Authorized components that share the requested name or could own the\nactive path, also a single one when others may exist. When present the\nreply has no claims, and the caller narrows the request.",
+          "items": {
+            "$ref": "#/$defs/ProfileCandidate"
+          },
+          "type": "array"
+        },
+        "claims": {
+          "items": {
+            "$ref": "#/$defs/Claim"
+          },
+          "type": "array"
+        },
+        "member_total": {
+          "$ref": "#/$defs/ResultTotal",
+          "description": "How many members the authorized inventory has across all pages:\n`exact` only when that inventory is known, otherwise a lower bound. The\nouter status's `members` lists only this page's records."
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NextRead"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The next focused read that would answer more."
+        },
+        "schema": {
+          "description": "Always [`PROFILE_SCHEMA`].",
+          "type": "string"
+        },
+        "sections": {
+          "description": "For each section the request covered: claims shown on this page and how\nmany exist. A section with more than it shows is never silent.",
+          "items": {
+            "$ref": "#/$defs/SectionTotal"
+          },
+          "type": "array"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Subject"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The component the request named, or the one its active path resolved to."
+        },
+        "verification": {
+          "description": "The state of each cited source at delivery, when a check ran.",
+          "items": {
+            "$ref": "#/$defs/CitedSource"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema",
+        "member_total",
+        "claims",
+        "sections"
+      ],
+      "type": "object"
+    },
+    "ProfileRequest": {
+      "additionalProperties": false,
+      "description": "The input of the `overview` operation (`airk.profile/1`). It holds every\nsetting that changes the answer, decoded and normalized: an absent `brief`\nis `false` and an absent `limit` is [`PROFILE_PAGE`], and both are always\nencoded. The base, locations and continuation belong to the outer request.",
+      "properties": {
+        "active_path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LocationSelector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The caller's working location. The profile centers on the nearest\ncomponent that contains it."
+        },
+        "brief": {
+          "description": "The compact briefing of at most [`BRIEF_BYTES`], instead of the detail.",
+          "type": "boolean"
+        },
+        "component": {
+          "description": "A component's declared name. The reply lists the authorized\ncandidates when it names more than one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "focus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileFocus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "One section. Absent means all of them."
+        },
+        "limit": {
+          "description": "Claims per section on one page, 1 to [`MAX_PROFILE_PAGE`]. A briefing\nshows at most [`BRIEF_COMPONENTS`] components whatever the limit.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "brief",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "Property": {
+      "oneOf": [
+        {
+          "enum": [
+            "language",
+            "framework",
+            "sdk",
+            "declared_version",
+            "resolved_version",
+            "entry_point",
+            "build_target",
+            "test_command",
+            "prerequisite",
+            "guidance_status",
+            "requirement_id"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "requirement_location",
+          "description": "A document that may hold requirements and was not opened. The value is\nalways `uninspected`, and the subject's path says where to look.",
+          "type": "string"
+        }
+      ]
+    },
+    "ReadAttemptBudget": {
+      "additionalProperties": false,
+      "description": "Worker Query budgets use their existing peer feature-version gate. M3\nToolsCall budgets instead require strict refusal by older closed readers,\nwith no missing-budget fallback after sending a supplied parent. Existing\nservice/grant identities still fence the same-machine, same-boot connection.",
+      "properties": {
+        "clock": {
+          "$ref": "#/$defs/ReadClock"
+        },
+        "expires_monotonic_ns": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "native_retry_expires_monotonic_ns": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "remaining_ns": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "request_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "schema": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "schema",
+        "request_id",
+        "clock",
+        "expires_monotonic_ns",
+        "remaining_ns"
+      ],
+      "type": "object"
+    },
+    "ReadClock": {
+      "enum": [
+        "unix_monotonic",
+        "windows_performance_counter"
+      ],
+      "type": "string"
+    },
+    "ReadContext": {
+      "additionalProperties": false,
+      "description": "The bindings a later page or batch line sends back unchanged. It grants\nnothing, and it names only members the caller may know.",
+      "properties": {
+        "publications": {
+          "items": {
+            "$ref": "#/$defs/MemberPublication"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/$defs/Sha256Digest"
+        }
+      },
+      "required": [
+        "scope",
+        "publications"
+      ],
+      "type": "object"
+    },
+    "ReadInput": {
+      "additionalProperties": false,
+      "description": "Read one indexed file: a text file by its lines, or a document with T10's\nselectors. `folder` qualifies the path when more than one member of the\nbase could hold it. A document's excerpt token travels in the request's\n`continuation`; a code read has none and asks for its next lines instead.",
+      "properties": {
+        "block": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "detail": {
+          "default": false,
+          "type": "boolean"
+        },
+        "folder": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "header": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lines": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineSpan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The lines of a code file, or of a document that is stored and cited by\nlines. Absent reads a code file from line 1. Refused together\nwith a document selector."
+        },
+        "path": {
+          "type": "string"
+        },
+        "phrase": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "range": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "row": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "section": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sheet": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slide": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "table": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "folder",
+        "path",
+        "lines",
+        "section",
+        "slide",
+        "block",
+        "table",
+        "row",
+        "sheet",
+        "range",
+        "header",
+        "phrase",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "ReadOutput": {
+      "description": "The output of `read`: one code span or one T10 document reply.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Lines of one indexed text file, from the publication the read pinned.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Location",
+              "description": "The file and its indexed spelling."
+            },
+            "citation": {
+              "$ref": "#/$defs/EvidenceCitation",
+              "description": "The delivered span as one citation."
+            },
+            "kind": {
+              "const": "code",
+              "type": "string"
+            },
+            "language": {
+              "type": "string"
+            },
+            "lines": {
+              "$ref": "#/$defs/LineSpan",
+              "description": "The delivered lines. `end` is below the requested end when the file\nends earlier or the reply's byte limit cut the span."
+            },
+            "path": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "total_lines": {
+              "description": "Lines the indexed file has.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "truncated": {
+              "description": "The requested span was cut at the byte limit; ask again from\n`lines.end + 1`.",
+              "type": "boolean"
+            },
+            "verification": {
+              "$ref": "#/$defs/SourceCheckState",
+              "description": "The live source check of this file."
+            }
+          },
+          "required": [
+            "kind",
+            "at",
+            "path",
+            "language",
+            "lines",
+            "total_lines",
+            "truncated",
+            "text",
+            "verification",
+            "citation"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/DocumentReply",
+          "properties": {
+            "kind": {
+              "const": "document",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ReadStatus": {
+      "additionalProperties": false,
+      "description": "The scope and coverage that accompany every evidence reply.\n\nThis is display data, projected once after the service enforced the scope.\n`selection` holds the authorized inclusions and the exclusions this caller\nmay see. It is not the predicate that was applied: the compiled scope,\npolicy exceptions and withheld branches stay inside the service. Decoding\nchecks structure and grants nothing. A producer validates what it builds.",
+      "properties": {
+        "coverage": {
+          "$ref": "#/$defs/CoverageState"
+        },
+        "coverage_gaps": {
+          "description": "Present exactly when `coverage` is partial.",
+          "items": {
+            "$ref": "#/$defs/CoverageGap"
+          },
+          "type": "array"
+        },
+        "folders": {
+          "description": "The freshness of each reported member at the publication it read, in\nmember order. It never names or counts anything outside the selection.",
+          "items": {
+            "$ref": "#/$defs/FolderFreshness"
+          },
+          "type": "array"
+        },
+        "index_freshness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IndexFreshness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The least certain freshness among `folders`. It is always `unknown`\nwhen a selected member could not be read, which `member_unavailable`\nthen reports. An evidence reply always has it. The folder tree reports\nneither this nor `folders`."
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/SelectedMember"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "description": "The base as resolved: `folder:<name>`, `group:<name>`, or `selection`\nwhen it combines several.",
+          "type": "string"
+        },
+        "selection": {
+          "$ref": "#/$defs/LocationSet"
+        }
+      },
+      "required": [
+        "scope",
+        "members",
+        "selection",
+        "coverage"
+      ],
+      "type": "object"
+    },
+    "RefreshJob": {
+      "additionalProperties": false,
+      "description": "The running reconciliation. Queued and paused work is job status only.",
+      "properties": {
+        "job_id": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "processed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "job_id",
+        "processed"
+      ],
+      "type": "object"
+    },
+    "RegionLocation": {
+      "description": "Additional location metadata for a host artifact. This does not alter the\nlegacy DocumentLocation wire format before the storage migration gate.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "embedded",
+              "type": "string"
+            },
+            "local_span": {
+              "$ref": "#/$defs/ByteSpan"
+            },
+            "original_spans": {
+              "items": {
+                "$ref": "#/$defs/ByteSpan"
+              },
+              "type": "array"
+            },
+            "region_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "region_id",
+            "local_span",
+            "original_spans"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cell_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "notebook_cell",
+              "type": "string"
+            },
+            "local_end_line": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "local_start_line": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "original_spans": {
+              "items": {
+                "$ref": "#/$defs/ByteSpan"
+              },
+              "type": "array"
+            },
+            "position": {
+              "description": "Current one-based position, never a durable identity.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "cell_id",
+            "position",
+            "local_start_line",
+            "local_end_line",
+            "original_spans"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Relation": {
+      "description": "Directed from the claim's subject to its target.",
+      "enum": [
+        "contains",
+        "depends_on",
+        "references",
+        "imports",
+        "calls",
+        "declares",
+        "produces",
+        "consumes",
+        "mentions",
+        "tests",
+        "documents",
+        "supersedes"
+      ],
+      "type": "string"
+    },
+    "RelationTarget": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "resolved",
+              "type": "string"
+            },
+            "subject": {
+              "$ref": "#/$defs/Subject"
+            }
+          },
+          "required": [
+            "state",
+            "subject"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The source names something AIRK could not settle on one subject.",
+          "properties": {
+            "candidates": {
+              "items": {
+                "$ref": "#/$defs/Subject"
+              },
+              "type": "array"
+            },
+            "state": {
+              "const": "unresolved",
+              "type": "string"
+            },
+            "written": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "written"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The target lies outside the selection, so nothing about it is named.",
+          "properties": {
+            "state": {
+              "const": "outside_selection",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "RequestedLimits": {
+      "additionalProperties": false,
+      "description": "Limits as a caller sends them. The service fills in an absent value and\nrefuses one above its ceiling.",
+      "properties": {
+        "max_bytes": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "time_ms": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "time_ms",
+        "max_bytes"
+      ],
+      "type": "object"
+    },
+    "ResultCategory": {
+      "description": "One category per result, declared in display order. A test is `Tests`\nwhatever its language, and an unclassified file is `Misc`.",
+      "enum": [
+        "code",
+        "tests",
+        "configuration",
+        "documents",
+        "misc"
+      ],
+      "type": "string"
+    },
+    "ResultFilters": {
+      "additionalProperties": false,
+      "description": "Values in one list combine with OR, lists combine with AND, and an excluded\nvalue wins. An empty list does not filter. Extensions are literal, lower-case\nfile-name suffixes that start with a dot, such as `.d.ts`. They are compared\nwithout regard to case.",
+      "properties": {
+        "categories": {
+          "items": {
+            "$ref": "#/$defs/ResultCategory"
+          },
+          "type": "array"
+        },
+        "exclude_categories": {
+          "items": {
+            "$ref": "#/$defs/ResultCategory"
+          },
+          "type": "array"
+        },
+        "exclude_extensions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "extensions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "languages": {
+          "description": "Exact indexed language labels.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ResultOrder": {
+      "description": "Every order is total: ties continue by relevance, then by index, source\nroot, path, original locator and evidence identity.",
+      "enum": [
+        "best",
+        "code_first",
+        "documents_first",
+        "category",
+        "path"
+      ],
+      "type": "string"
+    },
+    "ResultTotal": {
+      "description": "How many eligible results exist. A bound or cut never reports `Exact`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "exact",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "at_least",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "RevisionToken": {
+      "pattern": "^airk-r1:[0-9a-f]{32}:(0|[1-9][0-9]{0,19}):[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "RowCoverage": {
+      "description": "Whether the repository facts of a row are settled.",
+      "oneOf": [
+        {
+          "enum": [
+            "complete"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "repository_uncertain",
+          "description": "A repository boundary at, above or below this directory is uncertain.",
+          "type": "string"
+        }
+      ]
+    },
+    "RuleId": {
+      "pattern": "^rule_[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "RuleRef": {
+      "additionalProperties": false,
+      "description": "The recognition rule that produced a claim. A new version invalidates\nanything derived by the old one.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "type": "object"
+    },
+    "RuleReview": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RuleId"
+        },
+        "review": {
+          "$ref": "#/$defs/RuleReviewReason"
+        }
+      },
+      "required": [
+        "id",
+        "review"
+      ],
+      "type": "object"
+    },
+    "RuleReviewReason": {
+      "oneOf": [
+        {
+          "const": "location_missing",
+          "description": "The included directory no longer exists.",
+          "type": "string"
+        },
+        {
+          "const": "root_replaced",
+          "description": "The root is another directory, or its witness cannot be checked.",
+          "type": "string"
+        },
+        {
+          "const": "boundary_lost",
+          "description": "The directory is no longer a detected repository.",
+          "type": "string"
+        },
+        {
+          "const": "boundary_uncertain",
+          "description": "The boundary evidence does not settle the repository.",
+          "type": "string"
+        },
+        {
+          "const": "folder_removed",
+          "description": "The folder or the root left the library.",
+          "type": "string"
+        }
+      ]
+    },
+    "SearchInput": {
+      "additionalProperties": false,
+      "description": "Search, `airk.agent.find/2`. Every field that changes the answer is here.",
+      "properties": {
+        "detail": {
+          "default": false,
+          "type": "boolean"
+        },
+        "filters": {
+          "$ref": "#/$defs/ResultFilters",
+          "default": {}
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HitKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "default": 8,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "match": {
+          "$ref": "#/$defs/MatchMode",
+          "default": "terms"
+        },
+        "order": {
+          "$ref": "#/$defs/ResultOrder",
+          "default": "best"
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "match",
+        "kind",
+        "filters",
+        "order",
+        "limit",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "SearchOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "filtered": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilterNotice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when the filters hid matches that the selection holds."
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/SearchResult"
+          },
+          "type": "array"
+        },
+        "total": {
+          "$ref": "#/$defs/ResultTotal"
+        }
+      },
+      "required": [
+        "results",
+        "total"
+      ],
+      "type": "object"
+    },
+    "SearchResult": {
+      "additionalProperties": false,
+      "description": "One result of a search. A citation exists only when the native locator is\nexact, so a whole-file hit has none.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Location",
+          "description": "The file."
+        },
+        "category": {
+          "$ref": "#/$defs/ResultCategory"
+        },
+        "citation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvidenceCitation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content_hash": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "definition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EnclosingDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hit": {
+          "$ref": "#/$defs/HitKind"
+        },
+        "path": {
+          "description": "The indexed spelling, which a caller can paste back.",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/RevisionToken"
+        },
+        "text": {
+          "description": "The matched line or name. Bounded, and never a whole passage.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verification": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceCheckState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The live source check of this location, when it ran."
+        }
+      },
+      "required": [
+        "at",
+        "path",
+        "revision",
+        "content_hash",
+        "category",
+        "hit"
+      ],
+      "type": "object"
+    },
+    "SectionTotal": {
+      "additionalProperties": false,
+      "description": "How many claims of one section this page shows, and how many exist.",
+      "properties": {
+        "section": {
+          "$ref": "#/$defs/ProfileFocus"
+        },
+        "shown": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "$ref": "#/$defs/ResultTotal"
+        }
+      },
+      "required": [
+        "section",
+        "shown",
+        "total"
+      ],
+      "type": "object"
+    },
+    "SelectedMember": {
+      "additionalProperties": false,
+      "description": "One folder the read used, at the publication it read.",
+      "properties": {
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/RevisionToken"
+        }
+      },
+      "required": [
+        "index_id",
+        "name",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "Sha256Digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "SourceCheckState": {
+      "enum": [
+        "matched",
+        "mismatch",
+        "missing",
+        "unreadable",
+        "out_of_scope",
+        "changed_during_check",
+        "budget_exhausted",
+        "publication_expired",
+        "unsupported"
+      ],
+      "type": "string"
+    },
+    "SourceRootId": {
+      "pattern": "^src_[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "Statement": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "property",
+              "type": "string"
+            },
+            "property": {
+              "$ref": "#/$defs/Property"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "property",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "condition": {
+              "description": "The written condition on a conditional or dynamic relationship.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "relation",
+              "type": "string"
+            },
+            "relation": {
+              "$ref": "#/$defs/Relation"
+            },
+            "target": {
+              "$ref": "#/$defs/RelationTarget"
+            }
+          },
+          "required": [
+            "kind",
+            "relation",
+            "target"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Subject": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Location"
+        },
+        "kind": {
+          "$ref": "#/$defs/SubjectKind"
+        },
+        "location": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DocumentLocation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The original locator, which keeps two subjects in one file apart."
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "at",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SubjectKind": {
+      "oneOf": [
+        {
+          "enum": [
+            "folder",
+            "repository",
+            "component",
+            "file",
+            "symbol"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "directory",
+          "description": "An ordinary directory or document collection, offered for navigation.",
+          "type": "string"
+        },
+        {
+          "const": "document_part",
+          "description": "A heading, slide, table or cell. Its `location` says which.",
+          "type": "string"
+        }
+      ]
+    },
+    "UnavailableCause": {
+      "description": "Why a folder gave no evidence. It describes the moment the folder answered,\nso a first index that is published later does not make the reply wrong.",
+      "oneOf": [
+        {
+          "const": "not_indexed",
+          "description": "Nothing of the folder was published yet.",
+          "type": "string"
+        }
+      ]
+    },
+    "UnavailableContent": {
+      "properties": {
+        "cell": {
+          "description": "The one cell of a worksheet row that the entry is about. Without it the entry\nis about the whole location.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content": {
+          "items": {
+            "$ref": "#/$defs/UnavailableKind"
+          },
+          "type": "array"
+        },
+        "location": {
+          "$ref": "#/$defs/DocumentLocation"
+        }
+      },
+      "required": [
+        "location",
+        "content"
+      ],
+      "type": "object"
+    },
+    "UnavailableKind": {
+      "oneOf": [
+        {
+          "enum": [
+            "notes",
+            "chart",
+            "image_text"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "header",
+          "description": "No header can be shown for this worksheet row: none labels it, or the\nworkbook hides the one that does.",
+          "type": "string"
+        },
+        {
+          "const": "cells",
+          "description": "The index did not keep every cell of this worksheet row.",
+          "type": "string"
+        },
+        {
+          "const": "formula",
+          "description": "The index left out this worksheet cell's formula, because it repeats the text\nof a hidden header or could not be checked for one. The cell's own text is still\nthe result the workbook last stored.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "evidence_contract": 1,
+  "roots": [
+    "EvidenceReadRequest",
+    "EvidenceReadReply",
+    "EvidenceReadError",
+    "LocationTreeRequest",
+    "LocationTreeReply"
+  ],
+  "title": "AIRK evidence read contract"
+}

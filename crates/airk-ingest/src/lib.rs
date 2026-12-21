@@ -44,6 +44,10 @@ mod policy_ignore;
 pub mod priority;
 mod project_build;
 mod project_schemas;
+pub use project_schemas::{
+    DependencyScope, MAX_PROJECT_SIGNALS, ProjectSignal, ProjectSignals, SignalKind, conjunction,
+    is_solution, project_signals, reads_project_signals,
+};
 mod razor;
 pub mod read_counts;
 mod repository_binding;

@@ -30,7 +30,9 @@ pub fn scanned_roots_digest(mut roots: Vec<Vec<u8>>) -> Sha256Digest {
 }
 
 /// Ordered worst first, so a mixed selection reports its worst folder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum IndexFreshness {
     /// No evidence accounts for the saved files as of now or a dated check.
@@ -51,7 +53,7 @@ impl IndexFreshness {
 }
 
 /// Why a folder is not current, or why a dated check has not been extended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FreshnessReason {
     /// No full reconciliation has completed for this index.
@@ -77,7 +79,7 @@ pub enum FreshnessReason {
 
 /// Why the newest attempt failed. The list is closed: a code that names an
 /// error number, a path or anything else maps to `refresh_failed`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureCode {
     SourceUnavailable,
@@ -124,7 +126,7 @@ impl FailureCode {
 }
 
 /// What a report is about. It never widens what the caller may see.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FreshnessCoverage {
     /// The whole indexed folder, also when the read was narrowed to part of it.
@@ -135,7 +137,7 @@ pub enum FreshnessCoverage {
 }
 
 /// The running reconciliation. Queued and paused work is job status only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshJob {
     pub job_id: Sha256Digest,
@@ -145,7 +147,7 @@ pub struct RefreshJob {
 }
 
 /// One indexed folder's answer. It never names a file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FolderFreshness {
     /// Absent only where no catalog identity is bound to the read.
@@ -207,6 +209,33 @@ impl FolderFreshness {
             changes: None,
             job: None,
             failure: None,
+        }
+    }
+
+    /// The longest answer [`derive`] can give for this folder and coverage,
+    /// for whoever must reserve its bytes. It says nothing about the folder.
+    pub fn longest(&self) -> Self {
+        // Thirteen digits last until the year 2286.
+        let time = 9_999_999_999_999;
+        let dated = Self {
+            state: IndexFreshness::Current,
+            reason: None,
+            last_reconciled_unix_ms: Some(time),
+            ..Self::unavailable(self.index_id, self.describes, time)
+        };
+        if self.describes == FreshnessCoverage::Selection {
+            return dated;
+        }
+        Self {
+            state: IndexFreshness::Refreshing,
+            reason: Some(FreshnessReason::NeverIndexed),
+            job: Some(RefreshJob {
+                job_id: Sha256Digest::from_bytes([0; 32]),
+                processed: u64::from(u32::MAX),
+                total: Some(u64::from(u32::MAX)),
+            }),
+            failure: Some(FailureCode::ProtectedSourceBoundary),
+            ..dated
         }
     }
 

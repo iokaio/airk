@@ -25,7 +25,7 @@ pub fn read_budget_for_tool(tool: &str) -> Duration {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadClock {
     UnixMonotonic,
@@ -36,7 +36,7 @@ pub enum ReadClock {
 /// ToolsCall budgets instead require strict refusal by older closed readers,
 /// with no missing-budget fallback after sending a supplied parent. Existing
 /// service/grant identities still fence the same-machine, same-boot connection.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadAttemptBudget {
     pub schema: u32,

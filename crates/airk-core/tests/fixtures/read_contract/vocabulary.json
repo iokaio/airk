@@ -12,7 +12,7 @@
   "relationship_focus": ["callers", "callees", "tests", "contracts", "consumers", "trace"],
   "subject_kind": ["folder", "repository", "directory", "component", "file", "symbol", "document_part"],
   "claim_basis": ["observed", "documented", "inferred", "unknown"],
-  "property": ["language", "framework", "sdk", "declared_version", "resolved_version", "entry_point", "build_target", "test_command", "prerequisite", "guidance_status", "requirement_id"],
+  "property": ["language", "framework", "sdk", "declared_version", "resolved_version", "entry_point", "build_target", "test_command", "prerequisite", "guidance_status", "requirement_id", "requirement_location"],
   "relation": ["contains", "depends_on", "references", "imports", "calls", "declares", "produces", "consumes", "mentions", "tests", "documents", "supersedes"],
   "claim_gap": ["no_supporting_evidence", "conflicting", "ambiguous", "outside_selection", "unsupported_format", "budget"]
 }

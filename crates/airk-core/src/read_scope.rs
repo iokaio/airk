@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 /// What a caller may name as the base of a read. The tree and the evidence
 /// request share it. It never holds a resolved identity.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EvidenceBase {
     /// One folder or group, by ID, name, `folder:<name>` or `group:<name>`.
@@ -256,7 +256,7 @@ pub fn read_publications(
 }
 
 /// The publication one member was read at, or null when it was unreadable.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemberPublication {
     pub index_id: IndexId,

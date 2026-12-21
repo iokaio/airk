@@ -24,6 +24,8 @@ mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     pub(super) mod evidence_delivery;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod evidence_overview;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod evidence_scenarios;
     pub(crate) mod fixture_changes;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

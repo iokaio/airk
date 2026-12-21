@@ -16,7 +16,9 @@ pub const MAX_SET_LOCATIONS: usize = 1_024;
 
 /// One indexed position. `path` is relative to the source root and `""` is the
 /// root itself. It never carries a root alias or an absolute path.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Location {
     pub index_id: IndexId,
@@ -25,7 +27,19 @@ pub struct Location {
     pub path: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum LocationMode {
     /// Every eligible descendant, across repository boundaries.
@@ -37,7 +51,9 @@ pub enum LocationMode {
 /// One inclusion over stable identities. A repository arm stops at nested
 /// repositories and uncertain branches. Those stops belong to this arm alone:
 /// an overlapping subtree arm can still include what they leave out.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct LocationArm {
     pub mode: LocationMode,
@@ -46,7 +62,7 @@ pub struct LocationArm {
 
 /// The union of `include`, less every `exclude` subtree. An empty `include`
 /// selects nothing. It never means the whole base.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocationSet {
     #[serde(deserialize_with = "set_members")]
@@ -62,7 +78,9 @@ pub struct LocationSet {
 /// A location as a caller names it. `path` uses the indexed spelling: literal,
 /// relative to the folder, `@alias/…` below an additional root, and `.` for the
 /// root itself. `folder` is a registered folder's name or ID.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct LocationSelector {
     #[serde(
@@ -75,7 +93,9 @@ pub struct LocationSelector {
     pub path: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct LocationInclude {
     pub mode: LocationMode,
@@ -85,7 +105,7 @@ pub struct LocationInclude {
 /// How one read narrows its base. Only an absent `include` starts from the
 /// whole effective base. A supplied list must name something, and one that
 /// resolves to nothing fails closed. Exclusions are always subtrees.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocationRequest {
     #[serde(

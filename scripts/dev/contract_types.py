@@ -4,9 +4,11 @@
 The Rust owner emits the schema (for I2: `cargo test -p airkctl --lib
 contract_schema` pins `packages/vscode/src/generated/i2.schema.json`; for I3:
 `cargo test -p airk-endpoint --lib admin_contract_schema_matches_the_checked_in_copy` pins
-`packages/contracts-gen/i3.schema.json`). This renderer turns a schema into the
-`.ts` file beside it. It supports only the constructs the contracts use and
-fails on anything else, so it never guesses a type.
+`packages/contracts-gen/i3.schema.json`; for the evidence read: `cargo test -p
+airk-core --lib evidence_schema` pins `packages/contracts-gen/evidence.schema.json`).
+This renderer turns a schema into the `.ts` file beside it. It supports only the
+constructs the contracts use and fails on anything else, so it never guesses a
+type.
 Pure Rust maps render as Record<string, T>; mixed named/open objects refuse.
 
     python scripts/dev/contract_types.py i2 --check   # exit 1 on drift
@@ -23,6 +25,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = {
+    "evidence": ROOT / "packages/contracts-gen/evidence.schema.json",
     "i2": ROOT / "packages/vscode/src/generated/i2.schema.json",
     "i3": ROOT / "packages/contracts-gen/i3.schema.json",
     "workbench_packet": ROOT / "packages/contracts-gen/workbench_packet.schema.json",
@@ -71,7 +74,13 @@ def render(schema, indent="", *, named=False):
         name = schema["$ref"].removeprefix("#/$defs/")
         if not IDENTIFIER.fullmatch(name) or name == schema["$ref"]:
             raise Unsupported(f"reference {schema['$ref']!r}")
-        return name
+        # A tagged variant that wraps a named type is the reference plus its tag.
+        beside = set(schema) - {"$ref", "description", "default"}
+        if not beside:
+            return name
+        if beside != {"type", "properties", "required"} or schema["type"] != "object":
+            raise Unsupported(f"reference beside {sorted(beside)}")
+        return f"{object_type(schema, indent)} & {name}"
     for key in ("oneOf", "anyOf"):
         if key in schema:
             return " | ".join(render(item, indent) for item in schema[key])

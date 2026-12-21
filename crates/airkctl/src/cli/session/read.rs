@@ -125,6 +125,11 @@ impl Relayed {
                     EvidenceOperation::Read(_) => |response| {
                         evidence(response, |result| matches!(result, EvidenceResult::Read(_)))
                     },
+                    EvidenceOperation::Overview(_) => |response| {
+                        evidence(response, |result| {
+                            matches!(result, EvidenceResult::Overview(_))
+                        })
+                    },
                 }
             }
             ControlMethod::LocationTree { request } => {

@@ -1919,7 +1919,7 @@ fn the_worker_read_keeps_t10s_typed_outcomes_and_its_next_page() -> Result<()> {
                     ReadOutput::Document(reply) => Ok(serde_json::to_value(*reply)?),
                     ReadOutput::Code(_) => anyhow::bail!("a document is never read as code"),
                 },
-                MemberOutput::Search(_) | MemberOutput::Located(_) => {
+                MemberOutput::Search(_) | MemberOutput::Overview(_) | MemberOutput::Located(_) => {
                     anyhow::bail!("a read returns read output")
                 }
             },

@@ -15,6 +15,16 @@ pub const MAX_GROUP_RULES: usize = 128;
 #[serde(try_from = "String", into = "String")]
 pub struct RuleId(Incarnation);
 
+impl schemars::JsonSchema for RuleId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("RuleId")
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type":"string","pattern":"^rule_[0-9a-f]{32}$"})
+    }
+}
+
 impl RuleId {
     pub(crate) fn from_identity(value: Incarnation) -> Self {
         Self(value)
@@ -46,7 +56,10 @@ impl From<RuleId> for String {
 /// A closed word that is stored, sent and shown in one spelling.
 macro_rules! words {
     ($name:ident { $($(#[$note:meta])* $variant:ident = $word:literal),+ $(,)? }) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[derive(
+            Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+            schemars::JsonSchema,
+        )]
         pub enum $name {
             $($(#[$note])* #[serde(rename = $word)] $variant),+
         }
@@ -94,7 +107,7 @@ pub struct GroupSummary {
     pub review: Vec<RuleReview>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RuleReview {
     pub id: RuleId,

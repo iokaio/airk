@@ -15,7 +15,19 @@ pub const MAX_PAGE: usize = 32;
 pub const MAX_FILTER_VALUES: usize = 32;
 
 /// How a query's text must match.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum MatchMode {
     #[default]
@@ -27,7 +39,9 @@ pub enum MatchMode {
 }
 
 /// What kind of hit a result is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum HitKind {
     Definition,
@@ -38,7 +52,9 @@ pub enum HitKind {
 
 /// One category per result, declared in display order. A test is `Tests`
 /// whatever its language, and an unclassified file is `Misc`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultCategory {
     Code,
@@ -50,7 +66,7 @@ pub enum ResultCategory {
 
 /// The evidence kinds that saved recipes and the native search and references
 /// reads name. `ResultFilters::from_recipe` translates them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceKind {
     Code,
@@ -63,7 +79,7 @@ pub enum EvidenceKind {
 /// value wins. An empty list does not filter. Extensions are literal, lower-case
 /// file-name suffixes that start with a dot, such as `.d.ts`. They are compared
 /// without regard to case.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ResultFilters {
     #[serde(deserialize_with = "categories", skip_serializing_if = "Vec::is_empty")]
@@ -81,7 +97,19 @@ pub struct ResultFilters {
 
 /// Every order is total: ties continue by relevance, then by index, source
 /// root, path, original locator and evidence identity.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultOrder {
     #[default]
@@ -93,7 +121,7 @@ pub enum ResultOrder {
 }
 
 /// How many eligible results exist. A bound or cut never reports `Exact`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResultTotal {
     Exact { count: u64 },

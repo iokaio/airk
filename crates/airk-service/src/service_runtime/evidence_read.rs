@@ -27,8 +27,8 @@ use airk_core::{
         ChangedBinding, ErrorDetails, EvidenceMember, EvidenceMemberPage, EvidenceMemberReply,
         EvidenceOperation, EvidenceReadError, EvidenceReadReply, EvidenceReadRequest,
         EvidenceRefused, EvidenceResult, FilterNotice, FinishedRefresh, FolderRefresh, MAX_DEPTH,
-        MemberOperation, MemberOutput, ReadContext, ReadInput, ReadOutput, SearchInput,
-        SearchOutput, SearchResult, document_binding,
+        MemberOperation, MemberOutput, ReadContext, ReadInput, ReadOutput, SEARCH_VERSIONS,
+        SearchInput, SearchOutput, SearchResult, document_binding,
     },
     evidence_report::{CoverageGap, CoverageState, ReadStatus, SelectedMember, UnavailableCause},
     identity::{Incarnation, RevisionToken, Sha256Digest, framed_digest},
@@ -860,6 +860,13 @@ async fn read(
                 folder: input.folder.as_deref(),
                 path: &input.path,
             },
+            EvidenceOperation::Overview(input) => match &input.active_path {
+                None => Target::Selection,
+                Some(active) => Target::Center {
+                    folder: active.folder.as_deref(),
+                    path: &active.path,
+                },
+            },
         },
     };
     let call = Call {
@@ -924,7 +931,16 @@ async fn evaluate(
         worker,
         reading: _reading,
         ..
-    } = proved.map_err(|refused| unproven(call, refused, evaluated))?;
+    } = match proved {
+        Ok(proved) => proved,
+        Err(refused) => {
+            // Asked so far are only folders that could hold what is missing.
+            let unpublished = evaluated.unpublished();
+            let rebound = rebound(state, call, selection, custody, &refused, evaluated);
+            let changed = Box::pin(rebound).await?;
+            return Err(changed.unwrap_or_else(|| unproven(call, refused, unpublished, evaluated)));
+        }
+    };
     let scope = resolution.scope.digest().map_err(|error| failed(&error))?;
     if let Some(sent) = &request.context
         && sent.scope != scope
@@ -956,26 +972,115 @@ async fn evaluate(
         EvidenceOperation::Read(input) => {
             Box::pin(document(state, call, &resolved, input, evaluated)).await
         }
+        EvidenceOperation::Overview(input) => {
+            Box::pin(overview::overview(state, call, &resolved, input, evaluated)).await
+        }
     };
     // Any refusal after resolution names the context while access holds.
     outcome.map_err(|mut error| {
         if !evidence_free(&error) {
-            error
-                .context
-                .get_or_insert_with(|| match resolved.resolution.target() {
-                    Some((read, _)) => evaluated.of(read.index.id).context(scope),
-                    None => evaluated.context(scope),
-                });
+            error.context.get_or_insert_with(|| {
+                match (&request.operation, resolved.resolution.target()) {
+                    // Only a document read uses the one folder it names.
+                    (EvidenceOperation::Read(_), Some((read, _))) => {
+                        evaluated.of(read.index.id).context(scope)
+                    }
+                    _ => evaluated.context(scope),
+                }
+            });
         }
         error
     })
 }
 
+/// The change that a refusal of an overview may hide from a caller who names an
+/// earlier read. The place that the overview centers on, or the one folder that
+/// was asked, refused before anything was compared with that read. So the
+/// selection is resolved without the place and its scope is compared. Then each
+/// folder of it that was not asked says which publication it has, also one that
+/// cannot hold the place. `evaluated` has the answers.
+async fn rebound(
+    state: &Arc<State>,
+    call: Call<'_>,
+    selection: &ReadSelection<'_>,
+    custody: &Custody,
+    refused: &Unresolved,
+    evaluated: &mut Evaluated,
+) -> Result<Option<Stopped>, Stopped> {
+    let Call {
+        request,
+        reader,
+        context,
+        ..
+    } = call;
+    let (EvidenceOperation::Overview(_), Some(sent)) = (&request.operation, &request.context)
+    else {
+        return Ok(None);
+    };
+    // Without a selection there is nothing to compare: a row of it refused.
+    if matches!(refused, Unresolved::Selection(refused) if !refused.target) {
+        return Ok(None);
+    }
+    let alone = ReadSelection {
+        target: Target::Selection,
+        ..*selection
+    };
+    let client = request.usage_client;
+    let proved = prove(state, context, custody, &alone, client, evaluated).await?;
+    let Proved {
+        resolution,
+        worker,
+        reading: _reading,
+        ..
+    } = match proved {
+        Ok(proved) => proved,
+        Err(refused) => {
+            let unpublished = evaluated.unpublished();
+            return Ok(Some(unproven(call, refused, unpublished, evaluated)));
+        }
+    };
+    let scope = resolution.scope.digest().map_err(|error| failed(&error))?;
+    if sent.scope != scope {
+        return Ok(Some(reader.changed(ChangedBinding::Scope)));
+    }
+    for read in &resolution.members {
+        if evaluated.folders.contains_key(&read.index.id) {
+            continue;
+        }
+        let member = EvidenceMember {
+            audience: resolution.scope.audience,
+            index_id: read.index.id,
+            roots: read.roots.clone(),
+            selection: read.member.clone(),
+            included: read.included.clone(),
+            excluded: read.excluded.clone(),
+            repositories: read.repositories.clone(),
+            refresh: None,
+            operation: MemberOperation::Locate {
+                at: Vec::new(),
+                files: false,
+            },
+        };
+        let authority = (read.base.clone(), scope);
+        let answer = member_call(state, worker, authority, member, client, context).await?;
+        evaluated.answer(read.index.id, answer);
+    }
+    Ok(evaluated
+        .differs(sent)
+        .then(|| reader.changed(ChangedBinding::Publication)))
+}
+
 /// The refusal of a selection that did not resolve. A changed publication comes
-/// first: of any folder for a search, and for a document read only of the folder
-/// that it is about. A resumed read then decides nothing while some folder is
-/// silent, because what is missing may be there.
-fn unproven(call: Call<'_>, refused: Unresolved, evaluated: &Evaluated) -> Stopped {
+/// first: of any folder for a search or an overview, and for a document read only
+/// of the folder that it is about. A resumed read then decides nothing while some
+/// folder is silent, because what is missing may be there. `unpublished` says
+/// that some folder which could hold it has no publication yet.
+fn unproven(
+    call: Call<'_>,
+    refused: Unresolved,
+    unpublished: bool,
+    evaluated: &Evaluated,
+) -> Stopped {
     let Call {
         request,
         request_digest,
@@ -984,7 +1089,7 @@ fn unproven(call: Call<'_>, refused: Unresolved, evaluated: &Evaluated) -> Stopp
     } = call;
     let sent = request.context.as_ref();
     let changed = |sent| match &request.operation {
-        EvidenceOperation::Search(_) => evaluated.moved(sent),
+        EvidenceOperation::Search(_) | EvidenceOperation::Overview(_) => evaluated.moved(sent),
         EvidenceOperation::Read(_) => evaluated
             .about
             .is_some_and(|index_id| evaluated.of(index_id).moved(sent)),
@@ -1008,9 +1113,18 @@ fn unproven(call: Call<'_>, refused: Unresolved, evaluated: &Evaluated) -> Stopp
         Unresolved::Selection(refused) => {
             // A place that is missing where nothing is published may appear
             // with the first publication, so its absence is not reported.
-            let unproven =
-                refused.code == EvidenceRefused::LocationNotFound && evaluated.unpublished();
-            lost(request, request_digest, reader).unwrap_or_else(|| {
+            let unproven = refused.code == EvidenceRefused::LocationNotFound && unpublished;
+            let gone = match page_token(request) {
+                _ if !refused.target => lost(request, request_digest, reader),
+                // An earlier page proved the place, so its state has changed.
+                Some(token) if !reader.agent => Some(stop(
+                    read_continuation::unresolved(token, request_digest).into(),
+                )),
+                // No earlier page held the place, and `rebound` found that
+                // nothing else changed.
+                _ => None,
+            };
+            gone.unwrap_or_else(|| {
                 if unproven {
                     stop(EvidenceRefused::ScopedReadUnavailable)
                 } else {
@@ -1024,7 +1138,7 @@ fn unproven(call: Call<'_>, refused: Unresolved, evaluated: &Evaluated) -> Stopp
     }
 }
 
-/// The refusal of an owner's search that names an earlier page, when its
+/// The refusal of an owner's paged read that names an earlier page, when its
 /// selection no longer resolves: a group or a folder changed since. An agent
 /// may have lost access instead, which only the scope refusal says.
 fn lost(
@@ -1032,9 +1146,9 @@ fn lost(
     request_digest: &Sha256Digest,
     reader: &Reader,
 ) -> Option<Stopped> {
-    let EvidenceOperation::Search(_) = &request.operation else {
+    if matches!(&request.operation, EvidenceOperation::Read(_)) {
         return None;
-    };
+    }
     if reader.agent {
         return None;
     }
@@ -1047,7 +1161,7 @@ fn lost(
     ))
 }
 
-/// The refusal of a search that names an earlier page, when a location of its
+/// The refusal of a paged read that names an earlier page, when a location of its
 /// selection is missing now. That page proved each location, so a state that
 /// could not be compared, because another member did not answer, has changed.
 /// The version and the request of the token are judged before that.
@@ -1066,7 +1180,7 @@ fn moved(
     .then(|| stop(read_continuation::unresolved(token, request_digest).into()))
 }
 
-/// Where a resumed search starts. The version and the request of its token are
+/// Where a resumed read starts. The version and the request of its token are
 /// judged now. A position out of range is judged after the state, by
 /// [`read_continuation::resume`]; until then the read starts at the front.
 fn start(token: &str, request: &Sha256Digest) -> Result<u32, ContinuationRefused> {
@@ -1074,18 +1188,41 @@ fn start(token: &str, request: &Sha256Digest) -> Result<u32, ContinuationRefused
     Ok(if position > MAX_DEPTH { 0 } else { position })
 }
 
-/// The page token of a search. A document's token is judged by its producer.
+/// The page token of a search or an overview. A document's token is judged by
+/// its producer.
 fn page_token(request: &EvidenceReadRequest) -> Option<&str> {
     match &request.operation {
-        EvidenceOperation::Search(_) => request.continuation.as_deref(),
+        EvidenceOperation::Search(_) | EvidenceOperation::Overview(_) => {
+            request.continuation.as_deref()
+        }
         EvidenceOperation::Read(_) => None,
     }
 }
 
+/// The state that a page token binds: `context` and the versions of what the
+/// operation's answers depend on. A token is issued and judged against this
+/// one, so a changed ranking or rule ends old pages.
+fn sequence_state(
+    operation: &EvidenceOperation,
+    context: &ReadContext,
+) -> Result<Sha256Digest, Stopped> {
+    let rules;
+    let versions: Vec<&str> = match operation {
+        EvidenceOperation::Search(_) => SEARCH_VERSIONS.to_vec(),
+        EvidenceOperation::Read(_) => vec![airk_core::agent_assist::document::DOCUMENT_SCHEMA],
+        EvidenceOperation::Overview(_) => {
+            rules = airk_kernel::project_profile::rule_versions();
+            rules.iter().map(String::as_str).collect()
+        }
+    };
+    context.state(&versions).map_err(|error| failed(&error))
+}
+
 /// The refusal of a request that names an earlier context or page which the
 /// publications in `now` no longer answer, in the order the contract gives:
-/// the context, then the token's state and position. A search is compared with
-/// every folder that the context names, and a document read with its own folder.
+/// the context, then the token's state and position. A search or an overview is
+/// compared with every folder that the context names, and a document read with
+/// its own folder.
 fn superseded(
     request: &EvidenceReadRequest,
     request_digest: &Sha256Digest,
@@ -1095,7 +1232,7 @@ fn superseded(
 ) -> Result<Option<Stopped>, Stopped> {
     let sent = request.context.as_ref();
     let changed = |sent| match &request.operation {
-        EvidenceOperation::Search(_) => now.differs(sent),
+        EvidenceOperation::Search(_) | EvidenceOperation::Overview(_) => now.differs(sent),
         EvidenceOperation::Read(_) => now.moved(sent),
     };
     if sent.is_some_and(changed) {
@@ -1107,9 +1244,7 @@ fn superseded(
     let Some(state) = now.state(scope) else {
         return Ok(None);
     };
-    let state = state
-        .state(&request.operation)
-        .map_err(|error| failed(&error))?;
+    let state = sequence_state(&request.operation, &state)?;
     Ok(
         read_continuation::resume(token, request_digest, &state, MAX_DEPTH)
             .err()
@@ -1464,9 +1599,7 @@ async fn search(
         return Err(unanswered);
     }
     let read_context = evaluated.context(resolved.scope);
-    let state_digest = read_context
-        .state(&request.operation)
-        .map_err(|error| failed(&error))?;
+    let state_digest = sequence_state(&request.operation, &read_context)?;
     let answers: Vec<_> = pages
         .iter()
         .map(|(read, page)| {
@@ -1948,15 +2081,28 @@ struct Sequence<'a> {
 /// the last gap that says why the summary freshness is unknown. Equal replies
 /// are cut alike.
 fn fit(
-    mut reply: EvidenceReadReply,
+    reply: EvidenceReadReply,
     max_bytes: u64,
     sequence: Option<&Sequence<'_>>,
 ) -> Result<EvidenceReadReply, Stopped> {
-    let fits = |reply: &EvidenceReadReply| {
-        serde_json::to_vec(reply).is_ok_and(|bytes| bytes.len() as u64 <= max_bytes)
-    };
+    let fits = |reply: &EvidenceReadReply| within(reply, max_bytes);
+    // Not even an empty page fits.
+    trimmed(reply, fits, sequence)?.ok_or_else(|| stop(EvidenceRefused::InvalidArguments))
+}
+
+fn within(reply: &EvidenceReadReply, max_bytes: u64) -> bool {
+    serde_json::to_vec(reply).is_ok_and(|bytes| bytes.len() as u64 <= max_bytes)
+}
+
+/// [`fit`] by the size that `fits` measures, or nothing when the reply is still
+/// too long without its named gaps and its rows.
+fn trimmed(
+    mut reply: EvidenceReadReply,
+    fits: impl Fn(&EvidenceReadReply) -> bool,
+    sequence: Option<&Sequence<'_>>,
+) -> Result<Option<EvidenceReadReply>, Stopped> {
     if fits(&reply) {
-        return Ok(reply);
+        return Ok(Some(reply));
     }
     let whole = Uncut::take(&mut reply);
     let named = whole.named.len();
@@ -1987,11 +2133,12 @@ fn fit(
             break;
         }
     }
-    // Not even an empty page fits.
-    let (shown, kept) = found.ok_or_else(|| stop(EvidenceRefused::InvalidArguments))?;
+    let Some((shown, kept)) = found else {
+        return Ok(None);
+    };
     whole.cut(&mut reply, shown, kept, sequence)?;
     reply.status = reply.status.checked().map_err(|error| failed(&error))?;
-    Ok(reply)
+    Ok(Some(reply))
 }
 
 /// What a reply held before [`fit`] cut it.
@@ -2011,7 +2158,8 @@ impl Uncut {
             EvidenceResult::Search(output) => {
                 (std::mem::take(&mut output.results), Some(output.total))
             }
-            EvidenceResult::Read(_) => (Vec::new(), None),
+            // An overview shows fewer claims by building a shorter page.
+            EvidenceResult::Read(_) | EvidenceResult::Overview(_) => (Vec::new(), None),
         };
         let (anonymous, named) = std::mem::take(&mut reply.status.coverage_gaps)
             .into_iter()
@@ -2403,6 +2551,8 @@ pub(super) use airk_mcp::response::evidence_failure as tool_failure;
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub(super) mod delivery_gate;
+
+mod overview;
 
 #[cfg(test)]
 mod tests;

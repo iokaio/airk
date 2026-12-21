@@ -308,7 +308,7 @@ pub struct Symbol {
 }
 
 /// Document adapters use native block, slide and row locations, not invented source lines.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub enum DocumentLocation {
     /// Original host coordinates with explicitly region-local code spans.
     Mapped {

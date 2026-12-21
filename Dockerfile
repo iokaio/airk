@@ -358,6 +358,8 @@ COPY packages/admin/test/catalogJourney.mjs ./packages/admin/test/catalogJourney
 COPY packages/admin/test/catalogSetup.mjs ./packages/admin/test/catalogSetup.mjs
 COPY packages/admin/test/catalogSourceJourney.mjs ./packages/admin/test/catalogSourceJourney.mjs
 COPY packages/admin/test/nativeBookmark.mjs ./packages/admin/test/nativeBookmark.mjs
+COPY packages/contracts-gen/evidence.schema.json ./packages/contracts-gen/evidence.schema.json
+COPY packages/contracts-gen/evidence.ts ./packages/contracts-gen/evidence.ts
 COPY packages/contracts-gen/workbench_packet.schema.json ./packages/contracts-gen/workbench_packet.schema.json
 COPY packages/contracts-gen/workbench_packet.ts ./packages/contracts-gen/workbench_packet.ts
 COPY packages/contracts-gen/workbench_reads.schema.json ./packages/contracts-gen/workbench_reads.schema.json

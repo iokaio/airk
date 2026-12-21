@@ -21,7 +21,9 @@ use std::collections::BTreeSet;
 /// declared order and `size_budget`, so the cut stays visible.
 pub const MAX_COVERAGE_GAPS: usize = 256;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CoverageState {
     Complete,
@@ -31,7 +33,9 @@ pub enum CoverageState {
 /// Why a read could not examine everything it was asked to. A further page is
 /// not a gap. A gap that names a folder, path or count is reported only to a
 /// caller who may see that fact. Anyone else gets `Restricted`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CoverageGap {
     /// A selected folder gave no evidence. `cause` says why, only to the owner
@@ -83,7 +87,9 @@ pub enum CoverageGap {
 
 /// Why a folder gave no evidence. It describes the moment the folder answered,
 /// so a first index that is published later does not make the reply wrong.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum UnavailableCause {
     /// Nothing of the folder was published yet.
@@ -163,7 +169,7 @@ impl CoverageGap {
 }
 
 /// One folder the read used, at the publication it read.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SelectedMember {
     pub index_id: IndexId,
@@ -178,8 +184,9 @@ pub struct SelectedMember {
 /// may see. It is not the predicate that was applied: the compiled scope,
 /// policy exceptions and withheld branches stay inside the service. Decoding
 /// checks structure and grants nothing. A producer validates what it builds.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "UncheckedReadStatus")]
+#[schemars(!try_from, deny_unknown_fields)]
 pub struct ReadStatus {
     /// The base as resolved: `folder:<name>`, `group:<name>`, or `selection`
     /// when it combines several.
@@ -229,6 +236,19 @@ impl ReadStatus {
             index_freshness: self.index_freshness,
             folders: self.folders,
         })
+    }
+
+    /// This status with every freshness answer replaced by the longest one
+    /// the same folder could have. A page chooses what fits by this size, so
+    /// a change of freshness never changes what it shows.
+    pub fn reserved(&self) -> Self {
+        Self {
+            index_freshness: self
+                .index_freshness
+                .map(|_| IndexFreshness::ChangesDetected),
+            folders: self.folders.iter().map(FolderFreshness::longest).collect(),
+            ..self.clone()
+        }
     }
 
     /// An evidence reply states the freshness of every folder it read, and
@@ -343,8 +363,9 @@ impl TryFrom<UncheckedReadStatus> for ReadStatus {
 /// One original passage at the revision that was read. It holds everything a
 /// reference needs to reopen the passage, and grants no access. A result with
 /// no exact locator names its file instead and has no citation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "UncheckedCitation")]
+#[schemars(!try_from, deny_unknown_fields)]
 pub struct EvidenceCitation {
     /// The cited file.
     pub at: Location,

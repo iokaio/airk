@@ -4,12 +4,14 @@
 //! written from read contract section 7 and docs/drastically-simplify/cli.md.
 use super::super::{
     super::{CommandService, Context, Output, Selection, manage::Native},
-    Pipe, run_read_on, target,
+    Pipe,
+    native::{data, observe},
+    run_read_on, target,
 };
 use super::*;
 use crate::contract::{ErrorLine, reads::ScopeRequest};
 use airk_core::{
-    evidence_read::EvidenceReadRequest,
+    evidence_read::{EvidenceReadReply, EvidenceReadRequest},
     read_attempt::ReadClock,
     service::{ControlMethod, ControlResponse},
 };
@@ -520,6 +522,73 @@ fn a_strict_failure_keeps_its_data_in_every_format() {
     assert_eq!(code, 1);
     let message = envelope(&stdout)["error"]["message"].to_string();
     assert!(message.contains("verified citations"), "{message}");
+}
+
+/// The reply to an overview of two claims, with what it states of each cited
+/// file. `b.toml` is cited twice: once for its claim and once against it.
+pub(in crate::cli) fn overview(checks: &[(&str, &str)]) -> Value {
+    let claim = |path: &str, field: &str| {
+        let at = json!({"index_id": PAYMENTS, "source_root_id": ROOT, "path": path});
+        let citation = json!({"at": at, "revision": REVISION, "content_hash": HASH,
+            "location": {"Lines": {"start": 1, "end": 1}}});
+        let mut claim = json!({
+            "section": "components",
+            "subject": {"kind": "component", "at": at, "name": path},
+            "statement": {"kind": "property", "property": "build_target", "value": "cargo package"},
+            "basis": "observed", "rule": {"id": "cargo-manifest", "version": 1},
+            "citations": [citation],
+        });
+        claim[field] = json!([citation]);
+        claim
+    };
+    let checks: Vec<_> = checks
+        .iter()
+        .map(|(path, check)| {
+            json!({"at": {"index_id": PAYMENTS, "source_root_id": ROOT, "path": path},
+                "check": check})
+        })
+        .collect();
+    json!({"status": "evidence_read", "reply": {
+        "status": one_folder("current"),
+        "result": {"op": "overview", "output": {
+            "schema": "airk.profile/1",
+            "member_total": {"kind": "exact", "count": 1},
+            "claims": [claim("a.toml", "citations"), claim("b.toml", "counterevidence")],
+            "sections": [{"section": "components", "shown": 2,
+                "total": {"kind": "exact", "count": 2}}],
+            "verification": checks,
+        }},
+        "continuation": "next-page",
+        "context": context(),
+    }})
+}
+
+/// No command asks for an overview yet, so its reply is judged directly. A
+/// cited file that the page does not state was not checked.
+#[test]
+fn an_overview_reply_is_one_level_and_counts_each_citation() {
+    let page = |checks: &[(&str, &str)]| -> EvidenceReadReply {
+        serde_json::from_value(overview(checks)["reply"].clone()).expect("an overview reply")
+    };
+    for (checks, verified) in [
+        (&[("a.toml", "matched"), ("b.toml", "matched")][..], 3),
+        (&[("a.toml", "matched"), ("b.toml", "mismatch")], 1),
+        (&[("b.toml", "matched")], 2),
+        (&[], 0),
+    ] {
+        let observed = observe(&page(checks));
+        assert_eq!(
+            (observed.citations, observed.verified_citations),
+            (3, verified),
+            "{checks:?}"
+        );
+    }
+    let data = data(&page(&[("a.toml", "matched")])).unwrap().into_value();
+    assert_eq!(data["scope"], "folder:Payments");
+    assert_eq!(data["schema"], "airk.profile/1");
+    assert_eq!(data["claims"][1]["subject"]["name"], "b.toml");
+    assert_eq!(data["continuation"], "next-page");
+    assert_eq!(data.get("context"), None);
 }
 
 pub(in crate::cli) fn code_read(verification: &str) -> Value {

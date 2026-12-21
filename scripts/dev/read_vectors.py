@@ -9,8 +9,8 @@ encoders against text they did not produce.
 
 Run `python -I scripts/dev/read_vectors.py` to print, one per line:
 
-- `evidence-read`: the request digest, the state digest and the page token of
-  `crates/airk-core/src/evidence_read/tests.rs`;
+- `search` and `overview`: the request digest, the state digest and the page
+  token of `crates/airk-core/src/evidence_read/tests.rs`;
 - `scope`: the scope digests of `crates/airk-core/tests/read_scope_vectors.rs`;
 - `authority`: the fingerprints of `fixtures/split/i1/selection_authority.json`
   and `fixtures/split/agents/open_access.json`, and the same authorities with
@@ -54,25 +54,22 @@ def arm(at: str, repository: str = "null") -> str:
     return f'{{"at":{at},"repository":{repository}}}'
 
 
-def evidence_read() -> None:
+def token(name: str, operation: str, versions: list[str], position: int) -> None:
+    """The digests and the page token of one worked sequence."""
     request = framed(
         "airk/read-request/1",
         '{"kind":"named","name":"group:Payouts"}',
         "{}",
-        '{"op":"search","input":{"query":"payout","match":"terms","kind":null,'
-        '"filters":{},"order":"best","limit":1,"detail":false}}',
+        operation,
         '{"time_ms":120000,"max_bytes":262144}',
     )
     publications = f'[{{"index_id":"{INDEX}","revision":"{REVISION}"}}]'
-    versions = (
-        '["airk.agent.find/2","airk.rank-fusion.rrf-equal/1",'
-        '"airk.rank.selected-evidence/1"]'
-    )
-    state = framed("airk/read-state/1", bytes([0x0D]) * 32, publications, versions)
-    token = bytes([1]) + request[:16] + state[:16] + struct.pack(">I", 1)
-    show("evidence-read request", request)
-    show("evidence-read state", state)
-    print("evidence-read token", "p_" + token.hex())
+    listed = "[" + ",".join(f'"{version}"' for version in versions) + "]"
+    state = framed("airk/read-state/1", bytes([0x0D]) * 32, publications, listed)
+    page = bytes([1]) + request[:16] + state[:16] + struct.pack(">I", position)
+    show(f"{name} request", request)
+    show(f"{name} state", state)
+    print(f"{name} token", "p_" + page.hex())
 
 
 def scope(
@@ -212,7 +209,41 @@ def combined(owner: str, withheld: str) -> bytes:
 
 
 def main() -> None:
-    evidence_read()
+    token(
+        "search",
+        '{"op":"search","input":{"query":"payout","match":"terms","kind":null,'
+        '"filters":{},"order":"best","limit":1,"detail":false}}',
+        [
+            "airk.agent.find/2",
+            "airk.rank-fusion.rrf-equal/1",
+            "airk.rank.selected-evidence/1",
+        ],
+        1,
+    )
+    # The overview's sequence depends on every rule and on the profile's shape.
+    token(
+        "overview",
+        '{"op":"overview","input":{"focus":"components","brief":false,"limit":1}}',
+        [
+            "airk.profile.cargo-manifest/1",
+            "airk.profile.composer-manifest/1",
+            "airk.profile.dotnet-project/1",
+            "airk.profile.dotnet-solution/1",
+            "airk.profile.entry-names/1",
+            "airk.profile.go-module/1",
+            "airk.profile.guidance-paths/1",
+            "airk.profile.layout-directories/1",
+            "airk.profile.lockfile-resolved/1",
+            "airk.profile.npm-manifest/1",
+            "airk.profile.office-locations/1",
+            "airk.profile.python-pyproject/1",
+            "airk.profile.requirement-ids/1",
+            "airk.profile.stack-languages/1",
+            "airk.profile.tests-catalog/1",
+            "airk.profile/1",
+        ],
+        1,
+    )
     show("scope baseline", scope())
     show("scope source-revision", scope(source_revision=4))
     show("scope policy-epoch", scope(policy_epoch=3))

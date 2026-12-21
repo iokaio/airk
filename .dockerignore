@@ -496,6 +496,8 @@ scripts/dev/workbench-probes/**
 !packages/admin/test/catalogSetup.mjs
 !packages/admin/test/catalogSourceJourney.mjs
 !packages/admin/test/nativeBookmark.mjs
+!packages/contracts-gen/evidence.schema.json
+!packages/contracts-gen/evidence.ts
 !packages/contracts-gen/workbench_packet.schema.json
 !packages/contracts-gen/workbench_packet.ts
 !packages/contracts-gen/workbench_reads.schema.json

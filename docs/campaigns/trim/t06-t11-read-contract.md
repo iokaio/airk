@@ -596,7 +596,7 @@ Every row follows from the approved design, Decisions 176 to 183 or the rulings 
 | 19 | Ranking statistics from the selected evidence. Order can change, and no shape does | Behavior | T07 | Nothing to freeze. The rules are in "T07 definitions", row 16 |
 | 20 | `airk.cli/1`, batch lines with `id`, and the optional error fields in section 7 | Wire | T08 | Landed with T08. Exact: `airkctl/src/contract/CONTRACT.md`, "Public reads and batches" and "Management commands". Owner of the bytes: `contract/reply.rs`, with `contract::reply::tests` as the hand-written cases. |
 | 21 | Retired public commands and `--output json`. Private installer, setup, recovery and session interfaces stay | Wire | T08 | Landed with T08. Exact: `RETIRED_COMMANDS` and `RETIRED_OPTIONS` in `airkctl/src/contract/retired.rs`. A removed name or a removed form of a command exits 2 with `command_removed`, before parsing, before Help and before any service contact, also with `--help` or `-h` before, between or after its words. An option that every command had, such as `--root`, exits 2 with `usage` in the same place. The private interfaces are the table "Private interfaces" in `CONTRACT.md`. |
-| 22 | `overview` and `airk.profile/1` | Wire | T09a | Pending. Freezes with T09a's receipt |
+| 22 | `overview` and `airk.profile/1` | Wire | T09a | Exact: landed with T09a, definition in "T09a definitions", row 22 |
 | 23 | `airk.agent.map/1` and `airk_session_map` removed | Wire | T09a | Nothing to freeze |
 | 24 | `map` and `airk.agent.related/2` with roles and basis | Wire | T11 | Pending. Freezes with T11's receipt |
 | 25 | `verify` and `ref_…` citation references, including how a reference is encoded or stored | Wire, perhaps persisted | T11 | Pending. Freezes with T11's receipt |
@@ -1038,6 +1038,38 @@ Row 2 gains these vectors: an agent's scope over two folders and two groups, and
 ### Row 19: ranking
 
 Nothing to freeze. The ranking version is `airk.rank.selected-evidence/1`, and row 16 holds its rules.
+
+## T09a definitions (row 22)
+
+### Row 22: `overview` and `airk.profile/1`
+
+
+**Input** (`ProfileRequest`, closed): `component` (non-empty string) or `active_path` (`LocationSelector`), never both; `focus` (one `ProfileFocus`); `brief` (default `false`); `limit` 1 to 32 (default 8), claims for each section on a page. `brief` and `limit` are always encoded, so the request digest is canonical. `time_ms` has the default and ceiling 120,000, and `max_bytes` is as for `search`. A `refresh` with an overview is `invalid_arguments`.
+
+**Output** (`ProfileReply`, closed): `schema`, always `airk.profile/1`; `member_total`; `subject`; `candidates` (only without claims); `claims`; `sections`; `verification`; `next`.
+
+- `member_total` (`ResultTotal`) is how many members the authorized inventory has across all pages. The outer `ReadStatus.members` lists only the members whose records this page holds.
+- Each claim has `section` (`ProfileFocus`): the section that the rule making the claim assigns. It is one of those in `sections`. A reader groups claims by it and never derives it from the statement.
+- The property `requirement_location` has the value `uninspected`: an Office file to look into, on a `file` subject without a citation. The section `components` can hold a solution, named by its file name, with `contains` claims for its projects.
+- `sections` has one entry for each covered section, unique and in declared order, with `shown` and a total. The total is `exact` only when every member read the whole section, no folder is missing and the state of the read is decided. Otherwise it is `at_least`, and `unknown` when no rule covers the section (`interfaces` and `deployment`). An `unsupported_format` gap makes Requirements `at_least`, also when the gap is of a member that the `active_path` does not concern.
+- `component` is answered with its claims only when one component has the name and the same rule says that every component was looked at. Otherwise the reply has the candidates, or none. The Components total is `at_least` while a folder is missing or a listing was cut.
+- `candidates` are at most 32. A member whose payload holds no more gives fewer, with `size_budget` beside them. A briefing can show fewer because of its own bytes; then only `shown` and the total say so. The Components total counts all of them.
+- `verification` is the live check of each cited file. It is outside the claims.
+- `next` is `{"op":"overview","input":…}`, the read that shows more.
+
+**Status, gaps and delivery.** Freshness, gaps, custody, the order of refusals and delivery are those of a search (rows 6, 16 and 17), with `unsupported_format`, `worker_start_exhausted` and `cause`. Any page with a `member_unavailable` gap has the freshness `unknown`. A detail page gives up named gaps before a claim. The first `member_unavailable` stays when all other named gaps are cut, in a detail page and in a briefing, because the freshness rests on it. What fits is measured under the longest freshness and source checks, and the reply carries the real ones.
+
+**Working location.** `active_path` is a file or a directory of exactly one member, inside the selection. Every member is read all the same. While the member that could hold it cannot answer, the refusal is `scoped_read_unavailable` or `worker_start_exhausted`. A place that is missing, or that several folders have, is `location_not_found` or `location_folder_required`. When the caller sent the `context` of an earlier read, its scope and the publications that it names are compared first, also of a folder that cannot hold the place. A difference is `read_context_changed`. A row of `locations` that no longer resolves is a changed scope, whatever the working location does. Without such a change, a page token of this request gets `stale_continuation`, because an earlier page held the place. The common checks of a token come first, and a silent folder leaves the state undecided. An agent gets the agent form of each of these.
+
+**Briefing.** `brief` keeps the compact flat `data` of `airk.cli/1` within 4,096 bytes: the status fields, the output fields including each claim's section, and the continuation at one level. A page has the records and gaps of its own members, the gaps of folders that are no member, and the gaps that name no folder. The named gaps get at most a quarter of the budget, and that part is reserved before claims are added. Members that do not fit move to the next page. When one member alone does not fit, also with no named gap but the first `member_unavailable`, the read refuses with `brief_scope_too_large`, which names no member.
+
+**Pages.** The position counts claims of a focused section, or members of a briefing. The state digest binds the sorted names from `rule_versions()`: `airk.profile/1` and `airk.profile.<rule>/<version>` for every rule. When the caller sent its context, a changed scope or a changed publication that the context names is `read_context_changed`. Any other changed state of a token is `stale_continuation`, also a changed rule version under an unchanged context. Lost access is the fixed refusal of the scope. A page resumed over a cut section shows no claim and issues no token. A position past the end of a complete section is `continuation_invalid`.
+
+While a folder is silent, nobody can compare the state of a resumed page, unless its token was issued in that same state. A detail page then has its status and `at_least` totals, and no claim, candidate or token, whatever its position is. A briefing starts at the first silent folder and shows its gap and the totals.
+
+**Order.** Section, then owning component (fixtures last, more source files first), then member order, then the member's own order: owner, cited file, line and encoding.
+
+**Digests**, derived by `scripts/dev/read_vectors.py` without the Rust code: request `9c403eccb5330b3a5fb8d5a8f462736b5c98ef826832dac3caedf1a5a4195153`; state `25daf331786cf696f10676962015aaa768e0ab57599ab21664178ddce1b89ff1`; token at position 1 `p_019c403eccb5330b3a5fb8d5a8f462736b25daf331786cf696f10676962015aaa700000001`.
 
 ## S0 as written
 

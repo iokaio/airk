@@ -51,7 +51,7 @@ const NAMED_GAP_SHARE: u64 = 4;
 
 /// What shapes the sequence of rows. This is the operation input that the
 /// request digest binds.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocationTreeInput {
     /// Show what lies below this directory. Null starts at every included
@@ -113,7 +113,9 @@ struct TreeOperation<'a> {
 
 /// Limits as a caller sends them. The service fills in an absent value and
 /// refuses one above its ceiling.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct RequestedLimits {
     #[serde(default)]
@@ -139,7 +141,7 @@ impl RequestedLimits {
 
 /// One request on the protected native method. `read_attempt` is the deadline
 /// of this call and no part of the request identity.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocationTreeRequest {
     pub base: EvidenceBase,
@@ -171,7 +173,9 @@ impl LocationTreeRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum LocationKind {
     /// A source root that is not a detected repository.
@@ -181,7 +185,9 @@ pub enum LocationKind {
 }
 
 /// Whether the repository facts of a row are settled.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum RowCoverage {
     Complete,
@@ -189,7 +195,7 @@ pub enum RowCoverage {
     RepositoryUncertain,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocationRow {
     pub at: Location,
@@ -203,7 +209,7 @@ pub struct LocationRow {
     pub coverage: RowCoverage,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LocationTreeReply {
     #[serde(deserialize_with = "crate::evidence_report::tree_status")]

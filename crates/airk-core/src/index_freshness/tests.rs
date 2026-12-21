@@ -913,3 +913,89 @@ fn a_narrowed_read_keeps_only_current_and_its_date() {
         );
     }
 }
+
+#[test]
+fn no_answer_is_longer_than_the_reserved_one() -> Result<()> {
+    // Every branch of the derivation, with dates, progress and a failure as
+    // long as they are written before the year 2286.
+    const LATE: u64 = 9_999_999_999_999;
+    let bytes =
+        |report: &FolderFreshness| -> Result<usize> { Ok(serde_json::to_vec(report)?.len()) };
+    let failures = [
+        None,
+        Some(FailureCode::SourceUnavailable),
+        Some(FailureCode::SourceChanged),
+        Some(FailureCode::SourceLimitExceeded),
+        Some(FailureCode::ProtectedSourceBoundary),
+        Some(FailureCode::StorageFull),
+        Some(FailureCode::StorageQuotaReached),
+        Some(FailureCode::IndexOldFormat),
+        Some(FailureCode::IndexDamaged),
+        Some(FailureCode::IndexBusy),
+        Some(FailureCode::WorkStalled),
+        Some(FailureCode::WorkInterrupted),
+        Some(FailureCode::RefreshFailed),
+    ];
+    let running = RefreshJob {
+        job_id: job(2),
+        processed: u64::from(u32::MAX),
+        total: Some(u64::from(u32::MAX)),
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for source in [watched(), changed(), unwatched()] {
+        for (active, pending, paused) in [
+            (Some(running), false, false),
+            (None, false, false),
+            (None, true, false),
+            (None, true, true),
+        ] {
+            for outcome in [AttemptOutcome::Failed, AttemptOutcome::Canceled] {
+                for failure in failures {
+                    let failure = failure.filter(|_| outcome == AttemptOutcome::Failed);
+                    for (scanned, whole_folder) in
+                        [(true, true), (false, true), (true, false), (false, false)]
+                    {
+                        let mut source = source.clone();
+                        (source.active, source.pending, source.paused) = (active, pending, paused);
+                        if failure.is_some() || outcome == AttemptOutcome::Canceled {
+                            source.attempt = Some(SourceAttempt {
+                                outcome,
+                                failure,
+                                ..succeeded(3, 5)
+                            });
+                        }
+                        let mut input = input(source);
+                        input.now_unix_ms = LATE;
+                        input.changes = Some(u64::from(u32::MAX));
+                        input.whole_folder = whole_folder;
+                        input.reconciliation = scanned.then(|| Reconciliation {
+                            completed_unix_ms: LATE,
+                            ..proof(5)
+                        });
+                        let report = derive(&input);
+                        seen.insert((report.state, report.describes == FreshnessCoverage::Folder));
+                        let longest = report.longest();
+                        assert_eq!(longest.describes, report.describes);
+                        assert!(
+                            bytes(&report)? <= bytes(&longest)?,
+                            "{report:?} is longer than {longest:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // The states a whole folder has, and the two that a part of one shows.
+    assert_eq!(
+        seen.into_iter().collect::<Vec<_>>(),
+        [
+            (State::Unknown, false),
+            (State::Unknown, true),
+            (State::ChangesDetected, true),
+            (State::Refreshing, true),
+            (State::Current, false),
+            (State::Current, true),
+        ]
+    );
+    Ok(())
+}

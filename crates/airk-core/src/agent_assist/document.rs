@@ -196,7 +196,7 @@ fn cell_address(address: &str) -> Option<(usize, usize)> {
     (row <= 1_048_576 && column <= 16_384).then_some((row, column))
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DocumentOutcome {
     Found,
@@ -206,7 +206,7 @@ pub enum DocumentOutcome {
     Incomplete,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DocumentReply {
     /// Always `DOCUMENT_SCHEMA`. Decoding refuses a reply of any other version.
     #[serde(deserialize_with = "current_schema")]
@@ -273,7 +273,7 @@ pub fn normalized_header(header: &str) -> String {
 }
 
 /// One exact range that a header read could mean. It carries no cell text.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CellCandidate {
     pub sheet: String,
     pub range: String,
@@ -281,7 +281,7 @@ pub struct CellCandidate {
     pub header_cell: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(remote = "Self")]
 pub struct UnavailableContent {
     pub location: DocumentLocation,
@@ -317,7 +317,9 @@ impl<'de> Deserialize<'de> for UnavailableContent {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum UnavailableKind {
     Notes,
@@ -358,7 +360,7 @@ impl UnavailableKind {
 }
 
 /// The column label of a worksheet cell, its own address and how it was chosen.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CellHeader {
     pub text: String,
     pub cell: String,
@@ -366,13 +368,13 @@ pub struct CellHeader {
 }
 
 /// Stored formula text. The row text is the cached result only when `cached` is true.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CellFormula {
     pub text: String,
     pub cached: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DocumentExcerpt {
     pub text: String,
     pub start_line: usize,
