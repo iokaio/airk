@@ -1696,3 +1696,13 @@ Succession nonce 9a1afdc7 is committed. Claude session 7625511f (Orca chat 0b2cf
 - Refusing the require form of `member_availability` is accepted. `find/2` always sending the full status is accepted provisionally, as long as the reply is fitted to its byte limit.
 
 **Spot checks of the rust-power skill, asked for by the owner.** Three checks (T06c, T09a, T11) found no measurable change in the code itself; strict Clippy already held casts, `unwrap` and `expect` near zero. The reports state assumptions and remaining risk better. The skill's deliberate-break step cannot run while writers run no tests (Decision 181). The coordinator recommended that writers run their own new tests and one deliberate break before they freeze; the owner has not decided.
+
+## Coordinator generation 11 (20 December 2026, night)
+
+Succession nonce 51952df5 is committed, early, at the owner's suggestion. Claude session 873ad406 (Orca chat 617576de) replaced 7625511f, and Run run_b53355df7d27 is bound at consumer generation 11. Owner, after an estimate of 46 to 87 hours for the rest of the campaign: "Continue as planned."
+
+**T09b accepted** after two corrections (t09b-r2.patch 6FC1FD00…9014, tree 5fd5beef, 23 tests built and none run). The coordinator checked r2 against its two rulings without another Sol round. The writer added one rule: PowerShell also gets the full request instead of a command when an argument has whitespace and ends with a backslash. The phase pair confirms or drops it. T09b lands after T08 and T09a part 2.
+
+**The rust-power skill was updated** on 20 December (ca7083b in peer-skills-and-workflows). New writer and reviewer briefs name its references. It changes no scope, gate or ruling.
+
+**T08 part 2 is split into two writers**, because one context could not hold T07 and this is of similar size. Part 2a connects the CLI, management, Help and refresh receipts. Part 2b converts the callers in VS Code, scripts and Rust integration tests, starting from the management map that 2a freezes first. Sol reviews both together and T08 still lands as one commit. `overview`, `map` and `verify` keep exit 5 until T09b and T11 connect them, as section 7 of the read contract says. The briefs are P202/T08/lead/part2a-task.md and part2b-task.md, with P202/T09a/lead/part2-task.md for T09a part 2. All three wait for the T07 landing.
