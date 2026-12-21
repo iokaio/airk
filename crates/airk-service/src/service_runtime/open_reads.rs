@@ -17,7 +17,7 @@ use airk_core::{
     agent_scope::{self, CatalogListing},
     agent_workspace::{self, WorkspaceDefaults},
     catalog_management::{CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
-    group_rules::{RootObservation, RuleMode, RuleReview, review},
+    group_rules::{RootObservation, RuleReview, review_live_place},
     identity::Incarnation,
     index_catalog::{MAX_SELECTION, SourceImportState},
     service::{ControlResponse, ToolResponseMode, ToolSelection},
@@ -66,12 +66,15 @@ fn loopback_help_allowed(call: &OpenCall) -> bool {
 }
 
 fn refused(code: &str) -> ControlResponse {
+    if code == "registry_busy" {
+        return ControlResponse::registry_busy();
+    }
     ControlResponse::Failure { code: code.into() }
 }
 
 /// The catalog at one revision: every index, index set and membership and,
 /// with `sources`, every live index's sources. Blocking; refused unless the
-/// catalog is activated, of a supported contract and not fenced.
+/// catalog is activated and of a supported contract. A pending change retries.
 fn read_listing(
     control: &Path,
     sources: bool,
@@ -97,13 +100,15 @@ fn read_listing(
         .catalog_pending_fence()
         .map_err(unavailable)?
         .is_some();
-    if pending
-        || !catalog.activated
+    if !catalog.activated
         || catalog.authority_contract != 1
         || catalog.policy_contract
             > airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT
     {
         return Err(agent_scope::SCOPE_UNAVAILABLE);
+    }
+    if pending {
+        return Err("registry_busy");
     }
     let mut page = |kind, index_id| -> Result<Vec<CatalogItem>, &'static str> {
         let mut items = Vec::new();
@@ -269,13 +274,7 @@ async fn review_places_with(
             }
         };
         for ((group, rule), exists) in rules.into_iter().zip(directories) {
-            // The read proves a repository from the publication that it uses.
-            let mode = match rule.mode {
-                RuleMode::Repository => RuleMode::Subtree,
-                mode => mode,
-            };
-            let reviewed = Some(rule.reviewed_root);
-            if let Some(reason) = review(mode, &rule.at.path, reviewed, &root, exists) {
+            if let Some(reason) = review_live_place(rule, &root, exists) {
                 found.push((group, rule.id, reason));
             }
         }

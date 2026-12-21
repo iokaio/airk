@@ -67,7 +67,9 @@ fn a_publication_during_a_page_leaves_the_page_with_its_own_publication() -> Res
         let reply = kernel.document_from(&read, request, bound, max, deadline, &|_| {
             if let Some(name) = added.take() {
                 std::fs::write(root.path().join(name), "# Added\n").expect("write");
-                kernel.index().expect("publish");
+                kernel
+                    .index_paths(&[name.to_owned()])
+                    .expect("publish added path");
             }
             false
         });

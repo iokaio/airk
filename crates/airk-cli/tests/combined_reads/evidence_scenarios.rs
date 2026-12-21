@@ -824,7 +824,7 @@ async fn a_worker_that_cannot_start_says_so_and_leaves_the_others_their_rows() -
         assert_eq!(
             serde_json::to_value(&error)?,
             json!({"code":"worker_start_exhausted","retryable":false,
-                "message":"Review the project worker startup log, then use Restart project to retry."}),
+                "message":"Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log."}),
             "{request}"
         );
     }

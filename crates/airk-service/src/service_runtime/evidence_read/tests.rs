@@ -240,12 +240,12 @@ fn a_worker_that_cannot_start_keeps_its_code_and_guidance() {
     assert_eq!(
         serde_json::to_value(&error).unwrap(),
         json!({"code": "worker_start_exhausted", "retryable": false,
-            "message": "Review the project worker startup log, then use Restart project to retry."})
+            "message": "Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log."})
     );
     assert_eq!(
         tool_failure(&error)["structuredContent"],
         json!({"error": {"code": "worker_start_exhausted", "retryable": false,
-            "message": "Review the project worker startup log, then use Restart project to retry.",
+            "message": "Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log.",
             "query_submitted": false}})
     );
 }

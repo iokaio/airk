@@ -4,9 +4,11 @@ use anyhow::Result;
 #[cfg(any(windows, target_os = "macos", test))]
 use anyhow::ensure;
 use serde::{Deserialize, Serialize};
-#[cfg(any(windows, target_os = "macos"))]
-use std::path::PathBuf;
-use std::{ffi::OsStr, path::Path};
+use std::{
+    borrow::Cow,
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 #[cfg(target_os = "linux")]
 mod linux_credentials;
 
@@ -46,6 +48,11 @@ impl Audit {
             self.failure = Some("matching_process_budget".into());
         }
     }
+    fn order_matches(&mut self) {
+        self.matching_executable_pids.sort_unstable();
+        self.matching_executable_pids.dedup();
+    }
+
     fn missed(&mut self) {
         self.unobserved = self.unobserved.saturating_add(1);
         self.complete = false;
@@ -54,24 +61,62 @@ impl Audit {
 fn matches(actual: &Path, expected: &Path) -> bool {
     match (actual.canonicalize(), expected.canonicalize()) {
         (Ok(actual), Ok(expected)) => actual == expected,
-        _ => {
-            #[cfg(windows)]
-            {
-                let normalize = |path: &Path| {
-                    path.to_string_lossy()
-                        .trim_start_matches(r"\\?\")
-                        .replace('/', r"\")
-                        .to_lowercase()
-                };
-                normalize(actual) == normalize(expected)
-            }
-            #[cfg(not(windows))]
-            {
-                actual == expected
-            }
+        _ => same_spelling(&path_key(actual), &path_key(expected)),
+    }
+}
+
+fn path_key(path: &Path) -> Cow<'_, OsStr> {
+    #[cfg(windows)]
+    {
+        Cow::Owned(
+            path.to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .replace('/', r"\")
+                .to_lowercase()
+                .into(),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        Cow::Borrowed(path.as_os_str())
+    }
+}
+
+fn same_spelling(actual: &OsStr, expected: &OsStr) -> bool {
+    #[cfg(windows)]
+    {
+        actual == expected
+    }
+    #[cfg(not(windows))]
+    {
+        Path::new(actual) == Path::new(expected)
+    }
+}
+
+struct ImagePath<'a> {
+    canonical: Option<PathBuf>,
+    spelling: Cow<'a, OsStr>,
+}
+
+impl<'a> ImagePath<'a> {
+    fn of(path: &'a Path) -> Self {
+        Self {
+            canonical: path.canonicalize().ok(),
+            spelling: path_key(path),
+        }
+    }
+
+    fn matches(&self, expected: &Self) -> bool {
+        match (self.canonical.as_deref(), expected.canonical.as_deref()) {
+            (Some(actual), Some(expected)) => actual == expected,
+            _ => same_spelling(&self.spelling, &expected.spelling),
         }
     }
 }
+
+/// Linux can additionally report the executable without its kernel deletion suffix.
+type ImageMatcher<'a, T> = dyn Fn(&Path, Option<&Path>) -> Option<T> + 'a;
+
 pub fn audit(executable: &Path) -> Audit {
     audit_where(&|actual| matches(actual, executable), &|comm| {
         executable
@@ -91,38 +136,98 @@ pub fn audit_where(
     matcher: &dyn Fn(&Path) -> bool,
     possible_comm: &dyn Fn(&[u8]) -> bool,
 ) -> Audit {
-    #[cfg(target_os = "linux")]
-    let audit = platform(matcher, possible_comm);
-    #[cfg(not(target_os = "linux"))]
-    let audit = {
-        let _ = possible_comm;
-        platform(matcher)
-    };
-    let mut result = audit.unwrap_or_else(|_| Audit::unavailable());
-    result.matching_executable_pids.sort_unstable();
-    result.matching_executable_pids.dedup();
+    let mut result = platform(
+        &|path, deleted| (matcher(path) || deleted.is_some_and(matcher)).then_some(()),
+        possible_comm,
+        &mut |audit, pid, ()| audit.matched(pid),
+    )
+    .unwrap_or_else(|_| Audit::unavailable());
+    result.order_matches();
     result
 }
-#[cfg(target_os = "linux")]
-fn proc_executable_matches(actual: &Path, matcher: &dyn Fn(&Path) -> bool) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    matcher(actual)
-        || actual
-            .as_os_str()
-            .as_bytes()
-            .strip_suffix(b" (deleted)")
-            .is_some_and(|bytes| matcher(Path::new(std::ffi::OsStr::from_bytes(bytes))))
+
+/// Observe one approved image roster with one native census. Each image keeps
+/// its own matches and match limit. Census completeness is shared across the
+/// roster, and no candidate here authorizes stopping a process.
+pub(crate) fn audit_images(paths: &[&Path]) -> Vec<Audit> {
+    audit_images_with(paths, platform)
 }
+
+fn audit_images_with(
+    paths: &[&Path],
+    census: impl FnOnce(
+        &ImageMatcher<'_, Vec<usize>>,
+        &dyn Fn(&[u8]) -> bool,
+        &mut dyn FnMut(&mut Audit, u32, Vec<usize>),
+    ) -> Result<Audit>,
+) -> Vec<Audit> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let expected: Vec<_> = paths.iter().map(|path| ImagePath::of(path)).collect();
+    let mut reports = vec![Audit::empty(); paths.len()];
+    let result = census(
+        &|path, deleted| {
+            let actual = ImagePath::of(path);
+            let deleted = deleted.map(ImagePath::of);
+            let matches: Vec<_> = expected
+                .iter()
+                .enumerate()
+                .filter_map(|(index, expected)| {
+                    (actual.matches(expected)
+                        || deleted.as_ref().is_some_and(|path| path.matches(expected)))
+                    .then_some(index)
+                })
+                .collect();
+            (!matches.is_empty()).then_some(matches)
+        },
+        &|comm| {
+            paths
+                .iter()
+                .any(|path| path.file_name().is_none_or(|name| comm_matches(comm, name)))
+        },
+        &mut |_, pid, matches| {
+            for index in matches {
+                reports[index].matched(pid);
+            }
+        },
+    );
+    let Ok(result) = result else {
+        return vec![Audit::unavailable(); paths.len()];
+    };
+    for report in &mut reports {
+        report.scanned = result.scanned;
+        report.unobserved = result.unobserved;
+        report.complete &= result.complete;
+        if result.failure.is_some() {
+            report.failure.clone_from(&result.failure);
+        }
+        report.order_matches();
+    }
+    reports
+}
+
 #[cfg(target_os = "linux")]
-fn platform(
-    matcher: &dyn Fn(&Path) -> bool,
+fn proc_executable_match<T>(actual: &Path, matcher: &ImageMatcher<'_, T>) -> Option<T> {
+    use std::os::unix::ffi::OsStrExt;
+    let deleted = actual.as_os_str().as_bytes().strip_suffix(b" (deleted)");
+    matcher(
+        actual,
+        deleted.map(|bytes| Path::new(OsStr::from_bytes(bytes))),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn platform<T>(
+    matcher: &ImageMatcher<'_, T>,
     possible_comm: &dyn Fn(&[u8]) -> bool,
+    accept: &mut dyn FnMut(&mut Audit, u32, T),
 ) -> Result<Audit> {
     use airk_process::directory::OpenedDirectory;
     use linux_credentials::{
         Disposition, denied_disposition, disposition, read_distinct_comm, read_status,
     };
-    use std::{os::fd::AsRawFd, os::unix::fs::MetadataExt, path::PathBuf};
+    use std::{os::fd::AsRawFd, os::unix::fs::MetadataExt};
 
     // SAFETY: read-only native effective-user identity, independent of environment.
     let uid = unsafe { libc::geteuid() };
@@ -172,8 +277,11 @@ fn platform(
         // another process's credentials after a denied executable observation.
         let task = PathBuf::from(format!("/proc/self/fd/{}", directory.as_file().as_raw_fd()));
         match std::fs::read_link(task.join("exe")) {
-            Ok(path) if proc_executable_matches(&path, matcher) => result.matched(pid),
-            Ok(_) => (),
+            Ok(path) => {
+                if let Some(image) = proc_executable_match(&path, matcher) {
+                    accept(&mut result, pid, image);
+                }
+            }
             Err(error) => {
                 let errno = error.raw_os_error();
                 let observed = if errno == Some(libc::EACCES) {
@@ -192,7 +300,11 @@ fn platform(
     Ok(result)
 }
 #[cfg(windows)]
-fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
+fn platform<T>(
+    matcher: &ImageMatcher<'_, T>,
+    _possible_comm: &dyn Fn(&[u8]) -> bool,
+    accept: &mut dyn FnMut(&mut Audit, u32, T),
+) -> Result<Audit> {
     use std::{
         ffi::OsString,
         os::windows::{
@@ -274,11 +386,11 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
             continue;
         }
         let path = PathBuf::from(OsString::from_wide(&path[..length as usize]));
-        if !matcher(&path) {
+        let Some(image) = matcher(&path, None) else {
             continue;
-        }
+        };
         match crate::local_ipc::process_handle_user(process.as_handle()) {
-            Ok(owner) if owner == user => result.matched(pid),
+            Ok(owner) if owner == user => accept(&mut result, pid, image),
             Ok(_) => (),
             Err(error) if still_running(exit_code()) => {
                 let code = error
@@ -429,7 +541,11 @@ fn macos_path_end(path: &[u8], count: i32) -> Option<usize> {
     path.iter().position(|byte| *byte == 0)
 }
 #[cfg(target_os = "macos")]
-fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
+fn platform<T>(
+    matcher: &ImageMatcher<'_, T>,
+    _possible_comm: &dyn Fn(&[u8]) -> bool,
+    accept: &mut dyn FnMut(&mut Audit, u32, T),
+) -> Result<Audit> {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
     #[link(name = "proc")]
     unsafe extern "C" {
@@ -472,20 +588,74 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
             continue;
         };
         path.truncate(end);
-        if matcher(&PathBuf::from(OsString::from_vec(path))) {
-            result.matched(pid as u32);
+        if let Some(image) = matcher(&PathBuf::from(OsString::from_vec(path)), None) {
+            accept(&mut result, pid as u32, image);
         }
     }
     Ok(result)
 }
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn platform(_matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
+fn platform<T>(
+    _matcher: &ImageMatcher<'_, T>,
+    _possible_comm: &dyn Fn(&[u8]) -> bool,
+    _accept: &mut dyn FnMut(&mut Audit, u32, T),
+) -> Result<Audit> {
     Ok(Audit::unavailable())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_census_reports_candidates_for_each_approved_image() -> Result<()> {
+        let owner = airk_host::test_support::tempdir()?;
+        let first = owner.path().join("alpha.exe");
+        let second = owner.path().join("bravo.exe");
+        let third = owner.path().join("charlie.exe");
+        let literal_suffix = owner.path().join("alpha.exe (deleted)");
+        let foreign = owner.path().join("foreign.exe");
+        let paths = [
+            first.as_path(),
+            second.as_path(),
+            third.as_path(),
+            literal_suffix.as_path(),
+        ];
+        let mut censuses = 0;
+        let reports = audit_images_with(&paths, |match_image, possible_comm, accept| {
+            censuses += 1;
+            assert!(possible_comm(b"alpha.exe") && possible_comm(b"charlie.exe"));
+            assert!(!possible_comm(b"foreign.exe"));
+            let mut audit = Audit::empty();
+            for (pid, image, deleted) in [
+                (31, &first, None),
+                (22, &second, None),
+                (50, &foreign, None),
+                (11, &literal_suffix, Some(first.as_path())),
+            ] {
+                audit.scanned += 1;
+                if let Some(matches) = match_image(image, deleted) {
+                    accept(&mut audit, pid, matches);
+                }
+            }
+            audit.scanned += 1;
+            audit.missed();
+            Ok(audit)
+        });
+        assert_eq!(censuses, 1);
+        assert_eq!(reports.len(), paths.len());
+        assert_eq!(reports[0].matching_executable_pids, [11, 31]);
+        assert_eq!(reports[1].matching_executable_pids, [22]);
+        assert!(reports[2].matching_executable_pids.is_empty());
+        assert_eq!(reports[3].matching_executable_pids, [11]);
+        assert!(
+            reports
+                .iter()
+                .all(|audit| { audit.scanned == 5 && audit.unobserved == 1 && !audit.complete })
+        );
+        Ok(())
+    }
+
     #[test]
     fn exec_comm_compares_the_basename_at_the_kernel_byte_limit() {
         assert!(comm_matches(b"airk", OsStr::new("airk")));

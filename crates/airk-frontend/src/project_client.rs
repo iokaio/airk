@@ -2708,7 +2708,7 @@ mod selection_session_tests {
             refusal["structuredContent"]["error"],
             json!({
                 "code": "worker_start_exhausted",
-                "message": "Review the project worker startup log, then use Restart project to retry.",
+                "message": "Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log.",
                 "retryable": false,
                 "query_submitted": false,
             })

@@ -794,6 +794,22 @@ impl ServiceRegistry {
         Ok(detail)
     }
     pub fn catalog_page(&mut self, request: &CatalogPageRequest) -> Result<CatalogPage> {
+        self.catalog_page_with(request, None)
+    }
+
+    /// A group-filtered read with the current checks of its reviewed places.
+    /// With no supplied look, a nonempty question is refused without disk I/O.
+    pub fn catalog_live_group_page(&self, request: &CatalogPageRequest) -> Result<CatalogPage> {
+        ensure!(request.kind == CatalogKind::Memberships && request.project_id.is_some());
+        let empty = Look::default();
+        self.catalog_page_with(request, Some(self.look().unwrap_or(&empty)))
+    }
+
+    fn catalog_page_with(
+        &self,
+        request: &CatalogPageRequest,
+        look: Option<&Look>,
+    ) -> Result<CatalogPage> {
         request.validate()?;
         let tx = self.read_transaction()?;
         let current = ready(&tx)?;
@@ -809,6 +825,12 @@ impl ServiceRegistry {
                 "catalog continuation namespace changed"
             );
         }
+        let live_reviews = match (look, request.project_id) {
+            (Some(look), Some(group)) => {
+                groups::live_places(&tx, Disk::Seen(look), group, request.index_id)?
+            }
+            _ => Default::default(),
+        };
         let sql = match request.kind {
             CatalogKind::Projects => {
                 "SELECT id FROM query_projects WHERE id>?1 ORDER BY id LIMIT ?2"
@@ -868,7 +890,14 @@ impl ServiceRegistry {
             if position >= request.limit {
                 break;
             }
-            let value = item(&tx, request.kind, id)?;
+            let mut value = item(&tx, request.kind, id)?;
+            if let CatalogItem::Membership(member) = &mut value {
+                for rule in &mut member.rules {
+                    if let Some(reason) = live_reviews.get(&rule.id) {
+                        rule.review = Some(*reason);
+                    }
+                }
+            }
             require_public_catalog_item(&value)?;
             page.items.push(value);
             page.continuation = Some(CatalogCursor {

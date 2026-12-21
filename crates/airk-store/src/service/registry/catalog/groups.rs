@@ -2,20 +2,23 @@
 //! Storage, review and edits of saved group rules. One revision covers the
 //! whole rule set of a group.
 use super::{
-    look::Disk,
+    look::{Disk, Wanted},
     root_witness::{Observer, Registered, RosterUnavailable, registered},
     *,
 };
 use airk_core::{
     catalog_management::MAX_PAGE_BYTES,
     group_rules::{
-        GroupMember, GroupRule, GroupRuleDraft, GroupSummary, MAX_GROUP_RULES, RootWitness, RuleId,
-        RuleReviewReason, review, reviewed_rules,
+        GroupMember, GroupRule, GroupRuleDraft, GroupSummary, MAX_GROUP_RULES, RootObservation,
+        RootWitness, RuleId, RuleReviewReason, review, review_live_place, reviewed_rules,
     },
     index_catalog::{QueryProject, QueryProjectId},
     location_selection::Location,
 };
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 type Row = (
     String,
@@ -91,6 +94,55 @@ pub(super) fn member(db: &Connection, group: &str, index: &str) -> Result<GroupM
 
 pub(super) fn summary(db: &Connection, group: &str) -> Result<GroupSummary> {
     Ok(GroupSummary::of(&rules(db, group, None)?))
+}
+
+/// Live reasons for rules that have no stored review. The caller provides a
+/// look before entering the registry and the reply transaction checks it.
+pub(super) fn live_places(
+    db: &Connection,
+    disk: Disk<'_>,
+    group: QueryProjectId,
+    index: Option<IndexId>,
+) -> Result<BTreeMap<RuleId, RuleReviewReason>> {
+    let index = index.map(|id| id.to_string());
+    let rules = rules(db, &group.to_string(), index.as_deref())?;
+    let mut wanted = Wanted::default();
+    let places = rules
+        .iter()
+        .filter(|rule| rule.review.is_none())
+        .map(|rule| {
+            let place = registered(db, rule.at.index_id, rule.at.source_root_id)?;
+            if let Registered::At(root) = &place {
+                wanted.below(Path::new(root), &rule.at.path);
+            }
+            Ok((rule, place))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    disk.expect(&wanted)?;
+    let mut reviews = BTreeMap::new();
+    for (rule, place) in places {
+        let (root, exists) = match place {
+            Registered::Pending => continue,
+            Registered::Removed => (RootObservation::Removed, false),
+            Registered::At(root) => {
+                let root = Path::new(&root);
+                match disk.witness(root)? {
+                    None => (RootObservation::Unproven, false),
+                    Some(witness) => (
+                        RootObservation::Present {
+                            witness,
+                            boundaries: None,
+                        },
+                        disk.directory(root, &rule.at.path)?,
+                    ),
+                }
+            }
+        };
+        if let Some(reason) = review_live_place(rule, &root, exists) {
+            reviews.insert(rule.id, reason);
+        }
+    }
+    Ok(reviews)
 }
 
 /// The groups with a rule in one folder.

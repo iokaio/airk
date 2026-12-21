@@ -13,15 +13,15 @@ use crate::contract::{
 };
 use airk_core::{
     agent_workspace::WorkspaceScopeDefaultRequest,
-    catalog_management::{CatalogOperation, CatalogSource},
-    group_rules::{GroupMember, GroupRuleDraft, RuleId, RuleMode},
+    catalog_management::{CatalogItem, CatalogOperation, CatalogSource},
+    group_rules::{GroupMember, GroupRuleDraft, GroupSummary, RuleId, RuleMode},
     index_catalog::{IndexId, QueryProject, QueryProjectId, label},
     location_selection::Location,
     service::{ControlMethod, ControlResponse},
 };
 use clap::Subcommand;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
@@ -318,16 +318,35 @@ pub(super) fn list(native: &dyn Native) -> Outcome {
 }
 
 pub(super) fn show(native: &dyn Native, name: &str) -> Outcome {
-    let library = Catalog::read(native)?;
-    let group = library.group(name)?;
-    let members: Vec<_> = library.members(group.id).collect();
+    let until = Instant::now() + airk_core::service::REGISTRY_OBSERVATION_REPLY_BUDGET;
+    let unfinished = |mut failure: CliFailure| {
+        if failure.error.code == "registry_busy" || Instant::now() >= until {
+            failure.error.message =
+                "The live review of the group did not finish. Try again.".into();
+        }
+        failure
+    };
+    let library = Catalog::read_until(native, Some(until)).map_err(unfinished)?;
+    let mut group = library.group(name)?.clone();
+    let mut pages = Pages::at(native, library.revision);
+    pages.namespace = Some(library.listing.namespace);
+    let members = pages.group_members(group.id, until).map_err(unfinished)?;
+    let members = members
+        .into_iter()
+        .map(|item| match item {
+            CatalogItem::Membership(member) if member.project_id == group.id => Ok(member),
+            _ => Err(super::unexpected_row()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    group.group.review = GroupSummary::of(members.iter().flat_map(|member| &member.rules)).review;
+    let members: Vec<_> = members.iter().collect();
     Answer::new(
         json!({
             "catalog_revision": library.revision,
-            "group": value(group)?,
+            "group": value(&group)?,
             "members": value(&members)?,
         }),
-        member_lines(&library, group, &members),
+        member_lines(&library, &group, &members),
     )
 }
 

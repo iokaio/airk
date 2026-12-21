@@ -154,6 +154,22 @@ pub(crate) fn comparison_path(path: &Path) -> PathBuf {
     }
 }
 
+/// Whether the last name has the form Windows generates for old programs, such
+/// as `LONGNA~1.TXT`. A notice may use it in place of the long name.
+pub(crate) fn short_name(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let (stem, extension) = name.split_once('.').unwrap_or((name, ""));
+    stem.len() <= 8
+        && extension.len() <= 3
+        && stem.rsplit_once('~').is_some_and(|(start, number)| {
+            !start.is_empty()
+                && !number.is_empty()
+                && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
 pub(crate) fn relevant(path: &Path, root: &Path, data: &Path) -> bool {
     let path = comparison_path(path);
     let root = comparison_path(root);

@@ -377,6 +377,40 @@ fn a_repository_rule_trusts_only_a_full_scan_of_the_registered_root() -> Result<
     Ok(())
 }
 
+#[test]
+fn group_show_needs_no_look_for_a_rule_with_a_stored_review() -> Result<()> {
+    use airk_core::catalog_management::{CatalogItem, CatalogKind, CatalogPageRequest};
+
+    let (_temp, mut registry, [docs]) = library(["docs"])?;
+    fs::create_dir(docs.root.join("apps"))?;
+    publish(&docs, Some(&["apps"]))?;
+    apply(
+        &mut registry,
+        1,
+        create(vec![rule(&docs, RuleMode::Repository, "apps")]),
+    )?;
+    publish(&docs, Some(&[]))?;
+    assert!(registry.record_location_reviews(docs.binding)?);
+    fs::rename(&docs.root, docs.root.with_file_name("away"))?;
+    fs::create_dir_all(docs.root.join("apps"))?;
+
+    let page = registry.catalog_live_group_page(&CatalogPageRequest {
+        kind: CatalogKind::Memberships,
+        index_id: None,
+        project_id: Some(group()),
+        after: None,
+        expected_catalog_revision: None,
+        limit: 8,
+        max_bytes: MAX_PAGE_BYTES,
+    })?;
+    let [CatalogItem::Membership(member)] = page.items.as_slice() else {
+        anyhow::bail!("expected one group member");
+    };
+    assert_eq!(member.rules.len(), 1);
+    assert_eq!(member.rules[0].review, Some(RuleReviewReason::BoundaryLost));
+    Ok(())
+}
+
 /// Only the scan record of the publication being read, over exactly the
 /// registered roots, makes a roster count. Anything less is refused on save and
 /// on read but stored nowhere. A trusted roster that leaves the repository

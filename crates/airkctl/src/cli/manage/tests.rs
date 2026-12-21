@@ -337,7 +337,12 @@ impl Library {
             CatalogKind::Projects => (self.groups.borrow().iter().cloned())
                 .map(CatalogItem::Project)
                 .collect(),
-            CatalogKind::Memberships => (self.members.borrow().iter().cloned())
+            CatalogKind::Memberships => (self.members.borrow().iter())
+                .filter(|member| {
+                    request.project_id.is_none_or(|id| id == member.project_id)
+                        && request.index_id.is_none_or(|id| id == member.index_id)
+                })
+                .cloned()
                 .map(CatalogItem::Membership)
                 .collect(),
             CatalogKind::Availability => (self.availability.borrow().iter().cloned())

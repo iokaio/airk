@@ -969,9 +969,14 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
             code: "workbench_owner_unverified".into(),
         },
         ControlMethod::CatalogPage { request } => ControlResponse::CatalogPage {
-            page: registry
-                .catalog_page(&request)
-                .context("read requested catalog page")?,
+            page: if request.kind == airk_core::catalog_management::CatalogKind::Memberships
+                && request.project_id.is_some()
+            {
+                registry.catalog_live_group_page(&request)
+            } else {
+                registry.catalog_page(&request)
+            }
+            .context("read requested catalog page")?,
             capabilities: airk_store::service::registry::catalog::capabilities(),
         },
         ControlMethod::CatalogDetail {
@@ -1458,22 +1463,23 @@ impl maintenance::RegistryOwner {
                                 let operation = retirement_diagnostic_operation(&method);
                                 return registry
                                     .with_busy_deadline(deadline, |registry| {
-                                        let response = if snapshot {
-                                            registry.with_read_snapshot(|registry| {
-                                                Ok(registry_request(
-                                                    registry, &ctx.root, method, None,
-                                                ))
-                                            })?
-                                        } else {
+                                        let response =
                                             under_look(registry, look.as_ref(), |registry| {
-                                                registry_request(
-                                                    registry,
-                                                    &ctx.root,
-                                                    method,
-                                                    catalog.as_mut(),
-                                                )
-                                            })
-                                        };
+                                                if snapshot {
+                                                    registry.with_read_snapshot(|registry| {
+                                                        Ok(registry_request(
+                                                            registry, &ctx.root, method, None,
+                                                        ))
+                                                    })
+                                                } else {
+                                                    Ok(registry_request(
+                                                        registry,
+                                                        &ctx.root,
+                                                        method,
+                                                        catalog.as_mut(),
+                                                    ))
+                                                }
+                                            })?;
                                         if reconcile_receipt {
                                             // Preserve a durable receipt for the earlier mutation.
                                             return Ok(finalize_catalog_response(response, || {
@@ -1716,6 +1722,22 @@ impl Management {
             }
         };
         let look = match &method {
+            ControlMethod::CatalogPage { request }
+                if request.kind == airk_core::catalog_management::CatalogKind::Memberships
+                    && request.project_id.is_some() =>
+            {
+                let request = request.clone();
+                let until = (started + timeout * 2 / 3).into_std();
+                match self
+                    .look_ahead(until, move |registry| {
+                        registry.catalog_live_group_page(&request).map(|_| ())
+                    })
+                    .await
+                {
+                    Ok(look) => Some(look),
+                    Err(_) => return busy(),
+                }
+            }
             ControlMethod::CatalogPreview { request }
             | ControlMethod::CatalogApply { request, .. }
                 if request.operation.enables_agents().is_some() =>

@@ -1238,12 +1238,12 @@ fn a_change_is_mapped_read_and_verified_from_the_command_line() -> Result<()> {
         .lines()
         .map(serde_json::from_str)
         .collect::<Result<_, _>>()?;
-    // Freshness is judged at each delivery and carries the time of its check.
-    let timeless = |mut data: Value| {
-        let fields = data.as_object_mut().into_iter();
-        fields.for_each(|fields| {
+    // Each delivery can observe a different freshness state for the same evidence.
+    let evidence = |mut data: Value| {
+        if let Some(fields) = data.as_object_mut() {
             fields.remove("folders");
-        });
+            fields.remove("index_freshness");
+        }
         data
     };
     for (answer, single) in answers
@@ -1251,7 +1251,7 @@ fn a_change_is_mapped_read_and_verified_from_the_command_line() -> Result<()> {
         .zip([whole.clone(), passage.clone(), judge(&reader)?])
     {
         assert_eq!(answer["ok"], true, "{answer}");
-        assert_eq!(timeless(answer["data"].clone()), timeless(single));
+        assert_eq!(evidence(answer["data"].clone()), evidence(single));
     }
     assert_eq!(answers.len(), 3);
 

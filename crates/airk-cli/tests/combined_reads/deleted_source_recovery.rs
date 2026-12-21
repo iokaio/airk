@@ -27,7 +27,9 @@ fn deletion_query() -> Value {
 #[tokio::test]
 async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
     use airk_core::{
-        catalog_management::{CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
+        catalog_management::{
+            CatalogEntity, CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES,
+        },
         catalog_setup::{IndexSetupSelection, SetupStage},
     };
     let mut f = Fixture::new(true)?;
@@ -49,9 +51,18 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
     apply_policy(&f, &retirement).await?;
     purge_retained_index(&f, 234).await?;
     let deadline = Instant::now() + Duration::from_secs(90);
+    let retired = CatalogEntity::Index { id: f.indexes[2] };
     loop {
-        if ServiceRegistry::open_saved(&f.control)?.project_was_removed(old.binding)? {
-            break;
+        let removed = || {
+            let mut registry = ServiceRegistry::open_saved_before(&f.control, Some(deadline))?;
+            Ok(registry.project_was_removed(old.binding)?
+                && registry.catalog_detail(&retired, None)?.item.is_none())
+        };
+        match removed() {
+            Ok(true) => break,
+            Ok(false) => {}
+            Err(error) if airk_store::service::registry::is_read_contention(&error) => {}
+            Err(error) => return Err(error),
         }
         ensure!(
             Instant::now() < deadline,
@@ -226,8 +237,19 @@ async fn group_needs_review(f: &Fixture, group: usize, gone: usize, why: &str) -
         .iter()
         .filter(|member| member["index_id"] == json!(f.indexes[gone]))
         .flat_map(|member| member["rules"].as_array().into_iter().flatten())
-        .filter_map(|rule| rule["id"].as_str())
-        .collect();
+        .map(|rule| {
+            let reason = if why == PLACE_GONE {
+                "root_replaced"
+            } else {
+                "folder_removed"
+            };
+            assert_eq!(
+                rule["review"], reason,
+                "group show did not mark the live refusal"
+            );
+            rule["id"].as_str().context("group rule ID")
+        })
+        .collect::<Result<_>>()?;
     ensure!(
         !rules.is_empty(),
         "the group lost the rules of the folder that is gone: {shown}"
@@ -1329,10 +1351,16 @@ async fn union_loss_observations(
         let found = common::ctl::data(&found)?;
         let results = found["results"].as_array().context("retained results")?;
         assert_eq!(results.len(), 4, "{found}");
-        assert!(
-            results.iter().all(|row| row["verification"] == "missing"),
-            "a file that is gone was not marked: {found}"
-        );
+        let verification = found["verification"]
+            .as_array()
+            .context("retained checks")?;
+        assert_eq!(verification.len(), results.len(), "{found}");
+        for row in results {
+            assert!(
+                verification.contains(&json!({"at": row["at"], "check": "missing"})),
+                "a file that is gone was not marked: {row}"
+            );
+        }
     }
     Ok(())
 }

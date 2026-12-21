@@ -1312,7 +1312,10 @@ fn a_root_that_cannot_be_identified_fails_a_refresh_that_was_asked_for() -> Resu
 /// it shares with the service changes.
 #[test]
 fn a_cached_sample_does_not_outlive_what_the_watcher_withdraws() -> Result<()> {
-    let folder = Folder::new(&[("a.txt", "alpha\n")])?;
+    let mut folder = Folder::new(&[("a.txt", "alpha\n")])?;
+    // Exercise what changes on the board while the sampled report is still
+    // fresh. Cache-age expiry is covered separately in service_freshness.
+    folder.kernel.freeze_service_freshness_clock(Instant::now());
     let done = folder.refresh(1, 0)?;
     let sampled = folder.reading(0, 1)?;
     folder.observe(sampled, done)?;

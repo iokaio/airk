@@ -4,7 +4,7 @@
 use super::{
     CatalogRuntime, ControlMethod, ControlResponse, Envelope, ServiceRegistry, effect_refusal,
     logs_response, mailbox::Queued, registry_error_response, registry_failure_code,
-    registry_request, retirement_diagnostic_operation,
+    registry_request, retirement_diagnostic_operation, under_look,
 };
 use airk_catalog_control::catalog_admission::NativeCatalogAdmission;
 use airk_core::identity::Incarnation;
@@ -16,7 +16,7 @@ use std::{
 
 impl Envelope {
     pub(super) fn is_saved_observation(&self) -> bool {
-        matches!(self, Self::Request(method, _, _)
+        matches!(self, Self::Request(method, _, _) | Self::Looked(method, _, _, _)
             if method.is_saved_registry_observation()
                 || matches!(method.as_ref(), ControlMethod::Logs { .. } | ControlMethod::CatalogReceipt { .. }))
     }
@@ -94,8 +94,10 @@ impl SavedObservations {
         pending: &AtomicUsize,
         frozen: bool,
     ) -> Option<Queued> {
-        let Envelope::Request(method, _, check) = &queued.request else {
-            unreachable!()
+        let (method, look, check) = match &queued.request {
+            Envelope::Request(method, _, check) => (method, None, check),
+            Envelope::Looked(method, look, _, check) => (method, Some(look), check),
+            _ => unreachable!(),
         };
         let dispatched = Instant::now();
         let deadline = queued.observation_deadline(dispatched, true);
@@ -113,7 +115,9 @@ impl SavedObservations {
                 Err(code) => Ok(Some(failed(code))),
                 Ok(namespace) => {
                     ServiceRegistry::with_saved_snapshot_before(root, deadline, |registry| {
-                        self.read(registry, root, namespace, method)
+                        under_look(registry, look, |registry| {
+                            self.read(registry, root, namespace, method)
+                        })
                     })
                 }
             };
@@ -156,8 +160,9 @@ impl SavedObservations {
                 ),
             }
         };
-        let Envelope::Request(_, reply, _) = queued.request else {
-            unreachable!()
+        let reply = match queued.request {
+            Envelope::Request(_, reply, _) | Envelope::Looked(_, _, reply, _) => reply,
+            _ => unreachable!(),
         };
         pending.fetch_sub(1, Ordering::AcqRel);
         let _ = reply.send(response);

@@ -2,12 +2,19 @@
 //! Windows directory watching that reports every interval in which notices can
 //! have been lost.
 //!
-//! One thread owns every watched folder and one completion port. It reports lost
+//! Windows refuses to rename or move a folder while anything below it is open,
+//! whatever that handle shares. The adapter therefore keeps one folder of a tree
+//! open and lets Windows report everything below it. Every other folder that a
+//! caller registers inside that tree joins it without a handle of its own, and
+//! only the entries of registered folders reach the callback.
+//!
+//! One thread owns every watch and one completion port. It reports lost
 //! notices as a `notify` event for which `need_rescan()` is true. A folder that
 //! cannot be watched is an error of the call and no event. A failure of the
 //! adapter itself is terminal: every later call returns it, and only another
 //! watcher recovers. A process whose adapters left too much memory behind gets
 //! no other one until it is restarted.
+use super::{comparison_path, short_name};
 use airk_ingest::root_identity::RootIdentity;
 use notify::{
     Config, Event, EventHandler, EventKind, RecursiveMode, Watcher, WatcherKind,
@@ -59,8 +66,7 @@ use windows_sys::Win32::{
     },
 };
 
-/// Result buffer of one watch. It holds at least 31 records with 255-character
-/// names, and is the size that the replaced backend used.
+/// Result buffer of one watch, and what Windows keeps between two reads.
 const BUFFER_BYTES: usize = 16 * 1024;
 /// Watches in use and canceled watches, counted together until the last
 /// completion of each. This bounds the result buffers to 512 MiB. That counts
@@ -100,6 +106,10 @@ const WAKE: usize = 0;
 /// A network redirector completes notify requests on its own schedule, so a
 /// folder there never counts as caught up.
 const MARK_PASSES: u32 = 2;
+/// How many marks one question sends while reads keep completing. A build that
+/// writes into an unregistered folder of a watched tree completes reads too, and
+/// one mark can always fall between two of them.
+const MARK_TRIES: usize = 16;
 /// Requests waiting for the thread, which takes at most one after each packet.
 const COMMANDS: usize = 64;
 const RECORD_HEADER_BYTES: usize = mem::offset_of!(FILE_NOTIFY_INFORMATION, FileName);
@@ -122,9 +132,13 @@ enum Loss {
     Unreadable,
     /// The watch is over: an unexpected completion error, or no new read.
     Ended(u32),
-    /// The caller asked for this path again, with another mode or after another
-    /// folder took its place. Unread notices of the earlier watch are dropped.
+    /// The caller asked for this path again after another
+    /// folder took its place, or for a folder above it. Unread notices of the
+    /// earlier watch are dropped.
     Replaced,
+    /// A folder that nobody registered, but which leads to a registered one, came
+    /// or went, or a short name hides which folder a change belongs to.
+    Unplaced,
 }
 impl fmt::Display for Loss {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -134,6 +148,7 @@ impl fmt::Display for Loss {
             Self::Unreadable => output.write_str("notice record unreadable"),
             Self::Ended(code) => write!(output, "watch ended, Windows error {code}"),
             Self::Replaced => output.write_str("watch replaced"),
+            Self::Unplaced => output.write_str("change without a known folder"),
         }
     }
 }
@@ -411,6 +426,12 @@ fn mount_root(name: &[u16]) -> Option<Vec<u16>> {
     root.truncate(end + 1);
     (found != 0 && end > 0).then_some(root)
 }
+/// The mount root for a normalized final path. Using the open folder's
+/// spelling keeps drive prefixes and mount directory names consistent.
+fn volume_of(final_name: &Path) -> Option<Vec<u16>> {
+    let name = final_name.as_os_str().encode_wide().chain(Some(0));
+    mount_root(&name.collect::<Vec<_>>())
+}
 /// What kind of volume a zero-terminated root names.
 fn drive_type(root: &[u16]) -> u32 {
     if root.last() != Some(&0) {
@@ -434,6 +455,60 @@ fn same_folder(earlier: Option<&RootIdentity>, now: Option<&RootIdentity>) -> bo
         .is_some_and(|(earlier, now)| earlier.same(now))
 }
 
+/// The registered folders of one watched tree, by their path below its top. The
+/// key ignores case, because a file system may report another spelling than the
+/// walk found. In a case-sensitive folder one key can so mean several folders.
+#[derive(Default)]
+struct Folders {
+    covered: HashMap<PathBuf, Vec<Arc<Path>>>,
+    /// Ancestors of registered folders, with the number of folders each leads to.
+    leading: HashMap<PathBuf, usize>,
+}
+impl Folders {
+    fn find(&self, below: &Path) -> Option<&Arc<Path>> {
+        let alike = self.covered.get(&comparison_path(below))?;
+        let exact = alike.iter().find(|folder| folder.ends_with(below));
+        exact.or_else(|| alike.first())
+    }
+    fn add(&mut self, below: &Path, folder: Arc<Path>) {
+        for above in below.ancestors().skip(1) {
+            *self.leading.entry(comparison_path(above)).or_default() += 1;
+        }
+        let alike = self.covered.entry(comparison_path(below)).or_default();
+        alike.push(folder);
+    }
+    fn remove(&mut self, below: &Path, folder: &Path) {
+        for above in below.ancestors().skip(1).map(comparison_path) {
+            if let Some(count) = self.leading.get_mut(&above) {
+                *count -= 1;
+                if *count == 0 {
+                    self.leading.remove(&above);
+                }
+            }
+        }
+        let key = comparison_path(below);
+        if let Some(alike) = self.covered.get_mut(&key) {
+            alike.retain(|known| **known != *folder);
+            if alike.is_empty() {
+                self.covered.remove(&key);
+            }
+        }
+    }
+    fn take(&mut self) -> impl Iterator<Item = Arc<Path>> + use<> {
+        self.leading.clear();
+        mem::take(&mut self.covered).into_values().flatten()
+    }
+}
+
+/// Where a reported change belongs.
+enum Place {
+    /// This path, below a registered folder and in its spelling.
+    At(PathBuf),
+    /// In a folder that nobody registered.
+    Unregistered,
+    Unknown,
+}
+
 /// The memory that Windows writes while a read is pending.
 struct Request {
     overlapped: OVERLAPPED,
@@ -441,10 +516,11 @@ struct Request {
     buffer: Vec<u32>,
 }
 
-/// One watched folder with its handle and its single read request.
+/// One watched tree with the handle of its top and its single read request.
 struct Watch {
+    /// The top of the tree, in the spelling under which it was registered.
     path: Arc<Path>,
-    recursive: bool,
+    folders: Folders,
     /// Open until the last completion, so that a canceled read keeps its handle.
     folder: File,
     /// Owned by this value and freed in `drop`. It is a raw pointer so that no
@@ -457,16 +533,12 @@ struct Watch {
     retired: bool,
     /// The folder is on a local fixed volume, so a mark can certify it.
     fixed: bool,
+    /// The root of the volume. Windows reports nothing from another one that is
+    /// mounted inside the tree.
+    volume: Option<Vec<u16>>,
 }
 impl Watch {
-    fn start(
-        path: &Path,
-        recursive: bool,
-        folder: File,
-        port: &OwnedHandle,
-        key: usize,
-        fixed: bool,
-    ) -> io::Result<Self> {
+    fn start(path: &Path, folder: File, port: &OwnedHandle, key: usize) -> io::Result<Self> {
         // SAFETY: both handles are open and borrowed for the whole call. The port
         // keeps `key` as a number, not as a pointer.
         let bound =
@@ -474,9 +546,11 @@ impl Watch {
         if bound.is_null() {
             return Err(io::Error::last_os_error());
         }
+        let place = final_path(&folder).ok();
+        let fixed = place.as_deref().is_some_and(fixed_volume);
         let mut watch = Self {
             path: path.into(),
-            recursive,
+            folders: Folders::default(),
             folder,
             request: Box::into_raw(Box::new(Request {
                 overlapped: OVERLAPPED::default(),
@@ -485,9 +559,73 @@ impl Watch {
             pending: false,
             retired: false,
             fixed,
+            volume: place.as_deref().and_then(volume_of),
         };
         watch.arm()?;
         Ok(watch)
+    }
+    /// The path of a folder below the top of this tree.
+    fn below(&self, path: &Path) -> Option<PathBuf> {
+        let below = plain(path);
+        below
+            .strip_prefix(plain(&self.path))
+            .ok()
+            .map(Path::to_path_buf)
+    }
+    /// Whether the open folder still has the path under which it was registered.
+    fn in_place(&self) -> bool {
+        final_path(&self.folder).is_ok_and(|now| same_path(&now, &self.path))
+    }
+    /// Find the registered folder that a change belongs to.
+    fn place(&self, change: &Change) -> Place {
+        let name = &change.name;
+        let (Some(parent), Some(last)) = (name.parent(), name.file_name()) else {
+            return Place::Unknown;
+        };
+        let leading = &self.folders.leading;
+        let moved = !matches!(change.kind, EventKind::Modify(ModifyKind::Any));
+        if moved
+            && leading.contains_key(&comparison_path(name))
+            && self.folders.find(name).is_none()
+        {
+            // This unregistered folder leads to other registrations, even if
+            // its own parent belongs to a project.
+            return Place::Unknown;
+        }
+        if let Some(folder) = self.folders.find(parent) {
+            return Place::At(folder.join(last));
+        }
+        // A registered folder inside one that nobody registered.
+        if let Some(folder) = self.folders.find(name) {
+            return Place::At(folder.to_path_buf());
+        }
+        let short = |name: &Component| short_name(Path::new(name));
+        if let Some(at) = parent.components().position(|name| short(&name)) {
+            let resolved = self.path.join(parent).canonicalize();
+            let found = resolved.ok().and_then(|parent| self.below(&parent));
+            return match found {
+                Some(parent) => self
+                    .folders
+                    .find(&parent)
+                    .map_or(Place::Unregistered, |folder| Place::At(folder.join(last))),
+                // A vanished short name can hide a registered folder under a
+                // known registration or a path leading to one.
+                None => {
+                    let known = parent.components().take(at).collect::<PathBuf>();
+                    if self.folders.find(&known).is_some()
+                        || leading.contains_key(&comparison_path(&known))
+                    {
+                        Place::Unknown
+                    } else {
+                        Place::Unregistered
+                    }
+                }
+            };
+        }
+        if moved && !leading.is_empty() && short_name(name) {
+            return Place::Unknown;
+        }
+        Place::Unregistered
     }
     /// Ask for the next changes. Windows collects changes for an open handle
     /// between two reads, so a late call loses nothing until that memory is full.
@@ -498,21 +636,26 @@ impl Watch {
         // SAFETY: `request` is the live allocation that this value owns. No read
         // is pending, so this exclusive borrow is the only use of it. The borrow
         // ends before the pointers taken from it are used.
-        let (overlapped, buffer) = unsafe {
+        let (overlapped, buffer, bytes) = unsafe {
             let request = &mut *self.request;
             request.overlapped = OVERLAPPED::default();
-            (&raw mut request.overlapped, request.buffer.as_mut_ptr())
+            let bytes = mem::size_of_val(&request.buffer[..]) as u32;
+            (
+                &raw mut request.overlapped,
+                request.buffer.as_mut_ptr(),
+                bytes,
+            )
         };
         // SAFETY: the folder is open and bound to the port. `overlapped` and the
-        // `BUFFER_BYTES` at `buffer` belong to `self.request`, which stays
+        // `bytes` at `buffer` belong to `self.request`, which stays
         // allocated and untouched while `pending` is set: until the completion
         // leaves the port, or for good if it never does (see `drop`).
         let started = unsafe {
             ReadDirectoryChangesW(
                 self.folder.as_raw_handle(),
                 buffer.cast(),
-                BUFFER_BYTES as u32,
-                i32::from(self.recursive),
+                bytes,
+                1,
                 CHANGES,
                 ptr::null_mut(),
                 overlapped,
@@ -579,7 +722,6 @@ impl Drop for Watch {
 enum Command {
     Watch {
         path: PathBuf,
-        recursive: bool,
         reply: SyncSender<notify::Result<()>>,
     },
     Unwatch(PathBuf),
@@ -587,6 +729,17 @@ enum Command {
         path: PathBuf,
         reply: SyncSender<Held>,
     },
+}
+
+/// What a mark learned when it had passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    /// It certifies every covered folder.
+    Certain,
+    /// A read completed or was armed on its way. Another mark can do better.
+    Busy,
+    /// A covered folder is on a volume that no mark can certify.
+    Remote,
 }
 
 /// What the watch of a path has open.
@@ -617,12 +770,14 @@ struct Worker {
     port: Arc<OwnedHandle>,
     handler: Box<dyn EventHandler>,
     commands: Receiver<Command>,
-    /// Told when a mark has passed, and whether it certifies everything.
-    marks: SyncSender<bool>,
+    /// Told what a mark found once it has passed.
+    marks: SyncSender<Mark>,
     shared: Arc<Shared>,
     /// By completion key. Includes retired watches that await their completion.
     watches: HashMap<usize, Watch>,
-    /// Key of the watch in use for each covered path.
+    /// Key of the watch in use for each tree, by the plain path of its top.
+    trees: HashMap<PathBuf, usize>,
+    /// Key of the watch in use for each registered path.
     covered: HashMap<Arc<Path>, usize>,
     capacity: usize,
     last_key: usize,
@@ -640,7 +795,7 @@ impl Worker {
         port: Arc<OwnedHandle>,
         handler: Box<dyn EventHandler>,
         commands: Receiver<Command>,
-        marks: SyncSender<bool>,
+        marks: SyncSender<Mark>,
         shared: Arc<Shared>,
         abandoned: &'static AtomicUsize,
     ) -> Self {
@@ -651,6 +806,7 @@ impl Worker {
             marks,
             shared,
             watches: HashMap::new(),
+            trees: HashMap::new(),
             covered: HashMap::new(),
             capacity: MAX_WATCHES,
             last_key: WAKE,
@@ -683,12 +839,8 @@ impl Worker {
         let command = self.commands.try_recv();
         self.more = command.is_ok();
         match command {
-            Ok(Command::Watch {
-                path,
-                recursive,
-                reply,
-            }) => {
-                let _ = reply.send(self.register(&path, recursive));
+            Ok(Command::Watch { path, reply }) => {
+                let _ = reply.send(self.register(&path));
             }
             Ok(Command::Unwatch(path)) => self.unwatch(&path),
             Ok(Command::Identity { path, reply }) => {
@@ -715,22 +867,26 @@ impl Worker {
                     post(&self.port, pass + 1)
                         .map_err(|error| format!("the completion port failed: {error}"))?;
                 } else {
-                    let _ = self.marks.try_send(self.certifies());
+                    let _ = self.marks.try_send(self.passed());
                 }
             }
             Packet::Idle => (),
         }
         Ok(())
     }
-    /// Whether the mark that has just passed certifies every covered folder: no
-    /// read completed or was armed since its first pass, and none of them is on a
-    /// volume whose reads may complete after a mark (see `MARK_PASSES`).
-    fn certifies(&self) -> bool {
-        self.activity == self.marked_at
-            && self
-                .covered
-                .values()
-                .all(|key| self.watches.get(key).is_some_and(|watch| watch.fixed))
+    /// What the mark that has just passed says about every covered folder. It
+    /// certifies them if no read completed or was armed since its first pass, and
+    /// none of them is on a volume whose reads may complete after a mark (see
+    /// `MARK_PASSES`).
+    fn passed(&self) -> Mark {
+        let mut watches = self.watches.values();
+        if !watches.all(|watch| watch.retired || watch.fixed) {
+            Mark::Remote
+        } else if self.activity != self.marked_at {
+            Mark::Busy
+        } else {
+            Mark::Certain
+        }
     }
     fn identity(&self, path: &Path) -> Held {
         let Some(watch) = self.covered.get(path).and_then(|key| self.watches.get(key)) else {
@@ -745,54 +901,156 @@ impl Worker {
         {
             return Held::Unknown;
         }
-        identity_of(&watch.folder).map_or(Held::Unknown, Held::Folder)
-    }
-    /// Cover a path. Asking again for the same folder in the same mode changes
-    /// nothing. Any other earlier watch of the path is given up, and so is one
-    /// whose folder Windows cannot identify. Its unread notices are gone, so one
-    /// loss is reported, after the new watch has begun.
-    fn register(&mut self, path: &Path, recursive: bool) -> notify::Result<()> {
-        let opened = open_folder(path);
-        let earlier = self.covered.get(path).and_then(|key| self.watches.get(key));
-        if let (Some(earlier), Ok(now)) = (earlier, &opened)
-            && earlier.recursive == recursive
-            && same_folder(
-                identity_of(&earlier.folder).as_ref(),
-                identity_of(now).as_ref(),
-            )
-        {
-            return Ok(());
+        if same_path(&watch.path, path) {
+            return identity_of(&watch.folder).map_or(Held::Unknown, Held::Folder);
         }
-        let replaces = earlier.is_some();
-        self.unwatch(path);
-        let started = opened
-            .map_err(notify::Error::io_watch)
-            .and_then(|folder| self.start(path, recursive, folder));
+        // Windows reports the changes of whatever is at this path below the top.
+        let folder = watch.in_place().then(|| open_folder(path).ok()).flatten();
+        folder.map_or(Held::Nothing, |folder| {
+            identity_of(&folder).map_or(Held::Unknown, Held::Folder)
+        })
+    }
+    /// Cover a path. It joins the watch of a tree that holds it. Without one it
+    /// becomes the top of a tree of its own, which takes in the trees below it.
+    /// Asking again for the same folder changes nothing. An earlier watch of
+    /// another folder, or of one whose folder Windows cannot identify, is given
+    /// up. Whenever a watch is given up here, its unread notices are gone, so one
+    /// loss is reported, after the new watch has begun.
+    fn register(&mut self, path: &Path) -> notify::Result<()> {
+        let name = plain(path);
+        let over = |trees: &HashMap<PathBuf, usize>| {
+            name.ancestors().find_map(|above| trees.get(above).copied())
+        };
+        let mut replaces = false;
+        let started = match open_folder(path) {
+            Ok(folder) => match over(&self.trees).map(|key| (key, &self.watches[&key])) {
+                Some((_, tree))
+                    if same_path(&tree.path, path)
+                        && same_folder(
+                            identity_of(&tree.folder).as_ref(),
+                            identity_of(&folder).as_ref(),
+                        ) =>
+                {
+                    self.join(over(&self.trees), path);
+                    Ok(())
+                }
+                Some((key, tree)) if !same_path(&tree.path, path) && tree.in_place() => {
+                    let volume = final_path(&folder).ok().as_deref().and_then(volume_of);
+                    if tree.volume.is_some() && tree.volume == volume {
+                        self.join(Some(key), path);
+                        Ok(())
+                    } else {
+                        self.start(path, folder)
+                    }
+                }
+                stale => {
+                    if let Some((key, _)) = stale {
+                        self.give_up(key);
+                        replaces = true;
+                    }
+                    self.start(path, folder)
+                }
+            },
+            Err(error) => {
+                replaces = self.covered.contains_key(path);
+                match self.trees.get(&name).copied() {
+                    Some(key) if replaces => {
+                        self.give_up(key);
+                    }
+                    _ => self.unwatch(path),
+                }
+                Err(notify::Error::io_watch(error))
+            }
+        };
+        if started.is_ok() {
+            replaces |= self.take_in(&name);
+        }
         if replaces {
             self.report(path, Loss::Replaced);
         }
         started.map_err(|error| error.add_path(path.into()))
     }
-    fn start(&mut self, path: &Path, recursive: bool, folder: File) -> notify::Result<()> {
+    /// Begin the watch of a tree with this folder as its top.
+    fn start(&mut self, path: &Path, folder: File) -> notify::Result<()> {
         let key = self.last_key.checked_add(1);
         let Some(key) = key.filter(|_| self.watches.len() < self.capacity) else {
             return Err(notify::Error::new(notify::ErrorKind::MaxFilesWatch));
         };
-        let fixed = final_path(&folder).is_ok_and(|path| fixed_volume(&path));
         self.activity = self.activity.wrapping_add(1);
-        let watch = Watch::start(path, recursive, folder, &self.port, key, fixed)
-            .map_err(notify::Error::io_watch)?;
+        let watch = Watch::start(path, folder, &self.port, key).map_err(notify::Error::io_watch)?;
         self.last_key = key;
-        self.covered.insert(watch.path.clone(), key);
+        self.trees.insert(plain(path), key);
         self.watches.insert(key, watch);
+        self.join(Some(key), path);
         Ok(())
     }
-    /// Give up the watch of a path. It still counts until its last completion.
-    fn unwatch(&mut self, path: &Path) {
-        if let Some(key) = self.covered.remove(path)
+    /// Report the entries of this folder from now on through the watch of its tree.
+    fn join(&mut self, key: Option<usize>, path: &Path) {
+        if self.covered.get(path).copied() == key {
+            return;
+        }
+        self.unwatch(path);
+        if let Some(key) = key
             && let Some(watch) = self.watches.get_mut(&key)
+            && let Some(below) = watch.below(path)
         {
-            watch.retire();
+            let path = Arc::<Path>::from(path);
+            watch.folders.add(&below, path.clone());
+            self.covered.insert(path, key);
+        }
+    }
+    /// Let the tree with this top take in every tree below it, whose handles would
+    /// keep Windows from moving the folders between them. Whether there was one.
+    fn take_in(&mut self, top: &Path) -> bool {
+        let Some(key) = self.trees.get(top).copied() else {
+            return false;
+        };
+        let volume = &self.watches[&key].volume;
+        if volume.is_none() {
+            return false;
+        }
+        let inner = self
+            .trees
+            .iter()
+            .filter(|(path, inner)| {
+                **inner != key && path.starts_with(top) && self.watches[*inner].volume == *volume
+            })
+            .map(|(_, inner)| *inner)
+            .collect::<Vec<_>>();
+        for inner in &inner {
+            for folder in self.give_up(*inner) {
+                self.join(Some(key), &folder);
+            }
+        }
+        !inner.is_empty()
+    }
+    /// End the watch of a tree. Returns the folders that it covered.
+    fn give_up(&mut self, key: usize) -> Vec<Arc<Path>> {
+        let Some(watch) = self.watches.get_mut(&key) else {
+            return vec![];
+        };
+        watch.retire();
+        let folders = watch.folders.take().collect::<Vec<_>>();
+        let top = plain(&watch.path);
+        self.trees.remove(&top);
+        for folder in &folders {
+            self.covered.remove(folder);
+        }
+        folders
+    }
+    /// Stop reporting the entries of a path. The watch of its tree ends with its
+    /// last folder, and still counts until its last completion.
+    fn unwatch(&mut self, path: &Path) {
+        let Some(key) = self.covered.remove(path) else {
+            return;
+        };
+        if let Some(watch) = self.watches.get_mut(&key)
+            && let Some(below) = watch.below(path)
+        {
+            watch.folders.remove(&below, path);
+            if watch.folders.covered.is_empty() {
+                self.give_up(key);
+            }
         }
     }
     fn complete(&mut self, completion: &Completion) -> Result<(), String> {
@@ -808,14 +1066,23 @@ impl Worker {
             self.watches.remove(&key);
             return Ok(());
         }
-        let Decoded { changes, loss } = decode(watch.received(), completion.bytes, completion.code);
+        let Decoded { changes, mut loss } =
+            decode(watch.received(), completion.bytes, completion.code);
         let ended = match loss {
             Some(Loss::Ended(code)) => Some(code),
             _ => watch.arm().err().map(|error| error_code(&error)),
         };
         let path = watch.path.clone();
+        let mut events = Vec::new();
         for change in changes {
-            self.emit(Event::new(change.kind).add_path(path.join(change.name)));
+            match watch.place(&change) {
+                Place::At(path) => events.push(Event::new(change.kind).add_path(path)),
+                Place::Unregistered => (),
+                Place::Unknown => loss = loss.or(Some(Loss::Unplaced)),
+            }
+        }
+        for event in events {
+            self.emit(event);
         }
         if let Some(code) = ended {
             self.end(key, code);
@@ -826,17 +1093,19 @@ impl Worker {
     }
     /// Forget a watch that Windows ended, and say so once.
     fn end(&mut self, key: usize, code: u32) {
+        let folders = self.give_up(key);
         let Some(watch) = self.watches.remove(&key) else {
             return;
         };
         let path = watch.path.clone();
         // Close the handle first, because it can hold up the folder's deletion.
         drop(watch);
-        self.covered.remove(&path);
         // A deleted folder ends its watch with this code. Nothing in it is left
         // to miss, so name the deletion instead of asking for a rescan. If the
         // path exists, something else is there now and nothing covers it.
+        // The notice says enough only for a top that is registered itself.
         if matches!(code, ERROR_ACCESS_DENIED | ERROR_DELETE_PENDING)
+            && folders.contains(&path)
             && fs::symlink_metadata(&path)
                 .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
         {
@@ -916,7 +1185,7 @@ impl Drop for Worker {
 pub(crate) struct WindowsWatcher {
     port: Arc<OwnedHandle>,
     commands: SyncSender<Command>,
-    marks: Receiver<bool>,
+    marks: Receiver<Mark>,
     /// A mark was sent and has not come back.
     marked: bool,
     shared: Arc<Shared>,
@@ -938,18 +1207,36 @@ impl WindowsWatcher {
     /// no while the thread is held up and while any covered folder is not on a
     /// local fixed volume.
     pub(crate) fn caught_up(&mut self, limit: Duration) -> notify::Result<bool> {
+        self.caught_up_with_clock(limit, Instant::now)
+    }
+    fn caught_up_with_clock(
+        &mut self,
+        limit: Duration,
+        mut now: impl FnMut() -> Instant,
+    ) -> notify::Result<bool> {
         self.health()?;
         // An earlier mark says nothing about now, so it only has to leave first.
         if self.marked {
             self.marked = self.marks.try_recv().is_err();
             return Ok(false);
         }
-        self.marked = post(&self.port, 1).is_ok();
-        if self.marked
-            && let Ok(certified) = self.marks.recv_timeout(limit)
-        {
+        let until = now() + limit;
+        for attempt in 0..MARK_TRIES {
+            if attempt > 0 && now() >= until {
+                break;
+            }
+            self.marked = post(&self.port, 1).is_ok();
+            if !self.marked {
+                break;
+            }
+            let left = until.saturating_duration_since(now());
+            let Ok(mark) = self.marks.recv_timeout(left) else {
+                break;
+            };
             self.marked = false;
-            return Ok(certified);
+            if mark != Mark::Busy {
+                return Ok(mark == Mark::Certain);
+            }
         }
         self.health()?;
         Ok(false)
@@ -1048,15 +1335,16 @@ impl Watcher for WindowsWatcher {
         Self::counted(handler, &ABANDONED)
     }
     /// Returns once the folder is covered, or with the reason why it is not. The
-    /// path must have its canonical spelling (see `same_path`).
+    /// path must have its canonical spelling (see `same_path`). A caller names
+    /// each folder whose entries it wants, so the recursive mode is refused.
     fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
+        if mode == RecursiveMode::Recursive {
+            return Err(notify::Error::generic(
+                "each folder is registered on its own",
+            ));
+        }
         let path = absolute(path)?;
-        let recursive = mode == RecursiveMode::Recursive;
-        self.ask(|reply| Command::Watch {
-            path,
-            recursive,
-            reply,
-        })?
+        self.ask(|reply| Command::Watch { path, reply })?
     }
     /// Does not wait, and accepts a path whose watch has ended already.
     fn unwatch(&mut self, path: &Path) -> notify::Result<()> {

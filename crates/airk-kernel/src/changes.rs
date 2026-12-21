@@ -207,7 +207,7 @@ impl Kernel {
             return Ok(self
                 .service_freshness
                 .as_ref()
-                .and_then(|cache| cache.read(std::time::Instant::now())));
+                .and_then(|cache| cache.read(cache.now())));
         }
         let queued = airk_store::scheduler::Queue::new(&self.data_root)
             .status(&self.collection, &self.root_id())?;

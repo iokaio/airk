@@ -659,6 +659,11 @@ section 5). `evidence_read.rs` is its only executor. Each read follows one order
   leaves changes nothing for the others, and a look that panics or cannot start
   answers none of them. The look of a group read at its reviewed places
   (`open_reads::review_places`) is not shared and waits for its place.
+  `airk group show` checks the same live rule reasons on its group-filtered
+  membership pages. The directory checks run before the registry reply
+  transaction, count against the command's observation deadline and write no
+  rule changes. An unfinished check returns `registry_busy`. `group list`
+  reads the stored reasons.
 - A look that did not come in time says nothing about the scope. It is
   `registry_busy` or `read_attempt_expired`, retryable, and never
   `scoped_read_unavailable` or `scoped_connection_unavailable`. The same holds for

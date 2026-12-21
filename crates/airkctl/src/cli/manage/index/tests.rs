@@ -118,6 +118,31 @@ fn a_status_failure_keeps_the_rows_before_it() {
     assert_eq!(kept["folders"][0]["name"], "Payments");
 }
 
+#[test]
+fn a_worker_that_did_not_start_tells_the_owner_to_restore_storage_access() {
+    let expected = json!({
+        "code": "worker_start_exhausted",
+        "retryable": false,
+        "message": "The index status of Docs is not available. Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log."
+    });
+    for refusal in [
+        ControlResponse::Failure {
+            code: "worker_start_exhausted".into(),
+        },
+        ControlResponse::ToolResult {
+            result: json!({"isError": true, "structuredContent": {"error": {
+                "code": "worker_start_exhausted", "retryable": false
+            }}}),
+        },
+    ] {
+        let native = Library::new().script("tools_call", [Ok(refusal)]);
+        let folders = folders_of(&native, "Docs");
+        let failure = status(&native, &folders, &attempt()).err().unwrap();
+        assert_eq!(failure.class, ExitClass::Refused);
+        assert_eq!(serde_json::to_value(&failure.error).unwrap(), expected);
+    }
+}
+
 /// A busy index answers with its own retry hint, which the command keeps.
 #[test]
 fn a_busy_index_status_can_be_tried_again() {

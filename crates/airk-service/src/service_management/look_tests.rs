@@ -9,10 +9,13 @@ use airk_catalog_control::{
 use airk_core::{
     agent_availability::AgentAvailability,
     catalog_management::{
-        CatalogEntity, CatalogItem, CatalogOperation, CatalogRequest, CatalogRevisionChanged,
+        CatalogEntity, CatalogItem, CatalogKind, CatalogOperation, CatalogPageRequest,
+        CatalogRequest, CatalogRevisionChanged, MAX_PAGE_BYTES,
     },
+    group_rules::{GroupRuleDraft, RuleMode},
     identity::{Incarnation, Sha256Digest},
-    index_catalog::{CatalogRevision, IndexId},
+    index_catalog::{CatalogRevision, IndexId, QueryProjectId},
+    location_selection::Location,
     scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
     service::{ControlMethod, ControlResponse, RequestKey},
 };
@@ -170,6 +173,19 @@ impl Service {
         enabled: bool,
     ) -> Result<(CatalogRequest, ControlResponse)> {
         let record = self.record(folder)?;
+        self.preview(CatalogOperation::SetAgentAvailability {
+            id: folder,
+            expected_revision: Some(record.revision),
+            enabled,
+            exclusions: Vec::new(),
+        })
+        .await
+    }
+
+    async fn preview(
+        &self,
+        operation: CatalogOperation,
+    ) -> Result<(CatalogRequest, ControlResponse)> {
         let saved = self.saved()?;
         let (namespace, epoch) = saved.saved_request_epoch()?;
         let nonce = self.nonces.fetch_add(1, Ordering::Relaxed) as u8;
@@ -181,12 +197,7 @@ impl Service {
                 nonce: Incarnation::from_bytes([nonce; 16]),
             },
             expected_catalog_revision: saved.catalog_state()?.context("catalog")?.revision,
-            operation: CatalogOperation::SetAgentAvailability {
-                id: folder,
-                expected_revision: Some(record.revision),
-                enabled,
-                exclusions: Vec::new(),
-            },
+            operation,
         };
         drop(saved);
         let method = ControlMethod::CatalogPreview {
@@ -279,6 +290,76 @@ async fn a_drive_that_hangs_during_a_connection_holds_up_nobody_else() -> Result
     drive.add_permits(100);
     applied(&service.allow(one, true).await?);
     connect(service.agent(one)?).await??;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_live_group_show_waits_for_a_drive_while_group_list_uses_the_saved_rows() -> Result<()> {
+    let (eyes, mut asked, drive) = held_eyes();
+    let service = Arc::new(Service::start(eyes)?);
+    let index_id = service.folders[0];
+    let source = service.saved()?.catalog_page(&CatalogPageRequest {
+        kind: CatalogKind::Sources,
+        index_id: Some(index_id),
+        project_id: None,
+        expected_catalog_revision: None,
+        after: None,
+        limit: 1,
+        max_bytes: MAX_PAGE_BYTES,
+    })?;
+    let [CatalogItem::Source(source)] = source.items.as_slice() else {
+        anyhow::bail!("fixture source missing");
+    };
+    let group = QueryProjectId::from_identity(Incarnation::from_bytes([29; 16]));
+    let (request, response) = service
+        .preview(CatalogOperation::CreateGroup {
+            id: group,
+            name: "reviewed".into(),
+            rules: vec![GroupRuleDraft {
+                at: Location {
+                    index_id,
+                    source_root_id: source.id,
+                    path: String::new(),
+                },
+                mode: RuleMode::Subtree,
+            }],
+        })
+        .await?;
+    let ControlResponse::CatalogPreview { preview_digest, .. } = response else {
+        anyhow::bail!("{}", told(&response));
+    };
+    applied(&service.apply(request, preview_digest).await);
+
+    let page = |project_id| ControlMethod::CatalogPage {
+        request: CatalogPageRequest {
+            kind: CatalogKind::Memberships,
+            index_id: None,
+            project_id,
+            after: None,
+            expected_catalog_revision: None,
+            limit: 8,
+            max_bytes: MAX_PAGE_BYTES,
+        },
+    };
+    let check = page(Some(group));
+    let owner = service.clone();
+    let until = tokio::time::Instant::now() + airk_core::service::REGISTRY_OBSERVATION_REPLY_BUDGET;
+    let pending = tokio::spawn(async move { owner.management.request(check).await });
+    tokio::time::timeout_at(until, asked.recv())
+        .await?
+        .context("group show did not ask for a look")?;
+    let saved = tokio::time::timeout_at(until, service.management.request(page(None))).await?;
+    assert!(matches!(saved, ControlResponse::CatalogPage { .. }));
+    let missing = tokio::time::timeout_at(until, pending).await??;
+    assert!(matches!(missing, ControlResponse::Retry(retry) if retry.code == "registry_busy"));
+
+    drive.add_permits(1);
+    let live = service.management.request(page(Some(group))).await;
+    assert!(
+        matches!(live, ControlResponse::CatalogPage { .. }),
+        "{}",
+        told(&live)
+    );
     Ok(())
 }
 

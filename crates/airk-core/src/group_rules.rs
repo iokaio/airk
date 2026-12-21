@@ -310,6 +310,20 @@ pub fn review(
     }
 }
 
+/// A live check confirms the directory. A repository boundary is checked
+/// separately against the publication a read uses.
+pub fn review_live_place(
+    rule: &GroupRule,
+    root: &RootObservation,
+    exists: bool,
+) -> Option<RuleReviewReason> {
+    let mode = match rule.mode {
+        RuleMode::Repository => RuleMode::Subtree,
+        mode => mode,
+    };
+    review(mode, &rule.at.path, Some(rule.reviewed_root), root, exists)
+}
+
 fn repository(path: &str, boundaries: Option<&SourceBoundaries>) -> Option<RuleReviewReason> {
     let Some(boundaries) = boundaries else {
         return Some(RuleReviewReason::BoundaryUncertain);

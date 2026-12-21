@@ -9,8 +9,7 @@ use serde::{Deserialize, Serialize};
 
 /// An automatic worker restart budget that requires an operator restart.
 pub const WORKER_START_EXHAUSTED: &str = "worker_start_exhausted";
-pub const WORKER_START_EXHAUSTED_MESSAGE: &str =
-    "Review the project worker startup log, then use Restart project to retry.";
+pub const WORKER_START_EXHAUSTED_MESSAGE: &str = "Restore access to the folder and its index storage, then use Restart project to retry. If the worker still fails to start, review its startup log.";
 pub const MEMORY_BUDGET_WAIT_MESSAGE: &str = "Waiting for memory";
 
 pub const DEFAULT_QUERY_CONCURRENCY: usize = 16;

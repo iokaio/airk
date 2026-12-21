@@ -1610,6 +1610,10 @@ mod tests {
         reply["members"] = json!([2, 3].map(|byte| json!({"index_id":index(byte),
             "outcome":"complete","result":bodies[usize::from(byte) - 2]})));
         reply["ranking"][0]["result_pointer"] = "/members/0/result/hits/0".into();
+        let publication = reply["ranking"][0]["origin"]["publication"].clone();
+        let members = [2, 3].map(|byte| json!({"index_id":index(byte),"publication":publication}));
+        reply["publication_vector"] = json!({"authority":identity(),
+            "observed_from_unix_ms":100,"observed_to_unix_ms":103,"members":members});
         reply["delivery_observation"] = json!({"receipt":{"result_digest":"original"}});
         Ok(
             json!({"content":[{"type":"text","text":reply.to_string()}],"structuredContent":reply,
@@ -1653,10 +1657,20 @@ mod tests {
                 identity(),
                 |tool, _| {
                     std::future::ready(Ok(if tool == "__airk_verify_projection" {
+                        let members = [2, 3].map(|byte| {
+                            let offset = usize::from(byte) - 2;
+                            let hits = &original["structuredContent"]["members"][offset]["result"]["hits"];
+                            let checked = if byte == 2 { state } else { "matched" };
+                            json!({"index_id":index(byte),"reference_bindings":[{
+                                "member_pointer":"/hits/0/citation",
+                                "result_pointer":format!("/steps/0/result/structuredContent/members/{offset}/result/hits/0/citation")
+                            }],"result":{"hits":hits,"source_verification":{
+                                "schema":"airk.saved-source-verification/1","observed_to_unix_ms":900,
+                                "references":[{"result_pointer":"/hits/0/citation"}],"sources":[{"state":checked}]
+                            }}})
+                        });
                         json!({"schema":"airk.combined-verification/1","scope_identity":identity(),
-                            "partial":false,"members":[{"index_id":index(2),"reference_bindings":[],
-                            "result":{"source_verification":{"observed_to_unix_ms":900,
-                                "sources":[{"state":state}]}}}]})
+                            "partial":false,"members":members})
                     } else {
                         original.clone()
                     }))

@@ -27,6 +27,7 @@ use airk_core::{
         MaintenancePlan, PlanItem, PlanOutcome, PlanPage, PlanPhase, RepairOperation,
         RepairRequest, RepairSelection,
     },
+    service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
     usage::ClientFamily,
 };
 use airk_ipc::agent_clients::check::IndexCause;
@@ -223,8 +224,12 @@ fn index_status(
         usage_client: ClientFamily::Cli,
         read_attempt: Some(*attempt),
     })?;
-    let ControlResponse::ToolResult { result } = response else {
-        return Err(refusal(&response));
+    let result = match response {
+        ControlResponse::ToolResult { result } => result,
+        ControlResponse::Failure { code } if code == WORKER_START_EXHAUSTED => {
+            return Err(status_unavailable(folder, &code));
+        }
+        response => return Err(refusal(&response)),
     };
     let body = match result.get("structuredContent") {
         Some(body) if body.is_object() => body.clone(),
@@ -240,12 +245,10 @@ fn index_status(
             .filter(|error| error.is_object())
             .unwrap_or(&body);
         let code = error["code"].as_str().unwrap_or("index_status_unavailable");
-        let mut failure = refused(
-            &code.to_ascii_lowercase(),
-            &format!("The index status of {} is not available.", folder.name),
-        );
+        let code = code.to_ascii_lowercase();
+        let mut failure = status_unavailable(folder, &code);
         // A busy index says so itself, with the time to wait.
-        if error["retryable"] == true {
+        if code != WORKER_START_EXHAUSTED && error["retryable"] == true {
             failure.error.retryable = true;
             failure.error.retry_after_ms = error["retry_after_ms"].as_u64();
             failure.error.message = format!("The index of {} is busy. Try again.", folder.name);
@@ -285,6 +288,15 @@ pub(super) fn cause(
     let status = index_status(native, folder, attempt).ok()?;
     let freshness: FolderFreshness = serde_json::from_value(status["freshness"].clone()).ok()?;
     (freshness.reason == Some(FreshnessReason::NeverIndexed)).then_some(IndexCause::Missing)
+}
+
+fn status_unavailable(folder: &Folder, code: &str) -> CliFailure {
+    let mut message = format!("The index status of {} is not available.", folder.name);
+    if code == WORKER_START_EXHAUSTED {
+        message.push(' ');
+        message.push_str(WORKER_START_EXHAUSTED_MESSAGE);
+    }
+    refused(code, &message)
 }
 
 /// Index, progress and watch state of each folder. When one folder cannot be

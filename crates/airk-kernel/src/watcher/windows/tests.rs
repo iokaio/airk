@@ -279,7 +279,12 @@ fn a_real_folder_reports_its_changes_until_the_watcher_is_dropped() -> Result<()
     fs::write(&existing, "one")?;
     let (sender, events) = mpsc::channel();
     let mut watcher = WindowsWatcher::new(sender, Config::default())?;
-    watcher.watch(&tree, RecursiveMode::Recursive)?;
+    watcher.watch(&tree, RecursiveMode::NonRecursive)?;
+    watcher.watch(&tree.join("below"), RecursiveMode::NonRecursive)?;
+    assert!(
+        released(&tree.join("below")),
+        "the tree keeps no child handle"
+    );
     watcher.watch(&single, RecursiveMode::NonRecursive)?;
 
     fs::write(&existing, "two, longer")?;
@@ -362,7 +367,7 @@ fn a_real_folder_reports_its_changes_until_the_watcher_is_dropped() -> Result<()
 struct Driven {
     worker: Worker,
     events: Events,
-    marks: Receiver<bool>,
+    marks: Receiver<Mark>,
     deadline: Instant,
 }
 /// A count of abandoned adapters that no other test shares.
@@ -451,13 +456,96 @@ impl Driven {
     }
 }
 
+#[test]
+fn same_volume_trees_share_a_watch_with_either_prefix_and_registration_order() -> Result<()> {
+    let (_private, base) = private_folder()?;
+    let top = folder(&base, "top")?;
+    let child = folder(&top, "child")?;
+    let plain_top = plain(&top);
+    let plain_child = plain(&child);
+    assert_ne!(top, plain_top);
+    assert_ne!(child, plain_child);
+
+    for (top, child) in [(&top, &plain_child), (&plain_top, &child)] {
+        for (first, second) in [(top, child), (child, top)] {
+            let mut driven = Driven::new()?;
+            driven.worker.register(first)?;
+            let first_key = driven.key(first).context("first folder is not covered")?;
+            driven.worker.register(second)?;
+            let top_key = driven.key(top).context("top is not covered")?;
+            assert_eq!(driven.key(child), Some(top_key));
+            if first == child {
+                assert_ne!(top_key, first_key);
+                assert_eq!(
+                    driven.losses()?,
+                    [(top.clone(), "watch replaced".to_owned())]
+                );
+            } else {
+                assert_eq!(top_key, first_key);
+                assert_eq!(driven.losses()?, []);
+            }
+            driven.drain(1)?;
+            assert_eq!(driven.worker.watches.len(), 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn dropping_the_top_registration_keeps_reporting_the_registered_child() -> Result<()> {
+    let (_private, top) = private_folder()?;
+    let child = folder(&top, "child")?;
+    let mut driven = Driven::new()?;
+    driven.worker.register(&top)?;
+    driven.worker.register(&child)?;
+    let key = driven.key(&child).context("child is not covered")?;
+    assert_eq!(driven.key(&top), Some(key));
+    driven.worker.unwatch(&top);
+    assert_eq!(driven.key(&top), None);
+    assert_eq!(driven.key(&child), Some(key));
+
+    let file = child.join("child.txt");
+    fs::write(&file, "detect this")?;
+    let event = driven.pump(|event| !event.need_rescan())?;
+    assert_eq!(path_of(&event), file);
+    assert_eq!(driven.losses()?, []);
+    Ok(())
+}
+
+#[test]
+fn a_vanished_short_name_below_an_unregistered_leading_folder_reports_loss() -> Result<()> {
+    let (_private, base) = private_folder()?;
+    let ancestor = folder(&base, "ignored")?;
+    let inner = folder(&ancestor, "LongSubdirectory")?;
+    let mut driven = Driven::new()?;
+    driven.worker.register(&base)?;
+    driven.worker.register(&inner)?;
+    let key = driven.key(&base).context("top watch")?;
+    assert_eq!(driven.key(&inner), Some(key));
+    assert_eq!(driven.key(&ancestor), None);
+
+    // The kernel can deliver the old name after the directory has moved away.
+    fs::rename(&inner, base.join("moved"))?;
+    let name = PathBuf::from(r"ignored\LONGSU~1\a.txt");
+    assert!(!base.join(name.parent().unwrap()).exists());
+    let change = Change {
+        kind: EventKind::Modify(ModifyKind::Any),
+        name,
+    };
+    assert!(matches!(
+        driven.worker.watches[&key].place(&change),
+        Place::Unknown
+    ));
+    Ok(())
+}
+
 /// Windows itself discards the notices and ends the watch here.
 #[test]
 fn a_real_overflow_and_a_real_end_of_watch_are_each_reported() -> Result<()> {
     let (_private, base) = private_folder()?;
     let folder = folder(&base, "folder")?;
     let mut driven = Driven::new()?;
-    driven.worker.register(&folder, false)?;
+    driven.worker.register(&folder)?;
 
     // The first change completes the only read. The rest, at least 100 KiB of
     // records, must fit the 16 KiB that Windows keeps until the next one.
@@ -495,7 +583,7 @@ fn a_real_overflow_and_a_real_end_of_watch_are_each_reported() -> Result<()> {
     );
     assert!(driven.worker.watches.is_empty());
 
-    driven.worker.register(&folder, false)?;
+    driven.worker.register(&folder)?;
     let again = folder.join("again.txt");
     fs::write(&again, "one")?;
     driven.pump(|event| created(&again, event))?;
@@ -507,35 +595,26 @@ fn asking_again_changes_nothing_and_a_replacement_reports_one_loss() -> Result<(
     let (_private, base) = private_folder()?;
     let path = folder(&base, "folder")?;
     let mut driven = Driven::new()?;
-    driven.worker.register(&path, false)?;
+    driven.worker.register(&path)?;
     let (first, identity) = (driven.key(&path), driven.worker.identity(&path));
     assert!(matches!(identity, Held::Folder(_)));
 
-    // The same folder and mode: the waiting notice is still delivered.
+    // The same folder: the waiting notice is still delivered.
     let kept = path.join("kept.txt");
     fs::write(&kept, "one")?;
-    driven.worker.register(&path, false)?;
+    driven.worker.register(&path)?;
     assert_eq!(driven.key(&path), first);
     assert_eq!(driven.worker.watches.len(), 1);
     driven.pump(|event| created(&kept, event))?;
     assert_eq!(driven.losses()?, []);
 
-    // Another mode, while a notice of the first watch waits unread.
     let replaced = || vec![(path.clone(), "watch replaced".to_owned())];
-    fs::write(path.join("dropped.txt"), "one")?;
-    driven.worker.register(&path, true)?;
-    assert_ne!(driven.key(&path), first);
-    assert_eq!(driven.worker.identity(&path), identity);
-    assert_eq!(driven.worker.watches.len(), 2, "the old watch still counts");
-    assert_eq!(driven.losses()?, replaced());
-    driven.drain(1)?;
-    assert_eq!(driven.losses()?, []);
 
     // Another folder at the same path. The first still exists, so its file ID
     // cannot be reused.
     fs::rename(&path, base.join("moved"))?;
     fs::create_dir(&path)?;
-    driven.worker.register(&path, true)?;
+    driven.worker.register(&path)?;
     assert_ne!(driven.worker.identity(&path), identity);
     assert_eq!(driven.losses()?, replaced());
     driven.drain(1)?;
@@ -546,9 +625,9 @@ fn asking_again_changes_nothing_and_a_replacement_reports_one_loss() -> Result<(
     // The replacement fails: one loss for the watch that was given up, and only
     // errors after that.
     fs::rename(&path, base.join("moved again"))?;
-    assert!(driven.worker.register(&path, true).is_err());
+    assert!(driven.worker.register(&path).is_err());
     assert_eq!(driven.losses()?, replaced());
-    assert!(driven.worker.register(&path, true).is_err());
+    assert!(driven.worker.register(&path).is_err());
     assert_eq!(driven.key(&path), None);
     driven.drain(0)?;
     assert_eq!(driven.losses()?, []);
@@ -579,7 +658,7 @@ fn files_and_links_are_refused_with_an_error_and_no_event() -> Result<()> {
         (&link.join("below"), "another folder"),
     ] {
         ensure!(refused.exists());
-        let error = driven.worker.register(refused, false).unwrap_err();
+        let error = driven.worker.register(refused).unwrap_err();
         let ErrorKind::Io(cause) = &error.kind else {
             anyhow::bail!("unexpected error {error:?}");
         };
@@ -588,7 +667,7 @@ fn files_and_links_are_refused_with_an_error_and_no_event() -> Result<()> {
     }
     assert!(driven.worker.watches.is_empty());
     assert!(driven.events.try_recv().is_err());
-    driven.worker.register(&below, false)?;
+    driven.worker.register(&below)?;
     Ok(())
 }
 
@@ -618,10 +697,10 @@ fn a_link_to_a_folder_that_differs_only_in_case_is_refused() -> Result<()> {
     assert_eq!(through.canonicalize()?, leaf, "the link leads elsewhere");
 
     let mut driven = Driven::new()?;
-    let error = driven.worker.register(&through, false).unwrap_err();
+    let error = driven.worker.register(&through).unwrap_err();
     assert!(error.to_string().contains("another folder"), "{error:?}");
     assert!(driven.worker.watches.is_empty());
-    driven.worker.register(&leaf, false)?;
+    driven.worker.register(&leaf)?;
     Ok(())
 }
 
@@ -651,8 +730,8 @@ fn a_mark_follows_the_reads_queued_before_it() -> Result<()> {
     let (_private, base) = private_folder()?;
     let (one, other) = (folder(&base, "one")?, folder(&base, "other")?);
     let mut driven = Driven::new()?;
-    driven.worker.register(&one, false)?;
-    driven.worker.register(&other, false)?;
+    driven.worker.register(&one)?;
+    driven.worker.register(&other)?;
     let files = [one.join("first.txt"), other.join("first.txt")];
     for file in &files {
         fs::write(file, "one")?;
@@ -676,7 +755,7 @@ fn pass_marks(driven: &mut Driven) -> Result<bool> {
     post(&driven.worker.port, 1)?;
     loop {
         if let Ok(certified) = driven.marks.try_recv() {
-            return Ok(certified);
+            return Ok(certified == Mark::Certain);
         }
         driven.turn()?;
     }
@@ -690,7 +769,7 @@ fn a_mark_with_a_read_between_its_passes_certifies_nothing() -> Result<()> {
     let (_private, base) = private_folder()?;
     let one = folder(&base, "one")?;
     let mut driven = Driven::new()?;
-    driven.worker.register(&one, false)?;
+    driven.worker.register(&one)?;
     assert!(pass_marks(&mut driven)?, "nothing happened yet");
 
     // The first pass is taken. Then a change completes the pending read, whose
@@ -726,7 +805,11 @@ fn a_mark_with_a_read_between_its_passes_certifies_nothing() -> Result<()> {
         }
     };
     assert!(taken);
-    assert!(!certified, "a read was taken and armed between the passes");
+    assert_eq!(
+        certified,
+        Mark::Busy,
+        "a read was taken and armed between the passes"
+    );
     let withheld_file = one.join("withheld.txt");
     assert!(
         driven
@@ -803,8 +886,8 @@ fn a_folder_off_local_fixed_disks_is_never_certified() -> Result<()> {
     let (one, other) = (folder(&base, "one")?, folder(&base, "other")?);
     assert!(fixed_volume(&base), "a temporary folder is on a fixed disk");
     let mut driven = Driven::new()?;
-    driven.worker.register(&one, false)?;
-    driven.worker.register(&other, false)?;
+    driven.worker.register(&one)?;
+    driven.worker.register(&other)?;
     assert!(pass_marks(&mut driven)?);
     let key = driven.key(&other).context("other is covered")?;
     driven
@@ -817,6 +900,46 @@ fn a_folder_off_local_fixed_disks_is_never_certified() -> Result<()> {
     driven.worker.unwatch(&other);
     driven.drain(1)?;
     assert!(pass_marks(&mut driven)?, "only local folders are left");
+    Ok(())
+}
+
+#[test]
+fn a_busy_mark_retries_only_with_budget_left() -> Result<()> {
+    let start = Instant::now();
+    let limit = Duration::from_millis(50);
+    for expired in [false, true] {
+        let (send, marks) = mpsc::sync_channel(2);
+        send.send(Mark::Busy)?;
+        if !expired {
+            send.send(Mark::Certain)?;
+        }
+        let mut watcher = WindowsWatcher {
+            port: Arc::new(open_port()?),
+            commands: mpsc::sync_channel(0).0,
+            marks,
+            marked: false,
+            shared: Arc::default(),
+            thread: None,
+        };
+        let mut calls = 0;
+        assert_eq!(
+            watcher.caught_up_with_clock(limit, || {
+                calls += 1;
+                if expired && calls >= 3 {
+                    start + limit
+                } else {
+                    start
+                }
+            })?,
+            !expired
+        );
+        assert!(!watcher.marked);
+        assert!(matches!(next_packet(&watcher.port, 0)?, Packet::Mark(1)));
+        if !expired {
+            assert!(matches!(next_packet(&watcher.port, 0)?, Packet::Mark(1)));
+        }
+        assert!(matches!(next_packet(&watcher.port, 0)?, Packet::Idle));
+    }
     Ok(())
 }
 
@@ -871,15 +994,15 @@ fn a_retired_watch_counts_until_its_last_completion() -> Result<()> {
     assert_eq!(driven.worker.capacity, 32_768);
     driven.worker.capacity = 2;
     let full = |result: notify::Result<()>| matches!(result, Err(error) if matches!(error.kind, ErrorKind::MaxFilesWatch));
-    driven.worker.register(&first, false)?;
-    driven.worker.register(&second, false)?;
-    assert!(full(driven.worker.register(&third, false)));
+    driven.worker.register(&first)?;
+    driven.worker.register(&second)?;
+    assert!(full(driven.worker.register(&third)));
     driven.worker.unwatch(&first);
     assert_eq!(driven.key(&first), None);
-    assert!(full(driven.worker.register(&third, false)));
+    assert!(full(driven.worker.register(&third)));
     driven.drain(1)?;
     assert!(released(&first), "the folder handle leaked");
-    driven.worker.register(&third, false)?;
+    driven.worker.register(&third)?;
     // Neither giving a watch up nor a refusal is a loss.
     assert_eq!(driven.losses()?, []);
     Ok(())
@@ -921,8 +1044,8 @@ fn a_failed_port_ends_the_adapter_without_freeing_pending_memory() -> Result<()>
     let (_private, base) = private_folder()?;
     let (active, retired) = (folder(&base, "active")?, folder(&base, "retired")?);
     let mut driven = Driven::new()?;
-    driven.worker.register(&active, false)?;
-    driven.worker.register(&retired, false)?;
+    driven.worker.register(&active)?;
+    driven.worker.register(&retired)?;
     driven.worker.unwatch(&retired);
 
     let port = driven.break_port()?;
@@ -952,7 +1075,7 @@ fn the_third_adapter_that_abandons_reads_is_the_last() -> Result<()> {
     let another = || WindowsWatcher::counted(|_: notify::Result<Event>| (), abandoned);
 
     let mut settled = Driven::counted(abandoned)?;
-    settled.worker.register(&active, false)?;
+    settled.worker.register(&active)?;
     settled
         .worker
         .shared
@@ -964,8 +1087,8 @@ fn the_third_adapter_that_abandons_reads_is_the_last() -> Result<()> {
     for count in 1..=3 {
         drop(another().context("the limit came too early")?);
         let mut driven = Driven::counted(abandoned)?;
-        driven.worker.register(&active, false)?;
-        driven.worker.register(&retired, false)?;
+        driven.worker.register(&active)?;
+        driven.worker.register(&retired)?;
         driven.worker.unwatch(&retired);
         driven.break_port()?;
         driven.worker.shared.stopping.store(true, Ordering::Release);
@@ -986,7 +1109,7 @@ fn packets_do_not_extend_the_time_to_settle() -> Result<()> {
     let (_private, base) = private_folder()?;
     let path = folder(&base, "folder")?;
     let mut driven = Driven::new()?;
-    driven.worker.register(&path, false)?;
+    driven.worker.register(&path)?;
     let key = driven.key(&path).context("the folder is covered")?;
     assert_eq!(driven.worker.settle(Duration::ZERO), 1);
     // Take the last completion away, so that the read never settles.
@@ -1019,9 +1142,9 @@ fn a_key_is_never_used_twice() -> Result<()> {
     let (first, second) = (folder(&base, "first")?, folder(&base, "second")?);
     let mut driven = Driven::new()?;
     driven.worker.last_key = usize::MAX - 1;
-    driven.worker.register(&first, false)?;
+    driven.worker.register(&first)?;
     assert_eq!(driven.key(&first), Some(usize::MAX));
-    let error = driven.worker.register(&second, false).unwrap_err();
+    let error = driven.worker.register(&second).unwrap_err();
     assert!(matches!(error.kind, ErrorKind::MaxFilesWatch), "{error:?}");
     assert_eq!(driven.worker.watches.len(), 1);
     assert_eq!(driven.losses()?, []);
@@ -1033,7 +1156,7 @@ fn a_completion_that_names_no_pending_read_is_fatal() -> Result<()> {
     let (_private, base) = private_folder()?;
     let path = folder(&base, "folder")?;
     let mut driven = Driven::new()?;
-    driven.worker.register(&path, false)?;
+    driven.worker.register(&path)?;
     let key = driven.key(&path).context("the folder is covered")?;
     let first = path.join("first.txt");
     fs::write(&first, "one")?;
@@ -1093,7 +1216,7 @@ fn a_watch_that_cannot_read_again_ends_after_its_last_changes() -> Result<()> {
     let (_private, base) = private_folder()?;
     let path = folder(&base, "folder")?;
     let mut driven = Driven::new()?;
-    driven.worker.register(&path, false)?;
+    driven.worker.register(&path)?;
     let key = driven.key(&path).context("the folder is covered")?;
     let last = path.join("last.txt");
     fs::write(&last, "one")?;

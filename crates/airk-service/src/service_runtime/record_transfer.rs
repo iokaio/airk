@@ -110,6 +110,7 @@ pub(super) async fn respond(state: Arc<State>, request: Request) -> ControlRespo
         match open_reads::listing(&state, true).await {
             Ok(listing) => Some(listing),
             Err(_) if matches!(request, Request::ReopenImport { .. }) => None,
+            Err("registry_busy") => return ControlResponse::registry_busy(),
             Err(code) => return ControlResponse::Failure { code: code.into() },
         }
     } else {

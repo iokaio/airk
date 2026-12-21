@@ -48,7 +48,9 @@ impl Bench {
     }
     /// Install one more folder with one nested directory and one saved file.
     fn add(&mut self, name: &str) -> Result<ProjectBinding> {
-        let root = self.base.join(name);
+        self.add_at(name, self.base.join(name))
+    }
+    fn add_at(&mut self, name: &str, root: PathBuf) -> Result<ProjectBinding> {
         fs::create_dir_all(root.join("nested"))?;
         fs::write(root.join("nested/saved.txt"), b"saved")?;
         let registration = ProjectRegistration::new(
@@ -462,6 +464,55 @@ fn a_moved_or_removed_directory_takes_the_registrations_below_it_along() -> Resu
         assert!(!bench.watcher.watched.contains(&nested));
         assert_eq!(bench.of(other), kept, "the other folder is untouched");
     }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn an_ignored_ancestor_moved_out_and_back_withdraws_the_inner_projects_current_scan() -> Result<()>
+{
+    let mut bench = Bench::new()?;
+    let leading = bench.root.join("ignored");
+    let inner = leading.join("proj_b");
+    let project = bench.add_at("proj-b", inner.clone())?;
+    fs::write(bench.root.join(".gitignore"), b"ignored/\n")?;
+    // Take real Windows notices through the source watcher's callback.
+    bench.watcher.connect();
+    bench.settle()?;
+    assert!(bench.watcher.watched.contains(&bench.root));
+    assert!(!bench.watcher.watched.contains(&leading));
+    assert!(bench.watcher.watched.contains(&inner));
+
+    let until = Instant::now() + Duration::from_secs(30);
+    bench.watcher.close(project, JOB);
+    while bench.of(project).closed != Some(JOB) {
+        ensure!(Instant::now() < until, "the inner scan did not close");
+        bench.turn()?;
+    }
+    let earlier_epoch = bench.of(project).gap_epoch;
+    let identity = RootIdentity::of(&inner)?;
+
+    let outside = bench.base.join("moved");
+    fs::rename(&leading, &outside)?;
+    fs::write(
+        outside.join("proj_b/nested/saved.txt"),
+        b"edited outside the watched tree",
+    )?;
+    fs::rename(&outside, &leading)?;
+    assert!(RootIdentity::of(&inner)?.same(&identity));
+
+    // Settle the native queue without giving the source watcher a turn while
+    // the inner root is away. The move notices must revoke the old proof.
+    let adapter = bench.watcher.watcher.as_mut().context("native watcher")?;
+    while !watcher::caught_up(adapter, CATCH_UP)? {
+        ensure!(
+            Instant::now() < until,
+            "the native move notices did not settle"
+        );
+    }
+    bench.turn()?;
+    assert_ne!(bench.of(project).gap_epoch, earlier_epoch);
+    assert_eq!(bench.of(project).closed, None);
     Ok(())
 }
 

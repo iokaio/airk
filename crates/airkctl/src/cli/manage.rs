@@ -282,6 +282,10 @@ pub(super) enum Scope<'a> {
 impl Catalog {
     /// Every folder, group and membership, all at one revision.
     pub fn read(native: &dyn Native) -> Result<Self, CliFailure> {
+        Self::read_until(native, None)
+    }
+
+    fn read_until(native: &dyn Native, until: Option<Instant>) -> Result<Self, CliFailure> {
         let mut pages = Pages::new(native);
         let (mut indexes, mut projects, mut memberships) = (Vec::new(), Vec::new(), Vec::new());
         for kind in [
@@ -289,7 +293,7 @@ impl Catalog {
             CatalogKind::Projects,
             CatalogKind::Memberships,
         ] {
-            for item in pages.all(kind, None)? {
+            for item in pages.filtered(kind, None, None, until)? {
                 match item {
                     CatalogItem::Index(index) => indexes.push(index),
                     CatalogItem::Project(group) => projects.push(group),
@@ -542,6 +546,24 @@ impl<'a> Pages<'a> {
         kind: CatalogKind,
         index_id: Option<IndexId>,
     ) -> Result<Vec<CatalogItem>, CliFailure> {
+        self.filtered(kind, index_id, None, None)
+    }
+
+    pub fn group_members(
+        &mut self,
+        group: QueryProjectId,
+        until: Instant,
+    ) -> Result<Vec<CatalogItem>, CliFailure> {
+        self.filtered(CatalogKind::Memberships, None, Some(group), Some(until))
+    }
+
+    fn filtered(
+        &mut self,
+        kind: CatalogKind,
+        index_id: Option<IndexId>,
+        project_id: Option<QueryProjectId>,
+        until: Option<Instant>,
+    ) -> Result<Vec<CatalogItem>, CliFailure> {
         let changed = || {
             refused(
                 CatalogRevisionChanged::CODE,
@@ -551,17 +573,20 @@ impl<'a> Pages<'a> {
         let mut after: Option<CatalogCursor> = None;
         let mut items = Vec::new();
         loop {
-            let response = self.native.ask(ControlMethod::CatalogPage {
-                request: CatalogPageRequest {
-                    kind,
-                    index_id,
-                    project_id: None,
-                    after: after.clone(),
-                    expected_catalog_revision: self.revision,
-                    limit: MAX_SELECTION,
-                    max_bytes: MAX_PAGE_BYTES,
+            let response = self.native.ask_until(
+                ControlMethod::CatalogPage {
+                    request: CatalogPageRequest {
+                        kind,
+                        index_id,
+                        project_id,
+                        after: after.clone(),
+                        expected_catalog_revision: self.revision,
+                        limit: MAX_SELECTION,
+                        max_bytes: MAX_PAGE_BYTES,
+                    },
                 },
-            })?;
+                until,
+            )?;
             let ControlResponse::CatalogPage { page, .. } = response else {
                 return Err(refusal(&response));
             };

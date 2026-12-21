@@ -4,7 +4,9 @@ use airk_catalog_control::catalog_admission::MAX_AGENT_SELECTIONS;
 use airk_core::{
     agent_availability::{AvailabilitySnapshot, FolderPolicy},
     catalog_management::CatalogSource,
-    group_rules::{GroupMember, GroupRule, GroupSummary, RootWitness, RuleId, RuleReviewReason},
+    group_rules::{
+        GroupMember, GroupRule, GroupSummary, RootWitness, RuleId, RuleMode, RuleReviewReason,
+    },
     identity::Sha256Digest,
     index_catalog::{
         CatalogRevision, IndexDefinition, IndexId, QueryProject, QueryProjectId, SourceImportState,

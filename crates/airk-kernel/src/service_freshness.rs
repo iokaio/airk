@@ -20,8 +20,17 @@ pub(crate) struct Cache {
     identity: WorkerIdentity,
     watch_now: WatchNow,
     sample: Mutex<Option<(Instant, SourceObservation)>>,
+    #[cfg(test)]
+    fixed_test_time: Option<Instant>,
 }
 impl Cache {
+    pub(crate) fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = self.fixed_test_time {
+            return now;
+        }
+        Instant::now()
+    }
     /// What still holds of the latest sample, and whether it is recent enough to
     /// speak for now. What the watcher reports is compared on every call, so a
     /// withdrawal takes effect at once, whenever the next sample arrives.
@@ -86,18 +95,32 @@ impl Kernel {
             identity,
             watch_now,
             sample: Mutex::new(None),
+            #[cfg(test)]
+            fixed_test_time: None,
         }));
         Ok(self)
     }
+    #[cfg(test)]
+    pub(crate) fn freeze_service_freshness_clock(&mut self, now: Instant) {
+        let cache = self
+            .service_freshness
+            .as_mut()
+            .expect("service freshness installed");
+        Arc::get_mut(cache)
+            .expect("test owns the cache")
+            .fixed_test_time = Some(now);
+    }
+
     pub fn observe_service_freshness(
         &self,
         identity: WorkerIdentity,
         sample: Option<SourceObservation>,
     ) -> Result<()> {
-        self.service_freshness
+        let cache = self
+            .service_freshness
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("service freshness not installed"))?
-            .update(identity, sample, Instant::now())
+            .ok_or_else(|| anyhow::anyhow!("service freshness not installed"))?;
+        cache.update(identity, sample, cache.now())
     }
 }
 
@@ -154,6 +177,7 @@ mod tests {
             identity,
             watch_now: Arc::new(|| Some(reading())),
             sample: Mutex::new(None),
+            fixed_test_time: None,
         };
         let now = Instant::now();
         assert_eq!(cache.read(now), None);

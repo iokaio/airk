@@ -3,7 +3,9 @@
 //! its own, so a stalled file system holds up that thread and not the service.
 //! Directory planning reads ignore configuration through ingestion's scope adapter,
 //! never source documents or derived indexes.
-use crate::watcher::{self, Attachment, DirectoryWatcher, comparison_path, deliver, relevant};
+use crate::watcher::{
+    self, Attachment, DirectoryWatcher, comparison_path, deliver, relevant, short_name,
+};
 use airk_core::{
     identity::Sha256Digest,
     service::{ProjectBinding, ProjectRegistration},
@@ -26,22 +28,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-
-/// Whether the last name has the form Windows generates for old programs, such
-/// as `LONGNA~1.TXT`. A notice may use it in place of the long name.
-fn short_name(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    let (stem, extension) = name.split_once('.').unwrap_or((name, ""));
-    stem.len() <= 8
-        && extension.len() <= 3
-        && stem.rsplit_once('~').is_some_and(|(start, number)| {
-            !start.is_empty()
-                && !number.is_empty()
-                && number.bytes().all(|byte| byte.is_ascii_digit())
-        })
-}
 
 fn policy_directory_allows(
     policy: &airk_core::source_policy::SourcePolicy,
@@ -1024,6 +1010,34 @@ impl SourceWatcher {
         for (project, entry) in &mut self.entries {
             let failures = plan.failures.get_mut(project).unwrap();
             entry.unwalked = entry.unwalked.filter(|seen| *seen > plan.breaks);
+            let can_begin = entry.epoch.is_none() && plan.breaks >= entry.broken;
+            let mut attachment_proven = true;
+            // Check roots before announcing coverage, even on a turn that
+            // registered a descendant and must defer opening the epoch.
+            if can_begin
+                && self.proves_continuity
+                && entry.binding.configuration_observed
+                && failures.iter().all(Option::is_none)
+                && let Some(watcher) = &self.watcher
+            {
+                for (index, root) in entry.binding.roots().enumerate() {
+                    let path = Path::new(root);
+                    let Some(known) = self.root_identities.get(path) else {
+                        continue;
+                    };
+                    let spelling = self.root_spellings.get(path).map_or(path, PathBuf::as_path);
+                    match watcher::attached(watcher, spelling, known)
+                        .context("the directory watcher has stopped")?
+                    {
+                        Attachment::Attached => (),
+                        Attachment::Unidentified => attachment_proven = false,
+                        Attachment::Detached => {
+                            failures[index] = Some(WatchFailure::BackendUnavailable);
+                            detached.insert(path.to_path_buf());
+                        }
+                    }
+                }
+            }
             let covered =
                 entry.binding.configuration_observed && failures.iter().all(Option::is_none);
             let extended = plan.extended.contains(project);
@@ -1040,31 +1054,7 @@ impl SourceWatcher {
             // starts after that counts. Any other asks for its first walk and
             // whenever directories were added.
             let request = if let Some(roots) = identified.filter(|_| !extended) {
-                let mut begins = entry.epoch.is_none() && plan.breaks >= entry.broken;
-                // The walk read each root's identity from its path. The watch
-                // must have the same directory open, not one that was there
-                // before or after. A watch that is missing or has another one
-                // open covers nothing: this turn reports the root as uncovered,
-                // and the next walk registers it again. A watch whose folder
-                // cannot be identified stays, but proves nothing.
-                if begins && let Some(watcher) = &self.watcher {
-                    for (index, root) in entry.binding.roots().enumerate() {
-                        let path = Path::new(root);
-                        let known = &self.root_identities[path];
-                        let spelling = self.root_spellings.get(path).map_or(path, PathBuf::as_path);
-                        match watcher::attached(watcher, spelling, known)
-                            .context("the directory watcher has stopped")?
-                        {
-                            Attachment::Attached => (),
-                            Attachment::Unidentified => begins = false,
-                            Attachment::Detached => {
-                                begins = false;
-                                failures[index] = Some(WatchFailure::BackendUnavailable);
-                                detached.insert(path.to_path_buf());
-                            }
-                        }
-                    }
-                }
+                let begins = can_begin && attachment_proven;
                 if begins {
                     self.epochs += 1;
                     entry.epoch = Some((self.epochs, roots));
