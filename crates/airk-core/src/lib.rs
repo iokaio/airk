@@ -80,6 +80,7 @@ pub mod service_progress;
 mod service_records;
 pub mod service_resources;
 pub mod service_watch;
+pub mod skill_catalog;
 pub mod source_control;
 pub mod source_observations;
 pub mod source_policy;

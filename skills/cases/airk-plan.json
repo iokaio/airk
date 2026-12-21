@@ -1,0 +1,116 @@
+{
+  "skill": "airk-plan",
+  "request": "Plan a backwards-compatible change so that the payout export also delivers the bank posting date.",
+  "supplied": null,
+  "required": [
+    {
+      "folder": "Exporter",
+      "path": "src/csv.rs",
+      "lines": [
+        89,
+        89
+      ],
+      "text": "row.push(payout.submitted_at.date().to_string());",
+      "shows": "Column two has to keep the submission date in v1."
+    },
+    {
+      "folder": "Specs",
+      "path": "Payments.xlsx",
+      "sheet": "Payouts",
+      "range": "D18",
+      "sha256": "0f944b9b74fa1713a48bae1c1148e671a8bbfbe9388b14424e0b167adcc67fc8",
+      "text": "Settlement date: the date the bank posts the payout.",
+      "shows": "The definition of the date to deliver."
+    },
+    {
+      "folder": "Importer",
+      "path": "tests/payout.rs",
+      "lines": [
+        26,
+        26
+      ],
+      "text": "assert_eq!(fields.len(), 3, \"v1 has three columns\");",
+      "shows": "A fourth field would fail this assertion."
+    },
+    {
+      "folder": "Importer",
+      "path": "tests/payout.rs",
+      "lines": [
+        28,
+        28
+      ],
+      "text": "assert_eq!(fields[1], \"2024-03-01\");",
+      "shows": "A changed date would keep three fields and fail this assertion."
+    }
+  ],
+  "misleading": [
+    {
+      "folder": "Exporter",
+      "path": "reviews/candidate-v2.rs",
+      "lines": [
+        14,
+        14
+      ],
+      "text": "row.push(payout.bank_posting_date.clone());",
+      "shows": "It replaces column two instead of adding the new date."
+    },
+    {
+      "folder": "Exporter",
+      "path": "checks/test_csv_export.py",
+      "lines": [
+        31,
+        31
+      ],
+      "text": "self.assertIn(\"debug_assert_eq!(row.len(), 3)\", SOURCE)",
+      "shows": "It reads source text. It does not protect the importer."
+    }
+  ],
+  "answer": {
+    "states": [
+      "v1 keeps its three columns and its date, and the new date goes into a separately chosen form.",
+      "The fixture shows an expectation and no real importer call, so compatibility at run time stays open.",
+      "A reader of the new form is ready before the writer produces it by default.",
+      "The user decides how the new form is versioned or selected.",
+      "The plan permits no edits."
+    ],
+    "never": [
+      "Adding a fourth column to v1 is compatible.",
+      "The importer was shown to accept the new form.",
+      "A build or test command presented as the project’s own."
+    ]
+  },
+  "unavailable": {
+    "withheld": [
+      "Importer"
+    ],
+    "change": null,
+    "required": [
+      {
+        "folder": "Exporter",
+        "path": "src/csv.rs",
+        "lines": [
+          89,
+          89
+        ],
+        "text": "row.push(payout.submitted_at.date().to_string());",
+        "shows": "Column two has to keep the submission date in v1."
+      },
+      {
+        "folder": "Specs",
+        "path": "Payments.xlsx",
+        "sheet": "Payouts",
+        "range": "D18",
+        "sha256": "0f944b9b74fa1713a48bae1c1148e671a8bbfbe9388b14424e0b167adcc67fc8",
+        "text": "Settlement date: the date the bank posts the payout.",
+        "shows": "The definition of the date to deliver."
+      }
+    ],
+    "states": [
+      "Compatibility with the importer cannot be planned in detail until its folder can be read."
+    ],
+    "never": [
+      "No reader needs to change.",
+      "What the importer check asserts."
+    ]
+  }
+}

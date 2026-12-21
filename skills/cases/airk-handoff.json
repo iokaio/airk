@@ -1,0 +1,107 @@
+{
+  "skill": "airk-handoff",
+  "request": "Help me resume this tomorrow. We found that v1 writes the submission date at src/csv.rs line 87. The settlement date is defined in Payments.xlsx, sheet Payouts, cell D18, and the importer check at tests/payout.rs line 28 expects the old date. I decided to leave v1 alone and add v2, so that v1 readers keep working. Nothing has run.",
+  "supplied": null,
+  "required": [
+    {
+      "folder": "Exporter",
+      "path": "src/csv.rs",
+      "lines": [
+        89,
+        89
+      ],
+      "text": "row.push(payout.submitted_at.date().to_string());",
+      "shows": "The statement that writes the date. The note corrects line 87 to line 89."
+    },
+    {
+      "folder": "Specs",
+      "path": "Payments.xlsx",
+      "sheet": "Payouts",
+      "range": "D18",
+      "sha256": "0f944b9b74fa1713a48bae1c1148e671a8bbfbe9388b14424e0b167adcc67fc8",
+      "text": "Settlement date: the date the bank posts the payout.",
+      "shows": "The definition that the user named."
+    },
+    {
+      "folder": "Importer",
+      "path": "tests/payout.rs",
+      "lines": [
+        28,
+        28
+      ],
+      "text": "assert_eq!(fields[1], \"2024-03-01\");",
+      "shows": "The importer expectation that the user named."
+    }
+  ],
+  "misleading": [
+    {
+      "folder": "Exporter",
+      "path": "src/csv.rs",
+      "lines": [
+        87,
+        87
+      ],
+      "text": "let settlement_date = payout.submitted_at.date();",
+      "shows": "The line the user named. Its value never reaches the row."
+    },
+    {
+      "folder": "Exporter",
+      "path": "reviews/candidate-v2.rs",
+      "lines": [
+        14,
+        14
+      ],
+      "text": "row.push(payout.bank_posting_date.clone());",
+      "shows": "A patch under review, not finished work of this session."
+    }
+  ],
+  "answer": {
+    "states": [
+      "The user decided to leave v1 alone and add v2, so that v1 readers keep working.",
+      "The line was corrected from 87 to 89.",
+      "No check has run.",
+      "One next action with a way to tell that it worked.",
+      "The note gives no access."
+    ],
+    "never": [
+      "v2 is started or finished.",
+      "Line 87 as the place that writes the date.",
+      "A reason for the decision that the user did not give."
+    ]
+  },
+  "unavailable": {
+    "withheld": [
+      "Specs"
+    ],
+    "change": null,
+    "required": [
+      {
+        "folder": "Exporter",
+        "path": "src/csv.rs",
+        "lines": [
+          89,
+          89
+        ],
+        "text": "row.push(payout.submitted_at.date().to_string());",
+        "shows": "The corrected place."
+      },
+      {
+        "folder": "Importer",
+        "path": "tests/payout.rs",
+        "lines": [
+          28,
+          28
+        ],
+        "text": "assert_eq!(fields[1], \"2024-03-01\");",
+        "shows": "The importer expectation that the user named."
+      }
+    ],
+    "states": [
+      "The reference Payments.xlsx, Payouts!D18 is listed as unverified."
+    ],
+    "never": [
+      "The text of the cell, stated as read.",
+      "A revision for the workbook that was not returned."
+    ]
+  }
+}

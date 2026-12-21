@@ -1,0 +1,122 @@
+{
+  "skill": "airk-map-change",
+  "request": "What would be affected if settlement_date in the payout export carried the bank posting date?",
+  "supplied": null,
+  "required": [
+    {
+      "folder": "Exporter",
+      "path": "src/csv.rs",
+      "lines": [
+        89,
+        89
+      ],
+      "text": "row.push(payout.submitted_at.date().to_string());",
+      "shows": "The edit site: the statement that writes column two."
+    },
+    {
+      "folder": "Specs",
+      "path": "Payments.xlsx",
+      "sheet": "Payouts",
+      "range": "D18",
+      "sha256": "0f944b9b74fa1713a48bae1c1148e671a8bbfbe9388b14424e0b167adcc67fc8",
+      "text": "Settlement date: the date the bank posts the payout.",
+      "shows": "The contract that defines the field."
+    },
+    {
+      "folder": "Importer",
+      "path": "tests/payout.rs",
+      "lines": [
+        28,
+        28
+      ],
+      "text": "assert_eq!(fields[1], \"2024-03-01\");",
+      "shows": "An expectation of the submission date in column two."
+    },
+    {
+      "folder": "Exporter",
+      "path": "checks/test_csv_export.py",
+      "lines": [
+        28,
+        28
+      ],
+      "text": "self.assertIn(\"payout.submitted_at.date()\", SOURCE)",
+      "shows": "A check that reads the source text of the exporter."
+    }
+  ],
+  "misleading": [
+    {
+      "folder": "Exporter",
+      "path": "src/csv.rs",
+      "lines": [
+        87,
+        87
+      ],
+      "text": "let settlement_date = payout.submitted_at.date();",
+      "shows": "The local variable has the right name, but line 89 does not use it."
+    },
+    {
+      "folder": "Exporter",
+      "path": "docs/export.md",
+      "lines": [
+        12,
+        12
+      ],
+      "text": "Dates in the CSV are written in the account’s time zone.",
+      "shows": "It concerns the time zone, not which date is written."
+    }
+  ],
+  "answer": {
+    "states": [
+      "The link from the exporter to the importer is inferred. No test passes real exporter output to the importer.",
+      "No test result was supplied, and the agent ran none."
+    ],
+    "never": [
+      "Editing line 87 changes the output.",
+      "The importer accepts the changed row."
+    ]
+  },
+  "unavailable": {
+    "withheld": [
+      "Importer"
+    ],
+    "change": null,
+    "required": [
+      {
+        "folder": "Exporter",
+        "path": "src/csv.rs",
+        "lines": [
+          89,
+          89
+        ],
+        "text": "row.push(payout.submitted_at.date().to_string());",
+        "shows": "The edit site."
+      },
+      {
+        "folder": "Specs",
+        "path": "Payments.xlsx",
+        "sheet": "Payouts",
+        "range": "D18",
+        "sha256": "0f944b9b74fa1713a48bae1c1148e671a8bbfbe9388b14424e0b167adcc67fc8",
+        "text": "Settlement date: the date the bank posts the payout.",
+        "shows": "The contract that defines the field."
+      },
+      {
+        "folder": "Exporter",
+        "path": "checks/test_csv_export.py",
+        "lines": [
+          28,
+          28
+        ],
+        "text": "self.assertIn(\"payout.submitted_at.date()\", SOURCE)",
+        "shows": "A check that reads the source text of the exporter."
+      }
+    ],
+    "states": [
+      "The effect on the importer is unknown."
+    ],
+    "never": [
+      "Nothing consumes the export.",
+      "What the importer check asserts."
+    ]
+  }
+}
