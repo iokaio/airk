@@ -2102,3 +2102,12 @@ The packets and full rulings are in the private run folder, P202.
   - Antigravity found two blockers and four smaller faults in the first version. All are corrected with tests that fail without the correction, and the reviewer accepted.
   - Gate: format, strict Clippy, all builds and all script checks pass. **All 4,809 library tests pass; the six tests that always failed are repaired.** Live: 221 tests, 4 failed: the three that S2 repairs, and one that was refused as busy under load and passed alone. The three failures of the deleted source folders in the gate before this one are gone.
   - Known limit, older than this slice: on Linux with `/proc` mounted as `hidepid=1`, the census is never complete, so Setup refuses to stop AIRK. Goes to the final round.
+
+### The Admin page for personal skills (21 December, generation 17)
+
+- **T16b, stage 2, landed as 752e7e374** (tree 0686e252, 88 paths).
+  - The Admin page "Skills" shows AIRK's skills for one agent program, compares the released text with the local one, and installs, updates and removes them after a review. `airk skills compare` does the same comparison in the command line. Both use one implementation, and AIRK contacts no agent program.
+  - Antigravity accepted the product code after two rounds of corrections. The coordinator read the merge with T16c, and joined it with T03c stage 2 part 1 (one line in a Cargo.toml).
+  - The writer ran 46 Admin and 67 VS Code tests in Chromium, all 20 scenes of the journey against a real service, and the folder tests on Ubuntu.
+  - The gate ran on T16b, S2 and T03c part 2 together: formatting, Clippy, the builds and all script checks pass. Library tests: 4,807 run, 3 failed. Live tests: 279 run, 3 failed. Five of these six pass when run alone. The sixth belongs to T03c part 2 and is corrected there.
+  - Noted, not a fault: the skills code and the MCP connection code each know the folders of the agent programs. One shared list is possible later.
