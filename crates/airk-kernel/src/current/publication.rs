@@ -6,7 +6,7 @@ use airk_core::Snapshot;
 use airk_store::{
     WriterLock,
     current::{
-        ArtifactChange, CapturedInput, analysis::AnalysisEvidence, resources::ResourceChange,
+        ArtifactChange, CapturedInput, analysis::AnalysisEvidence, plain_writer::PlainResource,
     },
     quota::Reservation,
 };
@@ -51,7 +51,7 @@ impl Kernel {
         {
             changes.insert(path.clone(), ArtifactChange::Delete(path.clone()));
         }
-        let reference = if let Some(manifest) = &snapshot.analysis {
+        let body = if let Some(manifest) = &snapshot.analysis {
             ensure!(
                 manifest.source_hashes == airk_ingest::semantic::source_inventory(snapshot),
                 "producer inventory differs from current artifacts"
@@ -61,11 +61,7 @@ impl Kernel {
                 facts: snapshot.imported_facts.clone(),
                 relationships: snapshot.imported_relationships.clone(),
             };
-            Some(self.store.retain_current_resource_owned(
-                writer,
-                &analysis.canonical_bytes()?,
-                reservation,
-            )?)
+            Some(analysis.canonical_bytes()?)
         } else {
             None
         };
@@ -82,9 +78,9 @@ impl Kernel {
         }
         .apply_with_resources(
             &changes.into_values().collect::<Vec<_>>(),
-            &[ResourceChange {
+            vec![PlainResource {
                 key: "analysis".into(),
-                reference,
+                body,
             }],
         )?;
         Ok(result.commit.token.sequence)

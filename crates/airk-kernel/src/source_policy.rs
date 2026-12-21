@@ -16,9 +16,9 @@ use airk_core::{
 };
 use airk_store::current::{
     ArtifactChange, CurrentRead,
+    plain_writer::PlainResource,
     policy_capsule::{PolicyCapsule, PolicyRemovalPlan},
     postings::Lookup,
-    resources::ResourceChange,
 };
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -682,15 +682,13 @@ impl Kernel {
                     let mut configuration = state.configuration;
                     configuration.source_policy_digest = Some(policy.identity()?);
                     // Imported analysis can retain cross-file references.
-                    let mut resources = vec![ResourceChange {
+                    let mut resources = vec![PlainResource {
                         key: "analysis".into(),
-                        reference: None,
+                        body: None,
                     }];
                     if let Some(change) = crate::current::progress::trim_work_resource(
                         &read,
                         &self.store,
-                        writer,
-                        &reservation,
                         state
                             .counts
                             .files
@@ -709,7 +707,7 @@ impl Kernel {
                             reservation: &reservation,
                             configuration: Some(&configuration),
                         }
-                        .apply_with_resources(&changes, &resources)
+                        .apply_with_resources(&changes, resources)
                     };
                     let committed = if restricts || removed_artifacts > 0 {
                         self.store.with_current_reader_exclusion(writer, publish)?

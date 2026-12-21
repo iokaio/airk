@@ -22,8 +22,7 @@ use airk_store::{
     current::{
         ArtifactChange, CapturedInput, CurrentScope,
         collection::CollectionConfiguration,
-        plain_writer::{CapturedPayload, PlainRead, PlainStage},
-        resources::ResourceChange,
+        plain_writer::{CapturedPayload, PlainRead, PlainResource, PlainStage},
     },
     quota::Quota,
     service::collection::integrity::MAX_RECENT_PATHS,
@@ -83,6 +82,8 @@ pub(crate) enum Step {
     Staged,
     /// Every source has been read. The roots are not yet checked again.
     Scanned,
+    /// The last batch has every body that it will write. None is staged.
+    Publishing,
     /// Every batch is staged. Only the commit is left.
     Committing,
     /// The scan found nothing to publish and is about to record its check.
@@ -330,25 +331,20 @@ impl ProgressiveBase<'_> {
         Ok(())
     }
 
-    fn resources(&self, scan_work: &progress::ScanWork) -> Result<Vec<ResourceChange>> {
-        let reservation = self
-            .kernel
-            .publication_reservation_with_limit(MAX_INDEX_RESERVATION_BYTES)?;
-        let store = &self.kernel.store;
-        let resources = vec![
-            scan_work.resource_change(store, self.writer, &reservation)?,
-            ResourceChange {
+    fn resources(scan_work: &progress::ScanWork) -> Result<Vec<PlainResource>> {
+        Ok(vec![
+            scan_work.resource()?,
+            PlainResource {
                 key: "analysis".into(),
-                reference: None,
+                body: None,
             },
-        ];
-        Ok(resources)
+        ])
     }
 
     fn publish(
         &mut self,
         changes: Vec<ArtifactChange>,
-        resources: &[ResourceChange],
+        resources: Vec<PlainResource>,
         options: FinalBatch<'_>,
     ) -> Result<super::CurrentUpdateResult> {
         let reservation = self
@@ -444,13 +440,13 @@ impl ProgressiveBase<'_> {
         let publication_started = std::time::Instant::now();
         let mut next_scan_work = self.scan_work.clone();
         next_scan_work.advanced(self.processed, self.committed + self.batch.len() as u64)?;
-        let resources = self.resources(&next_scan_work)?;
+        let resources = Self::resources(&next_scan_work)?;
         let changes = std::mem::take(&mut self.batch)
             .into_values()
             .collect::<Vec<_>>();
         let count = changes.len() as u64;
         let result = self
-            .publish(changes, &resources, FinalBatch::default())
+            .publish(changes, resources, FinalBatch::default())
             .context("publish progressive base batch")?;
         self.committed += count;
         self.batch_bytes = 0;
@@ -505,12 +501,7 @@ impl ProgressiveBase<'_> {
             reservation: &reservation,
             configuration: None,
         }
-        .apply_with_resources(
-            &[],
-            &[self
-                .scan_work
-                .resource_change(&self.kernel.store, self.writer, &reservation)?],
-        )?;
+        .apply_with_resources(&[], vec![self.scan_work.resource()?])?;
         Ok(())
     }
 }
@@ -720,32 +711,25 @@ impl Kernel {
     /// final batch's transaction, with its reconciliation record. An imported
     /// analysis stays while `examinations` are all that changed.
     fn final_resources(
-        &self,
-        writer: &WriterLock,
-        reservation: &airk_store::quota::Reservation,
         scan_work: Option<&progress::ScanWork>,
         keep_analysis: bool,
         examinations: std::collections::BTreeMap<String, Option<Vec<u8>>>,
-    ) -> Result<Vec<ResourceChange>> {
+    ) -> Result<Vec<PlainResource>> {
         let mut resources = Vec::new();
         if !keep_analysis {
-            resources.push(ResourceChange {
+            resources.push(PlainResource {
                 key: "analysis".into(),
-                reference: None,
+                body: None,
             });
         }
         if let Some(work) = scan_work {
-            resources.push(work.resource_change(&self.store, writer, reservation)?);
+            resources.push(work.resource()?);
         }
-        for (key, body) in examinations {
-            let reference = body
-                .map(|body| {
-                    self.store
-                        .retain_current_resource_owned(writer, &body, reservation)
-                })
-                .transpose()?;
-            resources.push(ResourceChange { key, reference });
-        }
+        resources.extend(
+            examinations
+                .into_iter()
+                .map(|(key, body)| PlainResource { key, body }),
+        );
         Ok(resources)
     }
 
@@ -876,7 +860,9 @@ impl Kernel {
         let capture_free = self
             .reservation_headroom(&quota)
             .context(Stage("quota_inventory"))?;
-        let reservation = quota
+        // Held until the scan ends, so that its captures and batches share what
+        // the collection may still use.
+        let _capture = quota
             .reserve_available(
                 &self.collection,
                 (capture_free / 2).min(MAX_INDEX_RESERVATION_BYTES),
@@ -1067,9 +1053,9 @@ impl Kernel {
             }),
         };
         if publish_scan_start {
-            let resources = [progressive.resources(&progressive.scan_work)?[0].clone()];
+            let resources = vec![progressive.scan_work.resource()?];
             progressive
-                .publish(vec![], &resources, FinalBatch::default())
+                .publish(vec![], resources, FinalBatch::default())
                 .context("publish progressive scan start")?;
         }
         let mut reusable = std::collections::BTreeMap::new();
@@ -1334,18 +1320,14 @@ impl Kernel {
             || final_scan_work.is_some()
             || recount;
         if republished || !examinations.is_empty() {
-            let resources = self.final_resources(
-                &writer,
-                &reservation,
-                final_scan_work.as_ref(),
-                !republished,
-                examinations,
-            )?;
+            let resources =
+                Self::final_resources(final_scan_work.as_ref(), !republished, examinations)?;
+            reach(Step::Publishing)?;
             let apply_stage = airk_core::stage_timing::scope("index.final_apply");
             let result = progressive
                 .publish(
                     changes.into_values().collect(),
-                    &resources,
+                    resources,
                     FinalBatch {
                         moves: Some(&moves),
                         recount,

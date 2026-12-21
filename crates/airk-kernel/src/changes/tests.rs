@@ -38,6 +38,7 @@ use std::{
 };
 
 mod examinations;
+mod resource_bodies;
 
 struct Folder {
     _directory: tempfile::TempDir,
@@ -977,6 +978,7 @@ fn an_explicit_refresh_becomes_visible_in_one_step() -> Result<()> {
             Step::Staged,
             Step::Scanned,
             Step::Identifying,
+            Step::Publishing,
             Step::Committing
         ]
     );

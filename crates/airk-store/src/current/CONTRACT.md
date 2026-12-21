@@ -146,6 +146,8 @@ no selection, so a caller checks its own authority before it shows a path.
   the same transaction, writes or deletes a key of either family. The plain
   writer validates the key and the body and refuses both otherwise. A partial,
   path-scoped or failed scan therefore leaves the previous resources in place.
+  Each publication is given its own bodies as values (`PlainResource`), so equal
+  bodies of two roots, two folders or two attempts never depend on each other.
   `source_examination::changes` lists what a complete scan must write or delete
   so that exactly its examined roots remain, and nothing when they already do.
 - **Readers.** A resource describes the sources of the reconciliation that

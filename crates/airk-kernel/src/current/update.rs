@@ -91,13 +91,13 @@ impl CurrentUpdater<'_> {
         changes: &[ArtifactChange],
         observer: &mut dyn FnMut(CurrentUpdateStage),
     ) -> Result<CurrentUpdateResult> {
-        self.apply_plain(changes, &[], PlainOptions::default(), observer)
+        self.apply_plain(changes, vec![], PlainOptions::default(), observer)
     }
 
     pub fn apply_with_resources(
         &self,
         changes: &[ArtifactChange],
-        resources: &[airk_store::current::resources::ResourceChange],
+        resources: Vec<PlainResource>,
     ) -> Result<CurrentUpdateResult> {
         self.apply_plain(changes, resources, PlainOptions::default(), &mut |_| {})
     }
@@ -106,7 +106,7 @@ impl CurrentUpdater<'_> {
     pub(crate) fn apply_scanned(
         &self,
         changes: &[ArtifactChange],
-        resources: &[airk_store::current::resources::ResourceChange],
+        resources: Vec<PlainResource>,
         options: PlainOptions<'_>,
     ) -> Result<CurrentUpdateResult> {
         self.apply_plain(changes, resources, options, &mut |_| {})
@@ -115,7 +115,7 @@ impl CurrentUpdater<'_> {
     fn apply_plain(
         &self,
         changes: &[ArtifactChange],
-        resources: &[airk_store::current::resources::ResourceChange],
+        resources: Vec<PlainResource>,
         mut options: PlainOptions<'_>,
         observer: &mut dyn FnMut(CurrentUpdateStage),
     ) -> Result<CurrentUpdateResult> {
@@ -193,7 +193,7 @@ impl CurrentUpdater<'_> {
         &self,
         read: &PlainRead,
         changes: &[ArtifactChange],
-        resources: &[airk_store::current::resources::ResourceChange],
+        resources: Vec<PlainResource>,
         options: &mut PlainOptions<'_>,
     ) -> Result<(Vec<PlainChange>, Vec<PlainResource>)> {
         ensure!(
@@ -270,45 +270,42 @@ impl CurrentUpdater<'_> {
     pub(super) fn plain_resources(
         &self,
         read: &PlainRead,
-        resources: &[airk_store::current::resources::ResourceChange],
+        resources: Vec<PlainResource>,
         changes: &[ArtifactChange],
         next: u64,
     ) -> Result<Vec<PlainResource>> {
         let control_key = airk_core::source_control::CONTROL_BASELINE_RESOURCE;
         let mut keys = std::collections::BTreeSet::new();
         let mut plain = Vec::with_capacity(resources.len() + 1);
-        for resource in resources {
+        for PlainResource { key, body } in resources {
             ensure!(
-                airk_store::current::resources::is_known(&resource.key)
-                    && keys.insert(resource.key.as_str()),
+                airk_store::current::resources::is_known(&key) && keys.insert(key.clone()),
                 "unknown or duplicate current resource"
             );
-            if resource.key == "embedding-cache" {
+            ensure!(
+                body.as_ref().is_none_or(|body| {
+                    body.len() <= airk_store::current::resources::MAX_RESOURCE_BYTES
+                }),
+                "current resource exceeds byte budget"
+            );
+            if key == "embedding-cache" {
                 continue;
             }
-            let body = resource
-                .reference
-                .as_ref()
-                .map(|reference| self.store.take_current_resource(reference))
-                .transpose()?;
-            let body = if resource.key == control_key {
+            let body = if key == control_key {
                 body.map(|bytes| self.bind_control(&bytes, next))
                     .transpose()?
             } else {
                 body
             };
-            plain.push(PlainResource {
-                key: resource.key.clone(),
-                body,
-            });
+            plain.push(PlainResource { key, body });
         }
         if !keys.contains(control_key) {
             let pure_semantic = changes.is_empty()
                 && self.configuration.is_none()
-                && !resources.is_empty()
-                && resources.iter().all(|resource| {
+                && !keys.is_empty()
+                && keys.iter().all(|key| {
                     matches!(
-                        resource.key.as_str(),
+                        key.as_str(),
                         "semantic-work" | "semantic-policy" | "embedding-cache"
                     )
                 });

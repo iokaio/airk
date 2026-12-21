@@ -941,43 +941,42 @@ fn integrity_relative_census_open_refuses_symlink_traversal() -> Result<()> {
 fn plain_resource_staging_leaves_census_and_publication_intact_until_commit() -> Result<()> {
     let (_temporary, collection, _registry, _bound, _lease, store, scope) = integrity_fixture()?;
     let writer = store.lock()?;
-    let initial = writer.census_mutation_epoch();
     assert!(store.lock().is_err());
     let other = FileStore::new(collection.slot(Incarnation::from_bytes([63; 16])));
     assert!(
         other.lock().is_err(),
         "physical slots share the collection writer lock"
     );
-    let quota = Quota::open_service(Path::new(&collection.owner.data_root))?;
-    let reservation = quota.reserve(&scope.collection, 1 << 20)?;
     let before = store.current_read(&scope)?;
     let payload = b"owned resource fixture";
-    assert!(before.resource(&store, "scan-work")?.is_none());
-    let reference = store.retain_current_resource_owned(&writer, payload, &reservation)?;
+    let mut stage = store.plain_stage(&writer)?;
+    let initial = writer.census_mutation_epoch();
+    stage.publish(
+        PlainPublication {
+            changes: vec![],
+            resources: vec![PlainResource {
+                key: "scan-work".into(),
+                body: Some(payload.to_vec()),
+            }],
+            configuration: None,
+            recount: false,
+        },
+        None,
+        &Default::default(),
+    )?;
     assert_eq!(writer.census_mutation_epoch(), initial);
-    assert!(
-        store
-            .current_read(&scope)?
-            .resource(&store, "scan-work")?
-            .is_none()
-    );
-    assert!(!store.directory().join("current-resources").try_exists()?);
-    let commit = store.plain_writer(&writer)?.publish(PlainPublication {
-        changes: vec![],
-        resources: vec![PlainResource {
-            key: "scan-work".into(),
-            body: Some(store.take_current_resource(&reference)?),
-        }],
-        configuration: None,
-        recount: false,
-    })?;
+    let during = store.current_read(&scope)?;
+    assert_eq!(during.token()?, before.token()?);
+    assert!(during.resource(&store, "scan-work")?.is_none());
+    let token = stage.commit()?;
     let after = store.current_read(&scope)?;
-    assert_eq!(after.token()?, commit.token);
+    assert_eq!(after.token()?, token);
     assert_eq!(
         after.resource(&store, "scan-work")?.as_deref(),
         Some(payload.as_slice())
     );
     assert!(before.resource(&store, "scan-work")?.is_none());
+    assert!(!store.directory().join("current-resources").try_exists()?);
     Ok(())
 }
 

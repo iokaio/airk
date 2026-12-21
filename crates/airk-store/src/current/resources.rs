@@ -22,13 +22,6 @@ pub(crate) fn authenticated_decode_error(error: anyhow::Error) -> anyhow::Error 
 }
 
 pub const MAX_RESOURCE_BYTES: usize = 256 << 20;
-/// Bound of bodies staged for the next plain publication, per process.
-const MAX_STAGED_BYTES: usize = 512 << 20;
-/// Resource bodies staged by producers, by reference digest. Keyed by the
-/// content digest, so concurrent collections cannot observe another body.
-static STAGED: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<Sha256Digest, Vec<u8>>>,
-> = std::sync::LazyLock::new(Default::default);
 pub const KEYS: [&str; 8] = [
     "legacy-adoption",
     "analysis",
@@ -221,59 +214,6 @@ impl FileStore {
         }
         Ok(())
     }
-    /// Writer-owned producer seam. The plain index stores resource bodies in
-    /// its batch: the body is staged in memory under its reference (no file)
-    /// until the writer's next publication takes it.
-    pub fn retain_current_resource_owned(
-        &self,
-        writer: &crate::WriterLock,
-        bytes: &[u8],
-        _reservation: &Reservation,
-    ) -> Result<ResourceReference> {
-        super::gate::check_writer(self, writer)?;
-        ensure!(
-            bytes.len() <= MAX_RESOURCE_BYTES,
-            "current resource exceeds byte budget"
-        );
-        let reference = ResourceReference {
-            digest: framed_digest(b"current-resource/1", &[bytes]),
-            bytes: bytes.len(),
-            encoding: None,
-            projection: None,
-        };
-        let mut staged = STAGED
-            .lock()
-            .map_err(|_| anyhow::anyhow!("staged resources poisoned"))?;
-        let total: usize = staged.values().map(Vec::len).sum();
-        if total.saturating_add(bytes.len()) > MAX_STAGED_BYTES {
-            // Bodies prepared but never published; a publication that needs
-            // one of them fails visibly instead of reading a stale body.
-            staged.clear();
-        }
-        staged.insert(reference.digest, bytes.to_vec());
-        Ok(reference)
-    }
-
-    /// The body of a resource reference for a publication: a staged body if
-    /// the producer staged it (taken once), else the retained resource file.
-    pub fn take_current_resource(&self, reference: &ResourceReference) -> Result<Vec<u8>> {
-        let staged = STAGED
-            .lock()
-            .map_err(|_| anyhow::anyhow!("staged resources poisoned"))?
-            .remove(&reference.digest);
-        match staged {
-            Some(bytes) => {
-                ensure!(
-                    bytes.len() == reference.bytes
-                        && framed_digest(b"current-resource/1", &[&bytes]) == reference.digest,
-                    "staged current resource differs from its reference"
-                );
-                Ok(bytes)
-            }
-            None => self.read_current_resource(reference),
-        }
-    }
-
     pub fn retain_current_resource(
         &self,
         bytes: &[u8],
