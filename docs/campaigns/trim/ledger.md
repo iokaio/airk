@@ -1944,3 +1944,12 @@ The packets and full rulings are in the private run folder, P202.
 - **The freshness fix in VS Code pages:** T13's writer repeated the live step. 60 refreshes on the page and 60 runs of `airk search --refresh` gave no answer without freshness and no refused read. The old build at the same time had 14 of 30 without freshness at the command. The journey passed 5 of 5 times.
 - **T16b, CLI part:** Sol asked for three corrections, all accepted: visible escapes in what a person reviews, a line for each outcome below the exact folder, and no `--service-runtime-dir` for commands that use the records of the installed AIRK.
 - **T15, order of removal:** its first stage closes the old public tools on every agent route. The native `airk_*` tools, `ToolsCall` and the old tool server go in its second part, after T03c has removed their last callers.
+
+### `airk skills` landed (21 December, generation 14)
+
+- **T16b, CLI part, landed as 309d74bbe** (t16b-cli-r1, tree df4aa138, 43 files): `airk skills list, show, guide, install, update, remove`. `airk editor agents skills`, its journal and `restore` are gone.
+  - Sol asked for three corrections, and the coordinator read them. The workspace gate, 592 of 593 selected tests and the live command tests pass on Windows on that tree. The writer's skills tests pass on Linux too. macOS is not compiled.
+  - The one failure is known: the survey of named commands finds `airk open --path` in `airk-https/src/admin_plane/access.rs`. T12 replaces that line.
+  - Until T12 and T13 land, the old agent pages of Admin and VS Code refuse actions on skills. The `rk` launcher of the ZIP refuses `skills`, which goes to T16c.
+- **T11, stage 1,** the native side of Map change, verify, references and outlines, is frozen, and two Sols read it. Ruled: when a new file stands at a cited place and the index does not hold it yet, `verify` says `unchecked`, because nobody has decided that this file may be read.
+- **Session map** (contract row 23): its removal is frozen and with Sol.
