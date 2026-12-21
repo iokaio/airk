@@ -207,7 +207,9 @@ class ContainerCheckTests(unittest.TestCase):
         assert smoke.catalog_snapshot(native, scope)["memberships"][0]["value"] == scope["membership"]
         names = [next(iter(call)) if isinstance(call, dict) else call for call in native.calls]
         self.assertEqual(names.count("catalog_index_setup_apply"), 1)
-        self.assertEqual(names.count("catalog_apply"), 3)
+        applied = [call["catalog_apply"]["request"]["operation"]["operation"] for call in native.calls
+                   if isinstance(call, dict) and "catalog_apply" in call]
+        self.assertEqual(applied, ["create_group", "create_grant"])
         self.assertNotIn("register", names)
         self.assertEqual(scope["selection"]["index_ids"], ["idx_" + "a" * 32])
         self.assertEqual(scope["registration"]["data_root"], "/data/indexes/project-a")

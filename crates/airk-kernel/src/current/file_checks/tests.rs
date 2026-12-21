@@ -400,14 +400,19 @@ fn finished<'a>(
 
 #[test]
 fn a_complete_check_replaces_the_record_and_writes_changed_refusals_only() {
-    let stored = stored(record(Some(100), None));
+    let stored = stored(FileChecks {
+        checked_unix_ms: Some(90),
+        ..record(Some(100), None)
+    });
+    // It left five files unopened, so the clock is still measured against the
+    // start of the earlier check.
     let scan = checked(1);
     let written = observed(finished(&scan, &stored, true, true));
     assert_eq!(
         written.checks,
         Some(FileChecks {
             due_unix_ms: Some(77),
-            checked_unix_ms: Some(500),
+            checked_unix_ms: Some(90),
             ..record(Some(100), None)
         }),
         "a check that could skip keeps the date of the last full read"
@@ -434,7 +439,10 @@ fn a_complete_check_replaces_the_record_and_writes_changed_refusals_only() {
     assert!(written.produced);
     // Without skipping, or under other inputs, it is a full read.
     for (skipping, inputs) in [(false, 1), (true, 2)] {
-        let scan = checked(inputs);
+        let scan = CheckedFiles {
+            unopened_files: 0,
+            ..checked(inputs)
+        };
         let full = observed(finished(&scan, &stored, true, skipping))
             .checks
             .expect("record");
@@ -452,12 +460,16 @@ fn a_complete_check_replaces_the_record_and_writes_changed_refusals_only() {
 
 #[test]
 fn a_clock_set_back_during_the_check_leaves_no_full_read_standing() {
-    let stored = stored(record(Some(100), None));
-    let scan = CheckedFiles {
-        clock_stepped: true,
-        ..checked(1)
-    };
-    for skipping in [false, true] {
+    let stored = stored(FileChecks {
+        checked_unix_ms: Some(90),
+        ..record(Some(100), None)
+    });
+    for (skipping, unopened_files) in [(false, 0), (true, 5)] {
+        let scan = CheckedFiles {
+            clock_stepped: true,
+            unopened_files,
+            ..checked(1)
+        };
         let record = observed(finished(&scan, &stored, true, skipping))
             .checks
             .expect("record");
@@ -467,7 +479,7 @@ fn a_clock_set_back_during_the_check_leaves_no_full_read_standing() {
                 record.due_unix_ms,
                 record.checked_unix_ms
             ),
-            (None, None, Some(500)),
+            (None, None, None),
             "the next check reads every file"
         );
         assert!(daily(600, Some(&record), SCHEDULE).read_all);

@@ -253,6 +253,13 @@ fn management_usage_preserves_reports_and_refusals_over_http_i2_and_cli() -> Res
     if !PEER_PROOF {
         return service.shutdown_reviewed();
     }
+    // The first index run of the new folder creates its usage ledger. Reports
+    // taken before and after that differ, so compare them once it has ended.
+    service.settle_reviewed_index(
+        source.path(),
+        data.path(),
+        std::time::Instant::now() + Duration::from_secs(90),
+    )?;
     let (code, url, stderr) = admin_url(&service.control);
     assert_eq!(code, 0, "{stderr}");
     let port = bookmark_port(&url);
