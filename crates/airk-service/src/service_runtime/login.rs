@@ -4,12 +4,16 @@
 //! the same `ServiceManager::for_installation` identity and effects the
 //! installer uses). macOS reuses the bundle-scoped SMAppService adapter; Linux
 //! answers `supported: false` on this service-facing management surface. Blocking.
-use airk_core::storage_admin::{LoginStartupAction, LoginStartupStatus, STORAGE_SCHEMA};
+use airk_core::{
+    service::ControlResponse,
+    storage_admin::{LoginStartupAction, LoginStartupStatus, STORAGE_SCHEMA},
+};
 use anyhow::{Result, bail};
 use std::path::Path;
 
 /// Failure code when an error carries none.
 pub(super) const UNAVAILABLE: &str = "login_startup_unavailable";
+const UNSUPPORTED: &str = "login_startup_unsupported";
 
 /// Pure: the answer on a platform the service cannot manage.
 fn unsupported() -> LoginStartupStatus {
@@ -19,9 +23,34 @@ fn unsupported() -> LoginStartupStatus {
         registered: false,
         command: None,
         detail: Some(
-            "login startup is managed on Windows and macOS in this build; start the service with `airk service start`"
+            "AIRK does not manage sign-in startup on Linux. Use --login-startup during a fresh installation."
                 .into(),
         ),
+    }
+}
+
+/// The portable AIRK leaves nothing on the computer outside its folder, so it
+/// has no registration to read or change.
+pub(super) fn portable(action: LoginStartupAction) -> ControlResponse {
+    match action {
+        LoginStartupAction::Status => ControlResponse::LoginStartup {
+            login: LoginStartupStatus {
+                detail: Some("the portable AIRK starts only when you start it".into()),
+                ..unsupported()
+            },
+        },
+        LoginStartupAction::Install | LoginStartupAction::Uninstall => ControlResponse::Failure {
+            code: UNSUPPORTED.into(),
+        },
+    }
+}
+
+fn unsupported_action(action: LoginStartupAction) -> Result<LoginStartupStatus> {
+    match action {
+        LoginStartupAction::Status => Ok(unsupported()),
+        LoginStartupAction::Install | LoginStartupAction::Uninstall => {
+            bail!("{UNSUPPORTED}: AIRK does not manage sign-in startup here")
+        }
     }
 }
 
@@ -62,7 +91,7 @@ pub(super) fn login_startup(
     control: &Path,
 ) -> Result<LoginStartupStatus> {
     if !cfg!(any(windows, target_os = "macos")) {
-        return Ok(unsupported());
+        return unsupported_action(action);
     }
     let Some(target) = crate::setup_role::login_target(control)? else {
         return not_installed(action);
@@ -122,16 +151,26 @@ mod tests {
         assert!(crate::setup_role::login_uninstall_allowed(None));
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
-    fn other_platforms_answer_unsupported_for_every_action() -> Result<()> {
-        let control = Path::new("/nonexistent/airk-state");
-        for action in [
-            LoginStartupAction::Status,
-            LoginStartupAction::Install,
-            LoginStartupAction::Uninstall,
-        ] {
-            assert_eq!(login_startup(action, control)?, unsupported());
+    fn unsupported_hosts_only_answer_status() -> Result<()> {
+        assert_eq!(
+            unsupported_action(LoginStartupAction::Status)?,
+            unsupported()
+        );
+        assert!(matches!(
+            portable(LoginStartupAction::Status),
+            ControlResponse::LoginStartup { login } if !login.supported
+        ));
+        for action in [LoginStartupAction::Install, LoginStartupAction::Uninstall] {
+            let error = unsupported_action(action).unwrap_err();
+            assert_eq!(
+                super::super::storage::failure_code(&error, UNAVAILABLE),
+                UNSUPPORTED
+            );
+            assert!(matches!(
+                portable(action),
+                ControlResponse::Failure { code } if code == UNSUPPORTED
+            ));
         }
         Ok(())
     }

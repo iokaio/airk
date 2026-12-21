@@ -130,6 +130,9 @@ impl Owner {
         let checkpoint = state.checkpoint.clone();
         let admit: airk_https::http_gateway::AdmitRequest =
             Arc::new(move || Ok(Arc::new(checkpoint.admit()?)));
+        let checkpoint = state.checkpoint.clone();
+        let connect: airk_https::http_gateway::AdmitRequest =
+            Arc::new(move || Ok(Arc::new(checkpoint.connect()?)));
         let gateway = airk_https::http_gateway::Gateway::new(
             &descriptor,
             validate,
@@ -137,6 +140,7 @@ impl Owner {
                 closed,
                 gate,
                 admit,
+                connect,
                 settle: state.supervisor.read_settlement_requester(),
                 delivery_guard_factory: super::read_delivery::factory(state),
             },

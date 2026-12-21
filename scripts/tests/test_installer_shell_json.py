@@ -384,6 +384,40 @@ class ShellFinish(unittest.TestCase):
                     self.assertEqual(result.stdout, expected)
                     self.assertEqual(result.stderr, "")
 
+    def test_a_service_that_the_user_stopped_is_not_shown_as_started(self):
+        finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
+        native = (
+            '#!/bin/sh\nset -eu\n'
+            '[ "$1" = __airk_role ] && [ "$2" = setup ] && [ "$3" = --operation ]\n'
+            'if [ "$KEPT_STOP" = yes ]; then\n'
+            '    printf "%s\\n" "AIRK Service stays stopped, as you chose." > "${4%/*}/stays-stopped.txt"\n'
+            '    printf "%s\\n" "AIRK Service stays stopped, as you chose." >&2\n'
+            'fi\n'
+        )
+        for wrapper in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
+            for kept in ("yes", "no"):
+                with self.subTest(wrapper=wrapper, kept=kept), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    image = root / "setup.sh"
+                    image.write_text(native, encoding="utf-8", newline="\n")
+                    image.chmod(0o700)
+                    script = (
+                        'set -eu\nfolder=$1\nKEPT_STOP=$2\nexport KEPT_STOP\n'
+                        'work="$folder/first"\nmkdir "$work"\n'
+                        'operation="$folder/operation.json"\n: > "$operation"\nsetup_kind=upgrade\n'
+                        + function(wrapper_source(wrapper), "run_setup") + "\n" + finish
+                        + '\nrun_setup "$folder/setup.sh"\n'
+                        'airk_finish 1.9.1 /nowhere/airk "" /bin true upgrade retain_trim\n'
+                        'work="$folder/resumed"\nmkdir "$work"\n'
+                        'airk_finish 1.9.1 /nowhere/airk "" /bin true upgrade retain_trim\n'
+                    )
+                    result = subprocess.run(
+                        [installer_shell(self, wrapper), "-s", "--", root.as_posix(), kept],
+                        input=script, capture_output=True, text=True, check=True, timeout=10,
+                    )
+                    expected = 2 if kept == "yes" else 0
+                    self.assertEqual(result.stdout.count("First run '/nowhere/airk' service start"), expected)
+
     def test_shared_quoting_finds_sed_on_a_bin_only_path(self):
         finish = (ROOT / "installers/unix-finish.sh.in").read_text(encoding="utf-8")
         shell = installer_shell(self, "installers/linux/install.sh.in")

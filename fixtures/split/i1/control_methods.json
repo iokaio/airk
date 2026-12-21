@@ -1029,6 +1029,54 @@
       ]
     },
     {
+      "variant": "keep_running",
+      "method": "T16c",
+      "methods": [
+        {
+          "name": "read",
+          "bytes": "{\"keep_running\":{}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        },
+        {
+          "name": "turn_off",
+          "bytes": "{\"keep_running\":{\"change\":{\"from\":true,\"to\":false}}}",
+          "request_frame_budget": 65536,
+          "response_frame_budget": 65536
+        }
+      ],
+      "rejected_methods": [
+        {
+          "name": "without_the_value_seen",
+          "bytes": "{\"keep_running\":{\"change\":{\"to\":false}}}"
+        },
+        {
+          "name": "extra_field",
+          "bytes": "{\"keep_running\":{\"stop\":true}}"
+        }
+      ],
+      "responses": [
+        {
+          "name": "on",
+          "bytes": "{\"status\":\"keep_running\",\"keep_running\":true,\"needed_by\":[]}"
+        },
+        {
+          "name": "off_and_needed",
+          "bytes": "{\"status\":\"keep_running\",\"keep_running\":false,\"needed_by\":[\"watched_folders\",\"work\",\"browser_session\"]}"
+        }
+      ],
+      "rejected_responses": [
+        {
+          "name": "unknown_need",
+          "bytes": "{\"status\":\"keep_running\",\"keep_running\":false,\"needed_by\":[\"agent\"]}"
+        },
+        {
+          "name": "without_needs",
+          "bytes": "{\"status\":\"keep_running\",\"keep_running\":true}"
+        }
+      ]
+    },
+    {
       "variant": "folder_browse",
       "method": "M24",
       "methods": [

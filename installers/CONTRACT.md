@@ -116,7 +116,8 @@ selects its own verified native pair, the archive's private storage and the
 explicit service entry. The archive records no managed registration and the
 launcher makes no permanent PATH, shortcut, login or editor changes. Use the
 same launcher with `doctor` to inspect the selected copy and `service stop`
-to stop it before moving or retiring the folder. Approve source folders in the
+to stop it before moving or retiring the folder. `skills list`, `skills show`
+and `skills guide` read the catalog that the program carries. Approve source folders in the
 native review after startup.
 
 Verification uses the existing C7 metadata, outer payload inventory and
@@ -161,7 +162,7 @@ use its retained original request only through the predecessor workflow.
 Native NTFS admission refuses extra alternate streams. Wrappers do not
 implicitly strip streams or unblock files.
 
-All wrappers require both empty native location-problem and blocker lists before preparation/placement. Headless macOS explicitly skips login startup; the service starts once, and startup after a later login remains an explicit supported/manual action. Fresh Windows and Linux installs keep their user-level login startup defaults without requesting OS consent. Optional native startup support is not inferred from a placed app bundle.
+All wrappers require both empty native location-problem and blocker lists before preparation/placement. A new installation starts the service once and does not register startup at sign-in. `--login-startup` on Linux, and on macOS with somebody present, registers it; on Windows and macOS `airk service settings --login on` does it later. A repair or an update keeps the choice of the installation it works on, whatever the wrapper asks. If the user had stopped AIRK, a repair or an update leaves it stopped, says so and succeeds. Optional native startup support is not inferred from a placed app bundle.
 
 ## Workbench installation boundary
 

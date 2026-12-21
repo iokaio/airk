@@ -7653,6 +7653,112 @@ async fn check_interrupted_inno_starting_state() -> Result<()> {
     journey.finish().await
 }
 
+/// Save a Stop in this state, as `airk service stop` does, or clear it, as
+/// `airk service start` does.
+fn save_stop(state: &Path, stopped: bool) -> Result<()> {
+    use airk_core::service_lifecycle::{LifecycleAction, LifecyclePhase, LifecycleRequest};
+    use airk_store::service::registry::ServiceRegistry;
+    let instance = Incarnation::from_bytes([0x5a; 16]);
+    let mut registry = ServiceRegistry::open(state, instance)?;
+    if !stopped {
+        return registry.clear_service_stop();
+    }
+    let (namespace, epoch) = registry.request_epoch()?;
+    let request = LifecycleRequest {
+        caller: Incarnation::from_bytes([0x5c; 16]),
+        key: airk_core::service::RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([0x5b; 16]),
+        },
+        action: LifecycleAction::Stop,
+        expected_instance: instance,
+        runtime: Sha256Digest::from_bytes([0x5d; 32]),
+        manager: false,
+    };
+    let record = registry.begin_lifecycle(&request)?;
+    registry.advance_lifecycle(&record, LifecyclePhase::Complete)?;
+    ensure!(registry.service_explicitly_stopped()?, "no saved Stop");
+    Ok(())
+}
+
+/// Setup keeps a saved Stop: it starts nothing, and that is a success.
+#[tokio::test]
+async fn setup_keeps_a_saved_stop() -> Result<()> {
+    let starts = || PLATFORM.with_borrow(|p| p.as_ref().unwrap().starts.get());
+    let started = |receipt: &SetupReceipt| -> Vec<String> {
+        receipt
+            .steps
+            .iter()
+            .filter(|step| matches!(step.phase, SetupPhase::Started | SetupPhase::Healthy))
+            .map(|step| step.outcome.clone())
+            .collect()
+    };
+    let note = |journey: &Journey| {
+        fs::read_to_string(journey.request.with_file_name("stays-stopped.txt")).ok()
+    };
+    // Resume before and after the marker has been written. If the user
+    // clears Stop before resuming, Setup starts AIRK and removes the marker.
+    for (interrupted, starts_it, marker_written) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let journey = Journey::new("1.8.216", OperationKind::Upgrade, &[], &[])?;
+        let state = PathBuf::from(&journey.operation.locations.state);
+        save_stop(&state, true)?;
+        journey.prepare("upgrade").await?;
+        journey.place()?;
+        if interrupted {
+            arm_interruption("started");
+            let error = journey.run(SetupMode::Complete).await.unwrap_err();
+            assert!(format!("{error:#}").contains("fixture interrupted after started"));
+            let receipt = journey.receipt()?;
+            assert!(!receipt.closed);
+            assert_eq!(started(&receipt), ["stays_stopped"]);
+            assert_eq!(note(&journey), None);
+        }
+        if marker_written {
+            // Simulate a process exit during Close, after the marker reaches
+            // disk and before the receipt is saved. A returned error instead
+            // closes the receipt with a failure.
+            let custody =
+                airk_process::directory::OpenedDirectory::open(journey.request.parent().unwrap())?;
+            airk_ipc::private_record::write_private_at(
+                &custody,
+                super::STAYS_STOPPED_FILE,
+                b"AIRK Service stays stopped, as you chose.",
+                512,
+                false,
+            )?;
+            assert_eq!(
+                note(&journey).as_deref(),
+                Some("AIRK Service stays stopped, as you chose.")
+            );
+        }
+        if starts_it {
+            save_stop(&state, false)?;
+        }
+        journey.run(SetupMode::Complete).await?;
+        journey.run(SetupMode::SealInno).await?;
+        let receipt = journey.receipt()?;
+        assert!(receipt.closed && receipt.failure.is_none());
+        assert_eq!(receipt.stays_stopped(), !starts_it);
+        assert_eq!(receipt.reached(SetupPhase::Healthy), starts_it);
+        assert_eq!(starts(), usize::from(starts_it));
+        assert_eq!(
+            note(&journey).as_deref(),
+            (!starts_it).then_some("AIRK Service stays stopped, as you chose.")
+        );
+        assert_eq!(effects::saved_stop(&state), !starts_it);
+        let (owner, _) =
+            transaction::read_active(&journey.fixture.pointer)?.context("settled owner missing")?;
+        assert_eq!(owner.stage, Stage::Settled);
+    }
+    Ok(())
+}
+
 async fn check_closed_setup_before_settlement() -> Result<()> {
     let journey = Journey::new("1.8.216", OperationKind::Upgrade, &[], &[])?;
     journey.prepare("upgrade").await?;

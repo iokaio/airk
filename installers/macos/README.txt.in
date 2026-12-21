@@ -28,12 +28,15 @@ command it prints.
   Cache           ~/Library/Caches/AIRK/service
   Logs            ~/Library/Logs/AIRK/service
 
-Interactive login startup uses AIRK.app's SMAppService agent. If setup needs
+A new installation starts AIRK now, and not when you sign in. After a restart,
+run "airk service start". To start AIRK when you sign in, run
+"airk service settings --login on", or install with --login-startup. That uses
+AIRK.app's SMAppService agent. If setup needs
 permission, allow AIRK in System Settings under General, then Login Items.
 Resume the same retained setup request after granting approval. Setup returns
-a nonzero exit status while it needs permission. Use --no-login-startup to
-skip registration. "airk service start" starts
-AIRK manually after a later login. AIRK Management uses plain HTTP on
+a nonzero exit status while it needs permission. An update keeps the choice
+you made. An update that needs new storage replaces AIRK.app and does not check
+this choice: look at Login Items after it. AIRK Management uses plain HTTP on
 127.0.0.1. No certificate approval is needed. If ~/.local/bin already exists
 and the airk name is free, setup adds a command link and records its ownership.
 The finish text gives you the command path. No shell startup file is edited.
@@ -79,6 +82,5 @@ This also resumes an original native uninstall request retained by airk;
 completed native work is reconciled before remaining wrapper work runs.
 Unicode paths are accepted.
 
-Headless installation skips login startup. Setup starts AIRK once unless you
-pass --no-start. After a later login, run airk service start. Use
---no-login-startup to skip login registration in an interactive installation.
+Setup starts AIRK once unless you pass --no-start. --login-startup needs an
+interactive installation, because macOS can ask for your consent.

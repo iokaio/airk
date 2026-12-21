@@ -245,7 +245,7 @@ Owners: [source admission](../../crates/airk-ingest/src/source_scope.rs),
 [source policy](../../crates/airk-core/src/source_policy.rs), [Store filesystem
 contract](../../crates/airk-store/src/store_fs/CONTRACT.md),
 [current Kernel](../../crates/airk-kernel/src/current.rs),
-[retained configuration edits](../../crates/airkctl/src/agents/config/CONTRACT.md).
+[retained configuration edits](../../crates/airk-ipc/src/agent_clients/CONTRACT.md).
 
 ## 5. Canonical queries and delivery
 

@@ -65,17 +65,25 @@ impl OpenedDirectory {
 
     /// The names in this directory, in no order. More than `limit` refuses.
     pub fn entry_names(&self, limit: usize) -> io::Result<Vec<OsString>> {
-        let too_many = || io::Error::other("the directory has too many entries");
+        let (names, truncated) = self.entry_names_prefix(limit)?;
+        if truncated {
+            return Err(io::Error::other("the directory has too many entries"));
+        }
+        Ok(names)
+    }
+
+    /// A bounded prefix of the held directory's names and whether more exist.
+    pub fn entry_names_prefix(&self, limit: usize) -> io::Result<(Vec<OsString>, bool)> {
         #[cfg(windows)]
         {
             let mut names = Vec::new();
             for entry in std::fs::read_dir(&self.path)? {
                 if names.len() == limit {
-                    return Err(too_many());
+                    return Ok((names, true));
                 }
                 names.push(entry?.file_name());
             }
-            Ok(names)
+            Ok((names, false))
         }
         #[cfg(unix)]
         {
@@ -122,7 +130,7 @@ impl OpenedDirectory {
                 if entry.is_null() {
                     let error = io::Error::last_os_error();
                     return if error.raw_os_error() == Some(0) {
-                        Ok(names)
+                        Ok((names, false))
                     } else {
                         Err(error)
                     };
@@ -134,7 +142,7 @@ impl OpenedDirectory {
                     continue;
                 }
                 if names.len() == limit {
-                    return Err(too_many());
+                    return Ok((names, true));
                 }
                 names.push(OsString::from_vec(name.to_vec()));
             }

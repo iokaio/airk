@@ -12,7 +12,7 @@ from importlib import import_module
 
 reads = import_module("compare-reads")
 # `airk_core::index_catalog::REGISTRY_SCHEMA`, the only version this AIRK reads.
-CURRENT_VERSION = 14
+CURRENT_VERSION = 15
 FUTURE_VERSION = 777077
 
 

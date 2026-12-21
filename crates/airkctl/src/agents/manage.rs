@@ -19,32 +19,20 @@ fn refused(message: impl std::fmt::Display) -> ErrorLine {
 }
 
 fn edit_failed(error: config::EditFailure) -> ErrorLine {
-    let (class, code) = match error.kind {
+    use airk_core::agent_manual::AgentConfigRefusalReason;
+    let (class, code, reason) = match error.kind {
         config::EditFailureKind::OutcomeUnknown => (
             ExitClass::OutcomeUnknown,
             "agent_config_edit_outcome_unknown",
+            AgentConfigRefusalReason::OutcomeUnknown,
         ),
-        config::EditFailureKind::ConflictRetained => {
-            (ExitClass::Refused, "agent_config_edit_conflict_retained")
-        }
-        config::EditFailureKind::RecoveryCopyUnavailable => {
-            (ExitClass::Refused, "agent_config_edit_refused")
-        }
-        config::EditFailureKind::Refused => (ExitClass::Refused, "agent_config_edit_refused"),
-    };
-    let reason = match error.kind {
-        config::EditFailureKind::Refused => {
-            airk_core::agent_manual::AgentConfigRefusalReason::AutomaticPolicy
-        }
-        config::EditFailureKind::ConflictRetained => {
-            airk_core::agent_manual::AgentConfigRefusalReason::ConflictRetained
-        }
-        config::EditFailureKind::RecoveryCopyUnavailable => {
-            airk_core::agent_manual::AgentConfigRefusalReason::RecoveryCopyUnavailable
-        }
-        config::EditFailureKind::OutcomeUnknown => {
-            airk_core::agent_manual::AgentConfigRefusalReason::OutcomeUnknown
-        }
+        config::EditFailureKind::Refused
+        | config::EditFailureKind::Unfinished
+        | config::EditFailureKind::Changed => (
+            ExitClass::Refused,
+            "agent_config_edit_refused",
+            AgentConfigRefusalReason::AutomaticPolicy,
+        ),
     };
     let mut line = ErrorLine::new(class, code, false, &error.to_string());
     line.native = serde_json::to_value(airk_core::agent_manual::AgentConfigRefusal {
@@ -58,17 +46,9 @@ fn edit_failed(error: config::EditFailure) -> ErrorLine {
 }
 
 fn annotate_edit_failure(action: &mut Value, error: Option<&config::EditFailure>) {
-    use airk_core::agent_manual::AgentConfigRefusalReason;
-    let Some(error) = error else { return };
-    let reason = match error.kind {
-        config::EditFailureKind::RecoveryCopyUnavailable => {
-            AgentConfigRefusalReason::RecoveryCopyUnavailable
-        }
-        config::EditFailureKind::ConflictRetained => AgentConfigRefusalReason::ConflictRetained,
-        config::EditFailureKind::OutcomeUnknown => AgentConfigRefusalReason::OutcomeUnknown,
-        config::EditFailureKind::Refused => return,
-    };
-    action["reason"] = serde_json::to_value(reason).expect("agent refusal reason is serializable");
+    if error.is_some_and(|error| error.kind == config::EditFailureKind::OutcomeUnknown) {
+        action["reason"] = json!(airk_core::agent_manual::AgentConfigRefusalReason::OutcomeUnknown);
+    }
 }
 
 fn edit_failed_at(
@@ -158,22 +138,6 @@ pub struct Inputs<'a> {
     pub user: bool,
 }
 
-fn user_env() -> UserEnv {
-    let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    UserEnv {
-        home: if cfg!(windows) {
-            var("USERPROFILE").or_else(|| var("HOME"))
-        } else {
-            var("HOME")
-        },
-        appdata: var("APPDATA"),
-        codex_home: var("CODEX_HOME"),
-        claude_config_dir: var("CLAUDE_CONFIG_DIR"),
-        xdg_config_home: var("XDG_CONFIG_HOME"),
-        vscode_portable: var("VSCODE_PORTABLE"),
-    }
-}
-
 /// The live endpoint URL, when the service answers.
 fn endpoint_url(inputs: &Inputs<'_>) -> Option<String> {
     crate::agents::endpoint(inputs.control, inputs.version)
@@ -201,7 +165,10 @@ pub fn report(inputs: &Inputs<'_>) -> config::Report {
 fn report_at(inputs: &Inputs<'_>, url: Option<&str>) -> config::Report {
     observe(url, |observations| {
         let (user_files, mut blockers) = if inputs.user {
-            config::expand_user_files(&config::user_locations(Platform::host(), &user_env()))
+            config::expand_user_files(&config::user_locations(
+                Platform::host(),
+                &UserEnv::of_process(),
+            ))
         } else {
             (Vec::new(), Vec::new())
         };
@@ -228,7 +195,7 @@ fn target_file(agent: Agent, scope: Scope, project: &Path) -> Result<PathBuf, Er
                     .fold(project.to_path_buf(), |path, part| path.join(part))
             })
             .ok_or_else(|| refused("no project configuration file for this client")),
-        Scope::User => config::user_locations(Platform::host(), &user_env())
+        Scope::User => config::user_locations(Platform::host(), &UserEnv::of_process())
             .files
             .into_iter()
             .find(|(known, _)| *known == agent)
@@ -237,27 +204,8 @@ fn target_file(agent: Agent, scope: Scope, project: &Path) -> Result<PathBuf, Er
     }
 }
 
-fn include_recovery(result: &mut Value, recovery: Option<&Path>) {
-    if let Some(path) = recovery {
-        let directory = config::display_recovery_path(
-            path.parent()
-                .expect("retained copy has a transaction folder"),
-        );
-        let path = config::display_recovery_path(path);
-        result["recovery"] = json!({
-            "path": path,
-            "message": format!(
-                "The recovery copy at {} holds your earlier settings. When you no longer need the copy, you can delete its folder at {}.",
-                path.display(),
-                directory.display()
-            ),
-        });
-    }
-}
-
 /// `agents connect` (U110): write the entry naming the live endpoint URL
-/// with the `X-AIRK-Response-Mode` header and, with `--scope`, the
-/// `X-AIRK-Scope` header naming the index set or index the agent reads
+/// and, with `--scope`, the `X-AIRK-Scope` header naming the index set or index the agent reads
 /// (user decision, 27 November 2026). Nothing is enrolled.
 pub fn connect(
     inputs: &Inputs<'_>,
@@ -273,7 +221,7 @@ pub fn connect(
         .cloned()
         .ok_or_else(|| refused("connect needs a project folder"))?;
     let file = target_file(agent, scope, &project)?;
-    let admission = config::preflight_edit(&file, scope == Scope::User);
+    let admission = config::preflight_edit(&file);
     let endpoint = crate::agents::endpoint(inputs.control, inputs.version);
     // A refused write remains refused even if the service is unavailable. Public
     // endpoint metadata supplies manual recovery; it grants no write authority.
@@ -288,15 +236,14 @@ pub fn connect(
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| refused("the AIRK service's HTTPS endpoint names no URL"))?;
-    let edit = config::edit_file_for(
-        config::EditOperation::Connect,
+    let changed = config::edit_file(
         &file,
         (scope == Scope::Project).then_some(project.as_path()),
         true,
         |source| config::connect_scoped(agent, scope, source, server_key, &url, configured_scope),
     )
     .map_err(|error| edit_failed_at(error, &file, manual.as_ref()))?;
-    let mut result = json!({
+    Ok(json!({
         "schema": 1,
         "client": agent.name(),
         "scope": scope,
@@ -304,12 +251,10 @@ pub fn connect(
         "serverKey": server_key,
         "url": url,
         "configuredScope": configured_scope,
-        "changed": edit.changed,
+        "changed": changed,
         "manual": manual,
         "hooks": {"skipped": "AIRK activity recording hooks have been retired."},
-    });
-    include_recovery(&mut result, edit.recovery.as_deref());
-    Ok(result)
+    }))
 }
 
 fn flavor_name(flavor: config::hooks::HookFlavor) -> &'static str {
@@ -366,10 +311,8 @@ fn checked_hook_source<'a>(
 
 /// Remove predecessor user-level hook entries of every client.
 pub(crate) fn remove_all_hooks() -> (Value, Option<ErrorLine>) {
-    let copilot_home = std::env::var("COPILOT_HOME")
-        .ok()
-        .filter(|value| !value.is_empty());
-    remove_hooks_in(&user_env(), copilot_home.as_deref())
+    let env = UserEnv::of_process();
+    remove_hooks_in(&env, env.copilot_home.as_deref())
 }
 
 fn remove_hooks_in(env: &UserEnv, copilot_home: Option<&str>) -> (Value, Option<ErrorLine>) {
@@ -434,19 +377,16 @@ fn remove_hooks_at(flavor: config::hooks::HookFlavor, file: &Path) -> Result<Val
         .map_err(refused)?
         .iter()
         .any(|row| row.installed);
-    let edit = if installed {
-        config::edit_file_for(config::EditOperation::Remove, file, None, false, |source| {
+    let changed = if installed {
+        config::edit_file(file, None, false, |source| {
             let source = checked_hook_source(observed.as_deref(), source)?;
             config::hooks::remove(flavor, source)
         })
         .map_err(|error| edit_failed_at(error, file, None))?
     } else {
-        Default::default()
+        false
     };
-    let mut result = json!({"schema": 1, "client": name, "file": file, "action": "remove",
-                            "changed": edit.changed});
-    include_recovery(&mut result, edit.recovery.as_deref());
-    Ok(result)
+    Ok(json!({"schema": 1, "client": name, "file": file, "action": "remove", "changed": changed}))
 }
 
 fn project_root_of<'a>(
@@ -494,27 +434,22 @@ pub fn repair(inputs: &Inputs<'_>, _replacement: Option<Incarnation>) -> Result<
         let short_timeout = !stale
             && status == Class::Ok
             && entry.agent == Agent::Codex
-            && std::fs::read_to_string(&entry.file)
-                .is_ok_and(|source| config::codex_timeout_short(entry.agent, &source, &target));
+            && config::read_config(Path::new(&entry.file)).is_ok_and(|source| {
+                source.is_some_and(|text| config::codex_timeout_short(entry.agent, &text, &target))
+            });
         if !(stale || short_timeout) || !entry.agent.connectable() {
             continue;
         }
         let outcome = project_root_of(entry, inputs).and_then(|root| {
-            config::edit_file_for(
-                config::EditOperation::Repair,
-                Path::new(&entry.file),
-                root,
-                false,
-                |source| {
-                    config::repair(
-                        entry.agent,
-                        entry.scope,
-                        source.ok_or("configuration file disappeared")?,
-                        &target,
-                        &url,
-                    )
-                },
-            )
+            config::edit_file(Path::new(&entry.file), root, false, |source| {
+                config::repair(
+                    entry.agent,
+                    entry.scope,
+                    source.ok_or("configuration file disappeared")?,
+                    &target,
+                    &url,
+                )
+            })
         });
         let mut action = json!({
             "file": entry.file,
@@ -522,14 +457,10 @@ pub fn repair(inputs: &Inputs<'_>, _replacement: Option<Incarnation>) -> Result<
             "problem": status,
             "connectionId": entry.connection_id,
             "url": url,
-            "changed": outcome.as_ref().ok().map(|edit| edit.changed),
+            "changed": outcome.as_ref().ok(),
             "error": outcome.as_ref().err().map(|error| error.to_string()),
         });
         annotate_edit_failure(&mut action, outcome.as_ref().err());
-        include_recovery(
-            &mut action,
-            outcome.ok().and_then(|edit| edit.recovery).as_deref(),
-        );
         actions.push(action);
         if short_timeout && let Some(action) = actions.last_mut() {
             action["toolTimeoutSec"] = json!(config::CODEX_TOOL_TIMEOUT_SEC);
@@ -556,34 +487,24 @@ pub fn remove(
             server_key: entry.server_key.clone(),
         };
         let outcome = project_root_of(entry, inputs).and_then(|root| {
-            config::edit_file_for(
-                config::EditOperation::Remove,
-                Path::new(&entry.file),
-                root,
-                false,
-                |source| {
-                    let source = source.ok_or("configuration file disappeared")?;
-                    if !selected.is_empty() {
-                        observe(url.as_deref(), |observations| {
-                            config::revalidate_entry(source, entry, observations)
-                        })?;
-                    }
-                    config::remove(entry.agent, entry.scope, source, &target)
-                },
-            )
+            config::edit_file(Path::new(&entry.file), root, false, |source| {
+                let source = source.ok_or("configuration file disappeared")?;
+                if !selected.is_empty() {
+                    observe(url.as_deref(), |observations| {
+                        config::revalidate_entry(source, entry, observations)
+                    })?;
+                }
+                config::remove(entry.agent, entry.scope, source, &target)
+            })
         });
         let mut action = json!({
             "file": entry.file,
             "serverKey": entry.server_key,
             "connectionId": entry.connection_id,
-            "changed": outcome.as_ref().ok().map(|edit| edit.changed),
+            "changed": outcome.as_ref().ok(),
             "error": outcome.as_ref().err().map(|error| error.to_string()),
         });
         annotate_edit_failure(&mut action, outcome.as_ref().err());
-        include_recovery(
-            &mut action,
-            outcome.ok().and_then(|edit| edit.recovery).as_deref(),
-        );
         actions.push(action);
     }
     Ok(json!({"schema": 1, "actions": actions, "blockers": report.blockers}))
@@ -633,7 +554,7 @@ fn selected_entries<'a>(
 }
 
 #[cfg(test)]
-mod retained_action_tests {
+mod action_tests {
     use super::{Inputs, config, remove, repair, report};
     use serde_json::{Value, json};
     use std::{fs, path::Path};
@@ -651,30 +572,6 @@ mod retained_action_tests {
         }
     }
 
-    fn assert_unconfirmed_action(result: Value, file: &Path, expected: &str, message: &str) {
-        let mut receipts = fs::read_dir(file.parent().unwrap().join(".airk/agent-edits/v1"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path().join("receipt.json"))
-            .filter(|receipt| receipt.is_file());
-        let receipt = receipts.next().expect("one retained receipt");
-        assert!(receipts.next().is_none());
-        let error = result["actions"][0]["error"]
-            .as_str()
-            .expect("native error text");
-        assert!(error.starts_with(message), "{error}");
-        assert!(error.contains(&receipt.display().to_string()), "{error}");
-        assert_eq!(
-            result,
-            json!({"schema":1,"actions":[{
-                "file":file,"serverKey":"airk","connectionId":null,"changed":null,
-                "error":error,"reason":expected
-            }],"blockers":[]})
-        );
-        let current: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
-        assert_eq!(current["keep"], true);
-        assert!(current["mcpServers"].get("airk").is_none());
-    }
-
     /// One endpoint answer serves a whole repair or removal. A service that was
     /// replaced in between cannot supply a second one.
     #[test]
@@ -686,7 +583,7 @@ mod retained_action_tests {
         if !airk_ipc::test_support::enter_isolated_git_test() {
             return;
         }
-        let owner = tempfile::tempdir().unwrap();
+        let owner = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let control = owner.path().canonicalize().unwrap().join("control");
         prepare_root(&control).unwrap();
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -712,7 +609,7 @@ mod retained_action_tests {
         let asked = || requests.try_iter().collect::<Vec<Value>>();
         let once = [json!({"agent_endpoint": {}})];
 
-        let fixture = config::EditableFixture::new();
+        let fixture = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let file = fixture.path().join(".mcp.json");
         fs::write(&file, ORIGINAL).unwrap();
         let inputs = Inputs {
@@ -734,12 +631,11 @@ mod retained_action_tests {
         assert_eq!(asked(), once);
     }
 
+    /// Another program saves while AIRK writes. Its version stands, and the
+    /// action says that nothing was changed.
     #[test]
-    fn remove_reports_conflict_retained_with_its_receipt_and_no_recovery_claim() {
-        if !airk_ipc::test_support::enter_isolated_git_test() {
-            return;
-        }
-        let fixture = config::EditableFixture::new();
+    fn a_removal_never_overwrites_a_save_of_another_program() {
+        let fixture = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let file = fixture.path().join(".mcp.json");
         fs::write(&file, ORIGINAL).unwrap();
         let result = config::with_before_publish(
@@ -747,32 +643,17 @@ mod retained_action_tests {
             || remove(&removal_inputs(fixture.path()), None, &[]),
         )
         .unwrap();
-        assert_unconfirmed_action(
-            result,
-            &file,
-            "conflict_retained",
-            "The proposed edit was published",
+        let action = &result["actions"][0];
+        assert_eq!(action["changed"], Value::Null, "{result}");
+        assert!(
+            action["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("Another program changed "),
+            "{result}"
         );
-    }
-
-    #[test]
-    fn remove_reports_outcome_unknown_when_final_receipt_fails() {
-        if !airk_ipc::test_support::enter_isolated_git_test() {
-            return;
-        }
-        let fixture = config::EditableFixture::new();
-        let file = fixture.path().join(".mcp.json");
-        fs::write(&file, ORIGINAL).unwrap();
-        let result = config::with_final_record_failure(|| {
-            remove(&removal_inputs(fixture.path()), None, &[])
-        })
-        .unwrap();
-        assert_unconfirmed_action(
-            result,
-            &file,
-            "outcome_unknown",
-            "Configuration edit outcome is unknown.",
-        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), CONCURRENT);
+        assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 1);
     }
 }
 
@@ -806,7 +687,7 @@ mod hook_transaction_tests {
         }
         use super::{config::hooks, remove_hooks_in};
         use std::fs;
-        let home = super::config::EditableFixture::new();
+        let home = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let env = UserEnv {
             home: Some(home.path().to_str().unwrap().to_owned()),
             ..Default::default()
@@ -826,7 +707,7 @@ mod hook_transaction_tests {
             .unwrap();
             fs::write(file, source).unwrap();
         }
-        let codex_file = home.path().join(".codex/hooks.json");
+        let codex_file = home.path().join(".codex").join("hooks.json");
         fs::create_dir(codex_file.parent().unwrap()).unwrap();
         fs::write(&codex_file, r#"{"hooks": invalid}"#).unwrap();
 
@@ -843,10 +724,7 @@ mod hook_transaction_tests {
         assert_eq!(rows[0]["changed"], true, "{}", rows[0]);
         assert_eq!(rows[2]["changed"], true, "{}", rows[2]);
         for row in [&rows[0], &rows[2]] {
-            let copy = row["recovery"]["path"].as_str().unwrap();
-            assert!(std::path::Path::new(copy).is_absolute());
-            assert!(row["recovery"]["message"].as_str().unwrap().contains(copy));
-            assert!(fs::read_to_string(copy).unwrap().contains("deleted-airk"));
+            assert!(row.get("recovery").is_none());
         }
         assert!(rows[1].get("recovery").is_none());
         assert_eq!(rows[1]["file"].as_str(), codex_file.to_str());

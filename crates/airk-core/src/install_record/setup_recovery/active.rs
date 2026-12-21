@@ -781,7 +781,7 @@ impl ActiveSetup {
             {
                 return Err(Refusal::Malformed);
             }
-            if self.operation.options.start {
+            if self.operation.options.start && !receipt.stays_stopped() {
                 let started = after_publication[login + 1..]
                     .iter()
                     .position(|step| step.phase == SetupPhase::Started && step.outcome == "started")

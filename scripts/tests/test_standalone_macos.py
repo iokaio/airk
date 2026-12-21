@@ -178,7 +178,7 @@ class SplitServiceMacInstaller(unittest.TestCase):
                 self.assertIn("permission, allow AIRK in System Settings under General, then Login Items.", readme)
                 self.assertEqual(script.count("airk_finish() ("), 1)
                 self.assertIn('airk_finish "$version" "$airkctl" "$linked_cli" "$invoking_path" "$start"', script)
-                self.assertIn("Headless installation skips login startup", readme)
+                self.assertIn("A new installation starts AIRK now, and not when you sign in.", readme)
                 self.assertIn("airk service uninstall --yes --purge-indexes", readme)
         target = next(iter(package.TARGETS))
         for arguments in ((SPLIT_VERSION, "unknown", *pins, 12), ("1.8.14", target, *pins, 12),

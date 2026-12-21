@@ -99,7 +99,7 @@ Claude Code, Codex and GitHub Copilot, and three duties remain:
   writes nothing and exits with 0.
 - `HookClient` names the three clients whose settings can hold such entries.
 
-[The writer contract](../../../airkctl/src/agents/config/CONTRACT.md) owns the edit.
+[The writer contract](../../../airk-ipc/src/agent_clients/CONTRACT.md#writer-writer-native) owns the edit.
 
 ## Decision A8: removed
 

@@ -108,7 +108,7 @@ hook appends remain with `wb-host` and the trail owner.
 
 ## Registration and recording
 
-All entries are user-level. Keep the existing absolute `airk` command, platform quoting, event selectors, timeout settings and ceilings. Claude Code uses `command` and `timeout`. Codex uses `command`, `commandWindows` and `timeout`. Copilot CLI and VS Code share the user-level `bash`, `powershell` and `timeoutSec` entries. The Copilot command carries the registered event name as a positional argument. Codex repair removes `additionalContextLimit` from AIRK's own start entries and leaves unrelated configuration intact. Verify the command strings and Codex's trust state after repair. [Registration owner](../../../crates/airkctl/src/agents/config/hooks.rs) · [Install, status, repair and removal](../../../crates/airkctl/src/agents/manage.rs)
+All entries are user-level. Keep the existing absolute `airk` command, platform quoting, event selectors, timeout settings and ceilings. Claude Code uses `command` and `timeout`. Codex uses `command`, `commandWindows` and `timeout`. Copilot CLI and VS Code share the user-level `bash`, `powershell` and `timeoutSec` entries. The Copilot command carries the registered event name as a positional argument. Codex repair removes `additionalContextLimit` from AIRK's own start entries and leaves unrelated configuration intact. Verify the command strings and Codex's trust state after repair. [Registration owner](../../../crates/airk-ipc/src/agent_clients/hooks.rs) · [Install, status, repair and removal](../../../crates/airkctl/src/agents/manage.rs)
 
 | Observation | Claude Code, `settings.json` | Codex, `hooks.json` | Copilot CLI and VS Code, `settings.json` | Recording behavior |
 | --- | --- | --- | --- | --- |

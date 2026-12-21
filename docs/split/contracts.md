@@ -127,6 +127,7 @@ current classes, `session_commands.rs:102` [V]).
 | M19 [split-native, U85; lands 3b.1e] | `Lifecycle { action: Stop \| Restart, caller: Incarnation, key: RequestKey }`; the key comes from `RequestEpoch` as every keyed mutation's does | `LifecycleAccepted { record: LifecycleRecord, service_instance, process_id }` | The existing lifecycle ledger (`airk-store` `begin_lifecycle`/`advance_lifecycle`, unchanged format) with `LifecycleRequest { caller, key, action, expected_instance: this instance, runtime: this executable's digest, manager: false }`; the drain path advances Draining → Complete (Stop) or → Starting (Restart); the next admitted start completes a pending record, including one left by a crashed predecessor. `airk` waits for `process_id` to exit, then Restart runs `service start`. OS-manager ownership and forced stop: Phase 7 | M, X | Keyed by `(caller, key)`; a replay returns the same record |
 | M20 [served 3e-m20; amended, U80] | `AbandonLifecycle { id: Sha256Digest }` | `LifecycleAbandoned { record }` | `lifecycle::abandon` :86's rule on the control-root ledger (`airk-store` `lifecycle_by_id`, `advance_lifecycle`, unchanged format); a record this instance is draining is refused `lifecycle_request_in_progress`, an unknown id `lifecycle_request_unknown` | M | Already terminal → same record [V :91-96] |
 | M21 | (U101) `LoginStartup { action: Status \| Install \| Uninstall }` | `LoginStartup { login: LoginStartupStatus }` (Windows; elsewhere `supported: false`) | `commands.rs:288-328`, `install_login_startup` :872, `stop_login` `runtime_install.rs:2634`, `ServiceManager::plan/status/start` | R / M, X | Install/uninstall converge [I] |
+| M25 | (T16c) `KeepRunning { change?: {from, to} }` | `KeepRunning { keep_running, needed_by: [watched_folders \| work \| connection \| browser_session] }`, or `Failure { code: settings_changed }` when `from` is not the saved value | `service_runtime/keep_running.rs`; saved in `service_lifecycle_state` | R / M | Mutation: the same change again answers `settings_changed` |
 | M22 | (U100) `StorageInventory {}` | `StorageInventory { inventory }`: the install record's five locations in order, sizes, reviewed purge rule each (`airk_core::storage_admin`) | `inventory::inventory` :110 | R | Read |
 | M24 | `FolderBrowse { path?, show_hidden?, after? }` | `FolderListing { listing }` (`airk_core::folder_browse`): the folders in `path` (never files; links and junctions listed, never entered, and a path through one, or with `.`/`..`, is refused), or without a path the starting list (drives, home, the installation's data location); at most 200 entries and 48 KiB per page, continued after the last name; marks for installation locations and index roots; failure codes `folder_not_found`, `folder_not_a_folder`, `folder_link_not_followed`, `folder_not_readable`, `folder_path_not_absolute`, `folder_request_invalid`. Admin row `files.browse`, `airk folders` | `service_runtime/folders.rs` | R | Read |
 | — | Setup review refusals (`CatalogIndexSetupDraft`, 1.8.33) | A review that refused its folders answers `Failure { code }` with `index_setup_path_missing`, `index_setup_paths_overlap`, `index_setup_storage_occupied`, `index_setup_path_redirected`, `index_setup_path_not_a_folder` or `index_setup_alias_unavailable` (`catalog_index_setup_control::setup_refusal`) instead of the generic `invalid_registry_request` | `catalog_index_setup_control.rs` | R | Read |
@@ -375,7 +376,7 @@ absent. Every consumer refuses the new values until its step lands.
 
 Descriptions live in `catalog_descriptions(kind, id, description)` (`kind`
 `index`/`project`, at most 1 KiB each and 2048 rows), with a project-delete
-cascade trigger. The table is part of registry schema 14
+cascade trigger. The table is part of the registry schema
 (`service_catalog_schema.sql`).
 
 Open admission (step 3, single index): `OpenConnectRequest {selection_ref
@@ -538,7 +539,7 @@ absent.
 | Workspace defaults file | `airk_core::agent_workspace` | `agent-workspace-defaults.json` in the service's private HTTP directory: `{schema: 1, namespace, entries: [{folder, index_ids, index_set_ids, applied_unix_ms}]}`, ≤ 256 entries, ≤ 4 MiB | New file; no existing format changes |
 | `ControlMethod::WorkspaceScopeDefault` / `WorkspaceScopeDefaults` → `ControlResponse::WorkspaceScopeDefaults` | `airk_core::service` | `{folders, index_ids, index_set_ids}` (no ids clears) / `{}` → `{entries}` | Served; `airk scope default --workspace <folder>… [--index id]… [--set id]…` and `airk scope defaults` print `{"schema":1,"entries":[…]}`. The Explorer sets the default of every folder of its window from its applied search scope |
 | MCP roots | HTTPS MCP session | When a read names no selectors and no `workspace` and the client declared `roots`, the session sends `roots/list` (once per session after initialization, refreshed on `notifications/roots/list_changed`, bounded 2 s wait) and uses the first `file:` root as `workspace`; no roots leaves the call unchanged | Served. Roots are deprecated by SEP-2577 in newer MCP protocol versions; explicit `workspace` is the primary path |
-| Agent configuration | `airkctl::agents::config` | `agents connect` writes only the URL and `X-AIRK-Response-Mode: terse`; entries are recognized by URL. `agents list` classifies an entry still carrying `Authorization`, `headersHelper`, `http_headers_helper` or `bearer_token_env_var` as `https_unknown_connection` with a repair detail; `agents repair` strips those fields and the unused VS Code credential input. `--connection-id`/`--selection-file` on connect are refused; `--open` is accepted and ignored | Served |
+| Agent configuration | `airk_ipc::agent_clients` | `agents connect` writes only the URL and the configured `X-AIRK-Scope`; entries are recognized by URL. `agents list` classifies an entry still carrying `Authorization`, `headersHelper`, `http_headers_helper` or `bearer_token_env_var` as `https_unknown_connection` with a repair detail; `agents repair` strips those fields and the unused VS Code credential input. `--connection-id`/`--selection-file` on connect are refused; `--open` is accepted and ignored | Served |
 
 
 **Open Workbench authority (Arbiter final plan, Steps 2–3).** The native
@@ -751,7 +752,7 @@ The crate that owns these OS adapters under U27's edge limit is Q3.
 The additive `airk agents remove --entry <JSON>` input landed before its
 handler and extension consumer. Each repeatable argument is one complete
 native `agents list` `entries` row (`Entry`, owned by
-`crates/airkctl/src/agents/config/classify.rs`), not a finding or a reduced
+`crates/airk-ipc/src/agent_clients/classify.rs`), not a finding or a reduced
 path/key object. The existing camel-case report representation is unchanged:
 `agent`, `scope`, `file`, `containerPath`, `serverKey`, `transport` and explicit
 `status` (including null), with the existing optional `command`, `url`,
@@ -798,219 +799,15 @@ targets, and reports partial errors or unavailable evidence without success.
 
 ### 3.13 Approved D8 decision: retaining displaced agent configuration
 
-**Option A approved by the user, 13 November 2026; not implemented.** The P1
-late-publication observation selected five tests: the absent-target no-clobber
-and no-op observer controls passed; in-place user edits and editor replacements
-were overwritten, and a user deletion was recreated, each reported `Ok(true)`.
-The existing check-before-staging is not content compare-and-swap. This section
-defines the approved private state/workflow boundary. Land the Rust-owned
-receipt and independent recovery fixtures before writer consumers; the privacy,
-exclusion and native recovery proof gates below remain prerequisites. Approval
-does not qualify an OS/filesystem or change the current I2 schema.
-
-The user selected “Retain displaced files with private recovery receipts
-(proposed option A)” in response to the concrete A/B decision. This satisfies
-[AGENTS.md](../../AGENTS.md)'s requirement to ask before changing a persisted
-format without a recorded contract decision. The contract adds separately
-identified state beside agent files; it neither adopts nor rewrites an existing
-installation format. Preserve the explicit refusal/manual workflow on paths
-where the required privacy, exclusion or native guarantees cannot be proved.
-
-#### Approved option A: retain the displaced object and report conflicts
-
-The owner remains `airkctl::agents::config::io`; the service, extension and MCP
-never write these files. A later implementation must land the owning Rust
-receipt and independent recovery fixtures before its writer. Automatic
-replacement of an existing configuration is permitted only with the following
-retention protocol. Absent-target creation keeps no-clobber publication.
-
-| Decision | Proposed value |
-| --- | --- |
-| Location | `<target parent>/.airk/agent-edits/v1/<transaction-id>/`, on the same filesystem/volume as the target, under the existing reserved `.airk` path component. Own only the new `agent-edits/v1` subtree: never adopt, replace or change an existing `.airk` owner, state, permissions or unrelated contents. One transaction owns `receipt.json`, `prepared` and the actual displaced object, named `before` (Windows) or occupying `prepared` after Unix exchange. A subtree ownership marker binds the user, root identity and schema; never adopt an existing unmarked or inconsistent subtree. An unsafe or incompatible existing `.airk` root causes refusal. |
-| Privacy and identity | Verify/open the parent and retention directories without following redirects; Unix root/transaction directories are 0700 and metadata is 0600; Windows uses an owner-private native boundary. Refuse when that boundary cannot be established. Record directory and file identities using native stable identifiers, not path equality alone. Retained contents, paths and hashes are private and never telemetry. |
-| Receipt identity | New schema `airk.agent-config-edit/1`, random 128-bit transaction ID, owner SID/UID, root and parent directory identities, exact target basename, operation (`connect`, `repair`, `remove`), observed original identity/length/SHA-256, prepared identity/length/SHA-256, primitive, state and sequence. Post-operation observations add retained/target identities, lengths, bounded content observations and native error code. Relative artifact names are fixed; no receipt-supplied arbitrary restore/delete path. A receipt is evidence to revalidate, not authorization to mutate the target. |
-| Bounds before effects | Per target-parent retention root: at most 16 undiscarded transactions, 64 MiB of observed retained/staged content and a 64 KiB receipt bound. Reserve 2 MiB plus 128 KiB metadata headroom and check available disk before staging/publication; account for pending reservations under one local admission lock. Each original/prepared input retains the existing 1 MiB limit. Refuse excess admission before touching the target; do not evict old transactions. |
-| Lifetime | No expiry, age-based deletion, startup sweep or automatic cleanup, including successful replacements. Existing open writers can still modify the displaced object. The user explicitly discards a named transaction directory through their OS file manager/terminal after reviewing its location and risk; v1 adds no native discard command or automatic restore. Ordinary uninstall/reset does not imply permission to remove these archives. |
-| Unsupported hosts/volumes | Refuse existing-file modification with an actionable manual-edit message when private retention, same-filesystem placement, required native semantics or durability cannot be established. No fallback to overwrite rename, copy/delete, cross-volume move or a lock that other editors do not honor. Initially qualify local filesystems only; do not infer network/FUSE/filesystem-extension support from the OS name. |
-
-**Exclusion proof is required before writing source-derived bytes or metadata.**
-The live ingestion walker deliberately uses `hidden(false)` in
-`crates/airk-ingest/src/source_scope.rs`; a dot-prefixed archive name is not
-an exclusion. `airk_ingest::excluded` in `crates/airk-ingest/src/lib.rs`
-already reserves the `.airk` component. That observation motivates the location
-above; it does not prove every ingestion/read route applies the exclusion.
-Directory mode 0700 or an owner-private DACL also does not keep a same-user
-indexer out.
-
-Before creating a receipt, staged configuration or before-image, prove that
-the actual subtree is excluded from ordinary discovery, bounded/direct-file
-indexing, explicitly selected roots and auxiliary extraction/indexing paths.
-The proof must also cover public read/discovery/API scope: retained contents,
-original locations, basenames, hashes, receipt metadata and derived evidence
-must not become source inventory, source counts, symbols, chunks, search hits,
-continuations or directly addressable indexed reads. Only the authorized
-native edit result/manual recovery guidance may disclose the private
-transaction location; these archives never become an MCP evidence source.
-
-Independently prove the subtree is excluded from ordinary Git staging and
-packaging/publishing eligibility at that target location before retaining any
-content. A kernel hard exclusion does not establish Git ignore or package
-rules. Do not edit user ignore files automatically, weaken ignore rules, rely
-on a developer remembering not to stage the directory, or silently change the
-target location. If any required exclusion cannot be proved, or root/private
-ownership is unsafe, refuse automatic existing-file editing and offer the
-manual workflow. Exact mechanisms and per-path regressions remain prerequisites
-for implementation; no new kernel behavior or complete exclusion qualification
-is claimed by this proposal.
-
-The 2 MiB reservation follows the existing 1 MiB input and prepared-output
-bounds, rather than raising a parser limit. These are **admission bounds**:
-a previously open writer can enlarge the displaced object after retention,
-including beyond 1 MiB or the root budget. Preserve that whole object, stop
-new admission when the observed budget is exceeded, and disclose the excess;
-never truncate it, reject its writes or delete it to enforce a quota. This
-proposal cannot promise a hard disk cap against uncooperative external writers,
-nor a global cap across arbitrarily many target-parent directories. Approval
-must explicitly accept these limits and the manual-discard burden.
-
-The root marker and receipt are new versioned private formats, with exact
-encoding/identity fixtures required before consumers. Their proposed fields
-are not another handwritten I2 mirror. Unknown versions, missing artifacts,
-identity mismatches and incomplete receipts cause refusal and preserve all
-objects; they never trigger an inferred restore, replay or deletion.
-
-#### Native publication and recovery obligations
-
-The Windows candidate is `ReplaceFileW` with a transaction-owned backup path
-on the same volume. Its documented failures distinguish 1175/1176, which can
-leave original names, from 1177, which can leave the displaced file under the
-backup name while the replacement remains separate. The implementation must
-observe those identities after failure and retain both files; an error is not
-proof that nothing changed. `REPLACEFILE_WRITE_THROUGH` is documented as
-unsupported, so durable receipt/directory ordering needs separate proof.
-Do not ignore ACL/attribute merge errors. [Microsoft ReplaceFileW reference](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew).
-
-The Linux candidate is `renameat2(RENAME_EXCHANGE)` through opened directories;
-it exchanges existing names and therefore retains the displaced object at the
-staged name. Missing target, unsupported flags/filesystem and cross-mount
-operations refuse. Open descriptors survive a rename: retaining the displaced
-object does not make its future contents immutable. [Linux man-pages rename reference](https://man7.org/linux/man-pages/man2/rename.2.html).
-
-The macOS candidate is `renamex_np`/`renameatx_np` with `RENAME_SWAP`, only on a
-qualified volume supporting swap rename. Apple exposes a per-volume support
-key and documents flagged swaps as unsupported for the cited FSKit handler;
-do not substitute ordinary rename when a swap is unavailable. These are API
-and capability references, not AIRK tests of macOS behavior. [Apple swap support](https://developer.apple.com/documentation/foundation/urlresourcekey/volumesupportsswaprenamingkey),
-[Apple FSKit rename limitations](https://developer.apple.com/documentation/fskit/fsvolume/handler/renameitem(_:indirectory:named:to:indirectory:overitem:context:replyhandler:)).
-
-Before publication, stage/sync the proposed bytes and write/sync a `prepared`
-receipt. Persist `publication_started` before invoking the native primitive.
-Then inspect the current target, staged path and retained object; update/sync
-one of the following states without removing any artifact:
-
-- `published_retained`: observed publication matches the prepared object and
-  the retained before-image matches the reviewed original at that observation.
-  This records an observation, not permanent immutability or future ownership.
-- `conflict_retained`: the actual displaced identity/bytes differ from those
-  reviewed, including a replacement or later write. Keep the actual displaced
-  object, report its private location and stop; the proposed bytes may already
-  be at the target. Never claim that nothing was written.
-- `outcome_unknown`: publication, durable recording or identity reconciliation
-  cannot be established. Keep all objects and the native error; no retry or
-  automatic rollback. A crash at `publication_started` enters reconciliation
-  of the existing artifacts, never replay of the original edit.
-- `refused_retained`: observations prove publication did not occur. Preserve
-  the transaction for explicit user discard; leave the current target alone.
-
-A late deletion must not be recreated: exchange/replace requires the existing
-target. An oversized, continuously changing or unreadable displaced object is
-retained intact with incomplete-observation/conflict status; bounded readers
-must not manufacture a complete hash. Later inspection revalidates live
-identity/content instead of treating an earlier hash as an immutable archive.
-No state authorizes moving a before-image over a newer target. Recovery is
-human-directed review, not blind rollback, automatic merging or automatic
-discard. Exact error/durability handling remains an implementation proof gate.
-
-Existing I2 `ErrorLine`, exit classes and `schema: 1` action/result shapes can
-remain unchanged: use the existing refusal/error fields for a known conflict
-and outcome-unknown class where an operation result permits it, with bounded
-transaction/path guidance in the existing message. Partial action errors remain
-visible. Do not add fields, claim overall success, leak content or mint a new
-capability until the protocol and each caller's unknown-outcome handling pass.
-If existing result shapes cannot represent the distinction faithfully, stop
-for a separate I2 contract step instead of silently collapsing it.
-
-#### Alternative and required acceptance evidence
-
-**Option B:** refuse automatic edits of existing agent files; preserve list/read
-and safe absent-file creation, and require the user to apply the proposed edit
-manually. This avoids retained source copies but changes Connect/Repair/Remove
-and Reconnect behavior and therefore needs an explicit product/workflow choice.
-Adding another last-byte check or advisory lock alone closes neither option.
-
-The present late-write regressions require concurrent bytes/deletion to remain
-at the canonical path. Option A deliberately allows an already-published
-proposal there while preserving the actual displaced source separately and
-reporting conflict. Its expectations may change only in a distinct behavior
-step implementing this approved archive contract, retaining the original failed
-receipt and adding independent target/archive/outcome expectations; never
-relabel their current failures as passes. Deletion remains canonical absence.
-
-Before calling option A implemented, qualify actual target/archive identities,
-in-place writes, editor replacements, deletion, absent-target creation,
-retained open-writer changes, repeated/concurrent edits, privacy and metadata,
-all indexing/read-scope and Git/package exclusions before retention, capacity
-refusal, unsupported volumes, every native failure phase, interruption
-between durable states, receipt failure after publication and explicit manual
-discard. Windows/Linux/macOS results are separate. Whether the native
-primitives, durability and privacy guarantees satisfy every failure case is
-**unproven**; a failed proof blocks that platform/volume rather than weakening
-preservation. No platform campaign or protocol implementation accompanies this
-proposal.
-
-#### 13 December 2026 — Decision 120 eligibility amendment
-
-An existing settings file can qualify outside a Git worktree when AIRK can
-inspect every ancestor to the filesystem root without redirects, finds no Git
-or recognized package markers and installed Git agrees. If Git is absent, the
-conclusive inspection suffices. Bare, unreadable, ambiguous and timed-out
-observations require manual editing. The settings location controls eligibility.
-
-Inside a worktree, AIRK checks the index before creating
-`.airk/agent-edits/.gitignore` with `*`. AIRK creates it without clobbering in a
-new private archive or an existing validated AIRK archive, including one from
-1.9.0. AIRK syncs it and confirms that Git ignores the archive and tracks none
-of its files before writing any source-derived bytes. It repeats the proof
-before staging and publication. A foreign or changed ignore file requires
-manual editing. The rest of the D8 retention and publication contract applies.
-
-Worktrees with no recognized package file qualify with those same Git checks.
-AIRK refuses that case if it finds, without regard to case, a Dockerfile,
-Containerfile or Compose file in the settings folder or an ancestor through
-the Git root. This includes Dockerfile and Containerfile variants and Compose
-override files. The accepted proof covers ordinary Git staging. It offers no
-protection from scripts that archive the whole working folder. AIRK does not
-interpret `.dockerignore` in 1.9.1. npm 11.12.1 keeps its earlier payload proof.
-Cargo, Python, Maven and Gradle markers still require manual editing.
-
-Successful edits of existing settings report the full recovery copy path and
-explain that it contains the earlier settings. The notice gives the full path
-of the numbered folder the user can delete when the copy is no longer needed.
-The 16-copy and archive-size refusals give the full `v1` path and say to leave
-`owner.json` when deleting old transaction folders. Free-space refusals identify
-the lack of disk space. New files and no-op edits carry no recovery notice.
-Conflicts and uncertain outcomes keep their prior recovery instructions.
-
-#### 13 December 2026 — Decision 122 user settings amendment
-
-Outside every Git repository, package markers do not block an edit to a
-user-level settings file resolved by AIRK, including files resolved through
-`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `COPILOT_HOME`. AIRK still validates
-Git ancestry, privacy and native publication. For a project-level settings file
-outside Git, a package marker in its directory or any ancestor still requires
-manual editing. AIRK creates and syncs the private archive's `.gitignore`
-with `*` outside Git too, under the same no-clobber and identity rules and before
-writing any source-derived bytes.
+Replaced. Decision 190 of 21 December 2026 ends the retained records of edits
+of agent settings, together with the amendments of Decisions 120, 122 and 172
+and the copies of Decision 171. A change is now a review and one atomic
+exchange that puts back a version that another program saved in the same
+moment. The contract is
+[Settings files of agent clients](../../crates/airk-ipc/src/agent_clients/CONTRACT.md#writer-writer-native).
+From Decision 171 stays that Connect works in a shared Windows project folder
+with ordinary inherited grants. Archives in `.airk/agent-edits` of an earlier
+version stay on disk and out of every index.
 
 ## 4. I3 — Admin HTTP contract
 
@@ -1475,7 +1272,7 @@ separately [P]:
 | 6 | `pointer_written` | Pointer durable | Installation discoverable |
 | 7 | `login_registered` / `login_failed` | Login receipt | Reported separately |
 | 8 | `trust_applied` / `trust_declined` / `trust_unsupported` | Trust receipt | Reported separately |
-| 9 | `started` → `healthy` | `Health` with exact pair | Readiness failure reported, not hidden |
+| 9 | `started` → `healthy`, or `started` with the outcome `stays_stopped` alone when the user had stopped AIRK | `Health` with exact pair, or the saved Stop | Readiness failure reported, not hidden |
 | 10 | `complete` | Receipt closed | — |
 
 **Replacement notice (1.8.30).** Before phase 3 stops an installed service
@@ -1508,6 +1305,7 @@ nothing.
 | `service-detached` | `airk` with no arguments, or `airk service start` | `--start-request <nonce>`: owner-private file in `state/service/start/`, ≤ 30 s old, consumed atomically; `mode: explicit` clears a saved Stop, `automatic` honors it (exits `service_explicitly_stopped`) |
 | `service-foreground` [served, Phase 4] | Development, tests and an external supervisor (was `airk serve`) | `--runtime-dir <absolute>` `[--idle-exit-seconds 1..3600]`: the service's own admission as `serve` had it (owner-only control root for the current user, single-instance lease); reads no installation |
 | `observe-runtime-build` | Standalone package verification | No arguments. The running service image returns the same path-free build observation used by health. It opens only its own image and payload evidence. |
+| `saved-service-state` | `airk mcp test` while the service is down | `--runtime-dir <absolute>` alone, an owner-only control root. It opens the existing registry read-only, without the service lease, a migration or a new file, prints `{"explicitly_stopped": <bool>}` and ends |
 | `pdf-child` (today `__airk_pdf_worker`, admission-free [V `airk-ingest/src/pdf_worker.rs:26`]) | The service | stdin/stdout are pipes, not a console; first frame `{schema:"airk-pdf-child/1", parent_instance, nonce}` within 5 s; opens no file |
 | `setup` | Installer wrapper or `airk service uninstall` | `--operation <path>` passes §5.5 checks; own signature or pinned digest verified; single use |
 | Others kept as private roles (P0 decision) | Workers, guardian, foreground/container entries, build verification | Each gets a row in `role_admission.json` with its authority |

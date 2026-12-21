@@ -17,7 +17,9 @@ use airk_core::{
     identity::Incarnation,
     install_record::StartMode,
     service::RequestKey,
-    service_lifecycle::{LifecycleAction, LifecyclePhase, LifecycleRecord, LifecycleRequest},
+    service_lifecycle::{
+        KeepRunningChange, LifecycleAction, LifecyclePhase, LifecycleRecord, LifecycleRequest,
+    },
 };
 use airk_store::service::registry::ServiceRegistry;
 use anyhow::Result;
@@ -165,6 +167,20 @@ pub(super) fn status(root: &Path) -> Result<(bool, Option<LifecycleRecord>)> {
         saved.service_explicitly_stopped()?,
         saved.pending_lifecycle()?,
     ))
+}
+
+/// The saved choice at a start. Without a readable registry the service stays
+/// running, as it does when the user chose nothing.
+pub(super) fn keep_running(root: &Path) -> bool {
+    ServiceRegistry::open_saved(root)
+        .and_then(|registry| registry.keep_running())
+        .unwrap_or(true)
+}
+
+pub(super) fn set_keep_running(root: &Path, change: KeepRunningChange) -> Result<()> {
+    ServiceRegistry::with_existing_lifecycle(root, namespace(root)?, |ledger| {
+        ledger.set_keep_running(change)
+    })
 }
 
 /// The typed failure code for a refused lifecycle request: the ledger's own

@@ -1340,7 +1340,7 @@ fn trim_storage_defaults_and_suffixes_follow_decision_179() {
 
 #[test]
 fn trim_replacement_rejects_equal_and_nested_predecessor_storage() -> anyhow::Result<()> {
-    let scratch = tempfile::tempdir()?;
+    let scratch = airk_host::test_support::tempdir()?;
     let path = |name: &str| scratch.path().join(name).to_string_lossy().into_owned();
     let prior = Locations {
         program: path("program"),
@@ -1403,4 +1403,23 @@ fn fresh_install_id_matches_the_retained_i4_digest_vector() {
         plan::fresh_install_id(operation).to_string(),
         "50f73cff9b207cfe2e80e6c17013d9ad"
     );
+}
+
+#[test]
+fn sign_in_startup_is_recognized_from_the_admitted_role() {
+    for (role, expected) in [
+        ("service-login", true),
+        ("service-login-current", true),
+        ("service-detached", false),
+        ("foreground", false),
+    ] {
+        assert_eq!(
+            super::started_by_login(
+                ["__airk_role", role]
+                    .into_iter()
+                    .map(std::ffi::OsString::from)
+            ),
+            expected
+        );
+    }
 }

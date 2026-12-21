@@ -3,6 +3,7 @@
 //! endpoints with peer checks (`endpoint`), the length-prefixed JSON frame codec
 //! (`frame`) and the I1 control request (`control`). See `CONTRACT.md`.
 //! Transport only: no registry, store, kernel or MCP dependency.
+pub mod agent_clients;
 pub mod case_files;
 pub mod control;
 pub mod endpoint;

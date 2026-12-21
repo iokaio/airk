@@ -129,6 +129,7 @@ fn settlement(method: &Method) -> Settlement {
         | Method::Connect { .. }
         | Method::RestartProject { .. }
         | Method::WorkspaceScopeDefault(_)
+        | Method::KeepRunning { .. }
         | Method::StoragePurge { .. }
         | Method::RecordClientError { .. }
         | Method::ClientRequestForget { .. }

@@ -25,6 +25,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 
 mod read_context;
 pub use read_context::InvocationReadContext;
@@ -422,8 +423,8 @@ impl Located {
     }
 
     /// The running service. Never starts one.
-    fn observe(self) -> Result<ServiceControl, ErrorLine> {
-        self.once(|recorded| crate::service::bind(recorded, VERSION))
+    fn observe(self, until: Option<Instant>) -> Result<ServiceControl, ErrorLine> {
+        self.once(|recorded| crate::service::bind(recorded, VERSION, until))
     }
 
     /// The running service, started first if it is down (contracts §3.2).
@@ -473,7 +474,7 @@ fn admit_recorded(
             .map(|()| ServiceControl::explicit(recorded.control_for_fixture().to_owned()));
     }
     online_admission::admit(
-        || crate::service::bind(recorded, VERSION),
+        || crate::service::bind(recorded, VERSION, None),
         |mode, line| {
             let found = match crate::install::discover() {
                 crate::install::Discovery::Verified(found) => found,
@@ -651,19 +652,6 @@ fn project_folders(projects: &[PathBuf]) -> Result<Vec<PathBuf>, ErrorLine> {
 
 fn finish_agent_result(cx: &mut Context, (report, failure): (Value, Option<ErrorLine>)) -> u8 {
     let code = json_line(cx, &report);
-    if cx.output == Output::Text {
-        let rows = ["actions", "clients"]
-            .into_iter()
-            .filter_map(|key| report.get(key).and_then(Value::as_array))
-            .flatten();
-        let messages = std::iter::once(&report)
-            .chain(report.get("hooks"))
-            .chain(rows)
-            .filter_map(|row| row.pointer("/recovery/message").and_then(Value::as_str));
-        for message in messages {
-            let _ = writeln!(cx.io.stderr, "{}", printable(message));
-        }
-    }
     if let Some(error) = failure {
         return fail(cx, &error);
     }
@@ -677,11 +665,9 @@ mod hook_removal_tests {
     use serde_json::json;
 
     #[test]
-    fn remove_all_hooks_cli_keeps_recovery_in_both_output_modes() {
-        let path = "C:/private/agent-edits/v1/sample/before";
-        let notice = "The recovery copy at C:/private/agent-edits/v1/sample/before holds your earlier settings. When you no longer need the copy, you can delete its folder at C:/private/agent-edits/v1/sample.";
+    fn remove_all_hooks_cli_reports_a_refusal_in_both_output_modes() {
         let report = json!({"action": "remove-all", "clients": [
-            {"client": "claude", "changed": true, "recovery": {"path": path, "message": notice}},
+            {"client": "claude", "changed": true},
             {"client": "codex", "skipped": "Fixture refusal"},
             {"client": "copilot", "changed": false},
         ]});
@@ -693,7 +679,7 @@ mod hook_removal_tests {
         );
         let mut expected_json = serde_json::to_string(&failure).unwrap();
         expected_json.push('\n');
-        let expected_text = format!("{notice}\nairk: Fixture refusal\n");
+        let expected_text = "airk: Fixture refusal\n".to_owned();
         for (output, expected_stderr) in
             [(Output::Text, expected_text), (Output::Json, expected_json)]
         {
@@ -778,10 +764,11 @@ mod hook_removal_tests {
     }
 }
 
-/// The service part of the status document for `control`.
+/// The service part of the status document for `control`, asked until `until`.
 fn service_state_for(
     control: Option<&Path>,
     portable_image: Option<airk_core::identity::Sha256Digest>,
+    until: Option<Instant>,
 ) -> Result<crate::contract::ServiceState, ErrorLine> {
     use crate::contract::ServiceState;
     let Some(control) = control else {
@@ -789,10 +776,14 @@ fn service_state_for(
     };
     let health = if portable_image.is_some() {
         crate::service::request_runtime()?
-            .block_on(airk_ipc::control::observe_health(control, VERSION, None))
+            .block_on(airk_ipc::control::observe_health(
+                control,
+                VERSION,
+                until.map(Into::into),
+            ))
             .map_err(crate::service::request_error)
     } else {
-        crate::service::request(control, ControlMethod::Health, VERSION)
+        crate::service::request_fenced_until(control, ControlMethod::Health, VERSION, None, until)
     };
     let instance = match health {
         Ok(ControlResponse::Health { observation }) => {
@@ -823,11 +814,12 @@ fn service_state_for(
         Err(line) => return Err(line),
     };
     let (instance, health) = instance;
-    match crate::service::request_fenced(
+    match crate::service::request_fenced_until(
         control,
         ControlMethod::LifecycleStatus,
         VERSION,
         Some(instance),
+        until,
     )? {
         ControlResponse::LifecycleStatus {
             explicitly_stopped,
@@ -1111,7 +1103,10 @@ fn run_command_line(mut arguments: Vec<OsString>, io: &mut Io, native_owner: boo
         io,
     };
     if portable && given.is_empty() {
-        let result = writeln!(cx.io.stdout, "Usage: rk <open|doctor|service stop>");
+        let result = writeln!(
+            cx.io.stdout,
+            "Usage: rk <open|doctor|service stop|skills list|skills show|skills guide>"
+        );
         return written(&mut cx, result);
     }
     if given.is_empty() {
@@ -1221,7 +1216,7 @@ fn needs_owner(command: &Command) -> bool {
 }
 
 /// The verified package's own launcher: `open`, `doctor` and `service stop`
-/// on the package's storage.
+/// on the package's storage, and the skills that this program carries.
 fn run_portable(cx: &mut Context, cli: Cli, options: &GlobalOptions) -> u8 {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if cli.fixture_i4_root.is_some() {
@@ -1252,8 +1247,25 @@ fn run_portable(cx: &mut Context, cli: Cli, options: &GlobalOptions) -> u8 {
             manage::service::portable_repair(),
         );
     }
+    // These read only the catalog inside this program. They need neither the
+    // package's storage nor a service.
+    let selection = |control| Selection {
+        control,
+        project: None,
+        root: cli.root.clone(),
+        data_dir: None,
+        collection: cli.collection.clone(),
+        service: CommandService::default(),
+        arguments: Rc::default(),
+    };
+    let command = match cli.command {
+        Command::Skills { command } if command.reads_catalog() => {
+            return manage::skills::run(cx, &selection(None), command);
+        }
+        command => command,
+    };
     if !matches!(
-        &cli.command,
+        &command,
         Command::Open(_)
             | Command::Doctor(_)
             | Command::Service {
@@ -1262,14 +1274,14 @@ fn run_portable(cx: &mut Context, cli: Cli, options: &GlobalOptions) -> u8 {
     ) {
         return usage(
             cx,
-            "Use the package launcher with open, doctor or service stop.",
+            "Use the package launcher with open, doctor, service stop, or skills list, show and guide. The other commands need an installed AIRK.",
         );
     }
     let package = match crate::portable::extracted() {
         Ok(package) => package,
         Err(line) => return fail(cx, &line),
     };
-    match cli.command {
+    match command {
         Command::Open(command) => {
             let outcome = command.opening(cx).and_then(|opening| {
                 manage::open::portable(&package.control(), &command, opening.as_ref(), || {
@@ -1279,15 +1291,7 @@ fn run_portable(cx: &mut Context, cli: Cli, options: &GlobalOptions) -> u8 {
             manage::finish(cx, "open", command.output, outcome)
         }
         Command::Doctor(command) => {
-            let selection = Selection {
-                control: Some(package.control()),
-                project: None,
-                root: cli.root,
-                data_dir: None,
-                collection: cli.collection,
-                service: CommandService::default(),
-                arguments: Rc::default(),
-            };
+            let selection = selection(Some(package.control()));
             manage::doctor::run(cx, &selection, command, Some(&package))
         }
         Command::Service {

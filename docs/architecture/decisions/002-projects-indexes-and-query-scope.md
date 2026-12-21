@@ -10,7 +10,7 @@ approval, installed migration or completed qualification.
 of reviewed rules. A rule includes a subtree or a repository, or excludes a
 subtree, and records the source root that its owner reviewed. Agent reading is
 controlled by one availability record per folder instead of reviewed grants.
-Registry schema 14 is the only layout. Nothing is migrated, so the upgrade
+Registry schema 15 is the only layout. Nothing is migrated, so the upgrade
 sections and schema numbers below are history. The
 [read contract](../../campaigns/trim/t06-t11-read-contract.md) and the
 [registry contract](../../../crates/airk-store/src/service/registry/CONTRACT.md)

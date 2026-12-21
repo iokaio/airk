@@ -595,7 +595,7 @@ pub(super) fn create_private_file(path: &Path) -> Result<std::fs::File> {
     use windows_sys::Win32::{
         Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE},
         Storage::FileSystem::{
-            CREATE_NEW, CreateFileW, FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL,
+            CREATE_NEW, CreateFileW, DELETE, FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL,
         },
     };
     let user = current_user()?;
@@ -610,7 +610,7 @@ pub(super) fn create_private_file(path: &Path) -> Result<std::fs::File> {
     let handle = unsafe {
         CreateFileW(
             path.as_ptr(),
-            GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
+            GENERIC_READ | GENERIC_WRITE | READ_CONTROL | DELETE,
             0,
             &attributes,
             CREATE_NEW,

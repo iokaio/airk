@@ -4,7 +4,7 @@
 
 ## Coverage at the design baseline
 
-The table starts from the installed-entry builder and adapter code at `048358b60`. Each version/OS tuple needs qualification before the UI labels a capability available. “Start” and “end” refer to client reports. An observed subagent start is an event about an independently started child and conveys no right to capture its private activity. [Event registration](../../../../../crates/airkctl/src/agents/config/hooks.rs) · [Translation and tool classification](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook.rs)
+The table starts from the installed-entry builder and adapter code at `048358b60`. Each version/OS tuple needs qualification before the UI labels a capability available. “Start” and “end” refer to client reports. An observed subagent start is an event about an independently started child and conveys no right to capture its private activity. [Event registration](../../../../../crates/airk-ipc/src/agent_clients/hooks.rs) · [Translation and tool classification](https://github.com/iokaio/airk/blob/dc5b12225ad467e6187fe2b7d7cbd8deb1955651/crates/airkctl/src/hook.rs)
 
 | Agent | Subscribe when capture is on | How the UI describes limits |
 | --- | --- | --- |

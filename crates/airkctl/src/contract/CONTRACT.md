@@ -389,8 +389,12 @@ that, the refusal is `retryable` and has `retry_after_ms`. An agent gets the
 fixed scope refusal instead, which says nothing about the folder.
 
 **Service.** `service status` and `doctor` never start the service. `service
-settings` reads or changes login startup of the running service and does not
-start it. `service logs --in <folder>` reads one folder's native log.
+settings` reads or changes two separate choices of the running service and does
+not start it: `--login on|off` (start at sign-in) or `--keep-running on|off`
+(stay when nothing needs AIRK). `data` is `{login, keep_running, needed_by}`
+in every case. `needed_by` lists what keeps AIRK running now:
+`watched_folders`, `work`, `connection` or `browser_session`. The text says it too, because a
+watched folder makes `off` have no effect. `service logs --in <folder>` reads one folder's native log.
 `--export` copies the retained log.
 
 **Skills.** `skills list`, `show` and `guide` read the catalog that is built
@@ -465,6 +469,9 @@ then the best guide for a question with up to four others. Nothing found is
 | `scope_name_unknown`, `scope_name_ambiguous`, `location_not_found`, `rule_not_found`, `invalid_name` | A name, path or rule that does not match one thing |
 | `job_failed`, `job_canceled`, `job_wait_timeout` (retryable), `job_already_finished`, `unknown_job` | Job results |
 | `login_startup_unchanged` | The operating system kept its login setting |
+| `login_startup_in_use` | The sign-in entry started the running service. Run `airk service stop`, `airk service start`, then `airk service settings --login off` |
+| `login_startup_unsupported` | A change of sign-in startup was asked for where AIRK has none to change: Linux after the installation, or a portable copy. Nothing changed. Without `--login`, the same place answers `login.supported: false` and exit 0 |
+| `settings_changed` | Another program changed keep running at the same time |
 | `native_owner_required` | The command needs a process that the caller started itself. A session cannot relay it |
 | `help_topic_unknown` | No guide or command matches |
 
@@ -626,7 +633,7 @@ when the service does not answer.
 
 ### Session and Admin transport
 
-`contract::agent_entry` owns the I2 Entry, Agent, Scope, Class and Transport
+`airk_core::agent_clients` owns the I2 Entry, Agent, Scope, Class and Transport
 data and their unchanged strict decode/schema rules. Agent configuration keeps
 classification, finding/label behavior and editing, reexporting those same
 types for existing callers. Schema generation depends on contract data alone.
@@ -774,7 +781,9 @@ client" means that this `airk` must be the client that the record names.
 | `service logs`, `service settings` | Recorded, this client | Refused |
 | `open`, `open <page>`, `help … --web` | Full. Then recorded, this client, to start a stopped service | Started |
 | `open … --url` | Full | Refused |
-| `mcp status`, `mcp config`, `mcp connect`, `mcp disconnect`, `editor agents …` | Recorded, this client, then full. They read or write client files that name the installed `airk` | As each command defines. None starts it |
+| `mcp config`, `mcp connect` | Recorded, this client | Started. They need its address |
+| `mcp status`, `mcp test`, `editor agents …` | Recorded, this client, then full | Reported. None starts it |
+| `mcp disconnect` | None. It edits one client file | Not asked |
 | `skills list --client`, `skills install`, `skills update`, `skills remove` | Recorded, this client, then full. The receipts are in the state folder of the installation | Not asked |
 | `service start`, `service stop`, `service restart` | Full | As each command defines |
 | `service status`, `doctor`, `version` | Full | Reported |
@@ -876,13 +885,35 @@ that qualification uses the matched pair.
   marker (U110) or a verified launcher.
   The contract landed before the handler. The served handler advertises
   `agents-entry-remove/1`; consumers require it from the verified CLI.
-- **Agent connect (U110):** `mcp connect <client>` and
-  `editor agents connect --client <claude|codex|vscode>
-  [--project-folder <folder> | --user] [--server-key <airk…>]` write an entry naming
-  only the live loopback endpoint URL and `X-AIRK-Response-Mode: terse`, and
-  print `{"schema":1,"client","scope","file","serverKey","url","changed"}`.
-  as `data`. Neither enrolls a connection. `mcp connect` uses the user file
-  unless `--project-folder` is given, and binds the entry to `--in`.
+- **Agent connection:** `mcp connect <client> --in <folder or group>` and
+  `mcp disconnect <client>` change AIRK's own entry in one settings file of the
+  client, after a review: `--preview` answers with the change and its
+  `request_id`, and `--apply <request_id>` makes it. At a terminal without
+  either, the command shows the change and asks. Otherwise it answers
+  `review_required`. `mcp config <client>` prints the exact text and its place
+  and changes nothing. The documents are `ClientReview`, `ClientResult` and
+  `ClientConfig` of `airk_core::agent_clients::setup`; the codes are in the
+  [settings contract](../../../airk-ipc/src/agent_clients/CONTRACT.md#reviewed-change-setup).
+  `connect` and `config` start the service to learn its address. `disconnect`
+  asks no service. An uncertain outcome has exit class 6, a malformed request
+  2, and every other refusal 1.
+- **Connection test:** `mcp test <client> [--project-folder <path>]` answers with
+  the `ConnectionReport` of
+  [the settings contract](../../../airk-ipc/src/agent_clients/CONTRACT.md#connection-test-check).
+  It is a success only when all five stages passed. Otherwise the error has the
+  code and the next step of the stage that ended the test, and `data` still has
+  the complete report. The exit class is 3 when AIRK does not run, 4 for
+  `service_incompatible` and 1 for every other stage. As text the report goes to
+  stdout in every case. The command never starts the service. Why it is down
+  comes from the unfinished setup of this user, the saved Stop and the last
+  `service_started`, `service_stopped` or `service_failed` record of the log, in
+  that order. Only `airksvc` reads the saved Stop: its private role
+  `saved-service-state` opens the registry read-only.
+- **Editor agent entries (U110):** `editor agents connect --client
+  <claude|codex|vscode> [--project-folder <folder> | --user]
+  [--server-key <airk…>]` writes an entry naming only the live loopback
+  endpoint URL and prints
+  `{"schema":1,"client","scope","file","serverKey","url","changed"}` as `data`.
   `editor agents repair` rewrites entries that name another endpoint or carry
   legacy credential fields to the URL-only form. Its actions and those of
   `editor agents remove` keep their existing fields, `connectionId` included
@@ -970,22 +1001,15 @@ requires a matching placing operation, a closed receipt without failure, and
 ordered successful record/pointer publication followed by terminal completion.
 Health or the presence of installed files cannot substitute for this proof.
 
-Private agent-edit retention records have a separate
-[config contract](../agents/config/CONTRACT.md). Existing I2 shapes remain
-unchanged. Connect file errors use nonretryable `agent_config_edit_refused`,
-`agent_config_edit_conflict_retained`, or `agent_config_edit_outcome_unknown`;
-the latter uses the existing outcome-unknown exit class. Conflict explicitly
-discloses that proposed bytes may be published. Under U110 connect names no
-connection; the private manual-recovery location remains visible on later
-failure.
+Edits of agent settings have a separate
+[contract](../../../airk-ipc/src/agent_clients/CONTRACT.md). For the
+`editor agents` commands, file errors use nonretryable
+`agent_config_edit_refused` or `agent_config_edit_outcome_unknown`; the latter
+uses the existing outcome-unknown exit class.
 
 Repair/remove preserve per-action errors and omit `reason` for a general
-refusal. The optional `recovery_copy_unavailable` reason identifies a retention
-prerequisite that failed before publication. `conflict_retained` and
-`outcome_unknown` keep `changed: null` and the native error naming the receipt
-to inspect. Neither includes a `recovery` object. No restore/discard capability
-is advertised; record
-fixtures do not qualify native publication by themselves.
+refusal. `outcome_unknown` keeps `changed: null` and the native error naming the
+file that AIRK kept.
 
 `fixtures/wire/airkctl_session_frames.json`, `fixtures/split/i2/exit_codes.json`,
 `fixtures/split/i2/error_lines.json`, `fixtures/split/i2/version.json`.
@@ -1006,7 +1030,11 @@ cargo test -p airkctl --lib cli::session::tests --locked
 
 ## Extracted portable launcher
 
-The Trim package launcher supports `open`, `doctor` and `service stop`.
+The Trim package launcher supports `open`, `doctor` and `service stop`, and
+the forms of `skills` that read only the catalog inside this `airk`: `list`
+without `--client`, `show` and `guide`. `list --client`, `install`, `update`
+and `remove` are refused, because their records are in the state folder of an
+installation.
 `open --url` only observes a running copy. It starts and creates nothing.
 On Windows invoke `.\rk.cmd`; on Unix invoke `./rk`. It passes a private
 launch marker to the exact packaged CLI. The CLI confirms C7 metadata,
@@ -1099,26 +1127,6 @@ configuration or AIRK hook is a successful no-op. A failed edit retains
 its file and full ErrorLine in that client's result. After every client has been
 attempted, the native command emits the corresponding stderr ErrorLine and
 exit class. An unknown mutation outcome takes precedence over a refusal.
-Existing settings must qualify for a retained copy under the
-[agent configuration contract](../agents/config/CONTRACT.md). AIRK leaves the
-refused file untouched. Edited and foreign hooks follow the existing
+The [settings contract](../../../airk-ipc/src/agent_clients/CONTRACT.md) governs
+the edit. AIRK leaves a refused file untouched. Edited and foreign hooks follow the existing
 preservation rules.
-
-Agent connect, repair, remove and hook edits add a `recovery` object when a
-successful edit retains earlier settings. It contains the absolute `path` of
-that copy and a `message` that identifies the earlier settings and gives the
-full path of the numbered folder the user can delete when the copy is no
-longer needed. Delete the folder to free a recovery slot. The 16-copy and
-size-limit refusals name the `v1` archive and tell users to leave `owner.json`.
-For Windows copy, transaction and archive paths, the result uses ordinary
-drive or UNC syntax when that spelling preserves the name within the Win32
-path limit. Paths that require extended syntax keep it. Free-space refusal
-names the independent disk limit. Repair and remove report
-recovery on the affected action. Connect can
-also report it, and hook remove-all reports it for every
-successful affected client even if another client fails. The field is absent
-for new files, no-ops, refused edits and uncertain outcomes. In text mode,
-stderr also shows one notice per copy. JSON mode keeps the existing error
-output and exit semantics. The path belongs to the local command result and
-user-requested exports of that result. Support diagnostics, logs and installed
-agent inventory do not include it.

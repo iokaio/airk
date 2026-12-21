@@ -45,8 +45,8 @@ use airk_core::{
     install_record::{
         Contracts, Executable, Executables, InstallPointer, InstallRecord, InstalledBy, Installer,
         Leftover, MAX_REPLACEMENT_NOTICE_LIFETIME_MS, POINTER_SCHEMA, RECORD_FILE, RECORD_SCHEMA,
-        REPLACEMENT_NOTICE_SCHEMA, ReplacementNotice, SETUP_RECEIPT_SCHEMA, SetupFailure,
-        SetupOperation, SetupPhase, SetupReceipt, SetupStep, Signing, canonical,
+        REPLACEMENT_NOTICE_SCHEMA, ReplacementNotice, SETUP_RECEIPT_SCHEMA, STAYS_STOPPED,
+        SetupFailure, SetupOperation, SetupPhase, SetupReceipt, SetupStep, Signing, canonical,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -1385,6 +1385,9 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
                 .operation_path
                 .parent()
                 .context("operation parent missing")?;
+            if setup.receipt.stays_stopped() {
+                eprintln!("{STAYS_STOPPED_TEXT}");
+            }
             leftovers::publish(
                 folder,
                 &setup.receipt.leftovers,
@@ -1439,6 +1442,11 @@ async fn run_locked(setup: LockedSetup, removal_was_pristine: &mut bool) -> Resu
         None => Ok(()),
     }
 }
+
+/// Report a saved Stop to the terminal and share the same outcome marker
+/// with the installer finish paths.
+const STAYS_STOPPED_TEXT: &str = "AIRK Service stays stopped, as you chose.";
+const STAYS_STOPPED_FILE: &str = "stays-stopped.txt";
 
 fn print_setup_result(state: &Path, receipt: &SetupReceipt) {
     let status = if receipt.closed {
@@ -3161,6 +3169,13 @@ impl Setup {
     }
 
     fn start(&mut self) -> Result<()> {
+        if effects::saved_stop(&self.state()) {
+            return self.record(
+                SetupPhase::Started,
+                STAYS_STOPPED,
+                "the user stopped AIRK before this setup",
+            );
+        }
         let installed = self.installed()?;
         let airkctl =
             plan::program_file(&self.program(), &installed.record.executables.airkctl.path);
@@ -4037,6 +4052,23 @@ impl Setup {
                 .parent()
                 .context("operation parent missing")?,
         )?;
+        // Publish the Stop result before closing the receipt, so resuming
+        // an already completed operation can still report it.
+        if self.receipt.stays_stopped() {
+            airk_ipc::private_record::write_private_at(
+                &custody,
+                STAYS_STOPPED_FILE,
+                STAYS_STOPPED_TEXT.as_bytes(),
+                512,
+                true,
+            )?;
+        } else if airk_ipc::private_record::remove_private_at(
+            &custody,
+            STAYS_STOPPED_FILE,
+            STAYS_STOPPED_TEXT.as_bytes(),
+        )? {
+            custody.sync_all()?;
+        }
         let original = canonical(&self.operation);
         ensure!(
             files::digest_bytes(&original) == self.receipt.operation_sha256,
@@ -4650,6 +4682,15 @@ pub(crate) fn login_install(target: &LoginTarget) -> Result<&'static str> {
     Ok(outcome)
 }
 
+fn started_by_login(mut arguments: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    arguments
+        .next()
+        .is_some_and(|selector| selector == "__airk_role")
+        && arguments
+            .next()
+            .is_some_and(|role| role == "service-login" || role == "service-login-current")
+}
+
 /// Remove the login registration (idempotent: `absent`). Removing it stops
 /// the instance the registration started (`ServiceManager::stop`), which is
 /// the serving service itself, so that case is refused: the reply could
@@ -4660,8 +4701,8 @@ pub(crate) fn login_uninstall(target: &LoginTarget) -> Result<&'static str> {
     require_current_login_target(target)?;
     if cfg!(target_os = "macos") {
         ensure!(
-            !login_registered(target)?,
-            "login_startup_in_use: stop the registered service before removing login startup"
+            !started_by_login(std::env::args_os().skip(1)) || !login_registered(target)?,
+            "login_startup_in_use: run airk service stop, then airk service start, then airk service settings --login off"
         );
         return effects::unregister_login(
             Host::current(),

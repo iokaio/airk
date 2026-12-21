@@ -803,8 +803,15 @@ reported and left in place while removal continues.
   proof of the installed pair for later operations. Native setup normalizes
   and archives that proof under the installation lock before a different
   operation is admitted. Read-only review leaves the original owner intact.
-- `start`: the installed `airk --output json service start` (U94, one
-  start implementation). The CLI bounds post-launch readiness at 90 seconds.
+- `start`: the installed `airk --output json service start --unless-stopped`
+  (U94, one start implementation). It is an automatic start, so setup never
+  clears a saved Stop. When the kept state has one, setup starts nothing and
+  records `started` with the outcome `stays_stopped`. That is a success, also
+  for a resumed setup: `healthy` is then not needed to close the receipt. Setup
+  prints `AIRK Service stays stopped, as you chose.` on standard error, which
+  the wrappers display. Before closing the receipt, Setup writes `stays-stopped.txt` beside
+  the operation for the wizard. A new installation has no saved Stop and starts.
+  Test: `in_place_journey::setup_keeps_a_saved_stop`. The CLI bounds post-launch readiness at 90 seconds.
   It can re-probe read-only Health within that deadline after a native frame
   read timeout while its child lives. A preflight timeout fails start before
   launch. A failure is recorded and reported when the receipt closes

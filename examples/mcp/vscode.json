@@ -2,10 +2,7 @@
   "servers": {
     "airk": {
       "type": "http",
-      "url": "REPLACE_WITH_NATIVE_ENDPOINT_URL",
-      "headers": {
-        "X-AIRK-Response-Mode": "terse"
-      }
+      "url": "REPLACE_WITH_NATIVE_ENDPOINT_URL"
     }
   }
 }

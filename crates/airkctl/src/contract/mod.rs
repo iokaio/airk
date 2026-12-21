@@ -15,9 +15,6 @@ use airk_core::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-mod agent_entry;
-pub(crate) use agent_entry::{Agent, Class, Entry, Scope, Transport};
-
 pub mod batch;
 pub mod literal;
 pub mod markdown;

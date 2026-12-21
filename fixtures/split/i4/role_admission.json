@@ -59,6 +59,12 @@
       "authority": "--runtime-dir <absolute owner-only control root> and --operation <snake-case name>; stdin carries at most 16 KiB of {code, detail}; appends only to the raw job-error ring after its ownership proof, through the service's own writer (split step 3b.2)"
     },
     {
+      "name": "saved-service-state",
+      "status": "served",
+      "started_by": "airk mcp test while the service is down",
+      "authority": "--runtime-dir <absolute owner-only control root>, alone; opens the existing registry read-only, without the service lease, a migration or a new file, and prints {\"explicitly_stopped\": <bool>}; it starts, stops and changes nothing"
+    },
+    {
       "name": "setup",
       "status": "served",
       "started_by": "the installer wrapper or airk service uninstall",

@@ -102,9 +102,9 @@ class TokenlessHarnessTests(unittest.TestCase):
     def test_cli_endpoint_projection_retains_exact_descriptor_and_validates_every_manual_field(self):
         endpoint = self.fixture().http_endpoint.return_value
         manual = [
-            {"client":"claude","scope":"project","file":".mcp.json","format":"json","text":'{"mcpServers":{"airk":{"type":"http","url":"http://127.0.0.1:57429/mcp","headers":{"X-AIRK-Response-Mode":"terse"}}}}'},
-            {"client":"codex","scope":"project","file":".codex/config.toml","format":"toml","text":'[mcp_servers.airk]\nurl = "http://127.0.0.1:57429/mcp"\ntool_timeout_sec = 125\n[mcp_servers.airk.http_headers]\n"X-AIRK-Response-Mode" = "terse"\n'},
-            {"client":"vscode","scope":"project","file":".vscode/mcp.json","format":"json","text":'{"servers":{"airk":{"type":"http","url":"http://127.0.0.1:57429/mcp","headers":{"X-AIRK-Response-Mode":"terse"}}}}'},
+            {"client":"claude","scope":"project","file":".mcp.json","format":"json","text":'{"mcpServers":{"airk":{"type":"http","url":"http://127.0.0.1:57429/mcp"}}}'},
+            {"client":"codex","scope":"project","file":".codex/config.toml","format":"toml","text":'[mcp_servers.airk]\nurl = "http://127.0.0.1:57429/mcp"\ntool_timeout_sec = 125\n'},
+            {"client":"vscode","scope":"project","file":".vscode/mcp.json","format":"json","text":'{"servers":{"airk":{"type":"http","url":"http://127.0.0.1:57429/mcp"}}}'},
         ]
         projected = {**endpoint,"manual":manual}
         fixture = SimpleNamespace(cli=Path("verified-airk"), named_index_scope=True,

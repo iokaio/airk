@@ -2027,26 +2027,6 @@ async fn start_for_operation(
     .await
 }
 
-/// On-demand idle exit belongs to the pre-catalog (authority 0) service only. An
-/// authority-1 catalog serves agents directly over HTTPS, and no agent would
-/// restart an idle-exited service, so that service stays resident
-/// (one-airk.md §7). An unreadable registry keeps the earlier 180 s behavior.
-fn on_demand_idle_exit(authority_contract: Option<u32>) -> Option<&'static str> {
-    match authority_contract {
-        Some(contract) if contract >= 1 => None,
-        _ => Some("180"),
-    }
-}
-
-/// The saved catalog authority contract, read without starting anything.
-fn saved_catalog_authority(control: &Path) -> Option<u32> {
-    if !control.join("service-1.4.sqlite3").is_file() {
-        return None;
-    }
-    let registry = airk_store::service::registry::ServiceRegistry::open_saved(control).ok()?;
-    Some(registry.catalog_state().ok()??.authority_contract)
-}
-
 #[allow(clippy::too_many_arguments)] // Keep the exact launch inputs, clock and admission owner explicit.
 async fn start_with_observation_clock(
     root: &Path,
@@ -2089,15 +2069,12 @@ async fn start_with_observation_clock(
     // The exact receipt-backed attempt above now settles once, even after EOF.
     let service_executable =
         airk_host::process_roles::executable(main, airk_host::process_roles::Role::Service)?;
-    let mut arguments: Vec<std::ffi::OsString> = vec![
+    let arguments: Vec<std::ffi::OsString> = vec![
         "__airk_role".into(),
         "service-foreground".into(),
         "--runtime-dir".into(),
         control.as_os_str().to_owned(),
     ];
-    if let Some(seconds) = on_demand_idle_exit(saved_catalog_authority(control)) {
-        arguments.extend(["--idle-exit-seconds".into(), seconds.into()]);
-    }
     let mut command = Command::new(&service_executable);
     command
         .args(&arguments)

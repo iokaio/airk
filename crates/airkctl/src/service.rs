@@ -189,9 +189,19 @@ pub(crate) fn record_mismatch() -> ErrorLine {
 
 /// Bind one command to the recorded service: `Health`, compared with the
 /// record before any other request. A failure is a refusal.
-pub(crate) fn bind(recorded: &Recorded, version: &str) -> Result<ServiceControl, ErrorLine> {
+pub(crate) fn bind(
+    recorded: &Recorded,
+    version: &str,
+    until: Option<std::time::Instant>,
+) -> Result<ServiceControl, ErrorLine> {
     let response = request_runtime()?
-        .block_on(recorded.health(version))
+        .block_on(async {
+            let health = recorded.health(version);
+            match until {
+                Some(until) => tokio::time::timeout_at(until.into(), health).await?,
+                None => health.await,
+            }
+        })
         .map_err(request_error)?;
     let ControlResponse::Health { observation } = &response else {
         return Err(refusal(&response));

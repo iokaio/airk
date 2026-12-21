@@ -452,8 +452,6 @@ def install_command(system, package, program, selected, log):
         return [package, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={log}", f"/DIR={program}",
                 f"/DATA={selected['data']}", f"/CACHE={selected['cache']}"]
     options = ["--silent"]
-    if system == "Darwin":
-        options.append("--no-login-startup")
     for role, folder in {"program": program, **selected}.items():
         options += [f"--{role}-dir", folder]
     return ["/bin/bash" if system == "Darwin" else "/bin/sh", package, *options]

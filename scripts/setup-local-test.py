@@ -243,16 +243,16 @@ def setup(runtime, approved, control, root, *, scope, apply_config=False, report
     outcome = None
     status = 'manual_configuration_ready'
     if apply_config:
-        outcome = native_outcome(cli, command('connect', 'codex', *selected))
-        if outcome.get('transport_outcome') == 'uncertain':
+        # The preview names the change; only that change is approved. It changes nothing.
+        review = native_json(cli, command('connect', 'codex', *selected, '--preview'))
+        require(review.get('client') == 'codex' and review.get('scope') == 'project'
+                and Path(review.get('file', '')) == config and isinstance(review.get('request_id'), str),
+                'Native reviewed change differs')
+        outcome = native_outcome(cli, command('connect', 'codex', *selected, '--apply', review['request_id']))
+        if outcome.get('transport_outcome') == 'uncertain' or outcome['exit_code'] == 6:
             status = 'configuration_outcome_unknown'
-        elif outcome['exit_code'] == 0:
-            status = 'configuration_saved'
         else:
-            status = 'configuration_outcome_unknown' if outcome['exit_code'] == 6 else {
-                'agent_config_edit_refused': 'manual_configuration_required',
-                'agent_config_edit_conflict_retained': 'configuration_conflict_retained',
-            }.get(outcome['result']['error']['code'], 'native_setup_failed')
+            status = 'configuration_saved' if outcome['exit_code'] == 0 else 'manual_configuration_required'
     receipt = {'schema': 'airk-local-agent-setup/3', 'client': 'codex', 'config': str(config),
                'selected_runtime_sha256': approved, 'endpoint': endpoint, 'read_scope': scope,
                'manual': manual, 'native_edit': outcome, 'status': status, 'indexed': False,

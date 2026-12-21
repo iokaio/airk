@@ -39,6 +39,7 @@
     {"kind": "cli_command", "id": "job wait", "topic": "index-watching", "section": "what-the-status-means"},
     {"kind": "cli_command", "id": "map", "topic": "map-change", "section": "map-a-change"},
     {"kind": "cli_command", "id": "mcp", "topic": "agents", "section": "connect-a-coding-agent"},
+    {"kind": "cli_command", "id": "mcp test", "topic": "agents", "section": "test-the-connection"},
     {"kind": "cli_command", "id": "mcp access", "topic": "sharing", "section": "choose-what-agents-can-read"},
     {"kind": "cli_command", "id": "mcp access list", "topic": "sharing", "section": "choose-what-agents-can-read"},
     {"kind": "cli_command", "id": "mcp config", "topic": "agents", "section": "connect-a-coding-agent"},

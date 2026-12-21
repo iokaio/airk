@@ -92,13 +92,6 @@ pub fn execute_with_timeout(invocation: &Invocation, timeout: Duration) -> Resul
 
 /// Run a bounded command whose caller needs to distinguish stdout from stderr.
 pub fn execute_with_stdout(invocation: &Invocation, timeout: Duration) -> Result<CapturedOutput> {
-    ensure!(
-        invocation
-            .input
-            .as_ref()
-            .is_none_or(|input| input.len() as u64 <= MAX_CONFIG),
-        "manager input exceeds byte allowance"
-    );
     let mut command = Command::new(&invocation.program);
     if let Some(directory) = &invocation.directory {
         command.current_dir(directory);
@@ -106,10 +99,23 @@ pub fn execute_with_stdout(invocation: &Invocation, timeout: Duration) -> Result
     for key in &invocation.remove_env {
         command.env_remove(key);
     }
+    command.args(&invocation.args).envs(&invocation.env);
+    capture(&mut command, invocation.input.as_deref(), timeout)
+}
+
+/// As [`execute_with_stdout`], for a command that the caller has made. A child
+/// that is still there after `timeout` is ended and reaped.
+pub fn capture(
+    command: &mut Command,
+    input: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<CapturedOutput> {
+    ensure!(
+        input.is_none_or(|input| input.len() as u64 <= MAX_CONFIG),
+        "manager input exceeds byte allowance"
+    );
     command
-        .args(&invocation.args)
-        .envs(&invocation.env)
-        .stdin(if invocation.input.is_some() {
+        .stdin(if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -122,10 +128,10 @@ pub fn execute_with_stdout(invocation: &Invocation, timeout: Duration) -> Result
         command.creation_flags(0x08000000);
     }
     let deadline = Instant::now() + timeout;
-    let mut child = ContainedChild::spawn(&mut command)
-        .with_context(|| format!("start service manager {}", invocation.program.display()))?;
-    let input = if let Some(bytes) = &invocation.input {
-        let bytes = bytes.clone();
+    let mut child = ContainedChild::spawn(command)
+        .with_context(|| format!("start service manager {}", command.get_program().display()))?;
+    let input = if let Some(bytes) = input {
+        let bytes = bytes.to_vec();
         let mut input = child.stdin.take().context("missing manager input")?;
         let (sender, completion) = mpsc::sync_channel(1);
         thread::Builder::new()

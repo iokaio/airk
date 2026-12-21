@@ -176,7 +176,10 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_finish_only_claims_service_start_and_path_when_confirmed(self):
         text = SCRIPT.read_text(encoding="utf-8")
         post = text[text.index("procedure CurStepChanged"):text.index("function GetCustomSetupExitCode")]
-        self.assertLess(post.index("RunSetup(PreflightImage"), post.index("StartConfirmed := StartAfterSetup;"))
+        self.assertLess(post.index("RunSetup(PreflightImage"), post.index("StartConfirmed := StartAfterSetup and not StaysStopped;"))
+        self.assertIn("StaysStopped := FileExists(ExtractFileDir(SetupOperation) + '\\stays-stopped.txt');", post)
+        self.assertRegex(post, r"\n      end;\n      \{[^\n]*\}\n      StaysStopped := FileExists")
+        self.assertIn("'AIRK stays stopped, as you chose. To start it, run airk service start.'", text)
         self.assertIn("CommandPathAvailable := CommandOnUserPath;", post)
         self.assertIn("Result := HasPathEntry(ReadUserPath(PathExists), UserPathEntry);", text)
         self.assertIn("Result := 'AIRK Service is installed';", text)
@@ -383,7 +386,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(prepare.index("Usable := LoadPlan(Text);"), consent)
         self.assertLess(consent, retirement)
         self.assertIn("predecessor_acknowledgement_required:", prepare)
-        self.assertIn("FreshInstall and Acknowledged, FreshInstall, True", prepare)
+        self.assertIn("FreshInstall and Acknowledged, False, True", prepare)
         self.assertIn("if FreshInstall and (PredecessorResetToken <> '') then begin", prepare)
         lease = prepare.index("AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);\n    if RunSetup")
         self.assertLess(consent, lease)
@@ -433,7 +436,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("if NeedsAcknowledgement and not Acknowledged then", prepare)
         self.assertIn("SetupOperation := WriteOperationAt(ReviewFolder + '\\operation.json', ReviewId,", prepare)
         self.assertIn("PlacementKind, ReviewedLocations, '{#AirkInventorySHA}', 'keep', ReviewCreated,", prepare)
-        self.assertIn("FreshInstall and Acknowledged, FreshInstall, True, True);", prepare)
+        self.assertIn("FreshInstall and Acknowledged, False, True, True);", prepare)
         self.assertLess(prepare.index("AcquireWrapperLease", prepare.index("WriteOperationAt(ReviewFolder")),
                         prepare.index("ReviewArguments + AliasArguments"))
 

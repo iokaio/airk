@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Empty-registry genesis: fresh setup writes the schema-14 catalog with
+//! Empty-registry genesis: fresh setup writes the schema-15 catalog with
 //! authority contract 1 in one owned transaction, then separately qualifies and
 //! activates it. No registry is backed up, migrated or promoted. This never
 //! grants access or scans sources.
@@ -303,10 +303,10 @@ fn require_empty(connection: &Connection, namespace: Incarnation) -> Result<()> 
         [],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
-    let lifecycle: (i64, i64, Option<String>) = connection.query_row(
-        "SELECT id,stopped,instance FROM service_lifecycle_state",
+    let lifecycle: (i64, i64, Option<String>, i64) = connection.query_row(
+        "SELECT id,stopped,instance,keep_running FROM service_lifecycle_state",
         [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     let singleton_counts: (i64, i64) = connection.query_row(
         "SELECT (SELECT count(*) FROM service_meta),(SELECT count(*) FROM service_lifecycle_state)",
@@ -322,7 +322,7 @@ fn require_empty(connection: &Connection, namespace: Incarnation) -> Result<()> 
         connection.query_row("SELECT count(*) FROM sqlite_sequence", [], |row| row.get(0))?;
     ensure!(
         meta == (1, namespace.to_string(), 0, 0)
-            && lifecycle == (1, 0, None)
+            && lifecycle == (1, 0, None, 1)
             && singleton_counts == (1, 1)
             && fence == (1, 1)
             && sequences == 0,
@@ -502,7 +502,7 @@ impl CatalogGenesis {
         Ok(())
     }
 
-    /// Write the inactive schema-14 catalog with authority contract 1 in one
+    /// Write the inactive schema-15 catalog with authority contract 1 in one
     /// transaction under the exact fence. Resuming after the commit only saves
     /// the stage.
     pub fn initialize(&mut self) -> Result<GenesisReceipt> {

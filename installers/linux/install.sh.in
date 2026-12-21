@@ -47,7 +47,7 @@ Usage: ./install.sh [options]
   --result FILE       write the setup result (JSON) to this new file (absolute path)
   --cli-alias NAME    choose an unoccupied CLI alias instead of automatic rk/rk1/...
   --no-cli-alias      install no shortcut; keep canonical airk
-  --no-login-startup  do not start AIRK Service at login
+  --login-startup     also start AIRK Service when you sign in (a new installation only)
   --no-start          do not start AIRK Service after installing
   --help              show this help
 A healthy copy of this release is reused and nothing changes. Use --approve repair to place its files again.
@@ -64,7 +64,7 @@ review_operation_digest='' review_transition='' review_prior='' wait_until=''
 review_data_base='' review_state_base='' review_cache_base='' review_logs_base=''
 alias_option=false alias_mode=auto alias_name=''
 review_only=false approved_action='' result_path=''
-acknowledged=false unattended=false login=true start=true
+acknowledged=false unattended=false login=false start=true
 while [ $# -gt 0 ]; do
     case $1 in
         --initial-lease-handoff)
@@ -116,7 +116,7 @@ while [ $# -gt 0 ]; do
             name=${1%%=*}; name=${name#--}; name=${name%-dir}; value=${1#*=}; shift ;;
         --acknowledge-reset) overrides=true; acknowledged=true; shift; continue ;;
         --silent|--yes) unattended=true; shift; continue ;;
-        --no-login-startup) overrides=true; login=false; shift; continue ;;
+        --login-startup) overrides=true; login=true; shift; continue ;;
         --no-start) overrides=true; start=false; shift; continue ;;
         -h|--help) usage; exit 0 ;;
         *) fail "unknown option $1 (see --help)." ;;

@@ -193,13 +193,13 @@ Usage: airk agents [OPTIONS] <COMMAND>
 
 **Purpose:** Write an AIRK entry for Claude Code, Codex or VS Code, enrolling a reviewed selection (--selection-file with a new --connection-id), a new open connection (--open) or reusing an existing connection.
 
-**Behavior and developer use:** Writes the project's file, or the user-level file with --user (`--project F` names the project folder). Since U110 the entry holds only the endpoint URL and `X-AIRK-Response-Mode: terse`: no `Authorization`, no `headersHelper`/`http_headers_helper` and no connection is created, because `/mcp` takes no token. Only AIRK's own entry is touched. `--connection-id` and `--selection-file` are refused; `--open` is accepted and ignored. Agents name their scope per call (`index_ids`, `index_set_ids` or `workspace`); see [`airk scope`](#airk-scope).
+**Behavior and developer use:** Writes the project's file, or the user-level file with --user (`--project F` names the project folder). Since U110 the entry holds only the endpoint URL: no `Authorization`, no `headersHelper`/`http_headers_helper` and no connection is created, because `/mcp` takes no token. Only AIRK's own entry is touched. `--connection-id` and `--selection-file` are refused; `--open` is accepted and ignored. Agents name their scope per call (`index_ids`, `index_set_ids` or `workspace`); see [`airk scope`](#airk-scope).
 
 ```text
 Usage: airk agents connect [OPTIONS] --client <CLIENT>
 ```
 
-**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agents/config/tests.rs](../../../crates/airkctl/src/agents/config/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-connect).
+**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-connect).
 
 ## airk agents endpoint
 
@@ -223,7 +223,7 @@ Usage: airk agents endpoint [OPTIONS]
 Usage: airk agents list [OPTIONS]
 ```
 
-**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agents/config/tests.rs](../../../crates/airkctl/src/agents/config/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-list).
+**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-list).
 
 ## airk agents remove
 
@@ -235,7 +235,7 @@ Usage: airk agents list [OPTIONS]
 Usage: airk agents remove [OPTIONS]
 ```
 
-**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agents/config/tests.rs](../../../crates/airkctl/src/agents/config/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-remove).
+**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-remove).
 
 ## airk agents repair
 
@@ -247,7 +247,7 @@ Usage: airk agents remove [OPTIONS]
 Usage: airk agents repair [OPTIONS]
 ```
 
-**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agents/config/tests.rs](../../../crates/airkctl/src/agents/config/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-repair).
+**Implementation:** [manage.rs](../../../crates/airkctl/src/agents/manage.rs). **Tests:** [agent_clients/tests.rs](../../../crates/airk-ipc/src/agent_clients/tests.rs). Full options: [parser reference](../../cli-reference.md#airk-agents-repair).
 
 ## airk code-facts
 

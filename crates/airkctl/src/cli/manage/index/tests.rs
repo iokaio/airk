@@ -792,3 +792,26 @@ fn a_purge_takes_only_a_removed_folder() {
     assert!(purged(&native, DOCS, Step::Preview, "").0.is_ok());
     assert!(native.changes.borrow().is_empty());
 }
+
+/// Why an index gave no evidence, as `airk mcp test` says it.
+#[test]
+fn the_cause_of_missing_evidence_is_a_waiting_job_or_no_index() {
+    let never = || {
+        let mut document = index_document(0);
+        document["freshness"] = json!({"describes": "folder", "state": "unknown",
+            "reason": "never_indexed", "checked_unix_ms": 5});
+        tool(document)
+    };
+    for (queued, status, expected) in [
+        (1, None, Some(IndexCause::Pending)),
+        (0, Some(never()), Some(IndexCause::Missing)),
+        (0, Some(tool(index_document(12))), None),
+    ] {
+        let native = Library::new()
+            .script("progress", [progress(PAYMENTS, false, queued)])
+            .script("tools_call", status);
+        let library = Catalog::read(&native).unwrap();
+        let folder = library.entry(library.by_id(PAYMENTS.parse().unwrap()).unwrap());
+        assert_eq!(cause(&native, &folder, &attempt()), expected);
+    }
+}

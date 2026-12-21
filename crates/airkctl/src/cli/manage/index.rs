@@ -17,10 +17,10 @@ use airk_core::{
     catalog_management::{CatalogOperation, CatalogRequest},
     identity::{Incarnation, Sha256Digest},
     index_catalog::RemovedIndexData,
-    index_freshness::FolderFreshness,
+    index_freshness::{FolderFreshness, FreshnessReason},
     read_attempt::ReadAttemptBudget,
     service::{
-        ControlMethod, ControlResponse, JobKind, JobRecord, ManagementRetry, RequestKey,
+        ControlMethod, ControlResponse, JobKind, JobRecord, JobState, ManagementRetry, RequestKey,
         ToolResponseMode, ToolSelection,
     },
     service_maintenance::{
@@ -29,6 +29,7 @@ use airk_core::{
     },
     usage::ClientFamily,
 };
+use airk_ipc::agent_clients::check::IndexCause;
 use clap::Subcommand;
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
@@ -257,6 +258,33 @@ fn index_status(
         ));
     }
     Ok(body)
+}
+
+/// Why a folder gave no evidence, for `airk mcp test`. `None` when neither its
+/// index nor its jobs explain it.
+pub(super) fn cause(
+    native: &dyn Native,
+    folder: &Folder,
+    attempt: &ReadAttemptBudget,
+) -> Option<IndexCause> {
+    let project = folder.binding;
+    if let Ok(ControlResponse::Progress {
+        observation,
+        pending_job,
+        queued_jobs,
+        ..
+    }) = native.ask(ControlMethod::Progress { project })
+        && (pending_job.is_some()
+            || !queued_jobs.is_empty()
+            || observation.is_some_and(|observation| {
+                matches!(observation.job.state, JobState::Pending | JobState::Running)
+            }))
+    {
+        return Some(IndexCause::Pending);
+    }
+    let status = index_status(native, folder, attempt).ok()?;
+    let freshness: FolderFreshness = serde_json::from_value(status["freshness"].clone()).ok()?;
+    (freshness.reason == Some(FreshnessReason::NeverIndexed)).then_some(IndexCause::Missing)
 }
 
 /// Index, progress and watch state of each folder. When one folder cannot be

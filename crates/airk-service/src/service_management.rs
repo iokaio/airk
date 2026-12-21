@@ -1316,6 +1316,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::StoragePurgePlan { .. }
         | ControlMethod::StoragePurge { .. }
         | ControlMethod::LoginStartup { .. }
+        | ControlMethod::KeepRunning { .. }
         | ControlMethod::FolderBrowse { .. }
         | ControlMethod::AgentEndpoint {}
         | ControlMethod::WorkspaceScopeDefault(_)

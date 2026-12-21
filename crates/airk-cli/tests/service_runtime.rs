@@ -1744,23 +1744,100 @@ fn wait_exit(child: &mut Child) -> Result<bool> {
     }
 }
 
+/// The user's choice, changed from the one that a new installation has.
+fn keep_running(root: &Path, change: Option<(bool, bool)>) -> Result<bool> {
+    Ok(keep_running_reply(root, change)?.0)
+}
+
+fn keep_running_reply(
+    root: &Path,
+    change: Option<(bool, bool)>,
+) -> Result<(bool, Vec<airk_core::service_lifecycle::ServiceNeed>)> {
+    use airk_core::{
+        service::{ControlMethod, ControlResponse},
+        service_lifecycle::KeepRunningChange,
+    };
+    let change = change.map(|(from, to)| KeepRunningChange { from, to });
+    let reply = tokio::runtime::Runtime::new()?.block_on(crate::common::registry::request(
+        root,
+        ControlMethod::KeepRunning { change },
+    ))?;
+    let ControlResponse::KeepRunning {
+        keep_running,
+        needed_by,
+    } = reply
+    else {
+        anyhow::bail!("keep running was not answered");
+    };
+    Ok((keep_running, needed_by))
+}
+
+/// Without a watched folder only the setting decides. A health request is no
+/// use of the service, and an open connection of an agent is one.
 #[test]
-fn on_demand_idle_exit_does_not_require_login_manager_and_health_does_not_extend_it() -> Result<()>
-{
+fn the_service_ends_when_idle_only_after_keep_running_is_off() -> Result<()> {
     let owner = tempfile::tempdir()?;
     let root = common::runtime_control(owner.path(), "runtime")?;
+    // Only a service with an index library opens its loopback address.
+    drop(airk_host::catalog_test_fixture::authority_one(
+        &root,
+        airk_core::identity::Incarnation::from_bytes([0x61; 16]),
+    )?);
     let mut foreground = command();
     common::configure_runtime_child(&mut foreground, &root)?;
     let child = foreground
         .args(["__airk_role", "service-foreground", "--runtime-dir"])
         .arg(&root)
-        .args(["--idle-exit-seconds", "3"])
+        .args(["--idle-exit-seconds", "1"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
     let mut children = Children(vec![child]);
     wait_ready(&root)?;
+    ensure!(
+        keep_running(&root, None)?,
+        "keep running is not the default"
+    );
+    let watched_until = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < watched_until {
+        ensure!(
+            children.0[0].try_wait()?.is_none(),
+            "the service ended although keep running is on"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // The service publishes its address a moment after it answers natively.
+    let runtime = tokio::runtime::Runtime::new()?;
+    let published_until = Instant::now() + Duration::from_secs(30);
+    let endpoint = loop {
+        let method = airk_core::service::ControlMethod::AgentEndpoint {};
+        match runtime.block_on(crate::common::registry::request(&root, method))? {
+            airk_core::service::ControlResponse::AgentEndpoint { endpoint, .. } => break endpoint,
+            reply => ensure!(
+                Instant::now() < published_until,
+                "no endpoint: {}",
+                serde_json::to_string(&reply)?
+            ),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let agent = std::net::TcpStream::connect(("127.0.0.1", endpoint.url.port()))?;
+    ensure!(!keep_running(&root, Some((true, false)))?);
+    let connected_until = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < connected_until {
+        ensure!(
+            children.0[0].try_wait()?.is_none(),
+            "the service ended under an open connection"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (_, needed_by) = keep_running_reply(&root, None)?;
+    ensure!(
+        needed_by == [airk_core::service_lifecycle::ServiceNeed::Connection],
+        "{needed_by:?}"
+    );
+    drop(agent);
     let until = Instant::now() + Duration::from_secs(10);
     loop {
         let _ = control(&root, "health");
@@ -1805,6 +1882,8 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
         .spawn()?;
     let mut children = Children(vec![child]);
     wait_ready(&runtime)?;
+    // With keep running on, the watcher would not be what holds the service.
+    ensure!(!keep_running(&runtime, Some((true, false)))?);
     tokio::runtime::Runtime::new()?.block_on(async {
         let request = |method| crate::common::registry::request(&runtime, method);
         ensure!(
@@ -5342,6 +5421,33 @@ fn an_automatic_start_honors_a_saved_stop() -> Result<()> {
         airkctl::lifecycle::stop(&root, version, LifecycleAction::Stop)
     })?
     .map_err(error)?;
+    // `airk mcp test` learns the reason from a role that only reads.
+    let files = || -> Result<Vec<_>> {
+        let mut files = std::fs::read_dir(&root)?
+            .map(|entry| {
+                let entry = entry?;
+                let length = entry.metadata()?.len();
+                Ok((entry.file_name(), length))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        files.sort();
+        Ok(files)
+    };
+    let saved = || {
+        with_lifecycle_fixture(&root, || {
+            let now = std::time::Instant::now();
+            assert_eq!(
+                airkctl::saved_state::explicitly_stopped(airk, &root, now),
+                None,
+                "a deadline that has come starts no reader"
+            );
+            let until = now + Duration::from_secs(30);
+            airkctl::saved_state::explicitly_stopped(airk, &root, until)
+        })
+    };
+    let before = files()?;
+    ensure!(saved()? == Some(true), "the saved Stop is readable");
+    ensure!(files()? == before, "reading the saved Stop left a file");
     let refused = with_lifecycle_fixture(&root, || {
         airkctl::start::start_with(airk, &root, version, StartMode::Automatic)
     })?;

@@ -13,7 +13,7 @@ fn begin(root: &Path) -> Result<CatalogGenesis> {
     CatalogGenesis::begin(ServiceLease::acquire(root)?, installer, operation)
 }
 
-/// Fresh setup writes the inactive schema-14 catalog with authority contract 1
+/// Fresh setup writes the inactive schema-15 catalog with authority contract 1
 /// in one step, takes no backup, and resumes exactly.
 #[test]
 fn fresh_genesis_writes_the_inactive_catalog_and_resumes_exactly() -> Result<()> {
@@ -56,6 +56,7 @@ fn populated_history_or_changed_singletons_refuse_genesis_without_writing() -> R
         "UPDATE service_meta SET request_epoch=1",
         "UPDATE service_meta SET revision=1",
         "UPDATE service_lifecycle_state SET stopped=1",
+        "UPDATE service_lifecycle_state SET keep_running=0",
         "UPDATE service_lifecycle_state SET instance='00112233445566778899aabbccddeeff'",
         "INSERT INTO service_installed_locations VALUES('cache','/fictional/cache')",
         "UPDATE agent_availability_fence SET revision=2",
@@ -335,7 +336,7 @@ fn genesis_and_the_first_policy_write_keep_the_one_layout() -> Result<()> {
             state.authority_contract,
             state.policy_contract
         ),
-        (14, 1, 1)
+        (15, 1, 1)
     );
     super::super::validate_existing(&saved.connection)?;
     Ok(())

@@ -153,6 +153,20 @@ impl Native for ServiceControl {
     }
 }
 
+/// The service of a command that has one deadline for everything it asks.
+pub(super) struct Until<N>(pub N, pub Instant);
+
+impl<N: Native> Native for Until<N> {
+    fn ask_until(
+        &self,
+        method: ControlMethod,
+        until: Option<Instant>,
+    ) -> Result<ControlResponse, CliFailure> {
+        let until = until.map_or(self.1, |until| until.min(self.1));
+        self.0.ask_until(method, Some(until))
+    }
+}
+
 /// The installed service, started first when it is down.
 pub(super) fn connect(selection: &Selection) -> Result<ServiceControl, CliFailure> {
     Located::installed(selection)
@@ -163,7 +177,18 @@ pub(super) fn connect(selection: &Selection) -> Result<ServiceControl, CliFailur
 /// The installed service only while it runs. Never starts it.
 pub(super) fn observe(selection: &Selection) -> Result<ServiceControl, CliFailure> {
     Located::installed(selection)
-        .and_then(Located::observe)
+        .and_then(|located| located.observe(None))
+        .map_err(CliFailure::from)
+}
+
+/// As [`observe`], with one deadline for this and every later question.
+pub(super) fn observe_until(
+    selection: &Selection,
+    until: Instant,
+) -> Result<Until<ServiceControl>, CliFailure> {
+    Located::installed(selection)
+        .and_then(|located| located.observe(Some(until)))
+        .map(|control| Until(control, until))
         .map_err(CliFailure::from)
 }
 

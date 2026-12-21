@@ -156,7 +156,7 @@ fn catalog_activation_checks_formats_instead_of_trusting_equal_application_versi
         index_catalog::CatalogRevision,
     };
     let mut state = airk_store::service::registry::catalog::CatalogState {
-        schema: 14,
+        schema: 15,
         namespace: Incarnation::from_bytes([1; 16]),
         revision: CatalogRevision::INITIAL,
         activated: true,
@@ -222,7 +222,7 @@ fn catalog_activation_checks_formats_instead_of_trusting_equal_application_versi
         assert_eq!(unsupported.required.policy_contract, policy);
     }
     state.policy_contract = 0;
-    state.schema = 15;
+    state.schema = 16;
     assert!(require_catalog_capabilities(&state, &current).is_err());
     Ok(())
 }
@@ -2226,22 +2226,6 @@ async fn lifecycle_install_admission_timeout_preserves_unaccepted_state() -> Res
         "invalid lock admission changed lifecycle state"
     );
     Ok(())
-}
-
-#[test]
-fn https_catalog_services_never_idle_exit_when_started_on_demand() {
-    // Authority-1 catalogs serve agents directly over HTTPS; nothing would
-    // restart an idle-exited service for them (one-airk.md §7).
-    assert_eq!(on_demand_idle_exit(Some(1)), None);
-    assert_eq!(on_demand_idle_exit(Some(2)), None);
-    assert_eq!(on_demand_idle_exit(Some(0)), Some("180"));
-    assert_eq!(on_demand_idle_exit(None), Some("180"));
-    let owner = airk_host::test_support::tempdir().unwrap();
-    assert_eq!(
-        saved_catalog_authority(owner.path()),
-        None,
-        "no saved registry reads as unknown, never as authority 1"
-    );
 }
 
 #[test]

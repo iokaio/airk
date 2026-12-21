@@ -134,7 +134,7 @@ class RuntimeInventoryTests(unittest.TestCase):
                     self.verify()
 
 
-def refused(code='agent_config_edit_refused'):
+def refused(code='client_file_changed'):
     return {'schema': 'airk.cli/1', 'ok': False, 'command': 'mcp connect',
             'error': {'code': code, 'retryable': False, 'message': 'Refused.'}}
 
@@ -282,10 +282,11 @@ class SetupFlowTests(unittest.TestCase):
         # Text is an opaque native fixture output, not a Python config builder.
         self.manual = {'client': 'codex', 'scope': 'project', 'file': str(self.config), 'format': 'toml',
                        'text': 'EXACT NATIVE MANUAL TEXT \" \\ \n'}
+        self.review = {'request_id': 'REVIEWED', 'client': 'codex', 'scope': 'project', 'file': str(self.config)}
         self.calls = []
         self.scope = {'index_ids': ['idx_fixture']}
 
-    def run_setup(self, *, outcome=None, persisted=None, manual=None, smoke=None, scope=None, root=None, **options):
+    def run_setup(self, *, outcome=None, persisted=None, manual=None, review=None, smoke=None, scope=None, root=None, **options):
         before = self.config.read_bytes()
 
         def native(binary, arguments):
@@ -294,6 +295,10 @@ class SetupFlowTests(unittest.TestCase):
             self.assertEqual(arguments[:3], ['--service-runtime-dir', self.control.resolve(), 'mcp'])
             if arguments[3:] == ['status', '--project-folder', self.root, '--json']:
                 return {'endpoint': {**self.endpoint, 'manual': [self.manual]}}
+            if arguments[3] == 'connect':
+                self.assertEqual(arguments[4:], ['codex', '--in', 'idx_fixture', '--preview',
+                                                 '--project-folder', self.root, '--json'])
+                return review or self.review
             self.assertEqual(arguments[3:], ['config', 'codex', '--in', 'idx_fixture', '--project-folder', self.root, '--json'])
             return manual or self.manual
         http = mock.Mock()
@@ -330,16 +335,23 @@ class SetupFlowTests(unittest.TestCase):
         self.assertEqual(list(self.control.iterdir()), [])
         self.assertEqual(sorted(path.name for path in self.root.iterdir()), ['.codex', 'control', 'runtime'])
 
-    def test_apply_runs_native_connect_once_with_the_project_and_no_credential_arguments(self):
+    def test_apply_approves_only_the_change_that_the_preview_showed(self):
         outcome = {'exit_code': 0, 'result': {'schema': 1, 'client': 'codex', 'url': self.endpoint['url'], 'changed': True}}
         result, edit, _ = self.run_setup(outcome=outcome, apply_config=True)
         self.assertEqual(result['status'], 'configuration_saved')
         self.assertEqual(result['native_edit'], outcome)
+        self.assertEqual([call[3] for call in self.calls], ['status', 'config', 'connect'])
         edit.assert_called_once()
         self.assertEqual(edit.call_args.args[0], self.cli)
         self.assertEqual(edit.call_args.args[1],
                          ['--service-runtime-dir', self.control.resolve(), 'mcp', 'connect', 'codex',
-                          '--in', 'idx_fixture', '--project-folder', self.root, '--json'])
+                          '--in', 'idx_fixture', '--apply', 'REVIEWED', '--project-folder', self.root, '--json'])
+
+    def test_a_preview_of_another_file_or_client_is_not_applied(self):
+        for change in ({'client': 'claude'}, {'scope': 'user'}, {'file': str(self.root / 'other.toml')}, {'request_id': None}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'reviewed change differs'):
+                self.run_setup(review={**self.review, **change}, outcome={'exit_code': 0, 'result': {}}, apply_config=True)
+            self.edit.assert_not_called()
 
     def test_no_native_call_names_the_removed_enrollment_flow(self):
         outcome = {'exit_code': 0, 'result': {}}
@@ -349,9 +361,8 @@ class SetupFlowTests(unittest.TestCase):
             self.assertFalse(any(removed in word for word in words), removed)
 
     def test_connect_refusals_and_uncertain_outcomes_are_retained_without_python_retry(self):
-        for code, status in (('agent_config_edit_refused', 'manual_configuration_required'),
-                             ('agent_config_edit_conflict_retained', 'configuration_conflict_retained'),
-                             ('operation_failed', 'native_setup_failed')):
+        for code, status in (('client_file_changed', 'manual_configuration_required'),
+                             ('review_expired', 'manual_configuration_required')):
             outcome = {'exit_code': 1, 'result': refused(code)}
             with self.subTest(code=code):
                 result, edit, _ = self.run_setup(outcome=outcome, apply_config=True)
@@ -359,7 +370,7 @@ class SetupFlowTests(unittest.TestCase):
                 self.assertEqual(result['manual'], self.manual)
                 self.assertEqual(result['native_edit'], outcome)
                 self.assertEqual(edit.call_count, 1)
-        pending = {'exit_code': 6, 'result': refused('agent_config_edit_outcome_unknown')}
+        pending = {'exit_code': 6, 'result': refused('client_edit_outcome_unknown')}
         self.assertEqual(self.run_setup(outcome=pending, apply_config=True)[0]['status'], 'configuration_outcome_unknown')
         unknown = {'exit_code': None, 'transport_outcome': 'uncertain'}
         self.assertEqual(self.run_setup(outcome=unknown, apply_config=True)[0]['status'], 'configuration_outcome_unknown')
@@ -492,7 +503,7 @@ class CommandLineTests(unittest.TestCase):
 
     def test_only_saved_or_manual_statuses_exit_successfully(self):
         for status, code in (('manual_configuration_ready', 0), ('configuration_saved', 0), ('manual_configuration_required', 1),
-                             ('configuration_conflict_retained', 1), ('configuration_outcome_unknown', 1), ('native_setup_failed', 1)):
+                             ('configuration_outcome_unknown', 1)):
             with self.subTest(status=status), mock.patch.object(setup, 'setup', return_value={'status': status}):
                 self.assertEqual(self.invoke([*self.RUNTIME, '--index', 'a'])[0], code)
 

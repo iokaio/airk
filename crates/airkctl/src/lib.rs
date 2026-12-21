@@ -17,6 +17,7 @@ pub(crate) mod portable;
 pub mod record;
 pub mod registration;
 pub mod repair;
+pub mod saved_state;
 pub mod service;
 pub(crate) mod setup_receipt;
 pub mod start;

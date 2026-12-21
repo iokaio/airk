@@ -135,40 +135,85 @@ fn login(supported: bool, registered: bool) -> Reply {
 
 #[test]
 fn settings_shows_and_changes_the_sign_in_startup() {
-    let native = Library::new().script(
-        "login_startup",
-        [
-            login(true, false),
-            login(true, true),
-            login(true, true),
-            login(false, false),
-            lost(),
-        ],
+    let native = Library::new()
+        .script(
+            "login_startup",
+            [
+                login(true, false),
+                login(true, true),
+                login(true, true),
+                Ok(ControlResponse::Failure {
+                    code: "login_startup_unsupported".into(),
+                }),
+                login(false, false),
+                Ok(ControlResponse::Failure {
+                    code: "login_startup_unsupported".into(),
+                }),
+                login(false, false),
+                login(false, false),
+                lost(),
+            ],
+        )
+        .script(
+            "keep_running",
+            [running(true, &[]), running(true, &[]), running(true, &[])],
+        );
+    let shown = settings(&native, None, None).unwrap();
+    assert_eq!(
+        shown.text,
+        "Start when you sign in: off\nKeep running while nothing uses AIRK: on"
     );
-    let shown = settings(&native, None).unwrap();
-    assert_eq!(shown.text, "Start when you sign in: off");
     assert_eq!(
         data(Ok(shown)),
-        json!({"login": {"schema": 1, "supported": true, "registered": false}})
+        json!({"login": {"schema": 1, "supported": true, "registered": false},
+            "keep_running": true, "needed_by": []})
     );
     assert_eq!(
-        settings(&native, Some(true)).unwrap().text,
-        "Start when you sign in: on"
+        settings(&native, Some(true), None).unwrap().text,
+        "Start when you sign in: on\nKeep running while nothing uses AIRK: on"
     );
     // The service answered, but the setting is not what was asked for.
-    let unchanged = settings(&native, Some(false)).err().unwrap();
+    let unchanged = settings(&native, Some(false), None).err().unwrap();
     assert_eq!(unchanged.class, ExitClass::Refused);
     assert_eq!(unchanged.error.code, "login_startup_unchanged");
     assert_eq!(
         unchanged.data.unwrap().into_value()["login"]["registered"],
         true
     );
+    // This platform has no such setting: asking for a change is a refusal, and
+    // looking at it is not.
+    for wanted in [true, false] {
+        let unsupported = settings(&native, Some(wanted), None).err().unwrap();
+        assert_eq!(unsupported.class, ExitClass::Refused);
+        assert_eq!(unsupported.error.code, "login_startup_unsupported");
+        assert_eq!(
+            unsupported.data.unwrap().into_value()["login"]["supported"],
+            false
+        );
+    }
+    let linux = "AIRK does not manage sign-in startup on Linux. Use --login-startup during a fresh installation.";
+    let native_status = Library::new()
+        .script(
+            "login_startup",
+            [Ok(serde_json::from_value(json!({
+                "status": "login_startup",
+                "login": {"schema": 1, "supported": false, "registered": false, "detail": linux}
+            }))
+            .unwrap())],
+        )
+        .script("keep_running", [running(true, &[])]);
+    let answer = settings(&native_status, None, None).unwrap();
     assert_eq!(
-        settings(&native, Some(true)).unwrap().text,
-        "AIRK cannot manage sign-in startup on this system."
+        answer.text,
+        format!("{linux}\nKeep running while nothing uses AIRK: on")
+    );
+    assert_eq!(answer.data.into_value()["login"]["detail"], linux);
+    assert_eq!(
+        settings(&native, None, None).unwrap().text,
+        "AIRK does not manage sign-in startup here.\nKeep running while nothing uses AIRK: on"
     );
     assert_eq!(
-        refusal_of(settings(&native, Some(true))),
+        refusal_of(settings(&native, Some(true), None)),
         (
             ExitClass::OutcomeUnknown,
             "service_request_outcome_unknown".into()
@@ -178,12 +223,128 @@ fn settings_shows_and_changes_the_sign_in_startup() {
         .changes
         .borrow()
         .iter()
-        .map(|change| change["login_startup"]["action"].clone())
+        .filter_map(|change| change["login_startup"].get("action").cloned())
         .collect();
     assert_eq!(
         actions,
-        ["status", "install", "uninstall", "install", "install"]
+        [
+            "status",
+            "install",
+            "uninstall",
+            "install",
+            "status",
+            "uninstall",
+            "status",
+            "status",
+            "install"
+        ]
     );
+}
+
+#[test]
+fn settings_reports_sign_in_refusal_guidance_in_text_and_json() {
+    const MESSAGE: &str = "AIRK was started at sign-in. Run airk service stop, then airk service start, then airk service settings --login off.";
+    for json in [false, true] {
+        let wire =
+            serde_json::from_value(json!({"status": "failure", "code": "login_startup_in_use"}))
+                .unwrap();
+        let native = Library::new().script("login_startup", [Ok(wire)]);
+        let (code, stdout, stderr) = written(
+            "service settings",
+            json,
+            settings(&native, Some(false), None),
+        );
+        assert_eq!(code, ExitClass::Refused.code());
+        if json {
+            let reply: Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(reply["error"]["code"], "login_startup_in_use");
+            assert_eq!(reply["error"]["message"], MESSAGE);
+            assert_eq!(
+                reply["data"],
+                json!({"status": "failure", "code": "login_startup_in_use"})
+            );
+            assert!(stderr.is_empty());
+        } else {
+            assert_eq!(stderr, format!("airk: {MESSAGE}\n"));
+            assert!(stdout.is_empty());
+        }
+        assert_eq!(
+            native.changes.borrow()[0],
+            json!({"login_startup": {"action": "uninstall"}})
+        );
+    }
+}
+
+fn running(keep_running: bool, needed_by: &[ServiceNeed]) -> Reply {
+    Ok(ControlResponse::KeepRunning {
+        keep_running,
+        needed_by: needed_by.to_vec(),
+    })
+}
+
+/// `off` does nothing while a folder is watched, and a new folder is watched.
+/// So the answer says what keeps AIRK running.
+#[test]
+fn settings_changes_keep_running_from_the_saved_choice_and_says_why_airk_stays() {
+    let native = Library::new()
+        .script(
+            "login_startup",
+            std::array::from_fn::<_, 4, _>(|_| login(true, false)),
+        )
+        .script(
+            "keep_running",
+            [
+                running(true, &[]),
+                running(
+                    false,
+                    &[
+                        ServiceNeed::WatchedFolders,
+                        ServiceNeed::Connection,
+                        ServiceNeed::BrowserSession,
+                    ],
+                ),
+                running(false, &[]),
+                running(true, &[]),
+                Ok(ControlResponse::Failure {
+                    code: "settings_changed".into(),
+                }),
+                running(true, &[]),
+            ],
+        );
+    let changed = settings(&native, None, Some(false)).unwrap();
+    assert_eq!(
+        changed.text,
+        "Start when you sign in: off\n\
+         Keep running while nothing uses AIRK: off\n\
+         AIRK keeps running now because:\n  \
+         it watches at least one folder. To change that, use airk folder edit <folder> --watch off.\n  \
+         an agent or a browser is connected.\n  \
+         you are signed in to AIRK in a browser."
+    );
+    assert_eq!(
+        data(Ok(changed))["needed_by"],
+        json!(["watched_folders", "connection", "browser_session"])
+    );
+    // The saved choice is already the wanted one: nothing is sent.
+    assert_eq!(
+        settings(&native, None, Some(false)).unwrap().text,
+        "Start when you sign in: off\n\
+         Keep running while nothing uses AIRK: off\n\
+         Nothing uses AIRK now. It ends after 3 minutes without use."
+    );
+    assert_eq!(
+        refusal_of(settings(&native, None, Some(false))),
+        (ExitClass::Refused, "settings_changed".into())
+    );
+    settings(&native, None, None).unwrap();
+    let changes: Vec<_> = native
+        .changes
+        .borrow()
+        .iter()
+        .filter_map(|change| change["keep_running"].get("change").cloned())
+        .collect();
+    let off = json!({"from": true, "to": false});
+    assert_eq!(json!(changes), json!([off, off]));
 }
 
 #[test]

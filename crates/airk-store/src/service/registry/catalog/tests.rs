@@ -113,7 +113,7 @@ fn insert_index(registry: &ServiceRegistry) -> Result<String> {
     Ok(id)
 }
 
-/// The tables and keys of schema 14, written out here rather than read from the
+/// The tables and keys of schema 15, written out here rather than read from the
 /// compiled layout.
 #[test]
 fn a_new_registry_has_the_complete_schema_and_no_catalog() -> Result<()> {
@@ -230,6 +230,15 @@ fn a_new_registry_has_the_complete_schema_and_no_catalog() -> Result<()> {
         ),
         ("agent_availability_fence", &[("id", 1), ("revision", 0)]),
         ("service_installed_locations", &[("role", 1), ("path", 0)]),
+        (
+            "service_lifecycle_state",
+            &[
+                ("id", 1),
+                ("stopped", 0),
+                ("instance", 0),
+                ("keep_running", 0),
+            ],
+        ),
     ] {
         let expected: Vec<_> = expected
             .iter()
@@ -239,7 +248,7 @@ fn a_new_registry_has_the_complete_schema_and_no_catalog() -> Result<()> {
     }
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-        14
+        15
     );
     assert!(registry.catalog_state()?.is_none());
     assert!(
@@ -495,7 +504,7 @@ fn snapshot(
 /// No older or newer registry is read, migrated or created again.
 #[test]
 fn another_schema_is_refused_with_the_recovery_and_left_unchanged() -> Result<()> {
-    for found in [1_i64, 11, 12, 13, 15] {
+    for found in [1_i64, 13, 14, 16] {
         let root = tempfile::tempdir()?;
         let namespace = Incarnation::from_bytes([1; 16]);
         drop(ServiceRegistry::open(root.path(), namespace)?);
@@ -518,7 +527,7 @@ fn another_schema_is_refused_with_the_recovery_and_left_unchanged() -> Result<()
             assert_eq!(
                 error.to_string(),
                 format!(
-                    "service_registry_schema_unsupported: this library uses registry schema {found}, and this AIRK reads only schema 14. It was left unchanged. Uninstall AIRK and choose Remove everything, then install it again and add your folders"
+                    "service_registry_schema_unsupported: this library uses registry schema {found}, and this AIRK reads only schema 15. It was left unchanged. Uninstall AIRK and choose Remove everything, then install it again and add your folders"
                 )
             );
         }

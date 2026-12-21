@@ -90,10 +90,6 @@ STARTS = {
         "absolute external installer script and exact original --resume request; "
         "the actual private file lock survives placement descendants and is "
         "close-on-exec in native service children (setup CONTRACT outer lease)",
-    ("crates/airkctl/src/agents/config/eligibility.rs", "git"):
-        "external: resolved Git outside the target/current worktrees, no shell, "
-        "five-second bounded rev-parse/ls-files/check-ignore observations only; "
-        "GIT_ overrides refuse, fsmonitor and optional locks disabled (config CONTRACT)",
     ("crates/airkctl/src/repair/host.rs", "launch"):
         "external: `airk service repair --installer` starts its own private copy of the released "
         "Windows installer, after the publisher, signed product and exact installed version of that "
@@ -161,6 +157,9 @@ STARTS = {
     ("crates/airkctl/src/record.rs", "by_role"):
         "one-shot: `airk service record-error` while the service is down (U75) runs the "
         "install record's verified `airksvc` as the private `record-error` role and awaits it",
+    ("crates/airkctl/src/record.rs", "role"):
+        "one-shot: the command of a private role of the install record's verified `airksvc`; "
+        "`by_role` and `saved_state::explicitly_stopped` start and await it",
     ("crates/airkctl/src/start.rs", "launch"):
         "service: managed start or the extracted package launcher starts its verified "
         "`airksvc` as the private `service-detached` role. The package role verifies both "

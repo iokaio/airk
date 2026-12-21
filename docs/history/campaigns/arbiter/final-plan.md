@@ -225,7 +225,7 @@ their cheap reproductions in Steps 3–4 and their owning platform checks later.
 ### Step 2 — Freeze contracts before consumers
 
 1. Record D04 in I2 and
-   [agent-config CONTRACT.md](../../../../crates/airkctl/src/agents/config/CONTRACT.md).
+   [agent-config CONTRACT.md](../../../../crates/airk-ipc/src/agent_clients/CONTRACT.md).
    Existing replacement retains the entire displaced file, including unrelated
    server secrets and concurrent editor bytes. Tokenless AIRK fields or a secret
    scanner alone cannot establish safe retention. Preserve regular-file,

@@ -43,7 +43,7 @@ its own state root, links never followed). `RetainedLedger`,
 Predecessor cleanup therefore reads no ledger. A predecessor's agent-config
 entries are recognised by their known shapes: the `Bearer`, `headersHelper`,
 `http_headers_helper` and `bearer_token_env_var` forms, which name the
-connection id (`airk` `agents::config::recognize`, and the extension's
+connection id (`airk_ipc` `agent_clients::recognize`, and the extension's
 removal-only recognizer). The lookup answers, for the connection id such an
 entry names, whether the predecessor is identified: `owned` when its endpoint
 metadata is complete and no newer installation can claim it, otherwise
@@ -62,5 +62,5 @@ Tests: installer
 `clean_break_http_snapshot_survives_headless_old_control_and_payload_retirement`
 (a newer installation on the same URL is `unavailable`, on another port
 `owned`), `clean_break_native_http_lookup_refuses_missing_or_foreign_metadata`;
-`airk` `agents::config::tests` `legacy_*` (each old shape repaired, foreign
+`airk_ipc` `agent_clients::tests` `legacy_*` (each old shape repaired, foreign
 servers byte-identical); endpoint `retired_credentials::tests`.

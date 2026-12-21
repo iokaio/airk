@@ -59,6 +59,8 @@ pub struct NativeAdmission {
     pub closed: AdmissionClosed,
     pub gate: NativeCatalogAdmission,
     pub admit: AdmitRequest,
+    /// Admits an accepted connection. Its guard lives as long as the connection.
+    pub connect: AdmitRequest,
     pub settle: airk_mcp::read_attempt::WorkerSettlementRequester,
 }
 
@@ -106,6 +108,7 @@ struct State {
     closed: CancellationToken,
     native_gate: NativeCatalogAdmission,
     admit: AdmitRequest,
+    connect: AdmitRequest,
     settle: airk_mcp::read_attempt::WorkerSettlementRequester,
     delivery_guard_factory: airk_mcp::read_attempt::ReadDeliveryGuardFactory,
     /// The listener's port (the exact `Host` and `Origin` of `/admin`).
@@ -141,6 +144,7 @@ impl Gateway {
             closed: CancellationToken::new(),
             native_gate: native.gate,
             admit: native.admit,
+            connect: native.connect,
             settle: native.settle,
             delivery_guard_factory: native.delivery_guard_factory,
             port: endpoint.url.port(),
@@ -195,11 +199,13 @@ impl Gateway {
                     let (socket,peer)=match accepted {Ok(value)=>value,Err(error)=>{failure=Some(error);break;}};
                     if !peer.ip().is_loopback(){continue;}
                     let Ok(connection)=self.0.connections.clone().try_acquire_owned() else{continue;};
+                    // A service that ends by itself admits no connection any more.
+                    let Ok(admitted)=(self.0.connect)() else{continue;};
                     let gateway=self.clone();
                     // The 4-tuple for the admin plane's same-user peer proof (H1).
                     let admin_peer=socket.local_addr().ok().map(|server|crate::admin_plane::ConnectionPeer::new(peer,server));
                     tasks.spawn(async move {
-                        let _connection=connection;
+                        let _connection=(connection,admitted);
                         gateway.serve_accepted(socket,admin_peer).await;
                     });
                 }

@@ -36,7 +36,7 @@ The accepted consequence, in the owner's terms: **any local process running as t
 
 ## What AIRK writes
 
-- **[current]** Its own state, indexes and caches under per-user roots; agent configuration entries, under a retention policy, when the user connects an agent; installation files it owns. Destructive operations require proof of ownership, not a familiar path name. Source: architecture guide, "Principles and vocabulary"; [retained configuration edits](../../crates/airkctl/src/agents/config/CONTRACT.md).
+- **[current]** Its own state, indexes and caches under per-user roots; agent configuration entries, under a retention policy, when the user connects an agent; installation files it owns. Destructive operations require proof of ownership, not a familiar path name. Source: architecture guide, "Principles and vocabulary"; [retained configuration edits](../../crates/airk-ipc/src/agent_clients/CONTRACT.md).
 
 ## Superseded models you will find in older documents
 

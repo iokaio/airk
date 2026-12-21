@@ -4,10 +4,10 @@
 export const I2_CONTRACT = 1;
 
 /**
- * The agents whose files AIRK reads (`agentMigration.ts` `locations`).
- * Only Claude Code, Codex and VS Code (`copilot`) can be connected (U91).
+ * The agents whose files AIRK reads. `copilot` is VS Code, a name from before
+ * AIRK knew the Copilot CLI (`copilot_cli`).
  */
-export type Agent = "codex" | "claude" | "copilot" | "gemini" | "antigravity" | "cursor" | "roo" | "junie";
+export type Agent = "codex" | "claude" | "copilot" | "copilot_cli" | "grok" | "gemini" | "antigravity" | "cursor" | "roo" | "junie";
 
 /**
  * A presentation projection of the native writer outcome, never retry authority.

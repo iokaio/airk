@@ -51,6 +51,7 @@
   "inactive_console": "Observe",
   "inspection": "Observe",
   "job": "Observe",
+  "keep_running": "Unknown",
   "lifecycle": "Keyed",
   "lifecycle_status": "Observe",
   "location_tree": "Observe",

@@ -46,6 +46,7 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk mcp connect`](#airk-mcp-connect)
 - [`airk mcp disconnect`](#airk-mcp-disconnect)
 - [`airk mcp status`](#airk-mcp-status)
+- [`airk mcp test`](#airk-mcp-test)
 - [`airk open`](#airk-open)
 - [`airk overview`](#airk-overview)
 - [`airk read`](#airk-read)
@@ -1014,8 +1015,9 @@ Usage: airk mcp <COMMAND>
 Commands:
   status      Show the endpoint, the connected clients and the saved default scopes
   config      Print the entry to add to a client's settings by hand. Changes nothing
-  connect     Add or update AIRK's entry in a client's settings
-  disconnect  Remove AIRK's entries from a client's settings
+  connect     Add or update AIRK's entry in a client's settings, after a review
+  disconnect  Remove AIRK's entries from a client's settings, after a review
+  test        Test a client's connection the way the client uses it. Changes nothing and never starts AIRK
   access      See what MCP clients may read
 
 Options:
@@ -1062,11 +1064,11 @@ Usage: airk mcp config [OPTIONS] <CLIENT>
 
 Arguments:
   <CLIENT>
-          [possible values: claude, codex, vscode]
+          [possible values: codex, claude, vscode, copilot, grok, antigravity]
 
 Options:
       --in <FOLDER-OR-GROUP>
-          The folder or group the client reads: NAME, folder:NAME, group:NAME or a stable ID
+          Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access
 
       --project-folder <PATH>
           Use this project's settings file instead of your user settings
@@ -1081,20 +1083,26 @@ Options:
 ## airk mcp connect
 
 ```text
-Add or update AIRK's entry in a client's settings
+Add or update AIRK's entry in a client's settings, after a review
 
 Usage: airk mcp connect [OPTIONS] --in <FOLDER-OR-GROUP> <CLIENT>
 
 Arguments:
   <CLIENT>
-          [possible values: claude, codex, vscode]
+          [possible values: codex, claude, vscode, copilot, grok, antigravity]
 
 Options:
       --in <FOLDER-OR-GROUP>
-          The folder or group the client reads: NAME, folder:NAME, group:NAME or a stable ID
+          Where the client starts to search: NAME, folder:NAME, group:NAME or a stable ID. This gives no access
 
       --project-folder <PATH>
           Use this project's settings file instead of your user settings
+
+      --preview
+          Print the change and its request ID. Changes nothing
+
+      --apply <REQUEST-ID>
+          Make the change with this request ID, if it is still the same
 
       --json
           Write one airk.cli/1 JSON document to stdout
@@ -1106,17 +1114,23 @@ Options:
 ## airk mcp disconnect
 
 ```text
-Remove AIRK's entries from a client's settings
+Remove AIRK's entries from a client's settings, after a review
 
 Usage: airk mcp disconnect [OPTIONS] <CLIENT>
 
 Arguments:
   <CLIENT>
-          [possible values: claude, codex, vscode]
+          [possible values: codex, claude, vscode, copilot, grok, antigravity]
 
 Options:
       --project-folder <PATH>
           Use this project's settings file instead of your user settings
+
+      --preview
+          Print the change and its request ID. Changes nothing
+
+      --apply <REQUEST-ID>
+          Make the change with this request ID, if it is still the same
 
       --json
           Write one airk.cli/1 JSON document to stdout
@@ -1135,6 +1149,28 @@ Usage: airk mcp status [OPTIONS]
 Options:
       --project-folder <PATH>
           Also check the client files of this project folder (repeatable; default: the current folder)
+
+      --json
+          Write one airk.cli/1 JSON document to stdout
+
+  -h, --help
+          Print help
+```
+
+## airk mcp test
+
+```text
+Test a client's connection the way the client uses it. Changes nothing and never starts AIRK
+
+Usage: airk mcp test [OPTIONS] <CLIENT>
+
+Arguments:
+  <CLIENT>
+          [possible values: codex, claude, vscode, copilot, grok, antigravity]
+
+Options:
+      --project-folder <PATH>
+          Test this project's settings file instead of your user settings
 
       --json
           Write one airk.cli/1 JSON document to stdout
@@ -1442,7 +1478,7 @@ Commands:
   restart   Stop the service, then start the installed one
   status    Show the installation and whether the service runs. Never starts it
   logs      Read the service's recent log records
-  settings  Show or change how the service starts
+  settings  Show or change when the service starts and how long it runs
   repair    Check the installed program files. With --installer, repair them with AIRK's released installer
 
 Options:
@@ -1518,13 +1554,18 @@ Options:
 ## airk service settings
 
 ```text
-Show or change how the service starts
+Show or change when the service starts and how long it runs
 
 Usage: airk service settings [OPTIONS]
 
 Options:
       --login <LOGIN>
-          Start the service when you sign in
+          Start the service when you sign in. An installed AIRK on Windows or macOS can change this. On Linux, only a new installation sets it, with --login-startup
+
+          [possible values: on, off]
+
+      --keep-running <KEEP_RUNNING>
+          Keep the service running while nothing uses it. With off it ends after 3 minutes without use. A watched folder keeps it running, and AIRK watches every folder you add
 
           [possible values: on, off]
 

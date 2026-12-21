@@ -142,7 +142,7 @@ pub(in crate::cli) struct GuideClient(Option<SkillClient>);
 
 const OTHER: &str = "other";
 
-fn client_name() -> impl TypedValueParser<Value = SkillClient> {
+pub(super) fn client_name() -> impl TypedValueParser<Value = SkillClient> {
     PossibleValuesParser::new(SkillClient::ALL.map(SkillClient::id))
         .try_map(|name| name.parse::<SkillClient>())
 }
@@ -158,6 +158,15 @@ fn guide_client() -> impl TypedValueParser<Value = GuideClient> {
 }
 
 impl SkillsCommand {
+    /// Whether the command needs only the catalog inside this program. The
+    /// others look into a client's personal folder.
+    pub const fn reads_catalog(&self) -> bool {
+        matches!(
+            self,
+            Self::List { client: None, .. } | Self::Show { .. } | Self::Guide { .. }
+        )
+    }
+
     const fn name(&self) -> &'static str {
         match self {
             Self::List { .. } => "skills list",
@@ -182,11 +191,7 @@ impl SkillsCommand {
 }
 
 pub(in crate::cli) fn run(cx: &mut Context, selection: &Selection, command: SkillsCommand) -> u8 {
-    let reads_catalog = matches!(
-        command,
-        SkillsCommand::Show { .. } | SkillsCommand::Guide { .. }
-    );
-    if selection.control.is_some() && !reads_catalog {
+    if selection.control.is_some() && !command.reads_catalog() {
         // The records in a state folder prove which copies AIRK installed.
         let refusal = CliFailure::usage(
             "usage",
@@ -246,7 +251,7 @@ fn run_for(
 /// Write the answer. A name of the user keeps its exact value in JSON, with
 /// `\u` escapes for hidden characters. The message of a failure for a person
 /// shows them as escapes too.
-fn write(cx: &mut Context, name: &str, output: JsonOutput, mut outcome: Outcome) -> u8 {
+pub(super) fn write(cx: &mut Context, name: &str, output: JsonOutput, mut outcome: Outcome) -> u8 {
     if let Err(failure) = &mut outcome
         && !output.json
     {
@@ -287,7 +292,7 @@ fn released(name: &str) -> Result<&'static Skill, CliFailure> {
     })
 }
 
-fn now_unix_ms() -> u64 {
+pub(super) fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

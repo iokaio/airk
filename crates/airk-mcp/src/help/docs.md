@@ -42,6 +42,8 @@ The VS Code package and the standalone installer share one AIRK installation. Us
 
 Run the installer for your platform and review the program folder, the data folder and the short command name. Setup can add `rk` as a short name for `airk`. If another program already uses that name, setup offers a different one or none.
 
+On Linux and macOS, use `--login-startup` during a fresh installation to start AIRK at sign-in. On macOS, someone must be there to answer the installer. Compatible upgrades keep the existing sign-in choice.
+
 ### Check the result
 
 Run `airk doctor`. It shows the versions, the locations and the service. Installing AIRK indexes nothing. Approve each folder yourself: `airk help indexing`. If a program file is missing or changed: `airk help repair`.
@@ -81,6 +83,8 @@ Approve each source folder in Admin. The copy keeps its indexes, settings and lo
 
 If another AIRK copy is running, the launcher names it and stops. Stop that copy from its own Admin first. The ZIP also contains the VS Code package. Installing it is optional.
 
+Use `rk skills list`, `rk skills show NAME` and `rk skills guide CLIENT` to read the skills in the ZIP and see how to add them yourself.
+
 ## upgrades
 action: Upgrade to a new version
 words: upgrade, update, new version, newer, version, roll back, rollback, downgrade, cancelled upgrade, failed upgrade, interrupted, move from 1.9, 1.9
@@ -90,6 +94,8 @@ These steps apply to updates from AIRK 1.10.0 or later, and from the private tes
 1. **Check first.** Open **Diagnostics** in Admin or run `airk doctor`. For a portable copy use its own launcher. Note the version, the program folder and the data folder. Let indexing finish. Keep the old package.
 2. **Upgrade with the steps for your package.** Updating the extension never replaces the AIRK service by itself.
 3. **Check again.** Compare the service and command versions, the folders and groups, the exclusions, the shortcut and the MCP choices. Open a citation that you know in Workbench. Delete nothing until this works.
+
+A compatible upgrade preserves your sign-in choice and a saved Stop. Some earlier test builds require a clean installation.
 
 The steps for each package:
 
@@ -112,6 +118,8 @@ words: upgrade installer, newer installer, run setup again, upgrade at the recor
 Run the newer installer for the same platform. It offers **Upgrade** at the recorded location. If you also use the extension, open **Admin** in VS Code and check compatibility. When both packages are new, the second one finds the finished upgrade and reuses it.
 
 Before and after the upgrade, follow the checks in `airk help upgrades`.
+
+If setup refuses the storage schema of an earlier test build, your files stay in place. Uninstall with **Remove everything**, install again and add your folders.
 
 ## upgrade-portable
 action: Upgrade the portable ZIP
@@ -748,7 +756,15 @@ airk mcp disconnect codex
 
 The start location is a default. A client can choose any other folder that is available to agents.
 
-If the service is stopped, an agent cannot start it. Start it with `airk service start`. To let it start when you sign in, use `airk service settings --login on` while it runs.
+If the service is stopped, an agent cannot start it. Start it with `airk service start`. See `airk help service` for the sign-in and idle settings.
+
+Use `--project-folder PATH` for a Codex, Claude Code or VS Code project. The review shows the real folder. If its link changes before you apply, review again. AIRK keeps other entries, comments and concurrent saves. You can delete earlier AIRK 1.9 copies in `.airk/agent-edits` beside the settings file.
+
+### Test the connection
+
+Run `airk mcp test CLIENT` with optional `--project-folder PATH`. The report covers service, address, access, index and reading. The first step that cannot pass gives a next action. A partial or outdated index passes with a note.
+
+For code, AIRK checks the file hash and reports the lines it opened. For a document, AIRK confirms the place by its path. The test sends requests only to AIRK and leaves service and access as they are. Start a new client session to check that it uses the entry.
 
 If the agent shows no AIRK tools, see `airk help ts-agent-no-tools`.
 
@@ -859,7 +875,7 @@ If the tools are there but every read is refused, the client's start location is
 
 ## service
 action: Start, stop and check the service
-words: service, start, stop, restart, sign in, login, startup, background, process, logs, log files, locations, disk usage, storage, health
+words: service, start, stop, restart, sign in, login, startup, keep running, idle, background, process, logs, log files, locations, disk usage, storage, health
 
 One AIRK service runs for your account. It does the indexing and answers the browser pages, VS Code, the terminal and agents.
 
@@ -872,7 +888,8 @@ airk service logs --limit 20
 ```
 
 - `airk open` and a search start the service when it is needed. After `airk service stop` it stays stopped until you start it.
-- To start it when you sign in: `airk service settings --login on`. Use `off` to end that. The service must run when you change this.
+- Sign-in startup is off for a new installation. On Windows or macOS use `airk service settings --login on` or `--login off`. If sign-in started AIRK on macOS, run `airk service stop` and `airk service start` before setting `--login off`. On Linux use the fresh installer's `--login-startup` option. An upgrade keeps your choice.
+- AIRK keeps running by default. Use `airk service settings --keep-running off` to let it exit after three idle minutes. An open connection, an active request or a watched folder keeps it running. `airk service settings` names what needs it now.
 - **Admin**, then **Diagnostics**, shows the versions, the locations and their sizes. There you can restart or stop the service and clear the cache or old logs.
 
 Stopping the service deletes nothing. The saved indexes are there after the next start.

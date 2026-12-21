@@ -11,7 +11,7 @@ use std::{collections::BTreeSet, fmt, str::FromStr};
 
 /// The only registry schema this build creates or opens. Any other schema is
 /// refused and left unchanged.
-pub const REGISTRY_SCHEMA: u32 = 14;
+pub const REGISTRY_SCHEMA: u32 = 15;
 pub const MAX_DEFINITIONS: usize = 1024;
 pub const MAX_SELECTION: usize = 32;
 pub const MAX_ATOMS: usize = 128;

@@ -90,6 +90,25 @@ fn has_access_acl(file: &File) -> Result<bool> {
     }
 }
 
+/// Whether an access list says more than the mode bits, so that a copy of the
+/// bits would lose it.
+#[cfg(unix)]
+pub(crate) fn has_extended_access(file: &File) -> Result<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        has_access_acl(file)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Ok(require_no_extended_acl(file).is_err())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = file;
+        Ok(false)
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn require_fixture_parent(
     directory: &airk_process::directory::OpenedDirectory,

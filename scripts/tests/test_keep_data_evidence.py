@@ -61,12 +61,12 @@ class KeepDataEvidenceTests(unittest.TestCase):
             self.compare([search], [])
 
     def test_only_a_registry_of_the_current_format_becomes_the_future_one(self):
-        path = self.registry(14)
-        self.assertEqual(self.module.future_registry(path)["original_user_version"], 14)
+        path = self.registry(15)
+        self.assertEqual(self.module.future_registry(path)["original_user_version"], 15)
         with closing(sqlite3.connect(path)) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], self.module.FUTURE_VERSION)
         with self.assertRaisesRegex(ValueError, "current registry version"):
-            self.module.future_registry(self.registry(13))
+            self.module.future_registry(self.registry(14))
 
 
 if __name__ == "__main__":

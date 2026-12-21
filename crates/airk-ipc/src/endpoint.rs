@@ -16,6 +16,8 @@ mod unix;
 use self::unix as platform;
 pub use platform::require_existing_root;
 mod handle_policy;
+#[cfg(unix)]
+pub(crate) use handle_policy::has_extended_access;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use handle_policy::require_fixture_parent;
 #[cfg(target_os = "macos")]
@@ -480,7 +482,11 @@ pub fn create_private_file_at(
             unreachable!("Unix uses rooted openat")
         }
     })?;
-    require_private_metadata_handle(&file)?;
+    if let Err(error) = require_private_metadata_handle(&file) {
+        #[cfg(windows)]
+        airk_process::directory::discard_created_file(&file)?;
+        return Err(error);
+    }
     Ok(file)
 }
 

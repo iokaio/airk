@@ -566,15 +566,26 @@ pub(crate) fn retire_legacy_trust(state: &Path) -> Result<(String, Vec<String>)>
     Ok((report.summary(), report.residue))
 }
 
-/// Start the installed service through the installed `airk` (U94).
-/// Returns the `Health` line it printed.
+/// Whether the user stopped the service of this state and never started it
+/// again. State that cannot be read answers `false`: the start itself then
+/// decides, and it keeps a saved Stop too.
+pub(crate) fn saved_stop(control: &Path) -> bool {
+    use airk_store::service::registry::ServiceRegistry;
+    ServiceRegistry::open_saved(control)
+        .and_then(|registry| registry.service_explicitly_stopped())
+        .unwrap_or(false)
+}
+
+/// Start the installed service through the installed `airk` (U94). The start is
+/// an automatic one, so it never clears a saved Stop. A fresh installation has
+/// none. Returns the `Health` line it printed.
 pub(crate) fn start(airkctl: &Path) -> Result<String> {
     #[cfg(all(test, windows))]
     if let Some(result) = super::in_place_journey::start(airkctl) {
         return result;
     }
     let output = std::process::Command::new(airkctl)
-        .args(["--output", "json", "service", "start"])
+        .args(["--output", "json", "service", "start", "--unless-stopped"])
         .stdin(std::process::Stdio::null())
         .output()
         .with_context(|| format!("service_start_failed: {}", airkctl.display()))?;

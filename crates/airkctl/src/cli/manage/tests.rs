@@ -358,7 +358,7 @@ impl Library {
                 continuation: None,
             },
             capabilities: CatalogCapabilities {
-                maximum_registry_schema: 14,
+                maximum_registry_schema: 15,
                 authority_contract: 1,
                 policy_contract: 1,
                 reference_refresh_contract: None,
@@ -803,7 +803,7 @@ pub(super) fn refusal_of<T>(outcome: Result<T, CliFailure>) -> (ExitClass, Strin
     }
 }
 
-fn written(json: bool, outcome: Outcome) -> (u8, String, String) {
+pub(super) fn written(command: &str, json: bool, outcome: Outcome) -> (u8, String, String) {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let mut io = super::super::Io {
         read_attempt: None,
@@ -818,7 +818,7 @@ fn written(json: bool, outcome: Outcome) -> (u8, String, String) {
         native_owner: true,
         io: &mut io,
     };
-    let code = finish(&mut cx, "job show", JsonOutput { json }, outcome);
+    let code = finish(&mut cx, command, JsonOutput { json }, outcome);
     (
         code,
         String::from_utf8(stdout).unwrap(),
@@ -831,7 +831,7 @@ fn written(json: bool, outcome: Outcome) -> (u8, String, String) {
 fn each_answer_is_one_document_or_one_text() {
     let answer = || Answer::new(json!({"job": {"id": "j1"}}), "j1  running");
     assert_eq!(
-        written(true, answer()),
+        written("job show", true, answer()),
         (
             0,
             "{\"schema\":\"airk.cli/1\",\"ok\":true,\"command\":\"job show\",\"data\":{\"job\":{\"id\":\"j1\"}}}\n"
@@ -840,7 +840,7 @@ fn each_answer_is_one_document_or_one_text() {
         )
     );
     assert_eq!(
-        written(false, answer()),
+        written("job show", false, answer()),
         (0, "j1  running\n".into(), String::new())
     );
     let failed = || {
@@ -848,7 +848,7 @@ fn each_answer_is_one_document_or_one_text() {
             .with_data(NativeData::document(json!({"job": {"id": "j1"}})).unwrap())
             .with_hint("airk service logs"))
     };
-    let (code, stdout, stderr) = written(true, failed());
+    let (code, stdout, stderr) = written("job show", true, failed());
     assert_eq!((code, stderr.as_str()), (1, ""));
     assert_eq!(
         serde_json::from_str::<Value>(&stdout).unwrap(),
@@ -858,7 +858,7 @@ fn each_answer_is_one_document_or_one_text() {
                 "hint": "airk service logs"}})
     );
     assert_eq!(
-        written(false, failed()),
+        written("job show", false, failed()),
         (
             1,
             String::new(),
@@ -873,16 +873,16 @@ fn no_management_text_steers_the_terminal() {
     let text = "Docs\u{1b}[2K\u{202e}  on\n\tnext\n";
     let shown = "Docs\\u{1b}[2K\\u{202e}  on\n\tnext\n";
     assert_eq!(
-        written(false, Answer::new(json!({"name": text}), text)),
+        written("job show", false, Answer::new(json!({"name": text}), text)),
         (0, shown.into(), String::new())
     );
-    let (_, stdout, _) = written(true, Answer::new(json!({"name": text}), text));
+    let (_, stdout, _) = written("job show", true, Answer::new(json!({"name": text}), text));
     assert_eq!(
         serde_json::from_str::<Value>(&stdout).unwrap()["data"]["name"],
         text
     );
     assert_eq!(
-        written(false, Err(refused("x", "No \u{1b}[2K."))),
+        written("job show", false, Err(refused("x", "No \u{1b}[2K."))),
         (1, String::new(), "airk: No \\u{1b}[2K.\n".into())
     );
     let mut proposal = Vec::new();

@@ -346,6 +346,14 @@
    ]
   },
   {
+   "id": "help-mcp-test",
+   "argv": [
+    "mcp",
+    "test",
+    "--help"
+   ]
+  },
+  {
    "id": "help-open",
    "argv": [
     "open",

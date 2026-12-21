@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- The complete service registry, schema 14. It is created whole, accepted
+-- The complete service registry, schema 15. It is created whole, accepted
 -- alone and never migrated: an older registry is refused, and its indexes are
 -- rebuilt. `catalog::create_schema` adds the generated capacity and write
 -- triggers.
@@ -66,8 +66,9 @@ CREATE TABLE service_lifecycle(
 
 CREATE TABLE service_lifecycle_state(
         id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL CHECK(stopped IN(0,1)),
-        instance TEXT CHECK(instance IS NULL OR length(instance)=32));
-INSERT INTO service_lifecycle_state VALUES(1,0,NULL);
+        instance TEXT CHECK(instance IS NULL OR length(instance)=32),
+        keep_running INTEGER NOT NULL DEFAULT 1 CHECK(keep_running IN(0,1)));
+INSERT INTO service_lifecycle_state VALUES(1,0,NULL,1);
 
 CREATE TABLE service_maintenance(
         project TEXT PRIMARY KEY REFERENCES projects(binding),

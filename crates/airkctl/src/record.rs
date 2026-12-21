@@ -44,6 +44,20 @@ pub fn by_service(
     }
 }
 
+/// The command of a private role of the verified `airksvc` for `control`.
+pub(crate) fn role(airksvc: &Path, control: &Path, name: &str) -> anyhow::Result<Command> {
+    let mut command = Command::new(airksvc);
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    command.env(
+        airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV,
+        crate::install::runtime_fixture_root(control)?,
+    );
+    command
+        .args(["__airk_role", name, "--runtime-dir"])
+        .arg(control);
+    Ok(command)
+}
+
 /// Record the error through the verified `airk` image's private role.
 pub fn by_role(
     airk: &Path,
@@ -59,16 +73,8 @@ pub fn by_role(
             &message,
         )
     };
-    let mut command = Command::new(airk);
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    {
-        let root = crate::install::runtime_fixture_root(control)
-            .map_err(|error| failed(format!("{error:#}")))?;
-        command.env(airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV, root);
-    }
-    let mut child = command
-        .args(["__airk_role", "record-error", "--runtime-dir"])
-        .arg(control)
+    let mut child = role(airk, control, "record-error")
+        .map_err(|error| failed(format!("{error:#}")))?
         .args(["--operation", operation])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

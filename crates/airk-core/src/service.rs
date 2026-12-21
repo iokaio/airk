@@ -437,6 +437,12 @@ pub enum ControlMethod {
     LoginStartup {
         action: crate::storage_admin::LoginStartupAction,
     },
+    /// Whether the service stays running while nothing needs it; with `change`,
+    /// save another choice first. It starts and stops nothing.
+    KeepRunning {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change: Option<crate::service_lifecycle::KeepRunningChange>,
+    },
     /// M24: the folders in `path` (folders only, links never followed), or
     /// the starting list without a path, for the admin pages' Browse dialog
     /// and `airk folders`. Read-only.
@@ -614,6 +620,7 @@ impl ControlMethod {
             | Self::StoragePurgePlan { .. }
             | Self::StoragePurge { .. }
             | Self::LoginStartup { .. }
+            | Self::KeepRunning { .. }
             | Self::FolderBrowse { .. }
             | Self::AgentEndpoint {}
             | Self::WorkspaceScopeDefault(_)
@@ -1356,6 +1363,11 @@ pub enum ControlResponse {
     /// M21 status after the action.
     LoginStartup {
         login: crate::storage_admin::LoginStartupStatus,
+    },
+    KeepRunning {
+        keep_running: bool,
+        /// What keeps it running now, whatever the choice is.
+        needed_by: Vec<crate::service_lifecycle::ServiceNeed>,
     },
     /// M24.
     FolderListing {

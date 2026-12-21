@@ -167,6 +167,7 @@ var
   KeepsIndexes: Boolean;
   StartAfterSetup: Boolean;
   StartConfirmed: Boolean;
+  StaysStopped: Boolean;
   CommandPathAvailable: Boolean;
   UninstallOperationSHA: String;
 
@@ -1533,6 +1534,9 @@ begin
     end else begin
       WizardForm.FinishedLabel.Caption := FinishText(StartConfirmed, KeepsIndexes,
         GuidesFirstFolder, CommandPathAvailable, InstalledAlias) + #13#10;
+      if StaysStopped then
+        WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10 +
+          'AIRK stays stopped, as you chose. To start it, run airk service start.' + #13#10;
       WizardForm.IncTopDecHeight(WizardForm.RunList, WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel));
     end;
   end;
@@ -1581,7 +1585,7 @@ begin
     FreshInstall := PlacementKind = 'install';
     SetupOperation := WriteOperationAt(ReviewFolder + '\operation.json', ReviewId,
       PlacementKind, ReviewedLocations, '{#AirkInventorySHA}', 'keep', ReviewCreated,
-      FreshInstall and Acknowledged, FreshInstall, True, True);
+      FreshInstall and Acknowledged, False, True, True);
     ReviewArguments := ' --review-transition ' + QuoteArgument(ReviewedTransition) +
       ' --review-prior-record-sha256 ' + QuoteArgument(ReviewedPrior);
     if ReviewedTransition <> 'retain_trim' then
@@ -2023,9 +2027,10 @@ begin
         if RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0 then
           RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
             SetupCompletionFailure(SetupOperation));
-        { The native setup result verifies Health when startup was requested. }
-        StartConfirmed := StartAfterSetup;
       end;
+      { A closed native receipt can be resumed before Inno seals the operation. }
+      StaysStopped := FileExists(ExtractFileDir(SetupOperation) + '\stays-stopped.txt');
+      StartConfirmed := StartAfterSetup and not StaysStopped;
       AddOwnedUserPath;
       CommandPathAvailable := CommandOnUserPath;
       { Inno has finalized and closed both uninstaller files before ssPostInstall. }

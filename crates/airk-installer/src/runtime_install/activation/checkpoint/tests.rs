@@ -523,3 +523,40 @@ fn clean_break_retains_an_unfinished_predecessor_journal_as_evidence_only_for_it
     assert_eq!(fs::read(&evidence)?, original);
     Ok(())
 }
+
+#[test]
+fn a_retained_native_packet_cannot_replace_its_prepared_fence() -> Result<()> {
+    use airk_core::identity::{Incarnation, Sha256Digest};
+    use airk_host::{
+        checkpoint_fence::{FENCE, Fence, FenceOrigin},
+        checkpoint_packet,
+    };
+    let owner = airk_host::test_support::tempdir()?;
+    let control = owner.path().canonicalize()?;
+    let operation = Incarnation::from_bytes([41; 16]);
+    // The precondition is the presence of a packet. Its bytes are verified
+    // separately and are deliberately left unchanged by the admission check.
+    let name = checkpoint_packet::packet_name(operation);
+    let retained = b"retained checkpoint bytes";
+    checkpoint_packet::immutable(&control, &name, retained)?;
+    let saved = Fence {
+        schema: 1,
+        control: control.clone(),
+        operation_id: operation,
+        service_instance: Some(Incarnation::from_bytes([42; 16])),
+        origin: FenceOrigin::RunningService,
+        execution_sha256: Sha256Digest::from_bytes([43; 32]),
+        candidate_execution_sha256: Sha256Digest::from_bytes([44; 32]),
+    };
+    checkpoint_packet::immutable(&control, FENCE, &serde_json::to_vec(&saved)?)?;
+    require_fence_for_captured_packet(&control, operation)?;
+    checkpoint_packet::settle(&control, operation)?;
+    for error in [
+        require_prepared_fence(&control, operation).unwrap_err(),
+        require_fence_for_captured_packet(&control, operation).unwrap_err(),
+    ] {
+        assert!(error.to_string().starts_with("native_checkpoint_expired:"));
+    }
+    assert_eq!(fs::read(control.join(name))?, retained);
+    Ok(())
+}

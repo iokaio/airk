@@ -223,6 +223,10 @@ airk_shell_quote() (
 airk_finish() (
     finish_version=$1 finish_cli=$2 finish_link=$3 finish_path=$4 finish_start=$5
     finish_found=$(PATH="$finish_path" command -v airk) || finish_found=''
+    # Setup starts no service that the user had stopped, and says so.
+    if [ -n "${folder:-}" ] && [ -f "$folder/stays-stopped.txt" ]; then
+        finish_start=false
+    fi
     printf 'AIRK Service %s is installed.\n' "$finish_version"
     finish_kind=install
     if [ "$#" -ge 6 ]; then finish_kind=$6; fi

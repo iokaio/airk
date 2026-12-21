@@ -2417,103 +2417,126 @@ fn the_public_endpoint_is_the_complete_native_descriptor() -> anyhow::Result<()>
     Ok(())
 }
 
-#[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
-fn prepare_agent_settings_fixture(root: &Path) -> anyhow::Result<()> {
-    use airk_process::bounded_command::{Invocation, execute_with_timeout};
-    use anyhow::Context as _;
-    use std::time::Duration;
-
-    fn git_path(path: &Path) -> anyhow::Result<&str> {
-        let path = path.to_str().context("fixture path is not UTF-8")?;
-        Ok(path.strip_prefix(r"\\?\").unwrap_or(path))
-    }
-    // Eligibility is actual isolated Git/npm configuration, never an override
-    // of the user's environment or the production whole-file retention fence.
-    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|directory| directory.join(if cfg!(windows) { "git.exe" } else { "git" }))
-        .find(|candidate| candidate.is_absolute() && candidate.is_file())
-        .ok_or_else(|| anyhow::anyhow!("Git is required for the retained-edit fixture"))?
-        .canonicalize()?;
-    let git_run = |arguments: &[&str]| -> anyhow::Result<()> {
-        let mut args = vec![
-            "--no-optional-locks",
-            "-c",
-            "core.fsmonitor=false",
-            "-C",
-            git_path(root)?,
-        ];
-        args.extend_from_slice(arguments);
-        let output = execute_with_timeout(&Invocation::new(&git, &args), Duration::from_secs(5))?;
-        anyhow::ensure!(output.success, "fixture Git setup failed: {}", output.text);
-        Ok(())
+/// Connect, another default, the test and disconnect say where a client starts.
+/// What agents may read stays byte for byte the same.
+#[test]
+fn connecting_a_client_never_changes_what_agents_may_read() -> anyhow::Result<()> {
+    // The commands run in this process, so a child gets private client folders.
+    const CHILD: &str = "AIRK_TEST_CONNECT_HOME";
+    let Some(private) = std::env::var_os(CHILD) else {
+        let profile = tempfile::tempdir()?;
+        let private = profile.path().canonicalize()?;
+        let mut child = Command::new(std::env::current_exe()?);
+        child
+            .args([
+                "--exact",
+                "connecting_a_client_never_changes_what_agents_may_read",
+                "--nocapture",
+            ])
+            .env(CHILD, &private);
+        for key in [
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "XDG_CONFIG_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "COPILOT_HOME",
+        ] {
+            child.env(key, &private);
+        }
+        let result = child.output()?;
+        let text = String::from_utf8_lossy(&result.stdout);
+        anyhow::ensure!(
+            result.status.success() && text.contains("1 passed; 0 failed"),
+            "{text}\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return Ok(());
     };
-    git_run(&["init", "--quiet", "--template="])?;
-    let excludes = root.join("empty-excludes");
-    fs::write(&excludes, b"")?;
-    git_run(&["config", "core.excludesFile", git_path(&excludes)?])?;
-    fs::write(root.join(".gitignore"), b".airk/\n")?;
-    fs::write(root.join("package.json"), br#"{"name":"airk-agent-integration-fixture","version":"0.0.0","packageManager":"npm@11.12.1","files":["payload"],"main":"payload/main.js"}"#)?;
-    fs::create_dir(root.join("payload"))?;
-    fs::write(root.join("payload/main.js"), b"fixture\n")?;
+    let config = Path::new(&private).join("config.toml");
+    anyhow::ensure!(std::env::var_os("CODEX_HOME").as_deref() == Some(private.as_os_str()));
+    let original = "# Mine.\n[mcp_servers.other]\ncommand = \"node\"\n";
+    fs::write(&config, original)?;
+
+    let (source, data) = (tempfile::tempdir()?, tempfile::tempdir()?);
+    fs::write(source.path().join("notes.md"), "# Notes\n")?;
+    let service = common::Service::reviewed(source.path(), data.path(), "ctl-connect");
+    let availability = || -> anyhow::Result<Vec<String>> {
+        let registry = rusqlite::Connection::open_with_flags(
+            service.control.join("service-1.4.sqlite3"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        let mut rows = Vec::new();
+        for table in [
+            "agent_availability",
+            "agent_availability_roots",
+            "agent_availability_exclusions",
+            "agent_availability_retired",
+            "agent_availability_fence",
+        ] {
+            let mut query = registry.prepare(&format!("SELECT * FROM {table} ORDER BY 1, 2"))?;
+            let columns = query.column_count();
+            let mut found = query.query([])?;
+            while let Some(row) = found.next()? {
+                let row = (0..columns)
+                    .map(|column| row.get::<_, rusqlite::types::Value>(column))
+                    .collect::<Result<Vec<_>, _>>()?;
+                rows.push(format!("{table} {row:?}"));
+            }
+        }
+        Ok(rows)
+    };
+    let reviewed = |arguments: &[&str]| -> anyhow::Result<Value> {
+        let shown = service.run(&[arguments, &["--preview"]].concat())?;
+        let request = shown["request_id"].as_str().expect("a request ID");
+        let done = service.run(&[arguments, &["--apply", request]].concat())?;
+        assert_eq!(done["changed"], true, "{done}");
+        Ok(shown)
+    };
+    let before = availability()?;
+    anyhow::ensure!(
+        before.len() >= 2,
+        "agents may read the fixture folder: {before:?}"
+    );
+
+    let scope = service.reviewed_scope();
+    for default in [scope.index_id.to_string(), scope.project_id.to_string()] {
+        let shown = reviewed(&["mcp", "connect", "codex", "--in", &default])?;
+        assert_eq!(shown["default"]["id"], default.as_str());
+        assert!(fs::read_to_string(&config)?.contains(&default));
+        assert_eq!(availability()?, before);
+
+        // AIRK answers the way the client asks. This base has no
+        // `project_overview` and `read_source` yet; the package that adds them
+        // to `/mcp` changes this to a complete test.
+        let test = service
+            .cli()
+            .args(["mcp", "test", "codex", "--json"])
+            .output()?;
+        let reply: Value = serde_json::from_slice(&test.stdout)?;
+        let stages = &reply["data"]["stages"];
+        assert_eq!(stages[0]["code"], "service_running", "{reply}");
+        assert_eq!(stages[1]["code"], "endpoint_tools_missing", "{reply}");
+        assert_eq!(reply["data"]["configured_scope"], default.as_str());
+        assert_eq!(availability()?, before);
+    }
+    reviewed(&["mcp", "disconnect", "codex"])?;
+    // The blank line before AIRK's table stays: it may be the user's own.
+    assert_eq!(fs::read_to_string(&config)?, format!("{original}\n"));
+    assert_eq!(availability()?, before);
     Ok(())
 }
 
-#[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
-fn retained_agent_settings(
-    report: &Value,
-    settings: &Path,
-    earlier: &[u8],
-) -> anyhow::Result<Value> {
-    use anyhow::Context as _;
-    let path = report["recovery"]["path"]
-        .as_str()
-        .context("missing retained settings copy")?;
-    let copy = Path::new(path);
-    let directory = copy.parent().context("missing retained transaction")?;
-    let canonical = copy.canonicalize()?;
-    let archive = settings
-        .parent()
-        .context("settings file has no parent")?
-        .join(".airk/agent-edits/v1")
-        .canonicalize()?;
-    let relative = canonical.strip_prefix(&archive)?;
-    anyhow::ensure!(relative.components().count() == 2);
-    let transaction = relative
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(std::ffi::OsStr::to_str)
-        .context("missing retained transaction name")?;
-    anyhow::ensure!(
-        transaction.len() == 32
-            && transaction
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    );
-    assert_eq!(
-        relative.file_name().and_then(std::ffi::OsStr::to_str),
-        Some(if cfg!(windows) { "before" } else { "prepared" })
-    );
-    anyhow::ensure!(
-        fs::read(&canonical)? == earlier,
-        "earlier settings differed"
-    );
-    Ok(json!({
-        "path": path,
-        "message": format!(
-            "The recovery copy at {path} holds your earlier settings. When you no longer need the copy, you can delete its folder at {}.",
-            directory.display(),
-        ),
-    }))
-}
-
 /// Current URL-only configuration on the real service, including all three
-/// native manual entries, retained repair/remove and refused legacy sources.
+/// native manual entries, repair, removal and refused legacy sources.
 #[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
 #[test]
 fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Result<()> {
     use airk_core::agent_manual::{ManualClient, ManualScope};
     use anyhow::Context as _;
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeSet, path::PathBuf};
     // Ctl runs in-process. Isolate every user-level destination in a child and
     // verify retired hooks do not write to the isolated client homes.
     const CHILD: &str = "AIRK_TEST_PROJECT_CONNECT_HOME";
@@ -2597,7 +2620,6 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             .strip_prefix(r"\\?\")
             .unwrap_or(project.to_str().unwrap()),
     );
-    prepare_agent_settings_fixture(&project)?;
     for directory in [".codex", ".vscode"] {
         airk_cli::local_ipc::prepare_root(&project.join(directory))?;
     }
@@ -2647,20 +2669,18 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     let url = endpoint["url"].as_str().unwrap();
     let folder = project.to_str().unwrap();
 
-    let action_recoveries =
-        |actions: &[Value], mut earlier: BTreeMap<_, String>| -> anyhow::Result<()> {
-            for action in actions {
-                let file = Path::new(action["file"].as_str().context("missing edited file")?)
-                    .canonicalize()?;
-                let source = earlier.remove(&file).context("unexpected edited file")?;
-                assert_eq!(
-                    action["recovery"],
-                    retained_agent_settings(action, &file, source.as_bytes())?
-                );
-            }
-            assert!(earlier.is_empty());
-            Ok(())
-        };
+    // Each edited file has one row, and no row names a kept copy.
+    let edited = |actions: &[Value], files: BTreeSet<PathBuf>| -> anyhow::Result<()> {
+        let mut seen = BTreeSet::new();
+        for action in actions {
+            assert!(action.get("recovery").is_none(), "{action}");
+            let file = action["file"].as_str().context("missing edited file")?;
+            assert!(seen.insert(Path::new(file).canonicalize()?), "{action}");
+        }
+        assert_eq!(seen, files);
+        assert!(!project.join(".airk").exists());
+        Ok(())
+    };
 
     let mut connected_files = Vec::new();
     for (client, name, report_name, relative, original) in originals {
@@ -2697,8 +2717,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             connected,
             json!({"schema":1,"client":report_name,"scope":"project", "file":file,
             "serverKey":"airk","url":url,"configuredScope":null,"changed":true,"manual":manual,
-            "hooks":{"skipped":"AIRK activity recording hooks have been retired."},
-            "recovery":retained_agent_settings(&connected, &file, original.as_bytes())?})
+            "hooks":{"skipped":"AIRK activity recording hooks have been retired."}})
         );
         assert!(!Path::new(HOOK_HOME).exists());
         let text = fs::read_to_string(&file)?;
@@ -2725,7 +2744,6 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         ])?)?;
         let mut expected = connected;
         expected["changed"] = json!(false);
-        expected.as_object_mut().unwrap().remove("recovery");
         assert_eq!(unchanged, expected);
         assert_eq!(fs::read_to_string(&file)?, text);
         connected_files.push((client, file, text));
@@ -2773,7 +2791,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     }
     // Stale endpoint and credential fields are recognized; repair preserves
     // every other field and removes the retired authority rather than re-enrolling.
-    let mut stale_inputs = BTreeMap::new();
+    let mut stale_inputs = BTreeSet::new();
     for (client, file, text) in &connected_files {
         let stale = if *client == ManualClient::Codex {
             text.replace(url, "https://127.0.0.1:1/mcp").replace(
@@ -2796,7 +2814,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             serde_json::to_string_pretty(&value)?
         };
         fs::write(file, &stale)?;
-        stale_inputs.insert(file.canonicalize()?, stale);
+        stale_inputs.insert(file.canonicalize()?);
     }
     let stale = list()?;
     let findings = stale["findings"].as_array().unwrap();
@@ -2819,7 +2837,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         assert_eq!(action["url"], url);
         assert_eq!(action["problem"], "https_unknown_connection");
     }
-    action_recoveries(actions, stale_inputs)?;
+    edited(actions, stale_inputs)?;
     for (client, file, text) in &connected_files {
         let repaired = fs::read_to_string(file)?;
         if *client == ManualClient::Codex {
@@ -2829,10 +2847,15 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             );
             assert!(repaired.contains("# Preserve the other server."));
         } else {
-            assert_eq!(
-                serde_json::from_str::<Value>(&repaired)?,
-                serde_json::from_str::<Value>(text)?
-            );
+            // The credential goes. The table that held it stays, now empty.
+            let mut expected: Value = serde_json::from_str(text)?;
+            let container = if *client == ManualClient::Claude {
+                "mcpServers"
+            } else {
+                "servers"
+            };
+            expected[container]["airk"]["headers"] = json!({});
+            assert_eq!(serde_json::from_str::<Value>(&repaired)?, expected);
         }
     }
     assert_eq!(list()?["findings"], json!([]));
@@ -2840,11 +2863,11 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     // https:// URL, no credential) is AIRK's, an endpoint mismatch, and repair
     // rewrites it to the live http:// endpoint.
     let legacy = url.replacen("http://", "https://", 1);
-    let mut legacy_inputs = BTreeMap::new();
+    let mut legacy_inputs = BTreeSet::new();
     for (_, file, text) in &connected_files {
         let legacy = text.replace(url, &legacy);
         fs::write(file, &legacy)?;
-        legacy_inputs.insert(file.canonicalize()?, legacy);
+        legacy_inputs.insert(file.canonicalize()?);
     }
     let old = list()?;
     let findings = old["findings"].as_array().unwrap();
@@ -2864,7 +2887,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         assert_eq!(action["url"], url);
         assert_eq!(action["problem"], "https_endpoint_mismatch");
     }
-    action_recoveries(actions, legacy_inputs)?;
+    edited(actions, legacy_inputs)?;
     for (_, file, text) in &connected_files {
         assert_eq!(fs::read_to_string(file)?, *text);
     }
@@ -2873,12 +2896,12 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     assert_eq!(no_op, json!({"schema":1,"actions":[],"blockers":[]}));
     let remove_inputs = connected_files
         .iter()
-        .map(|(_, file, source)| Ok((file.canonicalize()?, source.clone())))
+        .map(|(_, file, _)| file.canonicalize())
         .collect::<std::io::Result<_>>()?;
     let removed = common::ctl::data(&ctl(&["remove", "--project-folder", folder, "--no-user"])?)?;
     let actions = removed["actions"].as_array().unwrap();
     assert_eq!(actions.len(), 3, "{removed}");
-    action_recoveries(actions, remove_inputs)?;
+    edited(actions, remove_inputs)?;
     assert!(
         actions
             .iter()
@@ -2902,17 +2925,20 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             );
         }
     }
-    // A private target with an excluded package marker cannot retain a recovery
-    // copy. Use a stale live-format AIRK entry so repair also attempts the edit.
-    let unsafe_project = inputs.path().join("unreviewed");
+    // AIRK never replaces a read-only file. Use a stale live-format AIRK entry so
+    // repair also attempts the edit.
+    let unsafe_project = inputs.path().join("read-only");
     airk_ipc::endpoint::prepare_root(&unsafe_project)?;
-    fs::write(unsafe_project.join("Cargo.toml"), "[package]\n")?;
     let unsafe_file = unsafe_project.join(".mcp.json");
     let original = serde_json::to_vec(&json!({"mcpServers": {
         "airk": {"type": "http", "url": legacy},
         "other": {"command": "node"}
     }}))?;
     fs::write(&unsafe_file, &original)?;
+    let writable = fs::metadata(&unsafe_file)?.permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&unsafe_file, read_only)?;
     let unsafe_folder = unsafe_project.to_str().unwrap();
     let manual = common::ctl::data(&ctl(&[
         "manual",
@@ -2932,7 +2958,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     assert_eq!(refused["code"], "agent_config_edit_refused");
     let typed: airk_core::agent_manual::AgentConfigRefusal =
         serde_json::from_value(native.clone())?;
-    assert_eq!(native["reason"], "recovery_copy_unavailable");
+    assert_eq!(native["reason"], "automatic_policy");
     assert_eq!(serde_json::to_value(typed.manual)?, manual);
     assert_eq!(typed.file, manual["file"].as_str().unwrap());
     assert_eq!(fs::read(&unsafe_file)?, original);
@@ -2950,12 +2976,13 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         assert_eq!(actions[0]["file"], manual["file"]);
         assert_eq!(actions[0]["serverKey"], "airk");
         assert_eq!(actions[0]["changed"], Value::Null);
-        assert_eq!(actions[0]["reason"], "recovery_copy_unavailable");
-        assert!(actions[0]["error"].as_str().unwrap().contains("Cargo.toml"));
+        assert_eq!(actions[0]["reason"], Value::Null);
+        assert!(actions[0]["error"].is_string(), "{result}");
         assert_eq!(result["blockers"], json!([]));
         assert_eq!(fs::read(&unsafe_file)?, original);
         assert!(!unsafe_project.join(".airk").exists());
     }
+    fs::set_permissions(&unsafe_file, writable)?;
 
     #[cfg(windows)]
     {
@@ -2988,7 +3015,6 @@ fn check_isolated_predecessor_hook_cleanup(
     let control = &installation.control;
     // The attested console client accepts only its own disposable profile.
     let vendor_home = installation.root.join("tmp").canonicalize()?;
-    prepare_agent_settings_fixture(&vendor_home)?;
     let config = vendor_home.join("settings.json");
     let expected = json!({
         "keep": "isolated-profile",
@@ -3003,11 +3029,16 @@ fn check_isolated_predecessor_hook_cleanup(
     let original = serde_json::to_vec_pretty(&predecessor)?;
     fs::write(&config, &original)?;
     // The uninstaller's private command. The fixture client accepts only its own
-    // disposable profile as a selected home. The other two clients use the
-    // private user folder of this child, which holds no configuration of theirs.
+    // disposable profile as a selected home, and only locations inside one
+    // private user folder. That folder holds no configuration of the other two.
+    let user_folder = installation.root.canonicalize()?;
     let remove_all = || {
         std::process::Command::new(&installation.airkctl)
             .creation_flags(0x08000000)
+            .env("HOME", &user_folder)
+            .env("USERPROFILE", &user_folder)
+            .env_remove("APPDATA")
+            .env_remove("XDG_CONFIG_HOME")
             .env("CLAUDE_CONFIG_DIR", &vendor_home)
             .env_remove("CODEX_HOME")
             .env_remove("COPILOT_HOME")
@@ -3035,8 +3066,7 @@ fn check_isolated_predecessor_hook_cleanup(
     assert_eq!(clients.len(), 3, "{removed}");
     for client in clients {
         let expected = if client["client"] == "claude" {
-            json!({"schema": 1, "client": "claude", "file": config, "action": "remove", "changed": true,
-                "recovery": retained_agent_settings(client, &config, &original)?})
+            json!({"schema": 1, "client": "claude", "file": config, "action": "remove", "changed": true})
         } else {
             let mut expected = client.clone();
             expected["changed"] = json!(false);

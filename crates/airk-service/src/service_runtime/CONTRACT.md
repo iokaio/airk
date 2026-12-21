@@ -156,6 +156,45 @@ After admission, the service holds the single-instance lease while it records th
 
 After the control and executable identity checks, a launch holding the instance lease reads the preceding instance's latest retained summary row. This runs before recording registry ownership, catalog Genesis or lifecycle admission. If the preceding instance has no retained terminal record, the launch appends `previous_instance_ended_without_record`. When admission succeeds, Health carries that same diagnostic as `Health.observation.previous_exit` for the lifetime of the new instance. A refused launch can leave the recovery row without creating its own `service_started` row. A later launch reuses that recovery row. The diagnostic carries the preceding instance and last retained log time. The PID is optional because older logs omitted it. On Windows the exit status is available only while the exited process object is still available and its creation time matches. Recovery and startup marker errors are reported independently, so a startup marker failure preserves a recovery already visible in the ring. Project-scoped reads omit the owner-wide diagnostic and process identity.
 
+## Keep running
+
+The service ends without a Stop in one case: the user has turned keep running
+off, and for 180 seconds no client was connected and nothing needed it
+(`service_runtime/keep_running.rs`). A watched folder, a watcher that is still
+starting, work, an open connection of an agent or a browser, or a signed-in
+browser needs it. A health or settings request does not.
+
+One lock (`checkpoint::Coordinator::ended`) covers the decision to end and the
+admission of every HTTP connection and every request. Whatever was admitted
+before the decision prevents it, so it is never cut, and nothing is admitted
+after it. Native connections are accepted by the loop that decides. A connection
+that the operating system holds and AIRK has not accepted yet can be lost at that
+moment. It has sent nothing that AIRK has read, and the client connects again.
+
+Legacy runtime activation has 315 seconds of configured native waits across
+candidate startup, the recovery probes, the intervening drain and admission
+release. OS registration commands and local file operations run separately.
+A service started to recover an installer fence or a predecessor's fence
+has 600 seconds from its own startup. It then exits with the fence intact.
+Starting again under the same fence gives the next process its own 600
+seconds. Validated commit or rollback settles the exact operation and clears
+the deadline. The predecessor that prepared a running-service fence has a
+300-second limit from preparation. On expiry it can release that fence,
+drain and reopen with fresh supervisors. Trim Setup uses its own placement
+and recovery transaction.
+
+Every way to start the service has the same rule; only the private
+foreground role can shorten the time. The choice is saved in the registry, is
+`on` in a new or updated installation and holds as soon as it is saved. It
+never starts the service and neither reads nor changes a saved Stop. A clean
+idle exit has exit code 0, so no operating system entry restarts it.
+
+Tests: `keep_running::tests::the_idle_time_starts_again_whenever_the_service_is_needed`,
+`checkpoint::tests::the_decision_to_end_and_an_admission_exclude_each_other`,
+`http_gateway::tests::a_connection_is_admitted_once_and_held_until_it_closes`
+and, on the real service, `the_service_ends_when_idle_only_after_keep_running_is_off`
+and `enabled_background_watch_retains_idle_service_until_explicitly_disabled`.
+
 ## Accepted stop and restart
 
 - A matching `Lifecycle` request is durably accepted through the existing

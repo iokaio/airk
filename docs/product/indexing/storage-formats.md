@@ -49,9 +49,9 @@ Fresh installations use the version-independent defaults. AIRK no longer renames
 
 ## Service registry schema
 
-The service registry uses schema **14** and opens no other schema. It keeps your
+The service registry uses schema **15** and opens no other schema. It keeps your
 folders, their source roots, saved groups with their reviewed rules, what agents
-may read, window defaults and job history. Registries are rebuilt, never
+may read, window defaults, whether AIRK keeps running and job history. Registries are rebuilt, never
 migrated: when the stored schema differs, AIRK stops with
 `service_registry_schema_unsupported`, leaves the file unchanged and tells you to
 uninstall with **Remove everything**, install again and add your folders.

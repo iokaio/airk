@@ -1,11 +1,13 @@
 {
   "$defs": {
     "Agent": {
-      "description": "The agents whose files AIRK reads (`agentMigration.ts` `locations`).\nOnly Claude Code, Codex and VS Code (`copilot`) can be connected (U91).",
+      "description": "The agents whose files AIRK reads. `copilot` is VS Code, a name from before\nAIRK knew the Copilot CLI (`copilot_cli`).",
       "enum": [
         "codex",
         "claude",
         "copilot",
+        "copilot_cli",
+        "grok",
         "gemini",
         "antigravity",
         "cursor",

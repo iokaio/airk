@@ -10,15 +10,14 @@ use std::{
     time::Duration,
 };
 
-/// Existing-file edits exercise actual native retention eligibility. These
-/// newly created fixture paths never adopt or change a user's configuration.
+/// One private project folder, never a user's own configuration.
 struct Editable {
     _temp: PrivateTempDir,
     path: PathBuf,
 }
 
 impl Editable {
-    fn private() -> Self {
+    fn new() -> Self {
         let temp = PrivateTempDir::new().unwrap();
         let path = temp.path().canonicalize().unwrap();
         let path = PathBuf::from(
@@ -30,46 +29,8 @@ impl Editable {
         Self { _temp: temp, path }
     }
 
-    fn new() -> Self {
-        let fixture = Self::private();
-        fixture.git(&["init", "--quiet", "--template="]);
-        let excludes = fixture.path.join("empty-excludes");
-        std::fs::write(&excludes, b"").unwrap();
-        fixture.git(&["config", "core.excludesFile", excludes.to_str().unwrap()]);
-        std::fs::write(fixture.path.join(".gitignore"), b".airk/\n").unwrap();
-        std::fs::write(fixture.path.join("package.json"), br#"{"name":"airk-exact-entry-fixture","version":"0.0.0","packageManager":"npm@11.12.1","files":["payload"],"main":"payload/main.js"}"#).unwrap();
-        std::fs::create_dir(fixture.path.join("payload")).unwrap();
-        std::fs::write(fixture.path.join("payload/main.js"), b"fixture\n").unwrap();
-        fixture
-    }
-
     fn path(&self) -> &Path {
         &self.path
-    }
-
-    fn git(&self, arguments: &[&str]) {
-        use airk_process::bounded_command::{Invocation, execute_with_timeout};
-        let git = std::env::split_paths(&std::env::var_os("PATH").expect("fixture Git PATH"))
-            .map(|directory| directory.join(if cfg!(windows) { "git.exe" } else { "git" }))
-            .find(|path| path.is_absolute() && path.is_file())
-            .expect("retained-edit integration fixtures require Git")
-            .canonicalize()
-            .unwrap();
-        let mut args = vec![
-            "--no-optional-locks",
-            "-c",
-            "core.fsmonitor=false",
-            "-C",
-            self.path.to_str().unwrap(),
-        ];
-        args.extend_from_slice(arguments);
-        let output =
-            execute_with_timeout(&Invocation::new(git, &args), Duration::from_secs(5)).unwrap();
-        assert!(
-            output.success,
-            "isolated fixture Git setup failed: {}",
-            output.text
-        );
     }
 }
 
@@ -280,16 +241,8 @@ fn exact_entry_cli_keeps_partial_action_receipts_and_refused_source() {
         output.status.success(),
         "existing partial-result transport: {output:?}"
     );
-    let mut result: Value = report("remove", &output);
-    let recovery = result["actions"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("recovery")
-        .expect("the changed file has a recovery copy");
-    let copy = Path::new(recovery["path"].as_str().unwrap());
-    assert!(copy.is_absolute());
-    assert!(copy.starts_with(project.path().join(".airk/agent-edits/v1")));
-    assert_eq!(fs::read_to_string(copy).unwrap(), original);
+    let result: Value = report("remove", &output);
+    assert!(!project.path().join(".airk").exists());
     let actions = result["actions"].as_array().unwrap();
     assert_eq!(actions.len(), 2);
     assert_eq!(
@@ -319,77 +272,9 @@ fn exact_entry_cli_keeps_partial_action_receipts_and_refused_source() {
     assert_eq!(std::fs::read_to_string(copilot).unwrap(), conflicting);
 }
 
-/// A valid selector is not authority to retain an arbitrary complete file.
-/// Shared parents and private targets without proven Git/npm exclusions refuse.
-#[test]
-fn exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention() {
-    if !airk_ipc::test_support::enter_isolated_git_test() {
-        return;
-    }
-    #[cfg(windows)]
-    let shared_refusals = [
-        "Automatic config editing was refused; apply the edit manually: parent grants foreign mutation",
-        "Automatic config editing was refused; apply the edit manually: private object grants foreign access",
-    ];
-    #[cfg(unix)]
-    let shared_refusals = [
-        "Automatic config editing was refused; apply the edit manually: parent permits foreign mutation",
-    ];
-    for private in [false, true] {
-        let temporary = tempfile::tempdir().unwrap();
-        let canonical = if cfg!(unix) {
-            temporary.path().canonicalize().unwrap()
-        } else {
-            temporary.path().to_path_buf()
-        };
-        let project = if private {
-            let directory = canonical.join("private-without-git-or-package");
-            airk_ipc::endpoint::prepare_root(&directory).unwrap();
-            directory
-        } else {
-            canonical
-        };
-        std::fs::write(project.join("Cargo.toml"), "[package]\n").unwrap();
-        let file = project.join(".mcp.json");
-        let original = b"{\"mcpServers\":{\"airk-refused\":{\"command\":\"airk\"}},\"unrelatedSecret\":\"fictional-private-field\"}\n";
-        std::fs::write(&file, original).unwrap();
-        let selector = selected(&listed(&project), "airk-refused");
-        let output = command(&project, "remove", std::slice::from_ref(&selector));
-        assert!(
-            output.status.success(),
-            "partial-result transport: {output:?}"
-        );
-        assert!(output.stderr.is_empty(), "{output:?}");
-        let result: Value = report("remove", &output);
-        let error = result["actions"][0]["error"]
-            .as_str()
-            .expect("retention refusal detail");
-        let packaging_refusal = error.contains("Package marker ") && error.contains("Cargo.toml");
-        // A shared parent can refuse before checking the package marker.
-        assert!(
-            packaging_refusal || !private && shared_refusals.contains(&error),
-            "unexpected native refusal for {project:?}: {result}"
-        );
-        assert_eq!(
-            result,
-            json!({"schema":1,"actions":[{
-            "file":selector["file"],"serverKey":"airk-refused","connectionId":null,
-            "changed":null,"error":error,"reason":"recovery_copy_unavailable"
-        }],"blockers":[]})
-        );
-        assert_eq!(std::fs::read(&file).unwrap(), original);
-        assert!(!project.join(".airk").exists());
-        assert!(!project.join("missing-control").exists());
-    }
-}
-
 #[test]
 fn retired_hook_commands_leave_every_profile_unchanged() -> Result<()> {
-    let profiles = [
-        Editable::private(),
-        Editable::private(),
-        Editable::private(),
-    ];
+    let profiles = [Editable::new(), Editable::new(), Editable::new()];
     let files = [
         profiles[0].path().join("settings.json"),
         profiles[1].path().join("hooks.json"),
@@ -479,7 +364,7 @@ fn assert_silent(output: std::process::Output) {
 
 #[test]
 fn registered_hook_commands_are_silent_when_the_service_is_down() -> Result<()> {
-    let control = Editable::private();
+    let control = Editable::new();
     let codex = [
         "SessionStart",
         "SubagentStart",
@@ -530,7 +415,7 @@ fn registered_hook_commands_are_silent_when_the_service_is_down() -> Result<()> 
 async fn retired_hook_callbacks_do_not_contact_a_reachable_control_listener() -> Result<()> {
     use airk_ipc::endpoint::{Listener, endpoint};
 
-    let control = Editable::private();
+    let control = Editable::new();
     let mut listener = Listener::bind(&endpoint(control.path(), "control")?)?;
     for (client, event) in [
         ("claude-code", "UserPromptSubmit"),

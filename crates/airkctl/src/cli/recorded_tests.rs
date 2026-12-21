@@ -345,7 +345,7 @@ async fn a_bound_command_cannot_name_a_second_instance() {
         else {
             panic!("expected a recorded installation")
         };
-        let bound = crate::service::bind(&recorded, VERSION).unwrap();
+        let bound = crate::service::bind(&recorded, VERSION, None).unwrap();
         // The endpoint accepts one connection: a second one would time out.
         crate::service::request_fenced(
             &bound,

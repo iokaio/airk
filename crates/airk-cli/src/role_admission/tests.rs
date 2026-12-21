@@ -395,6 +395,31 @@ fn record_error_requires_an_absolute_root_and_an_operation() {
 }
 
 #[test]
+fn saved_service_state_takes_one_absolute_root_and_nothing_else() {
+    let root = std::env::temp_dir().join("airk-role-fixture");
+    let root = root.to_str().unwrap();
+    let role = "saved-service-state";
+    for invalid in [
+        &["--runtime-dir"][..],
+        &["--runtime-dir", "relative"],
+        &["--operation", root],
+        &["--runtime-dir", root, "--start"],
+    ] {
+        let message =
+            refusal(parse(&args(&[&["airk", SELECTOR, role], invalid].concat())).unwrap());
+        assert!(message.starts_with("role_admission_refused"), "{message}");
+    }
+    assert_eq!(
+        parse(&args(&["airk", SELECTOR, role, "--runtime-dir", root]))
+            .unwrap()
+            .unwrap(),
+        RoleRequest::SavedServiceState {
+            runtime_dir: PathBuf::from(root),
+        }
+    );
+}
+
+#[test]
 fn service_foreground_takes_an_absolute_root_and_a_bounded_idle_grace() {
     let root = if cfg!(windows) {
         r"C:\airk\control"

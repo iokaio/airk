@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 pub mod agent_assist;
 pub mod agent_availability;
+pub mod agent_clients;
 pub mod agent_manual;
 pub mod agent_scope;
 pub mod agent_workspace;

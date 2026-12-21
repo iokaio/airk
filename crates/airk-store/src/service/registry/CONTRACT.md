@@ -385,9 +385,9 @@ Its checks are cooperative, around acquisition and SQLite operations. Full
 synchronous commit has no foreground time guarantee.
 There is no new control shape, durable ticket or persisted schema.
 
-## Registry schema 14
+## Registry schema 15
 
-`service_catalog_schema.sql` is the only definition of the registry. Schema 14
+`service_catalog_schema.sql` is the only definition of the registry. Schema 15
 is accepted alone. `catalog::require_schema` is the first check of every open,
 before any table is read. Another `user_version` refuses with
 `RegistrySchemaUnsupported` and the code `service_registry_schema_unsupported`.
@@ -400,9 +400,17 @@ and 185). The authority and policy markers stay `0` or `1`. A runtime whose
 declared contracts do not cover a stored marker still refuses with
 `RuntimeContractUnsupported`.
 
+Schema 15 adds the column `keep_running` (1 or 0, default 1) to the one row of
+`service_lifecycle_state`. It says whether the service stays when nothing needs
+it. `ServiceRegistry::set_keep_running` changes it only from the value that the
+user saw, and refuses with `settings_changed` otherwise. It stands beside the
+saved Stop and is independent of it: no start reads it, and no change of it
+touches the saved Stop. Test:
+`lifecycle::tests::keep_running_is_on_until_changed_and_is_independent_of_a_saved_stop`.
+
 ## Fresh setup
 
-Fresh setup (`catalog::genesis`, change log T06c r1) admits an empty schema-14
+Fresh setup (`catalog::genesis`, change log T06c r1) admits an empty schema-15
 registry under the service lease and every helper and worker lease, saves its
 receipt at stage `Admitted` and sets the owner fence. `initialize` then writes
 `index_catalog_meta` in one IMMEDIATE transaction under that fence: authority
@@ -755,7 +763,7 @@ schema changes; only rows and dead files are deleted.
   Readers still use the retained registration for source overlap checks. Test:
   `source_change::tests::retirement_evidence::acknowledged_retirement_cleanup_deletes_the_tombstone_and_frees_its_fence`.
 - **`index-catalog-genesis.json`** uses schema 4. Its row fingerprint covers
-  every catalog table of registry schema 14. An earlier receipt, including one
+  every catalog table of registry schema 15. An earlier receipt, including one
   that recorded a backup, refuses and is left unchanged; first start reports it
   as `catalog_genesis_refused`.
 

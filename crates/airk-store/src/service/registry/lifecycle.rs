@@ -3,7 +3,9 @@
 use super::ServiceRegistry;
 use airk_core::{
     identity::{Sha256Digest, framed_digest},
-    service_lifecycle::{LifecycleAction, LifecyclePhase, LifecycleRecord, LifecycleRequest},
+    service_lifecycle::{
+        KeepRunningChange, LifecycleAction, LifecyclePhase, LifecycleRecord, LifecycleRequest,
+    },
 };
 use anyhow::{Context, Result, ensure};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -30,6 +32,9 @@ impl ExistingLifecycleLedger {
     }
     pub fn clear_service_stop(&mut self) -> Result<()> {
         self.registry.clear_service_stop()
+    }
+    pub fn set_keep_running(&mut self, change: KeepRunningChange) -> Result<()> {
+        self.registry.set_keep_running(change)
     }
 }
 
@@ -348,6 +353,33 @@ impl ServiceRegistry {
             |row| row.get(0),
         )?)
     }
+    /// Whether the service stays running while nothing needs it.
+    pub fn keep_running(&self) -> Result<bool> {
+        Ok(self.connection.query_row(
+            "SELECT keep_running FROM service_lifecycle_state WHERE id=1",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+    /// The saved Stop is another setting: this neither sets nor clears it.
+    pub fn set_keep_running(&mut self, change: KeepRunningChange) -> Result<()> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let saved: bool = transaction.query_row(
+            "SELECT keep_running FROM service_lifecycle_state WHERE id=1",
+            [],
+            |row| row.get(0),
+        )?;
+        ensure!(saved == change.from, "settings_changed");
+        update_policy(
+            &transaction,
+            "UPDATE service_lifecycle_state SET keep_running=?1 WHERE id=1",
+            [change.to],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
     pub fn clear_service_stop(&mut self) -> Result<()> {
         let transaction = self
             .connection
@@ -464,6 +496,40 @@ mod tests {
         assert!(registry.service_explicitly_stopped()?);
         registry.clear_service_stop()?;
         assert!(!registry.service_explicitly_stopped()?);
+        Ok(())
+    }
+    /// The two settings are separate: a Stop and a start keep the choice, and
+    /// the choice neither stops nor starts.
+    #[test]
+    fn keep_running_is_on_until_changed_and_is_independent_of_a_saved_stop() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let open =
+            |byte| ServiceRegistry::open(directory.path(), Incarnation::from_bytes([byte; 16]));
+        let mut registry = open(1)?;
+        assert!(registry.keep_running()?);
+        let off = KeepRunningChange {
+            from: true,
+            to: false,
+        };
+        registry.set_keep_running(off)?;
+        assert!(!registry.keep_running()? && !registry.service_explicitly_stopped()?);
+        assert_eq!(
+            registry.set_keep_running(off).unwrap_err().to_string(),
+            "settings_changed"
+        );
+        let stop = request(&mut registry, 1, LifecycleAction::Stop)?;
+        let record = registry.begin_lifecycle(&stop)?;
+        registry.advance_lifecycle(&record, LifecyclePhase::Complete)?;
+        drop(registry);
+        let mut registry = open(2)?;
+        assert!(!registry.keep_running()? && registry.service_explicitly_stopped()?);
+        registry.set_keep_running(KeepRunningChange {
+            from: false,
+            to: true,
+        })?;
+        assert!(registry.keep_running()? && registry.service_explicitly_stopped()?);
+        registry.clear_service_stop()?;
+        assert!(registry.keep_running()?);
         Ok(())
     }
     #[test]

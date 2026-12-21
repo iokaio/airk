@@ -1842,18 +1842,16 @@ class TokenlessHttpsTests(unittest.TestCase):
     def test_manual_endpoint_matches_complete_current_and_historical_entry(self):
         endpoint = {"schema": 1, "url": "http://127.0.0.1:4433/mcp", "state": "ready"}
         url = endpoint["url"]
-        headers = {"X-AIRK-Response-Mode": "terse"}
-        claude = json.dumps({"mcpServers": {"airk": {"type": "http", "url": url, "headers": headers}}})
-        vscode = json.dumps({"servers": {"airk": {"type": "http", "url": url, "headers": headers}}})
+        claude = json.dumps({"mcpServers": {"airk": {"type": "http", "url": url}}})
+        vscode = json.dumps({"servers": {"airk": {"type": "http", "url": url}}})
         legacy = f'[mcp_servers.airk]\nurl = "{url}"\n'
-        mode = '\n[mcp_servers.airk.http_headers]\n"X-AIRK-Response-Mode" = "terse"\n'
         for split in (False, True):
             with self.subTest(split=split):
                 fixture = self.fixture(split=split)
                 fixture.compatibility = {"topology": "split_pair" if split else "single_image"}
                 transport = Mock()
                 transport.read_endpoint.return_value = endpoint
-                codex = legacy + ("tool_timeout_sec = 125\n" if split else "") + mode
+                codex = legacy + ("tool_timeout_sec = 125\n" if split else "")
                 manual = [
                     {"client": "claude", "scope": "project", "file": ".mcp.json",
                      "format": "json", "text": claude},
@@ -1868,7 +1866,7 @@ class TokenlessHttpsTests(unittest.TestCase):
                 with patch.object(CLIENTS, "http_transport", return_value=transport):
                     published({**endpoint, "manual": manual})
                     self.assertEqual(fixture.http_endpoint(), {**endpoint, "manual": manual})
-                    wrong_timeout = legacy + ("tool_timeout_sec = 60\n" if split else "tool_timeout_sec = 125\n") + mode
+                    wrong_timeout = legacy + ("tool_timeout_sec = 60\n" if split else "tool_timeout_sec = 125\n")
                     for text in (wrong_timeout, codex + 'Authorization = "unexpected"\n'):
                         tampered = copy.deepcopy(manual)
                         tampered[1]["text"] = text

@@ -9,9 +9,9 @@ use crate::{
     service::Target,
 };
 
-pub(crate) mod config;
 pub(crate) mod manage;
 use airk_core::service::{ControlMethod, ControlResponse};
+pub(crate) use airk_ipc::agent_clients as config;
 use serde_json::Value;
 use std::path::Path;
 

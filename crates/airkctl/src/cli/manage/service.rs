@@ -19,9 +19,9 @@ use crate::{
 };
 use airk_core::{
     identity::Incarnation,
-    install_record::Locations,
+    install_record::{Locations, StartMode},
     service::{ControlMethod, ControlResponse},
-    service_lifecycle::LifecycleAction,
+    service_lifecycle::{KeepRunningChange, LifecycleAction, ServiceNeed},
     service_logs::{LogRecord, PreviousServiceExit, ScopedLogRequest},
     storage_admin::{LoginStartupAction, LoginStartupStatus},
 };
@@ -34,6 +34,9 @@ use std::path::{Path, PathBuf};
 pub(in crate::cli) enum ServiceCommand {
     /// Start the installed service and wait until it is healthy.
     Start {
+        /// Keep a saved Stop. Setup starts AIRK this way.
+        #[arg(long, hide = true)]
+        unless_stopped: bool,
         #[command(flatten)]
         output: JsonOutput,
     },
@@ -66,11 +69,14 @@ pub(in crate::cli) enum ServiceCommand {
         #[command(flatten)]
         output: JsonOutput,
     },
-    /// Show or change how the service starts.
+    /// Show or change when the service starts and how long it runs.
     Settings {
-        /// Start the service when you sign in.
+        /// Start the service when you sign in. An installed AIRK on Windows or macOS can change this. On Linux, only a new installation sets it, with --login-startup.
         #[arg(long, value_parser = ["on", "off"])]
         login: Option<String>,
+        /// Keep the service running while nothing uses it. With off it ends after 3 minutes without use. A watched folder keeps it running, and AIRK watches every folder you add.
+        #[arg(long, value_parser = ["on", "off"], conflicts_with = "login")]
+        keep_running: Option<String>,
         #[command(flatten)]
         output: JsonOutput,
     },
@@ -97,8 +103,16 @@ const CHECK: &str = "airk service status";
 
 pub(in crate::cli) fn run(cx: &mut Context, selection: Selection, command: ServiceCommand) -> u8 {
     match command {
-        ServiceCommand::Start { output } => {
-            let outcome = start(&selection);
+        ServiceCommand::Start {
+            unless_stopped,
+            output,
+        } => {
+            let mode = if unless_stopped {
+                StartMode::Automatic
+            } else {
+                StartMode::Explicit
+            };
+            let outcome = start(&selection, mode);
             finish(cx, "service start", output, outcome)
         }
         ServiceCommand::Stop { output } => {
@@ -130,9 +144,14 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: Selection, command: Servi
             let outcome = export(&selection, &file);
             finish(cx, "service logs", output, outcome)
         }
-        ServiceCommand::Settings { login, output } => {
+        ServiceCommand::Settings {
+            login,
+            keep_running,
+            output,
+        } => {
+            let on = |value: Option<String>| value.map(|value| value == "on");
             let outcome = observe(&selection)
-                .and_then(|native| settings(&native, login.as_deref().map(|login| login == "on")));
+                .and_then(|native| settings(&native, on(login), on(keep_running)));
             finish(cx, "service settings", output, outcome)
         }
         ServiceCommand::Repair {
@@ -149,9 +168,13 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: Selection, command: Servi
 }
 
 /// Start the record's service at `control`.
-fn start_at(verified: &Verified, control: &Path) -> Result<(ControlResponse, String), ErrorLine> {
+fn start_at(
+    verified: &Verified,
+    control: &Path,
+    mode: StartMode,
+) -> Result<(ControlResponse, String), ErrorLine> {
     let folders = crate::start::StartFolders::observe(&verified.record.locations, control);
-    let started = crate::start::start(&verified.airk, control, VERSION)?;
+    let started = crate::start::start_with(&verified.airk, control, VERSION, mode)?;
     let mut recreated = Vec::new();
     folders.report(started.started, &mut recreated);
     Ok((
@@ -167,13 +190,13 @@ fn running(health: &ControlResponse, recreated: String) -> Outcome {
     )
 }
 
-fn start(selection: &Selection) -> Outcome {
+fn start(selection: &Selection, mode: StartMode) -> Outcome {
     let verified = installed_exact()?;
     let control = selection
         .control
         .clone()
         .unwrap_or_else(|| PathBuf::from(&verified.record.locations.state));
-    let (health, recreated) = start_at(&verified, &control)?;
+    let (health, recreated) = start_at(&verified, &control, mode)?;
     running(&health, recreated)
 }
 
@@ -196,7 +219,7 @@ fn stop(selection: &Selection, action: LifecycleAction) -> Outcome {
     let Some(verified) = verified.filter(|_| restart) else {
         return stopped_answer(&stopped.accepted);
     };
-    let (health, recreated) = start_at(&verified, &control).map_err(check)?;
+    let (health, recreated) = start_at(&verified, &control, StartMode::Explicit).map_err(check)?;
     restarted(&health, stopped.instance)?;
     running(&health, recreated)
 }
@@ -233,7 +256,7 @@ fn status(selection: &Selection) -> Outcome {
     let status = ServiceStatus {
         schema: STATUS_SCHEMA.into(),
         installation,
-        service: service_state_for(control.as_deref(), None)?,
+        service: service_state_for(control.as_deref(), None, None)?,
     };
     Answer::new(value(&status)?, status_text(&status))
 }
@@ -397,32 +420,123 @@ fn write_new(path: &Path, page: &impl serde::Serialize) -> anyhow::Result<u64> {
     Ok(bytes)
 }
 
-fn settings(native: &dyn Native, login: Option<bool>) -> Outcome {
+fn settings(native: &dyn Native, login: Option<bool>, keep: Option<bool>) -> Outcome {
+    const COMMAND: &str = "airk service settings";
     let action = match login {
         None => LoginStartupAction::Status,
         Some(true) => LoginStartupAction::Install,
         Some(false) => LoginStartupAction::Uninstall,
     };
-    let response = native.change(
-        ControlMethod::LoginStartup { action },
-        "airk service settings",
-    )?;
+    let response = native.change(ControlMethod::LoginStartup { action }, COMMAND)?;
+    let response = match response {
+        ControlResponse::Failure { ref code }
+            if login.is_some() && code == "login_startup_unsupported" =>
+        {
+            native.ask(ControlMethod::LoginStartup {
+                action: LoginStartupAction::Status,
+            })?
+        }
+        ControlResponse::Failure { ref code } => {
+            let guidance = match code.as_str() {
+                "login_startup_in_use" => {
+                    "AIRK was started at sign-in. Run airk service stop, then airk service start, then airk service settings --login off."
+                }
+                "login_startup_not_installed" => {
+                    "This service does not run from an AIRK installation's state folder. Open the intended installation to change sign-in startup."
+                }
+                "login_startup_identity_mismatch" => {
+                    "The installation changed before AIRK could change its sign-in entry. Run airk service status to check the active installation."
+                }
+                "login_startup_failed" | "login_startup_unavailable" => {
+                    "AIRK could not confirm the sign-in startup result. Run airk service settings to check its status."
+                }
+                _ => return Err(refusal(&response)),
+            };
+            let mut failure = refusal(&response);
+            failure.error.message = guidance.into();
+            return Err(failure);
+        }
+        response => response,
+    };
     let ControlResponse::LoginStartup { login: status } = &response else {
         return Err(refusal(&response));
     };
-    if login.is_some_and(|wanted| status.supported && status.registered != wanted) {
-        let mut failure = refused("login_startup_unchanged", &login_text(status));
+    if login.is_some_and(|wanted| status.registered != wanted || !status.supported) {
+        let mut failure = if status.supported {
+            refused("login_startup_unchanged", &login_text(status))
+        } else {
+            refused(
+                "login_startup_unsupported",
+                "AIRK cannot change here whether it starts when you sign in, and changed nothing. On Linux, only a new installation sets it, with --login-startup. A portable AIRK never starts by itself.",
+            )
+        };
         failure.data = Answer::new(json!({"login": value(status)?}), "")?
             .data
             .into();
         return Err(failure);
     }
-    Answer::new(json!({"login": value(status)?}), login_text(status))
+    let mut running = native.ask(ControlMethod::KeepRunning { change: None })?;
+    if let (Some(to), ControlResponse::KeepRunning { keep_running, .. }) = (keep, &running)
+        && *keep_running != to
+    {
+        let change = Some(KeepRunningChange {
+            from: *keep_running,
+            to,
+        });
+        running = native.change(ControlMethod::KeepRunning { change }, COMMAND)?;
+    }
+    let ControlResponse::KeepRunning {
+        keep_running,
+        needed_by,
+    } = &running
+    else {
+        return Err(refusal(&running));
+    };
+    Answer::new(
+        json!({
+            "login": value(status)?,
+            "keep_running": keep_running,
+            "needed_by": value(needed_by)?,
+        }),
+        format!(
+            "{}\n{}",
+            login_text(status),
+            keep_running_text(*keep_running, needed_by)
+        ),
+    )
+}
+
+/// The choice and, because a watched folder makes `off` do nothing, what keeps
+/// the service running now.
+fn keep_running_text(keep: bool, needed_by: &[ServiceNeed]) -> String {
+    if keep {
+        return "Keep running while nothing uses AIRK: on".into();
+    }
+    let mut text = "Keep running while nothing uses AIRK: off".to_owned();
+    if needed_by.is_empty() {
+        text.push_str("\nNothing uses AIRK now. It ends after 3 minutes without use.");
+        return text;
+    }
+    text.push_str("\nAIRK keeps running now because:");
+    for need in needed_by {
+        text.push_str(match need {
+            ServiceNeed::WatchedFolders => {
+                "\n  it watches at least one folder. To change that, use airk folder edit <folder> --watch off."
+            }
+            ServiceNeed::Work => "\n  a read, a job, a change or an update runs or waits.",
+            ServiceNeed::Connection => "\n  an agent or a browser is connected.",
+            ServiceNeed::BrowserSession => "\n  you are signed in to AIRK in a browser.",
+        });
+    }
+    text
 }
 
 fn login_text(status: &LoginStartupStatus) -> String {
     if !status.supported {
-        return "AIRK cannot manage sign-in startup on this system.".into();
+        return status
+            .detail
+            .clone()
+            .unwrap_or_else(|| "AIRK does not manage sign-in startup here.".into());
     }
     format!(
         "Start when you sign in: {}",

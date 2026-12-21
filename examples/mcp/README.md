@@ -10,8 +10,8 @@ it can change after a restart or upgrade.
 
 ## No token (U110)
 
-The loopback endpoint takes no credential. An entry contains the URL, the
-`X-AIRK-Response-Mode: terse` header and an optional `X-AIRK-Scope` header. AIRK writes no `Authorization` header, no
+The loopback endpoint takes no credential. An entry contains the URL and an
+optional `X-AIRK-Scope` header. AIRK writes no `Authorization` header, no
 `headersHelper` / `http_headers_helper`, no `bearer_token_env_var`, no
 `${input:…}` token and no connection id. AIRK recognizes its entry by URL. Any
 local process of any OS user that can reach 127.0.0.1 can read every index;
@@ -19,10 +19,10 @@ the service still refuses a wrong `Host`, a browser `Origin` and the Admin
 cookie on this plane.
 
 - `native.json`: Claude Code project configuration (`.mcp.json`), retaining its
-  historical filename: `{"type": "http", "url": …, "headers": {…}}`.
-- `vscode.json`: VS Code / GitHub Copilot Chat `mcp.json`: `type` `http`, `url`
-  and `headers`. No extension command input is needed.
-- `codex.toml`: Codex configuration: literal `url` plus
+  historical filename: `{"type": "http", "url": …}`.
+- `vscode.json`: VS Code / GitHub Copilot Chat `mcp.json`: `type` `http` and
+  `url`. No extension command input is needed.
+- `codex.toml`: Codex configuration: literal `url`. A scope goes into
   `[mcp_servers.airk.http_headers]`. Codex does not substitute environment
   variables into the URL.
 - `docker.json`: Claude Code HTTP format for a client already sharing the

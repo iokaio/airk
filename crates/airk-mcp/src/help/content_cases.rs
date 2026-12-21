@@ -335,6 +335,8 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             vec![
                 "airk mcp connect codex --in group:Payments",
                 "airk mcp config claude",
+                "airk mcp test CLIENT",
+                "For a document, AIRK confirms the place by its path.",
             ],
         ),
         ("mcp", vec!["on this computer only", "It needs no token."]),

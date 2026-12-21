@@ -525,7 +525,7 @@ function Check-Installed {
         Skip-Step '1.5-inventory' 'Read-only verification requires a running service for inventory.'
     }
     Air '1.7-login' @('service','settings') $empty {
-        param($d) Require ($d.login.registered -eq $true) 'No registered login startup.'
+        param($d) Require ($d.login.supported -eq $true -and $d.keep_running -eq $true) 'The service settings differ from a new installation.'
     } | Out-Null
     $program = if ($inventory) { Get-StoragePath $inventory.data 'program' }
     if (!$WhatIf -and (!$program -or !$health.data.service.health.process_id)) {
@@ -1404,6 +1404,12 @@ function Check-LoginStartup {
     Need-Pass $before
     $installId = $before.data.installation.install_id
     $servicePath = [IO.Path]::GetFullPath((Join-Path $defaultBin '../service/airksvc.exe'))
+    # A new installation starts by hand.
+    $saved = Air '8.3-saved' @('service','settings') $empty
+    Need-Pass $saved
+    if (!$WhatIf -and !$saved.data.login.registered) {
+        Need-Pass (Air '8.3-on' @('service','settings','--login','on') $empty)
+    }
     $status = Air '8.3-registration' @('service','settings') $empty {
         param($d)
         $command = '^"' + [regex]::Escape($servicePath) + '"\s+' + (Login-ActionPattern $installId) + '$'
@@ -1418,6 +1424,11 @@ function Check-LoginStartup {
     }
     Need-Pass $registration
     if (!$Interactive -and !$WhatIf) {
+        if (!$WhatIf -and !$saved.data.login.registered) {
+            Need-Pass (Air '8.3-off' @('service','settings','--login','off') $empty {
+                param($d) Require ($d.login.registered -eq $false) 'Start at sign-in was not turned off again.'
+            })
+        }
         Skip-Step '8.3' 'Operator only. Use the runbook to observe a real sign-in or a verified scheduled task start.'
     } else {
         $taskLabel = if ($WhatIf) { '<verified AIRK login task>' } else { $registration.data.path + $registration.data.name }

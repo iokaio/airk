@@ -559,10 +559,8 @@ fn real_command_invoker_carries_exact_agent_entries_through_the_session() {
     if !airk_ipc::test_support::enter_isolated_git_test() {
         return;
     }
-    // Exercise the actual retention writer in its qualified private Git/npm
-    // fixture; a bare tempfile does not satisfy whole-file recovery policy.
-    let project = crate::agents::config::EditableFixture::new();
-    let root = crate::cli::plain(project.path().to_path_buf());
+    let project = tempfile::tempdir().unwrap();
+    let root = crate::cli::plain(project.path().canonicalize().unwrap());
     let file = root.join(".mcp.json");
     let source = "{\"mcpServers\":{\"airk-remove\":{\"command\":\"airk\"},\"airk-keep\":{ \"command\" : \"airk\" }}}\n";
     std::fs::write(&file, source).unwrap();
@@ -606,28 +604,11 @@ fn real_command_invoker_carries_exact_agent_entries_through_the_session() {
     assert_eq!(removed["outcome"]["exit_code"], 0, "{removed}");
     let mut envelope: Value =
         serde_json::from_str(removed["outcome"]["stdout"].as_str().unwrap()).unwrap();
-    let mut result = envelope["data"].take();
+    let result = envelope["data"].take();
     assert_eq!(
         envelope,
         json!({"schema": "airk.cli/1", "ok": true, "command": "editor agents remove", "data": null})
     );
-    let recovery = result["actions"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("recovery")
-        .expect("successful removal reports the retained copy");
-    assert_eq!(recovery.as_object().unwrap().len(), 2);
-    let copy = recovery["path"].as_str().unwrap();
-    assert!(!copy.starts_with(r"\\?\"));
-    let copy = std::path::Path::new(copy);
-    assert!(copy.is_absolute());
-    assert!(copy.starts_with(root.join(".airk/agent-edits/v1")));
-    assert_eq!(std::fs::read_to_string(copy).unwrap(), source);
-    let directory = copy.parent().unwrap();
-    let message = recovery["message"].as_str().unwrap();
-    assert!(message.starts_with(&format!("The recovery copy at {} ", copy.display())));
-    assert!(message.contains("holds your earlier settings"));
-    assert!(message.ends_with(&format!("its folder at {}.", directory.display())));
     assert_eq!(
         result,
         json!({
@@ -648,14 +629,16 @@ fn real_command_invoker_carries_exact_agent_entries_through_the_session() {
 /// that their caller started itself. The session refuses each before dispatch.
 #[test]
 fn private_commands_are_refused_in_a_session_and_still_run_directly() {
-    use crate::agents::config::{EditableFixture, hooks};
+    use crate::agents::config::hooks;
     const HOMES: &str = "AIRK_TEST_CLIENT_HOMES";
     if !airk_ipc::test_support::enter_isolated_git_test() {
         return;
     }
     // A failed refusal must meet this test's client files, never the user's.
     let Some(home) = std::env::var_os(HOMES).map(std::path::PathBuf::from) else {
-        let home = EditableFixture::new();
+        // Every folder of a client is inside one private home.
+        let private = std::env::var_os("HOME").unwrap();
+        let home = tempfile::tempdir_in(&private).unwrap();
         let source = hooks::install_with(
             hooks::HookFlavor::Claude,
             r#"{"keep":true}"#,
@@ -666,15 +649,11 @@ fn private_commands_are_refused_in_a_session_and_still_run_directly() {
         std::fs::write(home.path().join("settings.json"), source).unwrap();
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.args(["--exact", std::thread::current().name().unwrap()]);
-        for name in [
-            HOMES,
-            "CLAUDE_CONFIG_DIR",
-            "CODEX_HOME",
-            "COPILOT_HOME",
-            "USERPROFILE",
-            "HOMEPATH",
-        ] {
+        for name in [HOMES, "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"] {
             command.env(name, home.path());
+        }
+        for name in ["USERPROFILE", "HOMEPATH", "APPDATA"] {
+            command.env(name, &private);
         }
         let ran = command.output().unwrap();
         assert!(

@@ -189,6 +189,14 @@ fn fixture(port: u16) -> anyhow::Result<Fixture> {
 }
 
 fn fixture_with_instance(port: u16, instance: Incarnation) -> anyhow::Result<Fixture> {
+    fixture_connecting(port, instance, Arc::new(|| Ok(Arc::new(()))))
+}
+
+fn fixture_connecting(
+    port: u16,
+    instance: Incarnation,
+    connect: AdmitRequest,
+) -> anyhow::Result<Fixture> {
     let root = airk_host::test_support::tempdir()?;
     let path = root.path().join("http");
     crate::local_ipc::prepare_root(&path)?;
@@ -236,6 +244,7 @@ fn fixture_with_instance(port: u16, instance: Incarnation) -> anyhow::Result<Fix
             closed: Arc::new(move || fence.load(Ordering::SeqCst)),
             gate: native_gate,
             admit: Arc::new(|| Ok(Arc::new(()))),
+            connect,
             settle: Arc::new(|_| Ok(())),
         },
     )?;
@@ -479,6 +488,74 @@ async fn real_loopback_http_gateway_serves_tokenless_canonical_json_and_drains()
     }
     shutdown.cancel();
     tokio::time::timeout(Duration::from_secs(5), task).await???;
+    Ok(())
+}
+
+/// The owner admits each accepted connection and knows when it is over. A
+/// connection that it does not admit gets no answer.
+#[tokio::test]
+async fn a_connection_is_admitted_once_and_held_until_it_closes() -> anyhow::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    struct Open(Arc<AtomicUsize>);
+    impl Drop for Open {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let held = BoundEndpoint::bind(None)?;
+    let port = held.port()?;
+    let (open, ending) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (count, ends) = (open.clone(), ending.clone());
+    let f = fixture_connecting(
+        port,
+        Incarnation::from_bytes([9; 16]),
+        Arc::new(move || {
+            anyhow::ensure!(!ends.load(Ordering::SeqCst), "service_ending");
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::new(Open(count.clone())))
+        }),
+    )?;
+    let shutdown = CancellationToken::new();
+    let stop = shutdown.clone();
+    let gateway = f.gateway.clone();
+    let server = tokio::spawn(async move { gateway.run(held, stop).await });
+    let until = |wanted: usize| {
+        let open = open.clone();
+        tokio::time::timeout(Duration::from_secs(5), async move {
+            while open.load(Ordering::SeqCst) != wanted {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+    };
+    let connect = || tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port));
+    let request = format!(
+        "POST /api/v1/tools/airk_search HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+    );
+    let mut socket = connect().await?;
+    until(1).await?;
+    for _ in 0..2 {
+        socket.write_all(request.as_bytes()).await?;
+        let mut answer = [0; 12];
+        socket.read_exact(&mut answer).await?;
+        assert_eq!(&answer, b"HTTP/1.1 200");
+        // The connection stays open after its answer, and is still counted.
+        assert_eq!(open.load(Ordering::SeqCst), 1);
+        let mut rest = vec![0; 64 * 1024];
+        let _ = tokio::time::timeout(Duration::from_millis(200), socket.read(&mut rest)).await;
+    }
+    ending.store(true, Ordering::SeqCst);
+    let mut late = connect().await?;
+    let _ = late.write_all(request.as_bytes()).await;
+    let mut answer = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), late.read_to_end(&mut answer)).await?;
+    assert!(answer.is_empty(), "a connection after the end was served");
+    drop(socket);
+    until(0).await?;
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server).await???;
     Ok(())
 }
 

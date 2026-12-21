@@ -174,6 +174,10 @@ impl Sessions {
         }
     }
 
+    pub(super) fn signed_in(&self, now_ms: u64) -> bool {
+        self.sessions.iter().any(|session| !session.expired(now_ms))
+    }
+
     /// Service end: every session ends.
     pub(super) fn end(&mut self) {
         self.service_space = None;

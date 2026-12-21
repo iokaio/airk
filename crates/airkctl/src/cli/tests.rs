@@ -531,11 +531,34 @@ fn portable_launcher_refuses_managed_actions_and_control_overrides_before_discov
             "Other",
         ]
         .as_slice(),
+        // These look into a client's folder and into an installation's records.
+        ["--portable-launch", "skills", "list", "--client", "codex"].as_slice(),
+        ["--portable-launch", "skills", "install", "codex", "--all"].as_slice(),
     ] {
         let (code, stdout, _) =
             run_line_with_discovery(args, || panic!("portable CLI used managed discovery"));
         assert_eq!(code, ExitClass::Usage.code(), "{args:?}");
         assert!(stdout.is_empty(), "{args:?}");
+    }
+}
+
+/// The skills are part of the program, so a portable copy shows them without
+/// its package storage, a service or an installation.
+#[test]
+fn a_portable_copy_shows_the_skills_that_it_carries() {
+    for (args, member) in [
+        (&["skills", "list"][..], "skills"),
+        (&["skills", "show", "airk-review"], "skill"),
+        (&["skills", "guide", "other"], "instructions"),
+    ] {
+        let portable = [&["--portable-launch"], args, &["--json"]].concat();
+        let (code, stdout, stderr) =
+            run_line_with_discovery(&portable, || panic!("portable CLI used managed discovery"));
+        assert_eq!((code, stderr.as_str()), (0, ""), "{args:?}");
+        let shown = document(&stdout);
+        assert!(!shown["data"][member].is_null(), "{shown}");
+        let installed = run_line_with_discovery(&portable[1..], || panic!("discovery"));
+        assert_eq!(stdout, installed.1);
     }
 }
 

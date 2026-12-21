@@ -109,14 +109,17 @@ pub fn entry_scoped(
             } else {
                 serde_json::to_string(server_key)?
             };
-            let scope_line = match configured_scope {
-                Some(name) => format!("\"X-AIRK-Scope\" = {}\n", serde_json::to_string(name)?),
+            let headers = match configured_scope {
+                Some(name) => format!(
+                    "\n[mcp_servers.{key}.http_headers]\n\"X-AIRK-Scope\" = {}\n",
+                    serde_json::to_string(name)?
+                ),
                 None => String::new(),
             };
             (
                 ManualFormat::Toml,
                 format!(
-                    "[mcp_servers.{key}]\nurl = {}\ntool_timeout_sec = {}\n\n[mcp_servers.{key}.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n{scope_line}",
+                    "[mcp_servers.{key}]\nurl = {}\ntool_timeout_sec = {}\n{headers}",
                     serde_json::to_string(&url)?,
                     crate::read_attempt::MAX_READ_BUDGET.as_secs()
                 ),
@@ -128,7 +131,8 @@ pub fn entry_scoped(
             } else {
                 "mcpServers"
             };
-            let mut value = serde_json::json!({container: {server_key: {"type": "http", "url": url, "headers": {"X-AIRK-Response-Mode": "terse"}}}});
+            let mut value =
+                serde_json::json!({container: {server_key: {"type": "http", "url": url}}});
             if let Some(name) = configured_scope {
                 value[container][server_key]["headers"]["X-AIRK-Scope"] = serde_json::json!(name);
             }

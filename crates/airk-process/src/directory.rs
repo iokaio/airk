@@ -40,6 +40,13 @@ pub fn identity(file: &File) -> io::Result<ObjectIdentity> {
     platform::identity(file)
 }
 
+/// Mark an exclusively created file for deletion using the creation handle.
+/// The handle must still be held by its creator and grant DELETE access.
+#[cfg(windows)]
+pub fn discard_created_file(file: &File) -> io::Result<()> {
+    platform::dispose(file)
+}
+
 #[derive(Debug)]
 struct Node {
     file: File,

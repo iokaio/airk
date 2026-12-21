@@ -23,8 +23,8 @@ certificate, issuer rotation or OS trust step. Earlier builds served
 `airk agents endpoint --output json` prints the endpoint record, and the
 service publishes the same record in its owner-private control directory as
 `http-1/endpoint.json`. Its `url` is `http://127.0.0.1:<port>/mcp`.
-`airk agents connect` writes that URL (and the `X-AIRK-Response-Mode`
-header) into an agent's configuration; nothing else is needed.
+`airk mcp connect <client> --in <folder or group>` writes that URL and the
+default search location into an agent's settings; nothing else is needed.
 
 The preferred URL is `http://127.0.0.1:57421/mcp`. If that port is occupied,
 AIRK keeps a newly allocated loopback socket and publishes its actual port.

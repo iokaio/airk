@@ -777,11 +777,11 @@ pub(super) mod tests {
         current.accepted_new_writes = true;
         activated_identity(&current, &record, true)?;
         assert!(activated_identity(&current, &record, false).is_err());
-        for schema in [11, 13, 15] {
+        for schema in [11, 14, 16] {
             current.schema = schema;
             assert!(activated_identity(&current, &record, true).is_err());
         }
-        current.schema = 14;
+        current.schema = 15;
         activated_identity(&current, &record, true)?;
         current.namespace = Incarnation::from_bytes([99; 16]);
         assert!(activated_identity(&current, &record, true).is_err());

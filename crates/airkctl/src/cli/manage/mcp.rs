@@ -2,23 +2,21 @@
 //! `airk mcp`: what other programs may read, and how they are connected.
 use super::{
     super::{Context, Selection, VERSION, project_folders},
-    Answer, Catalog, JsonOutput, Native, Outcome, Pages, Scope, connect as connect_service, finish,
+    Answer, Catalog, JsonOutput, Native, Outcome, Pages, connect as connect_service, finish,
     folder::access_text,
-    refused,
     service::installed_control,
     value,
 };
-use crate::{
-    agents::{Client, config, manage},
-    contract::{
-        ErrorLine,
-        reads::read_base,
-        reply::{CliFailure, NativeData},
-    },
-};
+use crate::agents::manage;
+use airk_ipc::agent_clients::setup::ClientSettings;
+use check::TestCommand;
 use clap::Subcommand;
-use serde_json::{Value, json};
+use serde_json::json;
+use setup::{ConfigCommand, ConnectCommand, DisconnectCommand};
 use std::path::{Path, PathBuf};
+
+mod check;
+mod setup;
 
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
@@ -32,41 +30,13 @@ pub(in crate::cli) enum McpCommand {
         output: JsonOutput,
     },
     /// Print the entry to add to a client's settings by hand. Changes nothing.
-    Config {
-        #[arg(value_enum)]
-        client: Client,
-        /// The folder or group the client reads: NAME, folder:NAME, group:NAME or a stable ID.
-        #[arg(long = "in", value_name = "FOLDER-OR-GROUP")]
-        base: Option<String>,
-        /// Use this project's settings file instead of your user settings.
-        #[arg(long, value_name = "PATH")]
-        project_folder: Option<PathBuf>,
-        #[command(flatten)]
-        output: JsonOutput,
-    },
-    /// Add or update AIRK's entry in a client's settings.
-    Connect {
-        #[arg(value_enum)]
-        client: Client,
-        /// The folder or group the client reads: NAME, folder:NAME, group:NAME or a stable ID.
-        #[arg(long = "in", value_name = "FOLDER-OR-GROUP")]
-        base: String,
-        /// Use this project's settings file instead of your user settings.
-        #[arg(long, value_name = "PATH")]
-        project_folder: Option<PathBuf>,
-        #[command(flatten)]
-        output: JsonOutput,
-    },
-    /// Remove AIRK's entries from a client's settings.
-    Disconnect {
-        #[arg(value_enum)]
-        client: Client,
-        /// Use this project's settings file instead of your user settings.
-        #[arg(long, value_name = "PATH")]
-        project_folder: Option<PathBuf>,
-        #[command(flatten)]
-        output: JsonOutput,
-    },
+    Config(ConfigCommand),
+    /// Add or update AIRK's entry in a client's settings, after a review.
+    Connect(ConnectCommand),
+    /// Remove AIRK's entries from a client's settings, after a review.
+    Disconnect(DisconnectCommand),
+    /// Test a client's connection the way the client uses it. Changes nothing and never starts AIRK.
+    Test(TestCommand),
     /// See what MCP clients may read.
     Access {
         #[command(subcommand)]
@@ -85,48 +55,23 @@ pub(in crate::cli) enum AccessCommand {
 }
 
 pub(in crate::cli) fn run(cx: &mut Context, selection: &Selection, command: McpCommand) -> u8 {
+    let settings = ClientSettings::of_process;
+    let service = || connect_service(selection).map(|native| Box::new(native) as Box<dyn Native>);
     match command {
         McpCommand::Status { projects, output } => {
             let outcome = installed_control(selection)
                 .and_then(|control| status(&control, project_folders(&projects)?));
             finish(cx, "mcp status", output, outcome)
         }
-        McpCommand::Config {
-            client,
-            base,
-            project_folder,
-            output,
-        } => {
-            let outcome = configured(selection, base.as_deref()).and_then(|scope| {
-                edit(selection, project_folder.as_deref(), |inputs, file| {
-                    manage::manual(inputs, client, file, SERVER_KEY, scope.as_deref())
-                })
-            });
-            finish(cx, "mcp config", output, outcome)
-        }
-        McpCommand::Connect {
-            client,
-            base,
-            project_folder,
-            output,
-        } => {
-            let outcome = configured(selection, Some(&base)).and_then(|scope| {
-                edit(selection, project_folder.as_deref(), |inputs, file| {
-                    manage::connect(inputs, client, file, SERVER_KEY, scope.as_deref())
-                })
-            });
-            finish(cx, "mcp connect", output, outcome)
-        }
-        McpCommand::Disconnect {
-            client,
-            project_folder,
-            output,
-        } => {
-            let outcome = edit(selection, project_folder.as_deref(), |inputs, file| {
-                disconnect(inputs, client, file)
-            });
-            finish(cx, "mcp disconnect", output, outcome)
-        }
+        McpCommand::Config(command) => setup::config(cx, &settings(), &service, command),
+        McpCommand::Connect(command) => setup::connect(cx, &settings(), &service, command),
+        McpCommand::Disconnect(command) => setup::disconnect(cx, &settings(), command),
+        McpCommand::Test(command) => check::test(
+            cx,
+            &settings(),
+            |until| check::service(selection, until),
+            command,
+        ),
         McpCommand::Access {
             command: AccessCommand::List { output },
         } => {
@@ -134,110 +79,6 @@ pub(in crate::cli) fn run(cx: &mut Context, selection: &Selection, command: McpC
             finish(cx, "mcp access list", output, outcome)
         }
     }
-}
-
-/// The key of AIRK's entry in a client's settings.
-const SERVER_KEY: &str = "airk";
-
-/// The stable ID of `--in`, so a later rename does not disconnect the client.
-fn configured(selection: &Selection, base: Option<&str>) -> Result<Option<String>, CliFailure> {
-    let Some(base) = base.map(read_base).transpose()? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        match Catalog::read(&connect_service(selection)?)?.scope(&base)? {
-            Scope::Folder(folder) => folder.id.to_string(),
-            Scope::Group(group) => group.id.to_string(),
-        },
-    ))
-}
-
-/// Run one client-settings operation on the user file, or on the file of the
-/// named project.
-fn edit(
-    selection: &Selection,
-    project: Option<&Path>,
-    run: impl FnOnce(&manage::Inputs<'_>, config::Scope) -> Result<Value, ErrorLine>,
-) -> Outcome {
-    let control = installed_control(selection)?;
-    let folders: Vec<PathBuf> = project.map(Path::to_owned).into_iter().collect();
-    let inputs = manage::Inputs {
-        control: &control,
-        version: VERSION,
-        projects: project_folders(&folders)?,
-        user: project.is_none(),
-    };
-    let scope = if project.is_some() {
-        config::Scope::Project
-    } else {
-        config::Scope::User
-    };
-    edited(run(&inputs, scope)?)
-}
-
-/// The native report. An action that failed fails the command.
-fn edited(report: Value) -> Outcome {
-    let text = report_text(&report);
-    let failed = report["actions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find_map(|action| action["error"].as_str());
-    if let Some(error) = failed {
-        return Err(
-            refused("agent_config_edit_refused", error).with_data(NativeData::document(report)?)
-        );
-    }
-    Answer::new(report, text)
-}
-
-/// What changed in which file, and where the earlier settings were kept.
-fn report_text(report: &Value) -> String {
-    let mut text = String::new();
-    let rows = report["actions"].as_array().into_iter().flatten();
-    for row in rows.chain([report]) {
-        if let Some(file) = row["file"].as_str() {
-            text.push_str(match row["changed"].as_bool() {
-                Some(true) => "Changed ",
-                Some(false) => "Already set: ",
-                None => "",
-            });
-            text.push_str(&format!("{file}\n"));
-        }
-        for member in ["entry", "text", "snippet"] {
-            if let Some(entry) = row[member].as_str() {
-                text.push_str(&format!("{entry}\n"));
-            }
-        }
-        if let Some(message) = row.pointer("/recovery/message").and_then(Value::as_str) {
-            text.push_str(&format!("{message}\n"));
-        }
-    }
-    if text.is_empty() {
-        text = "Nothing to change.".into();
-    }
-    text
-}
-
-/// Remove exactly the entries this client has in the chosen file.
-fn disconnect(
-    inputs: &manage::Inputs<'_>,
-    client: Client,
-    scope: config::Scope,
-) -> Result<Value, ErrorLine> {
-    let agent = manage::agent(client);
-    let report = manage::report(inputs);
-    let entries: Vec<_> = report
-        .entries
-        .iter()
-        .filter(|entry| entry.agent == agent && entry.scope == scope && entry.status.is_some())
-        .cloned()
-        .collect();
-    // With no selected entry, the shared removal would take every client's.
-    if entries.is_empty() {
-        return Ok(json!({"schema": 1, "actions": [], "blockers": report.blockers}));
-    }
-    manage::remove(inputs, None, &entries)
 }
 
 /// Clients, endpoint and defaults. A service that is down leaves out only

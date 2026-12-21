@@ -62,8 +62,8 @@ pre-split installer flow described in the rest of this page
   through the existing replacement code, drains the running service with
   exact-image evidence, verifies the placed pair against
   `payload-inventory.json`, writes the install record and then the install
-  pointer, registers login startup (Windows Task Scheduler, Linux systemd user
-  unit; macOS records `login_unsupported`), starts the service through the
+  pointer, registers login startup if the request asks for it (Windows Task
+  Scheduler, Linux systemd user unit, macOS login item), starts the service through the
   installed `airk`. On an upgrade from an HTTPS build its
   `legacy_trust_retired` phase, run in the user's session, removes the AIRK CA
   the old setup installed and the old TLS files
@@ -726,10 +726,22 @@ payload policy is not bypassed by a new transport.
 
 ## Startup registration and removal
 
-Since 1.8.22, every installation, replacement and upgrade registers login
-startup through `runtime login install`. The VS Code installer and standalone
-`airk setup` share that native implementation. 1.8.20 registered it only on a
-fresh installation.
+A new installation of 1.10 starts AIRK once and does not start it at sign-in. A
+repair or an update keeps the choice of the installation it works on. Change it
+with `airk service settings --login on` or `off` on Windows and macOS. On Linux,
+`--login-startup` works on a new installation only, and the command refuses a
+change. On macOS, an update that needs new storage does not check the choice:
+look at **System Settings > General > Login Items & Extensions** after it.
+
+If you stopped AIRK with `airk service stop`, a repair or an update does not
+start it again. Setup says that AIRK stays stopped, as you chose, and that is a
+success. A new installation starts AIRK as described above.
+
+An update needs storage that the new version can read. If Setup stops with
+`service_registry_schema_unsupported`, it changed nothing. An earlier test build
+of 1.10 can have such storage. Uninstall AIRK with **Remove everything**, install
+it again and add your folders. All choices are then new. The entries below about `runtime login`
+describe 1.8.
 
 - **Opt-out.** `runtime login uninstall` writes `startup-opt-out.json` in the
   installation folder, reported as `startup_manager.user_opted_out`. An
@@ -737,9 +749,12 @@ fresh installation.
   install` clears it. The record is a new installation-folder file, not an
   `airk-state/1` format. A replacement removes the old installation folder,
   so a replaced installation is registered again.
-- **No idle exit.** The registered entry runs the service's sign-in role. In
-  HTTP mode no service exits while idle, whether it is managed or on demand.
-  It keeps running after the editor closes and starts at the next sign-in.
+- **Keep running.** The service stays when nothing needs it, however it was
+  started. After `airk service settings --keep-running off` it ends after 180
+  seconds without an open connection, work, a watched folder or a signed-in
+  browser. Legacy runtime activation also holds the service while its update
+  checkpoint is prepared, for up to five minutes. A
+  saved Stop is separate and always wins.
 - **One service.** A second `serve`, `managed-serve`, `foreground` or `host`
   start is refused with a `service_already_running:` message. The JSON `code`
   is still `operation_failed`.

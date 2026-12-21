@@ -47,7 +47,11 @@ are preserved. Use --silent for an unattended install. --yes remains an alias.
 Each folder must belong to your account, must not be writable by others and
 must not be a link; setup refuses folders that hold other content.
 
-Login startup is one systemd user unit (skip it with --no-login-startup).
+A new installation starts AIRK now, and not when you sign in. After a restart,
+run airk service start. With --login-startup, a new installation adds one
+systemd user unit that starts AIRK when you sign in. The option works for a new
+installation only. A repair or an update keeps the choice you made, and
+airk service settings cannot change it on Linux.
 AIRK Management uses plain HTTP on 127.0.0.1. No certificate approval is
 needed. If ~/.local/bin already exists and the airk name is free, setup adds
 a command link and records its ownership. The finish text gives you the

@@ -462,7 +462,7 @@ VISIBLE_EDITS = (
          b"airkctl", b"airk", "visible: document client heading"),
     Edit("installers/*.in", rb'(?m)^#[^\n]*?\b(?P<name>airkctl|airk)(?=[ \t\r\n])',
          b"airkctl", b"airk", "visible: installer client documentation"),
-    Edit("crates/airkctl/src/agents/config/hooks.rs", rb'(?:eq_ignore_ascii_case\(|name == )\x22(?P<name>airkctl|airk)(?=(?:\.exe)?\x22)',
+    Edit("crates/airk-ipc/src/agent_clients/hooks.rs", rb'(?:eq_ignore_ascii_case\(|name == )\x22(?P<name>airkctl|airk)(?=(?:\.exe)?\x22)',
          b"airkctl", b"airk", "visible: owned hook launch basename"),
     Edit("crates/airk-mcp/src/help.rs", rb'(?:format!\(|^\s*)\x22(?P<name>airkctl|airk)(?=(?: \{name\})?\x22)',
          b"airkctl", b"airk", "visible: MCP Help related command rendering"),
@@ -522,7 +522,7 @@ BIN_SELECTOR = re.compile(
 
 PREDECESSOR = (
     "crates/airk-core/src/install_record/payload_inventory/tests.rs",
-    "crates/airkctl/src/agents/config/recognize.rs",
+    "crates/airk-ipc/src/agent_clients/recognize.rs",
     "crates/airk-installer/src/legacy_processes.rs",
     "fixtures/split/i4/i4_cases.py",
     "crates/airk-installer/src/runtime_legacy_origin*",

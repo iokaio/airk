@@ -2,6 +2,8 @@
 
 These steps apply to updates from AIRK 1.10.0 or later, and from the private test builds 1.9.201 and later. To move from the released 1.9, see the last section.
 
+An update needs stored data that the new version can read. If setup stops with service_registry_schema_unsupported, it changed nothing. An earlier test build can have such data. Uninstall AIRK with Remove everything, install it again and add your folders. All choices are then new.
+
 1. Check first. Open Diagnostics in Admin or run airk doctor. For a portable copy use its own launcher. Note the version, the program folder and the data folder. Let indexing finish. Keep the old package.
 2. Upgrade with the steps for your package. Updating the extension never replaces the AIRK service by itself.
 3. Check again. Compare the service and command versions, the folders and groups, the exclusions, the shortcut and the MCP choices. Open a citation that you know in Workbench. Delete nothing until this works.

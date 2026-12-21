@@ -17,7 +17,7 @@ fn a_stored_registry_needs_its_exact_schema_and_the_contracts_of_its_catalog() -
     assert_eq!(
         required_capabilities(root.path())?,
         RequiredCapabilities {
-            minimum_registry_schema: 14,
+            minimum_registry_schema: 15,
             ..none.clone()
         }
     );
@@ -26,7 +26,7 @@ fn a_stored_registry_needs_its_exact_schema_and_the_contracts_of_its_catalog() -
     assert_eq!(
         required,
         RequiredCapabilities {
-            minimum_registry_schema: 14,
+            minimum_registry_schema: 15,
             authority_contract: 1,
             policy_contract: 0,
         }

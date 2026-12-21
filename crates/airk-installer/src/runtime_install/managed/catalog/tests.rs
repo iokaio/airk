@@ -938,7 +938,7 @@ fn settled_managed_origin_is_unchanged_by_later_registry_opens() -> Result<()> {
     let current = registry
         .catalog_state()?
         .context("settled catalog missing")?;
-    assert_eq!(current.schema, 14);
+    assert_eq!(current.schema, 15);
     drop(registry);
     genesis::require_managed_settled(&origin.control, origin)?;
     require_detach_policy(&root, &policy)?;

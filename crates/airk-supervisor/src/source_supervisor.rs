@@ -693,6 +693,8 @@ struct Cache {
     projects: Option<u16>,
     pending: Option<u16>,
     observed: Option<Instant>,
+    /// The folders that the user has watched, also while no watcher runs.
+    watching: usize,
     blocked: bool,
     predecessor: bool,
     coordinated: Option<Instant>,
@@ -1437,6 +1439,7 @@ impl SourceSupervisor {
                     if let Ok(mut cache) = state.lock() {
                         cache.coordinated = Some(Instant::now());
                         cache.configuration_revision = configuration_snapshot;
+                        cache.watching = enabled.len();
                         let no_background_intent =
                             scanned && enabled.is_empty() && !removals_pending
                                 && fences.entries.lock().is_ok_and(|entries| entries.is_empty());
@@ -1578,6 +1581,11 @@ impl SourceSupervisor {
     }
     pub fn checkpoint_observed(&self) -> bool {
         self.checkpoint_observed.load(Ordering::Acquire)
+    }
+    /// How many folders the user has watched. They need the service, whether a
+    /// watcher observes them now or not.
+    pub fn watched_folders(&self) -> usize {
+        self.cache.lock().map_or(0, |cache| cache.watching)
     }
     pub fn can_idle_exit(&self) -> bool {
         self.idle_safe.load(Ordering::Acquire)

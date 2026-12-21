@@ -46,7 +46,7 @@ pub fn document() -> serde_json::Value {
     root::<ServiceStatus>(&mut generator, &mut roots);
     root::<super::SetupReceiptObservation>(&mut generator, &mut roots);
     root::<super::reply::CliReply>(&mut generator, &mut roots);
-    root::<super::Entry>(&mut generator, &mut roots);
+    root::<airk_core::agent_clients::Entry>(&mut generator, &mut roots);
     root::<airk_core::agent_manual::AgentManualEntry>(&mut generator, &mut roots);
     root::<airk_core::agent_manual::AgentConfigRefusal>(&mut generator, &mut roots);
     root::<airk_core::combined_reads::query_scope::IndexWatchState>(&mut generator, &mut roots);

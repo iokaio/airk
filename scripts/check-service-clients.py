@@ -1644,7 +1644,7 @@ class Fixture:
                 assert set(row) == {"client", "scope", "file", "format", "text"}
                 value = tomllib.loads(row["text"]) if row["format"] == "toml" else json.loads(row["text"])
                 container = {"claude": "mcpServers", "codex": "mcp_servers", "vscode": "servers"}[row["client"]]
-                fields = {"url": endpoint["url"], "http_headers" if row["client"] == "codex" else "headers": {"X-AIRK-Response-Mode": "terse"}}
+                fields = {"url": endpoint["url"]}
                 if row["client"] != "codex":
                     fields["type"] = "http"
                 if self.named_index_scope and row["client"] == "codex":

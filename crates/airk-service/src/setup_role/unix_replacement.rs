@@ -659,7 +659,7 @@ pub(super) fn show_completion(setup: &Setup) {
             &setup.inventory.version,
             &client,
             from_path.as_deref(),
-            setup.operation.options.start
+            setup.operation.options.start && !setup.receipt.stays_stopped()
         )
     );
 }
@@ -945,9 +945,16 @@ pub(super) fn discard_stage(setup: &Setup) -> Result<()> {
             Err(error) => return Err(error.into()),
         }
     }
-    // Leave reports beside the original request on direct recovery.
-    if setup.operation_path.parent() == Some(stage) && !setup.receipt.leftovers.is_empty() {
-        std::fs::remove_dir_all(payload)?;
+    // Direct recovery leaves the reports and Stop result beside the request.
+    // The staged program payload can be reclaimed independently.
+    if setup.operation_path.parent() == Some(stage)
+        && (!setup.receipt.leftovers.is_empty() || setup.receipt.stays_stopped())
+    {
+        match std::fs::remove_dir_all(payload) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
         OpenedDirectory::open(stage)?.sync_all()?;
         return Ok(());
     }
@@ -961,6 +968,7 @@ pub(super) fn discard_stage(setup: &Setup) -> Result<()> {
             "error.txt",
             "leftovers.txt",
             "leftovers-summary.txt",
+            super::STAYS_STOPPED_FILE,
         ]
         .contains(&name.to_str().unwrap_or_default())
         {

@@ -42,7 +42,7 @@ review_operation_digest='' review_transition='' review_prior='' wait_until=''
 review_data_base='' review_state_base='' review_cache_base='' review_logs_base=''
 alias_option=false alias_mode=auto alias_name=''
 review_only=false approved_action='' result_path=''
-acknowledged=false unattended=false start=true login=true
+acknowledged=false unattended=false start=true login=false
 while [[ $# -gt 0 ]]; do
     case $1 in
         --initial-lease-handoff)
@@ -98,11 +98,11 @@ while [[ $# -gt 0 ]]; do
             printf -v "$name" '%s' "${1#*=}"; shift ;;
         --acknowledge-reset) overrides=true; acknowledged=true; shift ;;
         --silent|--yes) unattended=true; shift ;;
-        --no-login-startup) overrides=true; login=false; shift ;;
+        --login-startup) overrides=true; login=true; shift ;;
         --no-start) overrides=true; start=false; shift ;;
         -h|--help)
             printf '%s\n' 'Options: --resume ORIGINAL-REQUEST (no overrides), --program-dir, --data-dir, --state-dir, --cache-dir, --logs-dir DIR;' \
-                '--acknowledge-reset (unattended, when earlier AIRK installations are found); --silent (or --yes); --review; --approve install|repair|upgrade|replace; --result FILE; --no-login-startup; --no-start; --cli-alias NAME; --no-cli-alias.'
+                '--acknowledge-reset (unattended, when earlier AIRK installations are found); --silent (or --yes); --review; --approve install|repair|upgrade|replace; --result FILE; --login-startup; --no-start; --cli-alias NAME; --no-cli-alias.'
             exit 0 ;;
         *) fail "unknown option $1 (see --help)." ;;
     esac
@@ -308,8 +308,9 @@ d_cache="$home/Library/Caches/AIRK"
 d_logs="$home/Library/Logs/AIRK"
 interactive=false
 if [[ $unattended == false && -t 0 ]]; then interactive=true; fi
-# No login registration or consent is implied by a headless install.
-[[ $interactive == true ]] || login=false
+# macOS can ask for consent to start AIRK at sign-in, so somebody must be there.
+[[ $login == false || $interactive == true ]] \
+    || fail '--login-startup needs an interactive installation. After installing, run airk service settings --login on.'
 ask_base() {
     answer=''
     if [ "$interactive" = true ]; then

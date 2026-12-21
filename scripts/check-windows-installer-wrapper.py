@@ -1292,7 +1292,7 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         prepared = next((work / "private").rglob("observed-prepare.json"))
         request = json.loads(prepared.read_bytes())
         if request["requested_by"] != "inno" or request["options"] != {
-            "login_startup": True, "start": True, "delete_indexes": "keep",
+            "login_startup": False, "start": True, "delete_indexes": "keep",
             "skip_path_alias_check": True,
         }:
             raise AssertionError("silent setup did not bind the alias opt-out to the original request")

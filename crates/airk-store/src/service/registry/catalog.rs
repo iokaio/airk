@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one registry layout and its bounded catalog metadata. A registry is
-//! created whole at schema 14 and is never migrated.
+//! created whole at schema 15 and is never migrated.
 use super::ServiceRegistry;
 use airk_core::{
     identity::{Incarnation, Sha256Digest, framed_digest},

@@ -281,6 +281,11 @@ impl AdminPlane {
         self
     }
 
+    /// Whether somebody is signed in to the pages in a browser.
+    pub fn signed_in(&self) -> bool {
+        self.secrets().sessions.signed_in((self.clock)())
+    }
+
     /// Service end: every session ends.
     pub fn end(&self) {
         self.secrets().sessions.end();

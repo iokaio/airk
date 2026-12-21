@@ -35,6 +35,7 @@ mod http;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 mod i4_fixture;
 mod journal;
+mod keep_running;
 mod lifecycle;
 mod location_tree;
 mod login;
@@ -102,6 +103,8 @@ struct State {
     policy: Arc<Mutex<Broker>>,
     started: Instant,
     last_client_activity: Mutex<Instant>,
+    /// The saved choice, as the running service uses it.
+    keep_running: Mutex<bool>,
     user: String,
     executable_sha256: String,
     runtime_sha256: Option<String>,
@@ -1094,10 +1097,8 @@ fn canonical_control(
                     },
                 }
             }
-            ControlMethod::LoginStartup { .. } if state.portable_locations.is_some() => {
-                ControlResponse::Failure {
-                    code: login::UNAVAILABLE.into(),
-                }
+            ControlMethod::LoginStartup { action } if state.portable_locations.is_some() => {
+                login::portable(action)
             }
             ControlMethod::LoginStartup { action } => {
                 let control = state.control_root.clone();
@@ -1115,6 +1116,9 @@ fn canonical_control(
                         code: login::UNAVAILABLE.into(),
                     },
                 }
+            }
+            ControlMethod::KeepRunning { change } => {
+                keep_running::answer(&state, change, effect_check).await
             }
             // M24: folders only, off the async workers; a failure carries its
             // leading code (`folder_not_found`, `folder_link_not_followed`, …).
@@ -1423,14 +1427,14 @@ fn admin_dispatch(
 }
 
 pub async fn serve(root: &Path) -> Result<()> {
-    serve_with_idle(root, None).await
+    serve_foreground(root, None).await
 }
 
 /// Serve as an admitted private role (split step 3b.1e-2): once this instance
 /// holds the single-instance lease, a predecessor's pending lifecycle record
 /// is completed and an explicit start clears the saved Stop.
 pub async fn serve_admitted(root: &Path, mode: airk_core::install_record::StartMode) -> Result<()> {
-    serve_with_admission(root, None, Some(mode), None).await
+    serve_with_admission(root, keep_running::IDLE_LIMIT, Some(mode), None).await
 }
 
 /// The package verifies its own executable and private layout before
@@ -1440,7 +1444,13 @@ pub async fn serve_portable(
     mode: airk_core::install_record::StartMode,
 ) -> Result<()> {
     airk_ipc::portable::require_managed_service_stopped().await?;
-    serve_with_admission(&package.control(), None, Some(mode), Some(package)).await
+    serve_with_admission(
+        &package.control(),
+        keep_running::IDLE_LIMIT,
+        Some(mode),
+        Some(package),
+    )
+    .await
 }
 
 /// A scheduled login uses automatic admission, including the saved Stop.
@@ -1504,7 +1514,9 @@ pub fn admit_required_runtime_fixture(control: &Path) -> Result<()> {
         .context("role_admission_refused: private runtime fixture root is invalid")
 }
 
-pub async fn serve_with_idle(root: &Path, idle_grace: Option<Duration>) -> Result<()> {
+/// `idle_limit` replaces the idle time after which a service that need not
+/// keep running ends.
+pub async fn serve_foreground(root: &Path, idle_limit: Option<Duration>) -> Result<()> {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if airk_process::user_folders::i4_fixture_root().is_none()
         && let Some(fixture) =
@@ -1512,7 +1524,13 @@ pub async fn serve_with_idle(root: &Path, idle_grace: Option<Duration>) -> Resul
     {
         i4_fixture::admit_runtime(Path::new(&fixture), root)?;
     }
-    serve_with_admission(root, idle_grace, None, None).await
+    serve_with_admission(
+        root,
+        idle_limit.unwrap_or(keep_running::IDLE_LIMIT),
+        None,
+        None,
+    )
+    .await
 }
 
 /// Run the regular foreground service with its disposable I4 record pinned.
@@ -1520,19 +1538,37 @@ pub async fn serve_with_idle(root: &Path, idle_grace: Option<Duration>) -> Resul
 pub async fn serve_i4_fixture(
     control: &Path,
     root: &Path,
-    idle_grace: Option<Duration>,
+    idle_limit: Option<Duration>,
 ) -> Result<()> {
     let _metadata = i4_fixture::admit(root, control)?;
     evidence_read::delivery_gate::enable_for_admitted_i4();
-    serve_with_idle(control, idle_grace).await
+    serve_foreground(control, idle_limit).await
 }
 
 async fn serve_with_admission(
     root: &Path,
-    idle_grace: Option<Duration>,
+    idle_limit: Duration,
     admission: Option<airk_core::install_record::StartMode>,
     portable: Option<&airk_ipc::portable::Package>,
 ) -> Result<()> {
+    let mut admission = admission;
+    loop {
+        match serve_once(root, idle_limit, admission, portable).await {
+            Err(error) if error.is::<checkpoint::LeaseExpired>() => {
+                admission = admission.map(|_| airk_core::install_record::StartMode::Automatic);
+            }
+            result => return result,
+        }
+    }
+}
+
+async fn serve_once(
+    root: &Path,
+    idle_limit: Duration,
+    admission: Option<airk_core::install_record::StartMode>,
+    portable: Option<&airk_ipc::portable::Package>,
+) -> Result<()> {
+    let started = Instant::now();
     let portable_locations = portable
         .map(airk_ipc::portable::Package::locations)
         .transpose()?;
@@ -1548,6 +1584,11 @@ async fn serve_with_admission(
     }
     local_ipc::prepare_root(root)?;
     let lease = acquire_single_instance(root)?;
+    checkpoint::recover_expired_predecessor(
+        lease.root(),
+        std::time::SystemTime::now(),
+        airk_host::runtime_pair::current_executable_sha256,
+    )?;
     let instance = new_instance_id()?;
     // A legacy control ownership receipt may need to open the registry.
     let startup =
@@ -1584,11 +1625,10 @@ async fn serve_with_admission(
     }
     lifecycle::require_saved_start(root)?;
     let ownership = Arc::new(lease);
-    let started = Instant::now();
     let (log, log_guard) = startup.start();
     service_startup_diagnostic(started, "service_started");
     let result = run_resident(
-        idle_grace,
+        idle_limit,
         &ownership,
         setup_start_guard,
         instance,
@@ -1598,6 +1638,12 @@ async fn serve_with_admission(
     )
     .await;
     drop(log_guard);
+    if result
+        .as_ref()
+        .is_err_and(|error| error.is::<checkpoint::LeaseExpired>())
+    {
+        return result;
+    }
     terminal::record(&log, result)
 }
 
@@ -1611,7 +1657,7 @@ fn service_startup_diagnostic(started: Instant, phase: &'static str) {
 }
 
 async fn run_resident(
-    idle_grace: Option<Duration>,
+    idle_limit: Duration,
     ownership: &Arc<airk_store::service::ServiceLease>,
     setup_start_guard: Option<airk_ipc::private_record::PrivateLock>,
     instance: Incarnation,
@@ -1801,13 +1847,14 @@ async fn run_resident(
     let state = Arc::new(State {
         draining: std::sync::atomic::AtomicBool::new(false),
         http: std::sync::OnceLock::new(),
-        checkpoint: Arc::new(checkpoint::Coordinator::new(root)?),
+        checkpoint: Arc::new(checkpoint::Coordinator::new(root, started)?),
         control_root: root.canonicalize()?,
         portable_locations,
         instance,
         policy: policy.clone(),
         started: Instant::now(),
         last_client_activity: Mutex::new(Instant::now()),
+        keep_running: Mutex::new(lifecycle::keep_running(root)),
         user: local_ipc::current_user()?,
         executable_sha256: airk_host::runtime_pair::current_executable_sha256()?,
         runtime_sha256: if is_portable {
@@ -1867,6 +1914,7 @@ async fn run_resident(
     agent_sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut idle_tick = tokio::time::interval(Duration::from_secs(1));
     idle_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut restart_after_checkpoint = false;
     loop {
         tokio::select! {
             _ = http_maintenance.tick(), if http_task.is_some() => {
@@ -1904,13 +1952,15 @@ async fn run_resident(
                 }
             },
             _ = state.shutdown.notified() => {log.record(airk_core::service_logs::LogKind::ShutdownRequested,None,None);break},
-            _ = idle_tick.tick(), if idle_grace.is_some() => {
-                if state.checkpoint.has_active_requests() || !state.management.can_idle_exit() || !state.supervisor.can_idle_exit() || !state.sources.can_idle_exit() {
-                    if let Ok(mut activity)=state.last_client_activity.lock() { *activity=Instant::now(); }
-                    continue;
+            _ = idle_tick.tick() => {
+                if let Some(restart) = state.checkpoint.expire_fence(
+                    &state.executable_sha256, Instant::now(), std::time::SystemTime::now(),
+                )? {
+                    restart_after_checkpoint = restart;
+                    log.record(airk_core::service_logs::LogKind::ShutdownRequested, None,None);
+                    break;
                 }
-                if state.management.can_idle_exit() && state.supervisor.can_idle_exit() && state.sources.can_idle_exit() && connections.is_empty()
-                    && state.last_client_activity.lock().is_ok_and(|activity| activity.elapsed() >= idle_grace.unwrap_or(Duration::MAX)) {
+                if keep_running::idle_ended(&state, !connections.is_empty(), idle_limit) {
                     log.record(airk_core::service_logs::LogKind::IdleExit,None,None);
                     break;
                 }
@@ -1972,6 +2022,10 @@ async fn run_resident(
     // Supervisors and workers have drained: the accepted record advances.
     if let Some(record) = accepted {
         lifecycle::finish_drain(root, &record).context(terminal::Failure::Drain)?;
+        return Ok(());
+    }
+    if restart_after_checkpoint {
+        return Err(checkpoint::LeaseExpired.into());
     }
     Ok(())
 }

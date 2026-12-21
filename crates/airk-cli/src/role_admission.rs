@@ -25,7 +25,7 @@ pub const SELECTOR: &str = "__airk_role";
 /// or developer owners; the `airk` binary parses its arguments.
 pub const INTERIM: &str = "setup-interim";
 /// Roles named by the contract, in the order of `fixtures/split/i4/role_admission.json`.
-pub const ROLES: [&str; 10] = [
+pub const ROLES: [&str; 11] = [
     "service-detached",
     "service-foreground",
     "observe-runtime-build",
@@ -35,6 +35,7 @@ pub const ROLES: [&str; 10] = [
     "service-login-control",
     "pdf-child",
     "record-error",
+    "saved-service-state",
     "setup",
 ];
 
@@ -59,6 +60,8 @@ pub enum RoleRequest {
     ObserveRuntimeBuild,
     /// Phase 4: the service in the foreground on an explicit control root,
     /// for development, tests and an external supervisor (was `airk serve`).
+    /// `idle_exit_seconds` is the idle time of a service that need not keep
+    /// running.
     ServiceForeground {
         runtime_dir: PathBuf,
         idle_exit_seconds: Option<u64>,
@@ -73,6 +76,10 @@ pub enum RoleRequest {
     RecordError {
         runtime_dir: PathBuf,
         operation: String,
+    },
+    /// Print what a stopped service saved about itself, for `airk mcp test`.
+    SavedServiceState {
+        runtime_dir: PathBuf,
     },
     /// Phase 7 (U33): run one setup operation file (`setup_role`).
     Setup(crate::setup_role::SetupRequest),
@@ -265,6 +272,17 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 runtime_dir,
                 operation: operation.context("role_admission_refused: --operation is required")?,
             })
+        }
+        "saved-service-state" => {
+            let [_, flag, runtime_dir] = arguments else {
+                bail!("role_admission_refused: --runtime-dir is required alone");
+            };
+            let runtime_dir = PathBuf::from(runtime_dir);
+            ensure!(
+                flag == "--runtime-dir" && runtime_dir.is_absolute(),
+                "role_admission_refused: an absolute --runtime-dir is required"
+            );
+            Ok(RoleRequest::SavedServiceState { runtime_dir })
         }
         "setup" => {
             use crate::setup_role::{ManagedPlacement, ReviewedPlacement, SetupMode, Transition};
@@ -808,7 +826,7 @@ pub async fn run(request: RoleRequest) -> Result<()> {
         } => {
             // The single-instance lease and the owner-only control root are
             // the service's own admission, exactly as `airk serve` had them.
-            crate::service_runtime::serve_with_idle(
+            crate::service_runtime::serve_foreground(
                 &runtime_dir,
                 idle_exit_seconds.map(std::time::Duration::from_secs),
             )
@@ -850,6 +868,17 @@ pub async fn run(request: RoleRequest) -> Result<()> {
                 "client error input exceeds 16 KiB"
             );
             crate::service_logs::record_client_error(&runtime_dir, &operation, &input)
+        }
+        RoleRequest::SavedServiceState { runtime_dir } => {
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            crate::service_runtime::admit_required_runtime_fixture(&runtime_dir)?;
+            crate::local_ipc::require_existing_root(&runtime_dir)
+                .context("role_admission_refused: control root is not owner-only")?;
+            // Read-only: no lease, no migration and no new file.
+            let stopped = airk_store::service::registry::ServiceRegistry::open_saved(&runtime_dir)?
+                .service_explicitly_stopped()?;
+            println!("{}", serde_json::json!({"explicitly_stopped": stopped}));
+            Ok(())
         }
         RoleRequest::Setup(request) => crate::setup_role::run(request).await,
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

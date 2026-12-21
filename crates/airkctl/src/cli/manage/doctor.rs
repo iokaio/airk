@@ -67,6 +67,7 @@ pub(in crate::cli) fn run(
             service_state_for(
                 subject.control.as_deref(),
                 portable.map(Package::service_digest),
+                None,
             )?
         };
         let native = bound(subject.control.as_deref(), &service);
