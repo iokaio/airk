@@ -1936,3 +1936,11 @@ The packets and full rulings are in the private run folder, P202.
   - `airk mcp call` uses a new closed pipe method, `AgentTool`, that always reads as an agent. `ToolSelection::Open` and `ToolsCatalog` go. `GET /api/v1/tools` becomes contract version 2 without aliases.
   - `workspace` is no argument of a tool any more, and `/api/v1` honors `X-AIRK-Scope`. A configured scope that is wrong refuses and never falls back to another one. A name is resolved only among what agents may use, so a withheld namesake is not disclosed.
 - **T16b, CLI part:** `airk skills` is frozen on 39bd44912 and with Sol. It replaces `airk editor agents skills`.
+
+### Overview of a source root (21 December, generation 14)
+
+- **Landed as 9a4eeacae** (root-subject, tree 872604b7, 4 files), a defect of T09a that T11's writer found. `airk overview --at` for the root of a folder or of an additional source got no answer when no component lies around it: the root was named as a file with an empty name, which the service cannot decode. The tests of that file now send request and reply as JSON.
+  - The workspace gate, 105 kernel tests and 6 live tests pass on Windows on that tree. The coordinator read the patch.
+- **The freshness fix in VS Code pages:** T13's writer repeated the live step. 60 refreshes on the page and 60 runs of `airk search --refresh` gave no answer without freshness and no refused read. The old build at the same time had 14 of 30 without freshness at the command. The journey passed 5 of 5 times.
+- **T16b, CLI part:** Sol asked for three corrections, all accepted: visible escapes in what a person reviews, a line for each outcome below the exact folder, and no `--service-runtime-dir` for commands that use the records of the installed AIRK.
+- **T15, order of removal:** its first stage closes the old public tools on every agent route. The native `airk_*` tools, `ToolsCall` and the old tool server go in its second part, after T03c has removed their last callers.
