@@ -391,3 +391,20 @@ The work is slice T06d. It starts after T06a and T06w land. T08 changes the defa
 - **Added by the owner on 21 December.** "Push only finished parts of the code as they're finished. Testing and bug fixes can push later." A slice is pushed when its code is complete, accepted in review and passes the build gate. Further tests and corrections follow in later pushes. Unfinished work is not pushed, also not on a branch of its own.
 - **What a push means.** It is a backup. It does not say that a phase or the final round passed. The branch has no pull request, so a push starts no CI.
 - **What does not change.** A pull request, a merge, a tag and a publication each need their own authorization. Private run state, packets and temporary files are never pushed.
+
+## Decision 190 · AIRK only helps to install its MCP entry and its skills
+
+**Owner decisions, 21 December 2026.**
+
+- "The only connection should be the assistance to install mcp and skills. No other ai agent connection is kept. No cli interaction."
+- "Yes. Replace them." The question was whether AIRK may stop keeping a private backup copy each time it changes an agent's settings file.
+- "So nothing in the existing install needs to be kept."
+
+**What follows:**
+
+- **The only tie to an agent.** With the user's review, AIRK adds, changes or removes its own MCP entry in an agent's settings file, and installs, updates or removes its skills. It can test that entry against its own endpoint. AIRK starts no agent program, talks to none, and records nothing about one. Commands of an agent's vendor are shown as text to copy.
+- **No private backup.** The user sees the exact change before it is saved. AIRK then swaps the file in one step. If another program saved the file at the same moment, AIRK puts that version back and refuses. If a swap is not possible or not safe, AIRK writes nothing and shows the text to paste. The saved copy of the old file after a successful change is lost.
+- **What this replaces.** Decision 172, and the part of Decision 171 that asks for private recovery of displaced contents. From Decision 171 stays: Connect works in a shared Windows project folder for every supported client, preserves permissions and unrelated entries, prevents path substitution and detects concurrent edits.
+- **Earlier installations.** No code preserves what an earlier AIRK stored about agents. As cleanup, `airk hook` still exits silently with 0 and the installer still removes old hooks, because settings files of AIRK 1.9 can name that command.
+
+T16c implements this, and T03c stage 2 removes the rest of the agent host. Until they land, the present code still keeps the backups.
