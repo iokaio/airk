@@ -121,7 +121,7 @@
     "absent_items": [
       {
         "name": "project_without_description",
-        "bytes": "{\"kind\":\"project\",\"value\":{\"id\":\"prj_01010101010101010101010101010101\",\"name\":\"Docs\",\"definition_revision\":1,\"scope_revision\":1,\"defaults_revision\":1,\"default_indexes\":[]}}"
+        "bytes": "{\"kind\":\"project\",\"value\":{\"id\":\"prj_01010101010101010101010101010101\",\"name\":\"Docs\",\"definition_revision\":1,\"scope_revision\":1,\"defaults_revision\":1,\"default_indexes\":[],\"group\":{\"rules\":0,\"repositories\":0,\"exclusions\":0}}}"
       },
       {
         "name": "index_without_description",
@@ -131,7 +131,7 @@
     "present_items": [
       {
         "name": "project_with_description",
-        "bytes": "{\"kind\":\"project\",\"value\":{\"id\":\"prj_01010101010101010101010101010101\",\"name\":\"Docs\",\"definition_revision\":1,\"scope_revision\":1,\"defaults_revision\":1,\"default_indexes\":[],\"description\":\"Design notes\\nand ADRs\"}}"
+        "bytes": "{\"kind\":\"project\",\"value\":{\"id\":\"prj_01010101010101010101010101010101\",\"name\":\"Docs\",\"definition_revision\":1,\"scope_revision\":1,\"defaults_revision\":1,\"default_indexes\":[],\"group\":{\"rules\":3,\"repositories\":1,\"exclusions\":1,\"review\":[{\"id\":\"rule_09090909090909090909090909090909\",\"review\":\"location_missing\"}]},\"description\":\"Design notes\\nand ADRs\"}}"
       },
       {
         "name": "index_with_description",

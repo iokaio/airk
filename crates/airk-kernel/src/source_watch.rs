@@ -208,6 +208,13 @@ struct Entry {
     reported: Option<WatchContinuity>,
 }
 impl Entry {
+    /// The unbroken watch is over. A job closed under it says nothing about a
+    /// later one, so neither its answer nor a waiting request is kept.
+    fn end_epoch(&mut self) {
+        self.epoch = None;
+        self.closing = None;
+        self.closed = None;
+    }
     fn continuity(&self) -> WatchContinuity {
         WatchContinuity {
             gap_epoch: self.epoch.map(|(epoch, _)| epoch),
@@ -594,7 +601,7 @@ impl SourceWatcher {
         self.breaks += 1;
         for (project, entry) in &mut self.entries {
             if matches(project) {
-                entry.epoch = None;
+                entry.end_epoch();
                 entry.broken = self.breaks;
             }
         }
@@ -1064,7 +1071,7 @@ impl SourceWatcher {
                 }
                 begins
             } else {
-                entry.epoch = None;
+                entry.end_epoch();
                 confirm |= provable;
                 (extended && entry.announced) || (!provable && !entry.announced)
             };

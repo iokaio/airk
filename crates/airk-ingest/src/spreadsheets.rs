@@ -1115,11 +1115,26 @@ mod tests {
         package("visible", sheet, extra)
     }
 
-    /// A workbook of one sheet, with its visibility as Excel spells it.
+    /// A workbook of one sheet, with its visibility as Excel spells it. The sheet's
+    /// name makes every row but a declared header a requirement, with a fact of its own.
     fn package(state: &str, sheet: &str, extra: &[(&str, &str)]) -> Result<Vec<u8>> {
+        package_named("Requirements", state, sheet, extra)
+    }
+
+    /// A workbook whose sheet name adds no facts, for tests that count them.
+    fn plain_workbook(sheet: &str, extra: &[(&str, &str)]) -> Result<Vec<u8>> {
+        package_named("Data", "visible", sheet, extra)
+    }
+
+    fn package_named(
+        name: &str,
+        state: &str,
+        sheet: &str,
+        extra: &[(&str, &str)],
+    ) -> Result<Vec<u8>> {
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let names = format!(
-            r#"<workbook xmlns:r="r"><sheets><sheet name="Requirements" r:id="r1" state="{state}"/></sheets></workbook>"#
+            r#"<workbook xmlns:r="r"><sheets><sheet name="{name}" r:id="r1" state="{state}"/></sheets></workbook>"#
         );
         for (name, content) in [
             ("xl/workbook.xml", names.as_str()),
@@ -1853,9 +1868,10 @@ mod tests {
                 r#"<row r="{row}"><c r="{column}{row}"><v>1</v></c></row>"#
             ));
         }
-        let result = extract(&workbook(&format!(
+        let sheet = format!(
             r#"<worksheet><cols><col min="2" max="3" hidden="1"/></cols><sheetData>{body}</sheetData></worksheet>"#
-        ))?)?;
+        );
+        let result = extract(&plain_workbook(&sheet, &[])?)?;
         assert_eq!(result.facts.len(), 10_000);
         let hidden = hidden(&result);
         assert_eq!(hidden.len(), 1999);
@@ -1873,11 +1889,12 @@ mod tests {
 
     #[test]
     fn ordinary_facts_that_fill_the_limit_leave_room_for_hidden_columns() -> Result<()> {
-        let sheet = |rows: &str| {
-            workbook(&format!(
+        let worksheet = |rows: &str| {
+            format!(
                 r#"<worksheet><cols><col min="2" max="3" hidden="1"/></cols><sheetData>{rows}</sheetData></worksheet>"#
-            ))
+            )
         };
+        let sheet = |rows: &str| plain_workbook(&worksheet(rows), &[]);
         let named = |result: &Extracted, kind: &str| -> Vec<(String, usize, usize)> {
             let facts = result.facts.iter().filter(|fact| fact.kind == kind);
             facts
@@ -1938,6 +1955,26 @@ mod tests {
         assert_eq!(result.facts.len(), 10_000);
         assert_eq!(hidden(&result), [("B", 1, 5000)]);
         assert!(named(&result, "unknown_cells").is_empty());
+
+        // On a sheet of requirements each row also has a requirement fact: 3,332 rows
+        // of one cell and one row of two cells fill the limit, and room is left too.
+        let mut body = String::new();
+        for row in 1..=3332 {
+            let column = if row % 2 == 1 { "B" } else { "C" };
+            body.push_str(&format!(
+                r#"<row r="{row}"><c r="{column}{row}"><v>1</v></c></row>"#
+            ));
+        }
+        body.push_str(r#"<row r="3333"><c r="A3333"><v>7</v></c><c r="B3333"><v>8</v></c></row>"#);
+        let result = extract(&workbook(&worksheet(&body))?)?;
+        assert_eq!(result.facts.len(), 10_000);
+        assert_eq!(named(&result, "table_row").len(), 3333);
+        assert_eq!(named(&result, "requirement").len(), 3333);
+        assert_eq!(named(&result, "table_cell").len(), 3333);
+        assert_eq!(
+            named(&result, "unknown_cells"),
+            [("B:C".to_owned(), 1, 3333)]
+        );
         Ok(())
     }
 
@@ -1975,11 +2012,11 @@ mod tests {
         let wide: String = (1..=33)
             .map(|column| format!(r#"<c r="{}1"><v>5</v></c>"#, column_letters(column)))
             .collect();
-        let mut facts = extract(&workbook(&format!(
+        let sheet = format!(
             r#"<worksheet><sheetData><row r="1">{wide}</row>{}</sheetData></worksheet>"#,
             late_values(2..=2, 1)
-        ))?)?
-        .facts;
+        );
+        let mut facts = extract(&plain_workbook(&sheet, &[])?)?.facts;
         let mut expected = tables(&facts);
         assert_eq!(expected.len(), 36);
         assert_eq!(expected[34].2.last().map(String::as_str), Some("AF2"));
@@ -2003,7 +2040,7 @@ mod tests {
         // 100 rows of one row fact and 99 cell facts. The row facts keep only empty cells.
         let rows = late_values(1..=100, 99);
         let book = |columns: &str| {
-            workbook_with(
+            plain_workbook(
                 &holding(
                     &format!("<worksheet>{columns}<sheetData>{rows}</sheetData></worksheet>"),
                     &["t"],

@@ -133,21 +133,29 @@ impl Folder {
             .observe_service_freshness(self.identity, Some(sample))?;
         Ok(self.kernel.index_freshness())
     }
-    /// Carry out the scan that is asked for, as the project's owner does. `None`
-    /// if nothing asks for one.
+    /// Carry out the scan that is due, as the project's owner does. `None` if
+    /// none is due, or if a newer request took its place before it was queued.
     fn scan(&mut self) -> Result<Option<()>> {
         let project = self.identity.project;
-        let intent = self.registry.watch(project)?.observation;
-        if intent.requested_revision <= intent.completed_revision {
+        let now = now_ms()?;
+        let due = self.registry.due_source_projects(None, now, 32)?;
+        let Some((_, revision)) = due.into_iter().find(|(due, _)| *due == project) else {
             return Ok(None);
-        }
-        let job = self.registry.enqueue_source_reconcile(
+        };
+        let job = match self.registry.enqueue_source_reconcile(
             project,
             self.identity.service,
             new_instance_id()?,
-            intent.requested_revision,
-            now_ms()?,
-        )?;
+            revision,
+            now,
+        ) {
+            Ok(job) => job,
+            Err(error) => {
+                let asked = self.registry.watch(project)?.observation.requested_revision;
+                ensure!(asked > revision, "scan {revision} was refused: {error:#}");
+                return Ok(None);
+            }
+        };
         let job = self
             .registry
             .claim_job_id(&self.lease, job.id)?
@@ -164,7 +172,9 @@ impl Folder {
         let outcome = JobOutcome::Succeeded {
             revision: Some(receipt.proof.publication),
         };
-        self.registry.complete_job(&self.lease, job.id, outcome)?;
+        // Dated when the scan is settled, as the project's supervisor dates it.
+        self.registry
+            .complete_job_at(&self.lease, job.id, outcome, now_ms()?)?;
         Ok(Some(()))
     }
     /// Whether the status calls watching available and blocked, and its counts.
@@ -215,6 +225,10 @@ impl Folder {
         let covered = self.covered_by(watcher)?;
         assert_eq!(covered.reason, None, "{covered:?}");
         let checked = covered.last_reconciled_unix_ms.context("no check date")?;
+        // The registry dates the same check when its job is settled, a moment later.
+        let settled = self.registry.watch(project)?.observation;
+        let settled = settled.last_reconciled_unix_ms.context("not settled")?;
+        assert!(settled >= checked, "{settled} is before {checked}");
         assert_eq!(self.watch()?, (1, WatchBackend::Native, None));
         let sampled = Instant::now();
         let before_ms = now_ms()?;
@@ -250,7 +264,7 @@ impl Folder {
         assert_eq!(stopped.failure, Some(WatchFailure::BackendUnavailable));
         let at = stopped.observed_unix_ms.context("the stop has no date")?;
         assert!(at >= before_ms, "{at} is before the stop at {before_ms}");
-        assert_eq!(stopped.last_reconciled_unix_ms, Some(checked));
+        assert_eq!(stopped.last_reconciled_unix_ms, Some(settled));
         self.until("the status that watching stopped", |folder| {
             Ok((folder.status()? == (false, true, [None; 3])).then_some(()))
         })?;

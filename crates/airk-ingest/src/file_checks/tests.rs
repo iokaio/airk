@@ -755,6 +755,8 @@ fn a_reopened_path_with_another_identity_fails_the_check() -> Result<()> {
 #[test]
 fn a_changed_profile_opens_every_file() -> Result<()> {
     let mut folder = two_files()?;
+    // Version 3 is the only policy that names a detail level.
+    folder.policy.version = 3;
     folder.policy.detail = Some(airk_core::extraction::IndexDetail::Essential);
     assert_eq!(
         folder.check()?,

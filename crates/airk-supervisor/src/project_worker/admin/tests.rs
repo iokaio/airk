@@ -262,9 +262,9 @@ fn a_location_tree_needs_the_installed_folder_and_an_evidence_session() -> Resul
             serde_json::json!({"location_tree": {
                 "index_id": index,
                 "roots": [{"source_root_id": "src_33333333333333333333333333333333", "aliases": []}],
-                "include": [], "exclude": [], "parent": null, "depth": 1,
-                "repositories_only": false, "limit": 32, "max_bytes": 262_144,
-                "scope": "11".repeat(32), "request": "22".repeat(32), "continuation": null,
+                "include": [], "exclude": [], "required": [], "repositories": [],
+                "parent": null, "depth": 1, "repositories_only": false, "position": 0,
+                "limit": 32, "max_bytes": 262_144, "directories": 1024, "gaps": 16,
             }}),
         )?)
     };
