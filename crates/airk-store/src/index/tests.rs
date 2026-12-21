@@ -304,10 +304,7 @@ fn snapshot_verify_rejects_missing_fts_rows() -> Result<()> {
 #[test]
 fn detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots() -> Result<()> {
     use crate::current::lexical;
-    use std::{
-        cell::Cell,
-        time::{Duration, Instant},
-    };
+    use std::cell::Cell;
     use writer::{FtsRestore, FtsWitness};
 
     const PATH: &str = "src/a.rs";
@@ -363,14 +360,13 @@ fn detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots() -> Result
             expected: None,
         },
     };
-    let deadline = || Instant::now() + Duration::from_secs(5);
     let stale = FtsRestore {
         sequence: sequence - 1,
         ..proposal.clone()
     };
     assert!(
         writer
-            .restore_missing_fts_row(&stale, deadline(), || false)
+            .restore_missing_fts_row(&stale, || Ok(()))
             .unwrap_err()
             .to_string()
             .contains("stale")
@@ -382,7 +378,7 @@ fn detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots() -> Result
     };
     assert!(
         writer
-            .restore_missing_fts_row(&wrong_source, deadline(), || false)
+            .restore_missing_fts_row(&wrong_source, || Ok(()))
             .unwrap_err()
             .to_string()
             .contains("binding differs")
@@ -393,7 +389,7 @@ fn detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots() -> Result
     };
     assert!(
         writer
-            .restore_missing_fts_row(&wrong_terms, deadline(), || false)
+            .restore_missing_fts_row(&wrong_terms, || Ok(()))
             .unwrap_err()
             .to_string()
             .contains("canonical terms differ")
@@ -407,7 +403,7 @@ fn detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots() -> Result
     };
     assert!(
         writer
-            .restore_missing_fts_row(&broken_control, deadline(), || false)
+            .restore_missing_fts_row(&broken_control, || Ok(()))
             .unwrap_err()
             .to_string()
             .contains("witness match differs")
@@ -415,25 +411,20 @@ fn detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots() -> Result
     let checks = Cell::new(0);
     assert!(
         writer
-            .restore_missing_fts_row(&proposal, deadline(), || {
+            .restore_missing_fts_row(&proposal, || {
                 checks.set(checks.get() + 1);
-                checks.get() == 4 // Abort after the row and sequence writes, before COMMIT.
+                // Abort after the row and sequence writes, before COMMIT.
+                anyhow::ensure!(checks.get() != 4, "job cancelled");
+                Ok(())
             })
             .unwrap_err()
             .to_string()
             .contains("cancelled")
     );
-    assert!(
-        writer
-            .restore_missing_fts_row(&proposal, Instant::now(), || false)
-            .unwrap_err()
-            .to_string()
-            .contains("deadline expired")
-    );
     let competing =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let busy = writer
-        .restore_missing_fts_row(&proposal, deadline(), || false)
+        .restore_missing_fts_row(&proposal, || Ok(()))
         .unwrap_err();
     assert_eq!(
         busy.downcast_ref::<rusqlite::Error>()
@@ -447,7 +438,7 @@ fn detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots() -> Result
     drop(refused);
 
     assert_eq!(
-        writer.restore_missing_fts_row(&proposal, deadline(), || false)?,
+        writer.restore_missing_fts_row(&proposal, || Ok(()))?,
         sequence + 1
     );
     let repaired = IndexReader::open(directory.path())?;

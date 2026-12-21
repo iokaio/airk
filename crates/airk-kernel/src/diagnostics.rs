@@ -659,7 +659,15 @@ impl Kernel {
                 context,
                 &mut cursor,
                 |read| self.attach_source_policy_read(read),
-                crate::service_execution::checkpoint,
+                || {
+                    crate::service_execution::checkpoint()?;
+                    // A cancellation is saved before the worker hears of it.
+                    ensure!(
+                        !registry.cancellation_requested(job)?,
+                        crate::service_execution::Canceled
+                    );
+                    Ok(())
+                },
             )?;
             let delivery = cursor.take_verified_search_completion();
             drop(cursor);

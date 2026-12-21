@@ -888,8 +888,7 @@ impl FileStore {
         writer: &WriterLock,
         permit: &CurrentFtsPermit,
         proposal: &index::FtsRestore<'_>,
-        deadline: std::time::Instant,
-        cancelled: impl Fn() -> bool,
+        checkpoint: impl Fn() -> Result<()>,
     ) -> Result<CurrentToken> {
         let directory = super::gate::check_writer(self, writer)?;
         ensure!(
@@ -897,10 +896,7 @@ impl FileStore {
                 && permit.token == plain_token(&permit.scope, proposal.sequence),
             "stale or foreign Current FTS repair permit"
         );
-        ensure!(
-            !cancelled() && std::time::Instant::now() < deadline,
-            "Current FTS repair cancelled or expired"
-        );
+        checkpoint()?;
         ensure!(
             crate::service::collection::settings_digest_with_writer(
                 self,
@@ -919,8 +915,7 @@ impl FileStore {
                 collection_state: &permit.collection_state,
                 lexical_commit: permit.lexical_commit,
             },
-            deadline,
-            cancelled,
+            checkpoint,
             |record, retained| repair_chunk_terms(proposal, record, retained),
         )?;
         Ok(plain_token(&permit.scope, next))
@@ -935,14 +930,13 @@ impl PlainWriter {
         writer: &WriterLock,
         permit: &CurrentFtsPermit,
         proposal: &index::FtsRestore<'_>,
-        deadline: std::time::Instant,
-        cancelled: impl Fn() -> bool,
+        checkpoint: impl Fn() -> Result<()>,
     ) -> Result<CurrentToken> {
         ensure!(
             self.directory.canonicalize()? == permit.directory && self.scope == permit.scope,
             "stale or foreign Current FTS repair permit"
         );
-        store.restore_current_fts(writer, permit, proposal, deadline, cancelled)
+        store.restore_current_fts(writer, permit, proposal, checkpoint)
     }
 }
 

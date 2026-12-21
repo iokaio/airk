@@ -251,11 +251,11 @@ A scoped writer connection uses a zero SQLite busy timeout and the normal
 FULL synchronous mode. The immediate transaction acquires the write lock
 without waiting. Exact-path unranked MATCH uses the shared reader query for
 the omitted posting, a neighboring positive and a no-match control. All
-three are checked before and after insertion. The writer checks cancellation
-and the deadline before commit, then publishes only the restored posting and
-the next Store sequence. Existing readers keep their snapshots. The proof
-does not bound SQLite sync latency or exercise service diagnosis, admission,
-Current publication authority, or request replay.
+three are checked before and after insertion. The writer asks the caller's
+checkpoint before commit, then publishes only the restored posting and the
+next Store sequence. Existing readers keep their snapshots. The proof does not
+bound SQLite sync latency or exercise service diagnosis, admission, Current
+publication authority, or request replay.
 
 ## Restricted Current lexical repair
 
@@ -277,9 +277,9 @@ The chunk ordinal, stable identity, citation and canonical terms must agree
 with the proposal.
 
 The same three lexical witnesses run against the ordinary Store query before
-and after insertion. The repair opens its own zero-wait SQLite writer for this operation. SQLite progress checks use the
-repair deadline. Cancellation is rechecked at transaction boundaries and
-before commit. Full synchronous durability still applies. A successful
+and after insertion. The repair opens its own zero-wait SQLite writer for this operation. It has no time limit of its own.
+The caller's checkpoint is asked at transaction boundaries and before commit,
+and its error is returned unchanged. Full synchronous durability still applies. A successful
 transaction advances the Store sequence and writes the Current lexical commit
 calculated for that sequence. Earlier readers retain their snapshots. Foreground time guarantees
 require separate qualification because SQLite sync latency is not bounded here.

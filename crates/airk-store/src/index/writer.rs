@@ -171,15 +171,13 @@ impl IndexWriter {
     pub(super) fn restore_missing_fts_row(
         &mut self,
         proposal: &FtsRestore<'_>,
-        deadline: std::time::Instant,
-        cancelled: impl Fn() -> bool,
+        checkpoint: impl Fn() -> Result<()>,
     ) -> Result<u64> {
         Self::restore_fts(
             &self.directory,
             proposal,
             FtsPublication::Detached,
-            deadline,
-            cancelled,
+            checkpoint,
             |_, _| unreachable!("detached repair uses the raw source"),
         )
     }
@@ -190,22 +188,15 @@ impl IndexWriter {
         directory: &Path,
         proposal: &FtsRestore<'_>,
         publication: FtsPublication<'_>,
-        deadline: std::time::Instant,
-        cancelled: impl Fn() -> bool,
+        checkpoint: impl Fn() -> Result<()>,
         current_chunk_terms: impl FnOnce(&[u8], &[u8]) -> Result<String>,
     ) -> Result<u64> {
         use crate::current::{lexical, plain_writer};
         use sha2::{Digest, Sha256};
-        use std::time::Instant;
 
         const MAX_BYTES: usize = FTS_RESTORE_MAX_BYTES;
 
-        let check_budget = || {
-            ensure!(!cancelled(), "FTS repair cancelled");
-            ensure!(Instant::now() < deadline, "FTS repair deadline expired");
-            Ok::<(), anyhow::Error>(())
-        };
-        check_budget()?;
+        checkpoint()?;
         let (ordinal, stable_id, citation) = proposal
             .missing
             .expected
@@ -225,10 +216,9 @@ impl IndexWriter {
         );
 
         let mut connection = schema::open_writer_nowait(&directory.join(DATABASE_FILE))?;
-        connection.progress_handler(1000, Some(move || Instant::now() >= deadline))?;
         let transaction =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        check_budget()?;
+        checkpoint()?;
         ensure!(
             sequence(&transaction)? == proposal.sequence,
             "FTS repair publication is stale"
@@ -322,7 +312,7 @@ impl IndexWriter {
         verify_fts_witness(&transaction, proposal.missing, None)?;
         verify_fts_witness(&transaction, proposal.positive, proposal.positive.expected)?;
         verify_fts_witness(&transaction, proposal.no_match, None)?;
-        check_budget()?;
+        checkpoint()?;
         transaction.execute(
             "INSERT INTO fts(rowid,terms) VALUES(?1,?2)",
             params![id, proposal.canonical_terms],
@@ -343,7 +333,7 @@ impl IndexWriter {
             )?;
         }
         schema::set_meta(&transaction, "sequence", i64::try_from(next)?)?;
-        check_budget()?;
+        checkpoint()?;
         transaction.commit()?;
         Ok(next)
     }

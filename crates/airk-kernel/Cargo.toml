@@ -35,6 +35,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage
 
 [dev-dependencies]
 airk-ipc = { workspace = true, features = ["test-support"] }
+airk-store = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
 tempfile.workspace = true
 scip.workspace = true

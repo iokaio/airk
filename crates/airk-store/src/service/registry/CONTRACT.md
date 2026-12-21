@@ -223,21 +223,33 @@ Installer replacement owns termination of predecessor images.
 ## Bounded lexical check in automatic Verify
 
 The existing automatic Verify lane can check up to two authorized files per
-turn with a 250 ms cooperative probe window. The live worker remembers up to
-32 changed paths from ordinary indexing publications and checks them before
-rotating older paths in the same collection. The worker holds the cursor
-in memory. It checks each candidate against a single selected publication
+turn. It may look for a missing row for 250 ms. When this time ends before a
+row is found, the physical check of the same turn records the missing row as
+damage. That is true, and the lane never promised to look at every file first.
+A row that was found is repaired whatever the time is. From there only the
+job's own checkpoint can stop the turn. The kernel's checkpoint also reads the
+saved cancellation, because the registry has it before the worker hears of it.
+A stop before the commit changes nothing. A stop directly after the commit
+keeps the new publication and its intent and reports no repair. In both cases
+no damage is recorded, and the error carries the audit's drain proof as from
+the physical check.
+
+The live worker remembers up to 32 changed paths from ordinary indexing
+publications and checks them before rotating older paths in the same
+collection. The worker holds the cursor in memory. It checks each candidate against a single selected publication
 and resets the roster when the selected incarnation changes.
 
 The probe can restore one completely absent FTS row from authenticated
 retained UTF-8 extraction. It checks the selected directory, live project
 epoch, audit cohort, source-policy fence, saved settings, scope, committed
 publication and old lexical commit. The transaction checks independent
-positive and no-match controls. The owner reopens ordinary lexical retrieval
-on the new publication to confirm the expected citation. The running
-automatic cohort can then update its existing retained intent to that exact
-successor, so the repair publication does not by itself re-arm the same
-audit. A foreign intent stays owned by its existing publisher.
+positive and no-match controls. The running automatic cohort then updates its
+existing retained intent to that exact successor, so the repair publication
+does not by itself re-arm the same audit. After that the owner reopens ordinary
+lexical retrieval on the new publication to confirm the expected citation.
+From before the repair until this is confirmed the owner holds the replacement
+lock and the collection writer, so no replacement and no other writer can
+publish. New requests still select and read. A foreign intent stays owned by its existing publisher.
 
 An in-memory Search nomination can advance the existing same-head intent
 when that intent is active and eligible. The worker uses its real project
@@ -248,8 +260,8 @@ same artifact, source, row identity and scope under the current authority.
 
 Ordinary physical Verify retains its recovery and cancellation path. The
 probe does not clear sticky damage or change an approved maintenance plan.
-Its work window uses cooperative checks around acquisition and SQLite
-operations. Full synchronous commit has no foreground time guarantee.
+Its checks are cooperative, around acquisition and SQLite operations. Full
+synchronous commit has no foreground time guarantee.
 There is no new control shape, durable ticket or persisted schema.
 
 ## Registry schema 14

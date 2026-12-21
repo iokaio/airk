@@ -359,8 +359,15 @@ mod tests {
         Ok(())
     }
 
+    /// Four projects of one data root publish at once, each as the service
+    /// does it: under its own work grant, whose wait for the shared storage
+    /// ledger is longer than that of ungranted work.
     #[test]
     fn concurrent_source_publications_and_queries_preserve_project_evidence() -> Result<()> {
+        use crate::service_execution::{ExecutionScope, activate, run};
+        use airk_core::{
+            identity::Incarnation, service::WorkerIdentity, service_resources::WorkAllowance,
+        };
         use std::sync::atomic::{AtomicBool, Ordering};
         let owner = tempfile::tempdir()?;
         let data = owner.path().join("data");
@@ -402,8 +409,22 @@ mod tests {
         });
         let outcome = std::thread::scope(|scope| -> Result<()> {
             let mut writers = Vec::new();
-            for (n, (source, kernel)) in kernels.iter().enumerate() {
+            for (n, (source, kernel)) in (0u8..).zip(&kernels) {
+                let project = crate::service_projects::registration(
+                    source,
+                    &data,
+                    &format!("concurrent-{n}"),
+                )?;
+                let identity = WorkerIdentity {
+                    service: Incarnation::from_bytes([1; 16]),
+                    worker: Incarnation::from_bytes([n + 2; 16]),
+                    project: project.binding,
+                    fencing_generation: 1,
+                };
+                let owner = ExecutionScope::new();
+                owner.install(&data, identity)?;
                 writers.push(scope.spawn(move || -> Result<()> {
+                    let _bound = owner.bind_thread();
                     for turn in 0..8 {
                         for file in 0..16 {
                             std::fs::write(
@@ -412,7 +433,18 @@ mod tests {
                                     .repeat(64),
                             )?;
                         }
-                        kernel.index_service_sources().with_context(|| {
+                        let grant = WorkAllowance {
+                            id: Incarnation::from_bytes([turn + 1; 16]),
+                            identity,
+                            job: Sha256Digest::from_bytes([turn + 1; 32]),
+                            extraction_threads: 1,
+                            inference_threads: 1,
+                            working_memory_bytes: 256 << 20,
+                            background_io_bytes_per_second: 32 << 20,
+                            ttl_ms: 300_000,
+                        };
+                        activate(&grant)?;
+                        run(grant, || kernel.index_service_sources()).with_context(|| {
                             format!("concurrent source publication project {n} turn {turn}")
                         })?;
                         ensure!(

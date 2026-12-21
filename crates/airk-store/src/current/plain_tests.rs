@@ -498,7 +498,6 @@ fn query(text: &str, limit: usize) -> SearchQuery {
 fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> Result<()> {
     use super::plain_writer::{CapturedPayload, PlainChange, PlainPublication, PlainUpsert};
     use crate::index::{FtsRestore, FtsWitness};
-    use std::time::{Duration, Instant};
 
     const TARGET: &str = "src/a.rs";
     const CONTROL: &str = "src/b.rs";
@@ -614,7 +613,6 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
             expected: None,
         },
     };
-    let deadline = || Instant::now() + Duration::from_secs(10);
     let stale_proposal = FtsRestore {
         sequence: normal.token.sequence,
         ..proposal.clone()
@@ -649,7 +647,7 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
         (&permit, &wrong_negative, "witness match differs"),
     ] {
         let error = writer
-            .restore_missing_fts_row(&store, &lock, permit, proposal, deadline(), || false)
+            .restore_missing_fts_row(&store, &lock, permit, proposal, || Ok(()))
             .unwrap_err();
         assert!(error.to_string().contains(message), "{error:#}");
     }
@@ -660,7 +658,7 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     assert!(!settings_path.try_exists()?);
     crate::roots::RootConfig::load(store.directory(), ROOT)?.save(store.directory())?;
     let error = writer
-        .restore_missing_fts_row(&store, &lock, &permit, &proposal, deadline(), || false)
+        .restore_missing_fts_row(&store, &lock, &permit, &proposal, || Ok(()))
         .unwrap_err();
     assert!(
         error.to_string().contains("saved settings changed"),
@@ -697,7 +695,7 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
     );
     assert!(drifted.lexical_search(&target_query)?.values.is_empty());
     let error = writer
-        .restore_missing_fts_row(&store, &lock, &permit, &proposal, deadline(), || false)
+        .restore_missing_fts_row(&store, &lock, &permit, &proposal, || Ok(()))
         .unwrap_err();
     assert!(
         error.to_string().contains("publication is stale"),
@@ -709,10 +707,9 @@ fn current_missing_fts_restore_publishes_once_and_preserves_pinned_readers() -> 
         ..proposal
     };
     let permit = store.capture_current_fts_permit(&lock)?;
-    let committed =
-        writer.restore_missing_fts_row(&store, &lock, &permit, &proposal, deadline(), || false)?;
+    let committed = writer.restore_missing_fts_row(&store, &lock, &permit, &proposal, || Ok(()))?;
     let reused = writer
-        .restore_missing_fts_row(&store, &lock, &permit, &proposal, deadline(), || false)
+        .restore_missing_fts_row(&store, &lock, &permit, &proposal, || Ok(()))
         .unwrap_err();
     assert!(
         reused.to_string().contains("publication is stale"),

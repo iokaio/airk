@@ -1457,6 +1457,22 @@ impl IntegrityOwner<'_> {
             Some(epoch),
         )
     }
+    /// The error of a checkpoint that stopped this audit at a safe point.
+    pub(super) fn with_drain_proof(
+        &self,
+        job: Sha256Digest,
+        error: anyhow::Error,
+    ) -> anyhow::Error {
+        match crate::service::registry::AuditDrainProof::new(
+            self.registry,
+            self.lease,
+            self.bound,
+            job,
+        ) {
+            Ok(proof) => error.context(proof),
+            Err(_) => error,
+        }
+    }
     fn verify_turn_inner(
         &self,
         writer: &mut crate::WriterLock,
@@ -1474,17 +1490,7 @@ impl IntegrityOwner<'_> {
             "invalid off-query verification bounds"
         );
         if let Err(error) = checkpoint() {
-            return Err(
-                match crate::service::registry::AuditDrainProof::new(
-                    self.registry,
-                    self.lease,
-                    self.bound,
-                    job,
-                ) {
-                    Ok(proof) => error.context(proof),
-                    Err(_) => error,
-                },
-            );
+            return Err(self.with_drain_proof(job, error));
         }
         let fence = self.check()?;
         ensure!(
@@ -2226,17 +2232,7 @@ impl IntegrityOwner<'_> {
                 )));
             }
             (Err(primary), Ok(())) if interrupted => {
-                return Err(
-                    match crate::service::registry::AuditDrainProof::new(
-                        self.registry,
-                        self.lease,
-                        self.bound,
-                        job,
-                    ) {
-                        Ok(proof) => primary.context(proof),
-                        Err(_) => primary,
-                    },
-                );
+                return Err(self.with_drain_proof(job, primary));
             }
             (Err(primary), Ok(())) => return Err(primary),
             (Ok(()), Err(persist)) => return Err(persist),
