@@ -2,7 +2,7 @@
 //! Shared quota changes cannot overwrite another project's intervening policy.
 mod common;
 use airk_core::service::{ControlMethod as Method, ControlResponse as Response, JobKind, JobState};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -87,13 +87,8 @@ fn shared_quota_configuration_rejects_a_stale_project_preview_and_preserves_lega
     )?;
     let service = common::Service::start(source.path(), data.path(), "quota-a");
     service.job(JobKind::Index);
-    let before = common::published_status(source.path(), data.path(), "quota-a")?;
-    let initial = common::call(
-        source.path(),
-        data.path(),
-        "quota-a",
-        &["settings", "project", "quota_policy"],
-    )?;
+    let before = service.published_status()?;
+    let initial = service.settings("quota_policy")?;
     let project =
         airk_kernel::service_projects::registration(other.path(), data.path(), "quota-b")?;
     assert!(matches!(
@@ -121,75 +116,53 @@ fn shared_quota_configuration_rejects_a_stale_project_preview_and_preserves_lega
         &draft_b,
         json!({"operation":"quota_policy","path":policy_b}).to_string(),
     )?;
-    let prepared = common::ctl::Ctl::new()
-        .args(["service", "requests", "--runtime-dir"])
-        .arg(&service.control)
-        .args([
+    // The recovery commands save an exact request and submit it later. Both
+    // projects prepare their own preview; B's is submitted first.
+    let requests = |arguments: &[&str]| -> Result<Value> {
+        let output = common::ctl::Ctl::new()
+            .args(["service", "requests", "--runtime-dir"])
+            .arg(&service.control)
+            .args(arguments)
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let prepare = |project: String, draft: &std::path::Path| -> Result<String> {
+        let prepared = requests(&[
             "prepare-configuration",
             "--service-project",
-            &service.project.binding.to_string(),
+            &project,
             "--file",
-        ])
-        .arg(&draft_a)
-        .output()?;
-    ensure!(
-        prepared.status.success(),
-        "{}",
-        String::from_utf8_lossy(&prepared.stderr)
-    );
-    let prepared: Value = serde_json::from_slice(&prepared.stdout)?;
-    let nonce = prepared["prepared"].as_str().unwrap();
-    let changed = common::ctl::Ctl::new()
-        .arg("--service-runtime-dir")
-        .arg(&service.control)
-        .args([
-            "--service-project",
-            &project.binding.to_string(),
-            "configure",
-            "--file",
-        ])
-        .arg(&draft_b)
-        .output()?;
-    ensure!(
-        changed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&changed.stderr)
-    );
-    let changed: Value = serde_json::from_slice(&changed.stdout)?;
+            draft.to_str().context("draft path")?,
+        ])?;
+        Ok(prepared["prepared"].as_str().context("nonce")?.to_owned())
+    };
+    let submit = |nonce: &str| -> Result<JobState> {
+        let accepted = requests(&["retry", nonce])?;
+        Ok(service
+            .wait_outcome(serde_json::from_value(accepted["job"]["id"].clone())?)
+            .state)
+    };
+    let Response::Job { job } = service.request(Method::Enqueue {
+        project: project.binding,
+        caller: airk_kernel::service_broker::new_instance_id()?,
+        key: service.key(),
+        kind: JobKind::Inspect,
+    }) else {
+        anyhow::bail!("inspection of the second project was not accepted")
+    };
+    service.wait(job.id);
+    let stale = prepare(service.project.binding.to_string(), &draft_a)?;
+    let current = prepare(project.binding.to_string(), &draft_b)?;
+    assert_eq!(submit(&current)?, JobState::Succeeded);
+    assert_eq!(submit(&stale)?, JobState::Failed);
+    assert_eq!(service.settings("quota_policy")?, b);
     assert_eq!(
-        service
-            .wait_outcome(serde_json::from_value(changed["job"]["id"].clone())?)
-            .state,
-        JobState::Succeeded
-    );
-    let retried = common::ctl::Ctl::new()
-        .args(["service", "requests", "--runtime-dir"])
-        .arg(&service.control)
-        .args(["retry", nonce])
-        .output()?;
-    ensure!(
-        retried.status.success(),
-        "{}",
-        String::from_utf8_lossy(&retried.stderr)
-    );
-    let retried: Value = serde_json::from_slice(&retried.stdout)?;
-    assert_eq!(
-        service
-            .wait_outcome(serde_json::from_value(retried["job"]["id"].clone())?)
-            .state,
-        JobState::Failed
-    );
-    assert_eq!(
-        common::call(
-            source.path(),
-            data.path(),
-            "quota-a",
-            &["settings", "project", "quota_policy"]
-        )?,
-        b
-    );
-    assert_eq!(
-        common::published_status(source.path(), data.path(), "quota-a")?["publication"],
+        service.published_status()?["publication"],
         before["publication"]
     );
     assert_eq!(

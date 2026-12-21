@@ -195,41 +195,6 @@ def check_same(paths):
     print("Complete results match across upgrade after timing and read-owner normalization.")
 
 
-def expected_policy_contract(version):
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError(f"Invalid AIRK version: {version}")
-    release = tuple(map(int, version.split(".")))
-    # These installed candidates advertised index split through 1.8.220.
-    # Decision 85 removed it and reset the advertised contract in 1.8.221.
-    if release >= (1, 8, 221):
-        return 1
-    if release >= (1, 8, 213):
-        return 4
-    raise ValueError(f"No recorded upgrade policy contract for AIRK {version}.")
-
-
-def check_upgrade_library(before_path, after_path, baseline_version, target_version):
-    """Validate each release's capabilities, then compare the complete catalog."""
-    before, after = (upgrade_comparison_copy(load(path)) for path in (before_path, after_path))
-    for label, version, catalog in (("Baseline", baseline_version, before), ("Target", target_version, after)):
-        expected = expected_policy_contract(version)
-        if not catalog["pages"]:
-            raise ValueError(f"{label} catalog did not retain any pages.")
-        contracts = [page["capabilities"]["policy_contract"] for page in catalog["pages"]]
-        if any(type(contract) is not int or contract != expected for contract in contracts):
-            raise ValueError(
-                f"{label} catalog policy contract expected {expected} for AIRK {version}, got {contracts}."
-            )
-        for page in catalog["pages"]:
-            page["capabilities"]["policy_contract"] = "<validated-policy-contract>"
-    if before != after:
-        differences = ", ".join(difference_paths(before, after))
-        raise ValueError(f"Complete catalog changed across upgrade at: {differences}")
-    print(
-        f"Complete catalogs match after checking the AIRK {baseline_version} and {target_version} policy contracts."
-    )
-
-
 def difference_paths(left, right, path=""):
     if isinstance(left, dict) and isinstance(right, dict):
         for key in sorted(left.keys() | right.keys()):
@@ -374,6 +339,132 @@ def check_workbench_search(paths):
     print("Complete ordinary Search results match across agent and browser selections.")
 
 
+def public_data(document):
+    """The `data` of one successful `airk.cli/1` document."""
+    if document.get("schema") != "airk.cli/1" or document.get("ok") is not True or "error" in document:
+        raise ValueError("The CLI reply is not a successful airk.cli/1 document.")
+    if not isinstance(document.get("data"), dict) or not document["data"]:
+        raise ValueError("The CLI reply has no data.")
+    return document["data"]
+
+
+def printed_read(reply):
+    """What the CLI prints for one native read reply: the status, the operation's output and the page token."""
+    printed = {**reply["status"], **reply["result"]["output"]}
+    if len(printed) != len(reply["status"]) + len(reply["result"]["output"]) or "continuation" in printed:
+        raise ValueError("The operation's output repeats a status field.")
+    if reply.get("continuation") is not None:
+        printed["continuation"] = reply["continuation"]
+    return printed
+
+
+def check_evidence(argv):
+    """One read by the CLI and the same request by the signed-in browser.
+
+    Both read as the owner of the service, so nothing is normalized. The CLI
+    leaves the read context out of its document. Its revisions are compared
+    with the browser's context, and a page token holds a digest of the scope
+    and of every publication, so equal tokens prove an equal context.
+    """
+    from itertools import islice
+
+    name, cli, browser = argv
+    observed = load(browser)["reads"][name]
+    result = observed["reply"]
+    if result.get("status") != "evidence_read" or result["reply"]["result"]["op"] != observed["request"]["operation"]["op"]:
+        raise ValueError("The browser reply is not the requested evidence read.")
+    printed, native = public_data(load(cli)), result["reply"]
+    differences = list(islice(difference_paths(printed, printed_read(native)), 12))
+    if differences:
+        raise ValueError("The CLI and browser replies differ at: " + ", ".join(differences))
+    members = sorted((member["index_id"], member["revision"]) for member in printed["members"])
+    context = native["context"]
+    if not members or members != [(row["index_id"], row["revision"]) for row in context["publications"]]:
+        raise ValueError("The browser's read context names other publications than the CLI reply.")
+    if not re.fullmatch(r"[a-f0-9]{64}", context["scope"]):
+        raise ValueError("The browser's read context has no scope digest.")
+    if observed.get("paged") is not ("continuation" in printed):
+        raise ValueError("The reply did not have the expected page token.")
+    print(f"Complete {observed['request']['operation']['op']} replies match between the CLI and the browser.")
+
+
+def printed_place(location, cells=None):
+    """The text form of one original place, for the locations this suite reads."""
+    kind, value = next(iter(location.items()))
+    if kind == "Lines":
+        start, end = value["start"], value["end"]
+        return f"line {start}" if start == end else f"lines {start} to {end}"
+    if kind == "Block":
+        return f"paragraph {value['number']}"
+    if kind == "Slide":
+        return f"slide {value['number']}"
+    if kind == "TableRow":
+        return f"table {value['table']}, row {value['row']}"
+    if kind == "WorksheetRow":
+        return f"sheet {value['sheet']}, " + (cells or f"row {value['row']}")
+    return None  # An embedded region or notebook cell. Its text is still compared.
+
+
+def printed_rows(data):
+    """The lines of the text form after its header, in order. A list holds the parts of a line whose rest is not known."""
+    rows = []
+    if "results" in data:
+        names = {member["index_id"]: member["name"] for member in data["members"]}
+        for position, row in enumerate(data["results"], 1):
+            path = row["path"] if len(names) == 1 else f"{names[row['at']['index_id']]}:{row['path']}"
+            citation = row.get("citation")
+            place = printed_place(citation["location"], citation.get("cells")) if citation else None
+            parts = [f"{position}  {path}", *([place] if place else []), f"[{row['category']}, {row['hit']}]"]
+            known = (place or not citation) and row.get("verification", "matched") == "matched"
+            rows.append("  ".join(parts) if known else parts)
+            rows += [line.strip() for line in (row.get("text") or "").splitlines() if line.strip()]
+            if inside := row.get("definition"):
+                rows.append(f"in {inside['name']}, lines {inside['start_line']} to {inside['end_line']}")
+        if not data["results"]:
+            return ["No results."]
+        total = data["total"]
+        rows.append({"exact": f"Total {total.get('count')}", "at_least": f"Total at least {total.get('count')}",
+                     "unknown": "Total unknown"}[total["kind"]])
+    elif data["kind"] == "code":
+        first, last = data["lines"]["start"], data["lines"]["end"]
+        rows.append([data["path"], f"lines {first} to {last} of {data['total_lines']}"])
+        rows += [f"{first + offset}  {line}".strip() for offset, line in enumerate(data["text"].splitlines())]
+    else:
+        rows.append(data["path"])
+        for excerpt in data["locations"]:
+            place = printed_place(excerpt["location"], excerpt.get("cell"))
+            rows.append([place or ""])
+            rows += [line.strip() for line in excerpt["text"].splitlines() if line.strip()]
+    if data.get("continuation"):
+        rows.append(["More", data["continuation"]])
+    return rows
+
+
+def check_evidence_text(argv):
+    """The text form shows every result, place and passage of the JSON reply once, in the same order, and nothing else."""
+    text = Path(argv[0]).read_text(encoding="utf-8")
+    data = public_data(load(argv[1]))
+    lines = text.splitlines()
+    header = lines[0] if lines else ""
+    if not header.startswith(data["scope"] + "   ") or f"Coverage {data['coverage']}" not in header:
+        raise ValueError("The text form does not start with the reply's scope and coverage.")
+    # Gaps follow the header and notes follow the results. Both explain the reply and are no result.
+    shown = [line.strip() for line in lines[1:] if line.strip()]
+    while shown and shown[0].startswith("Gap   "):
+        shown.pop(0)
+    shown = [line for position, line in enumerate(shown) if not (
+        line.startswith("Note  ") and all(rest.startswith(("Note  ", "More  ")) for rest in shown[position:]))]
+    rows = printed_rows(data)
+    for position, wanted in enumerate(rows):
+        line = shown[position] if position < len(shown) else ""
+        if not (line == wanted if isinstance(wanted, str) else line and all(part in line for part in wanted)):
+            raise ValueError("The text form leaves out, repeats or reorders: "
+                             + (wanted if isinstance(wanted, str) else " ".join(wanted)))
+    if len(shown) != len(rows):
+        raise ValueError("The text form has a line that the JSON reply does not have: " + shown[len(rows)])
+    print("The text form shows every result, place and passage of the JSON reply, and nothing else.")
+
+
 READ_PLANES = {"agent", "admin", "window"}
 
 
@@ -493,9 +584,14 @@ if __name__ == "__main__":
             check_same(paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
-    elif mode == "upgrade-library" and len(paths) == 4:
+    elif mode == "evidence" and len(paths) == 3:
         try:
-            check_upgrade_library(*paths)
+            check_evidence(paths)
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            raise SystemExit(str(error)) from None
+    elif mode == "evidence-text" and len(paths) == 2:
+        try:
+            check_evidence_text(paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
     elif mode == "health" and len(paths) == 2:
@@ -521,7 +617,7 @@ if __name__ == "__main__":
     else:
         raise SystemExit(
             "Expected text TEXT JSON, same BEFORE AFTER, "
-            "upgrade-library BEFORE AFTER BASELINE_VERSION TARGET_VERSION, "
+            "evidence NAME CLI BROWSER, evidence-text TEXT JSON, "
             "health CLI BROWSER, citations CLI BROWSER, workbench-search CLI BROWSER "
             "or parity CONTROL HEALTH CLI ADMIN."
         )

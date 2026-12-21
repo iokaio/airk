@@ -150,17 +150,12 @@ fn problem(words: &[String], open: bool) -> Option<String> {
             arguments.push(choice.to_owned());
         }
     }
+    let given: Vec<_> = arguments[1..].iter().map(OsString::from).collect();
+    if let Some((name, _)) = crate::contract::retired::removed(&given, &Cli::command()) {
+        return Some(format!("{name} was removed"));
+    }
     let error = match Cli::try_parse_from(&arguments) {
-        Ok(cli) => {
-            return match cli.command {
-                // The parser takes this one, and the program always refuses it.
-                Command::Index {
-                    full: true,
-                    action: None,
-                } => Some("a full rebuild has no command".into()),
-                _ => None,
-            };
-        }
+        Ok(_) => return None,
         Err(error) => error,
     };
     match error.kind() {
@@ -216,7 +211,8 @@ fn named(root: &clap::Command, place: &str, text: &str) -> Vec<Named> {
         let asked = before
             .split_whitespace()
             .next_back()
-            .is_some_and(|last| ASKS.contains(&last.to_lowercase().as_str()));
+            .is_some_and(|last| ASKS.contains(&last.to_lowercase().as_str()))
+            || before.ends_with('\n');
         let mut node = root;
         let mut length = 0;
         while let Some(next) = words
@@ -335,6 +331,8 @@ fn survey() -> Vec<Named> {
             .display()
             .to_string();
         for (line, text) in literals(&read(&path)) {
+            // A command often stands on its own line of a longer message.
+            let text = text.replace("\\n", "\n");
             found.extend(named(&root, &format!("{shown}:{line}"), &text));
         }
     }
@@ -383,7 +381,11 @@ fn every_named_airk_command_is_one_that_the_program_serves() {
         .unwrap()
         .join()
         .unwrap();
-    for expected in ["airk open", "airk service start", "airk workbench --web"] {
+    for expected in [
+        "airk open",
+        "airk service start",
+        "airk folder add <path> --name <name>",
+    ] {
         assert!(
             found.iter().any(|named| named.command == expected),
             "the survey no longer reads {expected}"
@@ -418,22 +420,23 @@ fn the_survey_tells_a_command_from_other_text() {
     for text in [
         "Run `airk coverage`.",
         "inspect airk coverage",
+        "Run `airk library setup --root <folder>`.",
         "rebuild the index with airk index --full",
         "use `airk runtime ensure` instead",
         "Run airk service frobnicate now.",
         "Use `airk search --nonsense`.",
-        "Use workbench search, preview or record.",
-        "Use it, or `citation open` for retained lines.",
+        "Use folder add, edit or remove.",
+        "Use it, or `job show` for one job.",
     ] {
         assert_eq!(refused(text), [true], "{text}");
     }
     for text in [
         "Run airk open to add your first folder.",
-        "Use `airk workbench preview` for a preview.",
-        "Run `airk library setup --root <folder>`.",
+        "Use `airk open workbench` for the browser.",
+        "Run `airk folder add <path> --name <name>`.",
         "airk service status reports it",
         "Use airk service requests --runtime-dir <control> retry {nonce} with it.",
-        "Run `airk related --change \"what to change\"`.",
+        "Run `airk search \"what to find\"`.",
     ] {
         assert_eq!(refused(text), [false], "{text}");
     }

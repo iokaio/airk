@@ -105,7 +105,7 @@ fn unlinked_tempdir() -> Result<tempfile::TempDir> {
     Ok(tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?)
 }
 
-const WORKSPACE_NOT_INDEXED: &str = "workspace is not indexed; run airk index first";
+const WORKSPACE_NOT_INDEXED: &str = "workspace is not indexed; run airk index refresh first";
 
 #[derive(Clone)]
 pub struct Kernel {

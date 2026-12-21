@@ -49,23 +49,7 @@ fn single_model_free_service_starts_and_serves_default_lexical_evidence() -> Res
         "airk.service.resources/3"
     );
     service.job(JobKind::Index);
-    let result = common::scoped_call(
-        root.path(),
-        data.path(),
-        "lexical",
-        &[
-            "tools",
-            "call",
-            "airk_search",
-            "--args",
-            r#"{"query":"offline_split_fixture"}"#,
-        ],
-    )?;
-    let body: Value = serde_json::from_str(
-        result["content"][0]["text"]
-            .as_str()
-            .context("search reply missing")?,
-    )?;
+    let body = service.read_tool("airk_search", json!({"query":"offline_split_fixture"}))?;
     assert_eq!(
         body["execution"],
         json!({"version":2,"requested_mode":"default","served_mode":"lexical"})

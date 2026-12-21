@@ -8,8 +8,6 @@ use airk_core::{
     workbench_skills::{AgentSkillInventory, SkillChange, SkillRow, SkillStatus},
 };
 use anyhow::{Context, Result, ensure};
-#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
-pub(crate) use catalog::release_skills;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -163,6 +161,32 @@ pub(crate) fn apply(
     inventory(profiles, state, change.agent, executable)
 }
 
+/// The skills of every agent, or of `agent`, with where each is installed.
+fn list_in(
+    profiles: &Profiles,
+    state: &Path,
+    agent: Option<AgentCli>,
+    executable: fn(&str) -> Option<PathBuf>,
+) -> Result<serde_json::Value> {
+    let selected = match &agent {
+        Some(agent) => std::slice::from_ref(agent),
+        None => AgentCli::ALL.as_slice(),
+    };
+    let rows: Result<Vec<_>> = selected
+        .iter()
+        .map(|id| inventory(profiles, state, *id, executable))
+        .collect();
+    Ok(serde_json::to_value(rows?)?)
+}
+
+/// `airk skills list`: every agent of this user. Changes nothing.
+pub(crate) fn list(
+    state: &Path,
+    executable: fn(&str) -> Option<PathBuf>,
+) -> Result<serde_json::Value> {
+    list_in(&Profiles::current()?, state, None, executable)
+}
+
 #[derive(clap::Args)]
 pub(crate) struct Command {
     #[arg(value_enum, default_value = "list")]
@@ -209,17 +233,7 @@ impl Command {
                     self.skill.is_none() && self.expected_revision.is_none(),
                     "List takes only an optional --agent"
                 );
-                let agents = self.agent.as_slice();
-                let selected = if agents.is_empty() {
-                    AgentCli::ALL.as_slice()
-                } else {
-                    agents
-                };
-                let result: Result<Vec<_>> = selected
-                    .iter()
-                    .map(|id| inventory(profiles, state, *id, executable))
-                    .collect();
-                return Ok(serde_json::to_value(result?)?);
+                return list_in(profiles, state, self.agent, executable);
             }
             Action::Install => SkillAction::Install,
             Action::Update => SkillAction::Update,

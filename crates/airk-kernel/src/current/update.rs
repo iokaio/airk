@@ -131,7 +131,7 @@ impl CurrentUpdater<'_> {
         if !self.store.plain_index_present()? {
             let configuration = self
                 .configuration
-                .context("the index is not initialized; run airk index")?;
+                .context("the index is not initialized; run airk index refresh")?;
             self.store
                 .plain_create(self.writer, self.scope, configuration)?;
         }

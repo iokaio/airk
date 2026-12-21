@@ -11,7 +11,6 @@ from pathlib import Path
 import platform
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
@@ -27,7 +26,6 @@ TARGETS = {
     ("Darwin", "x86_64"): ("dmg", "7fc89b212e11208ba0a74caed22b021fd9ab3e87c61bc36d59dd9db06094da42"),
 }
 ROLES = ("program", "data", "state", "cache", "logs")
-WITNESS = "airkrehearsalwitness"
 FOREIGN = "airk-rehearsal-foreign.txt"
 
 
@@ -39,6 +37,7 @@ def load_existing(name, file):
 
 
 mac = load_existing("mac_install", "check-current-macos-install.py")
+census = load_existing("store_census", "integrated-suite/store_census.py")
 require = mac.require
 # release-version.py checks that Admin, the extension and Cargo share one
 # version. Read JSON so this rehearsal still runs with Python 3.9.
@@ -220,11 +219,65 @@ def read_install(pointer):
     return value
 
 
-def choose_install(probe, existing, system=None, remove=None):
+def run_folder(run):
+    require(isinstance(run, str) and re.fullmatch(r"[A-Za-z0-9_-]+", run), "Name a rehearsal run.")
+    return ARTIFACTS / ("upgrade-" + run)
+
+
+def require_unlinked(recorded):
+    """Purge follows these paths, so a link in one of them could lead it to other data."""
+    for role in ROLES:
+        path = Path(recorded[role])
+        require(path.is_absolute() and path.resolve() == path, f"The {role} folder has a link in its path: {path}")
+
+
+def created_installation(run, installed, probe, system):
+    """The receipt of the rehearsal run that created exactly this installation.
+
+    The five folders are computed again from the run, so that neither the receipt nor the record can name others.
+    """
+    folder = run_folder(run)
+    path = folder / "receipt.json"
+    checked_file(path)
+    report = json.loads(path.read_bytes())
+    before = report["preflight"]
+    require(before["identity"] == probe["identity"] and before.get("wsl_distro") == probe.get("wsl_distro")
+            and before["pointer"] == probe["pointer"],
+            f"Rehearsal run {run} belongs to a different identity or install pointer.")
+    created = report.get("roots")
+    replaced = report.get("replaced", {}).get("roots")
+    require(created and report.get("install_id") == installed["install_id"]
+            and installed["locations"] == (replaced or created),
+            f"The receipt of rehearsal run {run} does not record this installation.")
+    program = Path(created["program"])
+    def expected(version, base):
+        paths = locations(version, installed["install_id"], program, bases(base, system), system)
+        return {role: str(path) for role, path in paths.items()}
+    if report["admitted_existing"]:
+        # The run replaced an installation that an earlier run created.
+        require(report.get("created_by") and report["created_by"] != run,
+                f"Rehearsal run {run} used an operator-supplied installation.")
+        created_installation(report["created_by"], {"install_id": report["install_id"], "version": "1.9.0",
+                                                    "locations": created}, probe, system)
+    else:
+        program = folder / "program"
+        require(created == expected("1.9.0", folder),
+                f"The installation has a folder that rehearsal run {run} did not name.")
+    require(installed["locations"] == expected(installed["version"], folder / "replacement") if replaced
+            else installed["version"] == "1.9.0",
+            f"The installation has a folder that rehearsal run {run} did not name.")
+    require_unlinked(created)
+    require_unlinked(installed["locations"])
+    return report
+
+
+def choose_install(probe, existing, system, remove=None, created_by=None):
     pointer = Path(probe["pointer"])
     require(not (existing and remove), "Choose either reuse or removal of the recorded installation.")
     named = existing or remove
     require(system != "Darwin" or named is None, "The Mac Neo must have no existing AIRK installation.")
+    require(bool(named) == bool(created_by),
+            "Name the rehearsal run that created the named installation with --created-by.")
     require(remove is None or system == "Windows" or probe.get("wsl_distro"),
             "Removal of a supplied installation is scoped to Windows and the named WSL distribution.")
     occupied = any(probe[key] for key in ("paths", "jobs", "processes", "commands")) or os.path.lexists(pointer)
@@ -240,9 +293,9 @@ def choose_install(probe, existing, system=None, remove=None):
             "The named installation must be the exact recorded program folder.")
     if existing:
         require(previous["version"] == "1.9.0", "Reuse requires the recorded standalone 1.9.0 predecessor.")
-        if system is not None:
-            kind = {"Windows": "inno", "Linux": "install_sh"}[system]
-            require(previous["installed_by"]["installer"] == kind, "The predecessor is a different package kind.")
+        kind = {"Windows": "inno", "Linux": "install_sh"}[system]
+        require(previous["installed_by"]["installer"] == kind, "The predecessor is a different package kind.")
+    created_installation(created_by, previous, probe, system)
     return previous
 
 
@@ -315,21 +368,15 @@ def preflight(args):
     require(sys.version_info >= (3, 9), "Python 3.9 or newer is required.")
     require(system != "Linux" or hasattr(tarfile, "data_filter"),
             "Linux requires Python with the standard-library tar extraction safety filter.")
-    require(not (getattr(args, "foreign", False) and getattr(args, "checkpoint", None)),
-            "Use a separate run for the foreign-file case.")
-    require(system != "Windows" or not getattr(args, "checkpoint", None),
-            "The fault controller supports Linux and macOS; Windows checkpoints remain open.")
-    require(not (getattr(args, "checkpoint", None) and args.existing_program),
-            "Fault checkpoints require a fresh installation owned by this run.")
     require(system != "Windows" or not getattr(args, "wsl_distro", None), "--wsl-distro is only valid in Linux.")
-    require(shutil.which("git"), "Git is required for the generated source fixture.")
     require(system != "Windows" or args.human_sid, "Supply the verified Windows human SID.")
     suffix, published = TARGETS[key]
     hashes = validate_packages(args, suffix, published)
     probe = windows_probe(args.human_sid) if system == "Windows" else unix_preflight(system, getattr(args, "wsl_distro", None), args.human_sid)
     probe["commands"] = [str(found) for name in ("airk", "airksvc") if (found := shutil.which(name))]
-    previous = choose_install(probe, args.existing_program, system, getattr(args, "remove_existing_program", None))
-    out = ARTIFACTS / ("upgrade-" + args.name)
+    previous = choose_install(probe, args.existing_program, system, getattr(args, "remove_existing_program", None),
+                              getattr(args, "created_by", None))
+    out = run_folder(args.name)
     require(not os.path.lexists(out), "That receipt name is already in use.")
     require(ARTIFACTS.is_dir() and ARTIFACTS.resolve() == ARTIFACTS,
             "Create a checked, unlinked artifacts directory first.")
@@ -353,7 +400,7 @@ def preflight(args):
         plan = uninstall_command(system, previous, out / "remove-predecessor.log")
         if previous["installed_by"]["installer"] == "inno":
             inno_installation_targets(previous)
-        probe["planned_purge"] = {"version": previous["version"], "id": previous["install_id"],
+        probe["planned_purge"] = {"created_by": args.created_by, "version": previous["version"], "id": previous["install_id"],
                                   "roots": previous["locations"], "argv": list(map(str, plan))}
         verify_settings_baselines(args.settings_baseline, args.human_sid)
     return system, hashes, probe, previous, out, space
@@ -375,12 +422,20 @@ def unpack(archive, folder):
     return folder / paths[0].parts[0] / "install.sh"
 
 
-def locations(program, out, system):
+def bases(folder, system):
+    """The folders to name to the installer. Its storage folders lie below them."""
     if system == "Windows":
-        data, cache = out / "data-home", out / "cache-home"
-        return {"program": program, "data": data / "data/indexes", "state": data / "state/service",
-                "cache": cache / "cache/service", "logs": cache / "logs/service"}
-    return {"program": program, **{role: out / role for role in ROLES if role != "program"}}
+        return {"data": folder / "data-home", "state": folder / "data-home",
+                "cache": folder / "cache-home", "logs": folder / "cache-home"}
+    return {role: folder / role for role in ROLES if role != "program"}
+
+
+def locations(version, install_id, program, selected, system):
+    """The folders that the installation record of this version must name."""
+    if system == "Windows":
+        folders = mac.storage_folders(version, install_id)
+        return {"program": program, **{role: base / folders[role] for role, base in selected.items()}}
+    return mac.expected_locations(version, install_id, program, selected)
 
 
 def verified_placed_file(program, description, expected):
@@ -392,16 +447,15 @@ def verified_placed_file(program, description, expected):
     return path
 
 
-def install_command(system, package, roots, log):
+def install_command(system, package, program, selected, log):
     if system == "Windows":
-        return [package, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={log}",
-                f"/DIR={roots['program']}", f"/DATA={roots['data'].parents[1]}",
-                f"/CACHE={roots['cache'].parents[1]}"]
+        return [package, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={log}", f"/DIR={program}",
+                f"/DATA={selected['data']}", f"/CACHE={selected['cache']}"]
     options = ["--silent"]
     if system == "Darwin":
         options.append("--no-login-startup")
-    for role in ROLES:
-        options += [f"--{role}-dir", roots[role]]
+    for role, folder in {"program": program, **selected}.items():
+        options += [f"--{role}-dir", folder]
     return ["/bin/bash" if system == "Darwin" else "/bin/sh", package, *options]
 
 
@@ -446,107 +500,21 @@ class Journey:
                 "Installed version or program root differs from the rehearsal.")
         return value
 
-    def native(self, cli, *args):
-        return self.commands.run([cli, *args, "--output", "json"], json_result=True)
-
-    def fixture(self, cli):
-        source = self.out / "source"
-        # Use the installed CLI default. A separate store blocks native purge.
-        store = Path(self.report["roots"]["data"])
-        source.mkdir()
-        self.commands.run(["git", "init", "--quiet", "--template=", source])
-        (source / "witness.md").write_text(f"# Upgrade rehearsal\n\n{WITNESS}\n", encoding="utf-8")
-        draft = self.native(cli, "library", "setup", "--name", "AIRK upgrade rehearsal",
-                            "--root", source)
-        request = draft["draft"]["request"]
-        require(same_recorded_path(request["registration"]["root"], source)
-                and same_recorded_path(request["registration"]["data_root"], store)
-                and len(request["sources"]) == 1
-                and same_recorded_path(request["sources"][0]["canonical_path"], source),
-                "Native draft differs from the generated fixture.")
-        review = self.out / "index-draft.json"
-        review.write_text(json.dumps(draft), encoding="utf-8")
-        receipt = self.native(cli, "library", "setup-apply", "--draft-file", review)["receipt"]
-        require(receipt["stage"] == "ready" and receipt["request_digest"] == draft["request_digest"],
-                "Index setup did not confirm the reviewed draft.")
-        index = receipt["index_id"]
-        self.native(cli, "index", "watch", "off", "--index", index)
-        print(f"Wait for the index to be Ready. Open Workbench for {index}, search for {WITNESS},")
-        print("save a review note from its citation, reopen it, and enter the note ID.")
-        saved = input("Review note ID: ").strip()
-        require(re.fullmatch(r"[a-zA-Z0-9_-]+", saved), "A real saved review note ID is required.")
-        return index, saved
-
-    def snapshot(self, cli, index, saved):
-        status = self.native(cli, "index", "status", "--index", index)
-        status = status.get("structuredContent", status)
-        if status.get("schema") == "airk.combined-read/1":
-            member, = status["members"]
-            status = member["result"].get("structuredContent", member["result"])
-        require(status.get("publication") and status["discovery_readiness"]["state"] == "ready",
-                "The original index has no ready publication.")
-        settings = self.native(cli, "index", "watch", "status", "--index", index)
-        observation = settings["observation"]
-        require(observation["configuration_observed"] and observation["enabled"] is False,
-                "The explicit watch-off setting was not observed.")
-        found = self.native(cli, "search", "--index", index, "--mode", "lexical", WITNESS)
-        require("witness.md" in json.dumps(found), "The lexical read did not cite the generated source.")
-        note = self.native(cli, "records", "show", "review-note", saved, "--index", index)
-        return {"publication": status["publication"], "watch_enabled": observation["enabled"], "review_note": note,
-                "source_sha256": digest(self.out / "source" / "witness.md")}
-
-    def checkpoint(self, command, cli, original, index, saved, baseline):
-        case = self.args.checkpoint
-        active = self.pointer.with_name("active-setup.json")
-        if case in ("before-record", "start-failure"):
-            self.native(cli, "service", "stop")
-        earlier_owner = active.read_bytes() if active.is_file() else None
-        instruction = self.out / "checkpoint-command.json"
-        document = {"schema": "airk-rehearsal-checkpoint/1", "case": case,
-                    "host": self.args.disposable, "wsl_distro": self.args.wsl_distro,
-                    "human_sid": self.args.human_sid, "argv": list(map(str, command)),
-                    "wrapper_sha256": digest(Path(command[1])),
-                    "pointer_sha256": digest(self.pointer),
-                    "active_sha256": hashlib.sha256(earlier_owner).hexdigest() if earlier_owner else None}
-        instruction.write_text(json.dumps(document), encoding="utf-8")
-        self.report["checkpoint_command_sha256"] = digest(instruction)
+    def observe(self, name, value):
+        """Note what is installed before it is checked. This is evidence for a person and never permits cleanup."""
+        self.report[name] = {key: value[key] for key in ("install_id", "version", "locations")}
         self.commands.retain()
-        log = self.out / "checkpoint.log"
-        controller = Path(__file__).with_name("fault_controller.py")
-        # The controller owns its deadline and process-group drain.
-        controller_exit = subprocess.run([sys.executable, "-B", controller, instruction,
-                                          "--disposable", self.args.disposable], check=False).returncode
-        checked_file(log)
-        observed = json.loads(log.read_bytes())
-        self.report["checkpoint_log_sha256"] = digest(log)
-        self.commands.retain()
-        require(controller_exit == 0 and observed["status"] == "observed" and observed["case"] == case,
-                "The controlled fault was inconclusive. Preserve the original recovery evidence.")
-        current_owner = active.read_bytes() if active.is_file() else None
-        if case == "before-record":
-            require(current_owner == earlier_owner and read_install(self.pointer) == original,
-                    "The operation recorded ownership or changed the original installation.")
-            self.native(cli, "service", "start")
-            require(self.snapshot(cli, index, saved) == baseline, "The restarted predecessor changed.")
-            self.commands.run(command, timeout=300)
-        else:
-            require(current_owner and current_owner != earlier_owner, "No new recorded setup owner was observed.")
-            state = json.loads(current_owner)
-            operation = state["operation"]
-            require(operation["kind"] == "upgrade" and operation["locations"] == original["locations"]
-                    and operation["operation_id"] == observed["observation"]["operation_id"],
-                    "The active operation differs from this rehearsal.")
-            self.report["checkpoint_operation"] = {"id": operation["operation_id"],
-                                                   "sha256": state["operation_sha256"]}
-            self.commands.retain()
-            print("Run the exact same package again, record its guidance, and follow the native recovery command.")
-            require(input("Type resumed after that operation completes: ").strip() == "resumed",
-                    "Recovery was not confirmed.")
-            expected = read_install(self.pointer)
-            require(expected["installed_by"]["operation_id"] == operation["operation_id"],
-                    "The resulting installation belongs to a different operation.")
-        self.report["cases"][case] = "observed; review checkpoint logs against the expected boundary"
 
+    def native(self, version, cli, *args):
+        """One user command in the form of the installed version."""
+        return mac.user_data(version, self.commands.run([cli, *mac.user_command(version, *args)], json_result=True), *args)
+
+    def running(self, version, cli):
+        status = self.native(version, cli, "service", "status")
+        service = status["service"]
+        require(service["state"] == "running" and service["health"]["version"] == version,
+                f"The installed {version} service is not running.")
+        return status
 
     def detach(self):
         for mount in reversed(self.report["mounts"]):
@@ -559,7 +527,8 @@ class Journey:
         if self.removing:
             require(read_install(self.pointer) == self.removing, "Recorded installation changed before removal.")
             self.report["removed_predecessor"] = {"version": self.removing["version"],
-                                                  "id": self.removing["install_id"], "result": "pending"}
+                                                  "id": self.removing["install_id"],
+                                                  "created_by": self.args.created_by, "result": "pending"}
             self.commands.retain()
             removal = self.report["removed_predecessor"]
             try:
@@ -577,22 +546,33 @@ class Journey:
             require(input("Type checked after reviewing the settings comparison: ").strip() == "checked",
                     "Settings comparison after native removal has not been confirmed.")
         program = Path(self.previous["locations"]["program"]) if self.previous else self.out / "program"
-        roots = locations(program, self.out, self.system)
         old = self.package(0, self.args.old)
         new = self.package(1, self.args.new)
         if not self.previous:
             require(not os.path.lexists(self.pointer), "An installation appeared after preflight.")
-            self.commands.run(install_command(self.system, old, roots, self.out / "install.log"), timeout=300)
+            self.commands.run(install_command(self.system, old, program, bases(self.out, self.system),
+                                              self.out / "install.log"), timeout=300)
         original = self.record("1.9.0", program)
+        self.observe("observed_predecessor", original)
+        if self.previous:
+            require(original == self.previous, "The named predecessor changed after it was admitted.")
+        else:
+            require_locations(original, program, bases(self.out, self.system), self.system)
+        require_unlinked(original["locations"])
         roots = {key: Path(original["locations"][key]) for key in ROLES}
         cli = program / {"Windows": "bin/airk.exe", "Linux": "bin/airk", "Darwin": mac.CLI}[self.system]
         cli = verified_placed_file(program, original["executables"]["airkctl"], cli.relative_to(program))
         self.report.update(install_id=original["install_id"], roots={key: str(value) for key, value in roots.items()},
                            admitted_existing=bool(self.previous), cli=str(cli))
+        if self.previous:
+            self.report["created_by"] = self.args.created_by
         self.commands.retain()
-        index, saved = self.fixture(cli)
-        baseline = self.snapshot(cli, index, saved)
-        self.report["baseline"] = baseline
+        self.report["predecessor"] = self.running("1.9.0", cli)
+        # The census needs files at rest. The replacement does not take over this Stop.
+        self.native("1.9.0", cli, "service", "stop")
+        mac.data_sentinel(roots["data"] / f"airk-rehearsal-{self.args.name}.txt")
+        store = census.census(roots["data"], roots["state"])
+        (self.out / "predecessor-census.json").write_text(json.dumps(store, indent=1) + "\n", encoding="utf-8")
         self.commands.retain()
         sentinel = program / FOREIGN
         if self.args.foreign:
@@ -602,51 +582,54 @@ class Journey:
             self.report["foreign"] = {"identity": [info.st_dev, info.st_ino], "sha256": digest(sentinel)}
             self.commands.retain()
         require(digest(self.args.new) == self.hashes[1], "Candidate package changed before execution.")
-        command = install_command(self.system, new, roots, self.out / "upgrade.log")
-        if self.args.checkpoint:
-            self.checkpoint(command, cli, original, index, saved, baseline)
-        else:
-            self.report["cases"]["upgrade_exit"] = self.commands.run(
-                command, timeout=300, allowed=tuple(range(256)) if self.args.foreign else (0,)).returncode
+        selected = bases(self.out / "replacement", self.system)
+        command = install_command(self.system, new, program, selected, self.out / "upgrade.log")
+        # Setup replaces whatever the pointer names now, so look again directly before it starts.
+        require(self.record("1.9.0", program) == original, "The predecessor changed before its replacement.")
+        require_unlinked(original["locations"])
+        self.report["cases"]["upgrade_exit"] = self.commands.run(
+            command, timeout=300, allowed=tuple(range(256)) if self.args.foreign else (0,)).returncode
         if self.args.foreign:
             require(sentinel.read_bytes() == b"AIRK rehearsal foreign file\n", "Foreign content changed.")
             self.report["cases"]["foreign_content_preserved"] = True
             if self.report["cases"]["upgrade_exit"]:
-                require(self.record("1.9.0", program) == original
-                        and self.snapshot(cli, index, saved) == baseline, "Foreign-file refusal changed the predecessor.")
+                require(self.record("1.9.0", program) == original, "Foreign-file refusal changed the predecessor.")
+                self.report["cases"]["predecessor_store"] = census.compare(
+                    store, census.census(roots["data"], roots["state"]))
                 self.commands.retain()
                 return
         candidate = self.record(CANDIDATE_VERSION, program)
-        require(candidate["install_id"] == original["install_id"] and candidate["locations"] == original["locations"],
-                "Upgrade changed the installation identity or roots.")
+        self.observe("observed_replacement", candidate)
+        verify_replacement(original, candidate)
+        require_locations(candidate, program, selected, self.system)
+        require_unlinked(candidate["locations"])
+        # From here on the receipt permits the cleanup of these folders.
+        self.report["replaced"] = {"roots": candidate["locations"]}
+        self.commands.retain()
         verified_placed_file(program, candidate["executables"]["airkctl"], cli.relative_to(program))
-        require(self.snapshot(cli, index, saved) == baseline, "Upgrade changed the publication, settings or saved note.")
-        self.report["cases"]["upgrade_preserved"] = True
-        require(digest(self.args.old) == self.hashes[0], "Predecessor package changed before downgrade.")
-        before = program_state(program, self.pointer)
-        refused = self.commands.run(install_command(self.system, old, roots, self.out / "downgrade.log"),
-                                    timeout=300, allowed=tuple(range(256)))
-        require(refused.returncode != 0 and program_state(program, self.pointer) == before
-                and self.snapshot(cli, index, saved) == baseline, "Downgrade completed or changed installed evidence.")
-        self.report["cases"]["downgrade_refused_without_observed_change"] = True
-        self.report["cases"]["downgrade_diagnosis_requires_review"] = True
+        self.report["replaced"]["service"] = self.running(CANDIDATE_VERSION, cli)
+        require(self.native(CANDIDATE_VERSION, cli, "folder", "list")["folders"] == [],
+                "The replacement read a folder from the predecessor's store.")
+        self.report["cases"]["predecessor_store"] = census.compare(store, census.census(roots["data"], roots["state"]))
+        self.report["cases"]["program_replaced_with_fresh_storage"] = True
         self.commands.retain()
 
 
-def program_state(program, pointer):
-    rows = {"pointer": digest(pointer)}
-    def unreadable(error):
-        raise error
+def require_locations(installed, program, selected, system):
+    expected = locations(installed["version"], installed["install_id"], program, selected, system)
+    require(installed["locations"] == {role: str(path) for role, path in expected.items()},
+            "The installation does not lie in the folders that this run named.")
 
-    for folder, children, files in os.walk(program, followlinks=False, onerror=unreadable):
-        for name in children + files:
-            path = Path(folder) / name
-            info = path.lstat()
-            require(not path.is_symlink() and not getattr(info, "st_file_attributes", 0) & 0x400,
-                    "Cannot establish an unaliased program census.")
-            require(stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode), "Unknown program object.")
-            rows[path.relative_to(program).as_posix()] = digest(path) if stat.S_ISREG(info.st_mode) else None
-    return rows
+
+def verify_replacement(original, candidate):
+    """Decision 179: the same installation and program folder with new storage. The census covers the old store."""
+    old, new = original["locations"], candidate["locations"]
+    require(candidate["install_id"] == original["install_id"] and new["program"] == old["program"],
+            "Replacement changed the installation identity or the program folder.")
+    predecessor = [Path(path) for role, path in old.items() if role != "program"]
+    fresh = [Path(path) for role, path in new.items() if role != "program"]
+    require(not any(a == b or a.is_relative_to(b) or b.is_relative_to(a) for a in fresh for b in predecessor),
+            "Replacement reused a predecessor storage folder.")
 
 
 def uninstall_command(system, installed, log):
@@ -842,19 +825,11 @@ def cleanup(args):
             "Cleanup requires the original named disposable host and receipt.")
     system = platform.system()
     probe = windows_probe(args.human_sid) if system == "Windows" else unix_preflight(system, getattr(args, "wsl_distro", None), args.human_sid)
-    folder = ARTIFACTS / ("upgrade-" + args.name)
+    folder = run_folder(args.name)
     path = folder / "receipt.json"
-    checked_file(path)
-    report = json.loads(path.read_bytes())
-    require(not report["admitted_existing"] and report["preflight"]["identity"] == probe["identity"]
-            and report["preflight"].get("wsl_distro") == probe.get("wsl_distro"),
-            "Cleanup cannot uninstall an operator-supplied installation or use a different identity.")
     pointer = Path(probe["pointer"])
-    require(str(pointer) == report["preflight"]["pointer"], "The fixed install pointer has moved.")
     installed = read_install(pointer)
-    require(installed["install_id"] == report["install_id"] and installed["locations"] == report["roots"]
-            and all(Path(value).is_relative_to(folder) for value in report["roots"].values()),
-            "Cleanup refuses an installation outside this run's identity or roots.")
+    report = created_installation(args.name, installed, probe, system)
     if system == "Windows":
         windows_probe(args.human_sid, path)
     else:
@@ -888,16 +863,15 @@ def main(argv=None):
     parser.add_argument("--min-free-bytes", type=int, help="reviewed free-space floor after reservation")
     parser.add_argument("--human-sid")
     parser.add_argument("--wsl-distro", help="exact running WSL 2 distribution name")
-    parser.add_argument("--remove-existing-program", type=Path, help="purge this exact recorded Windows/WSL AIRK first")
+    parser.add_argument("--remove-existing-program", type=Path, help="purge this exact recorded Windows/WSL AIRK of an earlier run first")
+    parser.add_argument("--created-by", metavar="RUN", help="the rehearsal run whose receipt records the named installation")
     parser.add_argument("--settings-baseline", action="append", nargs=2, metavar=("ROOT", "RUN"),
                         help="absolute settings root and settings guard run name (repeat for each reviewed root)")
-    parser.add_argument("--existing-program", type=Path, help="explicit exception for a disposable 1.9.0 installation")
+    parser.add_argument("--existing-program", type=Path, help="use this recorded 1.9.0 installation of an earlier run")
     for tag in ("old", "new"):
         parser.add_argument(f"--{tag}", type=Path)
         parser.add_argument(f"--{tag}-sha256")
     parser.add_argument("--foreign", action="store_true", help="use a dedicated run for the unrelated-file case")
-    parser.add_argument("--checkpoint", choices=("before-record", "after-record", "start-failure"),
-                        help="controlled Unix fault requiring an observed native checkpoint")
     args = parser.parse_args(argv)
     try:
         if args.action == "cleanup":

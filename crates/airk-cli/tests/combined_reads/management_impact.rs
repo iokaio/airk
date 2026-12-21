@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Live review and agent facts through the I4-owned service and real I1–I3 boundaries.
+//! Live review and agent facts through the I4-owned service and real I1 and I3 boundaries.
 use super::super::*;
 use airk_core::{
     agent_assist::settings::{SettingChange, SettingsApply},
@@ -83,7 +83,6 @@ struct Transports<'a> {
     control: &'a Path,
     project: QueryProjectId,
     window: pipe::Window,
-    editor: AgentParitySession,
     endpoint: &'a EndpointDescriptor,
 }
 
@@ -96,17 +95,10 @@ impl<'a> Transports<'a> {
     ) -> Result<Self> {
         let control = &fixture.control;
         let window = pipe::open_window(control, "Impact fixture", indexes, vec![project]).await?;
-        let mut editor = AgentParitySession::start(fixture)?;
-        let selected = editor.call(json!({"scope_select":{"selection":window.selection}}))?;
-        ensure!(
-            selected["status"] == "scope",
-            "I2 Impact scope refused: {selected}"
-        );
         Ok(Self {
             control,
             project,
             window,
-            editor,
             endpoint,
         })
     }
@@ -151,26 +143,6 @@ impl<'a> Transports<'a> {
         disabled: bool,
         receipts: &mut Vec<Value>,
     ) -> Result<Value> {
-        let packed = args.to_string();
-        let argv = ["--output", "json", "tools", "call", tool, "--args", &packed];
-        let cli = Ctl::new()
-            .without_installation()
-            .arg("--service-runtime-dir")
-            .arg(self.control)
-            .window(self.window.clone())
-            .env("AIRK_MCP_RESPONSE_MODE", "full")
-            .args(argv)
-            .output()?;
-        let cli_body: Value = serde_json::from_slice(&cli.stdout)
-            .with_context(|| format!("{tool} CLI: {}", String::from_utf8_lossy(&cli.stderr)))?;
-        let editor = self
-            .editor
-            .call(json!({"invoke":{"argv":argv,"deadline_ms":30000}}))?;
-        let editor_body = serde_json::from_str(
-            editor["stdout"]
-                .as_str()
-                .with_context(|| format!("{tool} I2: {editor}"))?,
-        )?;
         let input = json!({"selection":self.window.selection,"method":{"tools_call":{
             "tool":tool,"arguments":args,"selection":"admin","response_mode":"full","usage_client":"unknown"
         }}});
@@ -194,36 +166,25 @@ impl<'a> Transports<'a> {
             );
         };
         receipts.push(
-            json!({"operation":tool,"arguments":args,"cli_argv":argv,"cli":cli_body,
-            "editor":editor,"browser_request":input,"browser":browser,"native":native}),
+            json!({"operation":tool,"arguments":args,"browser_request":input,"browser":browser,"native":native}),
         );
         ensure!(
             browser["status"] == "tool_result",
             "{tool} I3 denied: {browser}"
         );
-        assert_eq!(cli.status.success(), !disabled, "{tool}: {cli_body}");
-        assert_eq!(editor["exit_code"] == 0, !disabled, "{tool}: {editor}");
         if disabled {
-            let error: Value = serde_json::from_slice(&cli.stderr)?;
-            assert_eq!(error["code"], "tool_disabled", "{error}");
-            assert_eq!(editor["error"]["code"], "tool_disabled", "{editor}");
+            assert_eq!(body(&native)?["error"]["code"], "tool_disabled", "{native}");
         }
         let expected = comparison(&native, SelectionOwnerKind::Window)?;
-        for (name, value, owner) in [
-            ("CLI", cli_body, SelectionOwnerKind::Window),
-            ("I2", editor_body, SelectionOwnerKind::Window),
-            ("I3", browser["result"].clone(), SelectionOwnerKind::Admin),
-        ] {
-            let actual = comparison(&value, owner)?;
-            if let Some(difference) = first_difference(
-                &expected["structuredContent"],
-                &actual["structuredContent"],
-                "/structuredContent",
-            )
-            .or_else(|| first_difference(&expected, &actual, ""))
-            {
-                anyhow::bail!("{tool} {name} differs at {difference}");
-            }
+        let actual = comparison(&browser["result"], SelectionOwnerKind::Admin)?;
+        if let Some(difference) = first_difference(
+            &expected["structuredContent"],
+            &actual["structuredContent"],
+            "/structuredContent",
+        )
+        .or_else(|| first_difference(&expected, &actual, ""))
+        {
+            anyhow::bail!("{tool} I3 differs at {difference}");
         }
         Ok(native)
     }
@@ -500,35 +461,9 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
         json!({"target":"wb_probe","purpose":"trace","detail":true,"response_mode":"full"});
     let public_result = public.call_mcp(72, "related_code", related_args.clone())?;
     http::assert_open_read_refused(&public_result)?;
-    let cli = Ctl::new()
-        .without_installation()
-        .arg("--service-runtime-dir")
-        .arg(&fixture.control)
-        .args([
-            "--output",
-            "json",
-            "tools",
-            "call",
-            "related_code",
-            "--index",
-            &fixture.indexes[2].to_string(),
-            "--args",
-            &related_args.to_string(),
-        ])
-        .output()?;
-    assert!(
-        cli.status.success(),
-        "open CLI related: {}",
-        String::from_utf8_lossy(&cli.stderr)
-    );
-    let cli: Value = serde_json::from_slice(&cli.stdout)?;
     let pipe = public.pipe(fixture, "related_code", &related_args).await?;
-    assert_parity(
-        "Impact Related open pipe and native CLI",
-        &body(&pipe)?,
-        &body(&cli)?,
-    )?;
-    receipts.push(json!({"open_related_arguments":related_args,"public":public_result,"open_cli":cli,"public_catalog":catalog}));
+    assert_ne!(pipe["isError"], true, "{pipe}");
+    receipts.push(json!({"open_related_arguments":related_args,"public":public_result,"open_native":pipe,"public_catalog":catalog}));
 
     settings(&fixture.control, PATTERN, json!(r"_spec\.ts$"), None).await?;
     settings(
@@ -549,28 +484,6 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
         {"path":"api/probe_spec.ts","change":"modified","unstaged":true},
     ]});
     let open_args = json!({"view":"changes","input":manual});
-    let open_cli = Ctl::new()
-        .without_installation()
-        .arg("--service-runtime-dir")
-        .arg(&fixture.control)
-        .args([
-            "--output",
-            "json",
-            "tools",
-            "call",
-            "review_changes",
-            "--index",
-            &fixture.indexes[2].to_string(),
-            "--args",
-            &open_args.to_string(),
-        ])
-        .output()?;
-    assert!(
-        open_cli.status.success(),
-        "named CLI review: {}",
-        String::from_utf8_lossy(&open_cli.stderr)
-    );
-    let open_cli: Value = serde_json::from_slice(&open_cli.stdout)?;
     let open_native = pipe_read(
         fixture,
         http::Scope::indexes([fixture.indexes[2]]).open_selection(),
@@ -579,14 +492,8 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
     )
     .await?
     .map_err(|refusal| anyhow::anyhow!("named native review refused: {refusal}"))?;
-    let cli_comparison = comparison(&open_cli, SelectionOwnerKind::Agent)?;
-    let native_comparison = comparison(&open_native, SelectionOwnerKind::Agent)?;
-    if let Some(difference) = first_difference(&cli_comparison, &native_comparison, "") {
-        anyhow::bail!("named CLI/native review differs at {difference}");
-    }
-    receipts.push(
-        json!({"open_review_request":open_args,"open_cli":open_cli,"open_native":open_native}),
-    );
+    comparison(&open_native, SelectionOwnerKind::Agent)?;
+    receipts.push(json!({"open_review_request":open_args,"open_native":open_native}));
     let tests = read
         .observe(
             "review_changes",
@@ -650,23 +557,8 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
             let input = json!({"schema":"airk.workbench.export-request/1","kind":"evidence","format":format,
                 "selection":selection, "pages":retained});
             let web = read.request("workbench.result.export", &input).await?;
-            let cli = Ctl::new()
-                .without_installation()
-                .args(["result", "export", "retained", "--output", "json"])
-                .input(input.to_string().into_bytes())
-                .output()?;
-            assert!(
-                cli.status.success(),
-                "export refused: {}",
-                String::from_utf8_lossy(&cli.stderr)
-            );
-            assert_eq!(
-                web["document"]
-                    .as_str()
-                    .context("I3 export bytes")?
-                    .as_bytes(),
-                cli.stdout
-            );
+            let document = web["document"].as_str().context("I3 export bytes")?;
+            assert!(document.contains("api/probe.rs"), "{document}");
             receipts.push(json!({"export_request":input,"document":web["document"]}));
         }
     }
@@ -738,39 +630,12 @@ async fn exercise(fixture: &Fixture, service: &I4Service, receipts: &mut Vec<Val
 
         let args =
             json!({"target":"wb_probe","purpose":purpose,"detail":true,"response_mode":"full"});
-        let open_cli = Ctl::new()
-            .without_installation()
-            .arg("--service-runtime-dir")
-            .arg(&fixture.control)
-            .args([
-                "--output",
-                "json",
-                "tools",
-                "call",
-                "related_code",
-                "--index",
-                &fixture.indexes[0].to_string(),
-                "--index",
-                &fixture.indexes[1].to_string(),
-                "--args",
-                &args.to_string(),
-            ])
-            .output()?;
-        assert!(
-            open_cli.status.success(),
-            "open Combined CLI Related: {}",
-            String::from_utf8_lossy(&open_cli.stderr)
-        );
-        let open_cli: Value = serde_json::from_slice(&open_cli.stdout)?;
         let open_mcp = public.call_mcp(id, "related_code", args.clone())?;
         http::assert_open_read_refused(&open_mcp)?;
         let open_pipe = public.pipe(fixture, "related_code", &args).await?;
-        assert_parity(
-            "Impact Related across two indexes through native pipe and CLI",
-            &body(&open_pipe)?,
-            &body(&open_cli)?,
-        )?;
-        receipts.push(json!({"open_related_arguments":args,"public":open_mcp,"open_cli":open_cli}));
+        assert_ne!(open_pipe["isError"], true, "{open_pipe}");
+        receipts
+            .push(json!({"open_related_arguments":args,"public":open_mcp,"open_native":open_pipe}));
     }
     pipe::close_window(&fixture.control, &partial.window).await?;
     Ok(())
@@ -862,31 +727,9 @@ async fn verify_screen_context(
     };
     request.validate_with_origins(|_| false)?;
     assert_eq!(receipt.included_item_ids, [item_id]);
-    let preview = Ctl::new()
-        .without_installation()
-        .args(["workbench", "preview", "--draft", "--output", "json"])
-        .input(serde_json::to_vec(&draft)?)
-        .output()?;
-    ensure!(
-        preview.status.success(),
-        "console draft refused: {}",
-        String::from_utf8_lossy(&preview.stderr)
-    );
-    let console: Value = serde_json::from_slice(&preview.stdout)?;
-    assert_eq!(
-        console["outcome"]["request"]["attachment_utf8"]
-            .as_str()
-            .context("console attachment")?
-            .as_bytes(),
-        request.attachment_bytes()
-    );
-    assert_eq!(
-        console["outcome"]["receipt"]["packet_sha256"],
-        json!(receipt.packet_sha256)
-    );
     receipts.push(
         json!({"screen_context_browser_scope":browser,"screen_context_window_receipt":receipt,
-        "console_preview":console,"rebound_browser_item":"refused"}),
+        "rebound_browser_item":"refused"}),
     );
     Ok(())
 }

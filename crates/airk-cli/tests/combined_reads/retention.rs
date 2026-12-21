@@ -49,20 +49,31 @@ fn retained_mcp_body(wire: &Value, index: IndexId, label: &str) -> Result<Value>
     Ok(value)
 }
 
-async fn configure(f: &Fixture, name: &str, draft: Value) -> Result<()> {
-    let file = f.owner.path().join(format!("retention-{name}.json"));
-    fs::write(&file, serde_json::to_vec(&draft)?)?;
-    let result = f
-        .native_cli(
-            2,
-            vec![
-                "configure".into(),
-                "--file".into(),
-                file.to_str().context("UTF8 draft")?.into(),
-            ],
-        )
-        .await?;
-    let response: ControlResponse = serde_json::from_value(result)?;
+async fn configure(f: &Fixture, nonce: u8, draft: Value) -> Result<()> {
+    let project = f.registrations[2].binding;
+    fixture_job(f, 2, airk_core::service::JobKind::Inspect).await?;
+    let prepared = Ctl::new()
+        .args(["service", "prepare-configuration", "--runtime-dir"])
+        .arg(&f.control)
+        .arg("--service-project")
+        .arg(project.to_string())
+        .input(serde_json::to_vec(&draft)?)
+        .output()?;
+    ensure!(
+        prepared.status.success(),
+        "configuration was not prepared: {}",
+        String::from_utf8_lossy(&prepared.stderr)
+    );
+    let response = crate::common::registry::request(
+        &f.control,
+        ControlMethod::ConfigureProject {
+            project,
+            caller: airk_kernel::service_broker::new_instance_id()?,
+            key: super::permanent_trim::policy_key(f, nonce).await?,
+            request: Box::new(serde_json::from_slice(&prepared.stdout)?),
+        },
+    )
+    .await?;
     let ControlResponse::Job { job } = response else {
         anyhow::bail!(
             "native retention Configure did not acknowledge exact job: {}",
@@ -134,19 +145,17 @@ async fn retention_migration_preserves_scoped_lexical_evidence() -> Result<()> {
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
     let _service = f.start().await?;
-    for (name, target) in [
-        ("lean", RetainedProfile::Lean),
-        ("rich", RetainedProfile::Rich),
-    ] {
+    for (nonce, target) in [(161, RetainedProfile::Lean), (162, RetainedProfile::Rich)] {
         fixture_pause(&f, 2, false).await?;
         configure(
             &f,
-            name,
+            nonce,
             json!({"operation":"retained_profile","target":target}),
         )
         .await?;
         fixture_job(&f, 2, airk_core::service::JobKind::Index).await?;
         pause_quiescent_original(&f, 2).await?;
+        at_rest(&f, &[2]).await?;
         let backend = f.resolve(&f.session).await?;
         let args = json!({"query":"boundaryneedle","mode":"lexical","limit":8,"max_bytes":8192,"verification":"off","response_mode":"full"});
         let native = native_read(backend.as_ref(), "airk_search", &args).await?;
@@ -165,12 +174,11 @@ async fn retention_migration_preserves_scoped_lexical_evidence() -> Result<()> {
         .await?;
         retained_mcp_body(&wire, f.indexes[2], "retention MCP lexical")?;
         // The migrated index exposes the new per-file report
-        // through native, actual CLI call and actual stdio MCP, with full data.
+        // through native and actual MCP, with full data.
         let mut reported: Option<Value> = None;
         for (call_id, reply_detail) in [(11, "lean"), (12, "rich")] {
             let info_args = json!({"path":"api/policy.md","reply_detail":reply_detail,"include_profile_families":true,"project_ids":[f.projects[2]],"index_ids":[f.indexes[2]],"member_availability":"require","verification":"off","response_mode":"full"});
             let info = native_read(backend.as_ref(), "airk_file_info", &info_args).await?;
-            let cli = f.cli("airk_file_info", &info_args).await?;
             let wire = super::open_read_support::mcp_matches_open_pipe(
                 &f,
                 &mut mcp,
@@ -199,11 +207,6 @@ async fn retention_migration_preserves_scoped_lexical_evidence() -> Result<()> {
                 "MCP FileInfo lost the migrated retention report: {report}"
             );
             let complete = retained_body(&info, f.indexes[2], "retention native FileInfo")?;
-            assert_parity(
-                "selected FileInfo actual CLI",
-                &complete,
-                &retained_body(&cli, f.indexes[2], "retention CLI FileInfo")?,
-            )?;
             let members = complete["members"]
                 .as_array()
                 .context("selected FileInfo members absent")?;

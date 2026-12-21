@@ -1690,3 +1690,242 @@ fn a_policy_reads_alike_only_with_the_same_denials() {
     }
     assert!(!alike(&snapshot(4, &[policy(2, true, &[])])));
 }
+
+/// A refresh list names finished index jobs of its folders. Nothing else that
+/// the registry knows, or does not know, is a refresh of them.
+#[test]
+fn a_named_refresh_is_a_finished_index_job_of_its_folder() -> anyhow::Result<()> {
+    use airk_core::service::{ProjectRegistration, RequestKey};
+    let owner = airk_host::test_support::tempdir()?;
+    let root = owner.path().join("runtime");
+    crate::local_ipc::prepare_root(&root)?;
+    let caller = Incarnation::from_bytes([92; 16]);
+    let mut registry = ServiceRegistry::open(&root, caller)?;
+    let publication = |byte: u8| RevisionToken {
+        incarnation: Incarnation::from_bytes([byte; 16]),
+        generation: 3,
+        revision: Sha256Digest::from_bytes([byte; 32]),
+    };
+    // One folder for each job, so that none waits for another.
+    let mut nonce = 0;
+    let mut run = |kind: JobKind, outcome: Option<JobOutcome>| -> anyhow::Result<_> {
+        nonce += 1;
+        let name = format!("folder-{nonce}");
+        let folder = ProjectRegistration::new(
+            owner.path().join(&name).to_str().unwrap().into(),
+            owner
+                .path()
+                .join("data")
+                .join(&name)
+                .to_str()
+                .unwrap()
+                .into(),
+            name,
+        )?;
+        registry.register(&folder)?;
+        let (namespace, epoch) = registry.request_epoch()?;
+        let key = RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([nonce; 16]),
+        };
+        let job = registry.enqueue(folder.binding, caller, &key, kind)?;
+        if let Some(outcome) = outcome {
+            let mut lease = airk_store::service::ProjectLease::acquire(&root, folder.binding)?;
+            registry.admit_worker(&mut lease)?;
+            registry.claim_job_id(&lease, job.id)?;
+            if outcome == JobOutcome::Canceled {
+                registry.request_cancellation(job.id)?;
+            }
+            registry.complete_job(&lease, job.id, outcome)?;
+        }
+        let named = FolderRefresh {
+            index_id: index(nonce),
+            job_id: job.id,
+            attempt: 1,
+            publication: publication(1),
+        };
+        Ok((named, folder.binding))
+    };
+    let succeeded = || {
+        Some(JobOutcome::Succeeded {
+            revision: Some(publication(1)),
+        })
+    };
+    let payments = run(JobKind::Index, succeeded())?;
+    let exporter = run(JobKind::Index, succeeded())?;
+    let refused = [
+        ("pending", run(JobKind::Index, None)?),
+        (
+            "failed",
+            run(
+                JobKind::Index,
+                Some(JobOutcome::Failed {
+                    code: "source_unavailable".into(),
+                }),
+            )?,
+        ),
+        ("canceled", run(JobKind::Index, Some(JobOutcome::Canceled))?),
+        ("another kind", run(JobKind::Reconcile, succeeded())?),
+        (
+            "no publication",
+            run(
+                JobKind::Index,
+                Some(JobOutcome::Succeeded { revision: None }),
+            )?,
+        ),
+        ("another folder", (payments.0, exporter.1)),
+        (
+            "another attempt",
+            (
+                FolderRefresh {
+                    attempt: 2,
+                    ..payments.0
+                },
+                payments.1,
+            ),
+        ),
+        (
+            "another publication",
+            (
+                FolderRefresh {
+                    publication: publication(2),
+                    ..payments.0
+                },
+                payments.1,
+            ),
+        ),
+        (
+            "unknown",
+            (
+                FolderRefresh {
+                    job_id: Sha256Digest::from_bytes([9; 32]),
+                    ..payments.0
+                },
+                payments.1,
+            ),
+        ),
+    ];
+    let saved = ServiceRegistry::open_saved(&root)?;
+    let end = |named: &FolderRefresh| {
+        let end = saved.job_succeeded_at(named.job_id, named.attempt);
+        end.unwrap().expect("the journal has the job's end")
+    };
+    let last = end(&payments.0).max(end(&exporter.0));
+    let both = [payments, exporter];
+    let judged = |now| named_jobs(&saved, &both, now).unwrap();
+    assert_eq!(judged(last), NamedRefresh::JustEnded);
+    assert_eq!(judged(last + 60_000), NamedRefresh::JustEnded);
+    // The same list again, a minute later: valid, and no longer a dated check.
+    assert_eq!(judged(last + 60_001), NamedRefresh::Past);
+    assert_eq!(judged(last - 1), NamedRefresh::Past);
+    for (what, entry) in refused {
+        assert_eq!(
+            named_jobs(&saved, &[entry], last)?,
+            NamedRefresh::Invalid,
+            "{what}"
+        );
+        assert_eq!(
+            named_jobs(&saved, &[payments, entry], last)?,
+            NamedRefresh::Invalid,
+            "{what} beside a finished one"
+        );
+    }
+    Ok(())
+}
+
+/// The minute runs from the end of the last job, however long before it the
+/// others ended. An end that the clock has not reached dates nothing.
+#[test]
+fn a_refresh_dates_only_a_read_within_a_minute_of_its_last_job() {
+    let last = |ends: &[Option<u64>]| ends.iter().copied().max().flatten();
+    let hour = 3_600_000;
+    let now = 10 * hour;
+    for (ends, dated) in [
+        (&[Some(now)][..], true),
+        (&[Some(now - 60_000)], true),
+        (&[Some(now - 60_001)], false),
+        (&[Some(now - 5 * hour), Some(now - 59_000)], true),
+        (&[Some(now - 59_000), Some(now - 5 * hour)], true),
+        (&[Some(now - 5 * hour), Some(now - 61_000)], false),
+        (&[Some(now + 1)], false),
+        (&[Some(now - 1), Some(now + 1)], false),
+        // The journal has dropped the end of the older job, or of all.
+        (&[None, Some(now - 1_000)], true),
+        (&[None], false),
+        (&[], false),
+    ] {
+        assert_eq!(just_ended(last(ends), now), dated, "{ends:?}");
+    }
+}
+
+/// A folder session that counts its releases.
+#[derive(Default)]
+struct Session {
+    closed: std::sync::atomic::AtomicU32,
+    released: std::sync::atomic::AtomicU32,
+}
+impl airk_mcp::remote::RemoteTools for Session {
+    fn close(&self) {
+        self.closed
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn shutdown(&self) -> airk_mcp::remote::ReadyFuture<'_> {
+        Box::pin(async {
+            // A release takes its own time, also after the caller has left.
+            tokio::task::yield_now().await;
+            self.released
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+    }
+    fn call(
+        &self,
+        _: String,
+        _: serde_json::Map<String, Value>,
+    ) -> airk_mcp::remote::RemoteFuture<'_> {
+        unreachable!("the read is passed in")
+    }
+}
+
+/// The caller that leaves ends the read it waited for, long before the
+/// deadline. The session that was opened for it is still released, once.
+#[tokio::test]
+async fn a_caller_that_leaves_ends_the_read_and_its_session_is_released() {
+    let left = tokio_util::sync::CancellationToken::new();
+    let context = ReadAttemptContext::new(Instant::now() + Duration::from_secs(600), left.clone());
+    let session = Session::default();
+    let counts = |session: &Session| {
+        use std::sync::atomic::Ordering::SeqCst;
+        (session.closed.load(SeqCst), session.released.load(SeqCst))
+    };
+    let answered = read_and_release(&session, Box::pin(async { Ok(json!(7)) }), &context).await;
+    assert_eq!(answered.unwrap().unwrap(), json!(7));
+    assert_eq!(counts(&session), (1, 1));
+
+    let waiting = Box::pin(async {
+        left.cancel();
+        std::future::pending().await
+    });
+    let ended = tokio::time::timeout(
+        Duration::from_secs(60),
+        read_and_release(&session, waiting, &context),
+    )
+    .await
+    .expect("the read ends with its caller");
+    assert!(ended.is_none());
+    assert_eq!(counts(&session), (2, 2));
+
+    // Nothing more is opened for a caller that has left.
+    let mut opened = false;
+    let next = bounded(&context, async {
+        opened = true;
+        Ok(())
+    })
+    .await;
+    assert_eq!(
+        next.unwrap_err().code,
+        EvidenceRefused::ReadAttemptExpired.code()
+    );
+    assert!(!opened);
+}

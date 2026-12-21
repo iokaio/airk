@@ -117,7 +117,8 @@ pub(crate) struct Diagnostics {
 }
 
 pub(crate) enum PrepareError {
-    Field(&'static str),
+    /// A required field is empty or a field is too long.
+    Field,
     Body,
 }
 
@@ -128,7 +129,6 @@ pub(crate) struct Redaction {
 
 pub(crate) struct Review {
     tracker: Tracker,
-    kind: Kind,
     title: String,
     body: String,
     redactions: Vec<Redaction>,
@@ -180,7 +180,6 @@ impl Review {
         }
         let review = Self {
             tracker,
-            kind: draft.kind,
             title: title.into(),
             body,
             redactions,
@@ -199,9 +198,6 @@ impl Review {
 
     pub(crate) fn tracker(&self) -> Tracker {
         self.tracker
-    }
-    pub(crate) fn kind(&self) -> Kind {
-        self.kind
     }
     pub(crate) fn redactions(&self) -> &[Redaction] {
         &self.redactions
@@ -265,7 +261,7 @@ fn filter<'a>(
             || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     };
     if text.len() > limit || text.chars().any(text_is_unsafe) {
-        return Err(PrepareError::Field(label));
+        return Err(PrepareError::Field);
     }
     if let Some(rule) = detect_secret_text(text) {
         redactions.push(Redaction { field: label, rule });
@@ -273,7 +269,7 @@ fn filter<'a>(
     }
     let text = text.trim();
     if text.is_empty() && required {
-        return Err(PrepareError::Field(label));
+        return Err(PrepareError::Field);
     }
     Ok((!text.is_empty()).then_some(text))
 }

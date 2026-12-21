@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 """Owned producer/credential contracts and real isolated loopback HTTP; no AIRK execution."""
-import copy
 from contextlib import ExitStack
 import hashlib
 import importlib.util
@@ -27,7 +26,6 @@ def load(name, filename):
 
 SERVICE = load("service_http_benchmark_test", "benchmark-service.py")
 INVESTIGATION = load("owned_benchmark_test", "benchmark-mcp-investigation.py")
-VERIFICATION = load("verification_benchmark_test", "benchmark-source-verification.py")
 
 
 class ProducerTests(unittest.TestCase):
@@ -152,54 +150,6 @@ class ProducerTests(unittest.TestCase):
             with mock.patch.object(importlib.machinery.SourceFileLoader, "exec_module", load_fixture):
                 with self.assertRaisesRegex(RuntimeError, "verified native state"):
                     INVESTIGATION.owned(SimpleNamespace(runtime_dir=root, output=root / "output"))
-            self.assertEqual(len(checked), 1)
-
-    def test_scoped_source_work_keeps_privacy_and_full_nonclock_management_identity(self):
-        project = "owned"
-        progress = {"status": "progress", "project": project, "pending_job": None, "queued_jobs": [],
-                    "observation": None, "queue_truncated": False, "project_paused": False, "observed_unix_ms": 1}
-        watch = {"status": "watch", "project": project, "observation": {"enabled": False, "failure": None,
-                 "automatic_retries_exhausted": False, "automatic_retry_canceled": False,
-                 "requested_revision": 2, "completed_revision": 2, "observed_unix_ms": 1, "future": {"retained": True}}}
-        service = SimpleNamespace(projects={"verification": {"binding": project}}, rpc=mock.Mock(side_effect=[progress, watch]))
-        clients = SimpleNamespace(assert_folder_freshness=mock.Mock())
-        settled, stable, raw = VERIFICATION.scoped_source_work(clients, service, {"freshness": "opaque"}, 123)
-        self.assertTrue(settled)
-        clients.assert_folder_freshness.assert_called_once_with({"freshness": "opaque"})
-        self.assertEqual(raw, {"progress": progress, "watch": watch})
-        changed = copy.deepcopy(watch); changed["observation"]["observed_unix_ms"] = 2
-        service.rpc = mock.Mock(side_effect=[{**progress, "observed_unix_ms": 2}, changed])
-        self.assertEqual(VERIFICATION.scoped_source_work(clients, service, {}, 123)[1], stable)
-        changed["observation"]["future"] = {}
-        service.rpc = mock.Mock(side_effect=[progress, changed])
-        self.assertNotEqual(VERIFICATION.scoped_source_work(clients, service, {}, 123)[1], stable)
-        for field, value in (("pending_job", {"project": project}), ("queue_truncated", True), ("project_paused", True)):
-            service.rpc = mock.Mock(side_effect=[{**progress, field: value}, watch])
-            self.assertFalse(VERIFICATION.scoped_source_work(clients, service, {}, 123)[0])
-        for changed_progress, changed_watch in (({**progress, "project": "foreign"}, watch),
-                (progress, {**watch, "project": "foreign"}),
-                (progress, {**watch, "observation": {**watch["observation"], "enabled": True}}),
-                (progress, {**watch, "observation": {**watch["observation"], "completed_revision": 3}})):
-            service.rpc = mock.Mock(side_effect=[changed_progress, changed_watch])
-            with self.assertRaises(AssertionError):
-                VERIFICATION.scoped_source_work(clients, service, {}, 123)
-
-    def test_source_verification_preparation_keeps_native_state_separate(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            runtime = Path(temporary)
-            (runtime / "airk-runtime.json").write_text(json.dumps({"schema": 2, "version": "1.8.14"}))
-            (runtime / "airk-build.json").write_text(json.dumps({"source": {"fixture": True}}))
-            checked = []
-            def boundary(selected_runtime, owner):
-                self.assertFalse((owner / "state").exists())
-                self.assertTrue((owner / "index-data").is_dir())
-                checked.append(owner)
-                raise RuntimeError("verified_state_boundary")
-            clients = SimpleNamespace(runtime_root=lambda _: runtime, owned_client_fixture=tempfile.TemporaryDirectory, Fixture=boundary)
-            builder = SimpleNamespace(source_identity=lambda: {"fixture": True}, digest=lambda _: "fixture-digest")
-            with mock.patch.object(VERIFICATION, "load", side_effect=[clients, SimpleNamespace(), builder]), \
-                    mock.patch.object(VERIFICATION, "verify_payload", return_value={}):
-                self.assertFalse(VERIFICATION.run(SimpleNamespace(runtime_dir=runtime, output=runtime / "output", samples=1)))
             self.assertEqual(len(checked), 1)
 
     def test_only_exact_known_http_admission_refusal_is_counted_without_retry(self):
@@ -372,23 +322,6 @@ class ProducerTests(unittest.TestCase):
         self.assertTrue(all(value == {"endpoint":endpoint, "scope":{"index_ids":["idx_"+"a"*32]}} for value in contexts))
         fixture.enroll_http.assert_not_called()
         self.assertEqual(fixture.http_endpoint.call_count, 64)
-
-    def test_payload_verification_never_hashes_a_modern_helper_but_requires_legacy_helper(self):
-        binary = Path("/owned/airk")
-        modern = {"schema": 2, "version": "1.8.14", "os": "linux", "arch": "x86_64", "airk_sha256": "main"}
-        builder = SimpleNamespace(digest=mock.Mock(return_value="main"))
-        result = VERIFICATION.verify_payload(builder, binary, modern, {"runtime": modern})
-        self.assertIsNone(result["helper_sha256"])
-        self.assertEqual(result["transport"], "https")
-        builder.digest.assert_called_once_with(binary)
-        legacy = {**modern, "schema": 1, "version": "1.8.12", "embed_sha256": "helper"}
-        builder.digest = mock.Mock(side_effect=["main", "helper"])
-        self.assertEqual(VERIFICATION.verify_payload(builder, binary, legacy, {"runtime": legacy})["helper_sha256"], "helper")
-        self.assertEqual(builder.digest.call_args_list[-1].args, (binary.with_name("airk-embed"),))
-        for malformed in [{**modern, "embed_sha256": None}, {**modern, "schema": 1}]:
-            with self.assertRaises(ValueError):
-                VERIFICATION.verify_payload(builder, binary, malformed, {"runtime": malformed})
-
 
     def test_initialization_refusals_keep_available_clients_running_and_count_missing_work(self):
         for refused_clients, refused_read in (({0}, None), ({0, 1}, None), (set(), "first"), (set(), "parity"), (set(), "tool_error")):

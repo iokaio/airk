@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare retained CLI reads and construct the disposable future-format registry."""
 
+from contextlib import closing
 import json
 from itertools import islice
 from pathlib import Path
@@ -10,20 +11,25 @@ import sys
 from importlib import import_module
 
 reads = import_module("compare-reads")
+# `airk_core::index_catalog::REGISTRY_SCHEMA`, the only version this AIRK reads.
+CURRENT_VERSION = 14
 FUTURE_VERSION = 777077
 
 
 def compare_controls(path):
+    """The complete replies to the same searches before and after, with nothing normalized."""
     controls = reads.load(path)
-    for before, after in zip(controls["searches"][::2], controls["searches"][1::2], strict=True):
-        left, right = (reads.cli_comparison_copy(reads.body(reads.load(item))) for item in (before, after))
-        differences = list(islice(reads.difference_paths(left, right), 12))
+    if not controls["before"]:
+        raise ValueError("The controls contain no search.")
+    for before, after in zip(controls["before"], controls["after"], strict=True):
+        # Two equal empty or failed replies prove nothing about kept data.
+        for side in (before, after):
+            results = (side.get("data") or {}).get("results")
+            if not side.get("query") or not results or not all(row.get("citation") for row in results):
+                raise ValueError("A control is not a search with cited results.")
+        differences = list(islice(reads.difference_paths(before, after), 12))
         if differences:
             raise ValueError("Search result changed at " + ", ".join(differences))
-    before = reads.cli_comparison_copy(reads.body(controls["before_settings"]))
-    after = reads.cli_comparison_copy(reads.body(controls["after_settings"]))
-    if before != after:
-        raise ValueError("Settings changed across the keep-data transition.")
 
 
 def future_registry(path):
@@ -32,10 +38,10 @@ def future_registry(path):
         raise ValueError("Expected the disposable service registry.")
     if any(path.with_name(path.name + suffix).exists() for suffix in ("-journal", "-wal", "-shm")):
         raise ValueError("The disposable registry still has SQLite sidecars.")
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db, db:
         original = db.execute("PRAGMA user_version").fetchone()[0]
-        if not 2 <= original <= 13:
-            raise ValueError(f"Fixture did not begin with a supported registry version: {original}.")
+        if original != CURRENT_VERSION:
+            raise ValueError(f"Fixture did not begin with the current registry version: {original}.")
         db.execute(f"PRAGMA user_version = {FUTURE_VERSION}")
         if db.execute("PRAGMA user_version").fetchone()[0] != FUTURE_VERSION:
             raise ValueError("Could not set the fixture's future registry format.")

@@ -519,17 +519,10 @@ fn capture_publications(
                 let name = publication_name(registry, &registration, active_index)
                     .unwrap_or_else(|_| registration.collection.clone());
                 match active_index.filter(|_| verify_current) {
-                    Some(index) => {
-                        let quoted = if cfg!(windows) {
-                            name.replace('\'', "''")
-                        } else {
-                            name.replace('\'', "'\"'\"'")
-                        };
-                        format!(
-                            "retained index {name:?} ({binding}) has unverified storage; restore its storage or run airk library retire --index {} --yes --confirm='{quoted}'",
-                            index.id
-                        )
-                    }
+                    Some(index) => format!(
+                        "retained index {name:?} ({binding}) has unverified storage; restore its storage or run airk folder remove {}",
+                        index.id
+                    ),
                     None => format!("retained index {name:?} ({binding})"),
                 }
             })?

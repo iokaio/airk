@@ -1556,3 +1556,80 @@ fn a_rebuild_names_its_job_in_the_check_it_selects() -> Result<()> {
     assert_ne!(token.incarnation, before.incarnation);
     Ok(())
 }
+
+/// One folder's part of a search after a refresh. With watching off, only the
+/// stored check of that very job dates the folder. A job that this
+/// publication does not come from proves nothing, and the search still answers.
+#[test]
+fn a_search_after_a_refresh_is_dated_only_by_that_very_job() -> Result<()> {
+    use airk_core::evidence_read::FinishedRefresh;
+    let folder = Folder::new(&[("a.txt", "alpha\n")])?;
+    folder.run_unwatched(1)?;
+    let waited = folder.run_unwatched(2)?;
+    let publication = waited.proof.publication;
+    let authority = authority(&folder)?;
+    let search = member(
+        &authority,
+        MemberOperation::Search {
+            input: serde_json::from_value(serde_json::json!({"query": "alpha"}))?,
+            depth: 8,
+        },
+    );
+    let session = folder.kernel.with_selection_reads(authority)?;
+    folder.deliver(unwatched(succeeded(&waited)))?;
+    let state = |refresh| -> Result<(State, Option<Reason>)> {
+        let member = EvidenceMember {
+            refresh,
+            ..search.clone()
+        };
+        let freshness = page(&session, &folder, &member)?.freshness;
+        Ok((freshness.state, freshness.reason))
+    };
+    let finished = |id, attempt, publication| {
+        Some(FinishedRefresh {
+            job_id: job(id),
+            attempt,
+            publication,
+        })
+    };
+    assert_eq!(
+        state(finished(2, 1, publication))?,
+        (State::Current, Some(Reason::Unwatched))
+    );
+    let undated = (State::Unknown, Some(Reason::Unwatched));
+    assert_eq!(state(None)?, undated);
+    assert_eq!(state(finished(1, 1, publication))?, undated, "another job");
+    assert_eq!(state(finished(2, 2, publication))?, undated, "another run");
+    let later = RevisionToken {
+        generation: publication.generation + 1,
+        ..publication
+    };
+    assert_eq!(
+        state(finished(2, 1, later))?,
+        undated,
+        "another publication"
+    );
+    Ok(())
+}
+
+/// A sample speaks for a refresh only when it names that job, and with native
+/// watching only when the watcher has also closed it.
+#[test]
+fn a_worker_knows_a_refresh_from_the_sample_after_it() -> Result<()> {
+    let folder = Folder::new(&[("a.txt", "alpha\n")])?;
+    assert!(!folder.kernel.knows_refresh(job(2)), "no sample yet");
+    let first = folder.run_unwatched(1)?;
+    folder.deliver(unwatched(succeeded(&first)))?;
+    let second = folder.run_unwatched(2)?;
+    assert!(!folder.kernel.knows_refresh(job(2)), "a sample of job 1");
+    folder.deliver(unwatched(succeeded(&second)))?;
+    assert!(folder.kernel.knows_refresh(job(2)));
+    assert!(!folder.kernel.knows_refresh(job(1)));
+
+    let attempt = succeeded(&folder.run(3, 0)?);
+    folder.observe(folder.reading(0, 2)?, attempt.clone())?;
+    assert!(!folder.kernel.knows_refresh(job(3)), "still open");
+    folder.observe(folder.reading(0, 3)?, attempt)?;
+    assert!(folder.kernel.knows_refresh(job(3)));
+    Ok(())
+}

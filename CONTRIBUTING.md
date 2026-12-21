@@ -199,10 +199,6 @@ Restore the locked Admin and extension dependencies and run `npm run compile --p
 | Package one target's VSIX and ZIP locally | `python -B scripts/package-local.py --help` |
 | Repository / whitespace checks | `pwsh -NoProfile -File scripts/check-repo.ps1`; `git diff --check` |
 
-For a transport-parity failure on a retained 16-file Windows client fixture, the fixture owner may start its existing private installation and run
-`python scripts/check-service-clients.py --runtime-dir <matched-debug-pair-dir> --retained-agent-parity <fixture-root> --report <fresh-private-json>`.
-The diagnostic verifies service, CLI, and source identities. It requires the CLI to return the evidence and the loopback MCP and JSON API to refuse it, and captures every reply. The owner starts and stops the private installation separately.
-
 `AIRK_TEST_TIME_SCALE` multiplies adopted fixture wait budgets with a positive
 integer. It defaults to 1 locally and CI sets it to 4. Use the shared Rust or
 Python test helper for service startup, indexing and readiness waits. Keep

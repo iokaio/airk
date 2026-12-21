@@ -286,7 +286,7 @@ const FEEDBACK_STOP_FIXTURE: &str = "workbench::host::tests::feedback_stop_stdio
 fn feedback_custody_stdio_fixture() {
     let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
     host.feedback_submit = |review, digest| {
-        crate::cli::feedback::tests::submit_owner_fixture(review, digest, Duration::from_secs(3))
+        crate::feedback::tests::submit_owner_fixture(review, digest, Duration::from_secs(3))
     };
     assert_eq!(
         serve(std::io::stdin(), std::io::stderr(), &mut host, || true),
@@ -301,7 +301,7 @@ fn feedback_stop_stdio_fixture() {
     let policy = |_: TurnKey| Ok(prepare(&root, "children"));
     let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
     host.feedback_submit = |review, digest| {
-        crate::cli::feedback::tests::submit_owner_fixture(review, digest, Duration::from_secs(35))
+        crate::feedback::tests::submit_owner_fixture(review, digest, Duration::from_secs(35))
     };
     let bridge = std::env::var_os("AIRK_TEST_WORKBENCH_FEEDBACK_BRIDGE").is_some();
     let mut input = std::io::stdin();
@@ -334,7 +334,7 @@ fn feedback_stop_stdio_fixture() {
 }
 
 pub(crate) fn feedback_bridge_fixture(
-    fake: &crate::cli::feedback::tests::FakeGh,
+    fake: &crate::feedback::tests::FakeGh,
 ) -> std::process::Child {
     let mut command = Command::new(std::env::current_exe().unwrap());
     fake.configure_owner_fixture(&mut command);
@@ -355,7 +355,7 @@ struct FeedbackOwnerFixture {
 }
 
 impl FeedbackOwnerFixture {
-    fn launch(fake: &crate::cli::feedback::tests::FakeGh) -> Self {
+    fn launch(fake: &crate::feedback::tests::FakeGh) -> Self {
         let mut owner = Self::spawn(fake, FEEDBACK_OWNER_FIXTURE);
         owner.send(
             1,
@@ -365,7 +365,7 @@ impl FeedbackOwnerFixture {
         owner
     }
 
-    fn spawn(fake: &crate::cli::feedback::tests::FakeGh, fixture: &str) -> Self {
+    fn spawn(fake: &crate::feedback::tests::FakeGh, fixture: &str) -> Self {
         let mut command = Command::new(std::env::current_exe().unwrap());
         fake.configure_owner_fixture(&mut command);
         command.current_dir(fake.path());
@@ -443,7 +443,7 @@ pub(crate) fn feedback_issue_pid(root: &Path) -> u32 {
 
 #[test]
 fn feedback_custody_survives_owner_reload_cli_and_close_during_delivery() {
-    use crate::cli::feedback::tests::FakeGh;
+    use crate::feedback::tests::FakeGh;
 
     for mode in ["timeout", "close-then-post"] {
         let fake = FakeGh::new();
@@ -470,7 +470,6 @@ fn feedback_custody_survives_owner_reload_cli_and_close_during_delivery() {
         };
         assert_eq!(owner.reply(3)["result"]["status"], expected);
 
-        fake.assert_foreground_duplicate_refusal();
         // Model an extension reload or another window with a fresh process
         // and review ID using the same per-user fixture root.
         let mut replacement = FeedbackOwnerFixture::launch(&fake);
@@ -532,7 +531,7 @@ fn workbench_host_open_hello_renew_and_tick_start_no_client_process() {
 
 #[test]
 fn feedback_delivery_keeps_native_stop_and_job_drain_responsive() {
-    use crate::cli::feedback::tests::FakeGh;
+    use crate::feedback::tests::FakeGh;
     use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
 
     let fake = FakeGh::new();
@@ -1441,25 +1440,6 @@ fn owner_lease_does_not_bind_a_different_view_or_renew_after_expiry() {
         request(&mut host, 4, json!({"renew_owner":{}})).unwrap()["code"],
         "workbench_owner_expired"
     );
-}
-
-#[test]
-fn unverified_coordinator_refusal_uses_only_the_versioned_stdout_reply() {
-    let mut stdout = Vec::new();
-    let code = super::super::run(
-        super::super::Command::Agent {
-            action: super::super::AgentCommand::List,
-        },
-        &mut stdout,
-    );
-    assert_eq!(code, 1);
-    let reply: Value = serde_json::from_slice(&stdout).unwrap();
-    assert_eq!(reply["protocol"], 1);
-    assert_eq!(
-        reply["outcome"],
-        refusal("workbench_child_authority_refused")
-    );
-    assert_eq!(stdout.last(), Some(&b'\n'));
 }
 
 #[test]
@@ -2898,166 +2878,16 @@ fn exporter_test_log() -> String {
     )
 }
 
-#[cfg(all(windows, debug_assertions))]
-#[test]
-#[ignore = "invoked only as the installed role fixture CLI"]
-fn role_case_producer() -> anyhow::Result<()> {
-    use anyhow::{Context, ensure};
-    let installed_image = std::env::current_exe()?.canonicalize()?;
-    let state = PathBuf::from(
-        std::env::var_os("AIRK_TEST_SCOPE_BROWSER_CONTROL")
-            .context("private case fixture state")?,
-    );
-    let root = state.parent().context("I4 install root")?;
-    let root = airk_process::user_folders::select_i4_fixture_root(root, |root| {
-        let control = root.join("state");
-        let discover = || {
-            crate::install::read(
-                &root.join("install-pointer/current.json"),
-                |signing, images| {
-                    airk_ipc::install_reader::verify_i4_fixture_images(root, signing, images)
-                        .map_err(|error| ("installation_unverified".into(), error.to_string()))
-                },
-            )
-        };
-        let crate::install::Discovery::Verified(verified) = discover() else {
-            anyhow::bail!("unverified case fixture installation");
-        };
-        ensure!(
-            verified.airkctl.canonicalize()? == installed_image
-                && Path::new(&verified.record.locations.state).canonicalize()?
-                    == control.canonicalize()?,
-            "unexpected case fixture image or state"
-        );
-        Ok(root.to_owned())
-    })?;
-    let control = root.join("state");
-    let mut input = std::fs::File::open(root.join("tmp/role-case-input.json"))?;
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let pointer = root.join("install-pointer/current.json");
-    let owner = root.to_owned();
-    let status = crate::install::with_fixture_discovery(
-        move || {
-            crate::install::read(&pointer, |signing, images| {
-                airk_ipc::install_reader::verify_i4_fixture_images(&owner, signing, images)
-                    .map_err(|error| ("installation_unverified".into(), error.to_string()))
-            })
-        },
-        || {
-            let mut io = crate::cli::Io {
-                stdin: &mut input,
-                stdout: &mut stdout,
-                stderr: &mut stderr,
-                full_responses: true,
-                read_attempt: None,
-                window: None,
-            };
-            crate::cli::run(
-                [
-                    "airk",
-                    "--service-runtime-dir",
-                    control.to_str().unwrap(),
-                    "--output",
-                    "json",
-                    "case",
-                    "run",
-                ]
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-                &mut io,
-            )
-        },
-    );
-    ensure!(
-        status == 0,
-        "case run refused: {}",
-        String::from_utf8_lossy(&stderr)
-    );
-    let receipt: Value = serde_json::from_slice(&stdout)?;
-    ensure!(
-        receipt["status"] == "recorded",
-        "case run did not return a recording"
-    );
-    std::fs::write(
-        root.join("tmp/role-case-run.json"),
-        serde_json::to_vec(&receipt)?,
-    )?;
-    Ok(())
-}
-
-pub(super) async fn pause_browser_claim_reply() -> anyhow::Result<()> {
-    let Some(directory) = std::env::var_os("AIRK_TEST_WB_CLAIM_BARRIER").map(PathBuf::from) else {
-        return Ok(());
-    };
-    let directory = directory.canonicalize()?;
-    anyhow::ensure!(directory.starts_with(std::env::temp_dir().canonicalize()?));
-    if !directory.join("armed").try_exists()? {
-        return Ok(());
-    }
-    std::fs::write(directory.join("held"), b"prepared")?;
-    tokio::time::timeout(airk_ipc::workbench::HELPER_FRAME_DEADLINE, async {
-        let mut probe = tokio::time::interval(Duration::from_millis(20));
-        while !directory.join("continue").try_exists()? {
-            probe.tick().await;
-        }
-        Ok::<(), anyhow::Error>(())
-    })
-    .await??;
-    Ok(())
-}
-
 #[test]
 #[ignore = "launched by the live Scope management fixture"]
 fn scope_owner_subprocess() -> anyhow::Result<()> {
-    use airk_core::service::{ControlMethod, ControlRequest, ControlResponse, PROTOCOL_VERSION};
-    use airk_ipc::{endpoint, workbench::HELPER_FRAME_DEADLINE};
-
-    let browser_root = std::env::var_os("AIRK_TEST_SCOPE_BROWSER_CONTROL").map(PathBuf::from);
-    #[cfg(debug_assertions)]
-    let recording_fixture = if browser_root.is_some()
-        && (std::env::var_os("AIRK_TEST_UI_PARITY_ROLE_TURNS").is_some()
-            || std::env::var_os("AIRK_TEST_SCOPE_RECORD_ACTIVITY").is_some())
-    {
-        use anyhow::Context;
-        let control = browser_root.as_ref().context("private fixture state")?;
-        let root = control.parent().context("private fixture install")?;
-        Some(airk_process::user_folders::select_i4_fixture_root(
-            root,
-            |root| {
-                let pointer = root.join("install-pointer/current.json");
-                let crate::install::Discovery::Verified(verified) =
-                    crate::install::read(&pointer, |signing, images| {
-                        airk_ipc::install_reader::verify_i4_fixture_images(root, signing, images)
-                            .map_err(|error| ("installation_unverified".into(), error.to_string()))
-                    })
-                else {
-                    anyhow::bail!("role fixture recording installation unverified");
-                };
-                anyhow::ensure!(
-                    verified.airkctl.canonicalize()? == std::env::current_exe()?.canonicalize()?
-                        && Path::new(&verified.record.locations.state).canonicalize()?
-                            == control.canonicalize()?,
-                    "recording needs its own installed fixture helper and state"
-                );
-                Ok(verified)
-            },
-        )?)
-    } else {
-        None
-    };
-    let channel = if browser_root.is_some() {
-        OwnerChannel::BrowserHelper
-    } else {
-        OwnerChannel::Fixture(OwnerKind::VscodePanel)
-    };
-    let mut host =
-        Host::with_channel(channel, &pending_packet_owner).map_err(anyhow::Error::msg)?;
+    let mut host = Host::with_channel(
+        OwnerChannel::Fixture(OwnerKind::VscodePanel),
+        &pending_packet_owner,
+    )
+    .map_err(anyhow::Error::msg)?;
     let scratch = tempfile::tempdir()?;
-    let graphical_root = browser_root
-        .clone()
-        .or_else(|| std::env::var_os("AIRK_TEST_SCOPE_EDITOR_CONTROL").map(PathBuf::from));
+    let graphical_root = std::env::var_os("AIRK_TEST_SCOPE_EDITOR_CONTROL").map(PathBuf::from);
     host.help_root = Some(
         graphical_root
             .clone()
@@ -3124,76 +2954,46 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
             Ok(launch)
         },
     };
-    let Some(root) = browser_root else {
-        #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
-        if std::env::var_os("AIRK_TEST_UI_EDITOR_RECORDING").is_some() {
-            use crate::workbench::broker::recording_fixture::PinnedFixture;
-            use anyhow::{Context, ensure};
-            let root = graphical_root
-                .as_deref()
-                .context("missing editor fixture state")?;
-            let fixture = PinnedFixture::admit(root)?;
-            let peer = matched_pipe_peer(
-                pipe_server(&std::io::stdin()),
-                pipe_server(&std::io::stderr()),
-            )
-            .context("editor recording needs one launcher for both pipes")?;
-            let owner = airk_process::client_owner::observe()?;
-            let handle = owner
-                .windows_launcher(peer)
-                .context("editor recording launcher is not the parent")?;
-            fixture.require_launcher(handle)?;
-            ensure!(!owner.exited(), "editor recording launcher is unavailable");
-            host.recording = Recorder::start_pinned_editor(host.owner_id, peer, fixture)
-                .map(Some)
-                .ok_or(RecordingRefusal::RecordingPeerUnverified);
-            ensure!(
-                serve(std::io::stdin(), std::io::stderr(), &mut host, || !owner
-                    .exited())
-                    == 0,
-                "installed editor recording owner failed"
-            );
-            return Ok(());
-        }
-        anyhow::ensure!(
-            std::env::var_os("AIRK_TEST_UI_PARITY_ROLE_TURNS").is_none()
-                && std::env::var_os("AIRK_TEST_SCOPE_RECORD_ACTIVITY").is_none(),
-            "private recording state required"
-        );
-        assert_eq!(
-            serve(std::io::stdin(), std::io::stderr(), &mut host, || true),
-            0
+    #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
+    if std::env::var_os("AIRK_TEST_UI_EDITOR_RECORDING").is_some() {
+        use crate::workbench::broker::recording_fixture::PinnedFixture;
+        use anyhow::{Context, ensure};
+        let root = graphical_root
+            .as_deref()
+            .context("missing editor fixture state")?;
+        let fixture = PinnedFixture::admit(root)?;
+        let peer = matched_pipe_peer(
+            pipe_server(&std::io::stdin()),
+            pipe_server(&std::io::stderr()),
+        )
+        .context("editor recording needs one launcher for both pipes")?;
+        let owner = airk_process::client_owner::observe()?;
+        let handle = owner
+            .windows_launcher(peer)
+            .context("editor recording launcher is not the parent")?;
+        fixture.require_launcher(handle)?;
+        ensure!(!owner.exited(), "editor recording launcher is unavailable");
+        host.recording = Recorder::start_pinned_editor(host.owner_id, peer, fixture)
+            .map(Some)
+            .ok_or(RecordingRefusal::RecordingPeerUnverified);
+        ensure!(
+            serve(std::io::stdin(), std::io::stderr(), &mut host, || !owner
+                .exited())
+                == 0,
+            "installed editor recording owner failed"
         );
         return Ok(());
-    };
-    let project = std::env::var("AIRK_TEST_SCOPE_BROWSER_PROJECT")?.parse()?;
-    let working_directory = std::env::var("AIRK_TEST_SCOPE_BROWSER_FOLDER")?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(async {
-        let health = airk_ipc::control::request_once(&root, ControlMethod::Health, env!("CARGO_PKG_VERSION"), None).await?;
-        let ControlResponse::Health { observation } = health else { anyhow::bail!("fixture health refused") };
-        host.permission_instance = Some(observation.instance);
-        let address = endpoint::endpoint(&root, "control")?;
-        let mut stream = endpoint::connect(&address).await?;
-        endpoint::write_message(&mut stream, &ControlRequest {
-            protocol: PROTOCOL_VERSION,
-            expected_instance: Some(observation.instance),
-            method: ControlMethod::WorkbenchRegisterHelper { project: Some(project), working_directory, owner_id: host.owner_id },
-        }, HELPER_FRAME_DEADLINE).await?;
-        let response: Option<ControlResponse> = endpoint::read_message(&mut stream, HELPER_FRAME_DEADLINE).await?;
-        anyhow::ensure!(matches!(response, Some(ControlResponse::WorkbenchHelperRegistered { project: bound, .. }) if bound == project), "fixture registration refused");
-        #[cfg(debug_assertions)]
-        if let Some(installed) = recording_fixture {
-            host.recording = Recorder::start_browser_fixture(host.owner_id, root.clone(), observation.instance, installed)
-                .map(Some).ok_or(RecordingRefusal::RecordingPeerUnverified);
-        }
-        super::browser::serve(stream, host, || true, || {
-            eprintln!("scope-browser-helper-ready");
-            Ok(())
-        }).await
-    })
+    }
+    anyhow::ensure!(
+        std::env::var_os("AIRK_TEST_UI_PARITY_ROLE_TURNS").is_none()
+            && std::env::var_os("AIRK_TEST_SCOPE_RECORD_ACTIVITY").is_none(),
+        "private recording state required"
+    );
+    assert_eq!(
+        serve(std::io::stdin(), std::io::stderr(), &mut host, || true),
+        0
+    );
+    Ok(())
 }
 
 #[test]

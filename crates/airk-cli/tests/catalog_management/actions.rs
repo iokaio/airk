@@ -18,6 +18,15 @@ fn assert_index_name_refusal(status: u16, envelope: &Value, native: &Value) {
     assert_eq!(&envelope["error"]["native"], native, "{envelope}");
 }
 
+fn assert_index_name_refused_by_cli(output: &std::process::Output, native: &Value) -> Result<()> {
+    let (exit, error, data) = common::ctl::error(output)?;
+    assert_eq!(exit, 1, "{error}");
+    assert_eq!(error["code"], "index_name_conflict", "{error}");
+    assert_eq!(error["retryable"], false, "{error}");
+    assert_eq!(&data, native, "the refusal lost its native document");
+    Ok(())
+}
+
 // I3 public projection removes only the original native request keys and their
 // adjacent callers. Keep every other field, including opaque job extensions.
 fn source_public(mut raw: Value) -> Result<Value> {
@@ -156,8 +165,8 @@ impl Catalog<'_> {
 
     pub(super) fn before_setup(&mut self, root: &Path) -> Result<()> {
         let path = root.to_str().context("fixture path")?;
-        // Use the named owner command for folder browsing. The generic metadata
-        // relay deliberately refuses this filesystem capability.
+        // Only Admin and the editor browse the disk. The generic metadata relay
+        // deliberately refuses this filesystem capability.
         for index in 0..=airk_core::folder_browse::MAX_FOLDER_ENTRIES {
             std::fs::create_dir(root.join(format!("page-{index:03}")))?;
         }
@@ -166,17 +175,11 @@ impl Catalog<'_> {
         let mut pages = 0;
         loop {
             let mut input = json!({"folder_browse":{"path":path}});
-            let mut args = vec!["folders", path];
             if let Some(cursor) = &after {
                 input["folder_browse"]["after"] = json!(cursor);
-                args.extend(["--after", cursor]);
             }
             let (status, envelope) = self.both("files.browse", &input)?;
-            let (code, named) = self.cli(&args, &Value::Null)?;
-            ensure!(
-                status == 200 && code == 0 && named == [envelope["result"].clone()],
-                "folder CLI and Admin listings differ"
-            );
+            ensure!(status == 200, "folder listing: {envelope}");
             let listing: airk_core::folder_browse::FolderListing =
                 serde_json::from_value(envelope["result"]["listing"].clone())?;
             for entry in listing.entries {
@@ -240,11 +243,11 @@ impl Catalog<'_> {
         );
         let id = current["index_id"].as_str().context("created index id")?;
         let result = self.compare_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
-        let (code, show) = self.cli(&["library", "show", "--index", id], &Value::Null)?;
+        let created = &result["detail"]["item"]["value"];
+        let shown = self.service.ask(&["folder", "show", id])?;
         ensure!(
-            code == 0
-                && show == [result]
-                && show[0]["detail"]["item"]["value"]["name"] == selection["name"]
+            shown["folder"]["index"] == *created && created["name"] == selection["name"],
+            "folder show and the catalog differ: {shown} {created}"
         );
         let revision = self.revision()?;
         let expected = json!({"status":"catalog_index_name_conflict",
@@ -264,22 +267,16 @@ impl Catalog<'_> {
                 &json!({"catalog_index_setup_draft":{"selection":duplicate}}),
             )?;
             assert_index_name_refusal(status, &refusal, &expected);
-            let (code, responses) = self.cli(
-                &[
-                    "--root",
-                    duplicate_root.path().to_str().unwrap(),
-                    "--data-dir",
-                    duplicate_data.to_str().unwrap(),
-                    "library",
-                    "setup",
-                    "--name",
-                    name,
-                    "--apply",
-                ],
-                &Value::Null,
-            )?;
-            assert_eq!(code, airkctl::contract::ExitClass::Refused.code());
-            assert_eq!(responses.as_slice(), std::slice::from_ref(&expected));
+            let output = self
+                .service
+                .cli()
+                .args(["folder", "add"])
+                .arg(duplicate_root.path())
+                .arg("--storage")
+                .arg(&duplicate_data)
+                .args(["--name", name, "--watch", "off", "--preview", "--json"])
+                .output()?;
+            assert_index_name_refused_by_cli(&output, &expected)?;
         }
         let indexes = self.http_ok(
             "catalog.page",
@@ -300,19 +297,13 @@ impl Catalog<'_> {
                         "expected_definition_revision":other["definition_revision"],"name":"NEW MANAGEMENT INDEX"}}}});
         let (status, refusal) = self.both("catalog.preview", &rename)?;
         assert_index_name_refusal(status, &refusal, &expected);
-        let (code, responses) = self.cli(
-            &[
-                "library",
-                "rename",
-                "--index",
-                other_id,
-                "--name",
-                "NEW MANAGEMENT INDEX",
-            ],
-            &Value::Null,
-        )?;
-        assert_eq!(code, airkctl::contract::ExitClass::Refused.code());
-        assert_eq!(responses, [expected]);
+        let output = self
+            .service
+            .cli()
+            .args(["folder", "edit", other_id])
+            .args(["--rename", "NEW MANAGEMENT INDEX", "--preview", "--json"])
+            .output()?;
+        assert_index_name_refused_by_cli(&output, &expected)?;
 
         assert_eq!(self.revision()?, revision);
         assert!(!duplicate_data.exists());
@@ -365,18 +356,11 @@ impl Catalog<'_> {
         let id = service.reviewed_scope().index_id;
         // Prevent a scheduled folder watch from starting background indexing
         // between the source review and apply. The manual source jobs still run.
-        let binding = service.project.binding.to_string();
-        let (code, watch) = self.cli(
-            &["--service-project", &binding, "index", "watch", "off"],
-            &Value::Null,
-        )?;
-        ensure!(
-            code == 0 && watch.len() == 1 && watch[0]["status"] != "failure",
-            "disable fixture watch before changing source roots: exit={code}, {watch:?}"
-        );
+        service.watch_off()?;
         let detail = self.compare_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
         ensure!(
-            detail["detail"]["item"]["value"]["backing"]["binding"] == binding,
+            detail["detail"]["item"]["value"]["backing"]["binding"]
+                == service.project.binding.to_string(),
             "catalog source target differs from native project"
         );
         let name = &detail["detail"]["item"]["value"]["name"];

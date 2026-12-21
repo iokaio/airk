@@ -5,6 +5,7 @@ use airk_core::agent_assist::hook::{
 };
 use airk_core::service::{ControlMethod, ControlResponse};
 use anyhow::{Context, Result};
+use serde_json::json;
 use std::{fs, path::Path};
 mod common;
 
@@ -94,8 +95,6 @@ fn check_indexed_result_transports(service: &common::Service) -> Result<()> {
     }
     session.close()?;
 
-    let index = service.reviewed_scope().index_id.to_string();
-    let control = service.control.to_str().context("fixture control path")?;
     for (name, source, arguments) in [
         (
             "search_passages",
@@ -108,28 +107,7 @@ fn check_indexed_result_transports(service: &common::Service) -> Result<()> {
             json!({"path":path,"start_line":1,"end_line":2}),
         ),
     ] {
-        let args = arguments.to_string();
-        let mut ctl = common::ctl::Ctl::new();
-        ctl.args([
-            "--service-runtime-dir",
-            control,
-            "--output",
-            "json",
-            "tools",
-            "call",
-            name,
-            "--index",
-            &index,
-            "--args",
-            &args,
-        ]);
-        let output = common::read_retry::output(&mut ctl)?;
-        anyhow::ensure!(
-            output.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let response = serde_json::from_slice(&output.stdout)?;
+        let response = service.open_tool(name, arguments)?;
         let projected = project_indexed_result(name, &response)
             .with_context(|| format!("{name} supplied no complete ranges: {response}"))?;
         assert_eq!(projected.source, source);
@@ -238,7 +216,7 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
         matches!(refused, ControlResponse::Failure { code } if code == "service_instance_changed")
     );
 
-    common::call(root.path(), state.path(), "default", &["index"])?;
+    service.index()?;
     let edited = format!("{cwd}/src/App/Widget.cs");
 
     for source in [
@@ -409,34 +387,19 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
         "tools.coveringTests.enabled",
         true,
     ))?;
-    let tests = common::call(
-        root.path(),
-        state.path(),
-        "default",
-        &["tests", "src/App/Widget.cs"],
-    )?;
+    let tests = service.read_tool("airk_covering_tests", json!({"path":"src/App/Widget.cs"}))?;
     let tests = schema_of(&tests, "airk.agent.tests/1")?;
     assert_eq!(
         tests["links"][0]["path"], "tests/App.Tests/WidgetTests.cs",
         "{tests}"
     );
-    let found = common::call(
-        root.path(),
-        state.path(),
-        "default",
-        &["find", "WidgetBuilder"],
-    )?;
+    let found = service.read_tool("airk_find_code", json!({"query":"WidgetBuilder"}))?;
     let found = schema_of(&found, "airk.agent.find/2")?;
     let first = &found["result"]["output"]["results"][0];
     assert_eq!(first["path"], "src/App/Widget.cs", "{found}");
     assert_eq!(first["hit"], "definition", "{found}");
     check_indexed_result_transports(&service)?;
-    let related = common::call(
-        root.path(),
-        state.path(),
-        "default",
-        &["related", "WidgetBuilder"],
-    )?;
+    let related = service.read_tool("airk_related_code", json!({"target":"WidgetBuilder"}))?;
     let related = schema_of(&related, "airk.agent.related/1")?;
     assert_eq!(related["target"]["path"], "src/App/Widget.cs", "{related}");
     common::block_on(common::set_agent_tool(
@@ -444,12 +407,7 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
         "tools.map.enabled",
         true,
     ))?;
-    let map = common::call(
-        root.path(),
-        state.path(),
-        "default",
-        &["map", "--focus", "testing"],
-    )?;
+    let map = service.read_tool("airk_session_map", json!({"focus":"testing"}))?;
     let map = schema_of(&map, "airk.agent.map/1")?;
     assert_eq!(map["focus"], "testing", "{map}");
     assert!(
@@ -486,7 +444,7 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
         "pub fn reopens() -> bool { true }\n",
     )?;
     let service = common::Service::reviewed(root.path(), state.path(), "default");
-    common::call(root.path(), state.path(), "default", &["index"])?;
+    service.index()?;
     let cwd = folder(root.path())?;
     assert_hook_refused(service.request(ControlMethod::AgentHookCapabilities {}));
     let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
@@ -758,7 +716,7 @@ version = "0.12.28"
 "#,
     )?;
     let service = common::Service::reviewed(root.path(), state.path(), "default");
-    common::call(root.path(), state.path(), "default", &["index"])?;
+    service.index()?;
     let ControlResponse::AgentSettings { document } =
         service.request(ControlMethod::AgentSettings {
             section: String::new(),

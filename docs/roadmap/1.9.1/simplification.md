@@ -1059,8 +1059,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-158 | T1 | Project selection, paging, membership, coverage at entry | **Keep.** A short coverage warning on entry; per-index readiness, errors and retry in Details. | The user knows what the session can read. 1.9.1 #19 adds feedback for an invalid entry and lets Enter open a typed number. | [project.rs:83](../../../crates/airkctl/src/cli/workbench/chat/live/project.rs#L83) · [project.rs:100](../../../crates/airkctl/src/cli/workbench/chat/live/project.rs#L100) |
-| S-159 | T1 | Raw project identifiers on each row | **Move.** To Details, unless two projects share a name. Row numbers stay: they are how a row is picked. | Rows read as names. Operators can still get the identifier. | [project.rs:129](../../../crates/airkctl/src/cli/workbench/chat/live/project.rs#L129) |
+| S-158 | T1 | Project selection, paging, membership, coverage at entry | **Keep.** A short coverage warning on entry; per-index readiness, errors and retry in Details. | The user knows what the session can read. 1.9.1 #19 adds feedback for an invalid entry and lets Enter open a typed number. | [project.rs:83](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/project.rs#L83) · [project.rs:100](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/project.rs#L100) |
+| S-159 | T1 | Raw project identifiers on each row | **Move.** To Details, unless two projects share a name. Row numbers stay: they are how a row is picked. | Rows read as names. Operators can still get the identifier. | [project.rs:129](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/project.rs#L129) |
 
 **Proposed first view.** Choose project → name and coverage → Enter to open.
 
@@ -1074,9 +1074,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-160 | T2 | Header strip "[Search]   Chat   Sub-agents   Records   Help" | **Merge.** One plain label, "[Project] / [view]". F1 and typed commands move between views. | No control that looks clickable and is not. 1.9.1 #19 recommends making the strip navigable with Tab instead; owner decision D-08. | [layout.rs:243](../../../crates/airkctl/src/cli/workbench/chat/live/terminal/layout.rs#L243) |
-| S-161 | T2 | Footer of six function keys | **Show only when relevant.** Show the keys that fit the current focus, plus "F1 Actions" and exit. Show "F8 Stop" only when something can be stopped. Keep paging and the plain rendering. | A shorter footer that is always true. 1.9.1 #19 proposes one fixed four-item footer; either works if it is short. | [layout.rs:83](../../../crates/airkctl/src/cli/workbench/chat/live/terminal/layout.rs#L83) |
-| S-162 | T2 | Preview, then explicit Send confirmation; paste protection | **Keep.** Show what Enter and F2 will do wherever input is accepted. | A pasted line never sends. 1.9.1 #19 lets Enter run a typed slash command and keeps the protection for pasted text. | [live.rs:736](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L736) · [live.rs:744](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L744) |
+| S-160 | T2 | Header strip "[Search]   Chat   Sub-agents   Records   Help" | **Merge.** One plain label, "[Project] / [view]". F1 and typed commands move between views. | No control that looks clickable and is not. 1.9.1 #19 recommends making the strip navigable with Tab instead; owner decision D-08. | [layout.rs:243](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/terminal/layout.rs#L243) |
+| S-161 | T2 | Footer of six function keys | **Show only when relevant.** Show the keys that fit the current focus, plus "F1 Actions" and exit. Show "F8 Stop" only when something can be stopped. Keep paging and the plain rendering. | A shorter footer that is always true. 1.9.1 #19 proposes one fixed four-item footer; either works if it is short. | [layout.rs:83](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/terminal/layout.rs#L83) |
+| S-162 | T2 | Preview, then explicit Send confirmation; paste protection | **Keep.** Show what Enter and F2 will do wherever input is accepted. | A pasted line never sends. 1.9.1 #19 lets Enter run a typed slash command and keeps the protection for pasted text. | [live.rs:736](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L736) · [live.rs:744](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L744) |
 
 **Proposed first view.** "[Project] / Search" → current result → focused input → what Enter does, "F1 Actions", "F10 Exit".
 
@@ -1090,9 +1090,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-163 | T3 | The two extra "/context list" rows | **Remove.** | No command is lost. | [live.rs:143](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L143) · [draft.rs:14](../../../crates/airkctl/src/cli/workbench/chat/draft.rs#L14) |
-| S-164 | T3 | Flat list of 59 rows | **Merge.** Four task groups: Search, Draft and send, Records, Help. One row per distinct staged command. An "All commands" entry and the filter reach every advertised verb. | A beginner sees about a dozen tasks. 1.9.1 #19 wants every draft option listed in the palette; list them under "All commands". | [views.rs:1210](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1210) · [live.rs:137](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L137) |
-| S-165 | T3 | Permission answers, sub-agent controls, index set-up, witnessed-case actions | **Show only when relevant.** List each when its prerequisite exists. Typing the command still works and explains what is missing. | The list reflects what can be done now. | [live.rs:101](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L101) |
+| S-163 | T3 | The two extra "/context list" rows | **Remove.** | No command is lost. | [live.rs:143](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L143) · [draft.rs:14](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/draft.rs#L14) |
+| S-164 | T3 | Flat list of 59 rows | **Merge.** Four task groups: Search, Draft and send, Records, Help. One row per distinct staged command. An "All commands" entry and the filter reach every advertised verb. | A beginner sees about a dozen tasks. 1.9.1 #19 wants every draft option listed in the palette; list them under "All commands". | [views.rs:1210](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/views.rs#L1210) · [live.rs:137](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L137) |
+| S-165 | T3 | Permission answers, sub-agent controls, index set-up, witnessed-case actions | **Show only when relevant.** List each when its prerequisite exists. Typing the command still works and explains what is missing. | The list reflects what can be done now. | [live.rs:101](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L101) |
 
 **Proposed first view.** "F1 Actions" → filter or choose a group → task → staged with its required arguments.
 
@@ -1106,8 +1106,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-166 | T4 | Result list, selected source, complete native output, `/export` | **Keep.** Keep original locations, revisions, member coverage, limits, continuation and retry. Describe test candidates as candidates. | The terminal already has the one list the graphical hosts need. | [views.rs:1242](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1242) |
-| S-167 | T4 | `/more`, `/evidence add`, `/index-setup` | **Show only when relevant.** Offer each on the result when it applies. Specialist reads stay under F1 and as typed commands. | The next step is shown where the result is. | [live.rs:82](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L82) |
+| S-166 | T4 | Result list, selected source, complete native output, `/export` | **Keep.** Keep original locations, revisions, member coverage, limits, continuation and retry. Describe test candidates as candidates. | The terminal already has the one list the graphical hosts need. | [views.rs:1242](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/views.rs#L1242) |
+| S-167 | T4 | `/more`, `/evidence add`, `/index-setup` | **Show only when relevant.** Offer each on the result when it applies. Specialist reads stay under F1 and as typed commands. | The next step is shown where the result is. | [live.rs:82](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L82) |
 
 **Proposed first view.** Query → passage list, marked partial if so → open passage → attach, Details.
 
@@ -1121,9 +1121,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-168 | T5 | `/evidence` and `/context` vocabulary | **Merge.** One word for attached material, the same word the graphical hosts use. Keep both commands as aliases. The first draft proposed "Attachments", a third word; 1.9.1 #7 renames the graphical control to "evidence". | One name across three hosts. Owner decision D-12. | [views.rs:1305](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1305) |
-| S-169 | T5 | Prompt, agent and destination, effective write permission, admission, billing uncertainty, warnings, omissions, explicit send | **Keep.** Exact payload, history, original provenance and failure detail stay available. | The send decision is informed. | [views.rs:1407](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1407) · [live.rs:804](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L804) |
-| S-170 | T5 | `/skill` administration and the JSON forms of `/context add`, `/history add`, `/skill set` | **Move.** Under "All commands" (S-164). | Everyday draft tasks come first; the exact verbs still work. | [draft.rs:14](../../../crates/airkctl/src/cli/workbench/chat/draft.rs#L14) |
+| S-168 | T5 | `/evidence` and `/context` vocabulary | **Merge.** One word for attached material, the same word the graphical hosts use. Keep both commands as aliases. The first draft proposed "Attachments", a third word; 1.9.1 #7 renames the graphical control to "evidence". | One name across three hosts. Owner decision D-12. | [views.rs:1305](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/views.rs#L1305) |
+| S-169 | T5 | Prompt, agent and destination, effective write permission, admission, billing uncertainty, warnings, omissions, explicit send | **Keep.** Exact payload, history, original provenance and failure detail stay available. | The send decision is informed. | [views.rs:1407](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/views.rs#L1407) · [live.rs:804](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L804) |
+| S-170 | T5 | `/skill` administration and the JSON forms of `/context add`, `/history add`, `/skill set` | **Move.** Under "All commands" (S-164). | Everyday draft tasks come first; the exact verbs still work. | [draft.rs:14](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/draft.rs#L14) |
 
 **Proposed first view.** Draft → agent, folder, permission → preview of prompt, attachments and omissions → confirm send.
 
@@ -1137,9 +1137,9 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-171 | T6 | Permission answers, stop targets, sub-agent admission | **Show only when relevant.** Answers when a request is pending; stop targets while something runs; admission only for an agent that supports it. An unavailable capability keeps its reason in Details. | Nothing idle looks actionable. | [views.rs:1120](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1120) · [views.rs:1162](../../../crates/airkctl/src/cli/workbench/chat/live/views.rs#L1162) |
-| S-172 | T6 | `/activity`, `/turn-activity`, `/trail` | **Merge.** One "Activity" task with live and recorded views. Keep the three commands, the source and time of each event, recording gaps and continuation. | One name for "what happened", matching the graphical Activity (S-091). | [live.rs:111](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L111) |
-| S-173 | T6 | Full access acknowledgement; exact target for Stop | **Keep.** Keep availability, sign-in and a pending choice distinguishable. | The risky steps stay explicit. | [live.rs:116](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L116) |
+| S-171 | T6 | Permission answers, stop targets, sub-agent admission | **Show only when relevant.** Answers when a request is pending; stop targets while something runs; admission only for an agent that supports it. An unavailable capability keeps its reason in Details. | Nothing idle looks actionable. | [views.rs:1120](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/views.rs#L1120) · [views.rs:1162](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/views.rs#L1162) |
+| S-172 | T6 | `/activity`, `/turn-activity`, `/trail` | **Merge.** One "Activity" task with live and recorded views. Keep the three commands, the source and time of each event, recording gaps and continuation. | One name for "what happened", matching the graphical Activity (S-091). | [live.rs:111](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L111) |
+| S-173 | T6 | Full access acknowledgement; exact target for Stop | **Keep.** Keep availability, sign-in and a pending choice distinguishable. | The risky steps stay explicit. | [live.rs:116](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L116) |
 
 **Proposed first view.** Agent and effective permission → the urgent request or active run → Details, stop a named target.
 
@@ -1153,8 +1153,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-174 | T7 | `/records`, `/record <number>`, reopening a decision | **Merge.** One "Records" task: a list and a type choice. Keep every record class, unavailable and omitted items, and paging. Recorded activity stays under Activity (S-172); the first draft placed it in both. | One starting point for saved items. | [live.rs:106](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L106) |
-| S-175 | T7 | `/transfer` | **Show only when relevant.** Offer it on the selected type or record, then choose export or import and preview. Keep destination, format, omitted references and the reviewed confirmation. | Transfer starts from a record. Cost: one more step for bulk transfers. | [transfer.rs:461](../../../crates/airkctl/src/cli/workbench/chat/live/transfer.rs#L461) |
+| S-174 | T7 | `/records`, `/record <number>`, reopening a decision | **Merge.** One "Records" task: a list and a type choice. Keep every record class, unavailable and omitted items, and paging. Recorded activity stays under Activity (S-172); the first draft placed it in both. | One starting point for saved items. | [live.rs:106](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L106) |
+| S-175 | T7 | `/transfer` | **Show only when relevant.** Offer it on the selected type or record, then choose export or import and preview. Keep destination, format, omitted references and the reviewed confirmation. | Transfer starts from a record. Cost: one more step for bulk transfers. | [transfer.rs:461](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/transfer.rs#L461) |
 
 **Proposed first view.** Records → type and item → read details → export or import.
 
@@ -1168,8 +1168,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-176 | T8 | `/worksheet`, `/review`, `/case` | **Move.** To a "Review" group under "All commands", and offer each on a record that qualifies. The verbs, saved decisions and receipts are unchanged. | Eleven rows leave the default list. | [live.rs:122](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L122) · [live.rs:128](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L128) |
-| S-177 | T8 | Explicit save and accept; independent expectations; qualification failures | **Keep.** A worksheet that passes is a check of output, not proof of the program. | A decision records only what was checked. | [cases.rs:350](../../../crates/airkctl/src/cli/workbench/chat/live/cases.rs#L350) · [decisions.rs:245](../../../crates/airkctl/src/cli/workbench/chat/live/decisions.rs#L245) |
+| S-176 | T8 | `/worksheet`, `/review`, `/case` | **Move.** To a "Review" group under "All commands", and offer each on a record that qualifies. The verbs, saved decisions and receipts are unchanged. | Eleven rows leave the default list. | [live.rs:122](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L122) · [live.rs:128](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L128) |
+| S-177 | T8 | Explicit save and accept; independent expectations; qualification failures | **Keep.** A worksheet that passes is a check of output, not proof of the program. | A decision records only what was checked. | [cases.rs:350](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/cases.rs#L350) · [decisions.rs:245](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/decisions.rs#L245) |
 
 **Proposed first view.** Record or evidence → the review that applies → checks and gaps → confirm the outcome.
 
@@ -1183,8 +1183,8 @@ Where each of the 19 entries goes:
 
 | ID | Screen | Control or feature | Recommendation | User value or loss | Files |
 | --- | --- | --- | --- | --- | --- |
-| S-178 | T9 | `/help` with paging; review before a model send; confirmation before a public issue | **Keep.** | Offline Help comes first, and nothing is sent unreviewed. | [help.rs:143](../../../crates/airkctl/src/cli/workbench/chat/live/help.rs#L143) · [help.rs:195](../../../crates/airkctl/src/cli/workbench/chat/live/help.rs#L195) |
-| S-179 | T9 | `/help-chat`, `/feedback` | **Show only when relevant.** Offer Help chat after a Help search or article, and feedback as a secondary action. | The offline guide gets the first line; both routes stay. | [live.rs:118](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L118) |
+| S-178 | T9 | `/help` with paging; review before a model send; confirmation before a public issue | **Keep.** | Offline Help comes first, and nothing is sent unreviewed. | [help.rs:143](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/help.rs#L143) · [help.rs:195](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/help.rs#L195) |
+| S-179 | T9 | `/help-chat`, `/feedback` | **Show only when relevant.** Offer Help chat after a Help search or article, and feedback as a secondary action. | The offline guide gets the first line; both routes stay. | [live.rs:118](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L118) |
 
 **Proposed first view.** Help question → guide title and section → next, ask in Help chat, feedback.
 
@@ -1207,7 +1207,7 @@ Where each of the 19 entries goes:
 
 ### Terminal command catalogue
 
-These are the commands the 1.9.0 console advertises, checked against the source. A numbered argument selects an entry from the page on screen. The palette shows the first 36 verbs as 53 rows and the last four as six rows ([T3](#t3)). [live.rs:80](../../../crates/airkctl/src/cli/workbench/chat/live.rs#L80) · [draft.rs:14](../../../crates/airkctl/src/cli/workbench/chat/draft.rs#L14)
+These are the commands the 1.9.0 console advertises, checked against the source. A numbered argument selects an entry from the page on screen. The palette shows the first 36 verbs as 53 rows and the last four as six rows ([T3](#t3)). [live.rs:80](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs#L80) · [draft.rs:14](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/draft.rs#L14)
 
 | Verb | Syntax in the console | Purpose | Layout |
 | --- | --- | --- | --- |

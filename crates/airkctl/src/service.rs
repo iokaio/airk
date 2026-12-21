@@ -70,6 +70,35 @@ pub(crate) fn request_fenced_until<'a>(
         .map_err(request_error)
 }
 
+/// How often a relayed read looks for its cancellation.
+const CANCELLATION_POLL: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// Send one evidence read, or return `None` once `cancelled` holds. Dropping
+/// the exchange closes its connection, and the service ends the read.
+pub(crate) fn request_cancellable<'a>(
+    runtime_dir: impl Into<Target<'a>>,
+    method: ControlMethod,
+    version: &str,
+    expected_instance: Option<Incarnation>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<ControlResponse>, ErrorLine> {
+    let Target { root, instance } = runtime_dir.into();
+    let expected_instance = instance.or(expected_instance);
+    request_runtime()?.block_on(async {
+        let exchange = airk_ipc::control::request_once(root, method, version, expected_instance);
+        tokio::pin!(exchange);
+        loop {
+            if cancelled() {
+                return Ok(None);
+            }
+            tokio::select! {
+                reply = &mut exchange => return reply.map(Some).map_err(request_error),
+                () = tokio::time::sleep(CANCELLATION_POLL) => {}
+            }
+        }
+    })
+}
+
 /// Where one command sends its requests: a control folder and, when the
 /// command chose the installed service, the one instance it may talk to.
 #[derive(Clone, Copy, Debug)]
@@ -127,7 +156,7 @@ impl ServiceControl {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub(crate) fn instance(&self) -> Option<Incarnation> {
         self.instance
     }

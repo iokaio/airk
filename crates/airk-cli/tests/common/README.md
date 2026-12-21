@@ -15,8 +15,8 @@ Run `python scripts/dev/generate-registry-settlements.py --write` after
 changing the match. Python tests check the generated table and compare its
 method names with the wire enum in `airk-core`. Keep the match arms in the
 simple grouped variant form that the generator reads. Payload-dependent
-methods use the native pipe and cannot be settled by the Python CLI metadata
-relay.
+methods use the native pipe and cannot be settled by the Python fixture's
+`airk service rpc` relay.
 
 ## Windows I4 foreground fixture
 
@@ -43,7 +43,7 @@ The Windows reviewed-service fixture uses the same I4 record and foreground
 owner. It requires an absolute `AIRK_ISOLATED_FIXTURE_CLIENT` and verifies the
 private pointer, record and control directory. It initializes an empty catalog
 before foreground start and creates the Index through the running owner. Its
-Admin CLI and I2 consumers install fixture discovery before dispatch, including
+CLI and I2 consumers install fixture discovery before dispatch, including
 catalog management and its isolated retained-sample pipe. When a
 test needs offline access, the owner stops the exact instance and verifies its
 job and lease before the callback. Restart uses the same private installation.

@@ -50,12 +50,20 @@ pub fn classify(envelope: &Value) -> Option<Retry> {
     } else if let Some("publication_busy" | "selection_busy") =
         hint.pointer("/error/code").and_then(Value::as_str)
     {
-        // Find and Read refuse a busy storage in their own typed error.
-        let error = &hint["error"];
-        if hint.as_object()?.len() != 1 || error["retryable"] != true {
+        // Find and Read refuse a busy storage in their own typed error: the
+        // whole error, and nothing beside it.
+        let [error] = hint
+            .as_object()?
+            .values()
+            .collect::<Vec<_>>()
+            .try_into()
+            .ok()?;
+        let error: airk_core::evidence_read::EvidenceReadError =
+            serde_json::from_value(Value::clone(error)).ok()?;
+        if !error.retryable {
             return None;
         }
-        (error["retry_after_ms"].as_u64()?, false, true)
+        (error.retry_after_ms?, false, true)
     } else {
         let error = hint.get("error")?;
         let fresh = match error.get("code")?.as_str()? {
@@ -191,6 +199,8 @@ fn evidence_read_tool(name: &str) -> bool {
             | "airk_search"
             | "airk_list_files"
             | "airk_read_file"
+            | "airk_find_code"
+            | "airk_related_code"
             | "airk_file_info"
             | "airk_symbols"
             | "airk_code_facts"
@@ -303,71 +313,6 @@ pub fn classify_for_selection(
     })
 }
 
-pub fn original_cli_arguments<C: Invocation + ?Sized>(command: &C) -> Option<Map<String, Value>> {
-    let values = command.invocation_args();
-    match values
-        .iter()
-        .position(|value| value.to_str() == Some("--args"))
-    {
-        Some(offset) => serde_json::from_str(values.get(offset + 1)?.to_str()?).ok(),
-        None => Some(Map::new()),
-    }
-}
-
-/// A window-routed `tools call` evidence read (the session route of
-/// `common::ctl::Ctl::window`) with no explicit selector of its own.
-fn window_evidence_read<C: Invocation + ?Sized>(command: &C) -> bool {
-    let Some(arguments) = command
-        .invocation_args()
-        .into_iter()
-        .map(|value| value.to_str())
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
-    let mut offset = 0;
-    let mut runtime = false;
-    while offset < arguments.len() && arguments[offset] != "tools" {
-        if arguments[offset] != "--service-runtime-dir" || runtime {
-            return false;
-        }
-        runtime = true;
-        offset += 1;
-        if arguments.get(offset).is_none_or(|value| value.is_empty()) {
-            return false;
-        }
-        offset += 1;
-    }
-    let Some(suffix) = arguments.get(offset..) else {
-        return false;
-    };
-    if suffix.len() != 3 && suffix.len() != 5 {
-        return false;
-    }
-    if suffix[0] != "tools" || suffix[1] != "call" || !evidence_read_tool(suffix[2]) {
-        return false;
-    }
-    suffix.len() == 3
-        || (suffix[3] == "--args"
-            && serde_json::from_str::<Value>(suffix[4]).is_ok_and(|value| value.is_object()))
-}
-
-pub fn from_output(output: &std::process::Output, deadline: Instant) -> Option<Retry> {
-    // Tool rejection exits 1. A killed or otherwise failed process is not a reply.
-    if !output.status.success() && output.status.code() != Some(1) {
-        return None;
-    }
-    serde_json::from_slice::<Value>(&output.stdout)
-        .ok()
-        .and_then(|value| {
-            if combined_body(&value).is_some() {
-                None
-            } else {
-                within(&value, deadline)
-            }
-        })
-}
-
 /// One CLI invocation a deadline-bounded read can repeat unchanged: a child
 /// process (`std::process::Command`) or, for the split's `airk` reads, the
 /// in-process `common::ctl::Ctl` (which implements this trait in its module).
@@ -376,16 +321,6 @@ pub trait Invocation {
     fn invocation_args(&self) -> Vec<&std::ffi::OsStr>;
     /// One run that gives up at `deadline` (`ErrorKind::TimedOut`).
     fn run_until(&self, deadline: Instant) -> std::io::Result<std::process::Output>;
-    /// The public selection and grant observation of the window a
-    /// session-routed read uses (in-process `airk` only).
-    fn window_scope(
-        &self,
-    ) -> Option<(
-        airk_core::service::WindowScopeSelection,
-        airk_core::scoped_reads::ScopeSelectionObservation,
-    )> {
-        None
-    }
 }
 
 impl Invocation for std::process::Command {
@@ -397,169 +332,105 @@ impl Invocation for std::process::Command {
     }
 }
 
-pub fn output<C: Invocation + ?Sized>(command: &mut C) -> std::io::Result<std::process::Output> {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    output_until(command, deadline)
+/// Run one public `airk` command that only reads, and repeat it while its
+/// `airk.cli/1` document says the refusal is retryable. Repeating is safe
+/// because the command changes nothing, and [`replay_safe`] refuses a command
+/// that could. The last output is returned unchanged, so the caller still sees
+/// a refusal that outlives the deadline.
+pub fn public_read<C: Invocation + ?Sized>(command: &C) -> std::io::Result<std::process::Output> {
+    public_read_until(
+        command,
+        Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(60)),
+    )
 }
 
-pub fn output_until<C: Invocation + ?Sized>(
-    command: &mut C,
+pub fn public_read_until<C: Invocation + ?Sized>(
+    command: &C,
     deadline: Instant,
 ) -> std::io::Result<std::process::Output> {
-    output_with_retry(command, deadline, false)
-}
-
-/// An observation can ask again when the registry explicitly reports it is busy.
-pub fn registry_observation<C: Invocation + ?Sized>(
-    command: &mut C,
-) -> std::io::Result<std::process::Output> {
-    output_with_retry(command, Instant::now() + Duration::from_secs(60), true)
-}
-
-fn registry_busy_output(output: &std::process::Output, deadline: Instant) -> Option<Retry> {
-    use airkctl::contract::{ErrorLine, ExitClass};
-    if output.status.code() != Some(i32::from(ExitClass::Refused.code())) {
-        return None;
+    if !replay_safe(&command.invocation_args()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "this airk command is not a read, so it is never repeated",
+        ));
     }
-    let line: ErrorLine = serde_json::from_slice(&output.stderr).ok()?;
-    line.validate().ok()?;
-    if line.class != ExitClass::Refused || !line.retryable || line.code != "registry_busy" {
-        return None;
-    }
-    let native = serde_json::from_value(line.native?).ok()?;
-    let delay = super::registry::busy_delay(&native)?;
-    if line
-        .retry_after_ms
-        .is_some_and(|ms| Duration::from_millis(ms) != delay)
-    {
-        return None;
-    }
-    (Instant::now().checked_add(delay)? < deadline).then_some(Retry {
-        delay,
-        fresh_brokerage: false,
-        publication: false,
-    })
-}
-
-fn output_with_retry<C: Invocation + ?Sized>(
-    command: &mut C,
-    deadline: Instant,
-    observe_registry: bool,
-) -> std::io::Result<std::process::Output> {
-    let window = command
-        .window_scope()
-        .filter(|_| window_evidence_read(&*command));
-    let arguments = original_cli_arguments(&*command);
-    let status = command.invocation_args().windows(3).any(|args| {
-        args[0] == "tools"
-            && args[1] == "call"
-            && args[2]
-                .to_str()
-                .is_some_and(|name| airk_core::tool_names::operation(name) == "status")
-    });
-    loop {
-        let output = once_until(&*command, deadline)?;
-        let retry = if let Some((selection, source)) = &window {
-            (|| {
-                if !output.status.success() && output.status.code() != Some(1) {
-                    return None;
-                }
-                let envelope: Value = serde_json::from_slice(&output.stdout).ok()?;
-                classify_for_selection_with_arguments(
-                    &envelope,
-                    selection,
-                    source,
-                    arguments.as_ref()?,
-                )
-                .filter(|retry| Instant::now() + retry.delay < deadline)
-            })()
-        } else {
-            from_output(&output, deadline)
-        };
-        let retry = retry.or_else(|| {
-            if !status || !output.status.success() {
-                return None;
-            }
-            let envelope = serde_json::from_slice(&output.stdout).ok()?;
-            within_status_tool("airk_status", &envelope, deadline)
-        });
-        let retry = retry.or_else(|| {
-            observe_registry
-                .then(|| registry_busy_output(&output, deadline))
-                .flatten()
-        });
-        let Some(retry) = retry else {
-            return Ok(output);
-        };
-        std::thread::sleep(retry.delay);
-    }
-}
-
-fn one_shot_refusal(output: &std::process::Output) -> Option<(String, Duration, bool)> {
-    use airkctl::contract::{ErrorLine, ExitClass};
-
-    if output.status.code() != Some(i32::from(ExitClass::Refused.code())) {
-        return None;
-    }
-    let line = output
-        .stderr
-        .rsplit(|byte| *byte == b'\n')
-        .find(|line| line.iter().any(|byte| !byte.is_ascii_whitespace()))?;
-    let error: ErrorLine = serde_json::from_slice(line).ok()?;
-    error.validate().ok()?;
-    if error.class != ExitClass::Refused || !error.retryable {
-        return None;
-    }
-    let native = error.native?;
-    if native.get("code")?.as_str()? != error.code || native.get("retryable")? != true {
-        return None;
-    }
-    let fresh_brokerage = native.get("fresh_brokerage_required")?.as_bool()?;
-    let replay_safe = match native.get("query_replay_safe") {
-        Some(value) => value.as_bool()?,
-        None => false,
-    };
-    let unsubmitted = match native.get("query_submitted") {
-        Some(Value::Null | Value::Bool(false)) => true,
-        Some(Value::Bool(true)) | None => false,
-        _ => return None,
-    };
-    let observation = native.get("stage").and_then(Value::as_str) == Some("observation");
-    if !(replay_safe || observation && unsubmitted) {
-        return None;
-    }
-    let delay = error.retry_after_ms.unwrap_or(100);
-    (1..=1000).contains(&delay).then_some((
-        error.code,
-        Duration::from_millis(delay),
-        fresh_brokerage,
-    ))
-}
-
-/// A functional fixture read that expects success from a one-shot CLI command.
-/// Each invocation re-enters the CLI's scope resolution and brokerage path.
-/// A retained I2 window or direct connection needs its own grant checks.
-pub fn one_shot_read(command: &impl Invocation) -> std::io::Result<std::process::Output> {
-    assert!(
-        command.window_scope().is_none(),
-        "expected a one-shot CLI read"
-    );
-    let deadline = Instant::now() + airk_host::test_support::scaled_wait(Duration::from_secs(60));
     let mut attempt = 1;
     loop {
         let output = once_until(command, deadline)?;
-        let Some((code, delay, fresh_brokerage)) = one_shot_refusal(&output) else {
+        let Some((code, delay)) = public_retry(&output) else {
             return Ok(output);
         };
         if delay >= deadline.saturating_duration_since(Instant::now()) {
             return Ok(output);
         }
         attempt += 1;
-        eprintln!(
-            "one-shot CLI read retry: code={code} attempt={attempt} fresh_brokerage_required={fresh_brokerage}"
-        );
+        eprintln!("public CLI read retry: code={code} attempt={attempt}");
         std::thread::sleep(delay);
     }
+}
+
+/// Whether a public command only reads. A command that is not listed here, and
+/// a listed one with an option that writes, may run once at most.
+pub fn replay_safe(arguments: &[&std::ffi::OsStr]) -> bool {
+    let words = super::ctl::command_words(arguments);
+    let reads = match words.as_slice() {
+        [
+            "search" | "read" | "map" | "overview" | "verify" | "help" | "version" | "doctor",
+            ..,
+        ] => true,
+        [group, command, ..] => {
+            matches!(
+                (*group, *command),
+                ("folder", "list" | "show" | "tree")
+                    | ("group", "list" | "show")
+                    | ("index" | "mcp", "status")
+                    | ("job", "list" | "show")
+                    | ("service", "status" | "logs")
+            ) || words.starts_with(&["service", "requests", "list"])
+        }
+        _ => false,
+    };
+    reads
+        && !arguments.iter().any(|argument| {
+            argument.to_str().is_none_or(|argument| {
+                // `help --web` opens a browser page.
+                ["--apply", "--export", "--preview", "--refresh", "--web"]
+                    .iter()
+                    .any(|option| {
+                        argument
+                            .strip_prefix(option)
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+                    })
+            })
+        })
+}
+
+/// The code and delay of a failed document whose error is retryable.
+pub fn public_retry(output: &std::process::Output) -> Option<(String, Duration)> {
+    if output.status.success() || !output.stderr.is_empty() {
+        return None;
+    }
+    let document: Value = serde_json::from_slice(&output.stdout).ok()?;
+    let error = document.get("error")?;
+    if document.get("schema")? != "airk.cli/1"
+        || document.get("ok")? != false
+        || error.get("retryable")? != true
+    {
+        return None;
+    }
+    let milliseconds = match error.get("retry_after_ms") {
+        Some(hint) => hint.as_u64()?,
+        None => 100,
+    };
+    (1..=1000)
+        .contains(&milliseconds)
+        .then(|| {
+            Some((
+                error.get("code")?.as_str()?.to_owned(),
+                Duration::from_millis(milliseconds),
+            ))
+        })
+        .flatten()
 }
 
 /// One deadline-bounded run of a fixture-owned CLI read (see `Invocation`).

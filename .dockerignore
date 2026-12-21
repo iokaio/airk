@@ -258,11 +258,8 @@ packages/vscode/src/test/fixtures/**
 !scripts/check-container.py
 !scripts/test_time.py
 !scripts/check-macos-direct-runtime.py
-!scripts/check-managed-runtime.py
-!scripts/check-runtime-activation.py
 !scripts/check-service-clients.py
 !scripts/check-service-install.py
-!scripts/check-tokenizer-calibration.py
 !scripts/check-usage-inputs.py
 !scripts/ci-metrics.py
 !scripts/ci-prune-target.py

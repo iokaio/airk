@@ -100,7 +100,6 @@ class TokenlessHarnessTests(unittest.TestCase):
         self.assertEqual(records[0]["endpoint"], endpoint)
 
     def test_cli_endpoint_projection_retains_exact_descriptor_and_validates_every_manual_field(self):
-        import json
         endpoint = self.fixture().http_endpoint.return_value
         manual = [
             {"client":"claude","scope":"project","file":".mcp.json","format":"json","text":'{"mcpServers":{"airk":{"type":"http","url":"http://127.0.0.1:57429/mcp","headers":{"X-AIRK-Response-Mode":"terse"}}}}'},
@@ -109,15 +108,14 @@ class TokenlessHarnessTests(unittest.TestCase):
         ]
         projected = {**endpoint,"manual":manual}
         fixture = SimpleNamespace(cli=Path("verified-airk"), named_index_scope=True,
-            open_service=lambda:(),control=Path("owned"),
-            run=Mock(return_value=SimpleNamespace(stdout=json.dumps(projected))))
+            control=Path("owned"),public=Mock(return_value={"endpoint":projected}))
         transport = SimpleNamespace(read_endpoint=Mock(return_value=endpoint))
         with patch.object(LOAD.clients,"http_transport",return_value=transport):
             self.assertEqual(LOAD.clients.Fixture.http_endpoint(fixture), projected)
             changed = deepcopy(projected)
             changed["manual"][1]["text"] += 'bearer_token_env_var = "secret"\n'
-            fixture.run.return_value.stdout = json.dumps(changed)
+            fixture.public.return_value = {"endpoint":changed}
             with self.assertRaises(AssertionError): LOAD.clients.Fixture.http_endpoint(fixture)
             changed = deepcopy(projected); changed["service_instance"]="other"
-            fixture.run.return_value.stdout = json.dumps(changed)
+            fixture.public.return_value = {"endpoint":changed}
             with self.assertRaises(AssertionError): LOAD.clients.Fixture.http_endpoint(fixture)

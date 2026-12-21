@@ -53,10 +53,29 @@ struct Outcome {
     bodies: Vec<Value>,
 }
 
+/// The error of a public command, from its one document on stdout, or of a
+/// private one, from its one line on stderr.
+fn error_of(stdout: &str, stderr: &str) -> Value {
+    if stderr.is_empty() {
+        let document: Value = serde_json::from_str(stdout)
+            .unwrap_or_else(|_| panic!("expected one document: {stdout}"));
+        assert_eq!(document["ok"], false, "{stdout}");
+        return document["error"].clone();
+    }
+    assert!(stdout.is_empty(), "{stdout}");
+    serde_json::from_str(stderr).unwrap_or_else(|_| panic!("expected one error line: {stderr}"))
+}
+
+/// The data of a public command that succeeded.
+fn data_of(stdout: &str) -> Value {
+    let document: Value = serde_json::from_str(stdout).unwrap();
+    assert_eq!(document["ok"], true, "{stdout}");
+    document["data"].clone()
+}
+
 impl Outcome {
     fn error(&self) -> Value {
-        serde_json::from_str(&self.stderr)
-            .unwrap_or_else(|_| panic!("expected one error line: {}", self.stderr))
+        error_of(&self.stdout, &self.stderr)
     }
 
     fn methods(&self) -> Vec<&str> {
@@ -92,11 +111,17 @@ fn execute_with(
         stdout: &mut stdout,
         stderr: &mut stderr,
         full_responses: false,
-        window: None,
+        window_scope: false,
     };
-    let line = ["airk", "--output", "json"]
-        .iter()
+    // A private command keeps its bare document and takes no `--json`.
+    let json: &[&str] = if arguments.first() == Some(&"--output") {
+        &[]
+    } else {
+        &["--json"]
+    };
+    let line = std::iter::once(&"airk")
         .chain(arguments)
+        .chain(json)
         .map(OsString::from)
         .collect();
     let code = with_fixture_pointer(pointer, signature, || run(line, &mut io));
@@ -105,6 +130,22 @@ fn execute_with(
         String::from_utf8(stdout).unwrap(),
         String::from_utf8(stderr).unwrap(),
     )
+}
+
+/// The control endpoint of `state`. Windows keeps the pipe of an earlier
+/// [`exchange`] until the runtime has seen its last wait end.
+async fn listen(state: &Path) -> Listener {
+    let address = endpoint(state, "control").unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            match Listener::bind(&address) {
+                Ok(listener) => break listener,
+                Err(_) => tokio::task::yield_now().await,
+            }
+        }
+    })
+    .await
+    .expect("the earlier endpoint must close")
 }
 
 /// Run one command while `reply` answers the recorded control endpoint.
@@ -130,7 +171,7 @@ async fn exchange_with(
 ) -> Outcome {
     let state = state(pointer);
     prepare_root(&state).unwrap();
-    let mut listener = Listener::bind(&endpoint(&state, "control").unwrap()).unwrap();
+    let mut listener = listen(&state).await;
     let pointer = pointer.to_owned();
     let arguments = arguments
         .iter()
@@ -185,28 +226,25 @@ fn instance(text: &str) -> Incarnation {
     text.parse().unwrap()
 }
 
+/// A read answers although the service image on disk was replaced, and it does
+/// not compare this client with the record.
 #[tokio::test]
 async fn an_ordinary_read_accepts_a_changed_image_while_the_recorded_service_runs() {
     let installed = managed_windows_fixture(VERSION, OTHER_CLIENT);
     change_service_image(&installed.program);
-    let outcome = exchange(
-        &installed.pointer,
-        &["tools", "list"],
-        |method, _| match method {
-            "health" => health(VERSION, SERVICE_SHA256),
-            "tools_catalog" => json!({"status": "tools_catalog", "document": "{\"tools\":[]}"}),
-            other => panic!("unexpected request {other}"),
-        },
-    )
+    let outcome = exchange(&installed.pointer, SEARCH, |method, _| match method {
+        "health" => health(VERSION, SERVICE_SHA256),
+        "evidence_read" => refused(),
+        other => panic!("unexpected request {other}"),
+    })
     .await;
-    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
-    assert_eq!(outcome.stdout, "{\"tools\":[]}\n");
+    assert_eq!(outcome.error()["code"], "fixture_refusal");
     // Nothing but Health precedes the match, and the read names its instance.
     assert_eq!(
         outcome.received,
         [
             ("health".to_owned(), None),
-            ("tools_catalog".to_owned(), Some(instance(INSTANCE))),
+            ("evidence_read".to_owned(), Some(instance(INSTANCE))),
         ]
     );
 }
@@ -235,7 +273,7 @@ async fn lifecycle_status_and_doctor_refuse_the_same_changed_image() {
     }
     for arguments in [&["service", "status"][..], &["doctor"]] {
         let outcome = exchange(&installed.pointer, arguments, running).await;
-        let report: Value = serde_json::from_str(&outcome.stdout).unwrap();
+        let report = data_of(&outcome.stdout);
         assert_eq!(
             report["installation"]["state"], "unverified",
             "{arguments:?}"
@@ -252,36 +290,25 @@ async fn lifecycle_status_and_doctor_refuse_the_same_changed_image() {
 #[tokio::test]
 async fn health_that_differs_from_the_record_is_refused_before_any_other_request() {
     let installed = managed_windows_fixture(VERSION, OTHER_CLIENT);
-    let refused = json!({"status": "failure", "code": "fixture_refusal"});
-    for (name, answer, code, class) in [
+    for (name, answer, code, exit) in [
         (
             "another service image",
             health(VERSION, CHANGED_SHA256),
             "pair_mismatch",
-            "incompatible_pair",
+            4,
         ),
-        (
-            "no image",
-            health(VERSION, ""),
-            "pair_mismatch",
-            "incompatible_pair",
-        ),
+        ("no image", health(VERSION, ""), "pair_mismatch", 4),
         (
             "another version",
             health("0.0.1", SERVICE_SHA256),
             "service_rebind_required",
-            "incompatible_pair",
+            4,
         ),
-        ("no health", refused, "fixture_refusal", "refused"),
+        ("no health", refused(), "fixture_refusal", 1),
     ] {
-        let outcome = exchange(&installed.pointer, &["tools", "list"], |_, _| {
-            answer.clone()
-        })
-        .await;
+        let outcome = exchange(&installed.pointer, SEARCH, |_, _| answer.clone()).await;
         assert_eq!(outcome.error()["code"], code, "{name}");
-        assert_eq!(outcome.error()["class"], class, "{name}");
-        assert_ne!(outcome.code, 0, "{name}");
-        assert!(outcome.stdout.is_empty(), "{name}");
+        assert_eq!(outcome.code, exit, "{name}");
         assert_eq!(outcome.received, [("health".to_owned(), None)], "{name}");
     }
 }
@@ -291,21 +318,18 @@ async fn a_service_replaced_after_the_match_is_refused() {
     let installed = managed_windows_fixture(VERSION, OTHER_CLIENT);
     // The replacement answers as the service does: it compares the instance
     // each request names with its own.
-    let outcome = exchange(
-        &installed.pointer,
-        &["tools", "list"],
-        |method, expected| match (method, expected) {
+    let outcome = exchange(&installed.pointer, SEARCH, |method, expected| {
+        match (method, expected) {
             ("health", None) => health(VERSION, SERVICE_SHA256),
             (_, Some(expected)) if expected != instance(REPLACEMENT) => {
                 json!({"status": "failure", "code": "service_instance_changed"})
             }
             _ => panic!("an unfenced {method} reached the replacement"),
-        },
-    )
+        }
+    })
     .await;
     assert_eq!(outcome.error()["code"], "service_instance_changed");
-    assert!(outcome.stdout.is_empty());
-    assert_eq!(outcome.methods(), ["health", "tools_catalog"]);
+    assert_eq!(outcome.methods(), ["health", "evidence_read"]);
 }
 
 #[tokio::test]
@@ -346,6 +370,70 @@ async fn a_bound_command_cannot_name_a_second_instance() {
     assert_eq!(command.await.unwrap(), "service_instance_changed");
 }
 
+/// `rk open --url` beside a running package: its address and nothing else. No
+/// one-time sign-in is asked for, and nothing is started.
+#[tokio::test]
+async fn a_portable_address_comes_from_the_running_service() {
+    use super::manage::{open::OpenCommand, open::portable};
+    use clap::Parser;
+
+    let package = airk_ipc::test_support::PrivateTempDir::new().unwrap();
+    let control = package.path().join(".airk-portable").join("control");
+    std::fs::create_dir(control.parent().unwrap()).unwrap();
+    prepare_root(&control).unwrap();
+    let mut listener = listen(&control).await;
+    let mut command = tokio::task::spawn_blocking({
+        let control = control.clone();
+        move || {
+            let line = ["airk", "open", "diagnostics", "--url"];
+            let super::Command::Open(command) = super::Cli::parse_from(line).command else {
+                unreachable!()
+            };
+            let command: OpenCommand = command;
+            portable(&control, &command, || panic!("an address starts nothing"))
+                .map(|answer| answer.text)
+                .map_err(|failure| failure.error.code)
+        }
+    });
+    let mut received = Vec::new();
+    let answer = tokio::time::timeout(WAIT, async {
+        loop {
+            let mut stream = tokio::select! {
+                result = &mut command => break result.unwrap(),
+                stream = listener.accept() => stream.unwrap(),
+            };
+            let request: ControlRequest = read_message(&mut stream, WAIT).await.unwrap().unwrap();
+            let method = serde_json::to_value(&request.method).unwrap();
+            let answer = match method.as_str() {
+                Some("health") => health(VERSION, SERVICE_SHA256),
+                Some("http_endpoint") => json!({"status": "http_endpoint", "endpoint": {
+                    "schema": 1, "installation": "33".repeat(32),
+                    "user": current_user().unwrap(), "namespace": INSTANCE, "generation": 1,
+                    "service_instance": INSTANCE, "executable_sha256": SERVICE_SHA256,
+                    "url": "http://127.0.0.1:57421/mcp", "state": "ready",
+                    "predecessor_digest": null,
+                }}),
+                _ => json!({"status": "failure", "code": "not_expected"}),
+            };
+            write_message(&mut stream, &answer, WAIT).await.unwrap();
+            received.push(method);
+        }
+    })
+    .await
+    .expect("the command must finish");
+    assert_eq!(
+        answer.as_deref(),
+        Ok("http://127.0.0.1:57421/admin/manage/diagnostics")
+    );
+    assert!(received.contains(&json!("http_endpoint")), "{received:?}");
+    assert!(
+        received
+            .iter()
+            .all(|method| method == "health" || method == "http_endpoint"),
+        "{received:?}"
+    );
+}
+
 /// Nothing listens, so a command that needs the service would start it. The
 /// full check decides first, and refuses each installation before a start.
 #[test]
@@ -358,11 +446,9 @@ fn a_stopped_service_takes_the_full_check_before_any_start() {
         ("changed service image", &changed, "installation_unverified"),
         ("another client", &other, "pair_mismatch"),
     ] {
-        let (exit, stdout, stderr) = execute(&installed.pointer, &["tools", "list"]);
-        let error: Value = serde_json::from_str(&stderr).unwrap();
-        assert_eq!(error["code"], code, "{name}");
+        let (exit, stdout, stderr) = execute(&installed.pointer, SEARCH);
+        assert_eq!(error_of(&stdout, &stderr)["code"], code, "{name}");
         assert_ne!(exit, 0, "{name}");
-        assert!(stdout.is_empty(), "{name}");
         // A start writes its request below the control folder first.
         assert!(!state(&installed.pointer).exists(), "{name}");
     }
@@ -374,26 +460,20 @@ fn a_stopped_service_takes_the_full_check_before_any_start() {
 async fn each_ordinary_command_binds_the_recorded_service_first() {
     let installed = managed_windows_fixture(VERSION, &this_client());
     change_service_image(&installed.program);
-    let project = "05".repeat(32);
     let job = "06".repeat(32);
     for (arguments, requests) in [
-        (&["tools", "list"][..], &["tools_catalog"][..]),
-        (&["tools", "call", "help"], &["tools_call"]),
-        (&["jobs", "get", &job], &["job"]),
-        (&["projects"], &["projects"]),
-        (&["scope", "defaults"], &["workspace_scope_defaults"]),
-        (&["service", "health"], &["health"]),
-        (&["service", "inventory"], &["storage_inventory"]),
-        (&["library", "list"], &["catalog_page"]),
-        (&["settings", "show"], &["agent_settings"]),
-        (
-            &["settings", "child-limit", "4", "--expected-revision", "r1"],
-            &["agent_settings_apply_owner"],
-        ),
-        (
-            &["--service-project", &project, "progress"],
-            &["resolve_project"],
-        ),
+        (SEARCH, &["evidence_read"][..]),
+        (&["read", "a.md", "--in", "Docs"], &["evidence_read"]),
+        (&["folder", "list"], &["catalog_page"]),
+        (&["folder", "tree", "--in", "Docs"], &["location_tree"]),
+        (&["group", "list"], &["catalog_page"]),
+        (&["index", "status", "--in", "Docs"], &["catalog_page"]),
+        (&["index", "pause", "--in", "Docs"], &["catalog_page"]),
+        (&["job", "list"], &["catalog_page"]),
+        (&["job", "show", &job], &["job"]),
+        (&["mcp", "access", "list"], &["catalog_page"]),
+        (&["service", "settings"], &["login_startup"]),
+        (&["service", "logs", "--in", "Docs"], &["catalog_page"]),
     ] {
         let outcome = exchange(&installed.pointer, arguments, |method, _| match method {
             "health" => health(VERSION, SERVICE_SHA256),
@@ -414,7 +494,8 @@ async fn each_ordinary_command_binds_the_recorded_service_first() {
     }
 }
 
-const BINDING: &str = "0505050505050505050505050505050505050505050505050505050505050505";
+/// The everyday read of these tests.
+const SEARCH: &[&str] = &["search", "x", "--in", "Docs"];
 
 fn refused() -> Value {
     json!({"status": "failure", "code": "fixture_refusal"})
@@ -433,57 +514,34 @@ fn epoch() -> Value {
     json!({"status": "request_epoch", "namespace": "04".repeat(16), "epoch": 1})
 }
 
-fn resolved() -> Value {
-    json!({"status": "resolved", "registration": {
-        "binding": BINDING, "root": "/source", "data_root": "/data", "collection": "fixture"}})
-}
-
-const SET_CAPTURE: &[&str] = &[
-    "records",
-    "settings",
-    "set",
-    "conversation",
-    "--expected-revision",
-    "r1",
-    "--capture",
-    "outline",
-];
-const SET_DISCLOSURE: &[&str] = &["records", "settings", "disclosure", "--full-text", "false"];
-const APPLY_CAPTURE: &[u8] = br#"{"expected_revision":"r1","changes":[{"key":"workbench.records.conversation.capture","value":"full_text"}]}"#;
-const RAW_REGISTER: &[u8] = br#"{"register":{"project":{"binding":"0505050505050505050505050505050505050505050505050505050505050505","root":"/source","data_root":"/data","collection":"fixture"}}}"#;
-
 /// Commands that take the full check, written by hand from the contract's
 /// table: arguments, standard input, and whether the refusal names the damage
 /// or reports no usable installation. `version`, `service status` and `doctor`
 /// report the pair instead.
-const FULL: &[(&[&str], &[u8], bool)] = &[
-    (&["service", "start"], b"", true),
-    (&["service", "stop"], b"", true),
-    (&["service", "restart"], b"", true),
-    (&["service", "shutdown"], b"", false),
-    (&["service", "setup-receipt"], b"", true),
-    (&["service", "login", "status"], b"", true),
+const FULL: &[(&[&str], &[u8])] = &[
+    (&["service", "start"], b""),
+    (&["service", "stop"], b""),
+    (&["service", "restart"], b""),
+    (&["service", "logs"], b""),
+    (
+        &["folder", "add", ".", "--name", "Fixture", "--preview"],
+        b"",
+    ),
+    (&["open"], b""),
+    (&["open", "admin", "--url"], b""),
+    (&["help", "search", "--web"], b""),
+];
+
+/// The private service commands that take the full check. They keep their bare
+/// documents, so they are not run with `--json`.
+const PRIVATE_FULL: &[(&[&str], &[u8])] = &[
+    (&["service", "setup-receipt"], b""),
     (
         &["service", "record-error", "--operation", "search"],
         br#"{"code":"fixture","detail":"fixture"}"#,
-        true,
     ),
-    (&["service", "uninstall", "--yes"], b"", true),
-    (&["service", "rpc", "--stdin"], br#""shutdown""#, true),
-    (&["service", "rpc", "--stdin"], RAW_REGISTER, true),
-    (&["service", "rpc", "--stdin"], br#""health""#, true),
-    (SET_CAPTURE, b"", false),
-    (SET_DISCLOSURE, b"", false),
-    (&["records", "owner"], b"{}", false),
-    (&["settings", "apply"], APPLY_CAPTURE, false),
-    (&["library", "setup", "--name", "Fixture"], b"", true),
-    (&["folder", "add", ".", "--name", "Fixture"], b"", true),
-    (&["init"], b"", true),
-    (&["service", "requests", "list"], b"", true),
-    (&["service", "requests", "retry", NONCE], b"", true),
+    (&["service", "uninstall", "--yes"], b""),
 ];
-
-const NONCE: &str = "09090909090909090909090909090909";
 
 #[tokio::test]
 async fn every_full_check_command_refuses_a_damaged_pair_without_a_request() {
@@ -496,7 +554,7 @@ async fn every_full_check_command_refuses_a_damaged_pair_without_a_request() {
         if changed {
             change_service_image(&installed.program);
         }
-        for &(arguments, input, named) in FULL {
+        for &(arguments, input) in FULL {
             let outcome = exchange_with(
                 &installed.pointer,
                 arguments,
@@ -505,14 +563,21 @@ async fn every_full_check_command_refuses_a_damaged_pair_without_a_request() {
                 |method, _, _| panic!("{arguments:?} sent {method}"),
             )
             .await;
-            let expected = if named {
-                code
-            } else {
-                "installation_not_found"
-            };
-            assert_eq!(outcome.error()["code"], expected, "{damage} {arguments:?}");
+            assert_eq!(outcome.error()["code"], code, "{damage} {arguments:?}");
             assert_ne!(outcome.code, 0, "{damage} {arguments:?}");
-            assert!(outcome.stdout.is_empty(), "{damage} {arguments:?}");
+            assert!(outcome.received.is_empty(), "{damage} {arguments:?}");
+        }
+        for &(arguments, input) in PRIVATE_FULL {
+            let outcome = exchange_with(
+                &installed.pointer,
+                &[&["--output", "json"], arguments].concat(),
+                input,
+                signature.clone(),
+                |method, _, _| panic!("{arguments:?} sent {method}"),
+            )
+            .await;
+            assert_eq!(outcome.error()["code"], code, "{damage} {arguments:?}");
+            assert_ne!(outcome.code, 0, "{damage} {arguments:?}");
             assert!(outcome.received.is_empty(), "{damage} {arguments:?}");
         }
         for arguments in [&["version"][..], &["service", "status"], &["doctor"]] {
@@ -524,7 +589,7 @@ async fn every_full_check_command_refuses_a_damaged_pair_without_a_request() {
                 |method, _, _| panic!("{arguments:?} sent {method}"),
             )
             .await;
-            let report: Value = serde_json::from_str(&outcome.stdout).unwrap();
+            let report = data_of(&outcome.stdout);
             assert_eq!(
                 report["installation"]["state"], "unverified",
                 "{damage} {arguments:?}"
@@ -540,7 +605,7 @@ async fn every_full_check_command_refuses_a_damaged_pair_without_a_request() {
         // An ordinary read makes neither check, so it still asks the service.
         let outcome = exchange_with(
             &installed.pointer,
-            &["tools", "list"],
+            SEARCH,
             b"",
             signature,
             |method, _, _| match method {
@@ -549,172 +614,148 @@ async fn every_full_check_command_refuses_a_damaged_pair_without_a_request() {
             },
         )
         .await;
-        assert_eq!(outcome.methods(), ["health", "tools_catalog"], "{damage}");
+        assert_eq!(outcome.methods(), ["health", "evidence_read"], "{damage}");
     }
 }
 
-/// With an intact pair the same commands send `Health` first and fence the
-/// request that follows to the instance it named.
-#[tokio::test]
-async fn full_check_requests_name_the_instance_that_answered_health() {
-    let installed = managed_windows_fixture(VERSION, &this_client());
-    for (arguments, input, request) in [
-        (&["service", "shutdown"][..], &b""[..], "shutdown"),
-        (&["service", "rpc", "--stdin"], br#""shutdown""#, "shutdown"),
-        (&["service", "rpc", "--stdin"], RAW_REGISTER, "register"),
-        (SET_CAPTURE, b"", "agent_settings_apply_owner"),
-        (SET_DISCLOSURE, b"", "workbench_record_disclosure"),
-        (
-            &["settings", "apply"],
-            APPLY_CAPTURE,
-            "agent_settings_apply_owner",
-        ),
-    ] {
-        let outcome = exchange_with(
-            &installed.pointer,
-            arguments,
-            input,
-            Ok(()),
-            |method, _, _| match method {
-                "health" => health(VERSION, SERVICE_SHA256),
-                _ => refused(),
-            },
-        )
-        .await;
-        assert_eq!(
-            outcome.received,
-            [
-                ("health".to_owned(), None),
-                (request.to_owned(), Some(instance(INSTANCE))),
-            ],
-            "{arguments:?}"
-        );
-    }
+fn registration() -> Value {
+    json!({"binding": "05".repeat(32), "root": "/source", "data_root": "/data",
+           "collection": "fixture"})
 }
 
-/// A complete answer to each request of the commands below.
+const INDEX: &str = "idx_07070707070707070707070707070707";
+
+/// A complete answer to each request of the commands below. The library holds
+/// one folder, `Fixture`, with one source root.
 fn completed(method: &str, body: &Value) -> Value {
-    let registration = &resolved()["registration"];
     match method {
-        "health" => {
-            let mut answer = health(VERSION, SERVICE_SHA256);
-            answer["observation"]["catalog_clock"] =
-                json!({"namespace": "04".repeat(16), "revision": 1});
-            answer
-        }
-        "plan_registration" => {
-            json!({"status": "registration_plan", "registration": registration})
-        }
-        "reserve_project" => json!({"status": "registered", "project": {
-            "registration": registration, "fencing_generation": 1, "paused": false}}),
-        "prepare_storage" => json!({"status": "storage_prepared", "registration": registration}),
+        "health" => health(VERSION, SERVICE_SHA256),
         "lifecycle_status" => {
             json!({"status": "lifecycle_status", "explicitly_stopped": false, "pending": null})
         }
+        "storage_inventory" => json!({"status": "storage_inventory",
+            "inventory": {"schema": 1, "locations": [], "not_covered": []}}),
         "catalog_page" => {
             let mut answer = catalog_page();
-            answer["page"]["items"] = json!([{"kind": "index", "value": {
-                "id": format!("idx_{}", "07".repeat(16)), "name": "Fixture", "backing": registration,
-                "definition_revision": 1, "source_revision": 1, "policy": null,
-                "tombstone": false, "source_import": "complete"}}]);
+            answer["page"]["items"] = match body["catalog_page"]["request"]["kind"].as_str() {
+                Some("indexes") => json!([{"kind": "index", "value": {
+                    "id": INDEX, "name": "Fixture", "backing": registration(),
+                    "definition_revision": 1, "source_revision": 1, "policy": null,
+                    "tombstone": false, "source_import": "complete"}}]),
+                Some("sources") => json!([{"kind": "source", "value": {
+                    "id": format!("src_{}", "08".repeat(16)), "index_id": INDEX,
+                    "canonical_path": "/source", "owner": true, "enabled": true, "aliases": []}}]),
+                Some(_) => json!([]),
+                None => panic!("a catalog page names its kind: {body}"),
+            };
             answer
         }
-        "prepare_configuration" => json!({"status": "configuration_prepared", "request": {
-            "incarnation": "03".repeat(16), "settings": "02".repeat(32),
-            "configuration": {"operation": "clear_usage"}}}),
         "request_epoch" => epoch(),
         "client_request_prepare" => json!({"status": "client_request_prepared",
             "nonce": body["client_request_prepare"]["key"]["nonce"],
-            "project": BINDING, "kind": "inspect", "duplicate": false}),
+            "project": "05".repeat(32), "kind": "index", "duplicate": false}),
         "client_request_submit" => json!({"status": "job", "job": {
-            "id": "06".repeat(32), "project": BINDING, "kind": "inspect", "state": "running",
-            "fencing_generation": 1, "attempts": 1, "outcome": null}}),
-        "client_request_forget" => {
-            json!({"status": "client_request_forgotten", "nonce": NONCE, "existed": true})
-        }
-        "client_request_list" => {
-            json!({"status": "client_requests", "pending": [], "capacity": 16})
-        }
-        // Only the order and the fence of the last index read matter here.
-        "tools_call" => refused(),
-        other => panic!("unexpected request {other}"),
+            "id": "06".repeat(32), "project": "05".repeat(32), "kind": "index",
+            "state": "running", "fencing_generation": 1, "attempts": 1, "outcome": null}}),
+        "client_request_forget" => json!({"status": "client_request_forgotten",
+            "nonce": "09".repeat(16), "existed": true}),
+        _ => refused(),
     }
 }
 
-/// Full-check commands that send several requests keep the instance of their
-/// first answer. The service is replaced by another instance of the same image
-/// between any two steps: the next request still names the first instance, the
-/// command reports the change and sends nothing more.
+/// The requests of one command, each after the first fenced to the instance
+/// that answered first.
+fn fenced(steps: &[&str]) -> Vec<(String, Option<Incarnation>)> {
+    steps
+        .iter()
+        .enumerate()
+        .map(|(step, &method)| {
+            let bound = (step > 0).then(|| instance(INSTANCE));
+            (method.to_owned(), bound)
+        })
+        .collect()
+}
+
+/// A command that sends several requests keeps the instance of its first
+/// answer. The service is replaced by another instance of the same image
+/// between any two steps: every later request still names the first instance,
+/// and the command reports the change.
 #[tokio::test]
-async fn each_full_check_sequence_keeps_its_first_instance() {
+async fn each_sequence_keeps_its_first_instance() {
     let installed = managed_windows_fixture(VERSION, &this_client());
     let control = state(&installed.pointer).to_str().unwrap().to_owned();
-    let draft = installed.program.parent().unwrap().join("draft.json");
-    std::fs::write(&draft, br#"{"operation":"clear_usage"}"#).unwrap();
-    let draft = draft.to_str().unwrap();
+    let chosen = installed.program.parent().unwrap().join("chosen");
+    let chosen = chosen.to_str().unwrap();
     let diagnosis = [
         "health",
         "lifecycle_status",
-        "health",
+        "storage_inventory",
+        "catalog_page",
+        "catalog_page",
         "catalog_page",
         "tools_call",
     ];
-    let requests = ["--service-project", BINDING, "service", "requests"];
     for (arguments, steps, code) in [
         (
-            vec!["init"],
+            vec!["index", "refresh", "--in", "Fixture"],
             &[
                 "health",
-                "plan_registration",
-                "reserve_project",
-                "prepare_storage",
+                "catalog_page",
+                "catalog_page",
+                "catalog_page",
+                "request_epoch",
+                "client_request_prepare",
+                "client_request_submit",
+                "client_request_forget",
             ][..],
             0,
         ),
-        (vec!["doctor", "--index", "Fixture"], &diagnosis, 1),
+        (
+            vec!["group", "create", "New", "--member", "Fixture", "--preview"],
+            &[
+                "health",
+                "catalog_page",
+                "catalog_page",
+                "catalog_page",
+                "request_epoch",
+                "catalog_page",
+                "catalog_preview",
+            ],
+            1,
+        ),
         (
             vec![
+                "folder",
+                "add",
+                chosen,
+                "--name",
+                "New",
+                "--storage",
+                chosen,
+                "--preview",
+            ],
+            &[
+                "health",
+                "catalog_page",
+                "request_epoch",
+                "catalog_index_setup_draft",
+            ],
+            1,
+        ),
+        (vec!["doctor", "--in", "Fixture"], &diagnosis, 1),
+        (
+            vec![
+                "doctor",
+                "--in",
+                "Fixture",
                 "--service-runtime-dir",
                 &control,
-                "doctor",
-                "--index",
-                "Fixture",
             ],
             &diagnosis,
             1,
         ),
-        (
-            vec!["service", "requests", "retry", NONCE],
-            &["health", "client_request_submit", "client_request_forget"],
-            0,
-        ),
-        (
-            vec!["service", "requests", "list"],
-            &["health", "client_request_list"],
-            0,
-        ),
-        (
-            [&requests[..], &["prepare", "--kind", "inspect"]].concat(),
-            &["health", "request_epoch", "client_request_prepare"],
-            0,
-        ),
-        (
-            [&requests[..], &["prepare-configuration", "--file", draft]].concat(),
-            &[
-                "health",
-                "prepare_configuration",
-                "request_epoch",
-                "client_request_prepare",
-            ],
-            0,
-        ),
     ] {
-        let bound = Some(instance(INSTANCE));
-        let fenced = steps
-            .iter()
-            .enumerate()
-            .map(|(step, &method)| (method.to_owned(), bound.filter(|_| step > 0)))
-            .collect::<Vec<_>>();
+        let expected = fenced(steps);
         let outcome = exchange_with(
             &installed.pointer,
             &arguments,
@@ -723,10 +764,10 @@ async fn each_full_check_sequence_keeps_its_first_instance() {
             |method, _, body| completed(method, body),
         )
         .await;
-        assert_eq!(outcome.received, fenced, "{arguments:?}");
-        assert_eq!(outcome.code, code, "{arguments:?}: {}", outcome.stderr);
+        assert_eq!(outcome.received, expected, "{arguments:?}");
+        assert_eq!(outcome.code, code, "{arguments:?}: {}", outcome.stdout);
         // `answered` requests reach the first instance, then the other one.
-        for answered in 1..steps.len() {
+        for (answered, &next) in steps.iter().enumerate().skip(1) {
             let mut sent = 0;
             let outcome = exchange_with(
                 &installed.pointer,
@@ -750,7 +791,14 @@ async fn each_full_check_sequence_keeps_its_first_instance() {
             )
             .await;
             let name = format!("{arguments:?} after {answered}");
-            assert_eq!(outcome.received, fenced[..=answered], "{name}");
+            let sent = outcome.received.len();
+            assert!(sent > answered && sent <= expected.len(), "{name}");
+            assert_eq!(outcome.received, expected[..sent], "{name}");
+            // Only the cleanup of a finished request may fail quietly.
+            if next == "client_request_forget" {
+                assert_eq!(outcome.code, 0, "{name}");
+                continue;
+            }
             assert_eq!(
                 outcome.error()["code"],
                 "service_instance_changed",
@@ -770,12 +818,10 @@ async fn a_changed_record_is_refused_without_a_request() {
     record.push(b' ');
     std::fs::write(&path, record).unwrap();
     for (arguments, code) in [
-        (&["tools", "list"][..], "installation_not_found"),
-        (&["service", "health"], "installation_not_found"),
-        (&["index", "status"], "installation_not_found"),
-        (&["projects"], "install_record_digest_mismatch"),
-        (&["service", "inventory"], "install_record_digest_mismatch"),
-        (&["library", "list"], "install_record_digest_mismatch"),
+        (SEARCH, "installation_not_found"),
+        (&["folder", "list"], "install_record_digest_mismatch"),
+        (&["job", "list"], "install_record_digest_mismatch"),
+        (&["service", "settings"], "install_record_digest_mismatch"),
     ] {
         let outcome = exchange(&installed.pointer, arguments, |method, _| {
             panic!("{arguments:?} sent {method}")
@@ -787,217 +833,85 @@ async fn a_changed_record_is_refused_without_a_request() {
     }
 }
 
-/// The service has no catalog, so the read falls back to a second route. By
-/// then another instance of the same image answers. The command must keep the
-/// instance it bound: it neither asks for a new one nor accepts one.
+/// A new folder in the default storage takes that folder and the service from
+/// one full check. With its own storage it is an ordinary request.
 #[tokio::test]
-async fn a_fallback_keeps_the_first_bound_instance() {
-    let installed = managed_windows_fixture(VERSION, OTHER_CLIENT);
-    let bound = Some(instance(INSTANCE));
-    for (arguments, fallback) in [
-        (
-            &["tools", "call", "airk_search", "--args", r#"{"query":"x"}"#][..],
-            "resolve_project",
-        ),
-        (&["index", "status"], "health"),
-    ] {
-        let mut sent = 0;
-        let outcome = exchange(&installed.pointer, arguments, |method, expected| {
-            sent += 1;
-            match (sent, method, expected) {
-                // The first instance. Its Health names no catalog.
-                (1, "health", None) => health(VERSION, SERVICE_SHA256),
-                (2, "health", expected) if expected == bound => health(VERSION, SERVICE_SHA256),
-                // The replacement reports the same version and image.
-                (_, "health", None) => {
-                    let mut other = health(VERSION, SERVICE_SHA256);
-                    other["observation"]["instance"] = json!(REPLACEMENT);
-                    other
-                }
-                (_, _, Some(expected)) if expected != instance(REPLACEMENT) => {
-                    json!({"status": "failure", "code": "service_instance_changed"})
-                }
-                _ => refused(),
-            }
-        })
-        .await;
-        assert_eq!(
-            outcome.received,
-            [
-                ("health".to_owned(), None),
-                ("health".to_owned(), bound),
-                (fallback.to_owned(), bound),
-            ],
-            "{arguments:?}"
-        );
-        assert_eq!(
-            outcome.error()["code"],
-            "service_instance_changed",
-            "{arguments:?}"
-        );
-        assert!(outcome.stdout.is_empty(), "{arguments:?}");
-    }
-}
-
-/// Every step of a keyed job names the instance bound before the first.
-#[tokio::test]
-async fn a_job_names_one_instance_in_every_step() {
-    let installed = managed_windows_fixture(VERSION, OTHER_CLIENT);
-    let job = "06".repeat(32);
-    let mut nonce = Value::Null;
-    let outcome = exchange_with(
-        &installed.pointer,
-        &["--service-project", BINDING, "inspect"],
-        b"",
-        Ok(()),
-        |method, _, body| match method {
-            "health" => health(VERSION, SERVICE_SHA256),
-            "resolve_project" => resolved(),
-            "request_epoch" => epoch(),
-            "client_request_prepare" => {
-                nonce = body["client_request_prepare"]["key"]["nonce"].clone();
-                json!({"status": "client_request_prepared", "nonce": nonce,
-                       "project": BINDING, "kind": "inspect", "duplicate": false})
-            }
-            "client_request_submit" => {
-                json!({"status": "job", "job": {"id": job, "project": BINDING,
-                       "kind": "inspect", "state": "running", "fencing_generation": 1,
-                       "attempts": 1, "outcome": null}})
-            }
-            "client_request_forget" => {
-                json!({"status": "client_request_forgotten", "nonce": nonce, "existed": true})
-            }
-            other => panic!("unexpected request {other}"),
-        },
-    )
-    .await;
-    assert_eq!(outcome.code, 0, "{}", outcome.stderr);
-    let bound = Some(instance(INSTANCE));
-    assert_eq!(
-        outcome.received,
-        [
-            ("health".to_owned(), None),
-            ("resolve_project".to_owned(), bound),
-            ("request_epoch".to_owned(), bound),
-            ("client_request_prepare".to_owned(), bound),
-            ("client_request_submit".to_owned(), bound),
-            ("client_request_forget".to_owned(), bound),
-        ]
-    );
-}
-
-/// A catalog change reads, reviews and previews against one instance.
-#[tokio::test]
-async fn a_library_change_names_one_instance_in_every_step() {
-    let installed = managed_windows_fixture(VERSION, &this_client());
-    change_service_image(&installed.program);
-    let outcome = exchange(
-        &installed.pointer,
-        &["library", "set-create", "--name", "Fixture"],
-        |method, _| match method {
-            "health" => health(VERSION, SERVICE_SHA256),
-            "catalog_page" => catalog_page(),
-            "request_epoch" => epoch(),
-            _ => refused(),
-        },
-    )
-    .await;
-    let bound = Some(instance(INSTANCE));
-    assert_eq!(
-        outcome.received,
-        [
-            ("health".to_owned(), None),
-            ("catalog_page".to_owned(), bound),
-            ("request_epoch".to_owned(), bound),
-            ("catalog_preview".to_owned(), bound),
-        ]
-    );
-}
-
-/// A draft in the default storage takes that folder and the service from one
-/// full check. With its own storage it is an ordinary request.
-#[tokio::test]
-async fn a_library_draft_takes_storage_and_service_from_one_check() {
-    let reply = |method: &str, _: Option<Incarnation>| match method {
-        "health" => health(VERSION, SERVICE_SHA256),
-        "catalog_page" => catalog_page(),
-        "request_epoch" => epoch(),
-        _ => refused(),
-    };
-    let bound = Some(instance(INSTANCE));
-    let steps = [
-        ("health".to_owned(), None),
-        ("catalog_page".to_owned(), bound),
-        ("request_epoch".to_owned(), bound),
-        ("catalog_index_setup_draft".to_owned(), bound),
-    ];
+async fn a_new_folder_takes_storage_and_service_from_one_check() {
+    let steps = fenced(&[
+        "health",
+        "catalog_page",
+        "request_epoch",
+        "catalog_index_setup_draft",
+    ]);
     let installed = managed_windows_fixture(VERSION, &this_client());
     let root = installed.program.parent().unwrap().to_owned();
     let default = root.join("data").to_str().unwrap().to_owned();
     let chosen = root.join("chosen").to_str().unwrap().to_owned();
-    let setup = ["library", "setup", "--name", "Fixture"];
-    let outcome = exchange(&installed.pointer, &setup, reply).await;
+    let add = ["folder", "add", &*chosen, "--name", "Fixture", "--preview"];
+    let run = async |arguments: Vec<&str>| {
+        exchange_with(
+            &installed.pointer,
+            &arguments,
+            b"",
+            Ok(()),
+            |method, _, body| completed(method, body),
+        )
+        .await
+    };
+    let outcome = run(add.to_vec()).await;
     assert_eq!(outcome.received, steps);
     let draft = &outcome.bodies[3]["catalog_index_setup_draft"]["selection"];
     assert_eq!(draft["data_root"], default.as_str());
+    assert_eq!(draft["setup_watch"], true);
     // The list of full checks covers the default storage of a damaged pair.
     change_service_image(&installed.program);
-    let setup = [&["--data-dir", &*chosen][..], &setup].concat();
-    let outcome = exchange(&installed.pointer, &setup, reply).await;
+    let outcome = run([&add[..], &["--storage", &chosen]].concat()).await;
     assert_eq!(outcome.received, steps);
     let draft = &outcome.bodies[3]["catalog_index_setup_draft"]["selection"];
     assert_eq!(draft["data_root"], chosen.as_str());
 }
 
 /// `--service-runtime-dir` selects an endpoint no record describes. It stays
-/// unbound, and only borrowing the installation's data folder reads the pair.
+/// unbound and borrows nothing from the installation, not even its storage.
 #[tokio::test]
-async fn an_explicit_control_folder_borrows_default_storage_only_from_a_full_check() {
+async fn an_explicit_control_folder_reads_no_installation() {
     let installed = managed_windows_fixture(VERSION, OTHER_CLIENT);
+    change_service_image(&installed.program);
     let control = state(&installed.pointer).to_str().unwrap().to_owned();
-    let root = installed.program.parent().unwrap().to_owned();
-    let default = root.join("data").to_str().unwrap().to_owned();
-    let chosen = root.join("chosen").to_str().unwrap().to_owned();
+    let explicit = ["--service-runtime-dir", &*control];
+    // An endpoint of another image: no record is compared with it.
     let reply = |method: &str, _: Option<Incarnation>| match method {
-        // An endpoint of another image: no record is compared with it.
         "health" => health(VERSION, CHANGED_SHA256),
         _ => refused(),
     };
-    let unbound = [
-        ("health".to_owned(), None),
-        ("resolve_project".to_owned(), None),
-    ];
-    let plain = ["--service-runtime-dir", &control, "progress"];
-    let outcome = exchange(&installed.pointer, &plain, reply).await;
-    assert_eq!(outcome.received, unbound);
-    let target = &outcome.bodies[1]["resolve_project"]["target"]["registration"];
-    assert_eq!(target["data_root"], default.as_str());
-    change_service_image(&installed.program);
-    let outcome = exchange(&installed.pointer, &plain, |method, _| {
-        panic!("sent {method}")
-    })
-    .await;
-    assert_eq!(outcome.error()["code"], "installation_not_found");
-    assert_eq!(
-        outcome.error()["message"],
-        "No AIRK installation was found; pass --data-dir <project data folder>."
-    );
-    assert!(outcome.received.is_empty());
-    // A named project or data folder borrows nothing from the damaged pair.
-    for (option, value, field) in [
-        ("--service-project", BINDING, "/binding/project"),
-        ("--data-dir", &*chosen, "/registration/data_root"),
+    for (command, method) in [
+        (SEARCH, "evidence_read"),
+        (&["folder", "list"], "catalog_page"),
     ] {
-        let outcome = exchange(
-            &installed.pointer,
-            &["--service-runtime-dir", &control, option, value, "progress"],
-            reply,
-        )
-        .await;
-        assert_eq!(outcome.received, unbound, "{option}");
-        let target = &outcome.bodies[1]["resolve_project"]["target"];
-        assert_eq!(target.pointer(field), Some(&Value::from(value)), "{option}");
+        let outcome = exchange(&installed.pointer, &[command, &explicit].concat(), reply).await;
+        assert_eq!(
+            outcome.received,
+            [("health".to_owned(), None), (method.to_owned(), None)]
+        );
+        assert_eq!(outcome.error()["code"], "fixture_refusal");
     }
+    let outcome = exchange(
+        &installed.pointer,
+        &[
+            &["folder", "add", ".", "--name", "Fixture", "--preview"][..],
+            &explicit,
+        ]
+        .concat(),
+        |method, _| panic!("sent {method}"),
+    )
+    .await;
+    assert_eq!(outcome.code, 2);
+    assert!(
+        outcome.error()["message"]
+            .as_str()
+            .unwrap()
+            .contains("--storage")
+    );
 }
 
 fn recorded_at(pointer: &Path) -> crate::install::Recorded {
@@ -1107,11 +1021,8 @@ fn a_refused_automatic_start_is_reported_unchanged() {
 #[test]
 fn a_stopped_service_with_an_unverified_signature_is_not_started() {
     let installed = managed_windows_fixture(VERSION, OTHER_CLIENT);
-    let (exit, stdout, stderr) =
-        execute_with(&installed.pointer, &["tools", "list"], b"", bad_signature());
-    let error: Value = serde_json::from_str(&stderr).unwrap();
-    assert_eq!(error["code"], "signature_unverified");
+    let (exit, stdout, stderr) = execute_with(&installed.pointer, SEARCH, b"", bad_signature());
+    assert_eq!(error_of(&stdout, &stderr)["code"], "signature_unverified");
     assert_eq!(exit, 7);
-    assert!(stdout.is_empty());
     assert!(!state(&installed.pointer).exists());
 }

@@ -54,18 +54,22 @@ pub(super) fn read_context(request: &LocationTreeRequest) -> Result<ReadAttemptC
     })
 }
 
-/// A step of the read that must finish before the narrowed deadline.
+/// A step of the read that must finish before the narrowed deadline, and that
+/// ends when the caller leaves.
 pub(super) async fn within<T>(
     context: &ReadAttemptContext,
     step: impl Future<Output = Result<T, Stopped>>,
 ) -> Result<T, Stopped> {
-    tokio::time::timeout_at(tokio::time::Instant::from_std(context.deadline()), step)
+    evidence_read::while_awaited(context, step)
         .await
-        .map_err(|_| {
-            failed(anyhow::anyhow!(
-                "Original canonical read deadline or cancellation before dispatch/delivery"
-            ))
-        })?
+        .unwrap_or_else(|| Err(ended()))
+}
+
+/// The read's deadline passed, or its caller left.
+fn ended() -> Stopped {
+    failed(anyhow::anyhow!(
+        "Original canonical read deadline or cancellation before dispatch/delivery"
+    ))
 }
 
 /// A nonce registered with the catalog gate, revoked when this is dropped.
@@ -430,30 +434,22 @@ async fn part(
             reader,
             namespace,
             read.index.id,
-            Some((read.base.clone(), scope)),
+            Some(((read.base.clone(), scope), ReadAudience::Owner)),
             airk_core::usage::ClientFamily::Cli,
         )
         .await
         .map_err(stopped)
     })
     .await?;
-    let answer = backend
-        .location_tree(member, context.narrowed(deadline))
-        .await;
-    // Releasing the session is part of the read, so it has the same deadline.
-    let answer = within(context, async {
-        match tools_call::released(backend.as_ref(), answer).await {
-            Err(error) if error.is::<airk_core::scoped_reads::ScopeReadRefused>() => {
-                Err(refused(SCOPE_UNAVAILABLE))
-            }
-            answer => Ok(answer),
+    let answer = backend.location_tree(member, context.narrowed(deadline));
+    match evidence_read::read_and_release(backend.as_ref(), answer, context).await {
+        None => Err(ended()),
+        Some(Ok(value)) => member_reply(value),
+        Some(Err(error)) if error.is::<airk_core::scoped_reads::ScopeReadRefused>() => {
+            Err(refused(SCOPE_UNAVAILABLE))
         }
-    })
-    .await?;
-    Ok(match answer {
-        Ok(value) => member_reply(value)?,
-        Err(error) => Err(error),
-    })
+        Some(Err(error)) => Ok(Err(error)),
+    }
 }
 
 /// A refusal of the shared executor on this method's own reply: a busy

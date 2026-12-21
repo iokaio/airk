@@ -195,7 +195,7 @@ async fn recovery_details_outside_frozen_project_scope_are_explicitly_unavailabl
     use airk_core::{rebuild::*, service::ProjectRegistration};
     let (temporary, kernel) = fixture()?;
     let grant = authority(&kernel, "")?;
-    let baseline = kernel
+    let mut baseline = kernel
         .with_selection_reads(grant.clone())?
         .status_summary()?;
     let replacement = ProjectRegistration::new(
@@ -275,6 +275,11 @@ async fn recovery_details_outside_frozen_project_scope_are_explicitly_unavailabl
             .contains("private-saved-alias-must-not-leak")
     );
     body.as_object_mut().unwrap().remove("rebuild_unavailable");
+    // Each status read states the time of its own freshness check.
+    for status in [&mut baseline, &mut body] {
+        let freshness = status["freshness"].as_object_mut().unwrap();
+        assert!(freshness.remove("checked_unix_ms").is_some());
+    }
     for (key, value) in baseline.as_object().unwrap() {
         assert_eq!(
             &body[key], value,

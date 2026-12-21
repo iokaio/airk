@@ -22,13 +22,16 @@ guard = rehearse.settings_guard
 
 class RehearsalTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=ROOT / "artifacts"))).resolve()
+        # The folder is ignored by Git, so a fresh checkout does not have it.
+        artifacts = ROOT / "artifacts"
+        artifacts.mkdir(exist_ok=True)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=artifacts))).resolve()
         self.args = SimpleNamespace(old=self.root / "old.exe", new=self.root / "new.exe",
                                     old_sha256=hashlib.sha256(b"old").hexdigest(),
                                     new_sha256=hashlib.sha256(b"new").hexdigest())
         self.args.old.write_bytes(b"old")
         self.args.new.write_bytes(b"new")
-        self.probe = dict(pointer=str(self.root / "current.json"), paths=[], jobs=[], processes=[], commands=[])
+        self.probe = dict(pointer=str(self.root / "current.json"), paths=[], jobs=[], processes=[], commands=[], identity="fixture")
 
     def test_valid_package_digests(self):
         self.assertEqual(rehearse.validate_packages(self.args, "exe", self.args.old_sha256),
@@ -54,20 +57,123 @@ class RehearsalTests(unittest.TestCase):
             rehearse.validate_packages(self.args, "exe", self.args.old_sha256)
 
     def test_refuses_occupied_account_regardless_of_indicator(self):
-        self.assertIsNone(rehearse.choose_install(self.probe, None))
+        self.assertIsNone(rehearse.choose_install(self.probe, None, "Windows"))
         for key in ("paths", "jobs", "processes", "commands"):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Existing AIRK"):
-                rehearse.choose_install(dict(self.probe, **{key: ["occupied"]}), None)
+                rehearse.choose_install(dict(self.probe, **{key: ["occupied"]}), None, "Windows")
 
-    def test_refuses_unknown_or_wrong_explicit_install(self):
+    def created(self, run, *, install_id="a" * 32, moved=False, **changes):
+        """The receipt of a rehearsal run and the installation that it left behind."""
+        folder = self.root / ("upgrade-" + run)
+        folder.mkdir()
+        report = {"preflight": dict(self.probe), "install_id": install_id, "roots": self.folders(run, ident=install_id),
+                  "admitted_existing": False, "mounts": []}
+        if moved:
+            report["replaced"] = {"roots": self.folders(run, "1.10.0", ident=install_id)}
+        report.update(changes)
+        (folder / "receipt.json").write_text(json.dumps(report), encoding="utf-8")
+        return {"install_id": install_id, "version": "1.10.0" if "replaced" in report else "1.9.0",
+                "installed_by": {"installer": "inno"}, "locations": report.get("replaced", report)["roots"]}
+
+    def folders(self, run, version="1.9.0", *, ident="a" * 32, program=None):
+        """The five folders that a run names to the Windows installer, written out by hand."""
+        folder = self.root / ("upgrade-" + run)
+        base, below = (folder, "") if version == "1.9.0" else (folder / "replacement", f"trim/{ident}/state-3/")
+        return {"program": str(program or folder / "program"),
+                "data": str(base / "data-home" / (below + "data/indexes")),
+                "state": str(base / "data-home" / (below + "state/service")),
+                "cache": str(base / "cache-home" / (below + "cache/service")),
+                "logs": str(base / "cache-home" / (below + "logs/service"))}
+
+    def link(self, place, target):
+        """A folder link at `place`. Windows needs no extra right for a junction."""
+        place.parent.mkdir(parents=True, exist_ok=True)
+        target.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(place))
+        else:
+            place.symlink_to(target, target_is_directory=True)
+
+    def test_only_an_installation_with_a_creation_receipt_is_replaced_or_purged(self):
+        self.enterContext(patch.object(rehearse, "ARTIFACTS", self.root))
         with self.assertRaisesRegex(ValueError, "does not exist"):
-            rehearse.choose_install(self.probe, self.root)
+            rehearse.choose_install(self.probe, self.root, "Windows", created_by="first")
+        installed = self.created("first")
+        program = Path(installed["locations"]["program"])
         Path(self.probe["pointer"]).touch()
-        with patch.object(rehearse, "read_install", return_value={
-                "locations": {"program": str(self.root)}, "version": "1.9.0"}):
-            self.assertIsNotNone(rehearse.choose_install(self.probe, self.root))
+        for named in ({"existing": program}, {"existing": None, "remove": program}):
+            with self.subTest(named=named), patch.object(rehearse, "read_install", return_value=installed):
+                choose = lambda **changes: rehearse.choose_install(
+                    self.probe, system="Windows", **{**named, "created_by": "first", **changes})
+                self.assertEqual(choose(), installed)
+                for run in (None, ""):
+                    with self.assertRaisesRegex(ValueError, "--created-by"):
+                        choose(created_by=run)
+                with self.assertRaises(FileNotFoundError):
+                    choose(created_by="absent")
+                with self.assertRaisesRegex(ValueError, "Name a rehearsal run"):
+                    choose(created_by="../first")
+        with patch.object(rehearse, "read_install", return_value=installed):
             with self.assertRaisesRegex(ValueError, "exact recorded"):
-                rehearse.choose_install(self.probe, self.root / "other")
+                rehearse.choose_install(self.probe, self.root / "other", "Windows", created_by="first")
+            with self.assertRaisesRegex(ValueError, "--created-by"):
+                rehearse.choose_install(self.probe, None, "Windows", created_by="first")
+
+    def test_a_creation_receipt_binds_identity_installation_and_run_folders(self):
+        self.enterContext(patch.object(rehearse, "ARTIFACTS", self.root))
+        installed = self.created("first")
+        accept = lambda run, value: rehearse.created_installation(run, value, self.probe, "Windows")
+        self.assertEqual(accept("first", installed)["install_id"], installed["install_id"])
+        for changed, message in (({"install_id": "b" * 32}, "does not record"), ({"version": "1.10.0"}, "did not name"),
+                                 ({"locations": {**installed["locations"], "data": str(self.root / "real")}}, "does not record")):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, message):
+                accept("first", {**installed, **changed})
+        for key, value in (("identity", "another"), ("pointer", "elsewhere"), ("wsl_distro", "Ubuntu")):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "different identity"):
+                rehearse.created_installation("first", installed, dict(self.probe, **{key: value}), "Windows")
+        # The new folders of a replacement are checked like the first ones.
+        self.assertIn("replaced", accept("moved", self.created("moved", moved=True)))
+        for number, (name, first, second) in enumerate((
+                ("a first folder elsewhere", {"data": self.root / "real"}, None),
+                ("an escaping folder", {"data": self.root / "upgrade-outside-1/../real"}, None),
+                ("another first folder of the run", {"data": self.root / "upgrade-outside-2/state"}, None),
+                ("another first program of the run", {"program": self.root / "upgrade-outside-3/second"}, None),
+                ("a new folder elsewhere", {}, {"data": self.root / "real"}),
+                ("another new folder of the run", {}, {"cache": self.root / "upgrade-outside-5/replacement/cache"}),
+                ("another new program", {}, {"program": self.root / "upgrade-outside-6/second"}))):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "did not name"):
+                run = f"outside-{number}"
+                report = {"roots": {**self.folders(run), **{role: str(path) for role, path in first.items()}}}
+                if second is not None:
+                    report["replaced"] = {"roots": {**self.folders(run, "1.10.0"),
+                                                    **{role: str(path) for role, path in second.items()}}}
+                accept(run, self.created(run, **report))
+        # The names are right, but a link in the path leads to another place.
+        for run, moved, place in (("linked", False, "data-home"), ("relinked", True, "replacement/data-home"),
+                                  ("program-link", True, "program")):
+            with self.subTest(run=run):
+                linked = self.created(run, moved=moved)
+                accept(run, linked)
+                self.link(self.root / ("upgrade-" + run) / place, self.root / "real-target")
+                with self.assertRaisesRegex(ValueError, "link in its path"):
+                    accept(run, linked)
+
+    def test_a_replaced_predecessor_is_traced_to_the_run_that_created_it(self):
+        self.enterContext(patch.object(rehearse, "ARTIFACTS", self.root))
+        first = self.created("first")
+        fresh = lambda run: self.folders(run, "1.10.0", program=first["locations"]["program"])
+        report = {"roots": first["locations"], "admitted_existing": True}
+        second = self.created("second", created_by="first", replaced={"roots": fresh("second")}, **report)
+        self.assertEqual(rehearse.created_installation("second", second, self.probe, "Windows")["created_by"], "first")
+        for run, changes, message in (("unnamed", {}, "operator-supplied"),
+                                      ("itself", {"created_by": "itself"}, "operator-supplied"),
+                                      ("stranger", {"created_by": "first", "install_id": "b" * 32}, "does not record"),
+                                      ("escaped", {"created_by": "first", "replaced": {
+                                          "roots": {**fresh("escaped"), "state": str(self.root / "real")}}}, "did not name")):
+            with self.subTest(run=run), self.assertRaisesRegex(ValueError, message):
+                rehearse.created_installation(run, self.created(
+                    run, **{**report, "replaced": {"roots": fresh(run)}, **changes}), self.probe, "Windows")
 
     def test_refuses_pointer_with_wrong_digest(self):
         record = self.root / "install-record.json"
@@ -96,54 +202,182 @@ class RehearsalTests(unittest.TestCase):
                     rehearse.unpack(archive, self.root / "extract")
                 self.assertFalse((self.root / "extract").exists())
 
-    def test_windows_uses_container_roots_for_data_and_cache(self):
-        roots = rehearse.locations(self.root / "program", self.root, "Windows")
-        self.assertEqual(roots["data"], self.root / "data-home/data/indexes")
-        command = rehearse.install_command("Windows", self.args.new, roots, self.root / "upgrade.log")
-        self.assertIn(f"/DATA={self.root / 'data-home'}", command)
-        self.assertIn(f"/CACHE={self.root / 'cache-home'}", command)
-        self.assertNotIn("/ACKNOWLEDGE-RESET=1", command)
+    def test_both_installations_name_folders_of_their_run(self):
+        program, ident = self.root / "program", "c" * 32
+        selected = rehearse.bases(self.root / "replacement", "Windows")
+        windows = rehearse.install_command("Windows", self.args.new, program, selected, self.root / "upgrade.log")
+        self.assertEqual(windows, [self.args.new, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+                                   f"/LOG={self.root / 'upgrade.log'}", f"/DIR={program}",
+                                   f"/DATA={self.root / 'replacement/data-home'}",
+                                   f"/CACHE={self.root / 'replacement/cache-home'}"])
+        for version, below in (("1.9.0", ""), ("1.9.201", f"trim/{ident}/"),
+                               ("1.9.202", f"trim/{ident}/state-3/"), ("1.10.0", f"trim/{ident}/state-3/")):
+            with self.subTest(version=version):
+                self.assertEqual(rehearse.locations(version, ident, program, selected, "Windows"), {
+                    "program": program, "data": selected["data"] / (below + "data/indexes"),
+                    "state": selected["data"] / (below + "state/service"),
+                    "cache": selected["cache"] / (below + "cache/service"),
+                    "logs": selected["cache"] / (below + "logs/service")})
+        unix = rehearse.bases(self.root, "Linux")
+        self.assertEqual(rehearse.install_command("Linux", "install.sh", program, unix, None),
+                         ["/bin/sh", "install.sh", "--silent", "--program-dir", program,
+                          "--data-dir", self.root / "data", "--state-dir", self.root / "state",
+                          "--cache-dir", self.root / "cache", "--logs-dir", self.root / "logs"])
+        self.assertEqual(rehearse.locations("1.9.0", ident, program, unix, "Linux"), {"program": program, **unix})
+        self.assertEqual(rehearse.locations("1.10.0", ident, program, unix, "Linux")["state"],
+                         self.root / "state/trim" / ident / "state-3/state/service")
 
-    def test_fixture_checks_installed_storage_before_applying_draft(self):
-        # Purge refuses even a run-owned index if its registration is outside
-        # the installation's data root. The source must stay outside that root.
-        for case, relative in (("windows", "data-home/data/indexes"), ("unix", "data"),
-                               ("external", "data"), ("redirected", "data")):
+    def test_an_installation_outside_the_named_folders_is_refused(self):
+        program, selected = self.root / "program", rehearse.bases(self.root / "replacement", "Windows")
+        expected = rehearse.locations("1.10.0", "c" * 32, program, selected, "Windows")
+        installed = {"version": "1.10.0", "install_id": "c" * 32,
+                     "locations": {role: str(path) for role, path in expected.items()}}
+        rehearse.require_locations(installed, program, selected, "Windows")
+        for role in rehearse.ROLES:
+            moved = {**installed, "locations": {**installed["locations"], role: str(self.root / "elsewhere")}}
+            with self.subTest(role=role), self.assertRaisesRegex(ValueError, "folders that this run named"):
+                rehearse.require_locations(moved, program, selected, "Windows")
+
+    def test_a_replacement_keeps_the_program_and_never_reuses_the_old_store(self):
+        old = {role: str(self.root / "old" / role) for role in rehearse.ROLES}
+        fresh = {**{role: str(self.root / "fresh" / role) for role in rehearse.ROLES}, "program": old["program"]}
+        original, candidate = {"install_id": "a", "locations": old}, {"install_id": "a", "locations": fresh}
+        rehearse.verify_replacement(original, candidate)
+        for changed, message in (({"install_id": "b"}, "identity"),
+                                 ({"locations": {**fresh, "program": str(self.root / "moved")}}, "program folder"),
+                                 ({"locations": {**fresh, "state": old["state"]}}, "reused"),
+                                 ({"locations": {**fresh, "cache": str(Path(old["data"]) / "nested")}}, "reused")):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, message):
+                rehearse.verify_replacement(original, {**candidate, **changed})
+
+    def rehearsal(self, *, foreign=False, replaced_store=None, refuse=False, reuse=False, after=None, elsewhere=None):
+        """The whole run against a generated installation. No installer or service starts.
+
+        `after(step, record)` may change the installation after a step. `elsewhere` redirects folders of the replacement.
+        """
+        name = f"journey-{len(list(self.root.glob('upgrade-*')))}"
+        out, ident = self.root / ("upgrade-" + name), "c" * 32
+        home = self.root / ("upgrade-earlier-" + name) if reuse else out
+        old = rehearse.bases(home, "Windows")
+        program, selected = home / "program", rehearse.bases(out / "replacement", "Windows")
+        args = SimpleNamespace(**{**vars(self.args), "name": name, "foreign": foreign, "human_sid": None, "created_by": None,
+                                  "remove_existing_program": None, "existing_program": None, "settings_baseline": None})
+        current, calls = {}, []
+
+        def install(version, folders):
+            roots = rehearse.locations(version, ident, program, folders, "Windows")
+            if folders is selected:
+                roots.update(elsewhere or {})
+            for path in roots.values():
+                path.mkdir(parents=True, exist_ok=True)
+            (roots["state"] / "service.sqlite3").write_bytes(version.encode())
+            current.update(version=version, install_id=ident, executables={"airkctl": {}},
+                           locations={role: str(path) for role, path in roots.items()})
+
+        def run(argv, **options):
+            done = command(argv)
+            if after and calls:
+                after(calls[-1], current)
+            return done
+
+        def command(argv):
+            words = list(map(str, argv[1:]))
+            if argv[0] == args.old:
+                calls.append("install"); install("1.9.0", old)
+            elif argv[0] == args.new:
+                calls.append("replace")
+                if refuse:
+                    return SimpleNamespace(returncode=7)
+                previous = Path(current["locations"]["state"]) / "service.sqlite3"
+                install("1.10.0", selected)
+                if replaced_store is not None:
+                    previous.write_bytes(replaced_store)
+            else:
+                data = {"service": {"state": "running", "health": {"version": current["version"]}}}
+                if words[-1] != "--json":
+                    calls.append(words[-1]); return data
+                calls.append(words[1])
+                return {"schema": "airk.cli/1", "ok": True, "command": " ".join(words[:2]),
+                        "data": {"catalog_revision": 1, "folders": []} if words[0] == "folder" else data}
+            return SimpleNamespace(returncode=0)
+
+        with patch.object(rehearse, "windows_probe"), patch.object(rehearse, "CANDIDATE_VERSION", "1.10.0"), \
+             patch.object(rehearse, "read_install", side_effect=lambda _: json.loads(json.dumps(current))), \
+             patch.object(rehearse, "verified_placed_file", return_value=program / "airk"):
+            if reuse:
+                install("1.9.0", old)
+                args.created_by = "first"
+            admitted = json.loads(json.dumps(current)) if reuse else None
+            journey = rehearse.Journey(args, ("Windows", (args.old_sha256, args.new_sha256), dict(self.probe), admitted, out, {}))
+            if after:
+                after("preflight", current)
+            journey.commands.run = run
+            try:
+                journey.run()
+            finally:
+                self.report = json.loads((out / "receipt.json").read_text(encoding="utf-8"))
+                self.calls, self.run_name, self.installed = calls, name, current
+        return calls, current
+
+    def test_the_run_stops_and_keeps_the_predecessor_and_leaves_a_receipt_for_cleanup(self):
+        calls, installed = self.rehearsal()
+        self.assertEqual(calls, ["install", "status", "stop", "replace", "status", "list"])
+        self.assertTrue(self.report["cases"]["program_replaced_with_fresh_storage"])
+        self.assertEqual(self.report["cases"]["predecessor_store"], {"files": 2, "added": []})
+        with patch.object(rehearse, "ARTIFACTS", self.root):
+            run = next(self.root.glob("upgrade-journey-*")).name.removeprefix("upgrade-")
+            rehearse.created_installation(run, installed, self.probe, "Windows")
+        with self.assertRaisesRegex(ValueError, "service.sqlite3"):
+            self.rehearsal(replaced_store=b"9.9.0")
+        self.assertNotIn("program_replaced_with_fresh_storage", self.report["cases"])
+        self.assertTrue(self.report["replaced"]["roots"])
+        calls, _ = self.rehearsal(foreign=True, refuse=True)
+        self.assertEqual(calls, ["install", "status", "stop", "replace"])
+        self.assertEqual(self.report["cases"]["predecessor_store"]["added"], [])
+
+    def test_a_predecessor_that_changed_since_it_was_admitted_is_not_touched(self):
+        self.assertEqual(self.rehearsal(reuse=True)[0], ["status", "stop", "replace", "status", "list"])
+        # Another installation of the same version now lies in the same program folder.
+        for reuse, step, calls in ((True, "preflight", []), (True, "status", ["status", "stop"]),
+                                   (True, "stop", ["status", "stop"]), (False, "stop", ["install", "status", "stop"])):
+            def another(done, record):
+                if done == step:
+                    record["install_id"] = "d" * 32
+            with self.subTest(reuse=reuse, step=step):
+                with self.assertRaisesRegex(ValueError, "predecessor changed"):
+                    self.rehearsal(reuse=reuse, after=another)
+                self.assertEqual(self.calls, calls)
+                self.assertNotIn("replaced", self.report)
+                self.assertNotIn("observed_replacement", self.report)
+
+    def test_a_replacement_that_was_not_verified_leaves_no_permission_for_cleanup(self):
+        out = lambda: self.root / f"upgrade-journey-{len(list(self.root.glob('upgrade-*')))}"
+        target = self.root / "real-target"
+        for case in ("another folder", "a link"):
             with self.subTest(case=case):
-                out = self.root / case
-                data = out / relative
-                data.mkdir(parents=True)
-                source = out / "source"
-                registered = out / "index" if case == "external" else data
-                origin = data if case == "redirected" else source
-                request = {"registration": {"root": str(origin), "data_root": str(registered)},
-                           "sources": [{"canonical_path": str(origin)}]}
-                draft = {"draft": {"request": request}, "request_digest": "reviewed"}
-                calls = []
-
-                def native(cli, *args):
-                    calls.append(args)
-                    if args[:2] == ("library", "setup"):
-                        self.assertNotIn("--data-dir", args)
-                        self.assertEqual(args[args.index("--root") + 1], source)
-                        return draft
-                    if args[:2] == ("library", "setup-apply"):
-                        self.assertEqual(json.loads(args[-1].read_bytes()), draft)
-                        return {"receipt": {"stage": "ready", "request_digest": "reviewed", "index_id": "fixture"}}
-                    self.assertEqual(args, ("index", "watch", "off", "--index", "fixture"))
-
-                journey = SimpleNamespace(out=out, report={"roots": {"data": str(data)}}, native=native,
-                                          commands=SimpleNamespace(run=lambda args: None))
-                with patch("builtins.input", return_value="note"), patch("builtins.print"):
-                    if case in ("external", "redirected"):
-                        with self.assertRaisesRegex(ValueError, "Native draft differs"):
-                            rehearse.Journey.fixture(journey, "airk")
-                        self.assertEqual(len(calls), 1)
-                    else:
-                        self.assertEqual(rehearse.Journey.fixture(journey, "airk"), ("fixture", "note"))
-                        self.assertEqual(len(calls), 3)
-                self.assertFalse((out / "index").exists())
-                self.assertTrue((source / "witness.md").is_file())
+                folder = out()
+                if case == "another folder":
+                    options, message = {"elsewhere": {"state": target}}, "folders that this run named"
+                else:
+                    def redirect(step, record):
+                        if step == "stop":
+                            self.link(folder / "replacement/data-home", target)
+                    options, message = {"after": redirect}, "link in its path"
+                with self.assertRaisesRegex(ValueError, message):
+                    self.rehearsal(**options)
+                self.assertEqual(self.calls, ["install", "status", "stop", "replace"])
+                self.assertNotIn("replaced", self.report)
+                self.assertEqual(self.report["observed_replacement"]["locations"], self.installed["locations"])
+                args = SimpleNamespace(disposable="target", name=self.run_name, human_sid=None)
+                with patch.object(rehearse, "ARTIFACTS", self.root), \
+                     patch.object(rehearse.platform, "node", return_value="target"), \
+                     patch.object(rehearse.platform, "system", return_value="Windows"), \
+                     patch.object(rehearse, "windows_probe", return_value=self.probe), \
+                     patch.object(rehearse, "read_install", return_value=self.installed), \
+                     patch.object(rehearse, "native_purge") as purge, \
+                     self.assertRaisesRegex(ValueError, "does not record this installation"):
+                    rehearse.cleanup(args)
+                purge.assert_not_called()
 
     def test_preflight_refuses_insufficient_space_and_reused_receipt(self):
         args = self.args
@@ -167,12 +401,16 @@ class RehearsalTests(unittest.TestCase):
     def test_unverified_cleanup_refuses_before_running_any_command(self):
         folder = self.root / "upgrade-existing"
         folder.mkdir()
-        (folder / "receipt.json").write_text('{"admitted_existing": true}', encoding="utf-8")
+        roots = {role: str(folder / role) for role in rehearse.ROLES}
+        installed = {"install_id": "a", "version": "1.9.0", "locations": roots}
+        (folder / "receipt.json").write_text(json.dumps({
+            "admitted_existing": True, "preflight": self.probe, "install_id": "a", "roots": roots}), encoding="utf-8")
         args = SimpleNamespace(disposable="target", name="existing", human_sid=None)
         with patch.object(rehearse, "ARTIFACTS", self.root), \
              patch.object(rehearse.platform, "node", return_value="target"), \
              patch.object(rehearse.platform, "system", return_value="Linux"), \
              patch.object(rehearse, "unix_preflight", return_value=self.probe), \
+             patch.object(rehearse, "read_install", return_value=installed), \
              patch.object(rehearse.mac, "Commands") as commands:
             with self.assertRaisesRegex(ValueError, "operator-supplied"):
                 rehearse.cleanup(args)
@@ -204,21 +442,23 @@ class RehearsalTests(unittest.TestCase):
     def test_purge_admits_only_named_record_and_supported_target(self):
         Path(self.probe["pointer"]).touch()
         installed = {"locations": {"program": str(self.root)}, "version": "1.9.7"}
-        with patch.object(rehearse, "read_install", return_value=installed):
-            self.assertEqual(rehearse.choose_install(self.probe, None, "Windows", self.root), installed)
+        with patch.object(rehearse, "read_install", return_value=installed), \
+             patch.object(rehearse, "created_installation") as receipt:
+            self.assertEqual(rehearse.choose_install(self.probe, None, "Windows", self.root, "first"), installed)
+            receipt.assert_called_once_with("first", installed, self.probe, "Windows")
             wsl = dict(self.probe, wsl_distro="Ubuntu")
-            self.assertEqual(rehearse.choose_install(wsl, None, "Linux", self.root), installed)
+            self.assertEqual(rehearse.choose_install(wsl, None, "Linux", self.root, "first"), installed)
             with self.assertRaisesRegex(ValueError, "exact recorded"):
-                rehearse.choose_install(wsl, None, "Linux", self.root / "other")
+                rehearse.choose_install(wsl, None, "Linux", self.root / "other", "first")
             with self.assertRaisesRegex(ValueError, "named WSL"):
-                rehearse.choose_install(self.probe, None, "Linux", self.root)
+                rehearse.choose_install(self.probe, None, "Linux", self.root, "first")
             with self.assertRaisesRegex(ValueError, "Mac Neo"):
-                rehearse.choose_install(self.probe, None, "Darwin", self.root)
+                rehearse.choose_install(self.probe, None, "Darwin", self.root, "first")
             with self.assertRaisesRegex(ValueError, "either"):
-                rehearse.choose_install(wsl, self.root, "Linux", self.root)
+                rehearse.choose_install(wsl, self.root, "Linux", self.root, "first")
         Path(self.probe["pointer"]).unlink()
         with self.assertRaisesRegex(ValueError, "recorded installation"):
-            rehearse.choose_install(dict(self.probe, paths=["unrecorded"]), None, "Windows", self.root)
+            rehearse.choose_install(dict(self.probe, paths=["unrecorded"]), None, "Windows", self.root, "first")
 
     def settings_fixture(self, case):
         settings = self.root / "settings"
@@ -247,7 +487,7 @@ class RehearsalTests(unittest.TestCase):
         args = self.args
         args.disposable, args.name, args.min_free_bytes = "target", "removal", 1024
         args.human_sid, args.existing_program, args.action = "S-1-5-21-1", None, "run"
-        args.remove_existing_program = self.root / "program"
+        args.remove_existing_program, args.created_by = self.root / "program", "earlier"
         installed = {"version": "1.9.0", "install_id": "a" * 32, "installed_by": {"installer": "inno"},
                      "locations": {key: str(self.root) for key in rehearse.ROLES}}
         for case in ("wrong run", "missing root", "changed file", "appeared file"):
@@ -328,7 +568,7 @@ class RehearsalTests(unittest.TestCase):
         pointer = self.root / "pointer"
         probe = {"identity": "fixture", "pointer": str(pointer)}
         args = SimpleNamespace(disposable="fixture", name="fixture", human_sid=None, settings_baseline=[])
-        installed = {"install_id": "fixture", "locations": {"program": str(program)},
+        installed = {"install_id": "fixture", "version": "1.9.0", "locations": self.folders("fixture"),
                      "installed_by": {"installer": "portable"}}
         other = program / "unlisted.txt"
         other.write_bytes(b"leave in place")

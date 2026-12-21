@@ -151,9 +151,32 @@ async fn a_step_that_outlives_the_narrowed_deadline_ends_the_read() {
         Err(response) => assert!(matches!(*response, ControlResponse::ToolCallFailed { .. })),
         Ok(()) => panic!("a pending step finished"),
     }
-    // A step that finishes in time keeps its answer.
-    assert_eq!(
-        within(&context, async { Ok::<_, Stopped>(7) }).await.ok(),
-        Some(7)
-    );
+    // A step that finishes in time keeps its answer. One that would start
+    // after the read's end does not start.
+    let step = || async { Ok::<_, Stopped>(7) };
+    assert_eq!(within(&caller, step()).await.ok(), Some(7));
+    assert!(within(&context, step()).await.is_err());
+}
+
+/// The caller that leaves ends the step it was waiting for, and no folder is
+/// opened after it.
+#[tokio::test]
+async fn a_caller_that_leaves_ends_the_step_at_once() {
+    let left = tokio_util::sync::CancellationToken::new();
+    let context = ReadAttemptContext::new(Instant::now() + Duration::from_secs(600), left.clone());
+    let waiting = async {
+        left.cancel();
+        std::future::pending::<Result<(), Stopped>>().await
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(60), within(&context, waiting))
+        .await
+        .expect("the step ends with its caller, long before its deadline");
+    assert!(ended.is_err());
+    let mut opened = false;
+    let next = within(&context, async {
+        opened = true;
+        Ok::<_, Stopped>(())
+    });
+    assert!(next.await.is_err());
+    assert!(!opened);
 }

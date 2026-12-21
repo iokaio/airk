@@ -588,34 +588,85 @@ class ServiceClientTests(unittest.TestCase):
                         "data_root": str(parent / "fiction"), "collection": "fiction"}
         request = {"caller": "original-caller", "key": {"nonce": "original-nonce"},
                    "registration": registration}
-        draft = {"status": "catalog_index_setup_draft", "draft": {"request": request}}
-        unknown = {"status": "catalog_outcome_unknown", "caller": request["caller"],
-                   "key": request["key"]}
-        receipt = {"status": "catalog_index_setup_receipt",
-                   "receipt": {"request": request, "stage": "ready", "index_id": "idx-exact"}}
-        fixture.rpc = Mock(side_effect=[{"status": "catalog_index_setup_receipt", "receipt": None}, receipt])
-        fixture.run = Mock(side_effect=[
-            subprocess.CompletedProcess([], 6, json.dumps({
-                "status": "catalog_index_setup", "draft": draft, "outcome": unknown,
-            }), ""),
-            subprocess.CompletedProcess([], 0, json.dumps({"content": [{"type": "text", "text": '{"hits":[]}'}]}), ""),
-        ])
+        fixture.rpc = Mock(side_effect=AssertionError("The public command answers for its own request"))
+        def reply(code, **members):
+            return subprocess.CompletedProcess([], code, json.dumps({
+                "schema": "airk.cli/1", "ok": code == 0, "command": "folder add", **members}), "")
+        pending = {"code": "change_pending", "retryable": True, "request_id": "rq-1"}
+        preview = reply(0, data={"request_id": "rq-1", "draft": {"request": request}})
+        done = reply(0, data={"request_id": "rq-1", "receipt": {"request": request, "stage": "ready", "index_id": "idx-exact"}})
+        fixture.run = Mock(side_effect=[preview, reply(6, error=pending), done])
         with patch.object(Path, "samefile", autospec=True, side_effect=lambda a, b: a == b):
             fixture.register("fiction", source, parent)
         self.assertEqual(fixture.projects["fiction"], registration)
         self.assertEqual(fixture.scopes["fiction"], {"index_id": "idx-exact"})
-        self.assertEqual(fixture.run.call_args.args, (
-            "--service-runtime-dir", "owned-control", "--root", source, "--data-dir", parent / "fiction",
-            "library", "setup", "--name", "fiction", "--index-collection", "fiction",
-            "--watch", "off", "--apply", "--output", "json"))
-        self.assertEqual([call.args for call in fixture.rpc.call_args_list], [
-            ({"catalog_index_setup_receipt": {"caller": request["caller"], "key": request["key"]}},),
-        ] * 2)
+        command = ("--service-runtime-dir", "owned-control", "folder", "add", source, "--name", "fiction",
+                   "--storage", parent / "fiction", "--watch", "off")
+        self.assertEqual([call.args for call in fixture.run.call_args_list],
+                         [(*command, "--preview", "--json"), *[(*command, "--apply", "rq-1", "--json")] * 2])
+        fixture.owner_control = Mock(return_value={"status": "tool_result", "result": {
+            "content": [{"type": "text", "text": '{"hits":[]}'}]}})
         self.assertEqual(fixture.tool("fiction", "airk_search", {"query": "marker"}), {"hits": []})
-        self.assertEqual(fixture.run.call_args.args, (
-            "--service-runtime-dir", "owned-control", "tools", "call", "airk_search",
-            "--index", "idx-exact", "--args", json.dumps({"query": "marker"})))
-        self.assertEqual(fixture.run.call_count, 2)
+        self.assertEqual(fixture.owner_control.call_args.args[0]["tools_call"]["selection"],
+                         {"open": {"index_ids": ["idx-exact"], "index_set_ids": []}})
+        self.assertEqual(fixture.run.call_count, 3)
+        # Only the accepted change of this request is finished by repeating it.
+        for refusal in (reply(6, error={**pending, "request_id": "rq-2"}), reply(6, error={**pending, "retryable": False}),
+                        reply(1, error=pending), reply(6, error={**pending, "code": "service_request_outcome_unknown"}),
+                        reply(0, data={"receipt": {"request": request, "stage": "reserved", "index_id": "idx-exact"}}),
+                        reply(0, data={"receipt": {"request": {}, "stage": "ready", "index_id": "idx-exact"}})):
+            fixture.run = Mock(side_effect=[preview, refusal])
+            with self.subTest(refusal=refusal.stdout), self.assertRaises(AssertionError):
+                fixture.register("fiction", source, parent)
+            self.assertEqual(fixture.run.call_count, 2)
+
+    def test_public_reads_repeat_only_documents_that_say_they_are_retryable(self):
+        fixture = CLIENTS.Fixture.__new__(CLIENTS.Fixture)
+        fixture.control = Path("owned-control")
+        def reply(code, **members):
+            return subprocess.CompletedProcess([], code, json.dumps({
+                "schema": "airk.cli/1", "ok": code == 0, "command": "search", **members}), "")
+        busy = reply(1, error={"code": "publication_busy", "retryable": True, "retry_after_ms": 1})
+        fixture.run = Mock(side_effect=[busy, reply(0, data={"results": []})])
+        self.assertEqual(fixture.public_read("search", "marker"), {"results": []})
+        self.assertEqual(fixture.run.call_args.args, ("--service-runtime-dir", "owned-control", "search", "marker", "--json"))
+        fixture.run = Mock(return_value=reply(1, error={"code": "scope_unknown", "retryable": False}))
+        with self.assertRaisesRegex(AssertionError, "scope_unknown"):
+            fixture.public_read("search", "marker")
+        fixture.run.assert_called_once()
+        fixture.run = Mock(return_value=busy)
+        with self.assertRaisesRegex(AssertionError, "publication_busy"):
+            fixture.public("search", "marker")
+        fixture.run.assert_called_once()
+
+    def test_public_documents_must_be_one_clean_line_that_agrees_with_the_exit_status(self):
+        self.assertEqual([CLIENTS.public_command(words) for words in (
+            ("search", "probe"), ("index", "refresh", "--in", "idx"), ("help",), ("folder", "add", Path("source")))],
+            ["search", "index refresh", "help", "folder add"])
+        done = {"schema": "airk.cli/1", "ok": True, "command": "search", "data": {"results": []}}
+        self.assertEqual(CLIENTS.public_data(subprocess.CompletedProcess([], 0, json.dumps(done), ""), "search"),
+                         {"results": []})
+        for code, value, stderr in ((1, done, ""), (0, {**done, "ok": False}, ""), (0, {**done, "schema": "airk.cli/2"}, ""),
+                                    (0, done, "warning"), (0, {**done, "command": "read"}, ""), (0, {**done, "data": {}}, ""),
+                                    (0, {**done, "data": ["text"]}, ""), (0, {**done, "error": {"code": "internal"}}, "")):
+            with self.subTest(code=code, value=value, stderr=stderr), self.assertRaises(AssertionError):
+                CLIENTS.public_data(subprocess.CompletedProcess([], code, json.dumps(value), stderr), "search")
+
+    def test_a_public_refusal_has_its_exact_exit_command_code_and_retry_answer(self):
+        refused = {"schema": "airk.cli/1", "ok": False, "command": "search",
+                   "error": {"code": "scope_name_unknown", "retryable": False, "message": "Unknown."}}
+        def check(code, value, stderr=""):
+            return CLIENTS.public_refusal(subprocess.CompletedProcess([], code, json.dumps(value), stderr),
+                                          "search", "scope_name_unknown", exit=1)
+        self.assertEqual(check(1, refused), refused["error"])
+        for code, value, stderr in ((2, refused, ""), (0, refused, ""), (1, {**refused, "command": "read"}, ""),
+                                    (1, {**refused, "data": {"results": []}}, ""), (1, {**refused, "data": None}, ""),
+                                    (1, {**refused, "error": {**refused["error"], "code": "registry_busy"}}, ""),
+                                    (1, {**refused, "error": {**refused["error"], "retryable": True}}, ""),
+                                    (1, {**refused, "error": {"code": "scope_name_unknown"}}, ""), (1, refused, "warning"),
+                                    (0, {**refused, "ok": True, "data": {"results": []}}, "")):
+            with self.subTest(code=code, value=value, stderr=stderr), self.assertRaises(AssertionError):
+                check(code, value, stderr)
 
     def test_schema_one_catalog_authority_never_selects_fresh_raw_registration(self):
         fixture = CLIENTS.Fixture.__new__(CLIENTS.Fixture)
@@ -659,7 +710,7 @@ class ServiceClientTests(unittest.TestCase):
                 self.assertEqual(fixture.scopes["fixture-alias"]["expected_catalog_revision"], 4)
 
     def test_shared_fixture_callers_leave_reserved_native_state_uncreated(self):
-        scripts = ("benchmark-code.py", "benchmark-usage.py", "check-document-tables.py",
+        scripts = ("benchmark-code.py", "check-document-tables.py",
                    "check-publication-faults.py", "check-usage-inputs.py", "check-storage-lifecycle.py")
         for script in scripts:
             with self.subTest(script=script), tempfile.TemporaryDirectory() as temporary:
@@ -730,27 +781,6 @@ class ServiceClientTests(unittest.TestCase):
                 with self.subTest(mismatch=mismatch), self.assertRaises(AssertionError):
                     fixture.inject_death()
                 child.kill.assert_not_called()
-
-    def test_usage_benchmark_uses_installed_image_and_owned_accounting_authority(self):
-        spec = importlib.util.spec_from_file_location("usage_command_test", Path(__file__).parents[1] / "benchmark-usage.py")
-        usage = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(usage)
-        fixture = CLIENTS.Fixture.__new__(CLIENTS.Fixture)
-        fixture.binary, fixture.control = Path("installed/airk"), Path("private/control")
-        fixture.projects = {"usage-benchmark": {"binding": "owned", "root": "source", "data_root": "index-data/usage", "collection": "usage"}}
-        fixture.arguments = Mock(side_effect=AssertionError("Owner accounting must not use evidence grant"))
-        for cli in (None, Path("pair/airk")):
-            # A split pair's usage management is an airk user command, never the airk service.
-            fixture.cli = cli
-            for args in (["usage", "report"], ["usage", "clear"], ["usage", "configure", "--mode", "disabled"]):
-                command = usage.usage_command(fixture, args)
-                self.assertEqual(command[0], str(cli or fixture.binary))
-                self.assertEqual(command[1:11], ["--service-runtime-dir", str(fixture.control), "--service-project", "owned",
-                                               "--root", "source", "--data-dir", "index-data/usage", "--collection", "usage"])
-                self.assertEqual(command[11:], args)
-        with self.assertRaises(AssertionError):
-            usage.usage_command(fixture, ["search", "fictional"])
-        fixture.arguments.assert_not_called()
 
     def test_fault_transition_observes_initial_exit_without_signaling_a_discovered_pid(self):
         spec = importlib.util.spec_from_file_location("fault_drain_test", Path(__file__).parents[1] / "check-publication-faults.py")
@@ -1125,7 +1155,7 @@ class ServiceClientTests(unittest.TestCase):
                           "retryable": True, "fresh_brokerage_required": True, "retry_after_ms": 100}}
         envelope = {"content": [{"type": "text", "text": json.dumps(body)}],
                     "structuredContent": body, "isError": True}
-        fixture.run = Mock(return_value=subprocess.CompletedProcess([], 1, json.dumps(envelope), ""))
+        fixture.owner_control = Mock(return_value={"status": "tool_result", "result": envelope})
         resources = {"status": "resources", "observation": {"resident_limit": 1, "resident_workers": 1}}
         fixture.rpc = Mock(return_value=resources)
         deadline = 44.0
@@ -1133,7 +1163,7 @@ class ServiceClientTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "scoped_connection_unavailable") as failed:
                 fixture.query("project", "tools", "call", "airk_search", "--args", "{}", deadline=deadline)
         self.assertEqual(failed.exception.__notes__, [f"Native resource observation: {resources}"])
-        fixture.run.assert_called_once()
+        fixture.owner_control.assert_called_once()
         fixture.rpc.assert_called_once_with("resources", deadline=deadline)
 
     def test_metadata_success_retains_the_complete_native_read_and_original_deadline(self):
@@ -1580,7 +1610,7 @@ class TokenlessHttpsTests(unittest.TestCase):
         fixture.scopes = {"fixture": {"index_id": "idx_fixture", "grant_id": "grant"}}
         return fixture
 
-    def test_a_retained_fixture_needs_a_real_cli_find_and_loopback_refusals(self):
+    def test_a_protected_find_names_its_folder_and_loopback_only_refuses(self):
         def reply(body, error=False):
             return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body,
                     "isError": error}
@@ -1590,14 +1620,15 @@ class TokenlessHttpsTests(unittest.TestCase):
                           "result": {"op": "search", "output": {"results": [{"path": path} for path in paths]}}})
         fixed = {"code": "scoped_read_unavailable", "message": "Open read refused: scoped_read_unavailable."}
         closed = reply({"error": fixed}, error=True)
-        def check(mcp, api, native):
-            CLIENTS.check_retained_read("find_code", "idx_fixture", mcp, api, native)
-        check(closed, closed, find())
-        for replies in ((find(), closed, find()), (closed, find(), find()), (closed, closed, closed),
-                        (closed, closed, find(paths=())), (closed, closed, find(schema="airk.agent.find/1")),
-                        (closed, closed, find(index="idx_other"))):
-            with self.subTest(replies=replies), self.assertRaises(AssertionError):
-                check(*replies)
+        def evidence(envelope):
+            CLIENTS.assert_evidence("find_code", CLIENTS.tool_value(envelope), "idx_fixture", "fixture_0.py")
+        evidence(find())
+        CLIENTS.loopback_scope_refusal(closed)
+        for answer in (find(paths=()), find(schema="airk.agent.find/1"), find(index="idx_other")):
+            with self.subTest(answer=answer), self.assertRaises(AssertionError):
+                evidence(answer)
+        with self.assertRaises(AssertionError):
+            CLIENTS.loopback_scope_refusal(find())
         # Evidence in either representation, a wrong code or a field beside the refusal.
         context = find()["structuredContent"]["context"]
         for leak in ({**closed, "content": find()["content"]},
@@ -1605,9 +1636,8 @@ class TokenlessHttpsTests(unittest.TestCase):
                      reply({"error": {**fixed, "code": "scope_required"}}, error=True),
                      reply({"error": {**fixed, "context": context}}, error=True),
                      {**closed, "content": closed["content"] + find()["content"]}):
-            for replies in ((leak, closed, find()), (closed, leak, find())):
-                with self.subTest(replies=replies), self.assertRaises(AssertionError):
-                    check(*replies)
+            with self.subTest(leak=leak), self.assertRaises(AssertionError):
+                CLIENTS.loopback_scope_refusal(leak)
 
     def test_agent_parity_preserves_substantive_differences_and_refuses_scope_or_revision_drift(self):
         def result(body):
@@ -1751,18 +1781,22 @@ class TokenlessHttpsTests(unittest.TestCase):
         self.assertNotIn("draft_search", CLIENTS.HTTPS_API_READ_NAMES)
         self.assertIn("projects", CLIENTS.MCP_TOOLS)  # the schema-1 stdio catalog is unchanged
 
-    def test_open_call_names_the_fixture_index_or_a_workspace_on_the_cli(self):
+    def test_open_call_names_the_fixture_index_or_a_workspace(self):
         fixture = self.fixture()
         reply = {"content": [{"type": "text", "text": "{}"}]}
-        fixture.run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(reply), ""))
+        fixture.owner_control = Mock(return_value={"status": "tool_result", "result": reply})
         self.assertEqual(fixture.open_call("fixture", "airk_search", {"query": "q"}), (0, reply))
-        self.assertEqual(fixture.run.call_args.args, ("--service-runtime-dir", str(fixture.control), "tools", "call", "airk_search",
-                                                      "--index", "idx_fixture", "--args", '{"query": "q"}'))
+        self.assertEqual(fixture.owner_control.call_args.args, ({"tools_call": {
+            "tool": "airk_search", "arguments": {"query": "q"},
+            "selection": {"open": {"index_ids": ["idx_fixture"], "index_set_ids": []}},
+            "response_mode": "full", "usage_client": "unknown"}},))
         fixture.open_call("fixture", "airk_search", {}, workspace="C:/work")
-        self.assertEqual(fixture.run.call_args.args[5:7], ("--workspace", "C:/work"))
-        self.assertNotIn("--index", fixture.run.call_args.args)
-        fixture.run = Mock(return_value=subprocess.CompletedProcess([], 2, "{}", ""))
-        with self.assertRaisesRegex(AssertionError, "exit 2"):
+        self.assertEqual(fixture.owner_control.call_args.args[0]["tools_call"]["selection"],
+                         {"open": {"index_ids": [], "index_set_ids": [], "workspace": "C:/work"}})
+        fixture.owner_control = Mock(return_value={"status": "tool_result", "result": {**reply, "isError": True}})
+        self.assertEqual(fixture.open_call("fixture", "airk_search", {})[0], 1)
+        fixture.owner_control = Mock(return_value={"status": "failure", "code": "service_draining"})
+        with self.assertRaisesRegex(AssertionError, "service_draining"):
             fixture.open_call("fixture", "airk_search", {})
 
     def test_open_tool_replays_only_typed_rejections_and_refuses_finite_tools(self):
@@ -1786,7 +1820,7 @@ class TokenlessHttpsTests(unittest.TestCase):
         for split in (True, False):
             with self.subTest(split=split):
                 fixture = self.fixture(split=split)
-                fixture.run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(endpoint), ""))
+                fixture.public = Mock(return_value={"endpoint": endpoint, "clients": []})
                 fixture.service_run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(endpoint), ""))
                 transport = Mock()
                 transport.read_endpoint.return_value = endpoint
@@ -1794,7 +1828,7 @@ class TokenlessHttpsTests(unittest.TestCase):
                     self.assertEqual(fixture.http_endpoint(), endpoint)
                     transport.read_endpoint.assert_called_once_with(fixture.control)
                     if split:
-                        self.assertEqual(fixture.run.call_args.args, ("--output", "json", "--service-runtime-dir", str(fixture.control), "agents", "endpoint"))
+                        self.assertEqual(fixture.public.call_args.args, ("mcp", "status"))
                         fixture.service_run.assert_not_called()
                     else:
                         self.assertEqual(fixture.service_run.call_args.args, ("runtime", "http-endpoint", "--install-dir", fixture.install))
@@ -1825,18 +1859,17 @@ class TokenlessHttpsTests(unittest.TestCase):
                     {"client": "vscode", "scope": "project", "file": ".vscode/mcp.json",
                      "format": "json", "text": vscode},
                 ]
-                command = Mock()
-                fixture.run = fixture.service_run = command
+                def published(value):
+                    fixture.public = Mock(return_value={"endpoint": value})
+                    fixture.service_run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(value), ""))
                 with patch.object(CLIENTS, "http_transport", return_value=transport):
-                    command.return_value = subprocess.CompletedProcess(
-                        [], 0, json.dumps({**endpoint, "manual": manual}), "")
+                    published({**endpoint, "manual": manual})
                     self.assertEqual(fixture.http_endpoint(), {**endpoint, "manual": manual})
                     wrong_timeout = legacy + ("tool_timeout_sec = 60\n" if split else "tool_timeout_sec = 125\n") + mode
                     for text in (wrong_timeout, codex + 'Authorization = "unexpected"\n'):
                         tampered = copy.deepcopy(manual)
                         tampered[1]["text"] = text
-                        command.return_value = subprocess.CompletedProcess(
-                            [], 0, json.dumps({**endpoint, "manual": tampered}), "")
+                        published({**endpoint, "manual": tampered})
                         with self.assertRaisesRegex(AssertionError, "token-free endpoint entry"):
                             fixture.http_endpoint()
 
@@ -1868,7 +1901,9 @@ class TokenlessHttpsTests(unittest.TestCase):
             body = {"error": {"code": code, "message": message}, **fields}
             return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body, "isError": True}
 
-        guidance = "Use airk agents connect --client <client> --scope for the connection. The CLI accepts --index or --set."
+        guidance = ("This agent connection has no configured scope. Ask the user to run airk mcp connect <client> --in <folder or group>, "
+                    "or to save a workspace default with airk group default --workspace <path> --in <folder or group>. "
+                    "From the CLI, pass --in.")
         refused = refusal(guidance)
         self.assertEqual(CLIENTS.scope_refusal(refused)["code"], "scope_required")
         legacy = refusal("Call list_scopes to see the available indexes.")

@@ -41,6 +41,16 @@ pub struct CatalogListing {
     pub sources: Vec<CatalogSource>,
 }
 
+impl CatalogListing {
+    /// The live folder that stands behind a registration.
+    pub fn folder_of(&self, binding: crate::service::ProjectBinding) -> Option<IndexId> {
+        self.indexes
+            .iter()
+            .find(|index| !index.tombstone && index.backing.binding == binding)
+            .map(|index| index.id)
+    }
+}
+
 /// What one call asks to read before names are resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Requested<'a> {

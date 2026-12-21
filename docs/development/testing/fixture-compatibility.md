@@ -75,7 +75,9 @@ separate assertions. No restart, retry widening or synthetic cleanup qualifies
 these boundaries.
 
 The existing 1.8.12 reviewed-catalog helper remains `reviewed_fixture` in
-`check-runtime-upgrade.py`. Shared evidence arguments must use its catalog session;
+`check-runtime-upgrade.py`, which now holds only shared fixture helpers. For a
+1.10 pair it creates one group with a whole-folder rule instead of a project,
+membership and grant. Shared evidence arguments must use its catalog session;
 administrative Index/configuration arguments retain the returned backing
 registration. Schema 2 continues to select HTTPS and in-process inference;
 schema 1 continues to select stdio and the helper. These topology decisions must

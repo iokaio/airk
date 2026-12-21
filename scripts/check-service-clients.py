@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise an approved native runtime in private, disposable project scopes.
 
-U110 (split-plan §2.1, contracts §2.11): HTTPS MCP and the JSON API take no
-credential. HTTPS clients discover the endpoint record (`airk agents
-endpoint`, cross-checked with the owner-private `<control>/http-1/endpoint.json`)
-and the AIRK CA, and every read names the fixture index (`index_ids`). CLI
-results compared against HTTPS take the same open read path (`airk tools
-call <tool> --index <id>`). The report has no credential fields.
+Loopback MCP and the JSON API find their endpoint in `airk mcp status --json`,
+cross-checked with the owner-private `<control>/http-1/endpoint.json`. They serve
+Help and refuse evidence. Evidence is read as the owner: by `airk search --json`
+and by native requests on the same-user pipe, each naming the fixture index.
+The report has no credential fields.
 
 On Windows, AIRK_PRIVATE_CENSUS_EXPECTED_SID opts an explicit
 AIRK_PRIVATE_CENSUS_BASE into inherited permissions for a fresh fixture.
@@ -232,8 +231,8 @@ HTTPS_API_READ_NAMES = {tool_names.public(name) for name in TOOLS} | {"list_scop
 AGENT_TOOLS = {"find_code", "related_code", "airk_help", "trail_query", "read_work", "read_document"}
 # The operator JSON API has no equivalent for the Workbench trail and record tools.
 AGENT_ONLY_TOOLS = {"trail_query", "read_work"}
-# Advertised tools that 1.9 keeps off until their agent setting is on
-# (`airk settings tool related on`). This check runs with default settings.
+# Advertised tools that stay off until their agent setting is on. This check
+# runs with default settings.
 DEFAULT_OFF_AGENT_TOOLS = {"related_code": "tools.related.enabled"}
 # The 1.9 operator API: `changes` retired with the old journal store, and
 # `read_document` joined it (decision 64).
@@ -339,8 +338,7 @@ def scope_refusal(envelope, *, configured=True):
     assert "read_scope" not in body and "hits" not in body, envelope
     message = error.get("message")
     assert isinstance(message, str), envelope
-    # The 1.9 recovery text names the client in the connect command.
-    recovery = (("airk agents connect --client <client> --scope", "--index", "--set") if configured
+    recovery = (("airk mcp connect <client> --in", "airk group default --workspace", "pass --in") if configured
                 else ("list_scopes",))
     assert all(action in message for action in recovery), envelope
     return error
@@ -403,6 +401,41 @@ def tool_value(envelope):
     return value
 
 
+def public_command(arguments):
+    """The `command` member of the reply to these public command words."""
+    grouped = arguments[0] in ("folder", "group", "index", "job", "mcp", "service", "skills")
+    return " ".join(map(str, arguments[:2 if grouped else 1]))
+
+
+def public_document(result, command):
+    """The one `airk.cli/1` line that this public command prints with --json."""
+    assert not result.stderr, f"Public command wrote to stderr: {result.stderr[-4096:]}"
+    document = json.loads(result.stdout)
+    assert document["schema"] == "airk.cli/1" and document["ok"] is (result.returncode == 0), document
+    assert document["ok"] is ("error" not in document), f"Public command contradicts itself: {document}"
+    assert document["command"] == command, f"Expected the reply of {command!r}: {document}"
+    return document
+
+
+def public_data(result, command):
+    """The `data` of a public command that must succeed. A reply without data proves nothing."""
+    document = public_document(result, command)
+    assert document["ok"] is True, f"Public command failed: exit {result.returncode}, {document}"
+    assert isinstance(document["data"], dict) and document["data"], f"Public command returned no data: {document}"
+    return document["data"]
+
+
+def public_refusal(result, command, code, *, exit, retryable=False):
+    """The `error` of a public command that must refuse in exactly this way and return no data."""
+    document = public_document(result, command)
+    error = document.get("error") or {}
+    assert (result.returncode == exit and "data" not in document and error.get("code") == code
+            and error.get("retryable") is retryable), (
+        f"Expected {command!r} to refuse with {code}, exit {exit}, retryable {retryable}: "
+        f"exit {result.returncode}, {document}")
+    return error
+
+
 def unsubmitted_busy(envelope):
     if not isinstance(envelope, dict) or envelope.get("isError") is not True:
         return False
@@ -421,6 +454,13 @@ def unsubmitted_busy(envelope):
 def read_retry_delay(envelope):
     if not isinstance(envelope, dict):
         return None
+    if envelope.get("schema") == "airk.cli/1":
+        # The public command's own document says whether this same read may repeat.
+        error = envelope.get("error")
+        if envelope.get("ok") is not False or not isinstance(error, dict) or error.get("retryable") is not True:
+            return None
+        delay = error.get("retry_after_ms", 250)
+        return delay / 1000 if type(delay) is int and 1 <= delay <= 5000 else None
     if unsubmitted_busy(envelope):
         delay = tool_value(envelope)["error"].get("retry_after_ms")
         return delay / 1000 if type(delay) is int and 1 <= delay <= 1000 else None
@@ -565,6 +605,9 @@ def read_envelope(read, deadline, attempts=41, admission_only=False, *, accept_r
         if admission_only and not unsubmitted_busy(envelope):
             delay = None
         if delay is None or attempt + 1 == attempts or time.monotonic() + delay >= deadline:
+            if envelope.get("schema") == "airk.cli/1" and envelope.get("ok") is not True:
+                raise AssertionError("Public read refused; no further safe replay within budget: code="
+                                     + str((envelope.get("error") or {}).get("code")))
             if envelope.get("isError") is True:
                 # Contract codes only; arbitrary error text can contain source paths.
                 # A plain identifier is a code and can hold no path, so the log
@@ -1228,49 +1271,44 @@ class Fixture:
     def named_index_scope(self):
         return getattr(self, "compatibility", {}).get("topology") == "split_pair"
 
-    def register_named_index(self, name, root, data):
-        # Use the current native setup owner. Resolve uncertainty only by reading
-        # the receipt for the exact draft; never run setup/apply a second time.
-        deadline = time.monotonic() + self.job_timeout
-        result = self.run(*self.open_service(), "--root", root, "--data-dir", data,
-                          "library", "setup", "--name", name, "--index-collection", name,
-                          "--watch", "off", "--apply", "--output", "json", check=False, timeout=remaining(deadline, 90))
-        try:
-            document = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            # The retained split-pair predecessor emits separate JSON lines.
-            lines = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
-            document = ({"status": "catalog_index_setup", "draft": lines[0], "outcome": lines[1]}
-                        if len(lines) == 2 else {})
-        if document.get("status") == "catalog_index_setup_draft" and result.returncode != 0:
-            # The predecessor can lose the apply reply after printing the draft.
-            document = {"status": "catalog_index_setup", "draft": document, "outcome": None}
-        response = document.get("outcome", document)
-        if response is not None and is_metadata_refusal(response) and response != REGISTRY_REPLY_UNKNOWN:
-            raise AssertionError(f"Native index setup refused: {response}")
-        draft = document.get("draft", {})
-        assert document.get("status") == "catalog_index_setup" and draft.get("status") == "catalog_index_setup_draft", (
-            f"Native setup did not return a reviewed draft: {result.stderr[-4096:]} {document}")
-        request = draft["draft"]["request"]
-        lookup = {"caller": request["caller"], "key": request["key"]}
+    def public(self, *arguments, timeout=None):
+        """The `data` of one public command that is submitted once."""
+        return public_data(self.run(*self.open_service(), *arguments, "--json", timeout=timeout, check=False),
+                           public_command(arguments))
+
+    def public_read(self, *arguments, deadline=None):
+        """The `data` of one public read, repeated only while its refusal is retryable."""
+        deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 90)
         while True:
-            if response is not None:
-                status = response.get("status")
-                assert status in ("catalog_index_setup_applied", "catalog_index_setup_receipt",
-                                  "catalog_outcome_unknown") or response == REGISTRY_REPLY_UNKNOWN, response
-                if status == "catalog_outcome_unknown":
-                    assert all(response[field] == value for field, value in lookup.items()), response
-                receipt = response.get("receipt")
-                if receipt is not None:
-                    assert receipt["request"] == request, "Native setup receipt names another draft"
-                    if receipt["stage"] == "ready":
-                        break
-            time.sleep(min(0.05, remaining(deadline, 90)))
-            response = self.rpc({"catalog_index_setup_receipt": lookup}, deadline=deadline)
+            result = self.run(*self.open_service(), *arguments, "--json", check=False,
+                              timeout=remaining(deadline, 90))
+            error = public_document(result, public_command(arguments)).get("error") or {}
+            delay = (error.get("retry_after_ms") or 250) / 1000
+            if error.get("retryable") is not True or time.monotonic() + delay >= deadline:
+                return public_data(result, public_command(arguments))
+            time.sleep(delay)
+
+    def register_named_index(self, name, root, data):
+        # An accepted setup that still waits is finished by the same command and
+        # the same request. Every other failure stops the fixture.
+        deadline = time.monotonic() + self.job_timeout
+        command = ("folder", "add", root, "--name", name, "--storage", data, "--watch", "off")
+        preview = self.public(*command, "--preview", timeout=remaining(deadline, 90))
+        request = preview["draft"]["request"]
+        while True:
+            result = self.run(*self.open_service(), *command, "--apply", preview["request_id"], "--json",
+                              check=False, timeout=remaining(deadline, 90))
+            if result.returncode == 0:
+                break
+            pending = public_refusal(result, "folder add", "change_pending", exit=6, retryable=True)
+            assert pending["request_id"] == preview["request_id"], pending
+            time.sleep(min(0.25, remaining(deadline, 90)))
+        receipt = public_data(result, "folder add")["receipt"]
+        assert receipt["stage"] == "ready", receipt
+        assert receipt["request"] == request, "Native setup receipt names another draft"
         registration = request["registration"]
         assert Path(registration["root"]).samefile(root) and Path(registration["data_root"]).samefile(data), (
             "Native setup registration changed the fixture's source or data directory")
-        assert registration["collection"] == name, registration
         self.projects[name] = registration
         self.scopes[name] = {"index_id": receipt["index_id"]}
 
@@ -1317,13 +1355,22 @@ class Fixture:
         assert quota or view in ("extraction_policy", "roots", "scan_limits"), \
             "Unsupported fixture settings view"
         if self.named_index_scope:
-            # The current project settings command uses the registration returned
-            # by native setup. Named tool calls still use the Index ID instead.
-            command = (*self.management_arguments(project), "settings", "project", view)
-        else:
-            scope = self.management_arguments(project) if quota else self.arguments(project)
-            command = (*scope, "settings", view)
-        return json.loads(self.run(*command).stdout)
+            return self.usage_document(project, {"settings": {"view": view}})
+        scope = self.management_arguments(project) if quota else self.arguments(project)
+        return json.loads(self.run(*scope, "settings", view).stdout)
+
+    def usage_document(self, project, read):
+        """One native settings or usage document, which no public command prints."""
+        response = self.owner_control({"usage_document": {"project": self.projects[project]["binding"], "read": read}})
+        assert response["status"] == "usage_document", response
+        return response["document"]
+
+    def owner_control(self, method, *, deadline=None):
+        """One native request on the same-user owner pipe."""
+        with owner_session(self, deadline=deadline) as (exchange, _, _):
+            reply = exchange({"control": {"method": method}})
+        assert reply["status"] == "control", reply
+        return reply["response"]
 
     def tool(self, project, tool, arguments=None):
         return self.query(project, "tools", "call", tool, "--args",
@@ -1387,15 +1434,17 @@ class Fixture:
                 or arguments and arguments[0] in ("status", "search", "files", "read", "info", "outline", "symbol",
                                                   "imports", "facts", "refs", "context", "changes", "code-facts", "relationships")), "Expected a read-only fixture query"
         if self.named_index_scope:
-            assert arguments[:2] == ("tools", "call"), "Current reads require a named-index tool call"
-            exact = (*self.open_service(), *arguments[:3], *self.open_selector(project), *arguments[3:])
+            assert arguments[:2] == ("tools", "call") and arguments[3] == "--args", "Current reads name one native tool"
         else:
             exact = (*self.arguments(project), *arguments)
         def read(until):
-            result = self.run(*exact, check=False, timeout=remaining(until, 90))
-            assert result.returncode in (0, 1), f"Native read process failed: exit {result.returncode}"
-            envelope = json.loads(result.stdout)
-            if result.returncode != 0 and read_retry_delay(envelope) is None:
+            if self.named_index_scope:
+                code, envelope = self.open_call(project, arguments[2], json.loads(arguments[4]), deadline=until)
+            else:
+                result = self.run(*exact, check=False, timeout=remaining(until, 90))
+                assert result.returncode in (0, 1), f"Native read process failed: exit {result.returncode}"
+                code, envelope = result.returncode, json.loads(result.stdout)
+            if code != 0 and read_retry_delay(envelope) is None:
                 failure = AssertionError(f"Native read failed without a supported typed rejection: {envelope}")
                 structured = envelope.get("structuredContent")
                 error = structured.get("error") if isinstance(structured, dict) else None
@@ -1425,9 +1474,20 @@ class Fixture:
         registered = self.projects[project]
         # Maintenance is a single explicit owner submission. A reviewed read
         # selector never turns into administrative authority for this command.
+        if self.named_index_scope:
+            if command != "index":
+                return self.wait(self.enqueue(project, command), expected)
+            return self.wait(self.admit_index(project), expected)
         owner = ["--service-runtime-dir", str(self.control), "--service-project", registered["binding"],
                  "--root", registered["root"], "--data-dir", registered["data_root"], "--collection", registered["collection"]]
         return self.wait(json.loads(self.run(*owner, command).stdout), expected)
+
+    def admit_index(self, project):
+        """One public refresh of this fixture's folder: its accepted job, not awaited."""
+        refreshed = self.public("index", "refresh", "--in", self.scopes[project]["index_id"])
+        folder, = refreshed["folders"]
+        assert folder["index_id"] == self.scopes[project]["index_id"], refreshed
+        return folder
 
     def enqueue(self, project, kind):
         epoch = self.rpc("request_epoch")
@@ -1525,21 +1585,19 @@ class Fixture:
     def open_service(self):
         return ("--service-runtime-dir", str(self.control))
 
-    def open_selector(self, name):
-        """U110: the fixture index named per call, as an agent's read names it."""
-        return ("--index", self.scopes[name]["index_id"])
-
     def open_call(self, name, tool, arguments, *, workspace=None, deadline=None):
-        """One `airk tools call` on the open read path: --index, or --workspace alone."""
-        selector = ("--workspace", workspace) if workspace is not None else self.open_selector(name)
+        """One native open read on the owner pipe: this fixture's index, or a workspace alone."""
+        selection = ({"index_ids": [], "index_set_ids": [], "workspace": workspace} if workspace is not None
+                     else {"index_ids": [self.scopes[name]["index_id"]], "index_set_ids": []})
         deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 90)
-        result = self.run(*self.open_service(), "tools", "call", tool, *selector, "--args", json.dumps(arguments),
-                          check=False, timeout=remaining(deadline, 90))
-        assert result.returncode in (0, 1), f"Native open read process failed: exit {result.returncode}"
-        return result.returncode, json.loads(result.stdout)
+        response = self.owner_control({"tools_call": {
+            "tool": tool, "arguments": arguments, "selection": {"open": selection},
+            "response_mode": "full", "usage_client": "unknown"}}, deadline=deadline)
+        assert response["status"] == "tool_result", response
+        return int(response["result"].get("isError") is True), response["result"]
 
     def open_tool(self, name, tool, arguments, deadline=None):
-        """The complete open-path CLI envelope, with the canonical typed-rejection replay only."""
+        """The complete open-path envelope, with the canonical typed-rejection replay only."""
         assert tool in RETRYABLE_TOOLS, "Expected a replayable read-only fixture query"
         deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 90)
         def read(until):
@@ -1552,16 +1610,12 @@ class Fixture:
     def owner_tool(self, name, tool, arguments, deadline=None):
         """One complete read on the same-user owner pipe, with explicit index authority."""
         listing = tool == "list_scopes"
-        method = {"tools_call": {
+        response = self.owner_control({"tools_call": {
             "tool": tool if listing else tool_names.native(tool), "arguments": arguments,
             "selection": {"open": {"index_ids": [] if listing else [self.scopes[name]["index_id"]],
                                    "index_set_ids": []}},
             "response_mode": "full", "usage_client": "unknown",
-        }}
-        with owner_session(self, deadline=deadline) as (exchange, _, _):
-            reply = exchange({"control": {"method": method}})
-        assert reply["status"] == "control", reply
-        response = reply["response"]
+        }}, deadline=deadline)
         assert response["status"] == "tool_result", response
         return response["result"]
 
@@ -1569,7 +1623,7 @@ class Fixture:
         """Tokenless discovery: the CLI endpoint record must equal the owner-private endpoint.json."""
         transport = http_transport()
         if self.cli is not None:
-            endpoint = json.loads(self.run("--output", "json", *self.open_service(), "agents", "endpoint").stdout)
+            endpoint = self.public("mcp", "status")["endpoint"]
         else:
             endpoint = json.loads(self.service_run("runtime", "http-endpoint", "--install-dir", self.install).stdout)
         persisted = transport.read_endpoint(self.control)
@@ -1729,7 +1783,7 @@ class Fixture:
                 for identifier, (tool, arguments) in enumerate((
                         ("find_code", {"query": "polar_fixture_0"}),
                         ("related_code", {"target": "polar_fixture_0"}),
-                        ("airk_help", {"question": "How do I install the hooks for Claude Code?"})), 20):
+                        ("airk_help", {"question": "Does AIRK install hooks in Claude Code?"})), 20):
                     if tool == "airk_help":
                         envelope, api_reply = read_agent_pair(
                             lambda until: mcp_call(tool, arguments, identifier, until),
@@ -1737,23 +1791,17 @@ class Fixture:
                     else:
                         mcp_reply = mcp_call(tool, arguments, identifier)
                         json_reply = api_read(tool, arguments)
-                        native_tool = tool_names.native(tool)
                         if tool in DEFAULT_OFF_AGENT_TOOLS:
                             setting = DEFAULT_OFF_AGENT_TOOLS[tool]
-                            refused = self.owner_tool(name, tool, arguments)
-                            code, cli_refused = self.open_call(name, native_tool, arguments)
-                            assert code == 1
-                            for reply in (mcp_reply, json_reply, refused, cli_refused):
+                            for reply in (mcp_reply, json_reply, self.owner_tool(name, tool, arguments)):
                                 assert_tool_disabled(reply, tool, setting)
                             assert tool_value(mcp_reply) == tool_value(json_reply)
-                            assert tool_value(refused) == tool_value(cli_refused)
                             continue
                         loopback_scope_refusal(mcp_reply)
                         loopback_scope_refusal(json_reply)
                         envelope, _ = read_envelope(
                             lambda until: self.owner_tool(name, tool, arguments, until),
                             time.monotonic() + 60)
-                        api_reply = self.open_tool(name, native_tool, arguments)
                     assert envelope.get("isError") is not True, envelope
                     body = tool_value(envelope)
                     if tool == "find_code":
@@ -1762,10 +1810,12 @@ class Fixture:
                             row["path"] == "fixture_0.py"
                             and row.get("citation", {}).get("location", {}).get("Lines", {}).get("start") == 1
                             for row in body["result"]["output"]["results"]), body
+                        found = self.public_read("search", arguments["query"], "--in", self.scopes[name]["index_id"])
+                        assert any(row["path"] == "fixture_0.py" for row in found["results"]), found
                     else:
                         assert body["question"] == arguments["question"] and any(
-                            doc["id"] == "hooks-install" for doc in body["documents"]), body
-                    assert_agent_pair(self.owner, tool, arguments, self.scopes[name]["index_id"], envelope, api_reply)
+                            doc["id"] == "hooks-what" for doc in body["documents"]), body
+                        assert_agent_pair(self.owner, tool, arguments, self.scopes[name]["index_id"], envelope, api_reply)
             for identifier, retired in enumerate(RETIRED_AGENT_TOOLS, 30):
                 denied = mcp_call(retired, {}, identifier)
                 assert denied["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL", (retired, denied)
@@ -1794,17 +1844,11 @@ class Fixture:
             scopes = tool_value(operator_read("projects", {}, 4))
             assert scopes["default_project"] == self.projects[name]["binding"]
             assert len(scopes["projects"]) == 1
-        # This metadata-only call must preserve the exact native CLI body,
-        # while granting no new Project or machine-library discovery.
+        # This metadata-only call grants no new Project or machine-library discovery.
         scope_reply = operator_read("query_scope", {"view": "projects"}, 8)
         assert scope_reply.get("isError") is not True, scope_reply
         query_scope = tool_value(scope_reply)
-        if self.single_image:
-            # Both sides take the open read path with the same named index.
-            transport = http_transport()
-            cli = self.open_tool(name, "airk_query_scope", {"view": "projects"})
-            assert transport.parity_envelope(scope_reply) == transport.parity_envelope(cli), query_scope
-        else:
+        if not self.single_image:
             if self.catalog_authority:
                 assert_frozen_query_scope(query_scope, self.scopes[name], search_body.get("scope_observation"))
             else:
@@ -1854,9 +1898,20 @@ def mixed_mcp_clients(fixture, project):
 def owner_session(fixture, *, deadline=None):
     """Open a framed session to the owned service and verify the CLI identity at hello."""
     assert fixture.cli is not None, "The session smoke needs the split pair's airk"
-    child = subprocess.Popen(fixture.user_command("--service-runtime-dir", fixture.control, "session"),
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             cwd=fixture.runtime, env=fixture.environment,
+    command = fixture.user_command("--service-runtime-dir", fixture.control, "session")
+    with framed_session(command, deadline=deadline, cwd=fixture.runtime, environment=fixture.environment) as session:
+        hello = session[1]
+        assert hello["executable_sha256"] == file_sha256(fixture.cli), "Session hello names another airk image"
+        if "service_instance" in hello:
+            assert hello["service_instance"] == fixture.managed_health["instance"], hello
+        yield session
+
+
+@contextmanager
+def framed_session(command, *, deadline=None, cwd=None, environment=None):
+    """One framed `airk session` child: its exchange, its hello and the kinds of its events."""
+    child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             cwd=cwd, env=environment,
                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     frames = queue.Queue()
     def reader():
@@ -1892,9 +1947,6 @@ def owner_session(fixture, *, deadline=None):
         hello = exchange({"hello": {"protocol": 2, "client": {"name": "airk-native-check", "version": "fixture"},
                                     "i2_contracts": [1]}})
         assert hello["status"] == "hello" and hello["protocol"] == 2, hello
-        assert hello["executable_sha256"] == file_sha256(fixture.cli), "Session hello names another airk image"
-        if "service_instance" in hello:
-            assert hello["service_instance"] == fixture.managed_health["instance"], hello
         yield exchange, hello, events
         child.stdin.close()
         child.wait(timeout=30)
@@ -1950,7 +2002,7 @@ def damaged_index_scope(fixture, project, data):
             row = connection.execute("SELECT value FROM meta WHERE key='scope'").fetchone()
             assert row is not None and isinstance(row[0], bytes), database
             scope = json.loads(row[0])
-            if scope["collection"] == project:
+            if scope["collection"] == fixture.projects[project]["collection"]:
                 assert Path(scope["root"]).samefile(fixture.projects[project]["root"]), database
                 assert scope["incarnation"] == database.parent.name, database
                 candidates.append((database, row[0]))
@@ -1990,8 +2042,15 @@ def retained_job_failure(fixture, project):
             if matching:
                 assert len(matching) == 1 and matching[0]["code"] == code, matching
                 assert matching[0]["project"] == fixture.projects[project]["binding"]
-                raw = fixture.run("service", "logs", "--runtime-dir", fixture.control, "--raw").stdout
-                failures = [json.loads(line) for line in raw.splitlines()]
+                exported = fixture.owner / "service-log.json"
+                fixture.public("service", "logs", "--export", exported)
+                retained = [record for record in json.loads(exported.read_bytes())["records"]
+                            if record["kind"] == "job_failed" and record["job"] == failed["id"]]
+                assert retained == matching, "The exported log differs from the service's own page"
+                # No command prints the raw ring; the service keeps it beside its state.
+                raw_files = sorted(fixture.owner.rglob("job-errors-1/*.jsonl"))
+                failures = [json.loads(line) for path in raw_files
+                            for line in path.read_text(encoding="utf-8").splitlines()]
                 # The 1.9 raw log also carries records without a job summary.
                 detailed = [value for value in failures
                             if isinstance(value.get("summary"), dict) and value["summary"].get("job") == failed["id"]]
@@ -2322,74 +2381,6 @@ def qualify(runtime, files, *, preserve_pair_metadata=False):
         return report
 
 
-def check_retained_read(tool, index_id, mcp, api, native):
-    """One tool of the retained fixture on its three routes."""
-    if tool in DEFAULT_OFF_AGENT_TOOLS:
-        for reply in (mcp, api, native):
-            assert_tool_disabled(reply, tool, DEFAULT_OFF_AGENT_TOOLS[tool])
-        return
-    loopback_scope_refusal(mcp)
-    loopback_scope_refusal(api)
-    assert native.get("isError") is not True, native
-    assert_evidence(tool, tool_value(native), index_id, "fixture_0.py")
-
-
-def retained_agent_parity(runtime, owner):
-    """Check one retained 16-file fixture: the CLI reads evidence, and loopback HTTP does not.
-
-    MCP and the JSON API over loopback serve only Help until T15 opens a
-    protected route, so a success there fails this check.
-    """
-    owner = owner.resolve(strict=True)
-    assert owner.name.startswith("airk-service-clients-") and (owner / "project-a/fixture_0.py").is_file()
-    original = json.loads((owner / "managed-start.json").read_text(encoding="utf-8"))
-    control = (owner / "state/control").resolve(strict=True)
-    assert Path(original["inspect"]["control_dir"]).samefile(control)
-    service, cli = paired_images(runtime)
-    assert file_sha256(service) == original["health"]["executable_sha256"]
-    assert file_sha256(cli) == file_sha256(Path(original["inspect"]["executable"]).with_name(cli.name))
-    def run(*args, stdin=None, codes=(0,)):
-        result = subprocess.run([str(cli), *args], cwd=owner, input=stdin, capture_output=True,
-                                text=True, encoding="utf-8", timeout=90)
-        assert result.returncode in codes, f"{args}: exit {result.returncode}: {result.stderr[-4096:]}"
-        return json.loads(result.stdout)
-    health = run("service", "rpc", "--runtime-dir", str(control), "--stdin", stdin=json.dumps("health"))["observation"]
-    for field in ("runtime_sha256", "executable_sha256"):
-        assert health[field] == original["health"][field]
-    transport = http_transport()
-    endpoint = transport.read_endpoint(control)
-    transport.validate_native_identity(endpoint, health)
-    net = transport.McpClient(endpoint, control)
-    try:
-        loopback_scope_refusal(net.api_read("list_scopes", {}))
-        listed = tool_value(run("--service-runtime-dir", str(control), "tools", "call", "list_scopes",
-                                "--args", "{}"))["indexes"]
-        index, = (row for row in listed if row["name"] == "project-a")
-        source_path, = index["paths"]
-        assert Path(source_path).samefile(owner / "project-a")
-        net.scope = transport.scope_value(index_ids=[index["id"]])
-        net.send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "airk-native-check", "version": "1"}}})
-        protocol = net.receive(1)["result"]["protocolVersion"]
-        net.send({"jsonrpc":"2.0", "method":"notifications/initialized"})
-        calls = []
-        for identifier, (tool, args) in enumerate((
-                ("find_code", {"query": "polar_fixture_0"}), ("related_code", {"target": "polar_fixture_0"})), 2):
-            def read(until):
-                net.send({"jsonrpc":"2.0","id":identifier,"method":"tools/call","params":{"name":tool,"arguments":args}})
-                return net.receive(identifier, until)["result"]
-            mcp, api = read_agent_pair(read, net.api_read, tool, args)
-            native = run("--service-runtime-dir", str(control), "tools", "call", "airk_" + tool,
-                         "--index", index["id"], "--args", json.dumps(args), codes=(0, 1))
-            check_retained_read(tool, index["id"], mcp, api, native)
-            calls.append({"tool":tool, "arguments":args, "mcp":mcp, "json_api":api, "cli":native})
-        return {"mode":"retained_agent_parity", "instance":health["instance"], "namespace":endpoint["namespace"],
-                "runtime_sha256":health["runtime_sha256"], "executable_sha256":health["executable_sha256"],
-                "cli_sha256":file_sha256(cli), "index":index, "protocol":protocol, "calls":calls}
-    finally:
-        net.close()
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-dir", type=Path, required=True)
@@ -2397,18 +2388,8 @@ def main():
     parser.add_argument("--preserve-pair-metadata", action="store_true",
                         help="Stage the original verified split pair, including its original manifest and build receipt")
     parser.add_argument("--cold-clients-only", action="store_true", help="Fresh sequential and concurrent four-client HTTPS first-status checks")
-    parser.add_argument("--retained-agent-parity", type=Path, metavar="FIXTURE",
-                        help="Check and capture the CLI reads and the MCP and JSON API refusals of a running retained split fixture")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
-    if args.retained_agent_parity:
-        if not args.report or args.report.exists() or args.cold_clients_only:
-            parser.error("--retained-agent-parity requires a fresh private --report and no other qualification mode")
-        result = retained_agent_parity(runtime_root(args.runtime_dir), args.retained_agent_parity)
-        with args.report.open("x", encoding="utf-8") as output:
-            json.dump(result, output, indent=2)
-        print("Retained the complete CLI reads and loopback refusals at", args.report)
-        return
     if not 1 <= args.files <= 2048:
         parser.error("files must be 1..2048")
     runtime = args.runtime_dir.resolve(strict=True)

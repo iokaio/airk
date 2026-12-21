@@ -19,10 +19,10 @@ use std::time::Duration;
 /// How long an unknown epoch outcome is retried, as the CLI did.
 const EPOCH_BUDGET: Duration = Duration::from_secs(15);
 
-/// The guidance `airk` added to a source-change refusal, naming `airk`.
+/// What to do about a change that needs its own review.
 pub fn refusal_guidance(code: &str) -> Option<&'static str> {
     (code == "source_change_review_required").then_some(
-        "Review the Index's sources or retirement in Indexing, or prepare a CatalogSourceMutationDraft through 'airk service rpc'",
+        "This change to a folder needs a review. Use 'airk folder edit' or 'airk folder remove', or make the change in AIRK Management.",
     )
 }
 
@@ -45,57 +45,23 @@ pub fn mint() -> Result<Incarnation, ErrorLine> {
 }
 
 /// The current `(namespace, epoch)`; only `registry_response_unknown_retry_with_key`
-/// is retried, within 15 s.
-pub fn epoch<'a>(
-    control: impl Into<Target<'a>>,
-    version: &str,
-) -> Result<(Incarnation, u64), ErrorLine> {
-    let control = control.into();
-    epoch_with(|| crate::service::request(control, ControlMethod::RequestEpoch, version))
-}
-
-fn epoch_with(
-    mut request: impl FnMut() -> Result<ControlResponse, ErrorLine>,
-) -> Result<(Incarnation, u64), ErrorLine> {
+/// is retried, within 15 s. Asking again changes nothing.
+pub(crate) fn epoch_with<E: From<ErrorLine>>(
+    mut request: impl FnMut() -> Result<ControlResponse, E>,
+) -> Result<(Incarnation, u64), E> {
     let deadline = std::time::Instant::now() + EPOCH_BUDGET;
     loop {
         match request()? {
             ControlResponse::RequestEpoch { namespace, epoch } => return Ok((namespace, epoch)),
             ControlResponse::Failure { code }
-                if code == "registry_response_unknown_retry_with_key"
+                if code == crate::service::REGISTRY_OUTCOME_UNKNOWN
                     && std::time::Instant::now() < deadline =>
             {
                 std::thread::sleep(Duration::from_millis(100));
             }
-            other => return Err(crate::service::refusal(&other)),
+            other => return Err(crate::service::refusal(&other).into()),
         }
     }
-}
-
-/// U103: retry a failed job with a fresh request key. Retries are not saved
-/// client requests (the journal holds `Enqueue` and `ConfigureProject`); a
-/// lost reply is an unknown outcome, and `jobs get` reads the job.
-pub fn retry<'a>(
-    control: impl Into<Target<'a>>,
-    version: &str,
-    id: airk_core::identity::Sha256Digest,
-) -> Result<ControlResponse, ErrorLine> {
-    let control = control.into();
-    let (namespace, epoch) = epoch(control, version)?;
-    let key = RequestKey {
-        namespace,
-        epoch,
-        nonce: mint()?,
-    };
-    crate::service::request(
-        control,
-        ControlMethod::Retry {
-            id,
-            caller: mint()?,
-            key,
-        },
-        version,
-    )
 }
 
 /// M5: journal a keyed `Enqueue` and return its nonce.
@@ -106,26 +72,8 @@ pub fn prepare<'a>(
     kind: JobKind,
 ) -> Result<Incarnation, ErrorLine> {
     let control = control.into();
-    prepare_at(control, version, project, kind, None)
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct CatalogJobFence {
-    pub(crate) instance: Incarnation,
-    pub(crate) namespace: Incarnation,
-}
-
-pub(crate) fn prepare_at<'a>(
-    control: impl Into<Target<'a>>,
-    version: &str,
-    project: ProjectBinding,
-    kind: JobKind,
-    fence: Option<CatalogJobFence>,
-) -> Result<Incarnation, ErrorLine> {
-    let control = control.into();
     journal_with(
-        fence,
-        |method, instance| crate::service::request_fenced(control, method, version, instance),
+        |method| crate::service::request(control, method, version),
         |caller, key| ControlMethod::Enqueue {
             project,
             caller,
@@ -172,8 +120,7 @@ pub fn prepare_configuration<'a>(
     let control = control.into();
     let request = Box::new(configuration(control, version, project, draft)?);
     journal_with(
-        None,
-        |method, instance| crate::service::request_fenced(control, method, version, instance),
+        |method| crate::service::request(control, method, version),
         |caller, key| ControlMethod::ConfigureProject {
             project,
             caller,
@@ -185,18 +132,10 @@ pub fn prepare_configuration<'a>(
 
 /// M5 for one keyed request: the epoch, a caller and nonce minted once.
 fn journal_with(
-    fence: Option<CatalogJobFence>,
-    mut call: impl FnMut(ControlMethod, Option<Incarnation>) -> Result<ControlResponse, ErrorLine>,
+    mut call: impl FnMut(ControlMethod) -> Result<ControlResponse, ErrorLine>,
     request: impl FnOnce(Incarnation, RequestKey) -> ControlMethod,
 ) -> Result<Incarnation, ErrorLine> {
-    let instance = fence.map(|fence| fence.instance);
-    let (namespace, epoch) = epoch_with(|| call(ControlMethod::RequestEpoch, instance))?;
-    if fence.is_some_and(|fence| fence.namespace != namespace) {
-        return Err(refused(
-            "scoped_read_unavailable",
-            "The selected catalog changed before indexing. Select the index again.".into(),
-        ));
-    }
+    let (namespace, epoch) = epoch_with(|| call(ControlMethod::RequestEpoch))?;
     let caller = mint()?;
     let key = RequestKey {
         namespace,
@@ -208,7 +147,7 @@ fn journal_with(
         key: key.clone(),
         request: Box::new(request(caller, key)),
     };
-    match call(method, instance) {
+    match call(method) {
         Ok(ControlResponse::ClientRequestPrepared { nonce, .. }) => Ok(nonce),
         Ok(ControlResponse::Failure { code }) => {
             Err(refused(&code, format!("native request refused: {code}")))
@@ -226,22 +165,10 @@ pub fn submit<'a>(
     version: &str,
     nonce: Incarnation,
 ) -> Result<ControlResponse, ErrorLine> {
-    let control = control.into();
-    submit_at(control, version, nonce, None)
-}
-
-pub(crate) fn submit_at<'a>(
-    control: impl Into<Target<'a>>,
-    version: &str,
-    nonce: Incarnation,
-    instance: Option<Incarnation>,
-) -> Result<ControlResponse, ErrorLine> {
-    let control = control.into();
-    match crate::service::request_fenced(
+    match crate::service::request(
         control,
         ControlMethod::ClientRequestSubmit { nonce },
         version,
-        instance,
     ) {
         Ok(response @ ControlResponse::Job { .. }) => Ok(response),
         Ok(ref response @ ControlResponse::Failure { ref code })
@@ -306,89 +233,12 @@ pub fn forget<'a>(
     version: &str,
     nonce: Incarnation,
 ) -> Result<bool, ErrorLine> {
-    let control = control.into();
-    forget_at(control, version, nonce, None)
-}
-
-pub(crate) fn forget_at<'a>(
-    control: impl Into<Target<'a>>,
-    version: &str,
-    nonce: Incarnation,
-    instance: Option<Incarnation>,
-) -> Result<bool, ErrorLine> {
-    let control = control.into();
-    match crate::service::request_fenced(
+    match crate::service::request(
         control,
         ControlMethod::ClientRequestForget { nonce },
         version,
-        instance,
     )? {
         ControlResponse::ClientRequestForgotten { existed, .. } => Ok(existed),
         other => Err(crate::service::refusal(&other)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn trim_refresh_refuses_replacement_namespace_before_journaling() {
-        let fence = CatalogJobFence {
-            instance: Incarnation::from_bytes([1; 16]),
-            namespace: Incarnation::from_bytes([2; 16]),
-        };
-        let error = journal_with(
-            Some(fence),
-            |method, instance| {
-                assert!(matches!(method, ControlMethod::RequestEpoch));
-                assert_eq!(instance, Some(fence.instance));
-                Ok(ControlResponse::RequestEpoch {
-                    namespace: Incarnation::from_bytes([3; 16]),
-                    epoch: 1,
-                })
-            },
-            |_, _| panic!("a replacement namespace must never receive a refresh request"),
-        )
-        .unwrap_err();
-        assert_eq!(error.code, "scoped_read_unavailable");
-    }
-
-    #[test]
-    fn trim_refresh_keeps_instance_fence_between_epoch_and_prepare() {
-        let fence = CatalogJobFence {
-            instance: Incarnation::from_bytes([1; 16]),
-            namespace: Incarnation::from_bytes([2; 16]),
-        };
-        let mut calls = 0;
-        let error = journal_with(
-            Some(fence),
-            |method, instance| {
-                assert_eq!(instance, Some(fence.instance));
-                calls += 1;
-                match method {
-                    ControlMethod::RequestEpoch => Ok(ControlResponse::RequestEpoch {
-                        namespace: fence.namespace,
-                        epoch: 1,
-                    }),
-                    ControlMethod::ClientRequestPrepare { key, .. } => {
-                        assert_eq!(key.namespace, fence.namespace);
-                        Ok(ControlResponse::Failure {
-                            code: "service_instance_changed".into(),
-                        })
-                    }
-                    _ => panic!("unexpected journal operation"),
-                }
-            },
-            |caller, key| ControlMethod::Enqueue {
-                caller,
-                key,
-                project: ProjectBinding::from_bytes([3; 32]),
-                kind: JobKind::Index,
-            },
-        )
-        .unwrap_err();
-        assert_eq!(error.code, "service_instance_changed");
-        assert_eq!(calls, 2);
     }
 }

@@ -1,41 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 # Disposable fixture scenarios and before/after evidence for the keep-data runner.
 
-function Read-Body($Value) {
-    if ($Value.structuredContent) { return $Value.structuredContent }
-    if ($Value.content) { return ($Value.content[0].text | ConvertFrom-Json -AsHashtable -Depth 100) }
-    $Value
-}
-
-function Read-SingleIndex($Value, [string]$IndexId) {
-    $body = Read-Body $Value
-    if ($body.schema -ne 'airk.combined-read/1') { return $body }
-    $members = @($body.members)
-    Require ($members.Count -eq 1 -and !$members[0].is_error -and $members[0].index_id -eq $IndexId) 'The read did not return the requested catalog member.'
-    Read-Body $members[0].result
-}
-
 function Read-Catalog([string]$Name, [string]$Cli) {
-    $catalog = Invoke-Json "$Name-catalog" $Cli @('library', 'list', '--all')
-    $pages = @($catalog.pages)
-    Require ($catalog.status -eq 'catalog_list' -and $pages.Count -gt 0 -and
-        $pages[0].page.namespace -and $null -ne $pages[0].page.revision -and !$pages[-1].page.continuation) 'The catalog response is incomplete.'
-    foreach ($page in $pages) {
-        Require ($page.status -eq 'catalog_page' -and $page.page.namespace -eq $pages[0].page.namespace -and
-            $page.page.revision -eq $pages[0].page.revision) 'The catalog changed during traversal.'
-    }
+    $catalog = Invoke-Public "$Name-catalog" $Cli @('folder', 'list')
+    Require ($null -ne $catalog.catalog_revision -and $catalog.folders -is [array]) 'The folder list is incomplete.'
     $catalog
+}
+
+function Read-IndexRow([string]$Name, [string]$Cli, [string]$Source, [string]$IndexId) {
+    $rows = @((Invoke-Public $Name $Cli @('index', 'status', '--in', $IndexId) $Source).folders)
+    Require ($rows.Count -eq 1 -and $rows[0].index_id -ceq $IndexId) 'Index status did not name precisely the requested folder.'
+    $rows[0]
 }
 
 function Capture-Empty([string]$Name, [string]$Cli, [string]$Source, [string]$Query) {
     $catalog = Read-Catalog $Name $Cli
-    Require (@($catalog.pages | ForEach-Object { $_.page.items }).Count -eq 0) 'Expected a fresh, empty catalog.'
-    $search = Invoke-Logged "$Name-unindexed-search" $Cli @('search', $Query, '--mode', 'lexical', '--output', 'json') $Source
-    Check-Refusal "$Name-unindexed-search" $search '(?i)scope|unindexed|not registered|no index'
+    Require ($catalog.folders.Count -eq 0) 'Expected a fresh, empty catalog.'
+    $refusal = Invoke-Public "$Name-unindexed-search" $Cli @('search', $Query) $Source -Refusal @{ code = 'scope_required'; exit = 1; retryable = $false }
     $snapshot = @{
-        state = 'empty'; catalog = $catalog; catalog_revision = $catalog.pages[0].page.revision
-        namespace = $catalog.pages[0].page.namespace; files = 0; generation = $null; indexed_vectors = 0
-        search = @(@{ query = $Query; stdout = $search.stdout; stderr = $search.stderr; exit_code = $search.exitCode })
+        state = 'empty'; catalog = $catalog; catalog_revision = $catalog.catalog_revision
+        files = 0; generation = $null; indexed_vectors = 0
+        search = @(@{ query = $Query; refusal = $refusal })
     }
     Write-Json $Name $snapshot
     $snapshot
@@ -43,34 +28,32 @@ function Capture-Empty([string]$Name, [string]$Cli, [string]$Source, [string]$Qu
 
 function Capture-Index([string]$Name, [string]$Cli, [string]$Source, [string]$Index, [string[]]$Queries) {
     $catalog = Read-Catalog $Name $Cli
-    $entries = @($catalog.pages | ForEach-Object { $_.page.items } | Where-Object {
-        $_.kind -eq 'index' -and !$_.value.tombstone -and $_.value.name -eq $Index
-    })
-    Require ($entries.Count -eq 1 -and $entries[0].value.id -match '^idx_[a-f0-9]{32}$' -and
-        ($entries[0].value.backing.root -replace '^\\\\\?\\', '').TrimEnd('\', '/') -ieq $Source.TrimEnd('\', '/')) "Catalog did not identify precisely the expected $Index source."
-    $indexId = $entries[0].value.id
-    $rawStatus = Invoke-Json "$Name-index" $Cli @('index', 'status', '--index', $indexId) $Source
-    $status = Read-SingleIndex $rawStatus $indexId
+    $entries = @($catalog.folders | ForEach-Object { $_.index } | Where-Object name -ceq $Index)
+    Require ($entries.Count -eq 1 -and $entries[0].id -cmatch '^idx_[a-f0-9]{32}$' -and
+        ($entries[0].backing.root -replace '^\\\\\?\\', '').TrimEnd('\', '/') -ieq $Source.TrimEnd('\', '/')) "Catalog did not identify precisely the expected $Index source."
+    $indexId = $entries[0].id
+    $row = Read-IndexRow "$Name-index" $Cli $Source $indexId
+    $status = $row.index_status
     Assert-Ready $status
+    Require ($row.watch.enabled -eq $false) 'The saved choice to leave this folder unwatched was lost.'
     $search = @(
         foreach ($query in $Queries) {
-            $response = Invoke-Logged "$Name-search" $Cli @('search', $query, '--index', $indexId, '--mode', 'lexical',
-                '--limit', '8', '--output', 'json') $Source
-            $searchBody = Read-SingleIndex (Read-JsonResult $response) $indexId
-            Require ($searchBody.hits -is [array] -and $searchBody.hits.Count -gt 0) "No published hits for '$query'."
-            foreach ($hit in $searchBody.hits) {
-                Require ($hit.citation.path -and $hit.citation.start_line -ge 1 -and $hit.citation.content_hash) "A hit for '$query' has no precise citation."
+            $found = Invoke-Public "$Name-search" $Cli @('search', $query, '--in', $indexId, '--limit', '8') $Source
+            Require ($found.results -is [array] -and $found.results.Count -gt 0) "No published results for '$query'."
+            foreach ($hit in $found.results) {
+                $cited = $hit.citation
+                Require ($hit.at.index_id -ceq $indexId -and $hit.at.path -and $hit.content_hash -and
+                    $cited.at.index_id -ceq $indexId -and $cited.at.path -ceq $hit.at.path -and
+                    $cited.content_hash -ceq $hit.content_hash -and $cited.location.Count -eq 1) "A result for '$query' has no citation of its own place."
             }
-            @{ query = $query; stdout = $response.stdout }
+            @{ query = $query; data = $found }
         }
     )
-    $settings = Invoke-Json "$Name-settings" $Cli @('settings', 'show')
     $snapshot = @{
-        state = 'ready'; catalog = $catalog; catalog_revision = $catalog.pages[0].page.revision
-        namespace = $catalog.pages[0].page.namespace; index_id = $indexId; raw_status = $rawStatus
+        state = 'ready'; catalog = $catalog; catalog_revision = $catalog.catalog_revision; index_id = $indexId; index_status = $status; watch = $row.watch.enabled
         files = $status.files; generation = $status.generation; indexed_vectors = $status.indexed_vectors
         publication = $status.publication; vector_selection_digest = $status.vector_selection_digest
-        search = $search; settings = $settings
+        search = $search
     }
     Write-Json $Name $snapshot
     $snapshot
@@ -82,20 +65,20 @@ function Assert-Ready($Status) {
 }
 
 function Start-FixtureIndex([string]$Id, [string]$Cli, [string]$Source, [string]$Name, $Layout) {
-    $words = @('library', 'setup', '--name', $Name, '--root', $Source, '--watch', 'off')
-    $review = Invoke-Json "$Id-draft" $Cli $words
+    $words = @('folder', 'add', $Source, '--name', $Name, '--watch', 'off')
+    $review = Invoke-Public "$Id-draft" $Cli ($words + '--preview')
     $registration = $review.draft.request.registration
     Require ($registration -and ($registration.root -replace '^\\\\\?\\', '') -ieq $Source -and
         $review.draft.request.setup_watch -eq $false) 'The index draft did not declare the intended unwatched source.'
     $data = Get-AirkCheckedPath ($registration.data_root -replace '^\\\\\?\\', '') $Layout.data
     Assert-AirkOutputPathObservation $data $local $identity | Out-Null
-    $applied = Invoke-Json "$Id-apply" $Cli ($words + '--apply')
-    $outcome = if ($applied.status -eq 'catalog_index_setup') { $applied.outcome } else { $applied }
-    $indexId = $outcome.receipt.index_id
-    Require ($outcome.status -eq 'catalog_index_setup_applied' -and $indexId -match '^idx_[a-f0-9]{32}$' -and
-        $outcome.receipt.request.name -eq $Name -and $outcome.receipt.stage -eq 'ready') 'Apply did not create the reviewed fixture index.'
+    $applied = Invoke-Public "$Id-apply" $Cli ($words + @('--apply', $review.request_id))
+    $indexId = $applied.receipt.index_id
+    Require ($applied.request_id -ceq $review.request_id -and $applied.receipt.request_digest -ceq $review.request_digest -and
+        $indexId -cmatch '^idx_[a-f0-9]{32}$' -and $applied.receipt.request.name -ceq $Name -and
+        $applied.receipt.stage -eq 'ready') 'Apply did not create the reviewed fixture index.'
     Wait-Until "Fixture index $indexId did not become ready." {
-        $status = Read-SingleIndex (Invoke-Json "$Id-readiness" $Cli @('index', 'status', '--index', $indexId) $Source) $indexId
+        $status = (Read-IndexRow "$Id-readiness" $Cli $Source $indexId).index_status
         Require ($status.discovery_readiness.state -ne 'failed') 'Fixture indexing reported discovery failure.'
         if ($status.discovery_readiness.state -eq 'ready') {
             Assert-Ready $status
@@ -103,23 +86,33 @@ function Start-FixtureIndex([string]$Id, [string]$Cli, [string]$Source, [string]
         }
         $false
     } $ReadySeconds
+    # The catalog's namespace, which a purge must not leave behind.
+    $applied.receipt.request.key.namespace
 }
 
 function Compare-Index([string]$Name, $Before, $After) {
-    foreach ($key in 'namespace', 'catalog_revision', 'index_id', 'files', 'generation', 'indexed_vectors', 'vector_selection_digest') {
+    foreach ($side in $Before, $After) {
+        Assert-Ready $side.index_status
+        Require (@($side.search).Count -gt 0 -and @($side.search | Where-Object { !@($_.data.results).Count }).Count -eq 0) "$Name has a search control without a result."
+    }
+    foreach ($key in 'catalog_revision', 'index_id', 'watch', 'files', 'generation', 'indexed_vectors', 'vector_selection_digest') {
         Require ($Before[$key] -ceq $After[$key]) "$Name changed $key."
     }
     Require ($Before.search.Count -eq $After.search.Count) "$Name changed the search query count."
     Require ((ConvertTo-Json $Before.publication -Depth 30 -Compress) -ceq (ConvertTo-Json $After.publication -Depth 30 -Compress)) "$Name changed the publication."
-    $records = @(
-        foreach ($i in 0..($Before.search.Count - 1)) {
-            Require ($Before.search[$i].query -ceq $After.search[$i].query) "$Name changed a search query."
-            @($Before.search[$i].stdout, $After.search[$i].stdout)
-        }
-    )
-    $baseline = Join-Path $receipt "$Name-controls.json"
-    Write-Json "$Name-controls" @{ searches = $records; before_settings = $Before.settings; after_settings = $After.settings }
-    Read-JsonResult (Invoke-Logged "$Name-compare" $python @('-B', (Join-Path $PSScriptRoot 'keep-data-evidence.py'), 'compare', $baseline)) | Out-Null
+    # What the index holds and covers. Its progress and observation times may move.
+    $held = foreach ($side in $Before, $After) {
+        ConvertTo-Json -Depth 30 -Compress @('index_state','discovery_readiness' | ForEach-Object { $side.index_status[$_] })
+    }
+    Require ($held[0] -ceq $held[1]) "$Name changed the index status."
+    $folders = foreach ($side in $Before, $After) { ConvertTo-Json $side.catalog -Depth 100 -Compress }
+    Require ($folders[0] -ceq $folders[1]) "$Name changed the folder list."
+    foreach ($i in 0..($Before.search.Count - 1)) {
+        Require ($Before.search[$i].query -ceq $After.search[$i].query) "$Name changed a search query."
+    }
+    $controls = Join-Path $receipt "$Name-controls.json"
+    Write-Json "$Name-controls" @{ before = @($Before.search); after = @($After.search) }
+    Read-JsonResult (Invoke-Logged "$Name-compare" $python @('-B', (Join-Path $PSScriptRoot 'keep-data-evidence.py'), 'compare', $controls)) | Out-Null
 }
 
 function Capture-Removed([string]$Name, $Layout, [string]$Kind, $Baseline, [switch]$Keep) {
@@ -181,7 +174,7 @@ function Install-Portable([string]$Name, $Layout, [string]$Refusal) {
     if ($Refusal) { Check-Refusal $Name $result $Refusal }
     else {
         Read-JsonResult $result | Out-Null
-        Invoke-Json "$Name-start" $cli @('service', 'start') | Out-Null
+        Invoke-Public "$Name-start" $cli @('service', 'start') | Out-Null
     }
     Get-OwnedEntries $Layout.root | Out-Null
     $script:actionUnsettled = $false
@@ -265,8 +258,8 @@ function Invoke-Case($Row) {
     }
     if ($currentKind -eq 'inno') { Install-Inno "$id-seed" $layout }
     else { Install-Portable "$id-seed" $layout }
-    $script:activeFixture = @{ layout = $layout.Clone(); kind = $currentKind }
     $seed = Read-Installation "$id-seed" $layout $currentKind $CandidateVersion
+    $script:activeFixture = @{ layout = $layout.Clone(); kind = $currentKind }
     Reclaim-ArchivedFixture
     $cli = Get-CliPath $layout $currentKind
     $seedIntegration = Get-Integration $layout
@@ -276,12 +269,8 @@ function Invoke-Case($Row) {
     } else {
         Require (!$seedIntegration.path -and $seedIntegration.login.Count -eq 0) 'Copy-only setup changed user PATH or login registration.'
     }
-    $empty = Capture-Empty "$id-empty" $cli $source $query
-    Start-FixtureIndex "$id-index" $cli $source $index $layout
-    $scoring = Invoke-Json "$id-saved-settings" $cli @('scoring', 'off')
-    Require ($scoring.search_enabled -eq $false) 'Fixture Search reranking did not persist as disabled.'
-    $settingsPath = Join-Path $layout.state 'agent-settings.json'
-    Assert-AirkCreatedOutput $settingsPath $local $ExpectedSid | Out-Null
+    Capture-Empty "$id-empty" $cli $source $query | Out-Null
+    $seedNamespace = Start-FixtureIndex "$id-index" $cli $source $index $layout
     $baselineLabel = if ($Row.removal -eq 'fresh') { "$id-after" } else { "$id-before" }
     $baseline = Capture-Index $baselineLabel $cli $source $index @($query)
     Require ($baseline.files -eq 2) 'The fixture publication must include its two known files.'
@@ -293,15 +282,7 @@ function Invoke-Case($Row) {
     }
 
     switch ($Row.removal) {
-        'fresh' {
-            $archiveDir = Join-Path $layout.state 'workbench-records'
-            $null = Assert-AirkOutputPathObservation $archiveDir $root $identity
-            if (!(Test-Path -LiteralPath $archiveDir)) { New-OwnedDirectory $archiveDir $root | Out-Null }
-            $null = Assert-AirkOutputPathObservation (Join-Path $archiveDir 'imports.sqlite3') $root $identity
-            $older = Invoke-Logged "$id-old-private-archives" $python @('-B',(Join-Path $PSScriptRoot 'private-archive.py'),
-                '--empty-slot',$root,'--cli',$cli,'--state',$layout.state) $cwd -Seconds 75
-            Require ($older.exitCode -eq 0) 'unsupported_archive_version_missing: inspect the older private archive controls.'
-        }
+        'fresh' { }
         'live' {
             $other = New-Layout (Join-Path $root 'blocked-roots') (Join-Path $root 'blocked-portable')
             Install-Portable "$id-live-refused" $other -Refusal '(?is)uninstall.{0,120}(first|before|then)|(?:first|before).{0,120}uninstall'
@@ -337,18 +318,13 @@ function Invoke-Case($Row) {
         default {
             # Stop to verify data bytes across removal without observing an open
             # database. The previously captured publication stays the baseline.
-            Invoke-Json "$id-stop" $cli @('service', 'stop') | Out-Null
+            Invoke-Public "$id-stop" $cli @('service', 'stop') | Out-Null
             $dataBefore = @(Get-Census @($layout.data))
-            $settingsHash = (Get-FileHash -LiteralPath $settingsPath -Algorithm SHA256).Hash
             Write-Json "$id-data-before" $dataBefore
             if ($currentKind -eq 'inno') { Remove-Inno "$id-keep" $layout @() -Gui:($Row.removal -eq 'gui') }
             else { Remove-Portable "$id-keep" $layout }
             Capture-Removed "$id-kept" $layout $currentKind "$id-before.json" -Keep
             Assert-KeptData $layout $dataBefore
-            Assert-AirkCreatedOutput $settingsPath $local $ExpectedSid | Out-Null
-            $observedHash = (Get-FileHash -LiteralPath $settingsPath -Algorithm SHA256).Hash
-            Require ($observedHash -eq $settingsHash) 'Keep changed the saved settings file.'
-            Write-Json "$id-kept-settings" @{ path = $settingsPath; before = $settingsHash; after = $observedHash }
             $script:activeFixture = $null
             $currentKind = $null
         }
@@ -365,7 +341,8 @@ function Invoke-Case($Row) {
         Require (!(Test-Path -LiteralPath "$db-journal") -and !(Test-Path -LiteralPath "$db-wal") -and
             !(Test-Path -LiteralPath "$db-shm")) 'The format fixture has unsettled SQLite sidecars.'
         $beforeRefusal = @(Get-Census @($layout.data, $layout.state))
-        $unsupported = '(?is)unsupported (?:saved )?service registry format|(?:unsupported|unreadable|incompatible).{0,100}(?:registry|777077)|(?:registry|777077).{0,100}(?:unsupported|unreadable|incompatible)'
+        # The registry's own typed refusal, with the schema number that the fixture wrote.
+        $unsupported = '\bservice_registry_schema_unsupported\b[^\r\n]*\b777077\b'
         if ($Row.next -eq 'inno') { Install-Inno "$id-refused" $layout -Refusal $unsupported }
         else {
             $layout.program = Join-Path $root 'portable-next'
@@ -390,13 +367,13 @@ function Invoke-Case($Row) {
         if ($next -eq 'inno') { Install-Inno $label $layout -Gui:($Row.next -eq 'gui') }
         else { Install-Portable $label $layout }
         $currentKind = $next
-        $script:activeFixture = @{ layout = $layout.Clone(); kind = $currentKind }
         Read-Installation "$label-installation" $layout $next $CandidateVersion | Out-Null
+        $script:activeFixture = @{ layout = $layout.Clone(); kind = $currentKind }
         $cli = Get-CliPath $layout $next
         if ($fresh) {
-            $new = Capture-Empty "$label-empty" $cli $source $query
-            Require ($new.namespace -ne $empty.namespace) 'Fresh reinstall reused the purged catalog namespace.'
-            Start-FixtureIndex "$label-index" $cli $source $index $layout
+            Capture-Empty "$label-empty" $cli $source $query | Out-Null
+            $namespace = Start-FixtureIndex "$label-index" $cli $source $index $layout
+            Require ($namespace -and $seedNamespace -and $namespace -cne $seedNamespace) 'Fresh reinstall reused the purged catalog namespace.'
             $ready = Capture-Index "$label-after" $cli $source $index @($query)
             Require ($ready.files -eq 2) 'Fresh reinstall did not index both fixture source files.'
         } else {

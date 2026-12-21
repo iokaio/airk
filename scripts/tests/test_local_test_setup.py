@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Contracts of scripts/setup-local-test.py: verified runtime pair, native endpoint and
-manual entry, loopback HTTP smoke, and `airk agents connect` only on request. Mocked; no service."""
+manual entry, loopback HTTP smoke, and `airk mcp connect` only on request. Mocked; no service."""
 import contextlib
 import hashlib
 import importlib.util
@@ -134,18 +134,26 @@ class RuntimeInventoryTests(unittest.TestCase):
                     self.verify()
 
 
+def refused(code='agent_config_edit_refused'):
+    return {'schema': 'airk.cli/1', 'ok': False, 'command': 'mcp connect',
+            'error': {'code': code, 'retryable': False, 'message': 'Refused.'}}
+
+
 class NativeCommandTests(unittest.TestCase):
     def test_native_json_refuses_failure_and_oversize_output(self):
         for completed in (subprocess.CompletedProcess(['x'], 1, '{}', 'boom'),
-                          subprocess.CompletedProcess(['x'], 0, ' ' * (setup.LIMIT + 1), '')):
+                          subprocess.CompletedProcess(['x'], 0, ' ' * (setup.LIMIT + 1), ''),
+                          subprocess.CompletedProcess(['x'], 0, '{"schema":"airk.cli/1","ok":false,"error":{}}', ''),
+                          subprocess.CompletedProcess(['x'], 0, '{"schema":"airk.cli/1","ok":true,"data":{}}', ''),
+                          subprocess.CompletedProcess(['x'], 0, '{"schema":"airk.cli/1","ok":true,"data":{"a":1},"error":{}}', '')):
             with self.subTest(code=completed.returncode), mock.patch.object(setup.subprocess, 'run', return_value=completed), \
                     self.assertRaises(ValueError):
-                setup.native_json(Path('airk'), ['agents', 'endpoint'])
+                setup.native_json(Path('airk'), ['mcp', 'status'])
 
     def test_submitted_native_timeout_retains_uncertainty_and_is_not_replayed(self):
         error = subprocess.TimeoutExpired(['native-connect'], 125, output=b'partial output', stderr=b'partial error')
         with mock.patch.object(setup.subprocess, 'run', side_effect=error) as run:
-            result = setup.native_outcome(Path('airk'), ['agents', 'connect'])
+            result = setup.native_outcome(Path('airk'), ['mcp', 'connect'])
         run.assert_called_once()
         self.assertEqual(result['transport_outcome'], 'uncertain')
         self.assertIsNone(result['exit_code'])
@@ -154,18 +162,18 @@ class NativeCommandTests(unittest.TestCase):
     def test_unreadable_completed_native_output_is_uncertain_even_after_zero_exit(self):
         completed = subprocess.CompletedProcess(['native-connect'], 0, 'partial JSON {', '')
         with mock.patch.object(setup.subprocess, 'run', return_value=completed) as run:
-            outcome = setup.native_outcome(Path('airk'), ['agents', 'connect'])
+            outcome = setup.native_outcome(Path('airk'), ['mcp', 'connect'])
         run.assert_called_once()
         self.assertEqual(outcome['exit_code'], 0)
         self.assertEqual(outcome['transport_outcome'], 'uncertain')
         self.assertEqual(outcome['response_failure'], 'invalid_native_response')
 
     def test_structured_refusal_is_kept_whole(self):
-        refusal = {'code': 'agent_config_edit_refused', 'native': {'reason': 'automatic_policy'}}
-        completed = subprocess.CompletedProcess(['native-connect'], 4, '', json.dumps(refusal))
+        refusal = refused()
+        completed = subprocess.CompletedProcess(['native-connect'], 1, json.dumps(refusal), '')
         with mock.patch.object(setup.subprocess, 'run', return_value=completed):
-            self.assertEqual(setup.native_outcome(Path('airk'), ['agents', 'connect']),
-                             {'exit_code': 4, 'result': refusal})
+            self.assertEqual(setup.native_outcome(Path('airk'), ['mcp', 'connect']),
+                             {'exit_code': 1, 'result': refusal})
 
 
 class ActualHttpSmokeTests(unittest.TestCase):
@@ -254,7 +262,7 @@ class ActualHttpSmokeTests(unittest.TestCase):
 
 
 class SetupFlowTests(unittest.TestCase):
-    """setup() drives only `airk agents endpoint|manual|connect`; Python never edits configuration."""
+    """setup() drives only `airk mcp status|config|connect`; Python never edits configuration."""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -283,10 +291,10 @@ class SetupFlowTests(unittest.TestCase):
         def native(binary, arguments):
             self.assertEqual(binary, self.cli)
             self.calls.append(list(map(str, arguments)))
-            self.assertEqual(arguments[:4], ['--output', 'json', '--service-runtime-dir', self.control.resolve()])
-            if arguments[4:] == ['agents', 'endpoint']:
-                return {**self.endpoint, 'manual': [self.manual]}
-            self.assertEqual(arguments[4:], ['agents', 'manual', '--client', 'codex', '--project-folder', self.root])
+            self.assertEqual(arguments[:3], ['--service-runtime-dir', self.control.resolve(), 'mcp'])
+            if arguments[3:] == ['status', '--project-folder', self.root, '--json']:
+                return {'endpoint': {**self.endpoint, 'manual': [self.manual]}}
+            self.assertEqual(arguments[3:], ['config', 'codex', '--in', 'idx_fixture', '--project-folder', self.root, '--json'])
             return manual or self.manual
         http = mock.Mock()
         http.read_endpoint.return_value = persisted or self.endpoint
@@ -310,8 +318,7 @@ class SetupFlowTests(unittest.TestCase):
         result, edit, probe = self.run_setup()
         edit.assert_not_called()
         probe.assert_called_once_with(self.endpoint, self.control.resolve(), '1.8.207', self.root, scope=self.scope)
-        self.assertEqual([call[4:] for call in self.calls],
-                         [['agents', 'endpoint'], ['agents', 'manual', '--client', 'codex', '--project-folder', str(self.root)]])
+        self.assertEqual([call[3] for call in self.calls], ['status', 'config'])
         self.assertEqual(result['status'], 'manual_configuration_ready')
         self.assertEqual(result['manual'], self.manual)
         self.assertEqual(result['endpoint'], self.endpoint)
@@ -331,8 +338,8 @@ class SetupFlowTests(unittest.TestCase):
         edit.assert_called_once()
         self.assertEqual(edit.call_args.args[0], self.cli)
         self.assertEqual(edit.call_args.args[1],
-                         ['--output', 'json', '--service-runtime-dir', self.control.resolve(),
-                          'agents', 'connect', '--client', 'codex', '--project-folder', self.root])
+                         ['--service-runtime-dir', self.control.resolve(), 'mcp', 'connect', 'codex',
+                          '--in', 'idx_fixture', '--project-folder', self.root, '--json'])
 
     def test_no_native_call_names_the_removed_enrollment_flow(self):
         outcome = {'exit_code': 0, 'result': {}}
@@ -342,43 +349,20 @@ class SetupFlowTests(unittest.TestCase):
             self.assertFalse(any(removed in word for word in words), removed)
 
     def test_connect_refusals_and_uncertain_outcomes_are_retained_without_python_retry(self):
-        for reason, status in (('automatic_policy', 'manual_configuration_required'),
-                               ('conflict_retained', 'configuration_conflict_retained'),
-                               ('outcome_unknown', 'configuration_outcome_unknown'), ('unlisted', 'native_setup_failed')):
-            outcome = {'exit_code': 4, 'result': {'code': 'native_fixture',
-                       'native': {'reason': reason, 'detail': 'complete native details', 'manual': self.manual}}}
-            with self.subTest(reason=reason):
+        for code, status in (('agent_config_edit_refused', 'manual_configuration_required'),
+                             ('agent_config_edit_conflict_retained', 'configuration_conflict_retained'),
+                             ('operation_failed', 'native_setup_failed')):
+            outcome = {'exit_code': 1, 'result': refused(code)}
+            with self.subTest(code=code):
                 result, edit, _ = self.run_setup(outcome=outcome, apply_config=True)
                 self.assertEqual(result['status'], status)
+                self.assertEqual(result['manual'], self.manual)
                 self.assertEqual(result['native_edit'], outcome)
                 self.assertEqual(edit.call_count, 1)
-        bare = {'exit_code': 1, 'result': {'code': 'operation_failed'}}
-        self.assertEqual(self.run_setup(outcome=bare, apply_config=True)[0]['status'], 'native_setup_failed')
+        pending = {'exit_code': 6, 'result': refused('agent_config_edit_outcome_unknown')}
+        self.assertEqual(self.run_setup(outcome=pending, apply_config=True)[0]['status'], 'configuration_outcome_unknown')
         unknown = {'exit_code': None, 'transport_outcome': 'uncertain'}
         self.assertEqual(self.run_setup(outcome=unknown, apply_config=True)[0]['status'], 'configuration_outcome_unknown')
-
-    def test_recovery_copy_unavailable_preserves_manual_configuration_and_unknown_fallback(self):
-        native = {'code': 'agent_config_edit_refused',
-                  'native': {'reason': 'recovery_copy_unavailable', 'detail': 'retention gate refused',
-                             'file': str(self.config), 'manual': self.manual}}
-        outcome = {'exit_code': 4, 'result': native}
-        result, edit, _ = self.run_setup(outcome=outcome, apply_config=True)
-        self.assertEqual(result['status'], 'manual_configuration_required')
-        self.assertEqual(result['manual'], self.manual)
-        self.assertEqual(result['native_edit'], outcome)
-        self.assertEqual(edit.call_count, 1)
-
-        for reason in (None, 'not_listed_yet'):
-            fallback_native = {'code': 'agent_config_edit_refused',
-                               'native': {'detail': 'new reason shape', 'manual': self.manual}}
-            if reason is not None:
-                fallback_native['native']['reason'] = reason
-            fallback = {'exit_code': 4, 'result': fallback_native}
-            result, edit, _ = self.run_setup(outcome=fallback, apply_config=True)
-            self.assertEqual(result['status'], 'native_setup_failed')
-            self.assertEqual(result['manual'], self.manual)
-            self.assertEqual(result['native_edit'], fallback)
-            self.assertEqual(edit.call_count, 1)
 
     def test_endpoint_must_match_the_persisted_record_and_the_approved_running_image(self):
         for persisted in ({**self.endpoint, 'url': 'http://127.0.0.1:60000/mcp'}, {**self.endpoint, 'schema': 2}):
@@ -394,6 +378,12 @@ class SetupFlowTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'manual entry target differs'):
                 self.run_setup(manual={**self.manual, **change}, outcome={'exit_code': 0, 'result': {}}, apply_config=True)
             self.edit.assert_not_called()
+
+    def test_saving_needs_exactly_one_named_folder_or_group(self):
+        for scope in ({'index_ids': ['one', 'two']}, {'index_ids': ['one'], 'index_set_ids': ['two']}, {'workspace': 'here'}):
+            with self.subTest(scope=scope), self.assertRaisesRegex(ValueError, 'exactly one named folder'):
+                self.run_setup(scope=scope, apply_config=True)
+        self.assertEqual(self.calls, [])
 
     def test_explicit_read_scope_is_required_before_any_native_work(self):
         with self.assertRaisesRegex(ValueError, 'Explicit index'):
@@ -522,9 +512,9 @@ class RemovedFlowTests(unittest.TestCase):
                      'owned_server', 'smoke', 'prepare_vectors', 'tokenless_setup'):
             self.assertFalse(hasattr(setup, name), name)
 
-    def test_script_runs_only_the_pairs_airkctl_agents_commands(self):
+    def test_script_runs_only_the_pairs_public_mcp_commands(self):
         text = SCRIPT.read_text(encoding='utf-8')
-        for command in ("'agents', 'endpoint'", "'agents', 'manual'", "'agents', 'connect'"):
+        for command in ("command('status')", "command('config', 'codex'", "command('connect', 'codex'"):
             self.assertIn(command, text)
         self.assertNotIn("'runtime'", text)
         self.assertNotIn("'setup'", text)

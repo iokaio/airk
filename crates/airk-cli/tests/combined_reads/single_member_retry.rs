@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Actual native and CLI retry refusals, with the public MCP admission boundary.
+//! Actual native retry refusals, with the public MCP admission boundary.
 use super::*;
 
 fn hold_current_gate(path: &Path) -> Result<fs::File> {
@@ -17,8 +17,7 @@ fn hold_current_gate(path: &Path) -> Result<fs::File> {
 }
 
 #[tokio::test]
-async fn single_required_member_busy_read_keeps_exact_retry_basis_through_native_cli_and_mcp()
--> Result<()> {
+async fn single_required_member_busy_read_keeps_its_exact_retry_basis() -> Result<()> {
     let f = Fixture::new(false)?;
     let _service = f.start().await?;
     let backend = f.resolve(&f.session).await?;
@@ -54,26 +53,9 @@ async fn single_required_member_busy_read_keeps_exact_retry_basis_through_native
         ),
     )
     .await??;
-    let mut command = Ctl::new();
-    command
-        .window(f.session_window().await?)
-        .arg("--service-runtime-dir")
-        .arg(&f.control)
-        .args(["tools", "call", "airk_read_file", "--args"])
-        .arg(arguments.to_string());
-    // native read: one deliberate negative CLI observation, never a replay loop.
-    let cli = tokio::task::spawn_blocking(move || {
-        read_retry::once_until(&command, Instant::now() + Duration::from_secs(15))
-    })
-    .await??;
-    ensure!(
-        cli.status.code() == Some(1),
-        "blocked CLI unexpectedly succeeded: {cli:?}"
-    );
-    let cli: Value = serde_json::from_slice(&cli.stdout)?;
     // The public MCP catalog excludes arbitrary indexed line ranges. Keep
-    // the wire refusal and compare the equivalent one-index operator reads
-    // through CLI and the pipe, once each with the gate still held.
+    // the wire refusal and send the equivalent one-index owner read through
+    // the pipe, once, with the gate still held.
     let open = super::open_read_support::open_arguments(&arguments)?;
     let wire = mcp.transport.request_until(
         2,
@@ -114,76 +96,71 @@ async fn single_required_member_busy_read_keeps_exact_retry_basis_through_native
         "UNKNOWN_TOOL",
         "{wire}"
     );
-    let mut command = Ctl::new();
-    command
-        .with_fixture_discovery(f.discovery())
-        .arg("--service-runtime-dir")
-        .arg(&f.control)
-        .args(["tools", "call", "read_indexed_range", "--index"])
-        .arg(f.indexes[0].to_string())
-        .arg("--args")
-        .arg(serde_json::to_string(&piped_arguments)?);
-    let open_cli = tokio::task::spawn_blocking(move || {
-        read_retry::once_until(&command, Instant::now() + Duration::from_secs(20))
-    })
-    .await??;
-    assert_eq!(open_cli.status.code(), Some(1), "{open_cli:?}");
-    let open_cli: Value = serde_json::from_slice(&open_cli.stdout)?;
-    for (route, envelope) in [("open CLI", &open_cli), ("open pipe", &piped)] {
-        assert_eq!(
-            envelope["isError"], true,
-            "{route}: busy open read: {envelope}"
-        );
-    }
-    // The same exact retry basis, as far as the one-index read reports one.
-    assert_eq!(
-        read_retry::classify(&open_cli),
-        read_retry::classify(&piped),
-        "busy open read retry basis differs: CLI={open_cli}; pipe={piped}"
+    // The open read of one folder has no combined receipt. It reaches the held
+    // member and says that the same request may be repeated.
+    assert_eq!(piped["isError"], true, "busy open read: {piped}");
+    let busy = body(&piped)?;
+    assert_eq!(busy["status"], "retry", "{busy}");
+    assert_eq!(busy["code"], "publication_busy", "{busy}");
+    assert_eq!(busy["action"], "repeat_same_request", "{busy}");
+    assert_eq!(busy["retryable"], true, "{busy}");
+    assert!(
+        busy["retry_after_ms"]
+            .as_u64()
+            .is_some_and(|delay| (1..=1000).contains(&delay)),
+        "{busy}"
     );
-    assert_parity(
-        "busy one-index open read CLI vs pipe",
-        &body(&piped)?,
-        &body(&open_cli)?,
-    )?;
-    for (route, envelope) in [("native", &native), ("CLI", &cli)] {
-        assert_eq!(envelope["isError"], true, "{route}: {envelope}");
-        let canonical = body(envelope)?;
-        let untouched = canonical.clone();
-        let retry = airk_core::combined_reads::read_retry::validated_retry(&canonical)
-            .with_context(|| {
-                format!("{route}: exact single-member retry metadata absent: {canonical}")
-            })?;
-        assert_eq!(
-            canonical, untouched,
-            "retry validation changed the original failure"
-        );
-        assert_eq!(retry.index_id, f.indexes[0]);
-        assert_eq!(
-            canonical["selection"]["identity"],
-            json!(retry.selection_identity)
-        );
-        assert_eq!(canonical["error"]["code"], "member_unavailable");
-        assert_eq!(canonical["error"]["retryable"], false);
-        let original = canonical
-            .pointer(&retry.result_pointer)
-            .context("original retry basis missing")?;
-        assert_eq!(
-            original
-                .get("code")
-                .or_else(|| original.get("error").and_then(|value| value.get("code"))),
-            Some(&json!(retry.code))
-        );
-        let mut forged = canonical.clone();
-        forged["read_retry"]["selection_identity"] = json!("ff".repeat(32));
-        assert!(airk_core::combined_reads::read_retry::validated_retry(&forged).is_none());
-    }
+    let members = &busy["scope_observation"]["members"];
+    assert_eq!(members.as_array().map(Vec::len), Some(1), "{busy}");
+    assert_eq!(members[0]["index_id"], json!(f.indexes[0]), "{busy}");
+    assert!(busy.get("read_retry").is_none(), "{busy}");
+    assert!(airk_core::combined_reads::read_retry::validated_retry(&busy).is_none());
+    let retry = read_retry::classify(&piped).context("the open retry was not recognized")?;
+    assert!(retry.publication && !retry.fresh_brokerage, "{retry:?}");
+    assert_eq!(native["isError"], true, "{native}");
+    let canonical = body(&native)?;
+    let untouched = canonical.clone();
+    let retry = airk_core::combined_reads::read_retry::validated_retry(&canonical)
+        .with_context(|| format!("exact single-member retry metadata absent: {canonical}"))?;
+    assert_eq!(
+        canonical, untouched,
+        "retry validation changed the original failure"
+    );
+    assert_eq!(retry.index_id, f.indexes[0]);
+    assert_eq!(
+        canonical["selection"]["identity"],
+        json!(retry.selection_identity)
+    );
+    assert_eq!(canonical["error"]["code"], "member_unavailable");
+    assert_eq!(canonical["error"]["retryable"], false);
+    let original = canonical
+        .pointer(&retry.result_pointer)
+        .context("original retry basis missing")?;
+    assert_eq!(
+        original
+            .get("code")
+            .or_else(|| original.get("error").and_then(|value| value.get("code"))),
+        Some(&json!(retry.code))
+    );
+    let mut forged = canonical.clone();
+    forged["read_retry"]["selection_identity"] = json!("ff".repeat(32));
+    assert!(airk_core::combined_reads::read_retry::validated_retry(&forged).is_none());
     drop(held);
     let recovered = native_read(backend.as_ref(), "airk_read_file", &arguments).await?;
     assert_ne!(
         recovered["isError"], true,
         "read did not recover after exact gate release: {recovered}"
     );
+    // The unchanged open request is answered too, once the gate is free.
+    let reopened = pipe_read(
+        &f,
+        http::Scope::indexes([f.indexes[0]]).open_selection(),
+        "read_indexed_range",
+        &Value::Object(piped_arguments),
+    )
+    .await?
+    .map_err(|refused| anyhow::anyhow!("open read stayed refused: {refused}"))?;
+    assert_ne!(reopened["isError"], true, "{reopened}");
     backend.close();
     backend.shutdown().await?;
     f.assert_sources_unchanged()?;

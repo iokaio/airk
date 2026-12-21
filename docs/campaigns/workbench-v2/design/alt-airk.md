@@ -119,7 +119,7 @@ The terminal display cannot reproduce the concept images' larger headings, sub-c
 
 ## Implementation plan
 
-The integration baseline at `e98049ea71bed074854d010238e38aeae1e37155` includes the window and terminal owner, the behavior of the former line interface, the private child route, project reads and full-draft previews (`7fc5e5b74`), owner settings, retained reads, browser recording (`f039de92a`), and the scoring direction and Windows smoke inputs. These are source dependencies. Build, platform and install claims still belong to the main campaign. The installed naming cutover, end-to-end role coverage and future adapter qualifications are dependencies for the claims that use them. [CLI implementation notes](../../../../crates/airkctl/src/cli/workbench/README.md) · [Workbench ledger](../ledger.md) · [Implementation plan](../implementation-plan.md)
+The integration baseline at `e98049ea71bed074854d010238e38aeae1e37155` includes the window and terminal owner, the behavior of the former line interface, the private child route, project reads and full-draft previews (`7fc5e5b74`), owner settings, retained reads, browser recording (`f039de92a`), and the scoring direction and Windows smoke inputs. These are source dependencies. Build, platform and install claims still belong to the main campaign. The installed naming cutover, end-to-end role coverage and future adapter qualifications are dependencies for the claims that use them. [CLI implementation notes](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/README.md) · [Workbench ledger](../ledger.md) · [Implementation plan](../implementation-plan.md)
 
 | Phase and owner | Work and dependencies | Acceptance |
 | --- | --- | --- |

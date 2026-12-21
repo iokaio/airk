@@ -1,77 +1,72 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Original command fixtures for exact retained reads and explicit history controls.
+//! Native reads of a named revision: the current one answers, a replaced one has expired.
 use anyhow::Result;
 mod common;
-use serde_json::Value;
-use std::{fs, path::Path, process::Output};
-
-fn run(root: &Path, data: &Path, args: &[&str]) -> Result<Output> {
-    Ok(common::evidence_command(root, data, "default")
-        .args(args)
-        .output()?)
-}
-fn call(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {
-    common::call(root, data, "default", args)
-}
+use serde_json::json;
+use std::fs;
 
 #[test]
-fn cli_current_revision_expiry_and_unsupported_history_leave_sources_untouched() -> Result<()> {
+fn a_replaced_revision_expires_and_reads_leave_sources_untouched() -> Result<()> {
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
-    let _service = common::Service::reviewed(root.path(), data.path(), "default");
+    let service = common::Service::reviewed(root.path(), data.path(), "default");
     fs::write(
         root.path().join("original.py"),
         "def original():\n    return 17\n",
     )?;
-    call(root.path(), data.path(), &["index"])?;
-    let first = call(root.path(), data.path(), &["info", "original.py"])?;
+    fs::write(root.path().join("notes.md"), "# Notes\nFirst wording.\n")?;
+    service.index()?;
+    let first = service.read_tool("airk_file_info", json!({"path":"original.py"}))?;
     let old = first["read"]["publication"]["token"].as_str().unwrap();
     fs::write(
         root.path().join("original.py"),
         "def original():\n    return 29\n",
     )?;
-    call(root.path(), data.path(), &["index"])?;
-    let current = call(root.path(), data.path(), &["info", "original.py"])?;
+    fs::write(root.path().join("notes.md"), "# Notes\nSecond wording.\n")?;
+    service.index()?;
+    let current = service.read_tool("airk_file_info", json!({"path":"original.py"}))?;
     let current = current["read"]["publication"]["token"].as_str().unwrap();
+    assert_ne!(current, old);
     fs::write(root.path().join("original.py"), "LIVE_UNINDEXED_SENTINEL\n")?;
-    for args in [
-        vec![
-            "read",
-            "original.py",
-            "--start-line",
-            "1",
-            "--end-line",
-            "2",
-        ],
-        vec!["context", "original.py", "2"],
-        vec!["info", "original.py"],
-        vec!["outline", "original.py"],
+    // The generic code covers other faults too, so the message is part of what
+    // proves that the named revision expired.
+    let expired = json!({
+        "code": "read_failed",
+        "message": "current revision expired; repeat the request against the current index",
+        "retryable": false,
+    });
+    for (tool, arguments) in [
+        (
+            "airk_read_file",
+            json!({"path":"original.py","start_line":1,"end_line":2}),
+        ),
+        (
+            "airk_read_file",
+            json!({"path":"notes.md","start_line":1,"end_line":2}),
+        ),
+        ("airk_file_info", json!({"path":"notes.md"})),
+        ("airk_outline", json!({"path":"notes.md"})),
+        ("airk_context", json!({"path":"original.py","line":2})),
+        ("airk_file_info", json!({"path":"original.py"})),
+        ("airk_outline", json!({"path":"original.py"})),
     ] {
-        let mut exact = args.clone();
-        exact.extend(["--revision", old]);
-        let output = run(root.path(), data.path(), &exact)?;
-        assert!(!output.status.success());
-        assert!(
-            format!(
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .contains("expired")
-        );
-        let mut exact = args;
-        exact.extend(["--revision", current]);
-        let response = call(root.path(), data.path(), &exact)?;
+        let mut exact = arguments.clone();
+        exact["revision"] = json!(old);
+        assert_eq!(service.refused_tool(tool, exact)?, expired, "{arguments}");
+        let mut exact = arguments.clone();
+        exact["revision"] = json!(current);
+        let response = service.read_tool(tool, exact)?;
         assert_eq!(response["read"]["publication"]["token"], current);
         assert_eq!(response["read"]["historical"], false);
         assert!(!response.to_string().contains("LIVE_UNINDEXED"));
-    }
-    for args in [
-        vec!["collections", "history", "show"],
-        vec!["collections", "history", "available"],
-        vec!["collections", "checkpoints", "list"],
-    ] {
-        assert!(!run(root.path(), data.path(), &args)?.status.success());
+        if tool == "airk_read_file" {
+            let text = response["hits"][0]["text"].as_str().unwrap_or_default();
+            let (now, then) = match arguments["path"].as_str() {
+                Some("notes.md") => ("Second wording.", "First wording."),
+                _ => ("return 29", "return 17"),
+            };
+            assert!(text.contains(now) && !text.contains(then), "{response}");
+        }
     }
     assert_eq!(
         fs::read_to_string(root.path().join("original.py"))?,

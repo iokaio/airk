@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! WB-MGMT-EVIDENCE on a disposable I4 service. The browser adapter posts to the
-//! actual bookmarked Project endpoint and the editor uses the framed I2 parser.
+//! actual bookmarked Project endpoint.
 use super::super::*;
 use airk_core::service::ToolResponseMode;
 use bytes::Bytes;
@@ -103,13 +103,12 @@ impl Browser {
 struct Comparison<'a> {
     service: &'a I4Service,
     browser: Browser,
-    editor: AgentParitySession,
     native: pipe::Window,
     selection: Value,
     project: QueryProjectId,
     indexes: Vec<IndexId>,
     receipts: Vec<Value>,
-    cursors: Option<[String; 4]>,
+    cursors: Option<[String; 2]>,
 }
 
 impl<'a> Comparison<'a> {
@@ -127,16 +126,9 @@ impl<'a> Comparison<'a> {
         )
         .await?;
         let selection = serde_json::to_value(&native.selection)?;
-        let mut editor = AgentParitySession::start_at(control)?;
-        let granted = editor.call(json!({"scope_select":{"selection":selection}}))?;
-        ensure!(
-            granted["status"] == "scope",
-            "editor selection refused: {granted}"
-        );
         Ok(Self {
             service,
             browser: Browser::new(control).await?,
-            editor,
             native,
             selection,
             project,
@@ -169,60 +161,12 @@ impl<'a> Comparison<'a> {
             args["member_availability"] = json!("report");
             browser_scope["index_ids"] = args["index_ids"].clone();
         }
-        let mut cli_args = args.clone();
-        let mut editor_args = args.clone();
         let mut browser_args = args.clone();
         if args.get("cursor").is_some() {
-            let [native, cli, editor, browser] =
-                self.cursors.take().context("no per-owner continuation")?;
+            let [native, browser] = self.cursors.take().context("no per-owner continuation")?;
             args["cursor"] = json!(native);
-            cli_args["cursor"] = json!(cli);
-            editor_args["cursor"] = json!(editor);
             browser_args["cursor"] = json!(browser);
         }
-        if tool != "airk_query_scope" {
-            cli_args["response_mode"] = json!("full");
-            editor_args["response_mode"] = json!("full");
-        }
-        let argv = [
-            "tools",
-            "call",
-            tool,
-            "--args",
-            &cli_args.to_string(),
-            "--output",
-            "json",
-        ]
-        .map(str::to_owned);
-        let editor_argv = [
-            "tools",
-            "call",
-            tool,
-            "--args",
-            &editor_args.to_string(),
-            "--output",
-            "json",
-        ]
-        .map(str::to_owned);
-        let control = &self.service.installation().control;
-        let local = Ctl::new()
-            .without_installation()
-            .arg("--service-runtime-dir")
-            .arg(control)
-            .window(self.native.clone())
-            .args(&argv)
-            .output()?;
-        let cli_error = serde_json::from_slice::<Value>(&local.stderr).unwrap_or(Value::Null);
-        let cli: Value = serde_json::from_slice(&local.stdout)
-            .with_context(|| format!("{tool} CLI: {}", String::from_utf8_lossy(&local.stderr)))?;
-        let editor_reply = self
-            .editor
-            .call(json!({"invoke":{"argv":editor_argv,"deadline_ms":30000}}))?;
-        let editor: Value = serde_json::from_str(
-            editor_reply["stdout"]
-                .as_str()
-                .with_context(|| format!("{tool} editor: {editor_reply}"))?,
-        )?;
         let browser = self
             .browser
             .read(self.project, &browser_scope, tool, &browser_args)
@@ -240,51 +184,20 @@ impl<'a> Comparison<'a> {
             anyhow::bail!("{tool} did not reach the native tool handler");
         };
         self.receipts.push(
-            json!({"tool":tool,"arguments":args,"cli_argv":argv,"editor_argv":editor_argv,"browser_arguments":browser_args,"selection":browser_scope,
-            "browser":browser,"cli":cli,"cli_error":cli_error,"editor":editor_reply,"service":native}),
+            json!({"tool":tool,"arguments":args,"browser_arguments":browser_args,"selection":browser_scope,
+            "browser":browser,"service":native}),
         );
         let native = body(&native)?;
-        let cli = body(&cli)?;
-        let editor = body(&editor)?;
         let browser = body(&browser)?;
-        if matches!(
-            native["error"]["code"].as_str(),
-            Some("scoped_read_unavailable" | "invalid_input")
-        ) {
-            ensure!(
-                !local.status.success()
-                    && cli_error["code"] == native["error"]["code"]
-                    && editor_reply["error"]["code"] == native["error"]["code"]
-                    && cli_error["native"] == native["error"]
-                    && editor_reply["error"]["native"] == native["error"],
-                "{tool}: CLI or I2 failed to retain the native pre-query refusal\n\
-                 arguments: {args}\nCLI exit: {}\nCLI error: {cli_error}\n\
-                 editor error: {}\nnative error: {}",
-                local.status,
-                editor_reply["error"],
-                native["error"],
-            );
-        }
-        self.cursors = match [
-            cursor(&native),
-            cursor(&cli),
-            cursor(&editor),
-            cursor(&browser),
-        ] {
-            [Some(a), Some(b), Some(c), Some(d)] => Some([a, b, c, d].map(str::to_owned)),
-            [None, None, None, None] => None,
+        self.cursors = match (cursor(&native), cursor(&browser)) {
+            (Some(native), Some(browser)) => Some([native, browser].map(str::to_owned)),
+            (None, None) => None,
             _ => anyhow::bail!("{tool}: transports differed on native continuation availability"),
         };
-        for (name, observed) in [
-            ("local CLI", &cli),
-            ("editor I2", &editor),
-            ("browser I3", &browser),
-        ] {
-            let expected = owner_neutral(&native)?;
-            let observed = owner_neutral(observed)?;
-            if let Some(difference) = first_difference(&expected, &observed, "") {
-                anyhow::bail!("{tool} {name} differs at {difference}");
-            }
+        let expected = owner_neutral(&native)?;
+        let observed = owner_neutral(&browser)?;
+        if let Some(difference) = first_difference(&expected, &observed, "") {
+            anyhow::bail!("{tool} browser I3 differs at {difference}");
         }
         ensure!(
             native["error"]["code"] != "UNKNOWN_TOOL",
@@ -505,7 +418,7 @@ async fn publish_evidence(fixture: &Fixture) -> Result<()> {
 }
 
 #[test]
-fn read_document_preserves_native_cli_and_mcp_results_and_scope() -> Result<()> {
+fn read_document_preserves_native_results_and_scope_and_mcp_refusals() -> Result<()> {
     let owner = source_fixture_owner()?;
     let mut i4 = I4Fixture::prepare(owner.path(), &std::env::current_exe()?)?;
     i4.set_source_git_owner(owner.path());
@@ -718,24 +631,15 @@ async fn compare_document_routes(f: &Fixture, service: &I4Service) -> Result<()>
         })
     );
     let native = body(&mcp.pipe(f, "airk_read_document", &request).await?)?;
-    let (status, stdout, stderr) = airkctl_full(
+    let owner = owner_read(
         f,
-        &[
-            "read-document",
-            "api/policy.md",
-            "--phrase",
-            "Original isolated source.",
-            "--index",
-            &index,
-            "--output",
-            "json",
-        ],
+        open_selection(&[&index], &[]),
+        "airk_read_document",
+        &request,
     )
     .await?;
-    assert_eq!(status, 0, "{stderr}");
-    let cli = body(&serde_json::from_str(&stdout)?)?;
     let expected = stable(native)?;
-    assert_eq!(stable(cli)?, expected);
+    assert_eq!(stable(owner)?, expected);
     assert_eq!(expected["schema"], "airk.agent.document/2");
     assert_eq!(expected["path"], "api/policy.md");
     assert!(
@@ -1089,29 +993,12 @@ async fn exercise_published_evidence(
                 json!({"query":"ledger","exact_path":"api/relationship.ts","unexpected_node":true})).await?;
             ensure!(unknown["error"]["code"] == "invalid_input" && unknown["error"]["query_submitted"] == false);
         }
-        let flag_result = Ctl::new()
-            .env("AIRK_MCP_RESPONSE_MODE", "full")
-            .without_installation()
-            .arg("--service-runtime-dir").arg(&service.installation().control)
-            .window(full.native.clone())
-            .args(["search", "ledger", "--mode", "lexical", "--limit", "1",
-                    "--exact-path", "api/relationship.ts", "--source-root-id", &root.to_string(),
-                    "--output", "json"])
-            .output()?;
-        ensure!(flag_result.status.success(), "public search flags: {}", String::from_utf8_lossy(&flag_result.stderr));
-        let wire = body(&serde_json::from_slice(&flag_result.stdout)?)?;
-        ensure!(wire["members"][0]["index_id"] == json!(full.indexes[0]), "direct CLI omitted the selected index: {wire}");
-        let member = member_body(&wire, &wire["members"][0]).context("direct CLI indexed hit")?;
+        let selected = full.observe("search", json!({"query":"ledger","mode":"lexical","limit":1,
+            "exact_path":"api/relationship.ts","source_root_id":root})).await?;
+        ensure!(selected["members"][0]["index_id"] == json!(full.indexes[0]), "search omitted the selected index: {selected}");
+        let member = member_body(&selected, &selected["members"][0]).context("indexed hit")?;
         ensure!(member["hits"].as_array().is_some_and(|rows| rows.len() == 1 && rows[0]["citation"]["path"] == "api/relationship.ts"),
-            "direct CLI search flags lost their selected file: {wire}");
-        for (flag, value) in [("--exact-path","  "),("--source-root-id","bad-root")] {
-            let invalid = Ctl::new()
-                .without_installation().arg("--service-runtime-dir").arg(&service.installation().control)
-                .window(full.native.clone()).args(["search","ledger",flag,value,"--output","json"]).output()?;
-            let error: Value = serde_json::from_slice(&invalid.stderr)?;
-            ensure!(!invalid.status.success() && error["code"] == "invalid_input"
-                && error["native"]["query_submitted"] == false, "public {flag} accepted malformed input: {error}");
-        }
+            "search lost its selected file: {selected}");
         let incoming = full
             .observe(
                 "relationships",
@@ -1148,8 +1035,8 @@ async fn exercise_published_evidence(
                     window.indexes.len());
             }
         }
-        // A one-index window keeps its frozen direct discovery route. The editor
-        // asks the existing plan owner for one bounded, explicitly scoped source page.
+        // A one-index window keeps its frozen direct discovery route. The plan
+        // owner answers one bounded, explicitly scoped source page.
         let index = fixture.indexes[2];
         let step = json!({"id":"sources","tool":"query_scope","args":{
             "view":"sources","project_id":full.project,"index_id":index,"limit":32,"max_bytes":16384
@@ -1159,10 +1046,16 @@ async fn exercise_published_evidence(
             "project_ids":[full.project],"index_ids":[index],"member_availability":"report",
             "plan":{"steps":[step], "budgets":{"calls":1,"fanout":1,"seconds":15,"max_bytes":32768},
                 "output":{"view":"raw","max_bytes":32768}},"response_mode":"full"});
-        let grant = full.editor.call(json!({"scope_select":{"selection":full.selection}}))?;
-        ensure!(grant["scope_identity"].is_string(), "editor did not issue a grant");
-        let reply = full.editor.call(json!({"invoke":{"argv":["tools","call","airk_parse","--args",request.to_string(),"--output","json"],"deadline_ms":30000}}))?;
-        let envelope: Value = serde_json::from_str(reply["stdout"].as_str().context("editor source-plan stdout")?)?;
+        pipe::renew(&service.installation().control, &full.native).await?;
+        let reply = service.request(ControlMethod::ToolsCall {
+            tool: "airk_parse".into(), selection: full.native.tool_selection(),
+            arguments: request.as_object().context("source plan")?.clone(),
+            usage_client: airk_core::usage::ClientFamily::Cli,
+            response_mode: ToolResponseMode::Full, read_attempt: None,
+        })?;
+        let ControlResponse::ToolResult { result: envelope } = reply else {
+            anyhow::bail!("source plan did not reach the native owner");
+        };
         let body = &envelope["structuredContent"];
         ensure!(body["schema"] == "airk.workbench.result/1" && body["executed"] == true && body["steps"][0]["status"] == "complete"
             && body["plan"]["query_scope"] == selection, "singleton source plan refused: {body}");
@@ -1170,7 +1063,7 @@ async fn exercise_published_evidence(
         let page = result.get("structuredContent").unwrap_or(result);
         ensure!(page["schema"] == "airk.query-scope/1" && page["view"] == "sources"
             && page["selection"]["selection"]["owner"] == "window"
-            && page["selection"]["selection"]["scope_identity"] == grant["scope_identity"]
+            && page["selection"]["selection"]["scope_identity"] == json!(full.native.scope_identity)
             && page["scope_identity"].is_string() && page["scope_identity"] == body["plan"]["scope_identity"]
             && page["items"].as_array().is_some_and(|rows| !rows.is_empty() && rows.iter().all(|row|
                 row["project_id"] == json!(full.project) && row["index_id"] == json!(index) && row["source_root_id"].is_string())),

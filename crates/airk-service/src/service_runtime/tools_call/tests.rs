@@ -393,3 +393,25 @@ fn selection_setup_keeps_typed_transients_and_refuses_the_rest() {
         "scoped_read_unavailable"
     );
 }
+
+/// While a folder's exclusions are being applied, its owner is told to try
+/// again. An agent's refusal stays the one that says nothing.
+#[test]
+fn only_an_owner_learns_that_a_folders_policy_is_being_applied() {
+    use airk_catalog_control::{
+        catalog_admission::CatalogAdmissionPending, catalog_authority::PolicyApplying,
+    };
+    use airk_core::scoped_reads::ScopeReadRefused;
+    let applying = || anyhow::Error::new(ScopeReadRefused).context(PolicyApplying);
+    let owner = Some(ReadAudience::Owner);
+    assert!(admission_failure(applying(), owner).is::<CatalogAdmissionPending>());
+    for audience in [Some(ReadAudience::Agent), None] {
+        let refused = admission_failure(applying(), audience);
+        assert!(!refused.is::<CatalogAdmissionPending>());
+        assert!(refused.is::<ScopeReadRefused>());
+        assert_eq!(refused.to_string(), ScopeReadRefused.to_string());
+    }
+    // Any other refusal is final for the owner too.
+    let refused = admission_failure(ScopeReadRefused.into(), owner);
+    assert!(!refused.is::<CatalogAdmissionPending>());
+}

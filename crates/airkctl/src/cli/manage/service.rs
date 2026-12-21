@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `airk service`: start, stop, inspect and set up the AIRK service.
+use super::{
+    super::{
+        Context, Located, Selection, VERSION, installation_of, installed_exact, private,
+        service_state_for,
+    },
+    Answer, Catalog, Folder, JsonOutput, Native, Outcome, Scope, finish, observe, refusal, refused,
+    uncertain, value,
+};
+use crate::{
+    contract::{
+        ErrorLine, ExitClass, InstallationState, STATUS_SCHEMA, ServiceState, ServiceStatus,
+        reads::read_base,
+        reply::{CliError, CliFailure},
+    },
+    install::{Discovery, Verified},
+    repair::Review,
+};
+use airk_core::{
+    identity::Incarnation,
+    install_record::Locations,
+    service::{ControlMethod, ControlResponse},
+    service_lifecycle::LifecycleAction,
+    service_logs::{LogRecord, PreviousServiceExit, ScopedLogRequest},
+    storage_admin::{LoginStartupAction, LoginStartupStatus},
+};
+use clap::Subcommand;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+#[derive(Subcommand)]
+#[command(disable_help_subcommand = true)]
+pub(in crate::cli) enum ServiceCommand {
+    /// Start the installed service and wait until it is healthy.
+    Start {
+        #[command(flatten)]
+        output: JsonOutput,
+    },
+    /// Stop the service and wait until its process exits. Automatic starts stay off until it is started again.
+    Stop {
+        #[command(flatten)]
+        output: JsonOutput,
+    },
+    /// Stop the service, then start the installed one.
+    Restart {
+        #[command(flatten)]
+        output: JsonOutput,
+    },
+    /// Show the installation and whether the service runs. Never starts it.
+    Status {
+        #[command(flatten)]
+        output: JsonOutput,
+    },
+    /// Read the service's recent log records.
+    Logs {
+        /// Records to show, 1 to 32.
+        #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u8).range(1..=32))]
+        limit: u8,
+        /// Only the records of this folder: NAME, folder:NAME or a stable ID.
+        #[arg(long = "in", value_name = "FOLDER")]
+        base: Option<String>,
+        /// Write every retained record to this new file as JSON.
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["limit", "base"])]
+        export: Option<PathBuf>,
+        #[command(flatten)]
+        output: JsonOutput,
+    },
+    /// Show or change how the service starts.
+    Settings {
+        /// Start the service when you sign in.
+        #[arg(long, value_parser = ["on", "off"])]
+        login: Option<String>,
+        #[command(flatten)]
+        output: JsonOutput,
+    },
+    /// Check the installed program files. With --installer, repair them with AIRK's released installer.
+    Repair {
+        /// The released installer of the installed version.
+        #[arg(long, value_name = "FILE")]
+        installer: Option<PathBuf>,
+        /// The installer's SHA-256 digest on the release page. Linux requires it.
+        #[arg(long, value_name = "DIGEST", requires = "installer")]
+        sha256: Option<String>,
+        /// Repair without questions. Any other action is refused.
+        #[arg(long, requires = "installer")]
+        yes: bool,
+        #[command(flatten)]
+        output: JsonOutput,
+    },
+    #[command(flatten)]
+    Private(Box<private::ServiceCommand>),
+}
+
+/// The read that settles a stop or restart whose outcome is unknown.
+const CHECK: &str = "airk service status";
+
+pub(in crate::cli) fn run(cx: &mut Context, selection: Selection, command: ServiceCommand) -> u8 {
+    match command {
+        ServiceCommand::Start { output } => {
+            let outcome = start(&selection);
+            finish(cx, "service start", output, outcome)
+        }
+        ServiceCommand::Stop { output } => {
+            let outcome = stop(&selection, LifecycleAction::Stop);
+            finish(cx, "service stop", output, outcome)
+        }
+        ServiceCommand::Restart { output } => {
+            let outcome = stop(&selection, LifecycleAction::Restart);
+            finish(cx, "service restart", output, outcome)
+        }
+        ServiceCommand::Status { output } => {
+            let outcome = status(&selection);
+            finish(cx, "service status", output, outcome)
+        }
+        ServiceCommand::Logs {
+            limit,
+            base,
+            export: None,
+            output,
+        } => {
+            let outcome = logs(&selection, usize::from(limit), base.as_deref());
+            finish(cx, "service logs", output, outcome)
+        }
+        ServiceCommand::Logs {
+            export: Some(file),
+            output,
+            ..
+        } => {
+            let outcome = export(&selection, &file);
+            finish(cx, "service logs", output, outcome)
+        }
+        ServiceCommand::Settings { login, output } => {
+            let outcome = observe(&selection)
+                .and_then(|native| settings(&native, login.as_deref().map(|login| login == "on")));
+            finish(cx, "service settings", output, outcome)
+        }
+        ServiceCommand::Repair {
+            installer,
+            sha256,
+            yes,
+            output,
+        } => {
+            let outcome = repair(&selection, installer.as_deref(), sha256.as_deref(), yes);
+            finish(cx, "service repair", output, outcome)
+        }
+        ServiceCommand::Private(command) => private::service(cx, selection, *command),
+    }
+}
+
+/// Start the record's service at `control`.
+fn start_at(verified: &Verified, control: &Path) -> Result<(ControlResponse, String), ErrorLine> {
+    let folders = crate::start::StartFolders::observe(&verified.record.locations, control);
+    let started = crate::start::start(&verified.airk, control, VERSION)?;
+    let mut recreated = Vec::new();
+    folders.report(started.started, &mut recreated);
+    Ok((
+        started.health,
+        String::from_utf8_lossy(&recreated).into_owned(),
+    ))
+}
+
+fn running(health: &ControlResponse, recreated: String) -> Outcome {
+    Answer::new(
+        value(health)?,
+        format!("{recreated}The AIRK service is running."),
+    )
+}
+
+fn start(selection: &Selection) -> Outcome {
+    let verified = installed_exact()?;
+    let control = selection
+        .control
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(&verified.record.locations.state));
+    let (health, recreated) = start_at(&verified, &control)?;
+    running(&health, recreated)
+}
+
+/// Stop, and for a restart start again. Only a restart needs the installation
+/// when an explicit control directory names the service.
+fn stop(selection: &Selection, action: LifecycleAction) -> Outcome {
+    let restart = action == LifecycleAction::Restart;
+    let verified = if restart || selection.control.is_none() {
+        Some(installed_exact()?)
+    } else {
+        None
+    };
+    let control = match (&selection.control, &verified) {
+        (Some(control), _) => control.clone(),
+        (None, Some(verified)) => PathBuf::from(&verified.record.locations.state),
+        (None, None) => return Err(super::internal("no control directory")),
+    };
+    let check = |line: ErrorLine| uncertain(line.into(), CHECK);
+    let stopped = crate::lifecycle::stop(&control, VERSION, action).map_err(check)?;
+    let Some(verified) = verified.filter(|_| restart) else {
+        return stopped_answer(&stopped.accepted);
+    };
+    let (health, recreated) = start_at(&verified, &control).map_err(check)?;
+    restarted(&health, stopped.instance)?;
+    running(&health, recreated)
+}
+
+/// The answer of a finished stop. The portable launcher uses it too.
+pub(in crate::cli) fn stopped_answer(accepted: &ControlResponse) -> Outcome {
+    Answer::new(value(accepted)?, "The AIRK service has stopped.")
+}
+
+/// A restart succeeded only when another instance answers.
+fn restarted(health: &ControlResponse, stopped: Incarnation) -> Result<(), CliFailure> {
+    if matches!(health, ControlResponse::Health { observation } if observation.instance != stopped)
+    {
+        return Ok(());
+    }
+    Err(CliFailure::new(
+        ExitClass::OutcomeUnknown,
+        CliError::new(
+            "lifecycle_predecessor_is_still_active",
+            false,
+            "The restarted service reports the stopped instance.",
+        ),
+    )
+    .with_hint(CHECK))
+}
+
+fn status(selection: &Selection) -> Outcome {
+    let discovery = crate::install::discover();
+    let (installation, _) = installation_of(&discovery);
+    let control = selection.control.clone().or(match &discovery {
+        Discovery::Verified(verified) => Some(PathBuf::from(&verified.record.locations.state)),
+        _ => None,
+    });
+    let status = ServiceStatus {
+        schema: STATUS_SCHEMA.into(),
+        installation,
+        service: service_state_for(control.as_deref(), None)?,
+    };
+    Answer::new(value(&status)?, status_text(&status))
+}
+
+pub(super) fn status_text(status: &ServiceStatus) -> String {
+    let installation = match status.installation.state {
+        InstallationState::Complete => "complete",
+        InstallationState::Incomplete => "incomplete",
+        InstallationState::NotFound => "not found",
+        InstallationState::Unverified => "unverified",
+    };
+    let service = match &status.service {
+        ServiceState::Unknown => "unknown (no installation was found)".to_owned(),
+        ServiceState::NotRunning => "not running".to_owned(),
+        ServiceState::Incompatible { code } => format!("incompatible ({code})"),
+        ServiceState::Running {
+            health,
+            explicitly_stopped,
+            pending_lifecycle,
+        } => format!(
+            "running (instance {}, version {})\nSaved stop: {}\nPending lifecycle: {}",
+            health["instance"].as_str().unwrap_or_default(),
+            health["version"].as_str().unwrap_or_default(),
+            if *explicitly_stopped { "yes" } else { "no" },
+            match pending_lifecycle {
+                Some(record) => format!(
+                    "{} {}",
+                    record["request"]["action"].as_str().unwrap_or_default(),
+                    record["phase"].as_str().unwrap_or_default()
+                ),
+                None => "none".to_owned(),
+            }
+        ),
+    };
+    let mut text = format!("Installation: {installation}\nService: {service}\n");
+    if let ServiceState::Running { health, .. } = &status.service
+        && let Ok(previous) =
+            serde_json::from_value::<PreviousServiceExit>(health["previous_exit"].clone())
+    {
+        text.push_str(&format!("{previous}\n"));
+    }
+    text
+}
+
+fn logs_unavailable(error: &anyhow::Error) -> CliFailure {
+    refused("diagnostic_logs_unavailable", &format!("{error:#}"))
+}
+
+/// The control directory and, when it is the installation's, the record's
+/// locations, which name the log folder.
+fn log_place(selection: &Selection) -> Result<(PathBuf, Option<Locations>), CliFailure> {
+    Ok(match &selection.control {
+        Some(control) => (
+            control.clone(),
+            match crate::install::discover() {
+                Discovery::Verified(verified) => Some(verified.record.locations),
+                _ => None,
+            },
+        ),
+        None => {
+            let locations = installed_exact()?.record.locations;
+            (PathBuf::from(&locations.state), Some(locations))
+        }
+    })
+}
+
+fn log_text(records: &[LogRecord], tail_truncated: bool) -> String {
+    let mut text = String::new();
+    for record in records {
+        text.push_str(&format!(
+            "{} {:?} count={}",
+            record.observed_unix_ms, record.kind, record.count
+        ));
+        for (name, value) in [
+            ("project", record.project.map(|id| id.to_string())),
+            ("job", record.job.map(|id| id.to_string())),
+            ("code", record.code.clone()),
+            ("message", record.message.clone()),
+        ] {
+            if let Some(value) = value {
+                text.push_str(&format!(" {name}={value}"));
+            }
+        }
+        text.push('\n');
+    }
+    if records.is_empty() {
+        text.push_str("No log records.\n");
+    }
+    if tail_truncated {
+        text.push_str("Older records are not shown.\n");
+    }
+    text
+}
+
+/// Recent records from the running service, or from the local files when it is
+/// down. With a folder, only the service can choose the records.
+fn logs(selection: &Selection, limit: usize, base: Option<&str>) -> Outcome {
+    if let Some(base) = base {
+        let base = read_base(base)?;
+        let native = observe(selection)?;
+        let library = Catalog::read(&native)?;
+        let Scope::Folder(folder) = library.scope(&base)? else {
+            return Err(CliFailure::usage(
+                "folder_required",
+                "Logs are read for one folder at a time.",
+            )
+            .with_hint("airk service logs --in folder:<name>"));
+        };
+        return folder_logs(&native, &library.entry(folder), limit);
+    }
+    let (control, installation) = log_place(selection)?;
+    let page = match crate::service::request(&control, ControlMethod::Logs { limit }, VERSION) {
+        Ok(ControlResponse::Logs { page }) => page,
+        Err(line) if line.class == ExitClass::ServiceMissing => {
+            crate::logs::locate(&control, installation.as_ref())
+                .and_then(|rings| crate::logs::recent(&control, &rings, limit))
+                .map_err(|error| logs_unavailable(&error))?
+        }
+        Ok(other) => return Err(refusal(&other)),
+        Err(line) => return Err(line.into()),
+    };
+    Answer::new(value(&page)?, log_text(&page.records, page.tail_truncated))
+}
+
+fn folder_logs(native: &dyn Native, folder: &Folder, limit: usize) -> Outcome {
+    let response = native.ask(ControlMethod::ScopedLogs {
+        request: ScopedLogRequest {
+            project: folder.binding,
+            limit,
+        },
+    })?;
+    let ControlResponse::ScopedLogs { page } = &response else {
+        return Err(refusal(&response));
+    };
+    Answer::new(value(page)?, log_text(&page.records, page.tail_truncated))
+}
+
+/// Write the whole retained log to a new file. The service need not run.
+fn export(selection: &Selection, file: &Path) -> Outcome {
+    let (control, installation) = log_place(selection)?;
+    let bytes = crate::logs::locate(&control, installation.as_ref())
+        .and_then(|rings| crate::logs::export(&control, &rings))
+        .and_then(|page| write_new(file, &page))
+        .map_err(|error| logs_unavailable(&error))?;
+    Answer::new(
+        json!({"path": file.display().to_string(), "bytes": bytes}),
+        format!("Wrote {bytes} bytes to {}.", file.display()),
+    )
+}
+
+/// A new file written through a temporary sibling and never replacing one.
+fn write_new(path: &Path, page: &impl serde::Serialize) -> anyhow::Result<u64> {
+    use anyhow::Context as _;
+    let path = std::path::absolute(path)?;
+    let mut file =
+        tempfile::NamedTempFile::new_in(path.parent().context("the file needs a folder")?)?;
+    serde_json::to_writer(file.as_file_mut(), page)?;
+    file.as_file().sync_all()?;
+    let bytes = file.as_file().metadata()?.len();
+    file.persist_noclobber(&path)?;
+    Ok(bytes)
+}
+
+fn settings(native: &dyn Native, login: Option<bool>) -> Outcome {
+    let action = match login {
+        None => LoginStartupAction::Status,
+        Some(true) => LoginStartupAction::Install,
+        Some(false) => LoginStartupAction::Uninstall,
+    };
+    let response = native.change(
+        ControlMethod::LoginStartup { action },
+        "airk service settings",
+    )?;
+    let ControlResponse::LoginStartup { login: status } = &response else {
+        return Err(refusal(&response));
+    };
+    if login.is_some_and(|wanted| status.supported && status.registered != wanted) {
+        let mut failure = refused("login_startup_unchanged", &login_text(status));
+        failure.data = Answer::new(json!({"login": value(status)?}), "")?
+            .data
+            .into();
+        return Err(failure);
+    }
+    Answer::new(json!({"login": value(status)?}), login_text(status))
+}
+
+fn login_text(status: &LoginStartupStatus) -> String {
+    if !status.supported {
+        return "AIRK cannot manage sign-in startup on this system.".into();
+    }
+    format!(
+        "Start when you sign in: {}",
+        if status.registered { "on" } else { "off" }
+    )
+}
+
+/// Check the installed program files or, with `installer`, repair them. An
+/// explicit control directory names a service and no installation, so the
+/// installed AIRK of this account is then neither read nor repaired.
+fn repair(
+    selection: &Selection,
+    installer: Option<&Path>,
+    sha256: Option<&str>,
+    yes: bool,
+) -> Outcome {
+    if selection.control.is_some() {
+        return Err(refused(
+            "repair_not_started",
+            "Only an installed AIRK can be repaired. Run the command without an explicit service directory.",
+        ));
+    }
+    let review = crate::repair::review()?;
+    let Some(installer) = installer else {
+        return repair_review(&review);
+    };
+    let answer = crate::repair::start(&review, installer, sha256, yes)?;
+    repair_started(&review, answer)
+}
+
+fn repair_review(review: &Review) -> Outcome {
+    let mut text = format!("AIRK {} in {}\n", review.version, review.program);
+    if review.damage.is_empty() {
+        text.push_str("Every program file is as installed.\n");
+    } else {
+        text.push_str("Program files that need repair:\n");
+        for line in &review.damage {
+            text.push_str(&format!("  {line}\n"));
+        }
+        text.push_str(&format!(
+            "Download {} from {}, then run:\n  airk service repair --installer <file>{}\n",
+            review.installer,
+            crate::repair::release_page(&review.version),
+            if cfg!(any(windows, target_os = "macos")) {
+                ""
+            } else {
+                " --sha256 <digest>"
+            },
+        ));
+    }
+    Answer::new(json!(review), text)
+}
+
+/// On Windows the installer replaces this very program and runs on without it.
+fn repair_started(review: &Review, answer: Value) -> Outcome {
+    let text = if answer["finished"] == true {
+        format!("AIRK {} is repaired.", review.version)
+    } else {
+        format!(
+            "The installer is running. It stops AIRK while it repairs it.\nIts result will be in {}.\nCheck it with: airk service status",
+            answer["result"].as_str().unwrap_or_default()
+        )
+    };
+    Answer::new(answer, text)
+}
+
+/// A copy that was only extracted has no installation to repair.
+pub(in crate::cli) fn portable_repair() -> Outcome {
+    Err(refused(
+        "repair_not_started",
+        "A portable copy has no repair. Extract its ZIP again.",
+    ))
+}
+
+/// Every place a command needs the installed service without starting it.
+pub(in crate::cli) fn installed_control(selection: &Selection) -> Result<PathBuf, CliFailure> {
+    match Located::installed(selection)? {
+        Located::Explicit(control) => Ok(control),
+        Located::Managed { .. } => Ok(PathBuf::from(&installed_exact()?.record.locations.state)),
+    }
+}
+
+#[cfg(test)]
+mod tests;

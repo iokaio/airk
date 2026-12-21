@@ -464,9 +464,9 @@ fn exercise_native_catalog_transports(
     let cli_once = |method: ControlMethod, until| async move {
         let mut command = Ctl::new();
         command
-            .args(["service", "rpc", "--runtime-dir"])
+            .arg("--service-runtime-dir")
             .arg(control)
-            .arg("--stdin")
+            .args(["service", "rpc", "--stdin"])
             .input(serde_json::to_vec(&method)?);
         let output = common::read_retry::once_until(&command, until)?;
         ensure!(

@@ -7,6 +7,7 @@
 //! already uses.
 use airk_core::{
     identity::Incarnation,
+    read_scope::ReadAudience,
     service::{
         ControlResponse, ManagementRetry, REGISTRY_BUSY_RETRY_MS, ToolResponseMode, ToolSelection,
         WindowLease,
@@ -668,7 +669,7 @@ pub(super) async fn admin_index_status(
         reference,
         namespace,
         *index,
-        Some(member),
+        Some((member, ReadAudience::Owner)),
         airk_core::usage::ClientFamily::Unknown,
     )
     .await?;
@@ -680,6 +681,61 @@ pub(super) async fn admin_index_status(
         context,
     )
     .await
+}
+
+/// The owner's index status of one registered folder (`ToolSelection::Project`
+/// over the pipe): that folder whole, under the owner's custody, whether or not
+/// agents may read it. `None` is a registration that the catalog does not list.
+pub(super) async fn project_index_status(
+    state: &Arc<super::State>,
+    binding: airk_core::service::ProjectBinding,
+    arguments: Map<String, Value>,
+    mode: ToolResponseMode,
+    client: airk_core::usage::ClientFamily,
+    context: ReadAttemptContext,
+) -> std::result::Result<Option<Value>, SelectionRead> {
+    let listing = super::open_reads::listing_before_query(state, true).await?;
+    let (Some(index), Some(revision)) = (listing.folder_of(binding), listing.revision) else {
+        return Ok(None);
+    };
+    let member = owner_folder(&listing, index)?;
+    let owner = super::evidence_read::custody(
+        state,
+        &context,
+        None,
+        ReadAudience::Owner,
+        listing.namespace,
+        revision,
+    )
+    .map_err(|error| from_evidence(&error))?;
+    let identity = super::agent_plane::open_scope_identity(listing.namespace, revision, &[index])
+        .map_err(SelectionRead::Failed)?;
+    let (reader, _reading) = owner
+        .reader(state, identity)
+        .map_err(|error| from_evidence(&error))?;
+    let backend = folder_backend(
+        state,
+        reader,
+        listing.namespace,
+        index,
+        Some((member, ReadAudience::Owner)),
+        client,
+    )
+    .await?;
+    read_through(backend, "airk_status".into(), arguments, mode, context)
+        .await
+        .map(Some)
+}
+
+/// The evidence executor's custody refusal in this module's form.
+fn from_evidence(error: &airk_core::evidence_read::EvidenceReadError) -> SelectionRead {
+    match error.retry_after_ms.and_then(std::num::NonZeroU64::new) {
+        Some(retry_after_ms) => SelectionRead::Retry(ManagementRetry {
+            code: error.code.clone(),
+            retry_after_ms,
+        }),
+        None => setup_refusal(airk_core::scoped_reads::ScopeReadRefused.into()),
+    }
 }
 
 /// A resolved selection of one folder and the digest of the read's scope.
@@ -704,7 +760,7 @@ fn owner_folder(
             groups: Vec::new(),
         },
         within: Within::default(),
-        audience: airk_core::read_scope::ReadAudience::Owner,
+        audience: ReadAudience::Owner,
         availability: None,
         request: &airk_core::location_selection::LocationRequest::default(),
         target: Target::Selection,
@@ -745,7 +801,7 @@ pub(super) async fn folder_backend(
     selection_ref: airk_core::scoped_reads::SelectionScopeRef,
     namespace: airk_core::identity::Incarnation,
     index_id: airk_core::index_catalog::IndexId,
-    member: Option<Member>,
+    member: Option<(Member, ReadAudience)>,
     client: airk_core::usage::ClientFamily,
 ) -> std::result::Result<Arc<dyn RemoteTools>, SelectionRead> {
     let (session, registration) =
@@ -758,15 +814,28 @@ pub(super) async fn folder_backend(
     .map_err(SelectionRead::Failed)
 }
 
+/// A folder whose policy is still being applied is busy for its owner, as any
+/// other catalog change in flight is. An agent's refusal does not tell.
+fn admission_failure(error: anyhow::Error, audience: Option<ReadAudience>) -> anyhow::Error {
+    use airk_catalog_control::{
+        catalog_admission::CatalogAdmissionPending, catalog_authority::PolicyApplying,
+    };
+    if audience == Some(ReadAudience::Owner) && error.is::<PolicyApplying>() {
+        return CatalogAdmissionPending.into();
+    }
+    error
+}
+
 /// The session itself, for a typed native read that is no MCP tool. `member`
-/// is the executor's resolved selection of this folder with its scope digest;
-/// without it the session reads every enabled root less the agent denials.
+/// is the executor's resolved selection of this folder with its scope digest,
+/// and whom it was resolved for; without it the session reads every enabled
+/// root less the agent denials.
 pub(super) async fn open_folder_session(
     state: &Arc<super::State>,
     selection_ref: airk_core::scoped_reads::SelectionScopeRef,
     namespace: airk_core::identity::Incarnation,
     index_id: airk_core::index_catalog::IndexId,
-    member: Option<Member>,
+    member: Option<(Member, ReadAudience)>,
     client: airk_core::usage::ClientFamily,
 ) -> std::result::Result<
     (
@@ -783,6 +852,7 @@ pub(super) async fn open_folder_session(
     )
     .await
     .map_err(setup_refusal)?;
+    let (member, audience) = member.unzip();
     let request = airk_catalog_control::catalog_authority::OpenConnectRequest {
         selection_ref,
         namespace,
@@ -798,7 +868,8 @@ pub(super) async fn open_folder_session(
                 owner
                     .management
                     .connect_open(request)
-                    .await?
+                    .await
+                    .map_err(|error| admission_failure(error, audience))?
                     .take_in_process()
             })
         },

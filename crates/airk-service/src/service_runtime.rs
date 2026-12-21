@@ -478,6 +478,29 @@ where
     Ok(None)
 }
 
+/// Drives one read and cancels it when its caller closes the connection. A
+/// caller sends one request and then only reads, so anything that ends this
+/// read of the stream means nobody waits for the reply. The work still runs to
+/// its own end, which releases its guards in order.
+async fn until_closed<S, T>(
+    stream: &mut S,
+    cancel: impl FnOnce(),
+    work: impl std::future::Future<Output = T>,
+) -> T
+where
+    S: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt as _;
+    tokio::pin!(work);
+    let mut unexpected = [0; 1];
+    tokio::select! {
+        biased;
+        finished = &mut work => return finished,
+        _ = stream.read(&mut unexpected) => cancel(),
+    }
+    work.await
+}
+
 /// These direct hook methods predate the shared agent availability policy.
 async fn refuse_trim_hook(
     stream: &mut (impl tokio::io::AsyncWrite + Unpin),
@@ -854,14 +877,26 @@ async fn connection(
                     }
                     event.failure_link = None;
                 }
-                let (response, requested_shutdown) = canonical_control(
+                let watched = matches!(
+                    method,
+                    ControlMethod::EvidenceRead { .. } | ControlMethod::LocationTree { .. }
+                )
+                .then_some(())
+                .and(delivery_context.as_ref())
+                .map(|context| context.cancellation().clone());
+                let work = canonical_control(
                     state.clone(),
                     method,
                     None,
                     delivery_context.clone(),
                     &mut window_read,
-                )
-                .await?;
+                );
+                let (response, requested_shutdown) = match watched {
+                    Some(cancellation) => {
+                        until_closed(&mut stream, || cancellation.cancel(), work).await?
+                    }
+                    None => work.await?,
+                };
                 shutdown |= requested_shutdown;
                 response
             }
@@ -1493,6 +1528,25 @@ fn canonical_control(
                             )
                         })
                         .await,
+                    }
+                } else if let airk_core::service::ToolSelection::Project { binding } = &selection
+                    && airk_core::tool_names::operation(&tool) == "status"
+                    && let Some(answer) = on_heap(|| {
+                        tools_call::project_index_status(
+                            &state,
+                            *binding,
+                            arguments.clone(),
+                            response_mode,
+                            usage_client,
+                            context.clone(),
+                        )
+                    })
+                    .await
+                    .transpose()
+                {
+                    match answer {
+                        Ok(result) => ControlResponse::ToolResult { result },
+                        Err(refusal) => refusal.into_response(),
                     }
                 } else {
                     on_heap(|| {

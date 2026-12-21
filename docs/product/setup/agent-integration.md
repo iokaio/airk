@@ -5,7 +5,7 @@ loopback, at `http://127.0.0.1:<port>/mcp`. MCP connections and reads do not sta
 AIRK command, launcher, proxy, credential helper or Node bridge, and no process
 runs for each agent. Stdio MCP is retired. The listener URL comes from verified
 native discovery: an occupied preferred port can select another saved port, so
-copy the actual endpoint (`airk agents endpoint`) rather than assuming a
+copy the actual endpoint (`airk mcp status`) rather than assuming a
 machine-wide fixed port. Since local trust plan C (23 November 2026) there is no
 AIRK CA, certificate or client trust step; see the
 [local HTTP API](../interfaces/local-http-api.md#what-still-guards-the-api) for the guards
@@ -44,32 +44,24 @@ recording hooks, then choose **Connect**. AIRK reports the result and offers
 choose the client you want to connect:
 
 ```console
-airk agents connect --client claude|codex|vscode [--user] [--project-folder <folder>]
+airk mcp connect claude|codex|vscode --in <folder or group> [--project-folder <folder>]
 ```
 
-Connect writes AIRK's entry in the agent's configuration file and tries to
-install user-level recording hooks. The connection includes the endpoint URL,
-the header `X-AIRK-Response-Mode: terse` and, with `--scope`,
-the `X-AIRK-Scope` header. It writes no
-`Authorization`, no `headersHelper`/`http_headers_helper` and creates no
-connection; entries are recognized by URL. Other servers, comments, disabled
-states and policies are kept. `--connection-id` and `--selection-file` are
-refused; `--open` is accepted and ignored. `airk agents list` reports older
-entries that still carry a token, a helper or a `<connection-id>` placeholder
-as needing repair (`https_unknown_connection` with that detail), and `rk
-agents repair` strips those fields. Since 23 November 2026 (local trust plan
-B) `agents credential`, `info`, `verify`, `revoke`, `default` and `launch`
-are removed, and the service neither opens nor writes the credential ledger.
-An old helper entry that still runs `agents credential` fails until `agents
-repair` (or the extension's Reconnect) rewrites it; an old VS Code token input
-gets a fixed placeholder, which the endpoint ignores.
+Connect writes AIRK's entry in the client's user file, or in the project file
+with `--project-folder`. The entry has the endpoint URL, the header
+`X-AIRK-Response-Mode: terse` and the `X-AIRK-Scope` header for `--in`. It has no
+`Authorization` and no helper. Entries are recognized by URL. Other servers,
+comments, disabled states and policies are kept. `airk mcp status` shows the
+entries of each client and reports older ones that need repair. Run
+`airk mcp connect` again to repair an entry, and `airk mcp disconnect <client>`
+to remove it.
 
 **Scope is configured, not chosen (27 November 2026).** An agent never lists
 or selects indexes: that would spend a model round trip on something the user
-already knows. `airk agents connect --client <client> --scope <name>` writes the index set or
-index the agent reads, by id or name, into its configuration entry as the
+already knows. `airk mcp connect <client> --in <folder or group>` writes the group or
+folder the agent reads, by id or name, into its configuration entry as the
 `X-AIRK-Scope` header, beside `X-AIRK-Response-Mode`. Connecting again with
-another `--scope` replaces it. The tools an agent sees take no scope argument.
+another `--in` replaces it. The tools an agent sees take no scope argument.
 Each read resolves, in order:
 
 1. the connection's configured scope (`X-AIRK-Scope`): an index set by that
@@ -86,11 +78,10 @@ Results carry `structuredContent.read_scope` = `{source: "configured" |
 ambiguous or unknown names refuse `scope_name_ambiguous` or
 `scope_name_unknown`.
 
-The CLI keeps per-call scope: `airk tools call --index <id|name>…`, `--set
-<id|name>…` and `--workspace <folder>`, and `list_scopes` (formerly
+The CLI names its scope with `--in <folder or group>` in each command, and `list_scopes` (formerly
 `list_indexes`) lists every index and index set with its id, name,
 description and indexed folders, with `workspace_defaults` on its first page.
-**Workspace defaults.** Use `airk scope default` to set the
+**Workspace defaults.** Use `airk group default` to set the
 default for each named workspace folder. AIRK Service persists them
 (`agent-workspace-defaults.json` in its private HTTP directory, at most 256
 entries); they survive restarts and closed windows. A changed default applies to
@@ -98,13 +89,13 @@ the agent's next call without a reconnect or configuration rewrite. From a
 terminal:
 
 ```console
-airk scope default --workspace <abs-folder>… [--index <id>]… [--set <id>]…
-airk scope defaults
+airk group default --workspace <abs-folder>… --in <folder or group>
+airk mcp status
 ```
 
-With no `--index`/`--set`, `scope default` clears the folders' default. Both
-print `{"schema":1,"entries":[{folder,index_ids,index_set_ids,applied_unix_ms}]}`.
-`airk tools call --workspace <folder>` follows the same resolution as MCP.
+`group default --clear` without `--in` removes the default of the folders. With
+`--json`, both give the defaults as `{"schema":1,"entries":[{folder,index_ids,index_set_ids,applied_unix_ms}]}`.
+`airk search` in a workspace folder follows the same resolution as MCP.
 
 **MCP roots.** When the connection has no configured scope and the client
 declared the MCP `roots` capability, the service asks the client (`roots/list`,
@@ -123,8 +114,7 @@ up to the machine's query concurrency. Scopes are a convenience, not a
 boundary: the CLI can name any index.
 
 A named index is read whole (every enabled source root); an index set is read as
-its member indexes, each whole. Index and index-set descriptions are edited with
-`airk library describe --index <idx_…>|--set <prj_…> --text <text>|--clear --yes`; without a
+its member indexes, each whole. Without a
 stored description, `list_scopes` generates one from the name and source paths.
 Removing an agent in Management → Agents deletes AIRK's entry from its
 configuration file.
@@ -156,14 +146,14 @@ Before U110, Claude Code's `headersHelper` and Codex's
 `mcp_servers.<id>.http_headers_helper` ran `airk agents credential
 --connection-id <id> --format header-json`, and VS Code entries used the
 `airk.httpCredential` command input. Those fields are no longer needed: the
-endpoint ignores `Authorization`. `airk agents list` and Management report such
-entries as needing repair, and `airk agents repair` (or Management's Connect)
+endpoint ignores `Authorization`. `airk mcp status` and Management report such
+entries as needing repair, and `airk mcp connect` (or Management's Connect)
 rewrites them to the URL-only form, removing the VS Code credential input that
 nothing references any more. The per-window session (`airk session`) never
 returns bearer tokens.
 
 An entry that still names `https://127.0.0.1:<port>/mcp` from an HTTPS build is
-reported as `https_endpoint_mismatch`; `airk agents repair` (or Reconnect)
+reported as `https_endpoint_mismatch`; `airk mcp connect` (or Reconnect)
 rewrites it to the current `http://` URL and strips old `headersHelper` and
 bearer fields. Reconnect the external client afterwards; see
 [upgrading from an HTTPS build](../interfaces/local-http-api.md#upgrading-from-an-https-build).
@@ -247,7 +237,7 @@ Qualify the process which will connect. A host cannot reach a container's privat
 
 For Trim portable use, extract the archive to a private, writable folder and run `.\rk.cmd open` on Windows or `./rk open` on macOS and Linux from that folder. Approve source folders separately in AIRK Management. The portable launcher provides `open`, `doctor` and `service stop`.
 
-For managed agent setup, install [AIRK Service](service-installation.md). Use `airk agents connect --client` with a supported client name, or `airk agents manual --client` to get an entry to install manually. Follow the review and verification for that client. [Agent commands](../../cli-reference.md#airk-agents-connect) · [Published packages](../../releases/release-1.9.0.md#platforms-and-packages)
+For managed agent setup, install [AIRK Service](service-installation.md). Use `airk mcp connect` with a supported client name, or `airk mcp config` to get an entry to install manually. Follow the review and verification for that client. [Agent commands](../../cli-reference.md#airk-mcp-connect) · [Published packages](../../releases/release-1.9.0.md#platforms-and-packages)
 
 ### Historical pre-split onboarding (November 2026)
 
@@ -256,7 +246,7 @@ For managed agent setup, install [AIRK Service](service-installation.md). Use `a
 > as `airksvc __airk_role setup-interim setup …` and `… setup-interim uninstall …`
 > until the Phase 7 setup role and installer replace them; the installers are
 > being reworked under the [split plan](../../split/split-plan.md) (Phases 6–7).
-> Since U110 client setup is `airk agents connect`, which writes only the
+> Client setup is `airk mcp connect`, which writes only the
 > endpoint URL; the grant and credential steps of the interim `setup` described
 > below predate U110 and are not needed for MCP access. Since 23 November 2026
 > (local trust plan B) `setup` installs a reviewed payload only and enrolls no
@@ -369,19 +359,14 @@ reuse an old namespace or silently broaden the client selection.
 From the command line, write the entry and, optionally, a workspace default:
 
 ```console
-airk agents connect --client codex
-airk scope default --workspace <abs-folder> --set <index-set-name> --index <index-name>
-airk tools call search_passages --workspace <abs-folder> --args '{"query":"…"}'
+airk mcp connect codex --in <folder or group>
+airk group default --workspace <abs-folder> --in <folder or group>
+airk search "<query>" --in <folder or group>
 ```
 
-`--index` and `--set` take ids or exact names and replace the folder's whole
-default; with neither, the default is cleared. `airk tools call --workspace`
-resolves scope exactly as an MCP read passing `workspace` does, and `airk
-tools call --index/--set` reads named indexes and sets through the same read
-path. Pass `limit_per_index` in `--args`, for example
-`--args '{"query":"…","limit_per_index":5}'`. `--user` on `agents connect`
-writes the user-level file instead of the project's; `--project-folder <folder>` names
-the project folder.
+`--in` takes a name or a stable ID, and `folder:NAME` or `group:NAME` when one
+name means both. Without `--in`, `airk search` in a workspace folder uses that
+folder's saved default.
 
 ## Actual verification
 

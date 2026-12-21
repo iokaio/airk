@@ -145,7 +145,6 @@ RETAINED_FILES = {
     "scripts/arbiter/research/source_rescue_r1/disposition.json": "Archived research file disposition",
     "docs/history/campaigns/simplify/release-readiness.md": "Closed simplification release-readiness record",
     "docs/history/campaigns/arbiter/knownissues.md": "Dated Arbiter issue and run records",
-    "scripts/dev/split_3a2c_port_evidence.py": "Completed split campaign source migration",
     "scripts/dev/split_3c5a_configuration_draft.py": "Completed split campaign source migration",
     "scripts/dev/split_3f3_owner_and_stdio.py": "Completed split campaign source migration",
     "scripts/dev/split_p4_service_only.py": "Completed split campaign source migration",

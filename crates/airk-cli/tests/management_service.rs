@@ -230,7 +230,7 @@ fn cli(control: &Path, args: &[&str], input: &Value) -> Result<(u8, Value, Optio
         stdout: &mut stdout,
         stderr: &mut stderr,
         full_responses: false,
-        window: None,
+        window_scope: false,
     };
     let args: Vec<_> = [
         "airk",
@@ -255,6 +255,17 @@ fn cli(control: &Path, args: &[&str], input: &Value) -> Result<(u8, Value, Optio
         Some(serde_json::from_slice(&stderr)?)
     };
     Ok((code, stdout, stderr))
+}
+
+/// The `data` of one public command that must succeed.
+fn public(control: &Path, args: &[&str]) -> Result<Value> {
+    let output = common::ctl::Ctl::new()
+        .arg("--service-runtime-dir")
+        .arg(control)
+        .args(args)
+        .arg("--json")
+        .output()?;
+    common::ctl::data(&output).with_context(|| format!("airk {}", args.join(" ")))
 }
 
 fn rpc(control: &Path, method: &Value) -> Result<Value> {
@@ -295,28 +306,22 @@ fn observe(
     let result = envelope["result"].clone();
     let native = serde_json::to_value(service.request(serde_json::from_value(method.clone())?)?)?;
     let cli = match operation {
-        "requests.list" => command_result(
+        "requests.list" => Some(command_result(
             &service.installation().control,
             &["service", "requests", "list", "--full"],
-        )?,
-        "storage.inventory" => {
-            command_result(&service.installation().control, &["service", "inventory"])?
-        }
-        "storage.purge_plan" => command_result(
-            &service.installation().control,
-            &[
-                "service",
-                "purge-plan",
-                "--kind",
-                method["storage_purge_plan"]["kind"]
-                    .as_str()
-                    .context("purge plan kind")?,
-            ],
-        )?,
-        _ => rpc(&service.installation().control, method)?,
+        )?),
+        "storage.inventory" => Some(json!({
+            "status": "storage_inventory",
+            "inventory": public(&service.installation().control, &["doctor"])?["storage"]["inventory"],
+        })),
+        // The reviewed purge has no command; Admin and the editor keep it.
+        "storage.purge_plan" => None,
+        _ => Some(rpc(&service.installation().control, method)?),
     };
     assert_eq!(result, native, "I3/I2 vs I1 {operation} {method}");
-    assert_eq!(result, cli, "I3/I2 vs CLI {operation} {method}");
+    if let Some(cli) = cli {
+        assert_eq!(result, cli, "I3/I2 vs CLI {operation} {method}");
+    }
     Ok(result)
 }
 
@@ -350,12 +355,7 @@ fn ready_health(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
         result,
         health(serde_json::to_value(service.request(Method::Health)?)?)?
     );
-    let (exit, status, error) = cli(
-        &service.installation().control,
-        &["service", "status"],
-        &Value::Null,
-    )?;
-    assert_eq!((exit, error), (0, None));
+    let status = public(&service.installation().control, &["service", "status"])?;
     assert_eq!(status["service"]["state"], "running");
     assert_eq!(
         result,
@@ -414,12 +414,11 @@ fn job_parity(
     )?;
     assert_eq!(got, accepted);
     assert_eq!(
-        cli(
+        public(
             &service.installation().control,
-            &["jobs", "get", accepted_id],
-            &Value::Null
-        )?,
-        (0, got, None)
+            &["job", "show", accepted_id]
+        )?["job"],
+        got["job"]
     );
 
     let (status, result) = editor.call("jobs.cancel", &json!({"cancel":{"id":accepted_id}}))?;
@@ -579,12 +578,11 @@ fn job_parity(
     assert_eq!(refusal["error"]["code"], "admin_bearer_refused");
     assert!(refusal.get("result").is_none());
     assert_eq!(
-        cli(
+        public(
             &service.installation().control,
-            &["service", "logs", "--limit", "32"],
-            &Value::Null
+            &["service", "logs", "--limit", "32"]
         )?,
-        (0, logs["page"].clone(), None),
+        logs["page"]
     );
     Ok(())
 }
@@ -671,16 +669,9 @@ fn project_log_parity(
         serde_json::to_value(service.request(method()?)?)?,
         expected_result
     );
-    let project_text = project.to_string();
-    let command = [
-        "service",
-        "logs",
-        "--limit",
-        "2",
-        "--project-binding",
-        project_text.as_str(),
-    ];
-    assert_eq!(command_result(control, &command)?, expected_page);
+    let folder = index.to_string();
+    let command = ["service", "logs", "--limit", "2", "--in", folder.as_str()];
+    assert_eq!(public(control, &command)?, expected_page);
     let expected =
         json!({"schema":"airk-admin/1","ok":true,"operation":operation,"result":expected_result});
     assert_eq!(
@@ -717,7 +708,7 @@ fn project_log_parity(
         (200, Some(expected.clone()))
     );
     assert_eq!(editor.call(operation, &read(project))?, (200, expected));
-    assert_eq!(command_result(control, &command)?, expected_page);
+    assert_eq!(public(control, &command)?, expected_page);
 
     writer.execute_batch("ROLLBACK")?;
     Ok(())
@@ -767,19 +758,6 @@ fn seed_catalog(fixture: &I4Fixture) -> Result<()> {
     Ok(())
 }
 
-fn storage_purge_command<'a>(digest: &'a str, path: &'a str) -> [&'a str; 8] {
-    [
-        "service",
-        "purge",
-        "--kind",
-        "cache",
-        "--plan-digest",
-        digest,
-        "--confirm",
-        path,
-    ]
-}
-
 fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> Result<()> {
     let fixture = service.installation();
     let cache = fixture.root.join("cache");
@@ -804,7 +782,7 @@ fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
     let plan_input = json!({"storage_purge_plan":{"kind":"cache"}});
     let contents = b"disposable reviewed cache";
     let mut last_admin_nonce = None;
-    for surface in ["pipe", "cli", "browser", "editor"] {
+    for surface in ["pipe", "browser", "editor"] {
         let name = format!("parity-{surface}.bin");
         let file = cache.join(&name);
         write_new(&file, contents)?;
@@ -823,7 +801,6 @@ fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
         let method = json!({"storage_purge":{"kind":"cache","plan_digest":digest}});
         let confirmed = json!({"method":method,"confirm_text":path});
         let native_method: Method = serde_json::from_value(method.clone())?;
-        let command = storage_purge_command(&digest, path);
         if surface == "pipe" {
             let wrong_path = format!("{path}-wrong");
             let wrong = json!({"method":method,"confirm_text":wrong_path});
@@ -835,17 +812,6 @@ fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
             assert_eq!(status, 400);
             assert_eq!(refusal["error"]["code"], "admin_confirmation_mismatch");
             assert!(refusal.get("result").is_none());
-            let (exit, result, error) = cli(
-                &fixture.control,
-                &storage_purge_command(&digest, &wrong_path),
-                &Value::Null,
-            )?;
-            assert_ne!(exit, 0);
-            assert!(result.is_null());
-            assert_eq!(
-                error.context("CLI confirmation refusal")?["code"],
-                "confirmation_mismatch"
-            );
             assert_eq!(fs::read(&file)?, contents);
 
             // Changing the reviewed file set invalidates the original digest on every transport.
@@ -866,10 +832,6 @@ fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
             assert_eq!(refusal["error"]["code"], "storage_purge_plan_changed");
             assert_eq!(refusal["error"]["retryable"], false);
             assert!(refusal["error"]["retry_after_ms"].is_null());
-            let (exit, result, error) = cli(&fixture.control, &command, &Value::Null)?;
-            assert_ne!(exit, 0);
-            assert_eq!(result, native);
-            assert_eq!(error.context("CLI stale-plan refusal")?["native"], native);
             assert_eq!(fs::read(&file)?, contents);
             assert_eq!(fs::read(&extra)?, b"added after review");
             fs::remove_file(extra)?;
@@ -886,7 +848,6 @@ fn purge_parity(service: &I4Service, browser: &Browser, editor: &mut Editor) -> 
                 serde_json::to_value(service.request(native_method)?)?,
                 expected
             ),
-            "cli" => assert_eq!(command_result(&fixture.control, &command)?, expected),
             "browser" | "editor" => {
                 let (status, response) = if surface == "browser" {
                     let (status, response) = browser.call("storage.purge", &confirmed, true)?;
@@ -1029,8 +990,7 @@ fn forced_resident_exit_is_reported_by_cli_i3_and_admin_and_stop_records_a_clean
     let browser = Browser::open(&service)?;
     let mut editor = Editor::open(&control)?;
     ready_health(&service, &browser, &mut editor)?;
-    let (code, status, error) = cli(&control, &["service", "status"], &Value::Null)?;
-    assert_eq!((code, error), (0, None));
+    let status = public(&control, &["service", "status"])?;
     let page = observe(
         &service,
         &browser,
@@ -1060,8 +1020,7 @@ fn forced_resident_exit_is_reported_by_cli_i3_and_admin_and_stop_records_a_clean
     assert_eq!(status["service"]["health"]["previous_exit"], expected);
 
     let current = status["service"]["health"]["instance"].clone();
-    let (code, stopped, error) = cli(&control, &["service", "stop"], &Value::Null)?;
-    assert_eq!((code, error), (0, None));
+    let stopped = public(&control, &["service", "stop"])?;
     assert_eq!(stopped["record"]["request"]["action"], "stop");
     service.wait_for_clean_exit()?;
     let records =
@@ -1124,8 +1083,7 @@ fn management_service_keeps_native_reads_and_original_retry_receipt() -> Result<
     result?;
     assert!(!retired_install.try_exists()?);
     assert!(!control.try_exists()?);
-    let (exit, stopped, error) = cli(&control, &["service", "status"], &Value::Null)?;
-    assert_eq!((exit, error), (0, None));
+    let stopped = public(&control, &["service", "status"])?;
     assert_eq!(stopped["service"]["state"], "not_running");
     assert_eq!(
         rpc(&control, &json!("health"))?,

@@ -1,0 +1,988 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::super::tests::{lost, *};
+use super::*;
+use airk_core::{
+    catalog_setup::{IndexSetupRequest, SetupSource, SetupStorageAction},
+    group_rules::RuleMode,
+    service::ProjectRegistration,
+};
+
+fn rename(name: &str) -> Change {
+    Change {
+        command: "folder edit",
+        typed: json!({"folder": "Docs", "rename": name}),
+    }
+}
+
+/// One `airk folder edit Docs --rename Papers`, with `input` at a terminal.
+fn edit(native: &Library, change: &Change, step: Step, input: &str) -> (Outcome, String) {
+    let mut shown = Vec::new();
+    let outcome = catalog(
+        native,
+        change,
+        step,
+        &mut Terminal {
+            input: &mut input.as_bytes(),
+            output: &mut shown,
+        },
+        |library, _| {
+            let folder = library.folder("Docs")?;
+            Ok(Edit::Operation(CatalogOperation::RenameIndex {
+                id: folder.id,
+                expected_definition_revision: folder.definition_revision,
+                name: "Papers".into(),
+            }))
+        },
+    );
+    (outcome, String::from_utf8(shown).unwrap())
+}
+
+fn preview(native: &Library) -> String {
+    let document = data(edit(native, &rename("Papers"), Step::Preview, "").0);
+    document["request_id"].as_str().unwrap().to_owned()
+}
+
+fn apply_step(id: &str, confirm: Option<&str>) -> Step {
+    ReviewOptions {
+        preview: false,
+        apply: Some(id.to_owned()),
+        confirm: confirm.map(str::to_owned),
+    }
+    .step(false)
+    .unwrap()
+}
+
+#[test]
+fn a_request_id_holds_the_whole_request() {
+    let id = RequestId {
+        kind: Kind::Setup,
+        key: RequestKey {
+            namespace: Incarnation::from_bytes([0x11; 16]),
+            epoch: 0x22,
+            nonce: Incarnation::from_bytes([0x33; 16]),
+        },
+        caller: Incarnation::from_bytes([0x44; 16]),
+        revision: CatalogRevision::try_from(0x55).unwrap(),
+        change: Incarnation::from_bytes([0x66; 16]),
+        request: Incarnation::from_bytes([0x77; 16]),
+        review: Incarnation::from_bytes([0x88; 16]),
+    };
+    let text = format!(
+        "req_02{}0000000000000022{}{}0000000000000055{}{}{}",
+        "11".repeat(16),
+        "33".repeat(16),
+        "44".repeat(16),
+        "66".repeat(16),
+        "77".repeat(16),
+        "88".repeat(16)
+    );
+    assert_eq!(id.to_string(), text);
+    assert_eq!(text.parse::<RequestId>().unwrap(), id);
+    for bad in [
+        String::new(),
+        "req_".into(),
+        text[4..].to_owned(),
+        text[..text.len() - 1].to_owned(),
+        format!("{text}0"),
+        text.replacen("req_02", "req_03", 1),
+        text.replace("66", "6G"),
+        text.replacen("11", "1é", 1),
+    ] {
+        assert_eq!(
+            refusal_of(bad.parse::<RequestId>()),
+            (ExitClass::Usage, "invalid_request_id".into()),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn the_step_is_decided_before_any_service_contact() {
+    let step = |preview, apply: Option<&str>, can_ask| {
+        ReviewOptions {
+            preview,
+            apply: apply.map(str::to_owned),
+            confirm: None,
+        }
+        .step(can_ask)
+    };
+    assert_eq!(step(true, None, true).unwrap(), Step::Preview);
+    assert_eq!(step(false, None, true).unwrap(), Step::Ask);
+    assert_eq!(
+        refusal_of(step(false, None, false)),
+        (ExitClass::Refused, "review_required".into())
+    );
+    assert_eq!(
+        refusal_of(step(false, Some("req_1"), true)).1,
+        "invalid_request_id"
+    );
+}
+
+#[test]
+fn a_preview_changes_nothing_and_an_apply_does_what_was_shown() {
+    let native = Library::new();
+    let (shown, _) = edit(&native, &rename("Papers"), Step::Preview, "");
+    let shown = shown.unwrap();
+    assert!(shown.text.starts_with(
+        "Rename folder Docs to Papers\nNothing was changed. To apply it, run the same command with:\n  --apply req_01"
+    ));
+    let document = data(Ok(shown));
+    assert_eq!(document["preview"]["operation"]["name"], "Papers");
+    assert_eq!(document["preview"]["catalog_revision"], 9);
+    assert_eq!(document["confirm"], Value::Null);
+    assert!(native.changes.borrow().is_empty());
+
+    let id = document["request_id"].as_str().unwrap();
+    let (applied, _) = edit(&native, &rename("Papers"), apply_step(id, None), "");
+    let applied = data(applied);
+    assert_eq!(applied["request_id"], id);
+    assert_eq!(applied["receipt"]["catalog_revision"], 10);
+    let changes = native.changes.borrow();
+    assert_eq!(changes.len(), 1);
+    let sent = &changes[0]["catalog_apply"];
+    assert_eq!(sent["preview_digest"], document["preview_digest"]);
+    assert_eq!(sent["request"]["expected_catalog_revision"], 9);
+}
+
+/// The same apply again gives the saved receipt, although the library moved.
+#[test]
+fn an_applied_request_gives_its_receipt_again() {
+    let native = Library::new();
+    let id = preview(&native);
+    let first = data(edit(&native, &rename("Papers"), apply_step(&id, None), "").0);
+    let (again, _) = edit(&native, &rename("Papers"), apply_step(&id, None), "");
+    let again = again.unwrap();
+    assert_eq!(again.text, "Already applied.");
+    assert_eq!(data(Ok(again)), first);
+    assert_eq!(native.changes.borrow().len(), 1);
+}
+
+#[test]
+fn an_id_applies_only_to_the_change_it_was_made_for() {
+    let native = Library::new();
+    let id = preview(&native);
+    let other_command = Change {
+        command: "folder remove",
+        ..rename("Papers")
+    };
+    for change in [&rename("Notes"), &other_command] {
+        assert_eq!(
+            refusal_of(edit(&native, change, apply_step(&id, None), "").0),
+            (ExitClass::Refused, "request_mismatch".into())
+        );
+    }
+    // The ID of a new folder is not one of a catalog change.
+    let setup_id = id.replacen("req_01", "req_02", 1);
+    assert_eq!(
+        refusal_of(edit(&native, &rename("Papers"), apply_step(&setup_id, None), "").0).1,
+        "request_mismatch"
+    );
+    assert!(native.changes.borrow().is_empty());
+}
+
+/// Any change of the library, or of the review itself, asks for a new
+/// preview.
+#[test]
+fn a_library_that_moved_needs_a_new_preview() {
+    let native = Library::new();
+    let id = preview(&native);
+    native.revision.set(10);
+    assert_eq!(
+        refusal_of(edit(&native, &rename("Papers"), apply_step(&id, None), "").0),
+        (ExitClass::Refused, "review_changed".into())
+    );
+    // The same revision with another review.
+    native.revision.set(9);
+    let last = id.chars().last().unwrap();
+    let forged = format!(
+        "{}{}",
+        &id[..id.len() - 1],
+        if last == '0' { '1' } else { '0' }
+    );
+    assert_eq!(
+        refusal_of(edit(&native, &rename("Papers"), apply_step(&forged, None), "").0).1,
+        "review_changed"
+    );
+    // Another caller is another request.
+    let other = replaced(&id, CALLER, &"0f".repeat(16));
+    assert_eq!(
+        refusal_of(edit(&native, &rename("Papers"), apply_step(&other, None), "").0).1,
+        "review_changed"
+    );
+    assert!(native.changes.borrow().is_empty());
+}
+
+/// Byte offsets in an ID.
+const NAMESPACE: usize = 1;
+const CALLER: usize = 1 + 16 + 8 + 16;
+const REQUEST: usize = CALLER + 16 + 8 + 16;
+
+/// `id` with other hexadecimal digits from the byte `at`.
+fn replaced(id: &str, at: usize, digits: &str) -> String {
+    let at = "req_".len() + 2 * at;
+    let mut id = id.to_owned();
+    id.replace_range(at..at + digits.len(), digits);
+    id
+}
+
+/// `airk doctor --request <id>`.
+fn looked_up(native: &dyn Native, id: &str) -> Result<Value, CliFailure> {
+    receipt(native, &id.parse()?).map(|saved| saved.document)
+}
+
+/// One reviewed change of each kind of receipt, on its own library.
+struct Case {
+    native: Library,
+    run: fn(&Library, Step) -> Outcome,
+    apply: &'static str,
+}
+
+fn both_kinds() -> [Case; 2] {
+    [
+        Case {
+            native: Library::new(),
+            run: |native, step| edit(native, &rename("Papers"), step, "").0,
+            apply: "catalog_apply",
+        },
+        Case {
+            native: Library::new(),
+            run: |native, step| add_folder(native, step, true).0,
+            apply: "catalog_index_setup_apply",
+        },
+    ]
+}
+
+impl Case {
+    fn preview(&self) -> String {
+        let document = data((self.run)(&self.native, Step::Preview));
+        document["request_id"].as_str().unwrap().to_owned()
+    }
+
+    fn apply(&self, id: &str) -> Outcome {
+        (self.run)(&self.native, apply_step(id, None))
+    }
+
+    /// Doctor and a repeated apply refuse `id` alike, and nothing is sent.
+    fn refuses(&self, id: &str, code: &str) -> String {
+        let before = self.native.count(self.apply);
+        let failure = self.apply(id).err().unwrap();
+        assert_eq!(failure.class, ExitClass::Refused);
+        assert_eq!(failure.error.code, code, "{}", self.apply);
+        let doctor = looked_up(&self.native, id).err().unwrap();
+        assert_eq!(doctor.error.code, code);
+        assert_eq!(doctor.error.message, failure.error.message);
+        assert_eq!(self.native.count(self.apply), before);
+        failure.error.message
+    }
+}
+
+/// The key finds a receipt, but the ID names another request.
+#[test]
+fn a_receipt_answers_only_for_its_own_request() {
+    for case in both_kinds() {
+        let id = case.preview();
+        assert!(case.apply(&id).is_ok());
+        case.refuses(
+            &replaced(&id, REQUEST, &"0f".repeat(16)),
+            "request_mismatch",
+        );
+        assert_eq!(case.apply(&id).unwrap().text, "Already applied.");
+        assert_eq!(case.native.count(case.apply), 1);
+    }
+}
+
+/// The service keeps no list of the requests it forgot, so an expired ID
+/// never says that nothing was applied.
+#[test]
+fn an_expired_id_without_a_receipt_may_have_been_applied() {
+    for case in both_kinds() {
+        let id = case.preview();
+        case.native.epoch.set(2);
+        let message = case.refuses(&id, "request_epoch_expired");
+        assert!(message.contains("may have been applied before"));
+        assert!(!message.contains("Nothing was changed"));
+        assert_eq!(case.native.count(case.apply), 0);
+    }
+}
+
+#[test]
+fn an_expired_id_still_gives_its_receipt() {
+    for case in both_kinds() {
+        let id = case.preview();
+        let first = data(case.apply(&id));
+        case.native.epoch.set(2);
+        let again = case.apply(&id).unwrap();
+        assert_eq!(again.text, "Already applied.");
+        assert_eq!(data(Ok(again)), first);
+        assert_eq!(
+            looked_up(&case.native, &id).unwrap()["receipt"],
+            first["receipt"]
+        );
+        assert_eq!(case.native.count(case.apply), 1);
+    }
+}
+
+/// Another library can be at the same revision and epoch. The lookup, which
+/// would refuse the ID with a general code, is not even made.
+#[test]
+fn an_id_of_another_library_is_named_as_one() {
+    for case in both_kinds() {
+        let id = case.preview();
+        case.native.namespace.set(0x0c);
+        let message = case.refuses(&id, "review_changed");
+        assert!(message.contains("another folder library"));
+        assert_eq!(case.native.count("catalog_receipt"), 0);
+        assert_eq!(case.native.count("catalog_index_setup_receipt"), 0);
+        // The same ID with this library's name was never previewed here.
+        let forged = replaced(&id, NAMESPACE, &"0c".repeat(16));
+        assert_eq!(refusal_of(case.apply(&forged)).1, "review_changed");
+        assert_eq!(case.native.count(case.apply), 0);
+    }
+}
+
+/// Any other refusal of a lookup says nothing about the ID.
+#[test]
+fn an_expired_id_keeps_an_unrelated_refusal() {
+    let native = Library::new();
+    let id = preview(&native);
+    native.epoch.set(2);
+    native.push("catalog_receipt", failure("registry_unavailable"));
+    assert_eq!(
+        refusal_of(looked_up(&native, &id)).1,
+        "registry_unavailable"
+    );
+}
+
+/// A service that several commands use at once.
+struct Shared(std::sync::Mutex<Library>);
+
+impl Native for Shared {
+    fn ask_until(
+        &self,
+        method: ControlMethod,
+        until: Option<Instant>,
+    ) -> Result<ControlResponse, CliFailure> {
+        self.0.lock().unwrap().ask_until(method, until)
+    }
+}
+
+fn remove(native: &dyn Native, step: Step, input: &str) -> (Outcome, String) {
+    let change = Change {
+        command: "folder remove",
+        typed: json!({"folder": "Docs"}),
+    };
+    let mut shown = Vec::new();
+    let outcome = catalog(
+        native,
+        &change,
+        step,
+        &mut Terminal {
+            input: &mut input.as_bytes(),
+            output: &mut shown,
+        },
+        |library, _| {
+            Ok(Edit::Source(
+                library.folder("Docs")?.id,
+                SourceMutationSelection::RetireIndex,
+            ))
+        },
+    );
+    (outcome, String::from_utf8(shown).unwrap())
+}
+
+/// The first reply of a removal is lost. Doctor and every repeated apply give
+/// the whole first answer, and the folder was removed once.
+#[test]
+fn a_lost_removal_is_answered_in_full_by_every_replay() {
+    let native = Library::new();
+    native.lose_next_apply.set(true);
+    let document = data(remove(&native, Step::Preview, "").0);
+    let id = document["request_id"].as_str().unwrap().to_owned();
+    let lost = remove(&native, apply_step(&id, Some("Docs")), "")
+        .0
+        .err()
+        .unwrap();
+    assert_eq!(lost.class, ExitClass::OutcomeUnknown);
+    assert_eq!(lost.error.request_id.as_deref(), Some(id.as_str()));
+    let fenced = serde_json::to_value(&native.fenced.borrow()[0]).unwrap();
+    assert_eq!(fenced["request"]["operation"]["operation"], "retire_index");
+
+    let native = Shared(std::sync::Mutex::new(native));
+    let answers = std::thread::scope(|scope| {
+        let replay = || scope.spawn(|| data(remove(&native, apply_step(&id, Some("Docs")), "").0));
+        let (first, second) = (replay(), replay());
+        let mut doctor = looked_up(&native, &id).unwrap();
+        doctor["request_id"] = json!(id);
+        [doctor, first.join().unwrap(), second.join().unwrap()]
+    });
+    for answer in answers {
+        assert_eq!(answer["request_id"], id);
+        assert_eq!(answer["receipt"], fenced["metadata"]);
+        assert_eq!(answer["fenced_receipt"], fenced);
+        assert_eq!(answer.as_object().unwrap().len(), 3);
+    }
+    let native = native.0.into_inner().unwrap();
+    assert_eq!(native.count("catalog_apply"), 1);
+    assert_eq!(native.revision.get(), 10);
+}
+
+/// The service accepted a change and could not finish it at once, for example
+/// because a worker still had to stop. The same command finishes it.
+#[test]
+fn an_accepted_change_is_finished_within_the_command() {
+    for (method, run) in unfinished_kinds() {
+        let native = Library::new();
+        let document = data(run(&native, Step::Preview));
+        native.unfinished_applies.set(1);
+        let answer = run(
+            &native,
+            apply_step(document["request_id"].as_str().unwrap(), Some("Docs")),
+        );
+        assert!(data(answer)["receipt"].is_object(), "{method}");
+        assert_eq!(native.count(method), 2);
+        let sent = sent(&native, method);
+        assert_eq!(sent[0], sent[1], "{method}");
+    }
+}
+
+/// The reply is lost and the change is still unfinished. Doctor says so and
+/// sends nothing, and the same request ID finishes the accepted request.
+#[test]
+fn an_unfinished_change_is_finished_by_its_request_id() {
+    for (method, run) in unfinished_kinds() {
+        let native = Library::new();
+        let document = data(run(&native, Step::Preview));
+        let id = document["request_id"].as_str().unwrap();
+        let step = || apply_step(id, Some("Docs"));
+        native.unfinished_applies.set(1);
+        native.lose_next_apply.set(true);
+        let failure = run(&native, step()).err().unwrap();
+        assert_eq!(failure.class, ExitClass::OutcomeUnknown);
+        assert_eq!(failure.error.request_id.as_deref(), Some(id));
+
+        let saved = receipt(&native, &id.parse().unwrap()).unwrap();
+        assert_eq!(saved.state(), State::Running, "{method}");
+        assert_eq!(native.count(method), 1);
+        // The library may have moved on in the meantime.
+        native.revision.set(native.revision.get() + 1);
+        let answer = data(run(&native, step()));
+        assert_eq!(answer["request_id"], id);
+        assert!(answer["receipt"].is_object());
+        assert!(answer.get("fence").is_none());
+        assert_eq!(native.count(method), 2);
+        let sent = sent(&native, method);
+        assert!(sent[0].is_object());
+        assert_eq!(sent[0], sent[1], "{method}");
+        assert_eq!(run(&native, step()).unwrap().text, "Already applied.");
+        assert_eq!(native.count(method), 2);
+    }
+}
+
+/// After the budget the change is pending, never lost and never refused.
+#[test]
+fn a_change_that_stays_unfinished_is_pending() {
+    for (method, run) in unfinished_kinds() {
+        let native = Library::new();
+        let document = data(run(&native, Step::Preview));
+        let id: RequestId = document["request_id"].as_str().unwrap().parse().unwrap();
+        native.unfinished_applies.set(usize::MAX);
+        native.lose_next_apply.set(true);
+        assert!(run(&native, apply_step(&id.to_string(), Some("Docs"))).is_err());
+        let saved = receipt(&native, &id).unwrap().unfinished.unwrap();
+        let failure = apply(&native, &saved, &id, Duration::ZERO).err().unwrap();
+        assert_eq!(failure.class, ExitClass::OutcomeUnknown, "{method}");
+        assert_eq!(failure.error.code, "change_pending");
+        assert!(failure.error.retryable);
+        assert_eq!(failure.error.request_id, Some(id.to_string()));
+        assert_eq!(
+            failure.error.hint,
+            Some(format!("airk doctor --request {id}"))
+        );
+    }
+}
+
+/// The catalog requests that were sent with `method`.
+fn sent(native: &Library, method: &str) -> Vec<Value> {
+    (native.changes.borrow().iter())
+        .filter_map(|change| change.get(method))
+        .map(|body| body.get("request").unwrap_or(&body["draft"]["request"]))
+        .cloned()
+        .collect()
+}
+
+type Run = fn(&Library, Step) -> Outcome;
+
+/// The two kinds of change that the service can accept before it finishes.
+fn unfinished_kinds() -> [(&'static str, Run); 2] {
+    [
+        ("catalog_apply", |native, step| remove(native, step, "").0),
+        ("catalog_index_setup_apply", |native, step| {
+            add_folder(native, step, true).0
+        }),
+    ]
+}
+
+/// The first apply returned the same document that a replay returns.
+#[test]
+fn a_replay_of_a_fenced_change_equals_the_first_answer() {
+    let native = Library::new();
+    let document = data(remove(&native, Step::Preview, "").0);
+    let step = || apply_step(document["request_id"].as_str().unwrap(), Some("Docs"));
+    let first = data(remove(&native, step(), "").0);
+    assert!(first["fenced_receipt"].is_object());
+    assert_eq!(data(remove(&native, step(), "").0), first);
+}
+
+/// A removal says what stays, and never that the index data is deleted.
+#[test]
+fn a_removal_keeps_the_files_and_the_index_data() {
+    let shown = remove(&Library::new(), Step::Ask, "no\n").1;
+    assert_eq!(
+        shown,
+        "Remove folder Docs from the library. AIRK stops indexing and searching it.\n\
+         \x20 Your files stay.\n\
+         \x20 The index data stays on disk until you clean it up separately.\n\
+         \x20 Reads that are running may stop.\n\
+         Type \"Docs\" to apply this change: "
+    );
+}
+
+/// Two exclusions with the same folder and the same name still differ in the
+/// proposal: another source root, and one file or everything below.
+#[test]
+fn an_exclusion_shows_its_root_its_path_and_its_reach() {
+    let native = Library::new();
+    let library = Catalog::read(&native).unwrap();
+    let shown = |root: &str, kind: PathScope| {
+        let change = SourceMutationSelection::TrimPath {
+            source_root_id: root.parse().unwrap(),
+            kind,
+            path: "old".into(),
+        };
+        let reviewed = review(
+            &native,
+            Edit::Source(DOCS.parse().unwrap(), change),
+            &mint(&native).unwrap(),
+            Incarnation::from_bytes([1; 16]),
+            library.revision,
+        )
+        .unwrap();
+        proposal(&native, &reviewed.preview, &library).unwrap()
+    };
+    assert_eq!(
+        shown(DOCS_ROOT, PathScope::Exact),
+        format!(
+            "Leave one file out of folder Docs and delete what AIRK indexed there. Your files stay.\n\
+             \x20 Source root: /source/{DOCS_ROOT}\n\
+             \x20 Path: old (this file only)\n\
+             \x20 Reads that are running may stop.\n"
+        )
+    );
+    assert_eq!(
+        shown(SHARED_ROOT, PathScope::Subtree),
+        format!(
+            "Leave a directory out of folder Docs and delete what AIRK indexed there. Your files stay.\n\
+             \x20 Source root: /source/{SHARED_ROOT}\n\
+             \x20 Path: @shared/old (this directory and everything below it)\n\
+             \x20 Reads that are running may stop.\n"
+        )
+    );
+}
+
+#[test]
+fn a_lost_apply_names_the_request_that_settles_it() {
+    let native = Library::new().script("catalog_apply", [lost()]);
+    let id = preview(&native);
+    let failure = edit(&native, &rename("Papers"), apply_step(&id, None), "")
+        .0
+        .err()
+        .unwrap();
+    assert_eq!(failure.class, ExitClass::OutcomeUnknown);
+    assert_eq!(
+        failure.error.hint,
+        Some(format!("airk doctor --request {id}"))
+    );
+    assert_eq!(failure.error.request_id, Some(id));
+    assert!(!failure.error.retryable);
+}
+
+/// A definite refusal of an apply is not an unknown outcome.
+#[test]
+fn a_refused_apply_exits_1() {
+    let native = Library::new().script("catalog_apply", [failure("catalog_name_conflict")]);
+    let id = preview(&native);
+    let refused = edit(&native, &rename("Papers"), apply_step(&id, None), "")
+        .0
+        .err()
+        .unwrap();
+    assert_eq!(refused.class, ExitClass::Refused);
+    assert_eq!(refused.error.code, "catalog_name_conflict");
+    assert_eq!(refused.error.request_id, None);
+}
+
+/// At a terminal the proposal comes first, and only `y` or `yes` applies it.
+#[test]
+fn an_interactive_change_asks_after_the_proposal() {
+    let native = Library::new();
+    for refused in ["", "\n", "n\n", "yep\n", "Papers\n"] {
+        let (outcome, shown) = edit(&native, &rename("Papers"), Step::Ask, refused);
+        assert_eq!(
+            shown,
+            "Rename folder Docs to Papers\nApply this change? [y/N] "
+        );
+        assert_eq!(
+            refusal_of(outcome),
+            (ExitClass::Refused, "review_declined".into()),
+            "{refused:?}"
+        );
+    }
+    assert!(native.changes.borrow().is_empty());
+    let (outcome, _) = edit(&native, &rename("Papers"), Step::Ask, "Yes\r\n");
+    assert_eq!(outcome.unwrap().text, "Applied.");
+}
+
+/// An answer that is cut off, or longer than the limit, agrees to nothing,
+/// also when it starts with an accepted word.
+#[test]
+fn only_one_complete_line_is_an_answer() {
+    let long = format!("Docs{}\n", " ".repeat(5000));
+    for cut in ["Docs", long.as_str()] {
+        let native = Library::new();
+        let (outcome, _) = remove(&native, Step::Ask, cut);
+        assert_eq!(
+            refusal_of(outcome),
+            (ExitClass::Refused, "review_declined".into())
+        );
+        assert_eq!(native.count("catalog_apply"), 0);
+    }
+    // The rest of a long line is not left for the shell.
+    let mut input = format!("{long}next\n");
+    let mut reader = std::io::Cursor::new(std::mem::take(&mut input));
+    let mut terminal = Terminal {
+        input: &mut reader,
+        output: &mut Vec::new(),
+    };
+    assert_eq!(terminal.line().unwrap(), None);
+    assert_eq!(terminal.line().unwrap().as_deref(), Some("next"));
+}
+
+/// Removing a group asks for its name, at a terminal and in a script.
+#[test]
+fn a_destructive_change_asks_for_the_name() {
+    let change = Change {
+        command: "group remove",
+        typed: json!({"group": "Specs"}),
+    };
+    let remove = |native: &Library, step: Step, input: &str| {
+        let mut shown = Vec::new();
+        let outcome = catalog(
+            native,
+            &change,
+            step,
+            &mut Terminal {
+                input: &mut input.as_bytes(),
+                output: &mut shown,
+            },
+            |library, _| {
+                let group = library.group("Specs")?;
+                Ok(Edit::Operation(CatalogOperation::DeleteProject {
+                    id: group.id,
+                    expected_definition_revision: group.definition_revision,
+                    expected_scope_revision: group.scope_revision,
+                    expected_defaults_revision: group.defaults_revision,
+                }))
+            },
+        );
+        (outcome, String::from_utf8(shown).unwrap())
+    };
+    let native = Library::new();
+    let shown = remove(&native, Step::Preview, "").0.unwrap();
+    assert!(shown.text.ends_with(" --confirm \"Specs\"\n"));
+    let document = data(Ok(shown));
+    assert_eq!(document["confirm"], "Specs");
+    let id = document["request_id"].as_str().unwrap();
+    for wrong in [None, Some("specs"), Some("Everything")] {
+        assert_eq!(
+            refusal_of(remove(&native, apply_step(id, wrong), "").0),
+            (ExitClass::Refused, "confirmation_mismatch".into())
+        );
+    }
+    let (declined, shown) = remove(&native, Step::Ask, "y\n");
+    assert_eq!(
+        shown,
+        "Remove group Specs. Its folders stay in the library.\n  Reads that are running may stop.\nType \"Specs\" to apply this change: "
+    );
+    assert_eq!(refusal_of(declined).1, "review_declined");
+    assert!(native.changes.borrow().is_empty());
+    assert!(remove(&native, apply_step(id, Some("Specs")), "").0.is_ok());
+}
+
+fn rebuilt(selection: &IndexSetupSelection, watch: bool) -> IndexSetupDraft {
+    let request = IndexSetupRequest {
+        caller: Incarnation::from_bytes([0x44; 16]),
+        key: selection.key.clone(),
+        expected_catalog_revision: selection.expected_catalog_revision,
+        name: selection.name.clone(),
+        registration: ProjectRegistration::new(
+            selection.primary_root.clone(),
+            selection.data_root.clone(),
+            selection.collection.clone(),
+        )
+        .unwrap(),
+        sources: vec![SetupSource {
+            canonical_path: selection.primary_root.clone(),
+            aliases: Vec::new(),
+            owner: true,
+        }],
+        setup_watch: watch,
+    };
+    IndexSetupDraft::new(
+        request,
+        SetupStorageAction::CreateMissingLeaf,
+        Sha256Digest::from_bytes([6; 32]),
+    )
+    .unwrap()
+}
+
+fn select(key: RequestKey, expected_catalog_revision: CatalogRevision) -> IndexSetupSelection {
+    IndexSetupSelection {
+        key,
+        expected_catalog_revision,
+        name: "Work".into(),
+        primary_root: absolute("work"),
+        data_root: absolute("airk-work"),
+        collection: "work".into(),
+        additional_roots: Vec::new(),
+        setup_watch: true,
+    }
+}
+
+fn absolute(name: &str) -> String {
+    if cfg!(windows) {
+        format!("C:\\{name}")
+    } else {
+        format!("/{name}")
+    }
+}
+
+/// One `airk folder add work --name Work`. The service drafts what it is asked
+/// for, with `watch`.
+fn add_folder(native: &Library, step: Step, watch: bool) -> (Outcome, Option<IndexSetupDraft>) {
+    let change = Change {
+        command: "folder add",
+        typed: json!({"path": absolute("work"), "name": "Work"}),
+    };
+    let asked = std::cell::RefCell::new(None);
+    let outcome = setup(
+        native,
+        &change,
+        step,
+        &mut Terminal {
+            input: &mut std::io::empty(),
+            output: &mut Vec::new(),
+        },
+        |key, revision| {
+            let selection = select(key, revision);
+            let draft = rebuilt(&selection, watch);
+            native.push(
+                "catalog_index_setup_draft",
+                Ok(ControlResponse::CatalogIndexSetupDraft {
+                    request_digest: draft.request.identity().unwrap(),
+                    draft: draft.clone(),
+                    likely_omitted: None,
+                }),
+            );
+            asked.replace(Some(draft));
+            selection
+        },
+    );
+    (outcome, asked.into_inner())
+}
+
+/// A new folder is reviewed the same way, and the apply sends the draft that
+/// was reviewed.
+#[test]
+fn a_new_folder_is_reviewed_and_then_added() {
+    let native = Library::new();
+    let shown = add_folder(&native, Step::Preview, true).0.unwrap();
+    assert!(shown.text.starts_with(&format!(
+        "Add folder Work\n  Path: {}\n  Storage: {}\n  Watching: on\n",
+        absolute("work"),
+        absolute("airk-work")
+    )));
+    let document = data(Ok(shown));
+    assert_eq!(document["draft"]["request"]["setup_watch"], true);
+    let id = document["request_id"].as_str().unwrap();
+    assert!(id.starts_with("req_02"));
+
+    assert_eq!(
+        refusal_of(add_folder(&native, apply_step(id, None), false).0),
+        (ExitClass::Refused, "review_changed".into()),
+        "the service would now do something else"
+    );
+    assert_eq!(native.count("catalog_index_setup_apply"), 0);
+
+    native.lose_next_apply.set(true);
+    let (outcome, draft) = add_folder(&native, apply_step(id, None), true);
+    let failure = outcome.err().unwrap();
+    assert_eq!(failure.class, ExitClass::OutcomeUnknown);
+    assert_eq!(failure.error.request_id.as_deref(), Some(id));
+    assert_eq!(
+        native.changes.borrow().last().unwrap(),
+        &json!({"catalog_index_setup_apply": {"draft": draft.unwrap()}})
+    );
+
+    // Doctor and a repeated apply read what the lost reply said.
+    let saved = looked_up(&native, id).unwrap();
+    assert_eq!(saved["receipt"]["index_id"], DOCS);
+    assert_eq!(saved["receipt"]["stage"], "ready");
+    let again = add_folder(&native, apply_step(id, None), true).0.unwrap();
+    assert_eq!(again.text, "Already applied.");
+    assert_eq!(data(Ok(again))["receipt"], saved["receipt"]);
+    assert_eq!(native.count("catalog_index_setup_apply"), 1);
+}
+
+#[test]
+fn a_proposal_names_folders_and_paths() {
+    let native = Library::new();
+    let library = Catalog::read(&native).unwrap();
+    let draft = |index: &str, root: &str, path: &str, mode| GroupRuleDraft {
+        at: at(index, root, path),
+        mode,
+    };
+    let rules = [
+        draft(PAYMENTS, PAYMENTS_ROOT, "", RuleMode::Subtree),
+        draft(DOCS, DOCS_ROOT, "old", RuleMode::Exclude),
+        draft(DOCS, SHARED_ROOT, "libs", RuleMode::Repository),
+    ];
+    let folders = rules.iter().map(|rule| rule.at.index_id);
+    let places = Places::read(&native, &library, folders).unwrap();
+    assert_eq!(
+        places.rules(&library, &rules),
+        "  subtree Payments:.\n  exclude Docs:old\n  repository Docs:@shared/libs\n"
+    );
+    assert_eq!(
+        places.withheld(&[at(DOCS, SHARED_ROOT, "keys")]),
+        format!("  Withheld: @shared/keys and everything below it, in /source/{SHARED_ROOT}\n")
+    );
+}
+
+#[test]
+fn unknown_apply_outcome_replays_the_same_request_until_a_receipt() {
+    let failure = |code: &str| ControlResponse::Failure { code: code.into() };
+    let far = Instant::now() + Duration::from_secs(30);
+    // Two unknown outcomes, then the saved answer: three identical sends.
+    // The first is unbounded; each replay's wait ends at the deadline.
+    let mut replies = vec![
+        failure("registry_response_unknown_retry_with_key"),
+        failure("registry_response_unknown_retry_with_key"),
+        failure("fixture_saved_answer"),
+    ]
+    .into_iter();
+    let mut bounds = Vec::new();
+    let last = replay_unknown_apply(
+        |until| -> Result<_, ()> {
+            bounds.push(until);
+            Ok(replies.next().expect("no extra replay"))
+        },
+        far,
+        Instant::now,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(bounds, vec![None, Some(far), Some(far)]);
+    assert!(matches!(last, ControlResponse::Failure { code } if code == "fixture_saved_answer"));
+    // Any other refusal is final and never resent.
+    for code in ["registry_busy", "catalog_changed", "confirmation_mismatch"] {
+        let mut sends = 0;
+        let last = replay_unknown_apply(
+            |_| -> Result<_, ()> {
+                sends += 1;
+                Ok(failure(code))
+            },
+            far,
+            Instant::now,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(sends, 1, "{code}");
+        assert!(matches!(last, ControlResponse::Failure { code: got } if got == code));
+    }
+    // The budget bounds an outcome that stays unknown.
+    let mut sends = 0;
+    let last = replay_unknown_apply(
+        |_| -> Result<_, ()> {
+            sends += 1;
+            Ok(failure("registry_response_unknown_retry_with_key"))
+        },
+        Instant::now(),
+        Instant::now,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(sends, 1);
+    assert!(matches!(last, ControlResponse::Failure { code }
+        if code == "registry_response_unknown_retry_with_key"));
+}
+
+#[test]
+fn unknown_apply_replay_never_starts_or_runs_past_the_deadline() {
+    use std::cell::Cell;
+    let unknown = || ControlResponse::Failure {
+        code: "registry_response_unknown_retry_with_key".into(),
+    };
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(15);
+    // A pause that overruns: the scheduler wakes the CLI past the deadline.
+    let now = Cell::new(start);
+    let mut sends = 0;
+    let last = replay_unknown_apply(
+        |_| -> Result<_, ()> {
+            sends += 1;
+            Ok(unknown())
+        },
+        deadline,
+        || now.get(),
+        |_| now.set(deadline + Duration::from_millis(1)),
+    )
+    .unwrap();
+    assert_eq!(sends, 1, "no replay after an overrun pause");
+    assert!(matches!(last, ControlResponse::Failure { code }
+        if code == "registry_response_unknown_retry_with_key"));
+    // A replay whose bounded wait expires keeps the outcome unknown; it is
+    // not reported as a transport failure and nothing is sent after it.
+    let now = Cell::new(start);
+    let mut bounds = Vec::new();
+    let last = replay_unknown_apply(
+        |until| -> Result<_, &str> {
+            bounds.push(until);
+            if until.is_none() {
+                return Ok(unknown());
+            }
+            now.set(deadline);
+            Err("fixture_wait_expired")
+        },
+        deadline,
+        || now.get(),
+        |pause| now.set(now.get() + pause),
+    )
+    .unwrap();
+    assert_eq!(bounds, vec![None, Some(deadline)]);
+    assert!(matches!(last, ControlResponse::Failure { code }
+        if code == "registry_response_unknown_retry_with_key"));
+    // A replay error before the deadline is still reported.
+    let now = Cell::new(start);
+    let error = replay_unknown_apply(
+        |until| -> Result<_, &str> {
+            match until {
+                None => Ok(unknown()),
+                Some(_) => Err("fixture_service_unavailable"),
+            }
+        },
+        deadline,
+        || now.get(),
+        |pause| now.set(now.get() + pause),
+    )
+    .err();
+    assert_eq!(error, Some("fixture_service_unavailable"));
+}

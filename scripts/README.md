@@ -39,8 +39,8 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
   bytes from published GitHub release asset metadata. The Marketplace publisher
   checks them against the signed assembly, and the downloads page stages those
   same PNGs. See the [release workflow](../docs/development/release-workflow.md).
-- [Bearing study tools](bearing-study/README.md): retained actor and replay tools,
-  opportunity counting, pilot checks and route fixtures.
+- [Bearing study tools](bearing-study/README.md): readers of the finished
+  sessions and opportunity counting.
 
 On Windows, `python scripts/build-service-runtime.py --diagnose-publish --profile release --destination <fresh-directory>` writes and probes the images in the final directory. For a checked local build, supply `--staging-parent <private-parent>` to inherit the verified human ACL. This reserves an empty directory before writing the images. It commits the completed inventory last. A failed build leaves the directory available for inspection. The builder reports open-file PIDs and process parents. The release workflow also runs `windows-staging-diagnostics.py` after failed Windows packaging, signing and uploads. A process that has released its handle can be absent. [CI and builds](../docs/development/ci-and-builds.md)
 
@@ -94,7 +94,5 @@ original checkout-root DACL to LocalApplicationData and protects the root
 from inheriting new grants from its parent. Children inherit the checkout
 policy according to their own inheritance settings. Use TICK-ProbeTICK to inspect
 repository-relative files and directories for remaining grants.
-
-The private evaluation fixture uses [process_owner.py](arbiter-answer-eval/process_owner.py) to launch its observer, retain a bounded log and record descendant settlement on its host.
 
 Use the private macOS packager to assemble unsigned DMG or portable ZIP candidates from a verified native pair. [macOS build and check procedure](../docs/development/macos-build.md)

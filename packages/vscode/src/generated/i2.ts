@@ -96,6 +96,11 @@ export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only
 
 export type AssertionOutcome = "passed" | "failed";
 
+/**
+ * Why a batch stopped. The batch never replaces an entry of its read context.
+ */
+export type BatchStopReason = "read_context_changed" | "scoped_read_unavailable" | "output_limit" | "deadline";
+
 export type BlockReason = "stale_preview" | "invalid_draft" | "oversized_pins" | "request_too_large";
 
 export type Capture = "outline" | "full_text";
@@ -161,6 +166,71 @@ export type CitationRefusal = "out_of_scope" | "invalid_snapshot" | "missing" | 
  * read or parsed (it could hide a broken entry).
  */
 export type Class = "stdio_retired" | "stdio_missing_command" | "https_unknown_connection" | "https_endpoint_mismatch" | "https_helper_missing" | "ok" | "unreadable";
+
+/**
+ * A typed failure. Scripts branch on `code` and the exit status, never on
+ * `message`.
+ */
+export type CliError = {
+    /**
+     * Stable lower-case code: letters, digits and `_`, at most 128 bytes.
+     */
+    code: string;
+    /**
+     * The current command or the nearest valid example.
+     */
+    hint?: string | null;
+    /**
+     * A submitted job this failure concerns, such as a failed refresh.
+     */
+    job_id?: string | null;
+    /**
+     * Human text, at most 4,096 characters.
+     */
+    message: string;
+    /**
+     * Why a batch stopped before this request ran. Present exactly when
+     * `code` is `batch_stopped`.
+     */
+    reason?: BatchStopReason | null;
+    /**
+     * The receipt identity of an uncertain operation.
+     */
+    request_id?: string | null;
+    retry_after_ms?: number | null;
+    /**
+     * Whether repeating the same request unchanged may succeed.
+     */
+    retryable: boolean;
+};
+
+/**
+ * One `airk.cli/1` document or batch line.
+ */
+export type CliReply = {
+    /**
+     * The command path that ran, such as `search` or `folder add`.
+     */
+    command: string;
+    /**
+     * The complete native reply. On failure, only the part the caller may
+     * see, and only when the command produced one.
+     */
+    data?: unknown;
+    error?: CliError | null;
+    /**
+     * The request ID of a batch line; absent outside a batch.
+     */
+    id?: string | null;
+    /**
+     * True exactly when `error` is absent.
+     */
+    ok: boolean;
+    /**
+     * Always `airk.cli/1`.
+     */
+    schema: string;
+};
 
 export type ClientIdentity = {
     name: string;

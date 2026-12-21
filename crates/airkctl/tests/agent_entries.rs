@@ -76,7 +76,7 @@ impl Editable {
 fn command(project: &Path, action: &str, selectors: &[Value]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_airk"));
     command
-        .args(["--output", "json", "agents", action, "--runtime-dir"])
+        .args(["editor", "agents", action, "--json", "--runtime-dir"])
         .arg(project.join("missing-control"))
         .arg("--project-folder")
         .arg(project)
@@ -91,10 +91,19 @@ fn command(project: &Path, action: &str, selectors: &[Value]) -> std::process::O
     command.output().expect("actual airk process")
 }
 
+/// The unchanged native report inside the one `airk.cli/1` document.
+fn report(action: &str, output: &std::process::Output) -> Value {
+    let mut reply: Value = serde_json::from_slice(&output.stdout).expect("one JSON document");
+    assert_eq!(reply["schema"], "airk.cli/1");
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["command"], format!("editor agents {action}"));
+    reply["data"].take()
+}
+
 fn listed(project: &Path) -> Vec<Value> {
     let output = command(project, "list", &[]);
     assert!(output.status.success(), "list: {output:?}");
-    let report: Value = serde_json::from_slice(&output.stdout).expect("native list report");
+    let report = report("list", &output);
     report["entries"]
         .as_array()
         .expect("complete entries")
@@ -145,7 +154,7 @@ fn exact_entry_cli_removes_only_selected_rows_across_agent_files() {
     .map(|key| selected(&entries, key));
     let output = command(project.path(), "remove", &selectors);
     assert!(output.status.success(), "selected removal: {output:?}");
-    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result: Value = report("remove", &output);
     assert_eq!(result["actions"].as_array().unwrap().len(), 3);
     for action in result["actions"].as_array().unwrap() {
         assert_eq!(action["changed"], true);
@@ -271,7 +280,7 @@ fn exact_entry_cli_keeps_partial_action_receipts_and_refused_source() {
         output.status.success(),
         "existing partial-result transport: {output:?}"
     );
-    let mut result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut result: Value = report("remove", &output);
     let recovery = result["actions"][0]
         .as_object_mut()
         .unwrap()
@@ -351,7 +360,7 @@ fn exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention() {
             "partial-result transport: {output:?}"
         );
         assert!(output.stderr.is_empty(), "{output:?}");
-        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let result: Value = report("remove", &output);
         let error = result["actions"][0]["error"]
             .as_str()
             .expect("retention refusal detail");
@@ -374,76 +383,36 @@ fn exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention() {
     }
 }
 
-fn hook_action(
-    homes: [&Path; 3],
-    control: &Path,
-    client: Option<&str>,
-    action: &str,
-) -> Result<Value> {
-    let mut ctl = Command::new(env!("CARGO_BIN_EXE_airk"));
-    // D8 rejects inherited Git controls. The child exercises the local fixture policy.
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            ctl.env_remove(key);
-        }
-    }
-    ctl.env_remove("AIRK_ERROR_FORMAT")
-        .env_remove("AIRK_PROCESS_DIAGNOSTICS")
-        .env("CLAUDE_CONFIG_DIR", homes[0])
-        .env("CODEX_HOME", homes[1])
-        .env("COPILOT_HOME", homes[2])
-        .args([
-            "--output",
-            "json",
-            "agents",
-            "hooks",
-            "--development",
-            "--runtime-dir",
-        ])
-        .arg(control)
-        .arg(action);
-    if let Some(client) = client {
-        ctl.args(["--client", client]);
-    }
-    let output = ctl.output()?;
-    anyhow::ensure!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout)
-        .with_context(|| format!("invalid {client:?} hook {action} response: {output:?}"))
-}
-
 #[test]
-fn hook_install_and_repair_leave_every_profile_unchanged() -> Result<()> {
+fn retired_hook_commands_leave_every_profile_unchanged() -> Result<()> {
     let profiles = [
         Editable::private(),
         Editable::private(),
         Editable::private(),
     ];
-    let homes = profiles.each_ref().map(Editable::path);
-    let control = Editable::private();
-    for (index, client, name) in [
-        (0, "claude", "settings.json"),
-        (1, "codex", "hooks.json"),
-        (2, "copilot", "settings.json"),
-    ] {
-        let file = homes[index].join(name);
-        let original = b"{\"hooks\":{},\"other\":true}\n";
-        fs::write(&file, original)?;
-        for action in ["install", "repair"] {
-            let error = hook_action(homes, control.path(), Some(client), action).unwrap_err();
-            let refusal: Value = serde_json::from_str(&error.to_string())?;
-            assert_eq!(refusal["code"], "operation_failed");
-            assert!(
-                refusal["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("have been retired")
-            );
-            assert_eq!(fs::read(&file)?, original);
-            assert!(!homes[index].join(".airk").exists());
+    let files = [
+        profiles[0].path().join("settings.json"),
+        profiles[1].path().join("hooks.json"),
+        profiles[2].path().join("settings.json"),
+    ];
+    let original = b"{\"hooks\":{},\"other\":true}\n";
+    for file in &files {
+        fs::write(file, original)?;
+    }
+    for action in ["install", "repair", "remove", "status"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_airk"))
+            .env("CLAUDE_CONFIG_DIR", profiles[0].path())
+            .env("CODEX_HOME", profiles[1].path())
+            .env("COPILOT_HOME", profiles[2].path())
+            .env_remove("AIRK_PROCESS_DIAGNOSTICS")
+            .args(["--output", "json", "agents", "hooks", action])
+            .output()?;
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let reply: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(reply["error"]["code"], "command_removed");
+        for (file, profile) in files.iter().zip(&profiles) {
+            assert_eq!(fs::read(file)?, original);
+            assert!(!profile.path().join(".airk").exists());
         }
     }
     Ok(())

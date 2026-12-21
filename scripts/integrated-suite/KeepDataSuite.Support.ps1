@@ -186,6 +186,21 @@ function Invoke-Json([string]$Name, [string]$Cli, [string[]]$Words, [string]$Dir
     Read-JsonResult (Invoke-Logged $Name $Cli ($Words + @('--output', 'json')) $Directory)
 }
 
+# One public command of the candidate. An expected refusal returns that error instead of the data.
+function Invoke-Public([string]$Name, [string]$Cli, [string[]]$Words, [string]$Directory = $cwd, [hashtable]$Refusal) {
+    $result = Invoke-Logged $Name $Cli ($Words + '--json') $Directory
+    Read-PublicReply (Get-PublicName $Words) (Read-Captured $result.stdout) (Read-Captured $result.stderr) $result.exitCode $Refusal
+}
+
+function Read-Captured([string]$Path) { [IO.File]::ReadAllText($Path) }
+
+# Setup chooses the storage folders of a managed installation. Name them once
+# its install ID is known.
+function Set-ManagedStorage($Layout, [string]$Version, [string]$InstallId) {
+    $places = Get-StorageFolders $Version $InstallId
+    foreach ($key in $places.Keys) { $Layout[$key] = Join-Path $Layout.root $places[$key] }
+}
+
 function New-Layout([string]$Root, [string]$Program) {
     @{
         root = $Root; program = $Program; data = Join-Path $Root 'data/indexes'
@@ -244,16 +259,26 @@ function Read-Installation([string]$Name, $Layout, [string]$Kind, [string]$Versi
         ((Test-Path -LiteralPath $app) -eq ($Kind -eq 'inno'))) "Expected a registered $Kind installation at $cli."
     Assert-AirkOutputPathObservation $cli $local $identity | Out-Null
     Assert-InnoSignature $cli
-    $installed = Invoke-Json "$Name-version" $cli @('version')
+    $form = if ($Version) { $Version }
+        else { (Get-Content -LiteralPath (Join-Path $Layout.program 'install-record.json') -Raw | ConvertFrom-Json).version }
+    $public = Test-PublicCli $form
+    $installed = if ($public) { Invoke-Public "$Name-version" $cli @('version') } else { Invoke-Json "$Name-version" $cli @('version') }
     Require ($installed.installation.state -eq 'complete' -and $installed.installation.pair -eq 'exact' -and
         $installed.installation.install_id -and (!$Version -or $installed.version -eq $Version)) "Expected an exact $Kind installation of $Version at $cli."
-    $inventory = Invoke-Json "$Name-inventory" $cli @('service', 'inventory')
+    if ($Kind -eq 'inno') { Set-ManagedStorage $Layout $form $installed.installation.install_id }
+    if ($public) {
+        $storage = (Invoke-Public "$Name-inventory" $cli @('doctor')).storage
+        Require ($storage.state -eq 'available') "The storage inventory of $Name is unavailable."
+        $locations = $storage.inventory.locations
+    } else { $locations = (Invoke-Json "$Name-inventory" $cli @('service', 'inventory')).inventory.locations }
     foreach ($key in 'program', 'data', 'state', 'cache', 'logs') {
-        $places = @($inventory.inventory.locations | Where-Object kind -eq $key)
+        $places = @($locations | Where-Object kind -eq $key)
         Require ($places.Count -eq 1 -and (Get-LocalPath ($places[0].path -replace '^\\\\\?\\', '')) -ieq $Layout[$key]) "Unverified $key location for $Name."
     }
-    $health = Invoke-Json "$Name-health" $cli @('service', 'health')
-    Require ($health.observation.version -eq $installed.version -and $health.observation.build -and !$health.observation.build_error) "Missing or unverified service health for $Name."
+    # From the public CLI on, `service health` is a private command that needs a control folder.
+    $health = if ($public) { (Invoke-Public "$Name-health" $cli @('service', 'status')).service.health }
+        else { (Invoke-Json "$Name-health" $cli @('service', 'health')).observation }
+    Require ($health.version -eq $installed.version -and $health.instance -and $health.build -and !$health.build_error) "Missing or unverified service health for $Name."
     $installed
 }
 

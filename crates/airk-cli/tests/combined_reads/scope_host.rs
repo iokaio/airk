@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Real I3 Browser and I2 WindowScope journeys with a deterministic vendor subprocess.
 use super::super::{
-    AgentParitySession, Fixture, OwnedProcess, fixture_child_command, http, pipe, workbench_session,
+    AgentParitySession, Fixture, OwnedProcess, fixture_child_command, http, pipe, window_body,
 };
 use airk_core::{identity::Incarnation, service::WindowScopeSelection};
 use anyhow::{Context, Result, ensure};
@@ -192,7 +192,10 @@ impl Browser {
     }
 }
 
+/// Select the editor's scope. A window that holds the same selection observes
+/// the same scope identity, so its read supplies the captured scope.
 fn editor_scope(
+    control: &Path,
     session: &mut AgentParitySession,
     selection: &WindowScopeSelection,
 ) -> Result<Value> {
@@ -200,7 +203,7 @@ fn editor_scope(
     assert_eq!(granted["status"], "scope", "{granted}");
     let arguments = json!({"index_ids":selection.index_ids,"project_ids":selection.project_ids,
         "limit_per_index":8,"max_bytes":8192,"verification":"off","member_availability":"report"});
-    let read = workbench_session(session, "airk_list_files", &arguments)?;
+    let read = window_body(control, selection, "airk_list_files", &arguments)?;
     let scope = read["selection"].clone();
     assert_eq!(scope["selection"]["owner"], "window");
     assert_eq!(
@@ -393,14 +396,14 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     let mut editor = AgentParitySession::spawn(&f.control, true, |reader, server, options| {
         airkctl::cli::session::serve_scope_fixture(reader, server, options, owner)
     })?;
-    let first_scope = editor_scope(&mut editor, &wide)?;
+    let first_scope = editor_scope(&f.control, &mut editor, &wide)?;
     let hello = editor.call(json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}))?;
     assert_eq!(hello["status"], "hello", "{hello}");
     editor_start(&mut editor, &first_scope, &first_folder, id(34), id(35))?;
     let first_address = json!({"conversation_id":id(34),"click_id":id(35)});
     let first = editor_live_turn(&mut editor, &first_address)?;
     let original = receipt(&first, &first_folder, id(34), &first_scope)?;
-    let current_scope = editor_scope(&mut editor, &narrow)?;
+    let current_scope = editor_scope(&f.control, &mut editor, &narrow)?;
     assert_ne!(
         first_scope["selection"]["scope_identity"],
         current_scope["selection"]["scope_identity"]
@@ -419,7 +422,7 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
         receipt(&read, &first_folder, id(34), &first_scope)?,
         original
     );
-    let fresh_scope = editor_scope(&mut editor, &narrow)?;
+    let fresh_scope = editor_scope(&f.control, &mut editor, &narrow)?;
     editor_start(&mut editor, &fresh_scope, &second_folder, id(36), id(37))?;
     let fresh_address = json!({"conversation_id":id(36),"click_id":id(37)});
     let fresh = editor_live_turn(&mut editor, &fresh_address)?;
@@ -430,10 +433,10 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     );
     editor.call(json!({"stop":first_address}))?;
     editor.call(json!({"stop":{"conversation_id":id(36),"click_id":id(37)}}))?;
-    let scope = editor_scope(&mut editor, &wide)?;
+    let scope = editor_scope(&f.control, &mut editor, &wide)?;
     let arguments = json!({"index_ids":wide.index_ids,"project_ids":wide.project_ids,
         "limit_per_index":2,"max_bytes":8192,"verification":"off","member_availability":"report"});
-    let before = workbench_session(&mut editor, "airk_list_files", &arguments)?;
+    let before = window_body(&f.control, &wide, "airk_list_files", &arguments)?;
     let browser_preview = browser
         .preview_turn(&wide, &browser_scope, &first_folder, id(38))
         .await?;
@@ -531,7 +534,7 @@ async fn scope_management_read_changes_keep_live_browser_and_editor_write_bindin
     assert_eq!(status, 200, "{confirmed}");
     assert_eq!(confirmed["result"]["status"], "turn");
 
-    let after = workbench_session(&mut editor, "airk_list_files", &arguments)?;
+    let after = window_body(&f.control, &wide, "airk_list_files", &arguments)?;
     assert_eq!(after["selection"], before["selection"]);
     let before_members = before["publication_vector"]["members"]
         .as_array()
@@ -653,7 +656,7 @@ fn registered_click_reads_only_its_live_recording_on_three_transports() -> Resul
 
 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
 async fn read_registered_click(f: &Fixture) -> Result<()> {
-    use super::super::{airkctl_full, body, surface_closure};
+    use super::super::{open_selection, owner_read, surface_closure};
     let project = f.projects[0];
     let selected = [0, 1, 3].map(|n| f.indexes[n]);
     let clock = pipe::clock(&f.control).await?;
@@ -763,11 +766,6 @@ async fn read_registered_click(f: &Fixture) -> Result<()> {
     assert!(!trail.to_string().contains("fixture cwd verified"));
     let read = browser.ok("workbench.turn.read", address).await?;
     assert_eq!(&read["turn"]["recording_address"], recording);
-    let mut editor = AgentParitySession::start(f)?;
-    assert_eq!(
-        editor.call(json!({"scope_select":{"selection":selection}}))?["status"],
-        "scope"
-    );
     let forged = json!({"recording_index":selected[0],"session":id(81),"capture":"outline"});
     for expected_query in [&query, &forged] {
         let expected = if expected_query == &query {
@@ -787,32 +785,15 @@ async fn read_registered_click(f: &Fixture) -> Result<()> {
             missing
         };
         assert_eq!(
-            workbench_session(&mut editor, "trail_query", expected_query)?,
+            window_body(&f.control, &selection, "trail_query", expected_query)?,
             expected
         );
         let indices = selected.map(|id| id.to_string());
-        let args = expected_query.to_string();
-        let (status, out, err) = airkctl_full(
-            f,
-            &[
-                "tools",
-                "call",
-                "trail_query",
-                "--index",
-                &indices[0],
-                "--index",
-                &indices[1],
-                "--index",
-                &indices[2],
-                "--output",
-                "json",
-                "--args",
-                &args,
-            ],
-        )
-        .await?;
-        assert_eq!(status, 0, "{err}");
-        assert_eq!(body(&serde_json::from_str(&out)?)?, expected);
+        let named = open_selection(&[&indices[0], &indices[1], &indices[2]], &[]);
+        assert_eq!(
+            owner_read(f, named, "trail_query", expected_query).await?,
+            expected
+        );
     }
     Ok(())
 }
@@ -918,7 +899,7 @@ fn installed_editor_records_the_live_window_and_refuses_foreign_peers() -> Resul
                 project_ids: vec![project],
                 index_ids: vec![index],
             };
-            let scope = editor_scope(&mut editor, &selection)?;
+            let scope = editor_scope(&f.control, &mut editor, &selection)?;
             let hello = editor.call(json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}))?;
             assert_eq!(hello["status"], "hello", "{hello}");
             let folder = Path::new(&f.registrations[0].root).join("api");
@@ -937,7 +918,7 @@ fn installed_editor_records_the_live_window_and_refuses_foreign_peers() -> Resul
             let query = json!({"recording_index":index,"session":session,"capture":"outline"});
             let deadline = Instant::now() + Duration::from_secs(8);
             loop {
-                let trail = workbench_session(&mut editor, "trail_query", &query)?;
+                let trail = window_body(&f.control, &selection, "trail_query", &query)?;
                 let page = &trail["result"];
                 let rows = page["events"].as_array().with_context(|| {
                     format!("recorded editor result missing its events: {trail}")
@@ -971,16 +952,18 @@ fn installed_editor_records_the_live_window_and_refuses_foreign_peers() -> Resul
             }
             let narrow = WindowScopeSelection {
                 index_ids: vec![f.indexes[1]],
-                ..selection
+                ..selection.clone()
             };
-            let replacement = editor_scope(&mut editor, &narrow)?;
+            let replacement = editor_scope(&f.control, &mut editor, &narrow)?;
             assert_ne!(
                 scope["selection"]["scope_identity"],
                 replacement["selection"]["scope_identity"]
             );
-            let denied = editor.call(json!({"invoke":{"argv":["tools","call","trail_query","--args",query.to_string()],"deadline_ms":15000}}))?;
-            assert_eq!(denied["class"], "refused", "{denied}");
-            assert_eq!(denied["stdout"], "");
+            let denied = window_body(&f.control, &narrow, "trail_query", &query).unwrap_err();
+            assert!(
+                denied.to_string().contains("scoped_read_unavailable"),
+                "{denied:#}"
+            );
             Ok(())
         },
     )

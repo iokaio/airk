@@ -207,34 +207,30 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
         "logged service did not drain"
     );
     let cached = airk_cli::service_logs::recent(&root, 32)?;
-    for selection in [Vec::<&str>::new(), vec!["--all"]] {
-        let exported = common::ctl::Ctl::new()
-            .args(["service", "logs", "--runtime-dir"])
+    let logs = || {
+        let mut command = common::ctl::Ctl::new();
+        command
+            .arg("--service-runtime-dir")
             .arg(&root)
-            .args(["--format", "json"])
-            .args(selection)
-            .output()?;
-        ensure!(exported.status.success(), "cached native CLI export failed");
-        ensure!(
-            serde_json::from_slice::<Value>(&exported.stdout)? == serde_json::to_value(&cached)?,
-            "CLI recent/retained page differs from the complete canonical native page"
-        );
-    }
-    let readable = common::ctl::Ctl::new()
-        .args([
-            "--root",
-            "/missing-source-must-not-open",
-            "service",
-            "logs",
-            "--runtime-dir",
-        ])
-        .arg(&root)
-        .args(["--format", "text"])
-        .output()?;
+            .args(["service", "logs"]);
+        command
+    };
     ensure!(
-        readable.status.success()
-            && String::from_utf8(readable.stdout)?.contains("Cached AIRK process log"),
-        "down-service readable diagnostics tried to open a project or lost logs"
+        common::ctl::data(&logs().arg("--json").output()?)? == serde_json::to_value(&cached)?,
+        "CLI recent page differs from the complete canonical native page"
+    );
+    let file = owner.path().join("exported.json");
+    let receipt = common::ctl::data(&logs().arg("--export").arg(&file).arg("--json").output()?)?;
+    let exported = fs::read(&file)?;
+    ensure!(
+        receipt["bytes"] == exported.len()
+            && serde_json::from_slice::<Value>(&exported)? == serde_json::to_value(&cached)?,
+        "CLI retained page differs from the complete canonical native page: {receipt}"
+    );
+    let readable = logs().output()?;
+    ensure!(
+        readable.status.success() && readable.stderr.is_empty() && !readable.stdout.is_empty(),
+        "down-service readable diagnostics lost logs"
     );
     ensure!(
         cached
@@ -1423,13 +1419,13 @@ fn qualified_process_fixture(
     label: &str,
 ) -> Result<std::sync::Arc<common::Service>> {
     let service = common::Service::reviewed(source, data, label);
-    service.settle_reviewed_index(source, data, Instant::now() + Duration::from_secs(90))?;
+    service.settle_reviewed_index(Instant::now() + Duration::from_secs(90))?;
     stop_qualified_bootstrap(&service)?;
     Ok(service)
 }
 
-/// U105: an open read of the fixture's Index through the service pipe (the
-/// path `airk tools call --index` and HTTPS MCP take). Direct worker
+/// U105: an open read of the fixture's Index through the service pipe,
+/// the path HTTPS MCP also takes. Direct worker
 /// connections are not a client entry point under an activated catalog.
 async fn connect_qualified(
     root: &Path,
@@ -4163,11 +4159,7 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
         service.reviewed_scope(),
         common::setup_fixture_project_scope(&service.control, &second)?,
     ];
-    service.settle_reviewed_index(
-        Path::new(&projects[0].root),
-        Path::new(&projects[0].data_root),
-        Instant::now() + Duration::from_secs(90),
-    )?;
+    service.settle_reviewed_index(Instant::now() + Duration::from_secs(90))?;
     let until = Instant::now() + Duration::from_secs(90);
     loop {
         let response = service.request_until(
@@ -4264,10 +4256,35 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
         ensure!(matches!(request(Method::RestartProject { project: old.project, expected: Some(old) }).await?, Response::Failure { code } if code=="project_worker_changed"),"stale restart stopped a replacement");
         let mut retained = connect_qualified(&runtime,old.project,&selections[0]).await?;
         let arguments = serde_json::json!({"query":"copper beacon","mode":"lexical"}).as_object().unwrap().clone();
-        for connection in [&mut unaffected,&mut retained] {
+        let result = unaffected.read_retry("airk_search".into(),arguments.clone()).await?;
+        ensure!(result["isError"] == false && result.to_string().contains("memo.txt"),"restart lost an unrelated citation: {result}");
+        // The moved folder can no longer be identified. What was reviewed for
+        // it (the agent's choice and the group) then waits for a new review, so
+        // both refuse although the choice is saved and the worker is ready.
+        let scope = &selections[0];
+        let mut grouped = common::pipe::PipeTools::open_window(&runtime,"moved source",vec![scope.index_id],vec![scope.project_id]).await?;
+        for (connection,projects) in [(&mut retained,vec![]),(&mut grouped,vec![scope.project_id])] {
             let result = connection.read_retry("airk_search".into(),arguments.clone()).await?;
-            ensure!(result.get("isError").and_then(Value::as_bool)!=Some(true) && result.to_string().contains("memo.txt"),"restart lost retained citation: {result}");
+            ensure!(result["isError"] == true,"a folder without its source was read: {result}");
+            let refused = &result["structuredContent"];
+            assert_eq!(refused["error"],serde_json::json!({"code":"scoped_connection_unavailable","query_submitted":false,"retryable":false}),"{result}");
+            let named = &refused["requested_scope"]["selection"]["window_scope_selection"];
+            assert_eq!((&named["index_ids"],&named["project_ids"]),(&serde_json::json!([scope.index_id]),&serde_json::json!(projects)),"{result}");
+            ensure!(!result.to_string().contains("memo.txt"),"a refusal carried evidence: {result}");
         }
+        // The owner still reads the folder's last publication by itself.
+        let mut owned = common::pipe::PipeTools::project(&runtime,old.project);
+        let find = serde_json::json!({"query":"copper beacon"}).as_object().unwrap().clone();
+        let result = owned.read_retry("find_code".into(),find).await?;
+        ensure!(result["isError"] == false,"the owner lost the retained citation: {result}");
+        let body = &result["structuredContent"];
+        assert_eq!((&body["status"]["coverage"],&body["status"]["index_freshness"]),(&serde_json::json!("complete"),&serde_json::json!("unknown")),"{result}");
+        let rows = body["result"]["output"]["results"].as_array().context("find rows")?;
+        let [row] = rows.as_slice() else { anyhow::bail!("one retained row expected: {result}") };
+        assert_eq!((&row["at"]["index_id"],&row["path"],&row["verification"]),
+            (&serde_json::json!(scope.index_id),&serde_json::json!("memo.txt"),&serde_json::json!("missing")),"{row}");
+        assert_eq!(row["citation"]["location"],serde_json::json!({"Lines":{"start":1,"end":1}}),"{row}");
+        assert_eq!(row["text"],"Copper beacon original restart fixture.","{row}");
         ensure!(fs::read(moved.join("memo.txt"))?==b"Copper beacon original restart fixture.\n","restart changed source bytes");
         drop(retained); drop(unaffected);
         request(Method::Shutdown).await?;
@@ -4567,13 +4584,7 @@ fn metadata_relay_and_stdin_rpc_preserve_closed_projects_and_frame_bounds() -> R
         })?;
         body.resize(airk_core::service::MAX_FRAME_BYTES, b' ');
         let result = common::ctl::Ctl::new()
-            .args([
-                "--root",
-                "/rpc-must-not-open-source",
-                "service",
-                "rpc",
-                "--runtime-dir",
-            ])
+            .args(["service", "rpc", "--runtime-dir"])
             .arg(&runtime)
             .arg("--stdin")
             .input(body)
@@ -4594,8 +4605,10 @@ fn metadata_relay_and_stdin_rpc_preserve_closed_projects_and_frame_bounds() -> R
             .input(vec![b' '; airk_core::service::MAX_FRAME_BYTES + 1])
             .output()?;
         ensure!(
-            !oversized.status.success(),
-            "oversized stdin management request accepted"
+            oversized.status.code() == Some(1)
+                && oversized.stdout.is_empty()
+                && oversized.stderr == b"airk: native input exceeds byte budget\n",
+            "a stdin request one byte over the frame budget: {oversized:?}"
         );
         let rejected = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -4640,7 +4653,7 @@ fn airkctl(arguments: &[&str]) -> (u8, String, String) {
         stdout: &mut stdout,
         stderr: &mut stderr,
         full_responses: false,
-        window: None,
+        window_scope: false,
     };
     let line = std::iter::once("airk")
         .chain(arguments.iter().copied())
@@ -4980,8 +4993,8 @@ fn airkctl_lifecycle_stops_restarts_and_settles_the_ledger() -> Result<()> {
 /// Compare the live and stopped log commands with the complete on-disk rows
 /// visible at each read. The running writer can append between observations.
 #[test]
-fn airkctl_service_logs_print_what_airk_printed() -> Result<()> {
-    use airk_core::service_logs::{LOG_DIRECTORY, render};
+fn service_logs_print_the_complete_retained_rows() -> Result<()> {
+    use airk_core::service_logs::LOG_DIRECTORY;
     use serde_json::json;
 
     let owner = tempfile::tempdir()?;
@@ -4993,12 +5006,13 @@ fn airkctl_service_logs_print_what_airk_printed() -> Result<()> {
         .join(LOG_DIRECTORY)
         .join("current.jsonl");
     let dir = root.to_str().context("runtime path")?;
-    let logs = |flags: &[&str]| -> Result<String> {
-        let mut args = vec!["service", "logs", "--runtime-dir", dir];
-        args.extend_from_slice(flags);
-        let (code, stdout, stderr) = airkctl(&args);
-        ensure!(code == 0, "{flags:?}: {stderr}");
-        Ok(stdout)
+    let logs = |flags: &[&str]| -> Result<Value> {
+        let output = common::ctl::Ctl::new()
+            .args(["--service-runtime-dir", dir, "service", "logs"])
+            .args(flags)
+            .arg("--json")
+            .output()?;
+        common::ctl::data(&output).with_context(|| format!("{flags:?}"))
     };
     let expected = |stored: usize, limit: usize, stopped: bool| -> Result<Value> {
         let retained = fs::read_to_string(&ring)?;
@@ -5031,8 +5045,7 @@ fn airkctl_service_logs_print_what_airk_printed() -> Result<()> {
             "tail_truncated": records.len() >= limit,
         }))
     };
-    let check_page = |text: &str, limit: usize, stopped: bool| -> Result<()> {
-        let page: Value = serde_json::from_str(text)?;
+    let check_page = |page: Value, limit: usize, stopped: bool| -> Result<()> {
         let stored = serde_json::from_value(page["stored_bytes"].clone())?;
         ensure!(
             page == expected(stored, limit, stopped)?,
@@ -5041,37 +5054,74 @@ fn airkctl_service_logs_print_what_airk_printed() -> Result<()> {
         Ok(())
     };
     let compare = |phase: &str, stopped: bool| -> Result<()> {
-        check_page(&logs(&[])?, 32, stopped)?;
-        check_page(&logs(&["--limit", "3"])?, 3, stopped)?;
-        check_page(&logs(&["--all"])?, usize::MAX, stopped)?;
-        ensure!(logs(&["--raw"])?.is_empty(), "unexpected raw job failures");
-
-        let text = logs(&["--format", "text"])?;
-        let stored = text
-            .lines()
-            .nth(1)
-            .and_then(|line| line.strip_prefix("Stored bytes: "))
-            .and_then(|line| line.split_once(';'))
-            .context("text byte count")?
-            .0
-            .parse()?;
-        let page = serde_json::from_value(expected(stored, 32, stopped)?)?;
-        ensure!(text == format!("{}\n", render(&page)?), "{phase} text logs");
-
-        let exported = owner.path().join(format!("{phase}-airkctl.json"));
+        check_page(logs(&[])?, 32, stopped)?;
+        check_page(logs(&["--limit", "3"])?, 3, stopped)?;
+        let exported = owner.path().join(format!("{phase}-airk.json"));
         let path = exported.to_str().context("capture path")?;
-        let receipt: Value = serde_json::from_str(&logs(&["--all", "--output-file", path])?)?;
-        let bytes = fs::read_to_string(&exported)?;
+        let receipt = logs(&["--export", path])?;
+        let bytes = fs::read(&exported)?;
         ensure!(
-            receipt == json!({"written_bytes": bytes.len()}),
-            "{phase} capture size"
+            receipt == json!({"path": path, "bytes": bytes.len()}),
+            "{phase} capture receipt: {receipt}"
         );
-        check_page(&bytes, usize::MAX, stopped)
+        check_page(serde_json::from_slice(&bytes)?, usize::MAX, stopped)
     };
     compare("running", false)?;
     control(&root, "shutdown")?;
     ensure!(wait_exit(&mut children.0[0])?, "service exits cleanly");
-    compare("stopped", true)
+    compare("stopped", true)?;
+
+    // Without `--json` the same rows are lines of text. The ring no longer
+    // changes, so its own rows give the expected lines.
+    let kinds = |snake: &str| -> String {
+        snake
+            .split('_')
+            .map(|word| {
+                let (head, tail) = word.split_at(1);
+                format!("{}{tail}", head.to_uppercase())
+            })
+            .collect()
+    };
+    let retained = fs::read_to_string(&ring)?
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<serde_json::Result<Vec<_>>>()?;
+    for limit in [32, 3] {
+        let shown = &retained[retained.len().saturating_sub(limit)..];
+        let mut expected = String::new();
+        for record in shown {
+            let kind = record["kind"].as_str().context("record kind")?;
+            expected.push_str(&format!(
+                "{} {} count={}",
+                record["observed_unix_ms"],
+                kinds(kind),
+                record["count"]
+            ));
+            for name in ["project", "job", "code", "message"] {
+                if let Some(value) = record[name].as_str() {
+                    expected.push_str(&format!(" {name}={value}"));
+                }
+            }
+            expected.push('\n');
+        }
+        if retained.len() >= limit {
+            expected.push_str("Older records are not shown.\n");
+        }
+        let (code, text, stderr) = airkctl(&[
+            "--service-runtime-dir",
+            dir,
+            "service",
+            "logs",
+            "--limit",
+            &limit.to_string(),
+        ]);
+        ensure!(code == 0 && stderr.is_empty(), "{code} {stderr}");
+        ensure!(
+            text == expected,
+            "{limit} rows: {text}\ninstead of {expected}"
+        );
+    }
+    Ok(())
 }
 
 /// `airk service status` reports a running service with its health, saved
@@ -5085,16 +5135,10 @@ fn airkctl_service_status_reports_running_and_stopped() -> Result<()> {
     let health = wait_ready(&root)?;
     let dir = root.to_str().context("runtime path")?.to_owned();
     let status = || -> Result<Value> {
-        let (code, stdout, stderr) = airkctl(&[
-            "--output",
-            "json",
-            "service",
-            "status",
-            "--runtime-dir",
-            &dir,
-        ]);
-        ensure!(code == 0, "status failed: {stderr}");
-        Ok(serde_json::from_str(&stdout)?)
+        let output = common::ctl::Ctl::new()
+            .args(["--service-runtime-dir", &dir, "service", "status", "--json"])
+            .output()?;
+        common::ctl::data(&output)
     };
     let running = status()?;
     ensure!(running["schema"] == "airkctl-service-status/1", "{running}");
@@ -5106,13 +5150,9 @@ fn airkctl_service_status_reports_running_and_stopped() -> Result<()> {
     );
     ensure!(service["explicitly_stopped"] == false, "{running}");
     ensure!(service["pending_lifecycle"].is_null(), "{running}");
-    let (code, text, stderr) = airkctl(&["service", "status", "--runtime-dir", &dir]);
-    ensure!(code == 0, "{stderr}");
-    ensure!(
-        text.contains("\nservice: running (instance ")
-            && text.contains("\nsaved stop: no\npending lifecycle: none\n"),
-        "{text}"
-    );
+    let (code, text, stderr) = airkctl(&["--service-runtime-dir", &dir, "service", "status"]);
+    ensure!(code == 0 && stderr.is_empty(), "{stderr}");
+    ensure!(text.contains("running"), "{text}");
     control(&root, "shutdown")?;
     ensure!(wait_exit(&mut children.0[0])?, "service exits cleanly");
     let stopped = status()?;
@@ -5130,7 +5170,7 @@ fn airkctl_with_input(arguments: &[&str], input: &[u8]) -> (u8, String, String) 
         stdout: &mut stdout,
         stderr: &mut stderr,
         full_responses: false,
-        window: None,
+        window_scope: false,
     };
     let line = std::iter::once("airk")
         .chain(arguments.iter().copied())
@@ -5144,11 +5184,10 @@ fn airkctl_with_input(arguments: &[&str], input: &[u8]) -> (u8, String, String) 
     )
 }
 
-/// The raw job-error ring's records, read through airk, in canonical
+/// The raw job-error ring's records, read from its file, in canonical
 /// space (observation time masked; the parity test's substitutions).
 fn raw_records(parity: &Parity, dir: &str) -> Result<Vec<Value>> {
-    let (code, stdout, stderr) = airkctl(&["service", "logs", "--runtime-dir", dir, "--raw"]);
-    ensure!(code == 0, "{stderr}");
+    let stdout = String::from_utf8(airk_cli::service_logs::export_raw(Path::new(dir))?)?;
     parity
         .canonical(&stdout)
         .lines()

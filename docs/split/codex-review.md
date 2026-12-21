@@ -224,7 +224,7 @@ These are source-confirmed selection/harness gaps, not fresh failed test runs. R
 
 ### R27. Online CLI commands disagree about automatic startup
 
-[tools catalog reads](../../crates/airkctl/src/cli.rs#L1070), [library reads](../../crates/airkctl/src/cli/library.rs#L177), and [storage/folder commands](../../crates/airkctl/src/cli/storage.rs#L18) verify/discover the installation and send IPC directly. Project commands and library setup instead use `running()` and can start an exited service. This conflicts with the common automatic-start rule for commands requiring the service.
+[tools catalog reads](../../crates/airkctl/src/cli.rs#L1070), [library reads](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/library.rs#L177), and [storage/folder commands](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/storage.rs#L18) verify/discover the installation and send IPC directly. Project commands and library setup instead use `running()` and can start an exited service. This conflicts with the common automatic-start rule for commands requiring the service.
 
 **Recommendation/test:** share online-command admission, preserving nonstarting version/status/offline diagnostics and explicit Stop. Inject running, exited and explicitly stopped states across representative command families. Source-confirmed; the user's service was not stopped to reproduce it.
 

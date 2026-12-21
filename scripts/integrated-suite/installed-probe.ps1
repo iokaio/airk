@@ -2,7 +2,7 @@
 # Read-only observations. The suite bounds the lifetime of this process.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('modules','rollback','wal','program','forced-exit')][string]$Probe,
+    [Parameter(Mandatory)][ValidateSet('modules','wal','program','forced-exit')][string]$Probe,
     [Parameter(Mandatory)][string]$Location,
     [Parameter(Mandatory)][string]$ExpectedSid,
     [int]$ServiceProcessId,
@@ -14,6 +14,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '../dev/assert-human-execution.ps1')
+. (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
+$PSNativeCommandUseErrorActionPreference = $false
 $identity = Assert-AirkHumanExecution $ExpectedSid
 function Check([bool]$Condition, [string]$Code, [string]$Detail) {
     if (!$Condition) { throw "${Code}: $Detail" }
@@ -38,12 +40,9 @@ function Read-Registry {
         $stream.ReadExactly($header)
     } finally { $stream.Dispose() }
     Check ([Text.Encoding]::ASCII.GetString($header,0,16) -ceq "SQLite format 3`0") 'registry_header_invalid' $database
-    $mode = if ($Probe -eq 'wal') { 2 } else { 1 }
-    Check ($header[18] -eq $mode -and $header[19] -eq $mode) 'registry_journal_mode' "expected $Probe, got $($header[18])/$($header[19])"
+    Check ($header[18] -eq 2 -and $header[19] -eq 2) 'registry_journal_mode' "expected $Probe, got $($header[18])/$($header[19])"
     $files = @($file.FullName)
-    if ($Probe -eq 'wal') {
-        foreach ($suffix in '-wal','-shm') { $files += (OwnedFile ($database + $suffix)).FullName }
-    }
+    foreach ($suffix in '-wal','-shm') { $files += (OwnedFile ($database + $suffix)).FullName }
     @{ journal = $Probe; files = $files; owner_sid = $identity.UserSid }
 }
 
@@ -60,8 +59,11 @@ function Read-Modules {
         $started = $process.StartTime.ToUniversalTime().ToString('o')
         if ($Probe -eq 'forced-exit') {
             $airk = (OwnedFile (Join-Path $image.Directory.Parent.FullName 'bin/airk.exe')).FullName
-            $health = (& $airk service health --output json | ConvertFrom-Json).observation
-            Check ($LASTEXITCODE -eq 0 -and $Instance -cmatch '^[a-f0-9]{32}$' -and $health.instance -ceq $Instance -and
+            $printed = @(& $airk service status --json 2>&1)
+            $exit = $LASTEXITCODE
+            $complaint = @($printed | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+            $health = Read-ServiceHealth (@($printed | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }) -join "`n") ($complaint -join "`n") $exit
+            Check ($Instance -cmatch '^[a-f0-9]{32}$' -and $health.instance -ceq $Instance -and
                 $health.user -eq $ExpectedSid -and $health.process_id -eq $process.Id -and $health.executable_sha256 -ieq $ImageSha256 -and
                 !$process.HasExited) 'forced_stop_identity_changed' $Instance
             $process.Kill()

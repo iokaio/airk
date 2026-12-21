@@ -207,7 +207,7 @@ pub(super) fn open_reader(
             return Err(anyhow::Error::new(IncompatibleIndex)
                 .context("this collection holds an old-format index; rebuild the index"));
         }
-        anyhow::bail!("current index missing; run airk index");
+        anyhow::bail!("current index missing; run airk index refresh");
     }
     let index = super::database::with_wal_recovery(|| IndexReader::open_nowait(directory))?;
     let (head, state) = synthesize_head(&index, scope)?;

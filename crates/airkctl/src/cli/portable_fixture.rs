@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The signed CLI's private Windows portable journey entry.
-use super::{Cli, Command, EvidenceCommand, ServiceCommand, library::LibraryCommand};
-use crate::workbench::{IndexCommand, ReadInput};
+use super::{
+    Cli, Command, ServiceCommand,
+    manage::{folder::FolderCommand, index::IndexCommand},
+    private,
+};
 use airk_ipc::portable_fixture::Fixture;
 use anyhow::{Result, bail, ensure};
 use std::path::Path;
@@ -24,43 +27,45 @@ pub(super) fn admit(mut cli: Cli, native_owner: bool) -> Result<Cli> {
     // current directory or a client environment variable names another one.
     cli.service_runtime_dir = Some(fixture.control());
     cli.root = fixture.source();
+    if let Command::Folder {
+        command: FolderCommand::Add(add),
+    } = &mut cli.command
+    {
+        add.default_storage(Path::new(&fixture.locations().data));
+    }
     Ok(cli)
 }
 
+/// Whether the command removes the installation. A command that would leave
+/// the private journey is refused.
 fn check_command(command: &Command) -> Result<bool> {
     match command {
         Command::Service {
-            action: ServiceCommand::Login { .. },
-        } => {
-            bail!("portable I4 fixture refuses login startup");
-        }
+            command: ServiceCommand::Settings { .. },
+        } => bail!("portable I4 fixture refuses login startup"),
         Command::Service {
-            action:
-                ServiceCommand::SetupReceipt
-                | ServiceCommand::Start { .. }
+            command: ServiceCommand::Private(command),
+        } => match command.as_ref() {
+            private::ServiceCommand::SetupReceipt => Ok(false),
+            private::ServiceCommand::Uninstall { .. } => Ok(true),
+            _ => bail!("portable I4 fixture command would leave the private journey"),
+        },
+        Command::Service {
+            command:
+                ServiceCommand::Start { .. }
                 | ServiceCommand::Stop { .. }
                 | ServiceCommand::Status { .. },
         }
-        | Command::Library {
-            action: LibraryCommand::Setup { .. } | LibraryCommand::List(_),
+        | Command::Folder {
+            command: FolderCommand::Add(_) | FolderCommand::List { .. },
         }
-        | Command::Index { action: None, .. } => Ok(false),
-        Command::Index {
-            action: Some(IndexCommand::Status { input, .. }),
-            ..
-        } if private_index_scope(input) => Ok(false),
-        Command::Evidence(command) if matches!(command.as_ref(), EvidenceCommand::Search { input, .. } if private_index_scope(input)) => {
-            Ok(false)
-        }
-        Command::Service {
-            action: ServiceCommand::Uninstall { .. },
-        } => Ok(true),
+        | Command::Index {
+            command: IndexCommand::Status { .. },
+        } => Ok(false),
+        // A read never writes; `--refresh` submits a job and leaves the journey.
+        Command::Search(command) if !command.refresh => Ok(false),
         _ => bail!("portable I4 fixture command would leave the private journey"),
     }
-}
-
-fn private_index_scope(input: &ReadInput) -> bool {
-    input.args.is_none() && input.args_file.is_none() && input.scope.workspace.is_none()
 }
 
 fn check_paths(cli: &Cli, fixture: &Fixture) -> Result<()> {
@@ -74,45 +79,14 @@ fn check_paths(cli: &Cli, fixture: &Fixture) -> Result<()> {
             && cli.data_dir.is_none(),
         "portable I4 fixture refuses a foreign control, source or data root"
     );
-    match &cli.command {
-        Command::Service {
-            action:
-                ServiceCommand::Start { runtime_dir }
-                | ServiceCommand::Stop { runtime_dir }
-                | ServiceCommand::Status { runtime_dir },
-        } => {
-            ensure!(
-                runtime_dir.as_ref().is_none_or(|path| *path == control),
-                "portable I4 fixture refuses a different service control directory"
-            );
-        }
-        Command::Library {
-            action:
-                LibraryCommand::Setup {
-                    additional,
-                    watch,
-                    runtime_dir,
-                    ..
-                },
-        } => {
-            ensure!(
-                additional.is_empty()
-                    && watch == "off"
-                    && runtime_dir.as_ref().is_none_or(|path| *path == control),
-                "portable I4 fixture index setup requires the private source with watching off"
-            );
-        }
-        Command::Library {
-            action: LibraryCommand::List(options),
-        } => {
-            ensure!(
-                options
-                    .fixture_runtime_dir()
-                    .is_none_or(|path| path == control),
-                "portable I4 fixture refuses a different service control directory"
-            );
-        }
-        _ => {}
+    if let Command::Folder {
+        command: FolderCommand::Add(add),
+    } = &cli.command
+    {
+        ensure!(
+            add.is_unwatched(&source, Path::new(&fixture.locations().data)),
+            "portable I4 fixture index setup requires the private source with watching off"
+        );
     }
     Ok(())
 }
@@ -126,17 +100,20 @@ mod tests {
     fn portable_fixture_cli_refuses_login_and_raw_registration_before_lookup() {
         let root = "C:/nonexistent-portable-i4";
         for (input, expected) in [
-            (vec!["service", "login", "install"], "refuses login startup"),
+            (
+                vec!["service", "settings", "--login", "on"],
+                "refuses login startup",
+            ),
             (
                 vec!["service", "rpc", "--stdin"],
                 "would leave the private journey",
             ),
             (
-                vec!["search", "query", "--workspace", "C:/unrelated"],
+                vec!["search", "query", "--refresh"],
                 "would leave the private journey",
             ),
             (
-                vec!["index", "status", "--args", "{}"],
+                vec!["index", "refresh", "--in", "Sample"],
                 "would leave the private journey",
             ),
         ] {

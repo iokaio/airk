@@ -10,7 +10,8 @@ use airk_core::{
     DocumentLocation, Hit,
     catalog_management::{CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
     catalog_setup::{IndexSetupDraft, IndexSetupReceipt, SetupStage},
-    index_catalog::{IndexId, QueryProjectId},
+    evidence_read::SearchResult,
+    index_catalog::IndexId,
     service::{
         ControlMethod, ControlResponse, JobKind, JobOutcome, JobRecord, JobState, ToolResponseMode,
         ToolSelection,
@@ -149,8 +150,7 @@ fn trim_t02_windows_isolated_cli_and_agent_refusals() -> Result<()> {
     }
 }
 
-/// Explicit targets only. Scoped reads carry the catalog project to take the
-/// nonstarting, native window route rather than relying on CLI autostart.
+/// One public command against an explicit control directory.
 fn cli(fixture: &I4Fixture, control: &Path, args: &[&str]) -> Result<Output> {
     let mut command = fixture_child_command(&fixture.airkctl);
     let scratch = fixture.root.join("tmp");
@@ -161,22 +161,16 @@ fn cli(fixture: &I4Fixture, control: &Path, args: &[&str]) -> Result<Output> {
         .env_remove("AIRK_MCP_RESPONSE_MODE")
         .arg("--service-runtime-dir")
         .arg(control)
-        .args(["--output", "json"])
-        .args(args);
+        .args(args)
+        .arg("--json");
     let until = Instant::now() + Duration::from_secs(35);
     read_retry::once_until(&command, until).with_context(|| format!("CLI {args:?}"))
 }
 
+/// The `data` of a public command that must succeed.
 fn ok(fixture: &I4Fixture, args: &[&str]) -> Result<Value> {
-    let output = cli(fixture, &fixture.control, args)?;
-    ensure!(
-        output.status.success(),
-        "CLI {args:?} failed ({}): stdout={} stderr={}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    serde_json::from_slice(&output.stdout).with_context(|| format!("decode CLI {args:?}"))
+    common::ctl::data(&cli(fixture, &fixture.control, args)?)
+        .with_context(|| format!("CLI {args:?}"))
 }
 
 fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
@@ -185,33 +179,30 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
     let source_text = source.to_str().context("fixture source path")?;
     let storage_text = storage.to_str().context("fixture storage path")?;
     let absent = owner.join("absent-control");
-    let missing = cli(
-        fixture,
-        &absent,
-        &[
-            "folder",
-            "add",
-            source_text,
-            "--name",
-            NAME,
-            "--storage",
-            storage_text,
-        ],
-    )?;
-    let failure: Value = serde_json::from_slice(&missing.stderr)?;
+    let add = [
+        "folder",
+        "add",
+        source_text,
+        "--name",
+        NAME,
+        "--storage",
+        storage_text,
+    ];
+    let preview_args = [&add[..], &["--preview"]].concat();
+    let missing = cli(fixture, &absent, &preview_args)?;
+    let (exit, _, data) = common::ctl::error(&missing)?;
     ensure!(
-        missing.status.code() == Some(3)
-            && missing.stdout.is_empty()
-            && failure["code"] == "service_unavailable",
+        exit == 3 && data.is_null(),
         "explicit target did not report service absence: {missing:?}"
     );
     let missing_storage = cli(
         fixture,
         &fixture.control,
-        &["folder", "add", source_text, "--name", NAME],
+        &["folder", "add", source_text, "--name", NAME, "--preview"],
     )?;
+    let (exit, error, _) = common::ctl::error(&missing_storage)?;
     ensure!(
-        missing_storage.status.code() == Some(2) && missing_storage.stdout.is_empty(),
+        exit == 2 && error["code"] == "invalid_argument",
         "{missing_storage:?}"
     );
     ensure!(
@@ -227,18 +218,7 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
         "doctor observed a different service: {doctor}"
     );
 
-    let preview = ok(
-        fixture,
-        &[
-            "folder",
-            "add",
-            source_text,
-            "--name",
-            NAME,
-            "--storage",
-            storage_text,
-        ],
-    )?;
+    let preview = ok(fixture, &preview_args)?;
     let draft: IndexSetupDraft = serde_json::from_value(preview["draft"].clone())?;
     draft.validate()?;
     ensure!(
@@ -263,10 +243,13 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
                     .canonicalize()?,
         "preview selected different storage"
     );
-    let draft_path = fixture.root.join("tmp").join("payments-review.json");
-    fs::write(&draft_path, serde_json::to_vec(&preview)?)?;
-    let draft_path = draft_path.to_str().context("fixture review path")?;
-    let observe = || ok(fixture, &["folder", "receipt", "--draft-file", draft_path]);
+    let saved = |preview: &Value| -> Result<Value> {
+        let request = preview["request_id"]
+            .as_str()
+            .context("review request ID")?;
+        Ok(ok(fixture, &["doctor", "--request", request])?["request"].take())
+    };
+    let observe = || saved(&preview);
     let before = observe()?;
     ensure!(
         before.get("receipt") == Some(&Value::Null) && !storage.try_exists()?,
@@ -275,18 +258,7 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
     // Leave this review unapplied and create a new one. A reviewed draft is
     // not approval and must not acquire storage or an outcome when another
     // review for the same original source is later approved.
-    let approved = ok(
-        fixture,
-        &[
-            "folder",
-            "add",
-            source_text,
-            "--name",
-            NAME,
-            "--storage",
-            storage_text,
-        ],
-    )?;
+    let approved = ok(fixture, &preview_args)?;
     let approved_draft: IndexSetupDraft = serde_json::from_value(approved["draft"].clone())?;
     approved_draft.validate()?;
     ensure!(
@@ -297,19 +269,13 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
             && !storage.try_exists()?,
         "a fresh review must leave both the abandoned review and storage untouched"
     );
-    let approved_path = fixture.root.join("tmp").join("payments-approval.json");
-    fs::write(&approved_path, serde_json::to_vec(&approved)?)?;
-    let approved_path = approved_path.to_str().context("fixture approval path")?;
-    let applied = ok(
-        fixture,
-        &["folder", "approve", "--draft-file", approved_path],
-    )?;
+    let request = approved["request_id"]
+        .as_str()
+        .context("approved request ID")?;
+    let applied = ok(fixture, &[&add[..], &["--apply", request]].concat())?;
     let receipt: IndexSetupReceipt = serde_json::from_value(applied["receipt"].clone())?;
     receipt.validate()?;
-    let observed = ok(
-        fixture,
-        &["folder", "receipt", "--draft-file", approved_path],
-    )?;
+    let observed = saved(&approved)?;
     ensure!(
         receipt.stage == SetupStage::Ready
             && receipt.request == approved_draft.request
@@ -321,26 +287,25 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
 
     let index = receipt.index_id;
     let index_text = index.to_string();
-    let project = QueryProjectId::from_identity(receipt.operation_id).to_string();
     let original_job = refresh(service, &index_text, &receipt)?;
     let digest = format!("{:x}", Sha256::digest(WRITER_BYTES));
-    let first = writer_evidence(fixture, &project, index, "submitted_at", &digest)?;
-    let sheet = scoped_search(fixture, &project, index, "bank posts payout", "payments/")?;
-    let sheet_hits = hits(&sheet)?;
+    let first = writer_evidence(fixture, index, "submitted_at", &digest)?;
+    let sheet = scoped_search(fixture, index, "bank posts payout", "payments")?;
     let workbook_hash = format!("{:x}", Sha256::digest(WORKBOOK_BYTES));
     ensure!(
-        matches!(sheet_hits.as_slice(), [hit] if hit.citation.path == WORKBOOK
-            && hit.citation.content_hash == workbook_hash
-            && matches!(&hit.citation.location, DocumentLocation::WorksheetRow { sheet, row: 18 } if sheet == "Payouts")
-            && hit.text.contains("the date the bank posts the payout")),
-        "search did not retain the tracked workbook row: {sheet}"
+        matches!(sheet.results.as_slice(), [hit] if hit.path == WORKBOOK
+            && hit.content_hash.to_string() == workbook_hash
+            && hit.citation.as_ref().is_some_and(|citation| {
+                matches!(&citation.location, DocumentLocation::WorksheetRow { sheet, row: 18 } if sheet == "Payouts")
+            })
+            && hit.text.as_deref().is_some_and(|text| text.contains("the date the bank posts the payout"))),
+        "search did not retain the tracked workbook row: {sheet:?}"
     );
     ensure!(
-        first["publication"]["token"].is_string()
-            && first["publication"]["token"] == sheet["publication"]["token"],
+        first == sheet.revision,
         "writer and workbook are not from the same publication"
     );
-    status(fixture, &project, index, &first)?;
+    status(fixture, index, &first)?;
     agent_refusals(service, index)?;
     owner_positive_control(service, index, &digest)?;
 
@@ -351,12 +316,12 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
     );
     fs::write(source.join(WRITER), updated.as_bytes())?;
     let mut canceled = cancel_rebuild(service, &index_text, &receipt)?;
-    let after_cancel = scoped_search(fixture, &project, index, "posted_at", "exporter/")?;
+    let after_cancel = scoped_search(fixture, index, "posted_at", "exporter")?;
     ensure!(
-        after_cancel["publication"] == first["publication"] && hits(&after_cancel)?.is_empty(),
-        "canceled refresh exposed the new content or changed the publication: {after_cancel}"
+        after_cancel.revision == first && after_cancel.results.is_empty(),
+        "canceled refresh exposed the new content or changed the publication: {after_cancel:?}"
     );
-    canceled["publication_after_cancel"] = after_cancel["publication"].clone();
+    canceled["publication_after_cancel"] = json!(after_cancel.revision);
     let edited_job = refresh(service, &index_text, &receipt)?;
     ensure!(
         canceled["job"]["id"] != json!(edited_job.id),
@@ -367,26 +332,24 @@ fn journey(service: &I4Service, owner: &Path, source: &Path) -> Result<Value> {
         "refresh reused a terminal job"
     );
     let changed_hash = format!("{:x}", Sha256::digest(updated.as_bytes()));
-    let changed = writer_evidence(fixture, &project, index, "posted_at", &changed_hash)?;
+    let changed = writer_evidence(fixture, index, "posted_at", &changed_hash)?;
     ensure!(
-        changed["publication"]["token"] != first["publication"]["token"],
+        changed != first,
         "saved edit did not produce a new publication: {changed}"
     );
-    let retired = scoped_search(fixture, &project, index, "submitted_at", "exporter/")?;
+    let retired = scoped_search(fixture, index, "submitted_at", "exporter")?;
     ensure!(
-        retired["publication"] == changed["publication"]
-            && retired["truncated"] == false
-            && hits(&retired)?.is_empty(),
-        "the old identifier remained in the publication: {retired}"
+        retired.revision == changed && retired.results.is_empty(),
+        "the old identifier remained in the publication: {retired:?}"
     );
-    status(fixture, &project, index, &changed)?;
+    status(fixture, index, &changed)?;
     ensure!(
         fs::read(source.join(WRITER))? == updated.as_bytes()
             && fs::read(source.join(WORKBOOK))? == WORKBOOK_BYTES,
         "reads or indexing modified the fixture sources"
     );
     canceled["recovered_job"] = serde_json::to_value(edited_job)?;
-    canceled["recovered_publication"] = changed["publication"].clone();
+    canceled["recovered_publication"] = json!(changed);
     canceled["original_source"] = json!(source.join(WRITER));
     Ok(canceled)
 }
@@ -416,8 +379,8 @@ fn cancel_rebuild(service: &I4Service, index: &str, receipt: &IndexSetupReceipt)
         .open(Path::new(&receipt.request.registration.data_root).join(".quota-1.4/ledger.lock"))?;
     ledger.try_lock()?;
     let until = Instant::now() + Duration::from_secs(20);
-    let reply = ok(fixture, &["index", "refresh", "--index", index])?;
-    let submitted: JobRecord = serde_json::from_value(reply["job"].clone())?;
+    let reply = ok(fixture, &["index", "refresh", "--in", index])?;
+    let submitted: JobRecord = serde_json::from_value(reply["folders"][0]["job"].clone())?;
     ensure!(
         submitted.kind == JobKind::Index
             && submitted.project == receipt.request.registration.binding,
@@ -537,8 +500,8 @@ fn refresh(service: &I4Service, index: &str, receipt: &IndexSetupReceipt) -> Res
     // Watch before submitting, then use notifications only as wakeups for the
     // native job observation. A notification never counts as publication.
     let mut changes = FixtureChanges::watch(&fixture.control)?;
-    let reply = ok(fixture, &["index", "refresh", "--index", index])?;
-    let submitted: JobRecord = serde_json::from_value(reply["job"].clone())?;
+    let reply = ok(fixture, &["index", "refresh", "--in", index])?;
+    let submitted: JobRecord = serde_json::from_value(reply["folders"][0]["job"].clone())?;
     ensure!(
         submitted.project == receipt.request.registration.binding
             && submitted.kind == JobKind::Index,
@@ -595,128 +558,112 @@ fn selected_result(envelope: &Value, index: IndexId) -> Result<Value> {
     member_body(&combined, member)
 }
 
-fn scoped_search(
-    fixture: &I4Fixture,
-    project: &str,
-    index: IndexId,
-    query: &str,
-    prefix: &str,
-) -> Result<Value> {
-    let read = ok(
-        fixture,
-        &[
-            "--project",
-            project,
-            "search",
-            query,
-            "--mode",
-            "lexical",
-            "--index",
-            &index.to_string(),
-            "--path-prefix",
-            prefix,
-        ],
-    )?;
-    let result = selected_result(&read, index)?;
-    ensure!(
-        result["execution"]["served_mode"] == "lexical",
-        "search mode changed: {result}"
-    );
-    Ok(result)
+/// One complete public search page and the publication it came from.
+#[derive(Debug)]
+struct Page {
+    revision: String,
+    results: Vec<SearchResult>,
 }
 
+fn scoped_search(fixture: &I4Fixture, index: IndexId, query: &str, path: &str) -> Result<Page> {
+    let index_text = index.to_string();
+    let data = ok(
+        fixture,
+        &["search", query, "--in", &index_text, "--path", path],
+    )?;
+    let [member] = data["members"]
+        .as_array()
+        .context("scope members")?
+        .as_slice()
+    else {
+        anyhow::bail!("read escaped its only index: {data}");
+    };
+    ensure!(
+        member["index_id"] == json!(index)
+            && data["coverage"] == "complete"
+            && data["total"]["kind"] == "exact"
+            && data.get("continuation").is_none(),
+        "the read is not one complete page of its folder: {data}"
+    );
+    Ok(Page {
+        revision: member["revision"]
+            .as_str()
+            .context("member publication")?
+            .into(),
+        results: serde_json::from_value(data["results"].clone())?,
+    })
+}
+
+/// The indexed writer names `identifier` in its declaration and in the row it
+/// writes. Returns the publication that holds both.
 fn writer_evidence(
     fixture: &I4Fixture,
-    project: &str,
     index: IndexId,
     identifier: &str,
     digest: &str,
-) -> Result<Value> {
-    let search = scoped_search(fixture, project, index, identifier, "exporter/")?;
-    let preview_hits = hits(&search)?;
+) -> Result<String> {
+    let found = scoped_search(fixture, index, identifier, "exporter")?;
     ensure!(
-        search["truncated"] == true
-            && matches!(preview_hits.as_slice(), [hit] if hit.citation.path == WRITER
-            && hit.citation.content_hash == digest
-            && hit.citation.location == (DocumentLocation::Lines { start: 1, end: 40 })
-            && hit.citation.start_line == 1
-            && hit.citation.end_line == 40
-            && hit.truncated
-            && hit.text.len() == 768
-            && hit.text.lines().nth(8).is_some_and(|line| {
-                line.trim() == format!("pub {identifier}: Submission,")
-            })),
-        "bounded search did not retain the writer declaration and truncation: {search}"
+        !found.results.is_empty()
+            && found.results.iter().all(|hit| {
+                hit.path == WRITER
+                    && hit.content_hash.to_string() == digest
+                    && hit.revision.to_string() == found.revision
+            }),
+        "search did not retain the writer alone: {found:?}"
     );
-
-    let publication = &search["publication"];
-    let revision = publication["token"].as_str().context("search revision")?;
-    // Search stopped at the first occurrence. Read the assignment from the
-    // same indexed publication with the same source hash and a one-line budget.
-    let reply = ok(
-        fixture,
-        &[
-            "--project",
-            project,
-            "read",
-            WRITER,
-            "--start-line",
-            "89",
-            "--end-line",
-            "89",
-            "--max-bytes",
-            "256",
-            "--revision",
-            revision,
-            "--known-hash",
-            digest,
-        ],
-    )?;
-    let line = selected_result(&reply, index)?;
-    let line_hits = hits(&line)?;
-    ensure!(
-        line["read"]["status"] == "content"
-            && line["read"]["requested_path"] == WRITER
-            && line["read"]["resolved_path"] == WRITER
-            && line["read"]["publication"] == *publication
-            && line["publication"] == *publication
-            && line["truncated"] == false
-            && matches!(line_hits.as_slice(), [hit] if hit.citation.path == WRITER
-                && hit.citation.content_hash == digest
-                && hit.citation.location == (DocumentLocation::Lines { start: 89, end: 89 })
-                && hit.citation.start_line == 89
-                && hit.citation.end_line == 89
-                && !hit.truncated
-                && hit.text.trim() == format!("row.push(payout.{identifier}.date().to_string());")),
-        "indexed read did not retain the exact writer assignment: {line}"
-    );
-    Ok(search)
+    let index_text = index.to_string();
+    for (line, text) in [
+        (9, format!("pub {identifier}: Submission,")),
+        (
+            89,
+            format!("row.push(payout.{identifier}.date().to_string());"),
+        ),
+    ] {
+        let span = format!("{line}:{line}");
+        let read = ok(
+            fixture,
+            &["read", WRITER, "--in", &index_text, "--lines", &span],
+        )?;
+        ensure!(
+            read["path"] == WRITER
+                && read["lines"] == json!({"start": line, "end": line})
+                && read["truncated"] == false
+                && read["text"].as_str().map(str::trim) == Some(text.as_str())
+                && read["verification"] == "matched"
+                && read["members"][0]["revision"] == json!(found.revision)
+                && read["citation"]["revision"] == json!(found.revision)
+                && read["citation"]["content_hash"] == digest
+                && serde_json::from_value::<DocumentLocation>(
+                    read["citation"]["location"].clone()
+                )? == (DocumentLocation::Lines {
+                    start: line,
+                    end: line,
+                }),
+            "indexed read did not retain writer line {line}: {read}"
+        );
+    }
+    Ok(found.revision)
 }
 
 fn hits(result: &Value) -> Result<Vec<Hit>> {
     serde_json::from_value(result["hits"].clone()).context("native evidence hits missing")
 }
 
-fn status(fixture: &I4Fixture, project: &str, index: IndexId, search: &Value) -> Result<()> {
+fn status(fixture: &I4Fixture, index: IndexId, revision: &str) -> Result<()> {
     let index_text = index.to_string();
     for args in [
-        [
-            "--project",
-            project,
-            "index",
-            "status",
-            "--index",
-            &index_text,
-        ]
-        .as_slice(),
-        ["doctor", "--index", &index_text].as_slice(),
+        ["index", "status", "--in", &index_text].as_slice(),
+        ["doctor", "--in", &index_text].as_slice(),
     ] {
-        let result = selected_result(&ok(fixture, args)?, index)?;
+        let data = ok(fixture, args)?;
+        let result = &data["folders"][0];
         ensure!(
-            result["index_state"] == "available"
-                && result["files"] == 2
-                && result["publication"]["token"] == search["publication"]["token"],
-            "status did not report the expected two-file publication: {result}"
+            result["index_id"] == json!(index)
+                && result["index_status"]["index_state"] == "available"
+                && result["index_status"]["files"] == 2
+                && result["index_status"]["publication"]["token"] == revision,
+            "status did not report the expected two-file publication: {data}"
         );
     }
     Ok(())

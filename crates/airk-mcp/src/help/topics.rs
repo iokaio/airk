@@ -18,9 +18,9 @@ Ask a question in Help before choosing a project. If the local service is unavai
     Topic {
         id: "cli",
         title: "CLI scope and invocation",
-        text: r#"Use `airk --help` to list public commands or append `--help` to a command for its options. Select the intended folder or index set before requesting evidence.
-Run `airk tools list --output json` for complete tool definitions, or `airk tools help find_code` for one description. Run `airk help` to open release guidance without choosing a project. Use `airk tests`, `airk find`, `airk related` or `airk map` to inspect indexed evidence.
-Ordinary online commands can start an exited service if the installed pair is verified. A saved Stop stays in effect until you start it. Version, service status, lifecycle and offline diagnostics leave a stopped service alone. If you lose a change's reply, check the original request before trying again."#,
+        text: r#"Use `airk --help` to list public commands or append `--help` to a command for its options. Name the folder or group with `--in` when you request evidence.
+Run `airk help --all` for every command and guide. Help needs no folder and no running service. Use `airk overview`, `airk search`, `airk map`, `airk read` and `airk verify` to inspect indexed evidence, and add `--json` for one complete JSON document.
+A read or a change can start an exited service if the installed pair is verified. A saved Stop stays in effect until you start it. Version, status checks and `airk doctor` leave a stopped service alone. If you lose a change's reply, run `airk doctor --request` with its request ID before trying again."#,
     },
     Topic {
         id: "commands",
@@ -38,10 +38,7 @@ The connection offers `find_code`, `related_code`, `airk_help`, `trail_query`, `
         id: "tools",
         title: "MCP tool discovery and arguments",
         text: r#"Check the current client catalog for each tool's inputs. `find_code` locates names and phrases. `related_code` finds evidence near a target or follows a call path. `airk_help` reads release guides. `trail_query` opens the Workbench trail. `read_work` reopens saved references. `read_document` reads indexed documents with their original locations.
-Run `airk tools list` to see additional command-line tools. `airk_list_files` lists indexed paths, `airk_search` finds passages, `airk_context` and `airk_read_file` expand excerpts, and `airk_file_info` explains extraction and source locations.
-`airk_outline`, `airk_symbols` and `airk_code_facts` navigate code. `airk_imports`, `airk_references` and `airk_relationships` find bounded dependency and occurrence evidence. `airk_document_facts` finds structured and prose facts.
-`airk_capabilities` reports supported adapters, and `airk_status` reports index, service and work status. `airk_covering_tests` finds candidate tests, and `airk_session_map` summarizes repository structure.
-Run `airk tools help` with a tool name for its accepted arguments. Long argument files are limited to 64 KiB."#,
+The terminal does not call these tools. Its own commands read the same indexed evidence; run `airk help --all` for the list."#,
     },
     Topic {
         id: "glossary",

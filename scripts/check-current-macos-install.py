@@ -314,6 +314,47 @@ def original_request(stderr, home):
     return path
 
 
+def artifact_contract(version):
+    """The commands and storage of a build, from the table that SuiteBinding.ps1 reads too."""
+    table = json.loads((ROOT / "scripts/artifact-contracts.json").read_text(encoding="utf-8"))["contracts"]
+    return [row for row in table if version_tuple(row["from"]) <= version_tuple(version)][-1]
+
+
+def public_cli(version):
+    return artifact_contract(version)["commands"] == "airk.cli/1"
+
+
+def storage_folders(version, install_id):
+    """The storage folders of one installation below its selected bases."""
+    below = artifact_contract(version)["storage"].replace("{install_id}", install_id)
+    return {"data": below + "data/indexes", "state": below + "state/service",
+            "cache": below + "cache/service", "logs": below + "logs/service"}
+
+
+def expected_locations(version, install_id, program, bases):
+    """The locations that the installation record of this version must name for these bases."""
+    if not artifact_contract(version)["storage"]:
+        return {"program": program, **bases}
+    folders = storage_folders(version, install_id)
+    return {"program": program, **{role: base / folders[role] for role, base in bases.items()}}
+
+
+def user_command(version, *args):
+    """A user command in the form of this version: a build before the public CLI has no `--json`."""
+    return [*args, "--json"] if public_cli(version) else ["--output", "json", *args]
+
+
+def user_data(version, document, *args):
+    """The data of the public reply to this command, or the whole document of an earlier build."""
+    if not public_cli(version):
+        return document
+    command = " ".join(args[:2] if args[0] in ("service", "folder", "group", "index", "job", "mcp", "skills") else args[:1])
+    require(document.get("schema") == "airk.cli/1" and document.get("ok") is True and "error" not in document
+            and document.get("command") == command and isinstance(document.get("data"), dict) and document["data"],
+            f"public command {command!r} did not answer")
+    return document["data"]
+
+
 def require_installation(document, value, own_cli_digest):
     installation = document.get("installation", {})
     require(document.get("version") == value["version"] and document.get("executable_sha256") == own_cli_digest
@@ -340,7 +381,7 @@ def require_health(status, value, uid, image_path, observe_image):
 
 def require_headless_login(response):
     login = response.get("login", {})
-    require(response.get("op") == "login_startup" and login.get("supported") is True
+    require(response.get("op", "login_startup") == "login_startup" and login.get("supported") is True
             and login.get("registered") is False and login.get("detail") is None,
             "headless native login status is enabled/unknown; retained")
     return login
@@ -428,14 +469,20 @@ class Journey:
         self.home, self.uid, self.out, self.commands = home, uid, out, commands
         self.events, self.image_observer, self.clock = events, image_observer, clock
         self.locations = {name: out / name for name in ("program", "data", "state", "cache", "logs")}
+        self.bases = None
         self.pointer = pointer_path(home)
         self.active = None
 
+    def user(self, value, *args, timeout=125):
+        command = [self.locations["program"] / CLI, *user_command(value["version"], *args)]
+        return user_data(value["version"], self.commands.run(command, json_result=True, timeout=timeout), *args)
+
     def cli(self, *args, timeout=125):
+        """The private setup commands, whose form is the same in both versions."""
         return self.commands.run([self.locations["program"] / CLI, "--output", "json", *args], json_result=True, timeout=timeout)
 
     def installed(self, value):
-        ident = require_installation(self.cli("version"), value, value["files"][CLI])
+        ident = require_installation(self.user(value, "version"), value, value["files"][CLI])
         observation = self.cli("service", "setup-receipt")
         require(observation.get("install_id") == ident and observation.get("successful") is True
                 and observation.get("closed") is True, "native canonical setup receipt unverified")
@@ -443,10 +490,13 @@ class Journey:
         require(receipt.get("retired") == [] and receipt.get("leftovers") == [], "native setup retained unexpected predecessors/leftovers")
         record = value["package"].bounded_json(self.locations["program"] / "install-record.json", 65536)
         pointer = value["package"].bounded_json(self.pointer, 4096)
+        locations = self.locations if self.bases is None else expected_locations(
+            value["version"], ident, self.locations["program"], self.bases)
         require(record.get("install_id") == pointer.get("install_id") == ident
                 and pointer.get("record_sha256") == digest(self.locations["program"] / "install-record.json")
-                and record.get("locations") == {key: str(path) for key, path in self.locations.items()},
+                and record.get("locations") == {key: str(path) for key, path in locations.items()},
                 "observed I4 pointer/locations differ from native verified installation")
+        self.locations, self.bases = locations, None
         for name, expected in value["files"].items():
             require(digest(self.locations["program"] / name) == expected, "placed approved payload differs: " + name)
         self.commands.report["installed"].append({"version": value["version"], "pointer": pointer,
@@ -455,14 +505,19 @@ class Journey:
         return observation
 
     def health(self, value):
-        return require_health(self.cli("service", "status"), value, self.uid,
+        return require_health(self.user(value, "service", "status"), value, self.uid,
                               self.locations["program"] / IMAGE, self.image_observer)
 
     def install(self, value, previous_health=None):
         deadline = self.clock() + 600
         context = self.events(pid=previous_health["process_id"]) if previous_health else contextlib.nullcontext()
+        # A build whose storage lies elsewhere takes new bases. The earlier folders stay where they are.
+        if self.active is None or artifact_contract(self.active["version"])["storage"] != artifact_contract(value["version"])["storage"]:
+            self.bases = {role: (self.out / "storage" / value["version"] / role if self.active else self.locations[role])
+                          for role in ("data", "state", "cache", "logs")}
         with context as predecessor:
-            result = self.commands.run(wrapper_command(value, self.locations), timeout=600)
+            result = self.commands.run(wrapper_command(
+                value, {"program": self.locations["program"], **(self.bases or self.locations)}), timeout=600)
             if predecessor is not None:
                 predecessor.wait(deadline)
         setup = setup_result(result.stdout)
@@ -472,7 +527,7 @@ class Journey:
         health = self.health(value)
         if previous_health is not None:
             require(health["instance"] != previous_health["instance"], "upgrade reused prior service incarnation")
-        login = self.cli("service", "login", "status")
+        login = self.user(value, "service", *(("settings",) if public_cli(value["version"]) else ("login", "status")))
         require_headless_login(login)
         self.commands.report["login_observations"].append(login)
         original = original_request(result.stderr, self.home)
@@ -492,7 +547,7 @@ class Journey:
         health = self.health(value)
         deadline = self.clock() + 125
         with self.events(pid=health["process_id"]) as observer:
-            result = self.cli("service", "stop", timeout=deadline - self.clock())
+            result = self.user(value, "service", "stop", timeout=deadline - self.clock())
             record = result.get("record", {})
             require(record.get("request", {}).get("expected_instance") == health["instance"]
                     and record.get("request", {}).get("action") == "stop"
@@ -500,9 +555,9 @@ class Journey:
                     and result.get("service_instance") == health["instance"]
                     and result.get("process_id") == health["process_id"], "native Stop receipt identity differs")
             observer.wait(deadline)
-        require(self.cli("service", "status").get("service", {}).get("state") == "not_running",
+        require(self.user(value, "service", "status").get("service", {}).get("state") == "not_running",
                 "saved Stop did not leave service stopped")
-        self.cli("service", "start")
+        self.user(value, "service", "start")
         restarted = self.health(value)
         require(restarted["instance"] != health["instance"], "explicit Start reused prior incarnation")
         self.commands.report["lifecycle"] = {"stop": result, "exact_process_exit_event": True,
@@ -592,7 +647,7 @@ def main(argv=None):
               "harness_sha256": digest(Path(__file__)), "consumed_helper_sha256": {str(path.relative_to(ROOT)): digest(path)
                   for path in [ROOT / "scripts" / name for name in ("package-native.py", "sign-native.py", "package-standalone-macos.py", "package-standalone-linux.py", "build-service-runtime.py", "split_receipts.py", "signing-identity.json", "check-macos-direct-runtime.py")]
                   + [ROOT / "installers/macos/Install AIRK.command.in", ROOT / "installers/macos/README.txt.in",
-                     ROOT / "installers/unix-finish.sh.in"]}, "identity": {"uid": uid, "console_uid": uid, "home": str(home)},
+                     ROOT / "installers/unix-finish.sh.in", ROOT / "scripts/artifact-contracts.json"]}, "identity": {"uid": uid, "console_uid": uid, "home": str(home)},
               "commands": [], "mounts": [], "installed": [], "login_observations": [], "recovery": [],
               "upgrade_exercised": False, "release_qualified": False,
               "scope": "actual headless I4 DMG install, successful original-operation reconciliation, native lifecycle and keep-data removal; no consent, model/read transport, interrupted recovery or other platform claim"}
@@ -609,7 +664,8 @@ def main(argv=None):
         report["inputs"] = [{"version": value["version"], "source": value["source"], "hashes": value["input_hashes"]} for value in candidates]
         for value in candidates:
             if value is candidates[0]:
-                discovery = commands.run([value["runtime"] / CLI, "--output", "json", "version"], json_result=True)
+                discovery = user_data(value["version"], commands.run(
+                    [value["runtime"] / CLI, *user_command(value["version"], "version")], json_result=True), "version")
                 require(discovery.get("installation", {}).get("state") == "not_found", "native occupied/unverified installation preserved")
             mount_candidate(value, out, commands)
         source = out / "original-source.txt"; source.write_bytes(b"Read-only original source; preserve through current Mac I4 journey.\n")
@@ -618,17 +674,21 @@ def main(argv=None):
         commands.retain()
         journey = Journey(home, uid, out, commands)
         prior = None
-        data_hash = None
+        sentinels = {}
         for value in candidates:
             prior = journey.install(value, previous_health=prior)
+            for path, expected in sentinels.items():
+                data_sentinel(path, expected)
             sentinel = journey.locations["data"] / "original-data.txt"
-            data_hash = data_sentinel(sentinel, data_hash)
-            report["data_sentinel"] = {"path": str(sentinel), "sha256": data_hash}
+            if sentinel not in sentinels:
+                sentinels[sentinel] = data_sentinel(sentinel)
+            report["data_sentinels"] = {str(path): expected for path, expected in sentinels.items()}
             commands.retain()
         report["upgrade_exercised"] = previous is not None
         journey.lifecycle(current)
         journey.remove(current)
-        require(digest(source) == original_source_hash and digest(sentinel) == data_hash, "source/kept data preservation failed")
+        require(digest(source) == original_source_hash
+                and all(digest(path) == expected for path, expected in sentinels.items()), "source/kept data preservation failed")
         after = snapshot([Path(path) for path in preserved])
         for path, before in preserved.items():
             if path == str(home / "Library/Application Support/AIRK"):

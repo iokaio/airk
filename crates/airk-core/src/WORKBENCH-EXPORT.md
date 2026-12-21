@@ -54,4 +54,4 @@ not modify admission for reads or mutations. Browser requests use the
 existing same-user, Host, Origin and credential gates. Editor saves and
 clipboard writes remain explicit UI actions.
 
-[Native read contract](combined_reads/CONTRACT.md) · [Workbench CLI](../../airkctl/src/cli/workbench/README.md)
+[Native read contract](combined_reads/CONTRACT.md) · [Workbench CLI](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/README.md)

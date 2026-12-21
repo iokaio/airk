@@ -7,6 +7,9 @@ use serde_json::Value;
 use std::fs;
 mod common;
 
+/// A well-formed folder ID. No service answers, so nothing resolves it.
+const FOLDER: &str = "idx_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 #[test]
 fn cli_service_refusal_preserves_locked_legacy_storage() -> Result<()> {
     let root = tempfile::tempdir()?;
@@ -26,44 +29,38 @@ fn cli_service_refusal_preserves_locked_legacy_storage() -> Result<()> {
     let before = fs::read(store.directory().join("current-owner.json"))?;
     // Backtrace environment/exit coverage lives in airkctl/tests/error_outcomes.rs,
     // where the actual executable receives the environment in a child process.
-    for arguments in [
-        vec!["index", "status"],
-        vec!["index"],
-        vec!["outline", "fixture.txt"],
-    ] {
-        let output = common::ctl::Ctl::new()
+    let run = |arguments: &[&str]| {
+        common::ctl::Ctl::new()
             .without_installation()
             .arg("--service-runtime-dir")
             .arg(data.path().join("missing-runtime"))
-            .arg("--root")
-            .arg(root.path())
-            .arg("--data-dir")
-            .arg(data.path())
-            .args(&arguments)
-            .env("AIRK_ERROR_FORMAT", "json")
-            .output()?;
-        // airk's I2 error line (contracts §3.4): a missing service is class
-        // `service_missing`, exit 3, retryable; it starts and opens nothing.
-        assert_eq!(output.status.code(), Some(3), "{arguments:?}: {output:?}");
-        assert!(output.stdout.is_empty());
-        let outcome: Value = serde_json::from_slice(&output.stderr)?;
-        assert_eq!(outcome["airkctl_error"], 1);
+            .args(arguments)
+            .args(["--in", FOLDER])
+            .output()
+    };
+    let refused = |arguments: &[&str]| -> Result<()> {
+        let output = run(&[arguments, &["--json"]].concat())?;
+        let (exit, error, data) = common::ctl::error(&output)?;
+        // A missing service is exit 3 and retryable; airk starts and opens
+        // nothing to answer.
+        assert_eq!(exit, 3, "{arguments:?}: {output:?}");
+        assert!(data.is_null(), "{arguments:?}: {data}");
         assert_eq!(
-            outcome["class"], "service_missing",
-            "{arguments:?}: {outcome}"
+            error["code"], "service_unavailable",
+            "{arguments:?}: {error}"
         );
-        assert_eq!(
-            outcome["code"], "service_unavailable",
-            "{arguments:?}: {outcome}"
-        );
-        assert_eq!(outcome["retryable"], true);
-        assert!(outcome["message"].as_str().unwrap().contains("not running"));
-        assert!(
-            !outcome["message"]
-                .as_str()
-                .unwrap()
-                .contains("stack backtrace")
-        );
+        assert_eq!(error["retryable"], true);
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("not running"), "{message}");
+        assert!(!message.contains("stack backtrace"), "{message}");
+        Ok(())
+    };
+    for arguments in [
+        &["index", "status"][..],
+        &["index", "refresh"],
+        &["read", "fixture.txt", "--lines", "1:1"],
+    ] {
+        refused(arguments)?;
     }
     assert_eq!(
         fs::read(store.directory().join("current-owner.json"))?,
@@ -77,35 +74,12 @@ fn cli_service_refusal_preserves_locked_legacy_storage() -> Result<()> {
         store.directory().join("current-owner.json"),
         "invalid owner",
     )?;
-    let output = common::ctl::Ctl::new()
-        .without_installation()
-        .arg("--service-runtime-dir")
-        .arg(data.path().join("missing-runtime"))
-        .arg("--root")
-        .arg(root.path())
-        .arg("--data-dir")
-        .arg(data.path())
-        .args(["index", "status"])
-        .env("AIRK_ERROR_FORMAT", "json")
-        .output()?;
     // airk never opens project storage, so an invalid owner file cannot
     // become a busy or storage result: the answer is the missing service.
-    assert_eq!(output.status.code(), Some(3), "invalid owner: {output:?}");
-    let outcome: Value = serde_json::from_slice(&output.stderr)?;
-    assert_eq!(outcome["class"], "service_missing");
-    assert_eq!(outcome["code"], "service_unavailable");
-    let output = common::ctl::Ctl::new()
-        .without_installation()
-        .arg("--service-runtime-dir")
-        .arg(data.path().join("missing-runtime"))
-        .arg("--root")
-        .arg(root.path())
-        .arg("--data-dir")
-        .arg(data.path())
-        .args(["index", "status"])
-        .env_remove("AIRK_ERROR_FORMAT")
-        .output()?;
+    refused(&["index", "status"])?;
+    let output = run(&["index", "status"])?;
     assert_eq!(output.status.code(), Some(3), "text refusal: {output:?}");
+    assert!(output.stdout.is_empty(), "text refusal: {output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).starts_with("airk: "));
     Ok(())
 }

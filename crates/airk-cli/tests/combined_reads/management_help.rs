@@ -56,12 +56,16 @@ async fn loopback_help_refuses_explicit_scope_and_ignores_connection_defaults() 
 
     let index = fixture.indexes[0].to_string();
     let folder = &fixture.registrations[0].root;
-    let (code, _, stderr) = airkctl_full(
-        &fixture,
-        &["scope", "default", "--workspace", folder, "--index", &index],
-    )
-    .await?;
-    ensure!(code == 0, "scope default failed: {stderr}");
+    let default = [
+        "group",
+        "default",
+        "--workspace",
+        folder,
+        "--in",
+        &index,
+        "--json",
+    ];
+    common::ctl::data(&public(&fixture, &default).await?)?;
     let installation = fixture
         .isolated_i4
         .as_ref()
@@ -96,49 +100,39 @@ async fn loopback_help_refuses_explicit_scope_and_ignores_connection_defaults() 
     Ok(())
 }
 
-fn guide_cli(client: &Path, control: &Path, cwd: &Path) -> Command {
-    let mut cli = fixture_child_command(client);
-    cli.creation_flags(0x0800_0000)
+/// The bundled Help document of `airk help`, read from `cwd` without a
+/// service.
+fn guide_cli(client: &Path, cwd: &Path, topic: &[&str]) -> Result<Value> {
+    let mut command = fixture_child_command(client);
+    command
+        .creation_flags(0x0800_0000)
         .current_dir(cwd)
-        .arg("--service-runtime-dir")
-        .arg(control)
-        .args(["help", "--output", "json"]);
-    cli
+        .arg("help")
+        .args(topic)
+        .arg("--json");
+    let output = command.output()?;
+    // A child process has no `Ctl` that compares the command name.
+    common::ctl::answers(&command.get_args().collect::<Vec<_>>(), &output)?;
+    common::ctl::data(&output).with_context(|| format!("airk help in {}", cwd.display()))
 }
 
-fn assert_project_free_cli_help(client: &Path, control: &Path, cwd: &Path) -> Result<()> {
-    for (args, topic) in [
-        (&[][..], "overview"),
-        (&[NO_PROJECT_GUIDE][..], NO_PROJECT_GUIDE),
+fn assert_project_free_cli_help(client: &Path, cwd: &Path) -> Result<()> {
+    let guide = guide_cli(client, cwd, &[])?;
+    assert_eq!(guide["topic"], "overview");
+    assert!(guide.get("read_scope").is_none(), "{guide}");
+    let listed = guide_cli(client, cwd, &["--all"])?;
+    let topics = listed["topics"].as_array().context("missing topic list")?;
+    assert!(topics.iter().any(|entry| entry["id"] == NO_PROJECT_GUIDE));
+
+    let guide = guide_cli(client, cwd, &[NO_PROJECT_GUIDE])?;
+    assert_eq!(guide["topic"], NO_PROJECT_GUIDE);
+    assert!(guide.get("read_scope").is_none(), "{guide}");
+    let text = guide["content"].as_str().context("missing guide text")?;
+    for expected in [
+        "### Find a guide before setup",
+        "The cited guide opens while no workspace is selected.",
     ] {
-        let output = guide_cli(client, control, cwd).args(args).output()?;
-        ensure!(
-            output.status.success(),
-            "airk help in {}: {output:?}",
-            cwd.display()
-        );
-        let envelope: Value = serde_json::from_slice(&output.stdout)?;
-        let guide = contents(&envelope)?;
-        assert_eq!(guide["topic"], topic);
-        assert!(guide.get("read_scope").is_none(), "{guide}");
-        if args.is_empty() {
-            let topics = guide["topics"].as_array().context("missing topic list")?;
-            assert!(topics.iter().any(|entry| entry["id"] == "topics"));
-            let documents = guide["documents"]
-                .as_array()
-                .context("missing guide list")?;
-            assert!(documents.iter().any(|id| id == NO_PROJECT_GUIDE));
-        } else {
-            let text = guide["content"].as_str().context("missing guide text")?;
-            assert!(
-                text.lines()
-                    .any(|line| line == "### Find a guide before setup")
-            );
-            assert!(
-                text.lines()
-                    .any(|line| line == "The cited guide opens while no workspace is selected.")
-            );
-        }
+        assert!(text.lines().any(|line| line == expected), "{expected}");
     }
     Ok(())
 }
@@ -152,29 +146,7 @@ async fn top_level_help_stays_project_free_inside_an_indexed_folder() -> Result<
         .as_ref()
         .context("private I4 installation")?;
     let root = Path::new(&fixture.registrations[0].root).join("api");
-    assert_project_free_cli_help(&installation.airkctl, &fixture.control, &root)?;
-
-    let index = fixture.indexes[0].to_string();
-    let project = fixture.projects[0].to_string();
-    for (flag, value) in [
-        ("--index", index.as_str()),
-        ("--set", project.as_str()),
-        ("--project", project.as_str()),
-        ("--root", "."),
-    ] {
-        let output = guide_cli(&installation.airkctl, &fixture.control, &root)
-            .args([NO_PROJECT_GUIDE, flag, value])
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "admitted Help selection {flag}: {output:?}"
-        );
-        assert_eq!(
-            contents(&serde_json::from_slice(&output.stdout)?)?["topic"],
-            NO_PROJECT_GUIDE
-        );
-    }
-    Ok(())
+    assert_project_free_cli_help(&installation.airkctl, &root)
 }
 
 async fn exchange(
@@ -294,13 +266,10 @@ async fn compare(
     service: &I4Service,
     host: &str,
     cookie: &str,
-    i2: &mut AgentParitySession,
     mcp: (&mut http::HttpMcpSession, &str),
     id: i64,
     args: &Value,
 ) -> Result<Value> {
-    let installation = service.installation();
-    let args_json = args.to_string();
     let native = service.request(serde_json::from_value(json!({"tools_call":{
         "tool": TOOL, "arguments": args, "selection": "unselected",
         "response_mode": "terse", "usage_client": "unknown"
@@ -308,70 +277,6 @@ async fn compare(
     let ControlResponse::ToolResult { result: expected } = native else {
         bail!("Native Help refused: {}", serde_json::to_string(&native)?)
     };
-    let exit = i32::from(expected["isError"] == true);
-    let cli_args: &[&str] = if args == &json!({}) {
-        &["help", "--output", "json"]
-    } else if args == &json!({"topic":NO_PROJECT_GUIDE}) {
-        &["help", NO_PROJECT_GUIDE, "--output", "json"]
-    } else {
-        &[
-            "tools", "call", TOOL, "--args", &args_json, "--output", "json",
-        ]
-    };
-    let i2_reply = i2.call(json!({"invoke":{"argv":cli_args,"deadline_ms":15000}}))?;
-    ensure!(
-        i2_reply["status"] == "invoked" && i2_reply["exit_code"] == exit,
-        "I2 Help invocation: {i2_reply}"
-    );
-    let editor: Value = serde_json::from_str(
-        i2_reply["stdout"]
-            .as_str()
-            .context("I2 Help stdout missing")?,
-    )?;
-    assert_eq!(editor, expected, "I2 Help result for {args}");
-
-    let cli = fixture_child_command(&installation.airkctl)
-        .creation_flags(0x0800_0000)
-        .current_dir(&installation.root)
-        .arg("--service-runtime-dir")
-        .arg(&installation.control)
-        .args(cli_args)
-        .output()?;
-    ensure!(
-        cli.status.code() == Some(exit),
-        "CLI Help invocation: {cli:?}"
-    );
-    let cli_output: Value = serde_json::from_slice(&cli.stdout)?;
-    let cli_error = String::from_utf8(cli.stderr)?;
-    assert_eq!(cli_output, expected, "CLI Help result for {args}");
-
-    let remaining_stderr = if exit == 0 {
-        assert!(
-            i2_reply["error"].is_null(),
-            "successful I2 Help has an error"
-        );
-        cli_error.as_str()
-    } else {
-        let (rest, line) = cli_error
-            .trim_end_matches('\n')
-            .rsplit_once('\n')
-            .map_or(("", cli_error.trim_end_matches('\n')), |(rest, line)| {
-                (&cli_error[..=rest.len()], line)
-            });
-        let error: Value = serde_json::from_str(line)?;
-        assert_eq!(
-            i2_reply["error"], error,
-            "I2 error must carry the exact CLI error line"
-        );
-        rest
-    };
-    assert_eq!(
-        remaining_stderr,
-        i2_reply["stderr"]
-            .as_str()
-            .context("I2 Help stderr missing")?
-    );
-
     let (status, _, payload) = exchange(
         host,
         "POST",
@@ -425,18 +330,15 @@ async fn compare(
     );
     println!(
         "{}",
-        json!({"arguments":args,"native":expected,"cli":{"output":cli_output,"exit":exit,"stderr":cli_error},"i2":i2_reply,"i3":browser,"mcp":public,"mcp_protocol":protocol})
+        json!({"arguments":args,"native":expected,"i3":browser,"mcp":public,"mcp_protocol":protocol})
     );
     Ok(expected_body)
 }
 
 fn assert_project_free_command_catalog(reply: &Value) -> Result<()> {
-    // The reviewed T04c roster had 150 paths, including the root. T05b
-    // retires service setup and C6 removes model-catalog.
-    const PUBLIC_PATHS: u64 = 150 - 2;
-    const PAGE_LINES: u64 = PUBLIC_PATHS + 2;
-    assert_bounded_help_page(reply, 1, PAGE_LINES, PAGE_LINES, None)?;
     let contents = reply["content"].as_str().context("command list")?;
+    let total = contents.lines().count() as u64;
+    assert_bounded_help_page(reply, 1, total, total, None)?;
     let mut lines = contents.lines();
     ensure!(
         lines.next().is_some_and(|line| !line.is_empty()),
@@ -444,30 +346,39 @@ fn assert_project_free_command_catalog(reply: &Value) -> Result<()> {
     );
     assert_eq!(lines.next(), Some(""));
     let commands: Vec<_> = lines.collect();
-    assert_eq!(commands.len() as u64, PUBLIC_PATHS);
     assert!(commands.windows(2).all(|pair| pair[0] < pair[1]));
     for expected in [
         "airk",
         "airk doctor",
         "airk folder add",
-        "airk folder approve",
+        "airk group default",
         "airk help",
+        "airk index refresh",
         "airk open",
-        "airk scope default",
+        "airk read",
+        "airk search",
         "airk service",
-        "airk service setup-receipt",
         "airk service start",
         "airk service status",
         "airk service stop",
-        "airk tools help",
     ] {
         assert!(commands.contains(&expected), "missing command {expected}");
     }
-    assert!(!commands.iter().any(|path| {
-        *path == "airk model-catalog"
-            || *path == "airk service setup"
-            || path.starts_with("airk service setup ")
-    }));
+    for retired in [
+        "airk folder approve",
+        "airk library",
+        "airk model-catalog",
+        "airk scope",
+        "airk service setup",
+        "airk tools",
+    ] {
+        assert!(
+            !commands
+                .iter()
+                .any(|path| *path == retired || path.starts_with(&format!("{retired} "))),
+            "retired command {retired} is listed"
+        );
+    }
     Ok(())
 }
 
@@ -521,32 +432,7 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
     let service = fixture.start()?;
     let reads = common::block_on(async {
         let installation = service.installation();
-        assert_project_free_cli_help(
-            &installation.airkctl,
-            &installation.control,
-            &installation.root,
-        )?;
-        for (flag, value) in [("--index", UNKNOWN_INDEX), ("--root", ".")] {
-            let output = guide_cli(
-                &installation.airkctl,
-                &installation.control,
-                &installation.root,
-            )
-            .args([flag, value])
-            .output()?;
-            assert_eq!(output.status.code(), Some(1), "{output:?}");
-            assert!(output.stdout.is_empty(), "{output:?}");
-            let error: Value = serde_json::from_slice(&output.stderr)?;
-            assert_eq!(error["airkctl_error"], 1, "{error}");
-            assert_eq!(error["class"], "refused", "{error}");
-            assert_eq!(error["code"], "scoped_read_unavailable", "{error}");
-            assert_eq!(error["retryable"], false, "{error}");
-            let message = error["message"]
-                .as_str()
-                .context("missing scope refusal message")?;
-            assert!(message.contains(&format!("{flag} {value:?}")), "{error}");
-            assert!(message.contains("without selection flags"), "{error}");
-        }
+        assert_project_free_cli_help(&installation.airkctl, &installation.root)?;
         let ControlResponse::HttpEndpoint {
             endpoint: Some(endpoint),
             ..
@@ -607,7 +493,6 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
             .into_iter()
             .collect()
         );
-        let mut i2 = AgentParitySession::start_at(&installation.control)?;
         let fixture: Value = serde_json::from_str(include_str!(
             "../../../../fixtures/split/workbench_help/no-project.json"
         ))?;
@@ -703,7 +588,7 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
         }
         cases.extend([
             json!({"command":"service status"}),
-            json!({"command":"airk tools call"}),
+            json!({"command":"airk folder add"}),
             json!({"tool":"find_code","max_bytes":32768}),
             json!({"tool":"related_code","max_bytes":32768}),
             json!({"tool":"airk_help","max_bytes":32768}),
@@ -727,7 +612,6 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                 &service,
                 &host,
                 &cookie,
-                &mut i2,
                 (&mut mcp, protocol),
                 request_id,
                 args,
@@ -772,7 +656,6 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                         &service,
                         &host,
                         &cookie,
-                        &mut i2,
                         (&mut mcp, protocol),
                         request_id,
                         &json!({"tool":name,"max_bytes":args["max_bytes"],"start_line":next_line}),
@@ -838,33 +721,34 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                     "Usage: airk ",
                     1,
                 );
-                let first_page = body["content"].as_str().context("first root Help page")?;
-                ensure!(!first_page.is_empty(), "first root CLI Help page was empty");
-                let first_end = first_page.split('\n').count() as u64;
-                let second_start = first_end + 1;
-                let last = compare(
-                    &service,
-                    &host,
-                    &cookie,
-                    &mut i2,
-                    (&mut mcp, protocol),
-                    request_id,
-                    &json!({"command":"airk","max_bytes":4096,"start_line":second_start}),
-                )
-                .await?;
-                request_id += 1;
-                let last_page = last["content"].as_str().context("last root Help page")?;
-                ensure!(!last_page.is_empty(), "last root CLI Help page was empty");
-                let total = first_end + last_page.split('\n').count() as u64;
-                assert_bounded_help_page(&body, 1, first_end, total, Some(second_start))?;
-                assert_bounded_help_page(&last, second_start, total, total, None)?;
                 // The embedded Help uses a fixed width. Compare all words in order
-                // and check the page bounds separately against their displayed lines.
+                // and check each page's bounds against its displayed lines.
+                let total = body["total_lines"].as_u64().context("root Help length")?;
+                let mut page = body;
+                let mut start = 1;
+                let mut words = Vec::new();
+                loop {
+                    let text = page["content"].as_str().context("root Help page")?;
+                    ensure!(!text.is_empty(), "a root CLI Help page was empty");
+                    words.extend(text.split_whitespace().map(str::to_owned));
+                    let end = start + text.split('\n').count() as u64 - 1;
+                    let next = (end < total).then_some(end + 1);
+                    assert_bounded_help_page(&page, start, end, total, next)?;
+                    let Some(next) = next else { break };
+                    page = compare(
+                        &service,
+                        &host,
+                        &cookie,
+                        (&mut mcp, protocol),
+                        request_id,
+                        &json!({"command":"airk","max_bytes":4096,"start_line":next}),
+                    )
+                    .await?;
+                    request_id += 1;
+                    start = next;
+                }
                 assert!(
-                    first_page
-                        .split_whitespace()
-                        .chain(last_page.split_whitespace())
-                        .eq(cli_help.split_whitespace()),
+                    words.iter().eq(cli_help.split_whitespace()),
                     "paged Help differs from native airk --help"
                 );
             }

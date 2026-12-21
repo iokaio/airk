@@ -46,6 +46,8 @@ const SOURCES: &[(&str, &str, &[&str])] = &[
 fn capture_graphical_role_boards() -> Result<()> {
     let requested = std::env::var("AIRK_UI_REVIEW_BOARDS").unwrap_or_default();
     let boards: Vec<_> = requested.split(',').filter(|id| !id.is_empty()).collect();
+    // Board 11 reviewed a recorded `airk case run`, which AIRK no longer has.
+    ensure!(!boards.contains(&"11"), "board 11 has no recorded run");
     // Each live indexing journey changes the service catalog. Keep the other
     // project's recording grant on its own stable service and publication.
     for publishing in ["04", "07"] {
@@ -119,13 +121,8 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
         _ => source,
     };
     let node = std::env::var_os("AIRK_TEST_UI_NODE").context("select review Node")?;
-    let console = std::env::var_os("AIRK_UI_REVIEW_CONSOLE").is_some();
-    let client = std::env::var_os(if console {
-        "AIRK_TEST_I4_AIRKCTL"
-    } else {
-        "AIRK_TEST_WB_SCOPE_HOST_IMAGE"
-    })
-    .context("select the matched worktree client image")?;
+    let client = std::env::var_os("AIRK_TEST_WB_SCOPE_HOST_IMAGE")
+        .context("select the matched worktree client image")?;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut install =
         I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
@@ -184,107 +181,6 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
     let service = install.start()?;
     let result = (|| -> Result<()> {
         let installed = service.installation();
-        let case = if boards.is_empty() || boards.split(',').any(|board| board == "11") {
-            Some(common::block_on(super::ui_case::witness(
-                &fixture,
-                installed,
-                &repo,
-                projects[0].0,
-                console,
-            ))?)
-        } else {
-            None
-        };
-        if console {
-            let folders = [1, 3]
-                .map(|n| Path::new(&fixture.registrations[slot(n)].root).canonicalize())
-                .into_iter()
-                .collect::<std::io::Result<Vec<_>>>()?;
-            fs::write(
-                installed.root.join("console-role-folders.json"),
-                serde_json::to_vec(&folders)?,
-            )?;
-            if boards == "07" {
-                let python = PathBuf::from(
-                    std::env::var_os("AIRK_TEST_UI_PYTHON")
-                        .context("select the test interpreter")?,
-                )
-                .canonicalize()?;
-                ensure!(
-                    python
-                        .file_name()
-                        .is_some_and(|n| n.eq_ignore_ascii_case("python.exe")),
-                    "expected the test interpreter"
-                );
-                let digest = airk_cli::runtime_pair::digest_file(&python)?;
-                fs::write(
-                    installed.root.join("console-test-python.json"),
-                    serde_json::to_vec(&(python, digest))?,
-                )?;
-            }
-            let payout = |board: &str| matches!(board, "04" | "05" | "06" | "07" | "T03");
-            let mut published = Vec::new();
-            if boards.is_empty() || boards.split(',').any(|board| !payout(board)) {
-                published.extend([
-                    (0, "export-contract.docx"),
-                    (1, "src/docx_writer.rs"),
-                    (2, "fixtures/two-scene.fixture.json"),
-                ]);
-            }
-            if boards.is_empty() || boards.split(',').any(payout) {
-                published.extend([(3, "src/csv.rs"), (4, "tests/payout.rs")]);
-                if !unpublished_payments {
-                    published.push((5, "Payments.xlsx"));
-                }
-            }
-            // Read every expected publication before entering its project. Board 04
-            // deliberately keeps Payments unavailable until ordinary index management.
-            for (n, file) in published {
-                let info = common::block_on(workbench_cli(
-                    &fixture,
-                    Some(&fixture.indexes[slot(n)].to_string()),
-                    "airk_file_info",
-                    &json!({ "path": file }),
-                ))?;
-                let member = if info["schema"] == "airk.combined-read/1" {
-                    member_body(&info, &info["members"][0])?
-                } else {
-                    info
-                };
-                let body = member
-                    .get("content")
-                    .filter(|row| row.is_object())
-                    .unwrap_or(&member);
-                ensure!(
-                    body.pointer("/read/publication/token")
-                        .or(body.pointer("/publication/token"))
-                        .is_some_and(Value::is_string),
-                    "expected the indexed fixture file and its publication"
-                );
-            }
-            let status = fixture_child_command("python")
-                .creation_flags(0x0800_0000)
-                .current_dir(&repo)
-                .args(["-B", "scripts/ui-review/console_boards.py"])
-                .arg(&installed.airkctl)
-                .arg(&installed.control)
-                .arg(fixture.owner.path())
-                .arg(boards)
-                .env("AIRK_UI_REVIEW_CASE", serde_json::to_string(&case)?)
-                .env("AIRK_UI_REVIEW_CONSOLE_OBSERVER", std::env::current_exe()?)
-                .env(
-                    "AIRK_UI_REVIEW_EXPORTER_REGISTRATION",
-                    fixture.registrations[slot(3)].binding.to_string(),
-                )
-                .args((0..SOURCES.len()).map(|source| &fixture.registrations[slot(source)].root))
-                .args((0..SOURCES.len()).map(|source| fixture.indexes[slot(source)].to_string()))
-                .status()?;
-            ensure!(
-                status.success(),
-                "Console role capture failed with {status}"
-            );
-            return Ok(());
-        }
         if std::env::var_os("AIRK_TEST_UI_EDITOR_BOARDS").is_some() {
             let mut command = fixture_child_command(&node);
             command
@@ -300,7 +196,6 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
                 .env("AIRK_TEST_WB_SCOPE_HOST_IMAGE", &installed.airkctl)
                 .env("AIRK_TEST_UI_EDITOR_OWNER_SOURCE", &client)
                 .env("AIRK_UI_REVIEW_BOARDS", boards)
-                .env("AIRK_UI_REVIEW_CASE", serde_json::to_string(&case)?)
                 .env(
                     "AIRK_UI_REVIEW_UNPUBLISHED",
                     if unpublished_payments { "1" } else { "0" },
@@ -371,7 +266,6 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
             .arg(fixture.owner.path())
             .arg(installed.control.parent().context("fixture install")?)
             .env("AIRK_UI_REVIEW_BOARDS", boards)
-            .env("AIRK_UI_REVIEW_CASE", serde_json::to_string(&case)?)
             .env("AIRK_UI_REVIEW_ENTRY", entry)
             .status()?;
         ensure!(status.success(), "Role capture failed with {status}");

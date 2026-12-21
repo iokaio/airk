@@ -44,31 +44,6 @@ pub fn platform_signature(
     airk_ipc::portable::verify_signature(signing, executables)
 }
 
-pub(crate) fn write_shortcut(
-    installation: &Verified,
-    output: &mut dyn std::io::Write,
-) -> std::io::Result<()> {
-    use airk_ipc::install_shortcut::{self, Observation};
-    writeln!(output, "CLI: {}", installation.airkctl.display())?;
-    match install_shortcut::observe(installation) {
-        Ok(Observation::Selected(selected)) => {
-            writeln!(
-                output,
-                "Shortcut: {} ({})",
-                selected.alias,
-                selected.launcher_path.display()
-            )?;
-            writeln!(
-                output,
-                "Use the shortcut's full path or put its directory before conflicting commands on PATH."
-            )
-        }
-        Ok(Observation::None) => writeln!(output, "Shortcut: none"),
-        Ok(Observation::NoReceipt) => writeln!(output, "Shortcut: no recorded selection"),
-        Err(error) => writeln!(output, "Shortcut verification failed: {error:#}"),
-    }
-}
-
 /// This user's installation by its metadata alone, for a command that only
 /// asks the running service. Nothing here can become a [`Verified`].
 pub(crate) fn recorded() -> RecordedDiscovery {

@@ -6,7 +6,6 @@ mod source_runtime;
 use serde_json::{Value, json};
 use std::{
     fs,
-    process::Command,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -14,53 +13,11 @@ use std::{
 struct Session {
     transport: Mutex<common::http::HttpMcpSession>,
     _service: Arc<common::Service>,
-    /// The session's response mode, so a CLI fallback reads alike.
-    mode: Option<String>,
 }
-fn cli_call(
-    root: &std::path::Path,
-    data: &std::path::Path,
-    collection: &str,
-    args: &[&str],
-) -> anyhow::Result<Value> {
-    if args.first() == Some(&"index") {
-        common::call(root, data, collection, args)
-    } else {
-        let result = common::scoped_call(root, data, collection, args)?;
-        // Match the existing unscoped fixture adapter's convenience contract;
-        // tools call retains its complete wire envelope for explicit comparison.
-        if args.first() != Some(&"tools") && result.get("content").is_some() {
-            native_payload(&result)
-        } else {
-            Ok(result)
-        }
-    }
-}
-/// U110: `airk tools call <tool> --index <id>`, the open read of the
-/// fixture's one index: the service path every tokenless HTTPS MCP read
-/// takes, so complete MCP results compare with it directly. Reads through
-/// the reviewed scoped session (`cli_call`) carry that session's own scope
-/// observation and compare with the other scoped CLI forms.
-fn open_command(
-    root: &std::path::Path,
-    data: &std::path::Path,
-    collection: &str,
-    tool: &str,
-    args: &Value,
-) -> common::ctl::Ctl {
-    let service = common::http_fixture(root, data, collection);
-    let mut command = common::ctl::Ctl::new();
-    command
-        .arg("--service-runtime-dir")
-        .arg(&service.control)
-        .args(["tools", "call", tool])
-        .args(service.open_scope().cli_arguments())
-        .args(["--args".to_owned(), args.to_string()])
-        .env("AIRK_MCP_RESPONSE_MODE", "full")
-        .env("AIRK_USAGE_MODE", "disabled");
-    command
-}
-/// The complete envelope of one open `tools call` (a tool error exits 1).
+/// The complete envelope of one native open read of the fixture's one index:
+/// the service path that every HTTPS read without a token takes, so complete
+/// MCP results compare with it directly. `Service::tool` reads through the
+/// reviewed session and carries that session's own scope observation.
 fn open_call(
     root: &std::path::Path,
     data: &std::path::Path,
@@ -68,35 +25,9 @@ fn open_call(
     tool: &str,
     args: &Value,
 ) -> anyhow::Result<Value> {
-    let output = common::read_retry::output(&mut open_command(root, data, collection, tool, args))?;
-    anyhow::ensure!(
-        output.status.success() || output.status.code() == Some(1),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
-    );
-    Ok(serde_json::from_slice(&output.stdout)?)
+    common::http_fixture(root, data, collection).open_tool(tool, args.clone())
 }
-/// The JSON body of a scoped `tools call` through the reviewed session.
-fn scoped_tool_payload(
-    root: &std::path::Path,
-    data: &std::path::Path,
-    collection: &str,
-    tool: &str,
-    args: &Value,
-) -> anyhow::Result<Value> {
-    let envelope = cli_call(
-        root,
-        data,
-        collection,
-        &["tools", "call", tool, "--args", &args.to_string()],
-    )?;
-    Ok(serde_json::from_str(
-        envelope["content"][0]["text"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("missing native JSON: {envelope}"))?,
-    )?)
-}
+
 fn native_payload(envelope: &Value) -> anyhow::Result<Value> {
     anyhow::ensure!(
         envelope["isError"] != true,
@@ -205,7 +136,6 @@ impl Session {
         Ok(Self {
             transport: Mutex::new(transport),
             _service: service,
-            mode: mode.map(str::to_owned),
         })
     }
     fn send(&mut self, value: Value) -> anyhow::Result<()> {
@@ -257,32 +187,15 @@ impl Session {
             return Ok(reply);
         }
         // MCP offers only the core retrieval tools (27 November 2026). It
-        // refuses this operation, which the CLI keeps: the same open read
-        // through `tools call` stands in for the MCP reply.
+        // refuses this operation, which the service keeps: the same native
+        // open read stands in for the MCP reply.
         anyhow::ensure!(
             reply["result"]["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL",
             "MCP must refuse {name}: {reply}"
         );
-        let mut command = common::ctl::Ctl::new();
-        command
-            .arg("--service-runtime-dir")
-            .arg(&self._service.control)
-            .args(["tools", "call", &native])
-            .args(self._service.open_scope().cli_arguments())
-            .args(["--args".to_owned(), arguments.to_string()])
-            .env(
-                "AIRK_MCP_RESPONSE_MODE",
-                self.mode.as_deref().unwrap_or("terse"),
-            )
-            .env("AIRK_USAGE_MODE", "disabled");
-        let output = common::read_retry::output(&mut command)?;
-        anyhow::ensure!(
-            output.status.success() || output.status.code() == Some(1),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
-        );
-        let envelope: Value = serde_json::from_slice(&output.stdout)?;
+        let envelope = self
+            ._service
+            .open_tool_until(&native, arguments, deadline)?;
         Ok(json!({"jsonrpc":"2.0","id":id,"result":envelope}))
     }
     fn published_status(&mut self, id: u64, project: &str) -> anyhow::Result<Value> {
@@ -339,7 +252,7 @@ impl Session {
 }
 
 #[test]
-fn saved_source_verification_preserves_complete_results_through_cli_and_public_mcp()
+fn saved_source_verification_preserves_complete_results_through_native_and_public_mcp()
 -> anyhow::Result<()> {
     fn payload(envelope: &Value) -> anyhow::Result<Value> {
         Ok(serde_json::from_str(
@@ -364,6 +277,7 @@ fn saved_source_verification_preserves_complete_results_through_cli_and_public_m
                 ] {
                     fields.remove(key);
                 }
+                common::native::drop_freshness_report_time(fields);
                 fields.values_mut().for_each(stable);
             }
             Value::Array(rows) => rows.iter_mut().for_each(stable),
@@ -375,17 +289,8 @@ fn saved_source_verification_preserves_complete_results_through_cli_and_public_m
     let source = "# Saved evidence\nQueue records preserve exact source identity.\n";
     fs::write(root.path().join("policy.md"), source)?;
     let service = common::Service::reviewed(root.path(), state.path(), "project-a");
-    assert!(matches!(
-        common::rpc(
-            &service.control,
-            airk_core::service::ControlMethod::ConfigureWatch {
-                project: service.project.binding,
-                enabled: false
-            }
-        ),
-        airk_core::service::ControlResponse::Watch { .. }
-    ));
-    cli_call(root.path(), state.path(), "project-a", &["index"])?;
+    service.watch_off()?;
+    service.index()?;
     let mut session = Session::start(root.path(), state.path())?;
     session.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"verification-parity-fixture","version":"1"}}}))?;
     assert!(session.receive(1)?.get("error").is_none());
@@ -400,35 +305,6 @@ fn saved_source_verification_preserves_complete_results_through_cli_and_public_m
         native["source_verification"]["counts"]["bytes_read"],
         source.len()
     );
-    let alias = common::scoped_call(
-        root.path(),
-        state.path(),
-        "project-a",
-        &[
-            "info",
-            "policy.md",
-            "--verification",
-            "report",
-            "--verification-max-sources",
-            "25",
-            "--verification-max-bytes",
-            "16777216",
-            "--verification-deadline-ms",
-            "2000",
-        ],
-    )?;
-    let tools = cli_call(
-        root.path(),
-        state.path(),
-        "project-a",
-        &[
-            "tools",
-            "call",
-            "airk_file_info",
-            "--args",
-            &serde_json::to_string(&args)?,
-        ],
-    )?;
     // Compare the entire native envelopes as well as their complete bodies.
     // JSON text is normalized with the same dated-field policy as structured
     // content. Unknown envelope/content fields remain in the equality check.
@@ -457,8 +333,7 @@ fn saved_source_verification_preserves_complete_results_through_cli_and_public_m
         Ok(())
     }
     // U110: HTTPS MCP is an open read of the fixture's index; it compares
-    // with the open `tools call`. The scoped convenience form compares with
-    // the scoped `tools call` of the same session.
+    // with the native open read.
     let open = open_call(
         root.path(),
         state.path(),
@@ -466,26 +341,15 @@ fn saved_source_verification_preserves_complete_results_through_cli_and_public_m
         "airk_file_info",
         &args,
     )?;
-    for (mut actual, reference, label) in [
-        (open.clone(), mcp["result"].clone(), "open tools/HTTP"),
-        (alias.clone(), tools.clone(), "convenience/tools"),
-    ] {
-        let mut expected_envelope = reference;
-        normalize_envelope(&mut expected_envelope)?;
-        normalize_envelope(&mut actual)?;
-        assert_eq!(
-            actual, expected_envelope,
-            "{label} must retain the complete envelope"
-        );
-    }
-    for (mut actual, mut expected) in [
-        (payload(&open)?, native.clone()),
-        (native_payload(&alias)?, payload(&tools)?),
-    ] {
-        stable(&mut actual);
-        stable(&mut expected);
-        assert_eq!(actual, expected);
-    }
+    let mut actual = open.clone();
+    let mut expected = mcp["result"].clone();
+    normalize_envelope(&mut expected)?;
+    normalize_envelope(&mut actual)?;
+    assert_eq!(actual, expected, "MCP must retain the complete envelope");
+    let (mut actual, mut expected) = (payload(&open)?, native.clone());
+    stable(&mut actual);
+    stable(&mut expected);
+    assert_eq!(actual, expected);
     let default_args = json!({"path":"policy.md","response_mode":"full"});
     let default_mcp = session.read_retry(30, "file_info", default_args.clone())?;
     let mut default_expected = payload(&default_mcp["result"])?;
@@ -504,22 +368,6 @@ fn saved_source_verification_preserves_complete_results_through_cli_and_public_m
     )?)?;
     stable(&mut default_open);
     assert_eq!(default_open, default_expected);
-    let mut default_cli = cli_call(
-        root.path(),
-        state.path(),
-        "project-a",
-        &["info", "policy.md"],
-    )?;
-    stable(&mut default_cli);
-    let mut default_scoped = scoped_tool_payload(
-        root.path(),
-        state.path(),
-        "project-a",
-        "airk_file_info",
-        &default_args,
-    )?;
-    stable(&mut default_scoped);
-    assert_eq!(default_cli, default_scoped);
     // Disable watching before the fixture edit, so this checks the returned old
     // evidence rather than racing a background publication of the new bytes.
     fs::write(root.path().join("policy.md"), "changed saved bytes\n")?;
@@ -553,19 +401,18 @@ fn saved_source_verification_preserves_complete_results_through_cli_and_public_m
         "requirements_unmet"
     );
     stable(&mut expected_plan);
-    let output = common::read_retry::output(&mut open_command(
+    let output = open_call(
         root.path(),
         state.path(),
         "project-a",
         "airk_parse",
         &required_plan,
-    ))?;
-    assert!(!output.status.success());
-    let output: Value = serde_json::from_slice(&output.stdout)?;
+    )?;
+    assert_eq!(output["isError"], true);
     let mut actual_plan = payload(&output)?;
     stable(&mut actual_plan);
     assert_eq!(actual_plan, expected_plan);
-    // The open `tools call` and HTTPS MCP return the same complete failure.
+    // The native open read and HTTPS MCP return the same complete failure.
     let open_failure = open_call(
         root.path(),
         state.path(),
@@ -579,60 +426,21 @@ fn saved_source_verification_preserves_complete_results_through_cli_and_public_m
     stable(&mut open_failure);
     stable(&mut mcp_failure);
     assert_eq!(open_failure, mcp_failure);
-    // The scoped convenience form and scoped `tools call` agree with each other.
-    let mut scoped_failure: Option<Value> = None;
-    for invocation in [
-        vec![
-            "info",
-            "policy.md",
-            "--verification",
-            "require",
-            "--verification-max-sources",
-            "25",
-            "--verification-max-bytes",
-            "16777216",
-            "--verification-deadline-ms",
-            "2000",
-        ],
-        vec!["tools", "call", "airk_file_info", "--args", "{}"],
-    ] {
-        let mut invocation: Vec<String> = invocation.into_iter().map(str::to_owned).collect();
-        if invocation[0] == "tools" {
-            *invocation.last_mut().unwrap() = serde_json::to_string(&require)?;
-        }
-        let output = common::read_retry::output(
-            common::scoped_command(root.path(), state.path(), "project-a").args(&invocation),
-        )?;
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let reply: Value = serde_json::from_slice(&output.stdout)?;
-        assert_eq!(reply["isError"], true);
-        let mut actual = payload(&reply)?;
-        stable(&mut actual);
-        assert_eq!(actual["error"]["code"], "verification_required_unmet");
-        assert_eq!(actual["publication"], native["publication"]);
-        match &scoped_failure {
-            Some(expected) => assert_eq!(&actual, expected),
-            None => scoped_failure = Some(actual),
-        }
-    }
-    // `tools shell` has only its project form now; the reviewed scope's
-    // session (window) route serves `tools call`, not the console.
-    let off = cli_call(
-        root.path(),
-        state.path(),
-        "project-a",
-        &["info", "policy.md", "--verification", "off"],
+    // The reviewed session's own scope refuses in the same way.
+    let scoped = service.tool("airk_file_info", require)?;
+    assert_eq!(scoped["isError"], true);
+    let scoped = payload(&scoped)?;
+    assert_eq!(scoped["error"]["code"], "verification_required_unmet");
+    assert_eq!(scoped["publication"], native["publication"]);
+    let off = service.read_tool(
+        "airk_file_info",
+        json!({"path":"policy.md","verification":"off"}),
     )?;
     assert!(off.get("source_verification").is_none());
     assert_eq!(off["publication"], native["publication"]);
     assert_eq!(off["content_hash"], native["content_hash"]);
-    // The actual CLI and public MCP paths share the same explicit terse
-    // capability projection. Full mode retains the canonical Workbench schemas.
+    // The native and public MCP paths share the same explicit terse capability
+    // projection. Full mode retains the canonical Workbench schemas.
     for (ordinal, mode) in ["terse", "full"].into_iter().enumerate() {
         let args = json!({"adapter":"markdown","response_mode":mode,"include_status":true});
         let wire = session.read_retry(9000 + ordinal as u64, "capabilities", args.clone())?;
@@ -671,7 +479,7 @@ fn saved_source_verification_preserves_complete_results_through_cli_and_public_m
 }
 
 #[test]
-fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_writes()
+fn workbench_prepared_plans_execute_through_native_and_public_mcp_without_source_writes()
 -> anyhow::Result<()> {
     fn stable(value: &mut Value) {
         match value {
@@ -687,6 +495,7 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
                 ] {
                     fields.remove(key);
                 }
+                common::native::drop_freshness_report_time(fields);
                 fields.values_mut().for_each(stable);
             }
             Value::Array(rows) => rows.iter_mut().for_each(stable),
@@ -712,12 +521,10 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
     fs::write(root.path().join("client.rs"), source)?;
     let passage = format!("{} ScopeMarker\n", "background ".repeat(700));
     fs::write(root.path().join("passage.txt"), &passage)?;
-    cli_call(root.path(), state.path(), "project-a", &["index"])?;
-    let prepared = cli_call(
-        root.path(),
-        state.path(),
-        "project-a",
-        &["parse", "/search QueueClient --mode lexical"],
+    service.index()?;
+    let prepared = service.read_tool(
+        "airk_parse",
+        json!({"schema":"airk.parse.request/1","mode":"prepare","text":"/search QueueClient --mode lexical"}),
     )?;
     assert_eq!(prepared["status"], "prepared", "{prepared}");
     assert_eq!(prepared["plan"]["tier"], "command");
@@ -753,23 +560,17 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
     assert_eq!(mcp_prepared["plan"], prepared["plan"]);
     let mut execution = request.clone();
     execution["mode"] = json!("execute");
+    let scoped_request = execution.clone();
     // native read: a whole evidence plan executes exactly once, without automatic replay.
     let mcp = decode(session.call(3, "parse", execution)?)?;
     assert_eq!(mcp["status"], "complete", "{mcp}");
     assert_eq!(mcp["executed"], true);
-    let file = state.path().join("workbench-request.json");
-    fs::write(&file, serde_json::to_vec(&request)?)?;
-    let cli = cli_call(
-        root.path(),
-        state.path(),
-        "project-a",
-        &["parse", "--request", file.to_str().unwrap(), "--execute"],
-    )?;
-    assert_eq!(cli["plan"], mcp["plan"]);
-    assert_eq!(cli["evidence"], mcp["evidence"]);
-    assert!(!cli["evidence"].as_array().unwrap().is_empty());
-    // Parse is a CLI operation only (27 November 2026): read its schema from
-    // the complete catalog the CLI lists.
+    let scoped = service.read_tool("airk_parse", scoped_request)?;
+    assert_eq!(scoped["plan"], mcp["plan"]);
+    assert_eq!(scoped["evidence"], mcp["evidence"]);
+    assert!(!scoped["evidence"].as_array().unwrap().is_empty());
+    // MCP does not offer parse (27 November 2026): read its schema from the
+    // complete native catalog.
     let catalog = serde_json::to_value(airk_mcp::unified::tools())?;
     let parse = catalog
         .as_array()
@@ -825,28 +626,10 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
         if compact == Some(true) || detail == Some("lean") {
             assert!(mcp["steps"][0]["result"].get("guidance").is_none(), "{mcp}");
         }
-        fs::write(&file, serde_json::to_vec(&request)?)?;
-        let cli = cli_call(
-            root.path(),
-            state.path(),
-            "project-a",
-            &["parse", "--request", file.to_str().unwrap()],
-        )?;
-        let tool_reply = cli_call(
-            root.path(),
-            state.path(),
-            "project-a",
-            &[
-                "tools",
-                "call",
-                "airk_parse",
-                "--args",
-                &serde_json::to_string(&request)?,
-            ],
-        )?;
-        let tool: Value = serde_json::from_str(tool_reply["content"][0]["text"].as_str().unwrap())?;
-        // U110: HTTPS MCP compares with the open `tools call` (one service
-        // path); the scoped convenience form with the scoped `tools call`.
+        let scoped = service.read_tool("airk_parse", request.clone())?;
+        // U110: HTTPS MCP compares with the native open read (one service path).
+        // The reviewed session's scope returns the same plan and evidence, and
+        // its steps name that other scope.
         let open = native_payload(&open_call(
             root.path(),
             state.path(),
@@ -854,7 +637,7 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
             "airk_parse",
             &request,
         )?)?;
-        for (actual, mcp) in [(&open, &mcp), (&cli, &tool)] {
+        for (actual, same_scope) in [(&open, true), (&scoped, false)] {
             assert_eq!(actual["status"], "complete", "{actual}");
             assert_eq!(actual["plan"], mcp["plan"]);
             assert_eq!(actual["evidence"], mcp["evidence"]);
@@ -888,17 +671,10 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
                 assert_eq!(a["status"], b["status"]);
                 assert_eq!(a["arguments"], b["arguments"]);
                 // Compare complete native read data; only transport/cache observations vary.
-                compare_native(a.clone(), b.clone())?;
+                if same_scope {
+                    compare_native(a.clone(), b.clone())?;
+                }
             }
-        }
-        if let Some(detail) = detail {
-            let alias = cli_call(
-                root.path(),
-                state.path(),
-                "project-a",
-                &["symbol", "QueueClient", "--reply-detail", detail],
-            )?;
-            compare_native(alias, tool["steps"][0]["result"].clone())?;
         }
     }
     for (offset, (detail, full)) in [
@@ -927,24 +703,6 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
             &args,
         )?)?;
         compare_native(mcp.clone(), open)?;
-        if !full {
-            let tool =
-                scoped_tool_payload(root.path(), state.path(), "project-a", "airk_search", &args)?;
-            let alias = cli_call(
-                root.path(),
-                state.path(),
-                "project-a",
-                &[
-                    "search",
-                    "ScopeMarker",
-                    "--mode",
-                    "lexical",
-                    "--reply-detail",
-                    detail,
-                ],
-            )?;
-            compare_native(tool, alias)?;
-        }
     }
     assert_eq!(
         fs::read_to_string(root.path().join("passage.txt"))?,
@@ -1005,40 +763,16 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
     assert_eq!(nested["query_concurrency"], 16);
     assert_eq!(nested["publication"], direct["publication"]);
     assert_eq!(nested["files"], direct["files"]);
-    let cli_status = scoped_tool_payload(
-        root.path(),
-        state.path(),
-        "project-a",
-        "airk_status",
-        &json!({}),
-    )?;
-    assert_eq!(cli_status["query_concurrency"], 16);
-    fs::write(
-        &file,
-        serde_json::to_vec(
-            &json!({"schema":"airk.parse.request/1","mode":"execute","text":"/status"}),
-        )?,
-    )?;
+    let scoped_status_body = service.read_tool("airk_status", json!({}))?;
+    assert_eq!(scoped_status_body["query_concurrency"], 16);
     // The same single status request gets the remaining observation budget.
-    let mut command = common::scoped_command(root.path(), state.path(), "project-a");
-    command.args(["parse", "--request", file.to_str().unwrap()]);
-    let cli_plan = status_plan_with_retry(|deadline| {
-        let output = common::read_retry::once_until(&command, deadline)?;
-        anyhow::ensure!(
-            output.status.success(),
-            "CLI status plan failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let result = command.decode_json(&output)?;
-        if result.get("content").is_some() {
-            native_payload(&result)
-        } else {
-            Ok(result)
-        }
+    let scoped_status = json!({"schema":"airk.parse.request/1","mode":"execute","text":"/status"});
+    let scoped_plan = status_plan_with_retry(|deadline| {
+        common::native::body(&service.tool_until("airk_parse", scoped_status.clone(), deadline)?)
     })?;
     assert_eq!(
-        cli_plan["steps"][0]["result"]["query_concurrency"], 16,
-        "{cli_plan}"
+        scoped_plan["steps"][0]["result"]["query_concurrency"], 16,
+        "{scoped_plan}"
     );
     assert_eq!(fs::read_to_string(root.path().join("client.rs"))?, source);
     Ok(())
@@ -1158,12 +892,12 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
 -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
-    let _service = common::Service::reviewed(root.path(), state.path(), "project-a");
+    let service = common::Service::reviewed(root.path(), state.path(), "project-a");
     fs::write(
         root.path().join("one.rs"),
         "fn response_fixture() -> bool { true }\n",
     )?;
-    cli_call(root.path(), state.path(), "project-a", &["index"])?;
+    service.index()?;
     let mut session = Session::with_mode(root.path(), state.path(), None)?;
     session.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"response-mode-fixture","version":"1"}}}))?;
     let initialized = session.receive(1)?;
@@ -1171,29 +905,18 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
     assert!(instructions.len() <= 512 && instructions.contains("find_code"));
     session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
     // MCP offers no help tool (27 November 2026): `Session::call` asserts the
-    // MCP refusal under either negotiated protocol and returns the CLI's
+    // MCP refusal under either negotiated protocol and returns the service's
     // answer, which keeps help with its own structured refusal.
     let invalid_help = json!({"topic":"workbench","detail":"full"});
     let refused = session.call(200, "help", invalid_help.clone())?;
     assert_eq!(refused["result"]["isError"], true);
-    let command = open_command(
+    let canonical = open_call(
         root.path(),
         state.path(),
         "project-a",
-        "help",
+        "airk_help",
         &invalid_help,
-    );
-    let output = common::read_retry::once_until(
-        &command,
-        std::time::Instant::now() + Duration::from_secs(60),
     )?;
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let canonical: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(canonical["isError"], true);
     assert_eq!(canonical["resultType"], "complete");
     // 2026-07-28 uses per-request metadata rather than initialize. Asking for
@@ -1224,7 +947,7 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
             root.path(),
             state.path(),
             "project-a",
-            "find_code",
+            "airk_find_code",
             &args,
         )?)?);
     }
@@ -1256,7 +979,7 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
 }
 
 #[test]
-fn durable_key_reads_match_cli_and_mcp_and_reject_filter_combinations() -> anyhow::Result<()> {
+fn durable_key_reads_match_native_and_mcp_and_reject_filter_combinations() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     let service = common::Service::reviewed(root.path(), state.path(), "project-a");
@@ -1268,34 +991,24 @@ fn durable_key_reads_match_cli_and_mcp_and_reject_filter_combinations() -> anyho
         root.path().join("original.md"),
         "# Original evidence\n\nThe original client must retain its local evidence.\n",
     )?;
-    let run = |args: &[&str]| {
-        common::scoped_command(root.path(), state.path(), "project-a")
-            .args(args)
-            .output()
-    };
-    let cli = |args: &[&str]| cli_call(root.path(), state.path(), "project-a", args);
     // Initial native setup may still update the model policy. Complete that
     // accepted work before capturing this fixture's first configuration CAS.
-    service.settle_reviewed_index(
-        root.path(),
-        state.path(),
-        std::time::Instant::now() + Duration::from_secs(90),
-    )?;
+    service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(90))?;
     service.configure(airk_cli::service_configuration::Draft::Detail {
         level: airk_core::extraction::IndexDetail::Detailed,
     });
-    cli(&["index"])?;
-    let code = cli(&[
-        "code-facts",
-        "--compact",
-        "false",
-        "--name",
-        "original_evidence",
-    ])?;
+    service.index()?;
+    let code = service.read_tool(
+        "airk_code_facts",
+        json!({"compact":false,"name":"original_evidence"}),
+    )?;
     let symbol_key = code["items"][0]["continuity_key"]["key"]
         .as_str()
         .expect("qualified symbol key");
-    let documents = cli(&["facts", "--compact", "false", "--kind", "section"])?;
+    let documents = service.read_tool(
+        "airk_document_facts",
+        json!({"compact":false,"kind":"section"}),
+    )?;
     let document_key = documents["items"][0]["continuity_key"]["key"]
         .as_str()
         .expect("qualified document key");
@@ -1307,33 +1020,15 @@ fn durable_key_reads_match_cli_and_mcp_and_reject_filter_combinations() -> anyho
     let catalog = session.receive(2)?;
     let tools = catalog["result"]["tools"].as_array().unwrap();
     assert_local_mcp_catalog_names(tools);
-    // MCP offers no query_scope (27 November 2026); the CLI keeps it.
+    // MCP offers no query_scope (27 November 2026); the owner catalog keeps it.
     assert!(!tools.iter().any(|tool| tool["name"] == "query_scope"));
     session.wait_source_idle()?;
-    for (id, command, option, tool, field, key) in [
-        (
-            3,
-            "code-facts",
-            "--symbol-key",
-            "airk_code_facts",
-            "symbol_key",
-            symbol_key,
-        ),
-        (
-            4,
-            "facts",
-            "--document-key",
-            "airk_document_facts",
-            "document_key",
-            document_key,
-        ),
+    for (id, tool, field, key) in [
+        (3, "airk_code_facts", "symbol_key", symbol_key),
+        (4, "airk_document_facts", "document_key", document_key),
     ] {
         let arguments = json!({(field):key,"compact":false,"limit":10});
-        // The scoped convenience form and the scoped `tools call` agree.
-        let mut convenience = cli(&[command, option, key, "--compact", "false", "--limit", "10"])?;
-        let mut scoped =
-            scoped_tool_payload(root.path(), state.path(), "project-a", tool, &arguments)?;
-        // U110: HTTPS MCP and the open `tools call` take one service path.
+        // U110: HTTPS MCP and the native open read take one service path.
         let mut expected = native_payload(&open_call(
             root.path(),
             state.path(),
@@ -1348,31 +1043,35 @@ fn durable_key_reads_match_cli_and_mcp_and_reject_filter_combinations() -> anyho
                 .as_str()
                 .expect("tool payload"),
         )?;
-        for (left, right) in [
-            (&mut expected, &mut actual),
-            (&mut convenience, &mut scoped),
-        ] {
-            common::read_retry::normalize_dated_readiness_pair(left, right, 2)?;
-            for response in [&mut *left, &mut *right] {
-                common::read_retry::evidence_for_comparison(response)?;
-            }
-            assert_eq!(left, right);
+        common::read_retry::normalize_dated_readiness_pair(&mut expected, &mut actual, 2)?;
+        for response in [&mut expected, &mut actual] {
+            common::read_retry::evidence_for_comparison(response)?;
         }
+        assert_eq!(expected, actual);
         assert!(!actual["items"].as_array().unwrap().is_empty());
+        let combined = json!({(field):key,"name":"original"});
+        let refusal = json!({"code":"read_failed","message":"a continuity key cannot be combined \
+            with name, kind, language, path, matching, count or continuation options",
+            "retryable":false});
+        assert_eq!(service.refused_tool(tool, combined.clone())?, refusal);
+        let invalid = session.call(id + 10, tool, combined)?;
+        let reply = &invalid["result"];
+        assert_eq!(reply["isError"], true, "{invalid}");
+        assert_eq!(reply["structuredContent"]["error"], refusal, "{invalid}");
         assert!(
-            !run(&[command, option, key, "--name", "original"])?
-                .status
-                .success()
+            reply["structuredContent"].get("items").is_none(),
+            "{invalid}"
         );
-        let invalid = session.call(id + 10, tool, json!({(field):key,"name":"original"}))?;
-        assert!(invalid["result"]["isError"] == true || invalid.get("error").is_some());
+        let text: Value =
+            serde_json::from_str(reply["content"][0]["text"].as_str().expect("refusal text"))?;
+        assert_eq!(text, reply["structuredContent"], "{invalid}");
     }
     Ok(())
 }
 
-/// Trim gates loopback evidence while both native CLI selections retain Find and Related.
+/// Trim gates loopback evidence while both native selections retain Find and Related.
 #[test]
-fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Result<()> {
+fn find_code_and_related_code_are_gated_on_mcp_and_read_alike_natively() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     let service = common::Service::reviewed(root.path(), state.path(), "project-a");
@@ -1385,10 +1084,7 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
         root.path().join("tariff.py"),
         "def apply_tariff(total):\n    return total + total // 10\n\n\ndef checkout(items):\n    return apply_tariff(sum(items))\n",
     )?;
-    let cli = |args: &[&str]| -> anyhow::Result<Value> {
-        cli_call(root.path(), state.path(), "project-a", args)
-    };
-    cli(&["index"])?;
+    service.index()?;
     let mut session = Session::start(root.path(), state.path())?;
     session.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"agent-tools-parity-test","version":"1"}}}))?;
     let initialized = session.receive(1)?;
@@ -1428,7 +1124,7 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
                 native,
                 &args,
             )?)?,
-            scoped_tool_payload(root.path(), state.path(), "project-a", native, &args)?,
+            service.read_tool(native, args)?,
         ] {
             let text = body.to_string();
             assert!(text.contains(schema), "{public}: {text}");
@@ -1439,16 +1135,13 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
     common::http::assert_open_read_refused(&session.call(id, "find_code", invalid.clone())?)?;
     id += 1;
     // Native admission still returns the underlying argument refusal.
-    let mut invalid = open_command(
+    let envelope = open_call(
         root.path(),
         state.path(),
         "project-a",
-        "find_code",
+        "airk_find_code",
         &invalid,
-    );
-    let output = invalid.output()?;
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let envelope: Value = serde_json::from_slice(&output.stdout)?;
+    )?;
     assert_eq!(envelope["isError"], true, "{envelope}");
     let body: Value = serde_json::from_str(
         envelope["content"][0]["text"]
@@ -1463,25 +1156,22 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
             "retryable":false,
         })
     );
-    // An earlier tool is refused on MCP (`call` checks UNKNOWN_TOOL) and the CLI still answers it.
+    // An earlier tool is refused on MCP (`call` checks UNKNOWN_TOOL) and the service still answers it.
     let kept = session.call(id, "find_definition", json!({"name":"apply_tariff"}))?;
     assert_ne!(kept["result"]["isError"], true, "{kept}");
     Ok(())
 }
 
 #[test]
-fn file_info_conditional_validators_agree_across_cli_and_mcp() -> anyhow::Result<()> {
+fn file_info_conditional_validators_agree_across_native_and_mcp() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
-    let _service = common::Service::reviewed(root.path(), state.path(), "project-a");
+    let service = common::Service::reviewed(root.path(), state.path(), "project-a");
     fs::write(
         root.path().join("aurora.py"),
         "def northern_observation():\n    return 71\n",
     )?;
-    let cli = |args: &[&str]| -> anyhow::Result<Value> {
-        cli_call(root.path(), state.path(), "project-a", args)
-    };
-    cli(&["index"])?;
+    service.index()?;
     let mut session = Session::start(root.path(), state.path())?;
     session.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"original-parity-test","version":"1"}}}))?;
     let initialized = session.receive(1)?;
@@ -1538,11 +1228,7 @@ fn concurrent_mcp_agents_share_one_index_and_refresh_after_publication() -> anyh
     let index = || -> anyhow::Result<Value> {
         // Index admission retains one exact request key across bounded metadata replies.
         _service.job(airk_core::service::JobKind::Index);
-        _service.settle_reviewed_index(
-            root.path(),
-            state.path(),
-            std::time::Instant::now() + Duration::from_secs(90),
-        )?;
+        _service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(90))?;
         common::published_status(root.path(), state.path(), "project-a")
     };
     index()?;
@@ -1757,7 +1443,7 @@ fn concurrent_mcp_agents_share_one_index_and_refresh_after_publication() -> anyh
 }
 
 #[test]
-fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Result<()> {
+fn mcp_offers_its_exact_subset_and_native_reads_match_every_other_tool() -> anyhow::Result<()> {
     fn stable(value: &mut Value) {
         match value {
             Value::Object(fields) => {
@@ -1771,6 +1457,7 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
                 ] {
                     fields.remove(key);
                 }
+                common::native::drop_freshness_report_time(fields);
                 fields.values_mut().for_each(stable);
             }
             Value::Array(rows) => rows.iter_mut().for_each(stable),
@@ -1799,15 +1486,11 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
     // This fixture exercises broad document facts retained by Rich Structure.
     // Initial native setup may still update the model policy. Complete that
     // accepted work before capturing this fixture's first configuration CAS.
-    service.settle_reviewed_index(
-        root.path(),
-        state.path(),
-        std::time::Instant::now() + Duration::from_secs(90),
-    )?;
+    service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(90))?;
     service.configure(airk_cli::service_configuration::Draft::Detail {
         level: airk_core::extraction::IndexDetail::Balanced,
     });
-    cli_call(root.path(), state.path(), "project-a", &["index"])?;
+    service.index()?;
     let mut session = Session::start(root.path(), state.path())?;
     session.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"airk-test","version":"1"}}}))?;
     assert_eq!(session.receive(1)?["result"]["serverInfo"]["name"], "airk");
@@ -1815,16 +1498,17 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
     session.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}))?;
     let listed = session.receive(2)?;
     let tools = listed["result"]["tools"].as_array().expect("tools");
-    let catalog = common::ctl::Ctl::new()
-        .arg("--service-runtime-dir")
-        .arg(&service.control)
-        .args(["tools", "list", "--output", "json"])
-        .output()?;
-    assert!(catalog.status.success());
-    let catalog: Value = serde_json::from_slice(&catalog.stdout)?;
-    let cli_tools = catalog["tools"].as_array().expect("owner CLI tools");
-    common::assert_owner_tool_catalog_names(cli_tools);
-    assert_query_scope_metadata_tool(cli_tools, "query_scope", true);
+    let airk_core::service::ControlResponse::ToolsCatalog { document } =
+        service.request(airk_core::service::ControlMethod::ToolsCatalog {
+            detail: airk_core::service::ToolsCatalogDetail::List { schemas: true },
+        })
+    else {
+        anyhow::bail!("the owner tool catalog is unavailable");
+    };
+    let catalog: Value = serde_json::from_str(&document)?;
+    let owner_tools = catalog["tools"].as_array().expect("owner tools");
+    common::assert_owner_tool_catalog_names(owner_tools);
+    assert_query_scope_metadata_tool(owner_tools, "query_scope", true);
     assert_local_mcp_catalog_names(tools);
 
     // Decision 82 (Core Workbench READ_CONTRACT.md, Cross-index project
@@ -1834,10 +1518,10 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
         NativeReadWorkRequest, NativeReadWorkResponse, ReadWorkRequest, ReadWorkResponse,
     };
     common::assert_read_work_catalog_schemas::<NativeReadWorkRequest, NativeReadWorkResponse>(
-        cli_tools,
+        owner_tools,
     );
     common::assert_read_work_catalog_schemas::<ReadWorkRequest, ReadWorkResponse>(tools);
-    let owner_results = &common::catalog_tool(cli_tools, "read_work")["outputSchema"]["$defs"];
+    let owner_results = &common::catalog_tool(owner_tools, "read_work")["outputSchema"]["$defs"];
     let agent_results = &common::catalog_tool(tools, "read_work")["outputSchema"]["$defs"];
     for results in [owner_results, agent_results] {
         assert_eq!(
@@ -1851,25 +1535,25 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
     );
     assert!(agent_results.get("ProjectWorkListVersion").is_none());
     assert_eq!(
-        common::catalog_tool(cli_tools, "trail_query"),
+        common::catalog_tool(owner_tools, "trail_query"),
         common::catalog_tool(tools, "trail_query")
     );
     let names: std::collections::BTreeSet<_> = tools
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    // MCP offers no query_scope (27 November 2026); the CLI keeps it.
+    // MCP offers no query_scope (27 November 2026); the owner catalog keeps it.
     assert!(!tools.iter().any(|tool| tool["name"] == "query_scope"));
-    // MCP lists a subset of the CLI's complete catalog: exactly the tools it
-    // offers (27 November 2026). The CLI keeps every other operation.
-    let cli_names: std::collections::BTreeSet<_> = cli_tools
+    // MCP lists a subset of the complete owner catalog: exactly the tools it
+    // offers (27 November 2026). The service keeps every other operation.
+    let owner_names: std::collections::BTreeSet<_> = owner_tools
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     for name in &names {
         assert!(
-            cli_names.contains(airk_core::tool_names::catalog_name(name)),
-            "MCP tool {name} missing from the CLI catalog"
+            owner_names.contains(airk_core::tool_names::catalog_name(name)),
+            "MCP tool {name} missing from the owner catalog"
         );
         assert!(airk_core::tool_names::on_mcp(name), "MCP lists {name}");
     }
@@ -1946,7 +1630,7 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
         let mut direct: Value = if name == "airk_status" {
             common::published_status(root.path(), state.path(), "project-a")?
         } else {
-            // U110: the open `tools call`, the service path HTTPS MCP takes.
+            // U110: the native open read, the service path HTTPS MCP takes.
             let envelope = open_call(root.path(), state.path(), "project-a", name, &args)?;
             serde_json::from_str(envelope["content"][0]["text"].as_str().unwrap())?
         };
@@ -1956,7 +1640,7 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
             for value in [&mut direct, &mut expected] {
                 stable(value);
             }
-            assert_eq!(direct, expected, "CLI/MCP result mismatch for {name}");
+            assert_eq!(direct, expected, "native/MCP result mismatch for {name}");
         }
         if name != "airk_capabilities" {
             assert_eq!(
@@ -2030,11 +1714,26 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
     Ok(())
 }
 
+#[test]
+fn only_a_derived_report_loses_its_freshness_time() {
+    let reply = |state: &str| serde_json::json!({"freshness":{"describes":"folder","state":state,"checked_unix_ms":7}});
+    let without_time = |mut value: Value| {
+        common::native::drop_freshness_report_time(value.as_object_mut().unwrap());
+        value["freshness"].get("checked_unix_ms").is_none()
+    };
+    assert!(without_time(reply("unknown")));
+    assert!(!without_time(reply("current")));
+    assert!(!without_time(
+        serde_json::json!({"freshness":{"checked_unix_ms":7}})
+    ));
+}
+
 #[path = "support/current_recovery.rs"]
 mod current_recovery;
 
 #[test]
-fn held_selection_manifest_preserves_same_read_hint_through_native_and_cli() -> anyhow::Result<()> {
+fn held_selection_manifest_preserves_same_read_hint_through_both_native_routes()
+-> anyhow::Result<()> {
     fn hint(reply: &Value, expected_scope: &Value) -> anyhow::Result<()> {
         anyhow::ensure!(reply.is_object() && reply["isError"] == true, "{reply}");
         let blocks = reply["content"]
@@ -2062,11 +1761,7 @@ fn held_selection_manifest_preserves_same_read_hint_through_native_and_cli() -> 
     fs::write(root.path().join("one.txt"), original)?;
     let service = common::Service::reviewed(root.path(), data.path(), "project-a");
     // Settle the initial publication before pinning the read and its scope.
-    service.settle_reviewed_index(
-        root.path(),
-        data.path(),
-        std::time::Instant::now() + Duration::from_secs(90),
-    )?;
+    service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(90))?;
     service.job(airk_core::service::JobKind::Index);
     assert!(
         matches!(service.request(airk_core::service::ControlMethod::Pause {
@@ -2076,8 +1771,7 @@ fn held_selection_manifest_preserves_same_read_hint_through_native_and_cli() -> 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    // The reviewed fixture's window selection, read in process through the
-    // pipe and through the session-routed CLI (`scoped_command`).
+    // The reviewed fixture's window selection, read through the pipe.
     let direct = common::pipe::PipeTools::window(&service.control, service.window()?);
     let args = json!({"response_mode":"full"});
     let baseline = runtime.block_on(airk_mcp::remote::call_observed(
@@ -2091,7 +1785,7 @@ fn held_selection_manifest_preserves_same_read_hint_through_native_and_cli() -> 
     anyhow::ensure!(expected_scope.is_object(), "{baseline}");
     let publication = baseline["publication"]["token"].clone();
     anyhow::ensure!(publication.is_string(), "{baseline}");
-    // Diagnostics stays on the native pipe and CLI. The open reads select the
+    // Diagnostics stays on the native pipe. The open reads select the
     // fixture Index by name, and the scoped reads use its granted window.
     let open_pipe = service.open_tools();
     let read_open = |args: &Value| {
@@ -2135,49 +1829,9 @@ fn held_selection_manifest_preserves_same_read_hint_through_native_and_cli() -> 
             args.as_object().unwrap().clone(),
         ))?;
         hint(&native, &expected_scope)?;
-        let encoded = args.to_string();
-        let mut command = common::scoped_command(root.path(), data.path(), "project-a");
-        command.args(["tools", "call", "airk_diagnostics", "--args", &encoded]);
-        // native read: single complete refusal, never auto-repeat under held lock.
-        let output = common::read_retry::once_until(
-            &command,
-            std::time::Instant::now() + Duration::from_secs(60),
-        )?;
-        anyhow::ensure!(
-            output.status.code() == Some(1),
-            "stdout={};stderr={}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let cli: Value = serde_json::from_slice(&output.stdout)?;
-        hint(&cli, &expected_scope)?;
-        assert_eq!(native, cli, "complete native/CLI refusal differs");
-        // native read: the open `tools call`, once, under the held lock.
-        let open_read = open_command(
-            root.path(),
-            data.path(),
-            "project-a",
-            "airk_diagnostics",
-            &args,
-        );
-        let output = common::read_retry::once_until(
-            &open_read,
-            std::time::Instant::now() + Duration::from_secs(60),
-        )?;
-        anyhow::ensure!(
-            output.status.code() == Some(1),
-            "stdout={};stderr={}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let open: Value = serde_json::from_slice(&output.stdout)?;
-        hint(&open, &open_observation)?;
+        // native read: the open read, once, under the held lock.
         let native_open = read_open(&args)?;
         hint(&native_open, &open_observation)?;
-        assert_eq!(
-            open, native_open,
-            "complete open native/CLI refusal differs"
-        );
     }
     manifest.unlock()?;
     drop(manifest);

@@ -240,11 +240,12 @@ def run_campaign(binary, base, attempts, full_disk, cli=None, *, preserve_pair_m
                             if error.errno != 28:
                                 raise
                             break
-                registration = fixture.projects["faults"]
-                refusal = fixture.run("--service-runtime-dir", fixture.control, "--service-project", registration["binding"],
-                    "--root", registration["root"], "--data-dir", registration["data_root"], "--collection", registration["collection"], "index", check=False)
-                assert refusal.returncode != 0, "Full-volume durable admission unexpectedly succeeded"
-                assert not refusal.stdout.strip() or "job" not in json.loads(refusal.stdout), "Accepted work must be inspected after pressure clears"
+                refusal = fixture.run(*fixture.open_service(), "index", "refresh", "--in", fixture.scopes["faults"]["index_id"],
+                                      "--json", check=False)
+                # The service saves the request before it queues the job. A full registry
+                # volume fails that write, and the service has no separate code for it.
+                error = clients.public_refusal(refusal, "index refresh", "invalid_registry_request", exit=1)
+                assert "job_id" not in error, "Accepted work must be inspected after pressure clears"
             finally:
                 filler.unlink(missing_ok=True)
             assert tool("airk_status")["publication"] == old

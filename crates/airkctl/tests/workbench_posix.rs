@@ -121,47 +121,6 @@ fn job() -> Result<PosixJob> {
     PosixJob::with_reaper(reaper_executable()?)
 }
 
-#[test]
-fn workbench_client_inventory_does_not_start_discovered_executable() -> Result<()> {
-    use std::{fs, os::unix::fs::PermissionsExt};
-
-    let fixture = tempfile::tempdir()?;
-    let root = fixture.path().canonicalize()?;
-    let executable = root.join("codex");
-    fs::write(
-        &executable,
-        b"#!/bin/sh\nprintf launched > \"$AirkPickerMarker\"\n",
-    )?;
-    let marker = root.join("vendor-started");
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
-    let output = Command::new(reaper_executable()?)
-        .args(["workbench", "clients"])
-        .env_clear()
-        .env("PATH", &root)
-        .env("AirkPickerMarker", &marker)
-        .output()?;
-    assert!(output.status.success(), "{output:?}");
-    let picker: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(picker["schema"], "airk.workbench.clients/1");
-    let clients = picker["clients"]
-        .as_array()
-        .expect("complete picker inventory");
-    let available: Vec<_> = clients
-        .iter()
-        .filter(|row| row["available"] == true)
-        .collect();
-    assert_eq!(available.len(), 1, "{picker}");
-    assert_eq!(available[0]["adapter_id"], "codex", "{picker}");
-    assert_eq!(
-        available[0]["executable"],
-        executable.to_str().unwrap(),
-        "{picker}"
-    );
-    assert!(available[0]["vendor_version"].is_null(), "{picker}");
-    assert!(!marker.exists(), "the client inventory started the vendor");
-    Ok(())
-}
-
 fn vendor(job: &PosixJob, outer: Option<&PosixJob>, script: &str) -> Result<PosixJobChild> {
     let executable = Path::new("/bin/sh").canonicalize()?;
     let cwd = std::env::current_dir()?.canonicalize()?;
@@ -273,41 +232,6 @@ fn posix_workbench_abrupt_owner_loss_drains_after_host_death() -> Result<()> {
 }
 
 #[test]
-fn posix_workbench_console_has_a_single_cli_entry() -> Result<()> {
-    let output = Command::new(reaper_executable()?)
-        .args(["workbench", "--help"])
-        .output()?;
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let help = String::from_utf8(output.stdout)?;
-    assert!(
-        help.lines()
-            .any(|line| line.trim_start().starts_with("--web"))
-    );
-    assert!(
-        !help
-            .lines()
-            .any(|line| line.trim_start().starts_with("--console"))
-    );
-    Ok(())
-}
-
-#[test]
-fn posix_workbench_console_refuses_before_opening_an_owner() -> Result<()> {
-    let output = Command::new(reaper_executable()?)
-        .args(["workbench", "--output", "json"])
-        .output()?;
-    assert_eq!(output.status.code(), Some(5));
-    assert!(output.stdout.is_empty());
-    let error: serde_json::Value = serde_json::from_slice(&output.stderr)?;
-    assert_eq!(error["code"], "workbench_terminal_owner_unavailable");
-    Ok(())
-}
-
-#[test]
 fn posix_workbench_inherited_parent_socket_attests() -> Result<()> {
     let (_owner, inherited) = UnixStream::pair()?;
     let input: OwnedFd = inherited.into();
@@ -355,7 +279,7 @@ fn posix_workbench_socket_peer_refuses_unowned_group_and_forged_stdio() -> Resul
     }
 
     let refused = Command::new(reaper_executable()?)
-        .args(["workbench", "open"])
+        .args(["workbench", "owner-stdio"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .output()?;

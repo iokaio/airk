@@ -2,10 +2,9 @@
 //! Privacy parity through the native Records and exact detail transports.
 
 use super::super::{
-    AgentParitySession, Ctl, Fixture, McpSession, assert_record_mcp_refused, http, pipe,
-    record_cli_envelope, record_session_envelope, record_session_invoke,
+    Fixture, McpSession, assert_record_mcp_refused, http, open_selection, owner_read, pipe,
     surface_closure::{browser, browser_read},
-    workbench_policy,
+    window_read, workbench_policy,
 };
 use airk_core::{
     combined_reads::{MemberPublication, PublicationVector},
@@ -264,33 +263,18 @@ struct Reads<'a> {
 impl Reads<'_> {
     async fn capture(
         &self,
-        i2: &mut AgentParitySession,
-        detail_i2: &mut AgentParitySession,
+        window: &pipe::Window,
+        detail_window: &pipe::Window,
     ) -> Result<Vec<Value>> {
         let project = self.project.to_string();
-        let index = self.indexes[0].to_string();
-        let cli = |argv: &[&str]| {
-            let output = Ctl::new()
-                .arg("--service-runtime-dir")
-                .arg(&self.fixture.control)
-                .args(argv)
-                .output()?;
-            record_cli_envelope(output, 0)
-        };
-        let argv = [
-            "records",
-            "list",
-            "--project",
-            &project,
-            "--limit",
-            "3",
-            "--max-bytes",
-            "4096",
-            "--output=json",
-        ];
-        let owner = cli(&argv)?;
-        let window = record_session_envelope(&record_session_invoke(i2, &argv, 0)?)?;
-        assert_eq!(owner, window);
+        let open = open_selection(&[], &[&project]);
+        let list =
+            json!({"view":"project_list","project_id":self.project,"limit":3,"max_bytes":4096});
+        // One record belongs to one folder; a list covers the whole group.
+        let one_folder = open_selection(&[&self.indexes[0].to_string()], &[]);
+        let owner = owner_read(self.fixture, open, "read_work", &list).await?;
+        let windowed = window_read(self.fixture, window, "read_work", &list).await?;
+        assert_eq!(owner, windowed);
 
         let titles = browser_read(
             self.fixture,
@@ -298,10 +282,10 @@ impl Reads<'_> {
             self.project,
             &self.selection,
             "read_work",
-            &json!({"view":"project_list","project_id":self.project,"limit":3,"max_bytes":4096}),
+            &list,
         )
         .await?;
-        let owner_page = &owner["structuredContent"]["result"];
+        let owner_page = &owner["result"];
         let title_page = &titles["result"];
         for (page, disclosure) in [(owner_page, "full_text"), (title_page, "titles_only")] {
             assert_eq!(page["disclosure"], disclosure);
@@ -315,13 +299,10 @@ impl Reads<'_> {
             );
         }
         let expected_witnesses = json!([{"event_id":id(30)}]);
-        let mut packets = vec![owner.clone(), window, titles.clone()];
-        for (offset, (key, class, cli_class)) in [
-            (10, "activity", "activity"),
-            (11, "selected_evidence", "selected-evidence"),
-        ]
-        .into_iter()
-        .enumerate()
+        let mut packets = vec![owner.clone(), windowed, titles.clone()];
+        for (offset, (key, class)) in [(10, "activity"), (11, "selected_evidence")]
+            .into_iter()
+            .enumerate()
         {
             let reference = json!({"class": class, "id": id(key)});
             let read_owner = &owner_page["records"][offset];
@@ -337,21 +318,11 @@ impl Reads<'_> {
                 expected_witnesses
             );
 
-            let key = id(key).to_string();
-            let detail_argv = [
-                "records",
-                "show",
-                cli_class,
-                &key,
-                "--index",
-                &index,
-                "--project",
-                &project,
-                "--output=json",
-            ];
-            let owner_detail = cli(&detail_argv)?;
+            let detail = json!({"view":"detail","ref":reference});
+            let owner_detail =
+                owner_read(self.fixture, one_folder.clone(), "read_work", &detail).await?;
             let window_detail =
-                record_session_envelope(&record_session_invoke(detail_i2, &detail_argv, 0)?)?;
+                window_read(self.fixture, detail_window, "read_work", &detail).await?;
             let browser_detail = browser(
                 self.fixture,
                 self.endpoint,
@@ -361,7 +332,7 @@ impl Reads<'_> {
             )
             .await?;
             assert_eq!(owner_detail, window_detail);
-            assert_eq!(browser_detail, owner_detail["structuredContent"]);
+            assert_eq!(browser_detail, owner_detail);
             assert_eq!(browser_detail["result"]["record"], read_owner["record"]);
             packets.extend([owner_detail, window_detail, browser_detail]);
         }
@@ -417,14 +388,20 @@ async fn record_witnesses_cannot_change_list_or_exact_detail_across_transports()
     let clock = pipe::clock(&fixture.control).await?;
     let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
         "project_ids":[project],"index_ids":indexes});
-    let mut i2 = AgentParitySession::start(&fixture)?;
-    let granted = i2.call(json!({"scope_select":{"selection":selection}}))?;
-    assert_eq!(granted["status"], "scope", "{granted}");
-    let mut detail_i2 = AgentParitySession::start(&fixture)?;
-    let mut detail_scope = selection.clone();
-    detail_scope["index_ids"] = json!([indexes[0]]);
-    let granted_detail = detail_i2.call(json!({"scope_select":{"selection":detail_scope}}))?;
-    assert_eq!(granted_detail["status"], "scope", "{granted_detail}");
+    let window = pipe::open_window(
+        &fixture.control,
+        "record list",
+        indexes.to_vec(),
+        vec![project],
+    )
+    .await?;
+    let detail_window = pipe::open_window(
+        &fixture.control,
+        "record detail",
+        vec![indexes[0]],
+        vec![project],
+    )
+    .await?;
     let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([indexes[0]]))?;
     let endpoint = mcp.transport.endpoint.clone();
     let reads = Reads {
@@ -435,7 +412,7 @@ async fn record_witnesses_cannot_change_list_or_exact_detail_across_transports()
         selection,
     };
     let before = reads
-        .capture(&mut i2, &mut detail_i2)
+        .capture(&window, &detail_window)
         .await
         .context("read before inserting private witnesses")?;
     reads.assert_mcp_refuses_witness_reads(&mut mcp).await?;
@@ -443,12 +420,12 @@ async fn record_witnesses_cannot_change_list_or_exact_detail_across_transports()
         &fixture,
         project,
         &sources,
-        serde_json::from_value(granted["scope_identity"].clone())?,
+        window.scope_identity,
         clock.revision,
     )
     .context("insert private case and MCP witness targets and references")?;
     let after = reads
-        .capture(&mut i2, &mut detail_i2)
+        .capture(&window, &detail_window)
         .await
         .context("read after inserting private witnesses")?;
     assert_eq!(before, after);

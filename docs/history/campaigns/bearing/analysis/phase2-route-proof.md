@@ -6,7 +6,7 @@
 
 Claude Code 2.1.330 launched the installed AIRK 1.8.211 adapter from `<HOME>/AppData/Local/AIRK Service/program/bin/airkctl.exe`. The service ran in a separate private catalog containing only a small Rust fixture. The installed registrar wrote `"bin/airkctl.exe" hook claude-code`. With that registration, Git Bash exited 127 on the failed Bash tool's hook because the relative executable was missing from the fixture directory. With absolute registration, the stock adapter and stock service produced an A21 receipt for the named failed test in a direct warm run. Claude recorded the ordinary receipt at transcript row 26 and its next final answer at row 34.
 
-For the fixed note, a private pipe forwarded the installed adapter's original request to the stock service. The harness substituted fixed text only when the service admitted an instance-fenced A21 reply for the fixture's completed failure. The installed adapter rendered the reply and Claude Code recorded it. The harness used the existing explicit-test prompt gate to get an admitted A21 reply. These trials test that delivery path, which phase 3 would use for a prompt-independent fact. [Fixture and harness](../../../../../scripts/bearing-study/README.md#phase-2-cargo-route)
+For the fixed note, a private pipe forwarded the installed adapter's original request to the stock service. The harness substituted fixed text only when the service admitted an instance-fenced A21 reply for the fixture's completed failure. The installed adapter rendered the reply and Claude Code recorded it. The harness used the existing explicit-test prompt gate to get an admitted A21 reply. These trials test that delivery path, which phase 3 would use for a prompt-independent fact. Read the fixture and harness with `git show b35943aed:scripts/bearing-study/README.md`.
 
 | Trial | Completed failure at service | Fixed note and next generated action |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ attachment and actor reason trace established each delivery. The 20
 failures had distinct invocation IDs and the publication helper recorded
 20 distinct index jobs. The switch-off control had a rebuilt failure and
 a native `off` trace. It had zero rendered facts and zero transcript
-attachments containing the A73 note. [Maintained fixture and publication helper](../../../../../scripts/bearing-study/failure-link-fixture/README.md)
+attachments containing the A73 note. Read the fixture and publication helper with `git show b35943aed:scripts/bearing-study/failure-link-fixture/README.md`.
 
 | Mode | Trials | Deliveries | Claude Code cost |
 | --- | --- | --- | --- |

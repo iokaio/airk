@@ -124,6 +124,7 @@ pub fn manual(
     client: super::Client,
     scope: Scope,
     server_key: &str,
+    configured_scope: Option<&str>,
 ) -> Result<Value, ErrorLine> {
     let project = inputs
         .projects
@@ -134,8 +135,8 @@ pub fn manual(
     let url = endpoint["url"]
         .as_str()
         .ok_or_else(|| refused("the AIRK service's HTTP endpoint names no URL"))?;
-    serde_json::to_value(manual_entry(client, scope, &file, server_key, url, None)?)
-        .map_err(refused)
+    let entry = manual_entry(client, scope, &file, server_key, url, configured_scope)?;
+    serde_json::to_value(entry).map_err(refused)
 }
 
 /// The client `connect` writes for.
@@ -151,8 +152,6 @@ pub fn agent(client: super::Client) -> Agent {
 pub struct Inputs<'a> {
     pub control: &'a Path,
     pub version: &'a str,
-    /// The installed `airk`: the command Claude Code's hooks run (decision A7).
-    pub airkctl: &'a Path,
     /// Project folders to check (absolute).
     pub projects: Vec<PathBuf>,
     /// Include this user's agent configuration files.
@@ -313,16 +312,6 @@ pub fn connect(
     Ok(result)
 }
 
-/// Match the MCP client name to its predecessor hook format for cleanup.
-pub(crate) fn hook_flavor(client: super::Client) -> config::hooks::HookFlavor {
-    match client {
-        super::Client::Claude => config::hooks::HookFlavor::Claude,
-        super::Client::Codex => config::hooks::HookFlavor::Codex,
-        // VS Code's Copilot agent and Copilot's CLI share one hook runtime and its user settings.
-        super::Client::Vscode => config::hooks::HookFlavor::Copilot,
-    }
-}
-
 fn flavor_name(flavor: config::hooks::HookFlavor) -> &'static str {
     match flavor {
         config::hooks::HookFlavor::Claude => "claude",
@@ -363,53 +352,6 @@ fn hook_file(
     Ok(folder.join(file))
 }
 
-/// The `airk` hook entries may name: the verified installation's own, at its stable path, so an
-/// upgrade in place keeps every entry valid. A development build writes itself only when asked.
-fn hook_airkctl(inputs: &Inputs<'_>, development: bool) -> Result<PathBuf, ErrorLine> {
-    if development {
-        return Ok(inputs.airkctl.to_path_buf());
-    }
-    match crate::install::discover() {
-        crate::install::Discovery::Verified(verified) => Ok(verified.airkctl),
-        _ => Err(refused(
-            "Hook entries name only the installed airk, and no verified AIRK installation was found.              Install AIRK, or pass --development to write this airk's path.",
-        )),
-    }
-}
-
-pub(crate) fn hook_recording_retired() -> ErrorLine {
-    refused("AIRK activity recording hooks have been retired.")
-}
-
-/// Inspect or remove predecessor user-level hook entries.
-pub(crate) fn hooks(
-    inputs: &Inputs<'_>,
-    action: &str,
-    development: bool,
-    client: Option<config::hooks::HookFlavor>,
-) -> Result<Value, ErrorLine> {
-    if matches!(action, "install" | "repair") {
-        return Err(hook_recording_retired());
-    }
-    if !matches!(action, "remove" | "status") {
-        return Err(refused("hooks action must be remove or status"));
-    }
-    match client {
-        Some(flavor) => hooks_for(inputs, action, development, flavor),
-        None => {
-            let clients: Vec<Value> = config::hooks::HookFlavor::ALL
-                .into_iter()
-                .map(|flavor| {
-                    hooks_for(inputs, action, development, flavor).unwrap_or_else(|line| {
-                        json!({"schema": 1, "client": flavor_name(flavor), "action": action, "skipped": line.message})
-                    })
-                })
-                .collect();
-            Ok(json!({"schema": 1, "action": action, "clients": clients}))
-        }
-    }
-}
-
 /// Bind the ownership decision to the same bytes the atomic editor reviews.
 /// A concurrent disconnect or deletion must win over an earlier repair observation.
 fn checked_hook_source<'a>(
@@ -422,19 +364,7 @@ fn checked_hook_source<'a>(
     Ok(current.unwrap_or_default())
 }
 
-fn hooks_for(
-    inputs: &Inputs<'_>,
-    action: &str,
-    development: bool,
-    flavor: config::hooks::HookFlavor,
-) -> Result<Value, ErrorLine> {
-    let copilot_home = std::env::var("COPILOT_HOME")
-        .ok()
-        .filter(|value| !value.is_empty());
-    let file = hook_file(flavor, user_env(), copilot_home)?;
-    hooks_at(inputs, action, development, flavor, &file)
-}
-
+/// Remove predecessor user-level hook entries of every client.
 pub(crate) fn remove_all_hooks() -> (Value, Option<ErrorLine>) {
     let copilot_home = std::env::var("COPILOT_HOME")
         .ok()
@@ -517,41 +447,6 @@ fn remove_hooks_at(flavor: config::hooks::HookFlavor, file: &Path) -> Result<Val
                             "changed": edit.changed});
     include_recovery(&mut result, edit.recovery.as_deref());
     Ok(result)
-}
-
-pub(crate) fn hooks_at(
-    inputs: &Inputs<'_>,
-    action: &str,
-    development: bool,
-    flavor: config::hooks::HookFlavor,
-    file: &Path,
-) -> Result<Value, ErrorLine> {
-    match action {
-        "remove" => return remove_hooks_at(flavor, file),
-        "status" => {}
-        _ => return Err(hook_recording_retired()),
-    }
-    let name = flavor_name(flavor);
-    let observed = config::read_config(file).map_err(refused)?;
-    let text = observed.as_deref().unwrap_or_default();
-    let airkctl = hook_airkctl(inputs, development)?
-        .to_string_lossy()
-        .into_owned();
-    // Read event time limits from this installation's settings (decision A14).
-    let settings = airk_core::agent_assist::settings::Store::new(
-        inputs
-            .control
-            .join(airk_core::agent_assist::settings::SETTINGS_FILE),
-    )
-    .resolve(Some(""), None)
-    .settings;
-    let timeout_of = |event: &str| settings.hook_timeout(event);
-    let wanted = config::hooks::Wanted {
-        timeout_of: &timeout_of,
-    };
-    let command = config::hooks::command(flavor, &airkctl, flavor.events()[0].name);
-    let events = config::hooks::status(flavor, text, &airkctl, &wanted).map_err(refused)?;
-    Ok(json!({"schema": 1, "client": name, "file": file, "command": command, "events": events}))
 }
 
 fn project_root_of<'a>(
@@ -751,7 +646,6 @@ mod retained_action_tests {
         Inputs {
             control: root,
             version: env!("CARGO_PKG_VERSION"),
-            airkctl: root,
             projects: vec![root.to_path_buf()],
             user: false,
         }

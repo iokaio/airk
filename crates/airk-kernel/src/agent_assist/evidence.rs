@@ -213,15 +213,18 @@ impl Kernel {
         // What the output may use of the payload.
         let reserved = json_bytes(&gaps)? + PAYLOAD_FRAME_BYTES;
         let left = payload.saturating_sub(reserved);
-        let freshness = match &member.refresh {
-            Some(receipt) => {
-                // A receipt answers only for the publication it produced.
-                ensure!(
-                    receipt.proof.publication == revision,
-                    EvidenceRefused::InvalidArguments
-                );
-                self.freshness_after_refresh(receipt)
-            }
+        // The stored check speaks for a finished refresh only while it is of
+        // that very job and this publication. A lookup that fails proves
+        // nothing, so freshness is then derived as for any other read.
+        let receipt = member
+            .refresh
+            .filter(|refresh| refresh.publication == revision)
+            .and_then(|refresh| {
+                self.refresh_receipt(refresh.attempt(), revision)
+                    .unwrap_or_default()
+            });
+        let freshness = match &receipt {
+            Some(receipt) => self.freshness_after_refresh(receipt),
             None => self.read_freshness(Some(read), Some(revision), None),
         };
         let output = match &member.operation {

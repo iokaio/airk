@@ -4,6 +4,7 @@
 param(
     [Parameter(Mandatory)][string]$Airk,
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$DisposableInstallId,
+    [string]$SeedReceipt,
     [ValidateSet(9, 15)][int[]]$Section = @(9, 15),
     [string[]]$Case,
     [string]$InstallerPath,
@@ -12,8 +13,6 @@ param(
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PortableSha256,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$CandidateVersion,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$SeedUninstallerDatSha256,
-    [string]$EmptySlotVsix,
-    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$EmptySlotVsixSha256,
     [ValidateRange(1, 2048)][int]$ReserveGiB,
     [ValidateRange(1, 2048)][int]$FreeFloorGiB = 175,
     [ValidateRange(30, 7200)][int]$ReadySeconds = 300,
@@ -44,24 +43,13 @@ $plan = @(
     @{ id = '15.10-inno'; seed = 'inno'; removal = 'format'; next = 'inno' }
     @{ id = '15.10-portable'; seed = 'inno'; removal = 'format'; next = 'portable' }
 )
-function Require-EmptySlotInputs {
-    if (!$EmptySlotVsix -and !$EmptySlotVsixSha256) { return }
-    if (!($EmptySlotVsix -and $EmptySlotVsixSha256)) { throw 'Supply -EmptySlotVsix and -EmptySlotVsixSha256 together.' }
-}
-
 function Release-SeedSlot {
     $null = Resolve-DisposableInstallation $Airk $DisposableInstallId $identity
+    Assert-SeedCreation $SeedReceipt (Read-SlotInstallation $local) $DisposableInstallId (Split-Path (Split-Path (Split-Path $Airk)))
     Remove-Inno 'seed-keep' $seed @() -ExpectedDat $SeedUninstallerDatSha256
     Require (Test-EmptySlot) 'disposable_slot_not_empty'
 }
 
-function Invoke-EmptySlotExtensionCase {
-    $suite = Join-Path $PSScriptRoot 'Invoke-ExtensionSuite.ps1'
-    & $suite -Airk $Airk -DisposableInstallId $DisposableInstallId -Vsix $EmptySlotVsix -VsixSha256 $EmptySlotVsixSha256 `
-        -Case 12.4 -AllowServiceRemoval -ReleaseDisposableSlot { Release-SeedSlot } -ExpectedSid $ExpectedSid
-    Require ($LASTEXITCODE -eq 0 -and (Test-EmptySlot)) 'empty_slot_editor_failed'
-    $report.Add(@{id='12.4'; verdict='PASS'})
-}
 $plan = @($plan | Where-Object { [int]($_.id.Split('.')[0]) -in $Section })
 if (!$plan.Count) { throw 'empty_case_selection: select at least one install section.' }
 if ($PSBoundParameters.ContainsKey('Case')) {
@@ -76,11 +64,7 @@ if ($PSBoundParameters.ContainsKey('Case')) {
         $Case | Where-Object { $_ -in $row.covers -or $row.id -eq $_ -or $row.id.StartsWith("$_-") }
     })
 }
-Require-EmptySlotInputs
 if (!$PSCmdlet.ShouldProcess('the verified disposable installation slot', 'Remove the fixture seed with default keep and run installer cases')) {
-    if ($EmptySlotVsix) {
-        [pscustomobject]@{ Case = '12.4'; AlsoCovers = @('12.4'); Seed = 'fixture-kept'; Transition = 'empty-slot'; Successor = $null; UninstallFlags = $null }
-    }
     foreach ($row in $plan) {
         [pscustomobject]@{
             Case = $row.id; AlsoCovers = $row.covers; Seed = $row.seed; Transition = $row.removal; Successor = $row.next
@@ -103,6 +87,7 @@ $Airk = Resolve-DisposableInstallation $Airk $DisposableInstallId $identity
 $local = [Environment]::GetFolderPath('LocalApplicationData')
 $authority = Join-Path $local 'AIRK/install-pointer'
 $pointer = Join-Path $authority 'current.json'
+Assert-SeedCreation $SeedReceipt (Read-SlotInstallation $local) $DisposableInstallId (Split-Path (Split-Path (Split-Path $Airk)))
 $app = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{1A421FBD-1C33-47AD-9770-AE490F2737CF}_is1'
 $runId = [Guid]::NewGuid().ToString('N')
 $receipt = Join-Path $checkout "temp/integrated-suite/keep-data-$runId"
@@ -117,6 +102,7 @@ $started = [DateTime]::UtcNow
 
 Require ($InstallerPath -and $InstallerSha256 -and $CandidateVersion -and $SeedUninstallerDatSha256 -and $ReserveGiB) 'Supply candidate inputs, the disposable seed uninstall DAT digest and disk reservation.'
 $needsPortable = @($plan | Where-Object { 'portable' -in @($_.seed, $_.next) }).Count -gt 0
+Require (Test-PublicCli $CandidateVersion) 'suite_version_unsupported: these cases install AIRK 1.9.202 or later. Use the suite of that release for an earlier candidate.'
 Require (!$needsPortable -or ($PortableZip -and $PortableSha256)) 'The selected cases require the reviewed portable ZIP and its SHA-256.'
 $InstallerPath = Resolve-Artifact $InstallerPath $InstallerSha256 -Signed
 if ($needsPortable) { $PortableZip = Resolve-Artifact $PortableZip $PortableSha256 }
@@ -135,10 +121,7 @@ $failure = $null
 try {
     $seedVersion = Read-Installation 'seed' $seed 'inno'
     Assert-DisposableVersion $seedVersion $DisposableInstallId
-    if ($EmptySlotVsix) {
-        $EmptySlotVsix = Resolve-Artifact $EmptySlotVsix $EmptySlotVsixSha256
-        Invoke-EmptySlotExtensionCase
-    } else { Release-SeedSlot }
+    Release-SeedSlot
     foreach ($row in $plan) {
         Check-FreeSpace
         $clock = [Diagnostics.Stopwatch]::StartNew()

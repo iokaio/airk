@@ -360,6 +360,31 @@
       ],
       "type": "string"
     },
+    "BatchStopReason": {
+      "description": "Why a batch stopped. The batch never replaces an entry of its read context.",
+      "oneOf": [
+        {
+          "const": "read_context_changed",
+          "description": "The publications or selection the batch read from changed.",
+          "type": "string"
+        },
+        {
+          "const": "scoped_read_unavailable",
+          "description": "The caller lost access to the batch's scope.",
+          "type": "string"
+        },
+        {
+          "const": "output_limit",
+          "description": "The output limit left room only for the closing lines.",
+          "type": "string"
+        },
+        {
+          "const": "deadline",
+          "description": "The batch's one deadline passed.",
+          "type": "string"
+        }
+      ]
+    },
     "BlockReason": {
       "enum": [
         "stale_preview",
@@ -616,6 +641,114 @@
         "unreadable"
       ],
       "type": "string"
+    },
+    "CliError": {
+      "additionalProperties": false,
+      "description": "A typed failure. Scripts branch on `code` and the exit status, never on\n`message`.",
+      "properties": {
+        "code": {
+          "description": "Stable lower-case code: letters, digits and `_`, at most 128 bytes.",
+          "type": "string"
+        },
+        "hint": {
+          "description": "The current command or the nearest valid example.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job_id": {
+          "description": "A submitted job this failure concerns, such as a failed refresh.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "Human text, at most 4,096 characters.",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BatchStopReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why a batch stopped before this request ran. Present exactly when\n`code` is `batch_stopped`."
+        },
+        "request_id": {
+          "description": "The receipt identity of an uncertain operation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retry_after_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "retryable": {
+          "description": "Whether repeating the same request unchanged may succeed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "retryable",
+        "message"
+      ],
+      "type": "object"
+    },
+    "CliReply": {
+      "additionalProperties": false,
+      "description": "One `airk.cli/1` document or batch line.",
+      "properties": {
+        "command": {
+          "description": "The command path that ran, such as `search` or `folder add`.",
+          "type": "string"
+        },
+        "data": {
+          "description": "The complete native reply. On failure, only the part the caller may\nsee, and only when the command produced one."
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "The request ID of a batch line; absent outside a batch.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ok": {
+          "description": "True exactly when `error` is absent.",
+          "type": "boolean"
+        },
+        "schema": {
+          "description": "Always `airk.cli/1`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "ok",
+        "command"
+      ],
+      "type": "object"
     },
     "ClientIdentity": {
       "additionalProperties": false,
@@ -2868,7 +3001,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "Metadata relay to the installed service (found through the install\npointer; no control directory is named). Brokerage and token-returning\nmethods are refused.",
+          "description": "Relay of one reviewed request to the installed service (found through\nthe install pointer; no control directory is named): the metadata\nmethods, `evidence_read` and `location_tree`. The session sets the\nclient and the time limit of a read. Brokerage and methods that return\na token are refused.",
           "properties": {
             "control": {
               "additionalProperties": false,
@@ -7001,6 +7134,7 @@
     "SessionEventFrame",
     "ServiceStatus",
     "SetupReceiptObservation",
+    "CliReply",
     "Entry",
     "AgentManualEntry",
     "AgentConfigRefusal",

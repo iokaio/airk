@@ -60,17 +60,6 @@ impl Window {
             lease: self.lease.clone(),
         }
     }
-    /// The in-process `airk` session route reading through this window.
-    pub fn route(&self) -> airkctl::cli::WindowRoute {
-        airkctl::cli::WindowRoute {
-            window_id: self.window_id,
-            lease: self.lease.clone(),
-            instance: self.service_instance,
-            selection: Some(self.selection.clone()),
-            grant_anchor: Some(self.scope_identity),
-            refused: None,
-        }
-    }
 }
 
 pub async fn clock(control: &Path) -> Result<airk_core::service::CatalogClock> {
@@ -371,6 +360,14 @@ impl PipeTools {
             }),
         })
     }
+    /// Reads of one registered project binding, for the raw owner fixtures
+    /// that have no catalog.
+    pub fn project(control: &Path, binding: airk_core::service::ProjectBinding) -> Arc<Self> {
+        Arc::new(Self {
+            control: control.into(),
+            authority: Authority::Open(ToolSelection::Project { binding }),
+        })
+    }
     pub async fn open_window(
         control: &Path,
         label: &str,
@@ -442,7 +439,7 @@ impl RemoteTools for PipeTools {
         tool: String,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> RemoteFuture<'_> {
-        // As `airk tools call` sends it: no caller read allowance, so the
+        // No caller read allowance, so the
         // service owns the read's lifetime and retry credit.
         Box::pin(self.forward(tool, arguments, None))
     }

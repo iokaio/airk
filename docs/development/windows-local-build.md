@@ -18,13 +18,13 @@ directory and an explicit read scope:
 python scripts/setup-local-test.py --runtime-dir <verified-runtime> --approved-sha256 <inventory-sha256> --control-dir <service-control-dir> --index <index> [--index-set <set>] [--apply-config] [--report artifacts/local/<run>/agent-setup.json]
 ```
 
-It verifies the approved inventory, then runs only the pair's `airk agents
-endpoint` and `agents manual --client codex --project-folder <checkout>`, and smoke-tests
+It verifies the approved inventory, then runs only the pair's `airk mcp
+status` and `airk mcp config codex --project-folder <checkout>`, and smoke-tests
 the HTTP endpoint with the named scope on every read (`--workspace-default`
 reads the checkout's existing workspace default instead; it creates none).
 Without `--apply-config` it prints the exact manual entry and changes nothing.
-With it, the script asks `airk agents connect --client codex --project-folder
-<checkout>` to write the project entry (the endpoint URL and the response-mode
+With it, the script needs exactly one `--index` or `--index-set`, and asks `airk mcp connect codex
+--in <folder or group> --project-folder <checkout>` to write the project entry (the endpoint URL and the response-mode
 header only), keeps the complete native outcome, and never retries an uncertain
 one. It creates no index, selection, registration, credential or enrollment,
 does not edit configuration itself and never touches user-level configuration or other clients' files.
@@ -228,19 +228,13 @@ In a fresh profile it first drives the actual **Set up AIRK on this computer?** 
 
 It shuts down its private service and retains results under ignored `artifacts/editor-qualification/`. On Windows, compare the observed control directory and owned installation root using the same namespaced-path normalization before the containment check; ordinary `D:\...` and `\\?\D:\...` spellings must not falsely reject the same fixture. Keep the ownership check and shutdown-result assertion: a product assertion receipt alone does not prove successful harness cleanup. It does not change the normal editor profile or qualify replacement of already connected external agent processes.
 
-### Native previous-version upgrade fixture
+### Native replacement of a 1.9 installation
 
-For a predecessor using reviewed catalog setup, including the 1.8.8 working
-build, pass `--fixture-setup reviewed`. This creates one fictional Index,
-Project membership and reviewed grant, explicitly indexes it with the old
-runtime, and verifies that the new runtime exposes split capability while
-preserving the complete original catalog values. The legacy default remains
-available for predecessors using historical registration. Existing eligible
-indexes do not need a manual policy-contract update just to expose splitting.
-
-Run `python scripts/check-runtime-upgrade.py --runtime <new-native-payload> --previous-runtime <old-native-payload> --output target/upgrade-receipt.json` on Windows or Linux. An optional `--interrupted-runtime <superseded-native-payload>` also checks guarded recovery of an exact older Drain intent. Use independently built payloads with their original manifests; never relabel a binary. The fixture creates isolated source, data, installation and state directories under `target`, starts an old launcher/MCP client, upgrades with that client connected, checks registry migration and source/registration preservation, then uninstalls its runtime. It writes a passing receipt only after teardown succeeds. This is a native process regression, separate from installed-editor qualification and the routine CI matrix.
-
-The fixture creates both roots required by `register`, lets the stable launcher supply installation context, completes the MCP handshake and explicitly closes read-only SQLite connections before teardown. Bounded client startup diagnostics distinguish setup errors from upgrade failures.
+AIRK 1.10 replaces 1.9 without reading its indexes, so there is no carry-over
+journey. `scripts/upgrade-rehearsal` installs a published 1.9 installer, replaces
+it with the candidate and checks that the program changed, the old store stayed
+untouched and the new service starts with no folders. See its
+[README](../../scripts/upgrade-rehearsal/README.md).
 
 ### Installed-editor legacy scenario (retired)
 

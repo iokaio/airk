@@ -205,7 +205,7 @@ class ServiceInstallCheckTests(unittest.TestCase):
         cases = [(fault, False) for fault in (None, "authority", "instance", "stop_pending", "envelope")]
         # Split pair: airk user commands, airksvc U93 operations. The agent read is refused; the CLI read is not.
         cases += [(fault, True) for fault in (None, "instance", "envelope", "agent_read_admitted",
-                                              "refusal_discloses", "cli_read_failed", "cli_read_changed",
+                                              "refusal_discloses", "cli_read_failed", "cli_read_other_command", "cli_read_empty", "cli_read_changed", "refresh_other_folder",
                                               "api_extra_timing", "api_malformed", "api_no_text", "api_flag_missing",
                                               "api_flag_not_boolean", "api_structured_changed")]
         for fault, split in cases:
@@ -234,11 +234,15 @@ class ServiceInstallCheckTests(unittest.TestCase):
                     envelope = {"content":[{"type":"text","text":json.dumps(refusal)}],"structuredContent":refusal,"isError":True}
                 if fault == "refusal_discloses":
                     envelope["path"] = "sentinel.md"
-                protected = document
+                protected = {"schema":"airk.cli/1","ok":True,"command":"read","data":{"kind":"document",**body}}
                 if fault == "cli_read_failed":
-                    protected = {**document,"isError":True}
+                    protected = {"schema":"airk.cli/1","ok":False,"command":"read","error":{"code":"index_not_ready"}}
+                if fault == "cli_read_other_command":
+                    protected["command"] = "search"
+                if fault == "cli_read_empty":
+                    protected["data"] = {}
                 if fault == "cli_read_changed":
-                    protected = {"content":[{"type":"text","text":json.dumps({**body,"locations":[{"text":"Other"}]})}],"isError":False}
+                    protected["data"]["locations"] = [{"text":"Other"}]
                 class Client:
                     def __init__(self, endpoint, selected_control, *, scope):
                         self_outer.assertEqual(selected_control, control)
@@ -282,8 +286,8 @@ class ServiceInstallCheckTests(unittest.TestCase):
                     elif split:
                         self.assertEqual(image, cli)
                         self.assertNotEqual(arguments[:2], smoke.INTERIM_SELECTOR)
-                        self.assertTrue(arguments[:2] == ("service", "rpc") or arguments[-1] == "index"
-                                        or "read-document" in arguments, arguments)
+                        self.assertTrue(arguments[:2] == ("service", "rpc") or arguments[:2] == ("--service-runtime-dir", control),
+                                        arguments)
                     else:
                         self.assertEqual(image, main)
                         self.assertNotEqual(arguments[:2], smoke.INTERIM_SELECTOR)
@@ -320,11 +324,14 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         credential.write_text("fixture owned reference"); ca.write_text("fixture owned CA reference")
                         return {"schema":1,"connection_id":requested["connection_id"],"selection":{"kind":"scoped","selection":authority},"credential_file":str(credential),"ca_certificate_file":str(ca)}
                     if arguments[-1] == "index": return {"job":{"id":"job-owned"}}
-                    if "read-document" in arguments:
-                        self.assertTrue(split)
-                        self.assertEqual(arguments, ("--service-runtime-dir", control, "read-document", "sentinel.md",
-                                                     "--index", "idx_original", "--output", "json"))
-                        return protected
+                    if split and arguments[0] == "--service-runtime-dir":
+                        if arguments[2] == "read":
+                            self.assertEqual(arguments[2:], ("read", "sentinel.md", "--in", "idx_original", "--json"))
+                            return protected
+                        self.assertEqual(arguments[2:], ("index", "refresh", "--in", "idx_original", "--json"))
+                        folder = "idx_other" if fault == "refresh_other_folder" else "idx_original"
+                        return {"schema":"airk.cli/1","ok":True,"command":"index refresh",
+                                "data":{"folders":[{"index_id":folder,"name":"fixture","job":{"id":"job-owned"}}]}}
                     action = arguments[1]
                     if action == "prepare-client": return {"launcher":None,"executable":str(main),"service_lifecycle_changed":False}
                     if action == "lifecycle":
@@ -352,7 +359,8 @@ class ServiceInstallCheckTests(unittest.TestCase):
                     enroll_native=mock.Mock(side_effect=AssertionError("No credential enrollment")),
                     validate_native_identity=validate_endpoint, parity_value=lambda value:value)
                 reads = SimpleNamespace(metadata_rpc=lambda invoke,method:invoke(json.dumps(method),None), read_retry_delay=lambda _:None,
-                                        wait_native_work_settled=REAL_CLIENTS.wait_native_work_settled)
+                                        wait_native_work_settled=REAL_CLIENTS.wait_native_work_settled,
+                                        public_command=REAL_CLIENTS.public_command)
                 def load(_name,file):
                     return {"check-runtime-upgrade.py":reviewed,"http_fixture.py":transport,"check-service-clients.py":reads}[file]
                 with mock.patch.object(smoke,"load_fixture",side_effect=load):
@@ -371,7 +379,7 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         self.assertEqual(len(clients), 2)
                         self.assertNotEqual(clients[0].session, clients[1].session)
                         self.assertEqual(sum(arguments[:2] == ("runtime","lifecycle") for arguments,_ in calls),1)
-                        self.assertEqual(sum("read-document" in arguments for arguments,_ in calls), int(split))
+                        self.assertEqual(sum("read" in arguments for arguments,_ in calls), int(split))
                     elif fault == "authority":
                         with self.assertRaisesRegex(ValueError, "endpoint identity"):
                             smoke.modern_client_lifecycle(*args)
@@ -382,12 +390,17 @@ class ServiceInstallCheckTests(unittest.TestCase):
                                     **{name:"JSON API source read was not refused" for name in (
                                         "api_extra_timing", "api_malformed", "api_no_text", "api_flag_missing",
                                         "api_flag_not_boolean", "api_structured_changed")},
-                                    "cli_read_failed":"source read failed", "cli_read_changed":"lost exact original"}
+                                    **{name:"did not answer with its data" for name in (
+                                        "cli_read_failed", "cli_read_other_command", "cli_read_empty")},
+                                    "cli_read_changed":"lost exact original",
+                                    "refresh_other_folder":"queued another folder"}
                         with self.assertRaisesRegex(RuntimeError, expected.get(fault, "authority|replaced|Stop|parity")):
                             smoke.modern_client_lifecycle(*args, cli=cli)
                 self.assertTrue(all(client.closed for client in clients))
                 if split:
-                    self.assertIn((cli, ("service", "rpc")), images)
+                    self.assertTrue(all(image != cli or arguments == ("service", "rpc") or arguments[0] == "--service-runtime-dir"
+                                        for image, arguments in images))
+                    self.assertTrue(any(image == cli for image, _ in images))
                     if fault is None:
                         self.assertIn((main, smoke.INTERIM_SELECTOR), images)
                     else:

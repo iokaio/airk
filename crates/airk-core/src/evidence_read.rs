@@ -19,7 +19,7 @@ use crate::{
     group_review::RuleReview,
     identity::{RevisionToken, Sha256Digest, framed_digest},
     index_catalog::{IndexId, SourceRootId, label},
-    index_freshness::{FolderFreshness, RefreshReceipt},
+    index_freshness::{FolderFreshness, RefreshAttempt},
     location_selection::{Location, LocationRequest},
     location_tree::{RequestedLimits, TreeRoot},
     read_attempt::ReadAttemptBudget,
@@ -79,11 +79,25 @@ pub struct EvidenceReadRequest {
     pub continuation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ReadContext>,
-    /// A whole-folder refresh that finished just before this first page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refresh: Option<RefreshReceipt>,
+    /// The refresh that finished just before this first page: one job for
+    /// each folder of the base, in ascending `index_id` order. It dates the
+    /// reply for 60 seconds after its last job ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refresh: Vec<FolderRefresh>,
     pub usage_client: crate::usage::ClientFamily,
     pub read_attempt: ReadAttemptBudget,
+}
+
+/// One folder's finished refresh, as its job record states it. It names a
+/// proof and carries none: the folder's worker looks the proof up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderRefresh {
+    pub index_id: IndexId,
+    pub job_id: Sha256Digest,
+    pub attempt: u32,
+    /// The revision that the job succeeded with.
+    pub publication: RevisionToken,
 }
 
 /// The operation and its complete input, tagged beside it.
@@ -833,13 +847,17 @@ impl EvidenceReadRequest {
                 .validate()
                 .map_err(|_| EvidenceRefused::InvalidArguments)?;
         }
-        if self.refresh.is_some()
+        if !self.refresh.is_empty()
             && (self.continuation.is_some()
                 || self.context.is_some()
                 || !matches!(self.operation, EvidenceOperation::Search(_))
-                || self.locations != LocationRequest::default())
+                || self.locations != LocationRequest::default()
+                || !self
+                    .refresh
+                    .is_sorted_by(|one, next| one.index_id < next.index_id))
         {
-            // A refresh is only for a whole base, on a first search page.
+            // A refresh is only for a whole base, on a first search page,
+            // and names each folder once.
             return Err(EvidenceRefused::InvalidArguments);
         }
         Ok(limits)
@@ -870,9 +888,38 @@ pub struct EvidenceMember {
     pub excluded: Vec<Location>,
     /// Requested repository arms, which must be settled repositories.
     pub repositories: Vec<Location>,
-    /// Only on a first page whose base is this one whole folder.
-    pub refresh: Option<RefreshReceipt>,
+    /// This folder's own entry of the request.
+    pub refresh: Option<FinishedRefresh>,
     pub operation: MemberOperation,
+}
+
+/// A member's finished refresh. If the folder's stored check is of another
+/// job, attempt or publication, freshness is derived without it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FinishedRefresh {
+    pub job_id: Sha256Digest,
+    pub attempt: u32,
+    pub publication: RevisionToken,
+}
+
+impl FinishedRefresh {
+    pub const fn attempt(&self) -> RefreshAttempt {
+        RefreshAttempt {
+            job_id: self.job_id,
+            attempt: self.attempt,
+        }
+    }
+}
+
+impl From<FolderRefresh> for FinishedRefresh {
+    fn from(folder: FolderRefresh) -> Self {
+        Self {
+            job_id: folder.job_id,
+            attempt: folder.attempt,
+            publication: folder.publication,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

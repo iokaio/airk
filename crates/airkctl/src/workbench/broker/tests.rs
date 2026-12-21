@@ -595,18 +595,9 @@ fn invalid_owner_frames_and_unknown_reply_ids_are_sticky_protocol_refusals() {
 }
 
 #[tokio::test]
-async fn bound_owner_stdio_keeps_its_window_and_renewal_channel_available_while_a_call_is_held()
+async fn bound_owner_stdio_keeps_its_renewal_channel_available_while_a_call_is_held()
 -> anyhow::Result<()> {
-    use crate::workbench::window::LeaseRenewal;
-    use airk_core::service::ControlRequest;
-    use airk_ipc::endpoint::{Listener, endpoint, prepare_root, read_message, write_message};
     use std::io::Write;
-    let dir = tempfile::tempdir()?;
-    let root = dir.path().join("window");
-    prepare_root(&root)?;
-    let mut service = Listener::bind(&endpoint(&root, "control")?)?;
-    let lease = WindowLease::from_bytes([3; 32]);
-    let timer = LeaseRenewal::window(&root, id(1), id(2), &lease, 30_000).unwrap();
     let (mut requests, input) = io::pipe()?;
     let (output, mut replies) = io::pipe()?;
     let mut host = Host::attach(None, input, output)?;
@@ -646,19 +637,6 @@ async fn bound_owner_stdio_keeps_its_window_and_renewal_channel_available_while_
         renewals.renew(12, 38, || true),
         Outcome::Refused { .. }
     ));
-    timer.tick_handle()();
-    let mut stream = tokio::time::timeout(wait, service.accept()).await??;
-    let w2: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
-    assert_eq!(w2.expected_instance, Some(id(1)));
-    assert!(
-        matches!(w2.method, ControlMethod::WindowRenew {window_id, lease: sent, ..} if window_id == id(2) && sent.as_str() == lease.as_str())
-    );
-    write_message(
-        &mut stream,
-        &ControlResponse::WindowRenewed { ttl_ms: 30_000 },
-        wait,
-    )
-    .await?;
     let active = renewals.clone();
     let renewed = tokio::task::spawn_blocking(move || active.renew(12, 37, || true)).await?;
     assert!(matches!(

@@ -95,6 +95,51 @@ fn events_are_transactional_content_free_and_keep_terminal_receipts_after_job_ro
     Ok(())
 }
 
+/// The end of a job is the time of its first success event for that attempt.
+/// A failure, another attempt and a job that the journal dropped have none.
+#[test]
+fn a_job_ends_when_the_journal_says_that_its_attempt_succeeded() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let instance = Incarnation::from_bytes([7; 16]);
+    let mut registry = ServiceRegistry::open(owner.path(), instance)?;
+    let mut end = |name: &str, key: u8, outcome: JobOutcome| -> Result<_> {
+        let project = registration(name)?;
+        registry.register(&project)?;
+        let job = registry.enqueue_internal(
+            project.binding,
+            instance,
+            JobKind::Index,
+            Incarnation::from_bytes([key; 16]),
+        )?;
+        assert_eq!(registry.job_succeeded_at(job.id, 0)?, None);
+        let mut lease = ProjectLease::acquire(owner.path(), project.binding)?;
+        registry.admit_worker(&mut lease)?;
+        registry.claim_job_id(&lease, job.id)?;
+        registry.complete_job(&lease, job.id, outcome)?;
+        Ok(job.id)
+    };
+    let done = end("first", 8, JobOutcome::Succeeded { revision: None })?;
+    let failed = end(
+        "second",
+        9,
+        JobOutcome::Failed {
+            code: "source_unavailable".into(),
+        },
+    )?;
+    let events = registry.events(None, None, 32)?.events;
+    let event = (events.iter())
+        .find(|event| event.job == Some(done) && event.kind == EventKind::JobSucceeded);
+    let ended = event.unwrap().observed_unix_ms;
+    assert_eq!(registry.job_succeeded_at(done, 1)?, Some(ended));
+    assert_eq!(registry.job_succeeded_at(done, 2)?, None);
+    assert_eq!(registry.job_succeeded_at(failed, 1)?, None);
+    registry
+        .connection
+        .execute("DELETE FROM service_events", [])?;
+    assert_eq!(registry.job_succeeded_at(done, 1)?, None);
+    Ok(())
+}
+
 #[test]
 fn event_pages_pin_their_snapshot_scope_and_restart_identity_and_tail_polls_advance() -> Result<()>
 {

@@ -145,7 +145,8 @@ class RawHttpClientContracts(unittest.TestCase):
 
     def test_complete_mocked_campaign_executes_all_clients_before_and_after_relocation(self):
         refused = {"error": {"code": "scope_required", "message":
-                             "Run airk agents connect --client <client> --scope <index set or index>. From the CLI, pass --index or --set."}}
+                             "Ask the user to run airk mcp connect <client> --in <folder or group>, or to save a workspace default "
+                             "with airk group default --workspace <path> --in <folder or group>. From the CLI, pass --in."}}
         def result(tool, arguments):
             if "workspace" in arguments:
                 return {"content": [{"type": "text", "text": json.dumps(refused)}], "structuredContent": refused, "isError": True}

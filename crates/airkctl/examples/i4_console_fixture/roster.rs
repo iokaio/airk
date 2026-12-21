@@ -53,7 +53,7 @@ fn agent(args: &[&str], text: &str) -> Result<Value> {
         stderr: &mut std::io::sink(),
         full_responses: false,
         read_attempt: None,
-        window: None,
+        window_scope: false,
     };
     let status = airkctl::install::with_fixture_discovery(
         || airkctl::install::Discovery::NotFound,

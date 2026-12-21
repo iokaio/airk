@@ -151,23 +151,28 @@ fn http_request(method: &str, target: &str, headers: &[(&str, &str)], body: &str
     text
 }
 
-/// `airk admin url`: (exit code, stdout, stderr).
-fn admin_url(control: &Path) -> (u8, String, String) {
-    management_cli(control, &["admin", "url"])
+/// The clean address that `airk open --url` prints, without a sign-in proof.
+fn admin_url(control: &Path) -> Result<String> {
+    open_address(control, &[])
 }
 
-fn management_cli(control: &Path, arguments: &[&str]) -> (u8, String, String) {
+fn open_address(control: &Path, page: &[&str]) -> Result<String> {
     let output = common::ctl::Ctl::new()
         .arg("--service-runtime-dir")
         .arg(control)
-        .args(arguments)
-        .output()
-        .expect("owned Admin CLI invocation");
-    (
-        u8::try_from(output.status.code().expect("CLI exit code")).unwrap(),
-        String::from_utf8(output.stdout).unwrap(),
-        String::from_utf8(output.stderr).unwrap(),
-    )
+        .arg("open")
+        .args(page)
+        .args(["--url", "--json"])
+        .output()?;
+    let data = common::ctl::data(&output)?;
+    let url = data["url"].as_str().context("open printed no address")?;
+    ensure!(
+        data["target"]
+            .as_str()
+            .is_some_and(|target| url.ends_with(target)),
+        "the address and its target differ: {data}"
+    );
+    Ok(url.to_owned())
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
@@ -176,8 +181,6 @@ fn open_prints_a_clean_bookmark_when_the_desktop_is_unavailable() -> Result<()> 
     use std::os::windows::process::CommandExt;
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
-    let folder = source.path().join("Orchard Notes");
-    std::fs::create_dir(&folder)?;
     let service = common::Service::reviewed(source.path(), data.path(), "open-feedback");
     let ControlResponse::HttpEndpoint {
         endpoint: Some(endpoint),
@@ -186,14 +189,9 @@ fn open_prints_a_clean_bookmark_when_the_desktop_is_unavailable() -> Result<()> 
         anyhow::bail!("fixture has no local HTTP endpoint");
     };
     let origin = format!("http://127.0.0.1:{}", endpoint.url.port());
-    let default = format!("{origin}/admin/spaces/service/manage/overview");
-    let folder = folder.to_str().context("fixture folder path is UTF-8")?;
-    for (flags, configured) in [
-        (&[][..], false),
-        (
-            &["--page", "index-library", "--for-folder", folder][..],
-            true,
-        ),
+    for (page, target) in [
+        (&[][..], "/admin"),
+        (&["diagnostics"][..], "/admin/manage/diagnostics"),
     ] {
         let mut client = std::process::Command::new(service.install_dir().join("airk.exe"));
         let output = client
@@ -201,45 +199,27 @@ fn open_prints_a_clean_bookmark_when_the_desktop_is_unavailable() -> Result<()> 
             .arg("--service-runtime-dir")
             .arg(&service.control)
             .arg("open")
-            .args(flags)
+            .args(page)
             .env("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0")
             .output()?;
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8(output.stderr)?;
-        let mut lines = stderr.lines();
-        assert_eq!(
-            lines.next(),
-            Some("airk: Could not open AIRK Management on this desktop.")
-        );
-        let bookmark = lines.next().context("missing copyable bookmark")?;
-        let hint = if configured {
-            let mut url_args = vec!["admin", "url"];
-            url_args.extend_from_slice(flags);
-            let (code, same_bookmark, stderr) = management_cli(&service.control, &url_args);
-            assert_eq!(code, 0, "{stderr}");
-            assert_eq!(bookmark, same_bookmark.trim_end());
-            assert!(bookmark.starts_with(&format!(
-                "{origin}/admin/spaces/service/manage/index-library#index-library?root="
-            )));
-            assert!(bookmark.ends_with(if cfg!(windows) {
-                "%5COrchard%20Notes"
-            } else {
-                "%2FOrchard%20Notes"
-            }));
-            "Open it in a browser, or run airk admin url with the same options to print it again."
-        } else {
-            assert_eq!(bookmark, default);
-            "Open it in a browser, or run airk admin url to print it again."
-        };
-        assert_eq!(lines.next(), Some(hint));
-        assert_eq!(lines.next(), None);
+        assert!(stderr.starts_with("airk: "), "{stderr}");
+        let bookmark = open_address(&service.control, page)?;
+        assert_eq!(bookmark, format!("{origin}{target}"));
+        // The refusal gives the same copyable address, whole and once.
+        let printed: Vec<_> = stderr
+            .split_whitespace()
+            .filter(|word| word.starts_with("http"))
+            .collect();
+        assert_eq!(printed, [bookmark.as_str()], "{stderr}");
     }
     service.shutdown_reviewed()
 }
 
 #[test]
-fn management_usage_preserves_reports_and_refusals_over_http_i2_and_cli() -> Result<()> {
+fn management_usage_preserves_reports_and_refusals_over_http_and_i2() -> Result<()> {
     use airk_core::{
         identity::Incarnation,
         native_admin::{NativeAdminAssembly, NativeAdminChunk},
@@ -253,15 +233,21 @@ fn management_usage_preserves_reports_and_refusals_over_http_i2_and_cli() -> Res
     if !PEER_PROOF {
         return service.shutdown_reviewed();
     }
-    // The first index run of the new folder creates its usage ledger. Reports
-    // taken before and after that differ, so compare them once it has ended.
-    service.settle_reviewed_index(
-        source.path(),
-        data.path(),
-        std::time::Instant::now() + Duration::from_secs(90),
-    )?;
-    let (code, url, stderr) = admin_url(&service.control);
-    assert_eq!(code, 0, "{stderr}");
+    // The first Index job writes the recording database after it has finished.
+    // At rest the report no longer changes, and a report must not change it.
+    service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(90))?;
+    let recorded = || -> Result<Value> {
+        let report = service.usage_document(airk_core::service::UsageDocumentRead::Report {
+            days: 30,
+            format: serde_json::from_value(json!("json"))?,
+        })?;
+        let health = &report["health"];
+        ensure!(health["database_bytes"].is_u64(), "{report}");
+        Ok(health.clone())
+    };
+    let at_rest = recorded()?;
+    assert_eq!(recorded()?, at_rest, "a usage report changed the recording");
+    let url = admin_url(&service.control)?;
     let port = bookmark_port(&url);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
@@ -321,7 +307,9 @@ fn management_usage_preserves_reports_and_refusals_over_http_i2_and_cli() -> Res
         assert_eq!(hello["status"], "hello");
 
         let mut observe = |operation: &str, body: Value| -> Result<(u16, Value)> {
+            assert_eq!(recorded()?, at_rest, "before {operation} for {body}");
             let browser = http(operation, &body)?;
+            assert_eq!(recorded()?, at_rest, "after the browser's {operation}");
             let (target, mut outcome) = request(json!({"admin_call":{
                 "operation":operation,"body":body,"deadline_ms":15000
             }}))?;
@@ -342,6 +330,7 @@ fn management_usage_preserves_reports_and_refusals_over_http_i2_and_cli() -> Res
                 browser.json(),
                 "complete {operation} response for {body}"
             );
+            assert_eq!(recorded()?, at_rest, "after the editor's {operation}");
             Ok((browser.status, result))
         };
 
@@ -350,51 +339,15 @@ fn management_usage_preserves_reports_and_refusals_over_http_i2_and_cli() -> Res
             let body = json!({"usage_document":{"project":binding,"read":{"report":{"days":30,"format":format}}}});
             let (status, native) = observe("usage.document", body)?;
             assert_eq!(status, 200, "{native}");
-            let (code, stdout, stderr) = management_cli(
-                &service.control,
-                &[
-                    "--service-project",
-                    &binding,
-                    "usage",
-                    "report",
-                    "--days",
-                    "30",
-                    "--format",
-                    format,
-                ],
-            );
-            assert_eq!((code, stderr.as_str()), (0, ""));
             let document = &native["result"]["document"];
-            if format == "json" {
-                assert_eq!(*document, serde_json::from_str::<Value>(&stdout)?);
-            } else {
-                assert_eq!(document.as_str(), Some(stdout.as_str()));
-            }
+            assert_eq!(document.is_object(), format == "json", "{native}");
         }
 
         let input = json!({"usage_document":{"project":binding,"read":{"report":{"days":31,"format":"json"}}}});
         let (status, native) = observe("usage.document", input)?;
         assert!(status >= 400, "{native}");
         assert_eq!(native["error"]["retryable"], false);
-        let (code, stdout, stderr) = management_cli(
-            &service.control,
-            &[
-                "--output",
-                "json",
-                "--service-project",
-                &binding,
-                "usage",
-                "report",
-                "--days",
-                "31",
-                "--format",
-                "json",
-            ],
-        );
-        assert_ne!(code, 0, "{stdout}");
-        let error: Value = serde_json::from_str(&stderr)?;
-        assert_eq!(error["retryable"], native["error"]["retryable"], "{error}");
-        assert_eq!(error["native"], native["error"]["native"], "{error}");
+        assert!(native["error"]["native"].is_object(), "{native}");
         Ok(())
     })();
     let _ = stream.shutdown(Shutdown::Both);
@@ -407,7 +360,7 @@ fn bookmark_port(url: &str) -> u16 {
     url.trim()
         .strip_prefix("http://127.0.0.1:")
         .unwrap()
-        .strip_suffix("/admin/spaces/service/manage/overview")
+        .strip_suffix("/admin")
         .unwrap()
         .parse()
         .unwrap()
@@ -460,8 +413,7 @@ fn unknown_read_refuses_across_admin_transports() -> Result<()> {
     let trail = seed_management_trail(&fixture)?;
     let service = fixture.start()?;
     let control = &service.installation().control;
-    let (code, url, stderr) = admin_url(control);
-    assert_eq!(code, 0, "{stderr}");
+    let url = admin_url(control)?;
     let port = bookmark_port(&url);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
@@ -636,8 +588,7 @@ fn compare_agent_management_transports(
     trail: &ManagementTrail,
     request: impl Fn(ControlMethod) -> Result<ControlResponse>,
 ) -> Result<()> {
-    let (code, url, stderr) = admin_url(control);
-    assert_eq!(code, 0, "{stderr}");
+    let url = admin_url(control)?;
     let port = bookmark_port(&url);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
@@ -675,24 +626,6 @@ fn compare_agent_management_transports(
     else {
         anyhow::bail!("private editor Admin slot unavailable");
     };
-    let cli = |args: &[&str], input: Vec<u8>| {
-        common::ctl::Ctl::new()
-            .without_installation()
-            .args(["--output", "json", "--service-runtime-dir"])
-            .arg(control)
-            .args(args)
-            .input(input)
-            .output()
-    };
-    let cli_result = |args: &[&str], input: Vec<u8>| -> Result<Value> {
-        let output = cli(args, input)?;
-        ensure!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(serde_json::from_slice(&output.stdout)?)
-    };
     let compare_read = |call_id, section: &str| -> Result<Value> {
         let read = ControlMethod::AgentSettings {
             section: section.into(),
@@ -713,12 +646,6 @@ fn compare_agent_management_transports(
             deadline()?,
         )?;
         assert_eq!(editor, admin);
-        if section.is_empty() {
-            assert_eq!(
-                cli_result(&["settings", "show"], Vec::new())?,
-                native["document"]
-            );
-        }
         Ok(native["document"].clone())
     };
     let endpoint = ControlMethod::AgentEndpoint {};
@@ -740,14 +667,17 @@ fn compare_agent_management_transports(
         )?,
         browser_endpoint
     );
-    // The standalone CLI prints the descriptor itself, with the full manual
+    // The editor's private command prints the descriptor itself, with the full manual
     // entries beside its fields rather than in the Admin envelope.
     let mut cli_endpoint = native_endpoint["endpoint"].clone();
     cli_endpoint["manual"] = native_endpoint["manual"].clone();
-    assert_eq!(
-        cli_result(&["agents", "endpoint"], Vec::new())?,
-        cli_endpoint
-    );
+    let printed = common::ctl::Ctl::new()
+        .without_installation()
+        .arg("--service-runtime-dir")
+        .arg(control)
+        .args(["editor", "agents", "endpoint", "--json"])
+        .output()?;
+    assert_eq!(common::ctl::data(&printed)?, cli_endpoint);
 
     let help_args = json!({"question": "How do I connect an agent and configure its hooks?",
         "max_bytes": 32768});
@@ -769,22 +699,6 @@ fn compare_agent_management_transports(
                 deadline()?
             )?,
             admin
-        );
-        let output = common::ctl::Ctl::new()
-            .without_installation()
-            .args(["--output", "json", "--service-runtime-dir"])
-            .arg(control)
-            .args(["tools", "call", "help", "--args"])
-            .arg(help_args.to_string())
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(
-            serde_json::from_slice::<Value>(&output.stdout)?,
-            native["result"]
         );
         Ok(serde_json::from_str(
             native["result"]["content"][0]["text"]
@@ -820,8 +734,10 @@ fn compare_agent_management_transports(
     );
     assert_eq!(compare_read(0xe2, "")?, before);
 
-    let bytes = serde_json::to_vec(&mutation)?;
-    let applied = cli_result(&["settings", "apply"], bytes.clone())?;
+    let apply: ControlMethod = serde_json::from_value(apply_body)?;
+    let changed = serde_json::to_value(request(apply.clone())?)?;
+    let applied = changed["document"].clone();
+    ensure!(applied.is_object(), "settings were not applied: {changed}");
     assert_ne!(applied["digest"], before["digest"]);
     assert_ne!(applied["revision"], before["revision"]);
     let entry = |document: &Value, key: &str| -> Result<Value> {
@@ -851,11 +767,12 @@ fn compare_agent_management_transports(
 
     let path = control.join(airk_core::agent_assist::settings::SETTINGS_FILE);
     let saved = std::fs::read(&path)?;
-    let stale = cli(&["settings", "apply"], bytes)?;
-    assert!(!stale.status.success());
-    assert!(stale.stdout.is_empty());
-    let line: airkctl::contract::ErrorLine = serde_json::from_slice(&stale.stderr)?;
-    assert_eq!(line.code, "settings_revision_changed");
+    let stale = request(apply)?;
+    assert!(
+        matches!(&stale, ControlResponse::Failure { code } if code == "settings_revision_changed"),
+        "{}",
+        serde_json::to_string(&stale)?
+    );
     assert_eq!(std::fs::read(&path)?, saved);
     assert_eq!(compare_read(0xe4, "")?, applied);
 
@@ -872,21 +789,19 @@ fn compare_agent_management_transports(
             }),
         )
     };
-    compare_activity_management_transports(trail, &request, &cli_result, &browser_list)
+    compare_activity_management_transports(trail, &request, &browser_list)
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 fn compare_activity_management_transports(
     trail: &ManagementTrail,
     request: &impl Fn(ControlMethod) -> Result<ControlResponse>,
-    cli: &impl Fn(&[&str], Vec<u8>) -> Result<Value>,
     browser: &impl Fn(&Value) -> Result<Reply>,
 ) -> Result<()> {
     use airk_core::workbench_records::{
         trail_management::{TRAIL_SESSIONS_SCHEMA, TrailSessionsQuery},
         transfer::owner::{NativeScope, Request},
     };
-    let index = trail.index.to_string();
     let work = |request| ControlMethod::WorkbenchRecordsOwner { request };
     let scope = NativeScope {
         index_id: trail.index,
@@ -904,10 +819,6 @@ fn compare_activity_management_transports(
             anyhow::bail!("owner roster unavailable");
         };
         assert_eq!(result, expected);
-        assert_eq!(
-            cli(&["agents", "sessions", "--index", &index], Vec::new())?,
-            expected
-        );
         let response = browser(&serde_json::to_value(query)?)?;
         assert_eq!(response.status, 200, "{}", response.json());
         let body = response.json();
@@ -925,17 +836,16 @@ fn compare_activity_management_transports(
     };
     list(&trail.sessions)?;
     let [session_id, other] = trail.sessions;
-    let session_arg = session_id.to_string();
-    let args = [
-        "agents",
-        "sessions",
-        "--index",
-        &index,
-        "--clear",
-        "--session",
-        &session_arg,
-    ];
-    let preview = cli(&args, Vec::new())?;
+    let owner = |body| -> Result<Value> {
+        match request(work(body))? {
+            ControlResponse::WorkbenchRecords { result } => Ok(result),
+            other => anyhow::bail!("owner refused: {}", serde_json::to_string(&other)?),
+        }
+    };
+    let preview = owner(Request::PreviewTrailRemoval {
+        scope: scope.clone(),
+        session_id,
+    })?;
     assert_eq!(preview["status"], "previewed");
     assert_eq!(preview["class"], "activity");
     assert_eq!(preview["index_id"], json!(trail.index));
@@ -948,9 +858,12 @@ fn compare_activity_management_transports(
         ControlResponse::Failure { code } if code == "workbench_trail_removal_preview_changed"
     ));
     list(&trail.sessions)?;
-    let args: Vec<_> = args.into_iter().chain(["--review", review]).collect();
     assert_eq!(
-        cli(&args, Vec::new())?,
+        owner(Request::ApplyTrailRemoval {
+            scope: scope.clone(),
+            session_id,
+            review: review.parse()?,
+        })?,
         json!({"status":"applied","class":"activity",
         "index_id":trail.index,"review":review,"session_id":session_id,"removed":1})
     );
@@ -968,9 +881,7 @@ fn authenticated_admin_reads_and_cross_plane_refusals() -> Result<()> {
     assert!(!control.join("http-1").join("ca.pem").exists());
     assert!(!control.join("http-1").join("tls-identity.json").exists());
 
-    let (code, stdout, stderr) = admin_url(&control);
-    assert_eq!(code, 0, "{stderr}");
-    assert!(stderr.is_empty(), "{stderr}");
+    let stdout = admin_url(&control)?;
     let port = bookmark_port(&stdout);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");
@@ -1393,8 +1304,7 @@ fn paired_browser_bookmark_reads_record_and_reaches_registered_helper() -> Resul
         )?,
         WriteResult::Accepted(_)
     ));
-    let (status, url, stderr) = admin_url(&service.control);
-    assert_eq!(status, 0, "{stderr}");
+    let url = admin_url(&service.control)?;
     let port = bookmark_port(&url);
     let host = format!("127.0.0.1:{port}");
     let origin = format!("http://{host}");

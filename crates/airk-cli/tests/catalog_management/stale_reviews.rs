@@ -76,8 +76,7 @@ fn a_review_of_an_older_catalog_says_that_the_catalog_changed() -> Result<()> {
     std::fs::write(source.path().join("notes.md"), "Field notes.\n")?;
     let service = common::Service::reviewed(source.path(), data.path(), "stale-review");
     let result = (|| -> Result<()> {
-        let (code, url, err) = admin_url(&service.control);
-        ensure!(code == 0 && err.is_empty(), "fixture Admin URL: {err}");
+        let url = admin_url(&service.control)?;
         let mut catalog = Catalog {
             service: &service,
             port: bookmark_port(&url),

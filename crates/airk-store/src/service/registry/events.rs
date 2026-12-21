@@ -2,13 +2,30 @@
 //! Transactional bounded event retention. No source/query/path payload is recorded.
 use super::ServiceRegistry;
 use airk_core::{
+    identity::Sha256Digest,
     service::ProjectBinding,
     service_events::{EventCursor, EventError, EventKind, EventPage, ServiceEvent},
 };
 use anyhow::{Context, Result, ensure};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 impl ServiceRegistry {
+    /// When `attempt` of `job` succeeded. The journal drops its oldest events
+    /// first, so a job that it no longer knows ended before every job that it
+    /// does.
+    pub fn job_succeeded_at(&self, job: Sha256Digest, attempt: u32) -> Result<Option<u64>> {
+        let observed: Option<i64> = self
+            .connection
+            .query_row(
+                "SELECT observed_ms FROM service_events
+                 WHERE job=?1 AND kind='job_succeeded' AND attempts=?2 ORDER BY seq LIMIT 1",
+                params![job.to_string(), attempt],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(observed.map(u64::try_from).transpose()?)
+    }
+
     /// Snapshot pages survive new observations/restarts, but expire when rotation
     /// overtakes an unread position. Filters cannot change during continuation.
     pub fn events(

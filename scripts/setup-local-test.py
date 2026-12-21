@@ -4,7 +4,7 @@
 Verify one explicitly approved runtime pair, read the service's endpoint and the
 exact manual entry through the pair's `airk`, smoke-test the loopback HTTP endpoint
 with an explicit per-call read scope and, only with --apply-config, ask
-`airk agents connect` to write the project entry. The entry names the live
+`airk mcp connect` to write the project entry. The entry names the live
 endpoint URL only; configuration edits belong to the airk client's safe writer, never
 to this script. No index, default, enrollment, agent execution, publication,
 private-state export or user-level configuration change.
@@ -61,16 +61,19 @@ def read_config(path):
 
 
 def native_json(binary, arguments):
-    """Read-only native metadata: bounded size, fixed failure text."""
+    """The data of one read-only public command: bounded size, fixed failure text."""
     result = subprocess.run([str(binary), *map(str, arguments)], capture_output=True,
                             text=True, encoding='utf-8', timeout=120, **process_options())
     require(result.returncode == 0, 'Verified native command refused')
     require(len(result.stdout.encode()) <= LIMIT, 'Native command returned an invalid metadata response')
-    return json.loads(result.stdout)
+    document = json.loads(result.stdout)
+    require(document.get('schema') == 'airk.cli/1' and document.get('ok') is True and 'error' not in document
+            and isinstance(document.get('data'), dict) and document['data'], 'Verified native command refused')
+    return document['data']
 
 
 def native_outcome(binary, arguments):
-    """Keep a native command's complete structured outcome, including uncertainty."""
+    """Keep a public command's complete document, including uncertainty."""
     try:
         result = subprocess.run([str(binary), *map(str, arguments)], capture_output=True,
                                 text=True, encoding='utf-8', timeout=125, **process_options())
@@ -80,12 +83,13 @@ def native_outcome(binary, arguments):
             return {'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
         return {'exit_code': None, 'transport_outcome': 'uncertain', 'timeout_seconds': error.timeout,
                 'partial_stdout': partial(error.stdout), 'partial_stderr': partial(error.stderr)}
-    raw = result.stdout if result.returncode == 0 else result.stderr
+    raw = result.stdout
     try:
         if len(raw.encode()) > LIMIT:
             raise ValueError('invalid native response')
         value = json.loads(raw)
-        if not isinstance(value, dict):
+        if (not isinstance(value, dict) or value.get('schema') != 'airk.cli/1'
+                or value.get('ok') is not (result.returncode == 0)):
             raise ValueError('invalid native response')
     except ValueError:
         # A completed process with unreadable output does not prove whether its
@@ -196,7 +200,7 @@ def http_smoke(connection, control, version, root, collection=None, *, scope=Non
         client.close()
 
 def setup(runtime, approved, control, root, *, scope, apply_config=False, report=None):
-    """Connect this checkout's Codex project file through `airk agents connect`.
+    """Connect this checkout's Codex project file through `airk mcp connect`.
 
     Explicit index/set scope or the existing workspace default is required; this
     creates no index, default or credential, and Python never edits configuration.
@@ -213,17 +217,22 @@ def setup(runtime, approved, control, root, *, scope, apply_config=False, report
     http = local_module('local_setup_open_http', 'http_fixture.py')
     scope = http.scope_value(**scope)
     require(scope, 'Explicit index, index-set, or existing workspace-default scope required')
+    named = [*scope.get('index_ids', []), *scope.get('index_set_ids', [])]
+    require(not apply_config or len(named) == 1, 'Saving the configuration needs exactly one named folder or group')
     identity = verify_runtime(runtime, approved)
     cli = identity['cli']
     with cli.open('rb') as stream:
         require(hashlib.file_digest(stream, 'sha256').hexdigest() == identity['cli_sha256'], 'Matched airk identity differs')
     version = identity['version']
-    prefix = ['--output', 'json', '--service-runtime-dir', control]
-    endpoint_view = native_json(cli, [*prefix, 'agents', 'endpoint'])
+    def command(*words):
+        return ['--service-runtime-dir', control, 'mcp', *words, '--project-folder', root, '--json']
+    selected = ['--in', named[0]] if len(named) == 1 else []
+    endpoint_view = native_json(cli, command('status'))['endpoint']
+    require(isinstance(endpoint_view, dict), 'The service does not serve its MCP endpoint')
     endpoint = {key: value for key, value in endpoint_view.items() if key != 'manual'}
     require(endpoint == http.read_endpoint(control) and endpoint['executable_sha256'] == identity['main_sha256'],
             'Native endpoint differs from the approved running image or persisted endpoint')
-    manual = native_json(cli, [*prefix, 'agents', 'manual', '--client', 'codex', '--project-folder', root])
+    manual = native_json(cli, command('config', 'codex', *selected))
     require(manual.get('client') == 'codex' and manual.get('scope') == 'project'
             and manual.get('format') == 'toml' and Path(manual.get('file', '')) == root / '.codex' / 'config.toml'
             and isinstance(manual.get('text'), str), 'Native manual entry target differs')
@@ -234,17 +243,16 @@ def setup(runtime, approved, control, root, *, scope, apply_config=False, report
     outcome = None
     status = 'manual_configuration_ready'
     if apply_config:
-        outcome = native_outcome(cli, [*prefix, 'agents', 'connect', '--client', 'codex', '--project-folder', root])
+        outcome = native_outcome(cli, command('connect', 'codex', *selected))
         if outcome.get('transport_outcome') == 'uncertain':
             status = 'configuration_outcome_unknown'
         elif outcome['exit_code'] == 0:
             status = 'configuration_saved'
         else:
-            reason = (outcome['result'].get('native') or {}).get('reason')
-            status = {'automatic_policy': 'manual_configuration_required',
-                      'recovery_copy_unavailable': 'manual_configuration_required',
-                      'conflict_retained': 'configuration_conflict_retained',
-                      'outcome_unknown': 'configuration_outcome_unknown'}.get(reason, 'native_setup_failed')
+            status = 'configuration_outcome_unknown' if outcome['exit_code'] == 6 else {
+                'agent_config_edit_refused': 'manual_configuration_required',
+                'agent_config_edit_conflict_retained': 'configuration_conflict_retained',
+            }.get(outcome['result']['error']['code'], 'native_setup_failed')
     receipt = {'schema': 'airk-local-agent-setup/3', 'client': 'codex', 'config': str(config),
                'selected_runtime_sha256': approved, 'endpoint': endpoint, 'read_scope': scope,
                'manual': manual, 'native_edit': outcome, 'status': status, 'indexed': False,
@@ -268,7 +276,7 @@ def main():
     parser.add_argument('--index', action='append', dest='index_ids', help='Exact Index id/name; repeat for a union')
     parser.add_argument('--index-set', action='append', dest='index_set_ids', help='Exact Index set id/name')
     parser.add_argument('--workspace-default', action='store_true', help='Use the root folder existing default instead of named indexes/sets; creates no default')
-    parser.add_argument('--apply-config', action='store_true', help='Run airk agents connect for the project Codex file; otherwise print the manual entry without editing')
+    parser.add_argument('--apply-config', action='store_true', help='Run airk mcp connect for the project Codex file; otherwise print the manual entry without editing')
     parser.add_argument('--report', type=Path, help='Optional new evidence file under checkout artifacts/local')
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()

@@ -18,33 +18,6 @@ fn passage_observations() -> Option<std::path::PathBuf> {
     (path.canonicalize().ok()? == path).then_some(path)
 }
 
-/// Let the verified test driver hold the disposable service after W4 was
-/// admitted, before the returning console paints or starts another read.
-#[cfg(test)]
-pub(crate) fn reconnect_gate() -> std::io::Result<()> {
-    let Some(directory) = passage_observations() else {
-        return Ok(());
-    };
-    if !directory.join("hold-reconnect").try_exists()? {
-        return Ok(());
-    }
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(directory.join("reconnect-admitted"))?;
-    let deadline = Instant::now() + std::time::Duration::from_secs(15);
-    while !directory.join("reconnect-released").try_exists()? {
-        if Instant::now() >= deadline {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "private reconnect gate was not released",
-            ));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    Ok(())
-}
-
 fn journal() -> Option<&'static Mutex<File>> {
     static JOURNAL: OnceLock<Option<Mutex<File>>> = OnceLock::new();
     JOURNAL

@@ -26,9 +26,9 @@ use airk_core::{
     evidence_read::{
         ChangedBinding, ErrorDetails, EvidenceMember, EvidenceMemberPage, EvidenceMemberReply,
         EvidenceOperation, EvidenceReadError, EvidenceReadReply, EvidenceReadRequest,
-        EvidenceRefused, EvidenceResult, FilterNotice, MAX_DEPTH, MemberOperation, MemberOutput,
-        ReadContext, ReadInput, ReadOutput, SearchInput, SearchOutput, SearchResult,
-        document_binding,
+        EvidenceRefused, EvidenceResult, FilterNotice, FinishedRefresh, FolderRefresh, MAX_DEPTH,
+        MemberOperation, MemberOutput, ReadContext, ReadInput, ReadOutput, SearchInput,
+        SearchOutput, SearchResult, document_binding,
     },
     evidence_report::{CoverageGap, CoverageState, ReadStatus, SelectedMember, UnavailableCause},
     identity::{Incarnation, RevisionToken, Sha256Digest, framed_digest},
@@ -40,7 +40,10 @@ use airk_core::{
     read_scope::{EvidenceBase, MemberPublication, ReadAudience},
     result_page::ResultTotal,
     scoped_reads::{MemberSelection, ScopeReadRefused, SelectionOwnerKind, SelectionScopeRef},
-    service::{ControlResponse, ManagementRetry, REGISTRY_BUSY_RETRY_MS, ToolResponseMode},
+    service::{
+        ControlResponse, JobError, JobKind, JobOutcome, JobState, ManagementRetry, ProjectBinding,
+        REGISTRY_BUSY_RETRY_MS, ToolResponseMode,
+    },
     service_resources::{WORKER_START_EXHAUSTED, WORKER_START_EXHAUSTED_MESSAGE},
 };
 use airk_kernel::location_resolution::{
@@ -48,6 +51,7 @@ use airk_kernel::location_resolution::{
     Step, Target,
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
+use airk_store::service::registry::ServiceRegistry;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{
@@ -154,16 +158,53 @@ fn failed(error: &anyhow::Error) -> Stopped {
     stop(EvidenceRefused::ScopedReadUnavailable)
 }
 
-/// One phase of the read. It does not start once the read's deadline has
-/// passed, and it ends at that deadline.
+/// One phase of the read. It does not start once the read has ended, and it
+/// ends with it.
 pub(super) async fn bounded<T>(
     context: &ReadAttemptContext,
     step: impl std::future::Future<Output = Result<T, Stopped>>,
 ) -> Result<T, Stopped> {
-    live(context)?;
+    while_awaited(context, step)
+        .await
+        .unwrap_or_else(|| Err(stop(EvidenceRefused::ReadAttemptExpired)))
+}
+
+/// Run `step` while the read's deadline is ahead and its caller waits. `None`
+/// is a step that did not start or did not finish.
+pub(super) async fn while_awaited<T>(
+    context: &ReadAttemptContext,
+    step: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    live(context).ok()?;
+    tokio::select! {
+        biased;
+        () = context.cancellation().cancelled() => None,
+        finished = until_deadline(context, step) => finished,
+    }
+}
+
+async fn until_deadline<T>(
+    context: &ReadAttemptContext,
+    step: impl std::future::Future<Output = T>,
+) -> Option<T> {
     tokio::time::timeout_at(tokio::time::Instant::from_std(context.deadline()), step)
         .await
-        .map_err(|_| stop(EvidenceRefused::ReadAttemptExpired))?
+        .ok()
+}
+
+/// One read through a folder's session, and the session's release. The caller
+/// may leave during the read. Releasing belongs to the session's owner, so only
+/// the deadline ends it. `None` is a read that ended early.
+pub(super) async fn read_and_release(
+    backend: &dyn airk_mcp::remote::RemoteTools,
+    read: airk_mcp::remote::RemoteFuture<'_>,
+    context: &ReadAttemptContext,
+) -> Option<Result<Value>> {
+    let answer = while_awaited(context, read).await;
+    let left = answer.is_none();
+    let answer = answer.unwrap_or_else(|| Err(anyhow::anyhow!("the read ended early")));
+    let released = until_deadline(context, tools_call::released(backend, answer)).await;
+    released.filter(|_| !left)
 }
 
 fn from_selection(read: SelectionRead) -> Stopped {
@@ -263,6 +304,9 @@ struct Resolved {
     resolution: Resolution,
     scope: Sha256Digest,
     worker: Worker,
+    /// Whether the named refresh ended just now, so that its check may date
+    /// this reply.
+    just_refreshed: bool,
 }
 
 /// A selection that resolved, with the proofs that it rests on and the reader
@@ -887,14 +931,23 @@ async fn evaluate(
     {
         return Err(reader.changed(ChangedBinding::Scope));
     }
-    if request.refresh.is_some() && !whole_folder(&resolution) {
-        // A refresh answers for one whole folder, never for part of one.
-        return Err(reader.refuse(EvidenceRefused::InvalidArguments));
-    }
+    let just_refreshed = if request.refresh.is_empty() {
+        false
+    } else {
+        let named = named_refresh(state, &resolution, &request.refresh);
+        match bounded(context, named).await? {
+            NamedRefresh::Invalid => {
+                return Err(reader.refuse(EvidenceRefused::InvalidArguments));
+            }
+            NamedRefresh::Past => false,
+            NamedRefresh::JustEnded => true,
+        }
+    };
     let resolved = Resolved {
         resolution,
         scope,
         worker,
+        just_refreshed,
     };
     let outcome = match &request.operation {
         EvidenceOperation::Search(input) => {
@@ -1128,22 +1181,110 @@ fn reads_alike(
 async fn availability(state: &Arc<State>) -> Result<AvailabilitySnapshot, Stopped> {
     let control = state.control_root.clone();
     tokio::task::spawn_blocking(move || {
-        airk_store::service::registry::ServiceRegistry::open_saved(&control)?
-            .agent_availability_snapshot()
+        ServiceRegistry::open_saved(&control)?.agent_availability_snapshot()
     })
     .await
     .map_err(|_| stop(EvidenceRefused::ScopedReadUnavailable))?
     .map_err(|_| stop(EvidenceRefused::ScopedReadUnavailable))
 }
 
-/// One member, read whole: every enabled root, no exclusion of any kind.
-fn whole_folder(resolution: &Resolution) -> bool {
-    matches!(resolution.members.as_slice(), [member] if member.whole_folder())
+/// How long after the last of its jobs a refresh can date the read that names
+/// it. A later read may miss an edit that nothing reported.
+const REFRESH_DATES_MS: u64 = 60_000;
+
+/// What the refresh that a read names is to this read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NamedRefresh {
+    /// Not a finished refresh of exactly the folders of this read.
+    Invalid,
+    /// It ended too long ago, or at a time that the clock has not reached.
+    /// Freshness is derived as for any read.
+    Past,
+    JustEnded,
+}
+
+async fn named_refresh(
+    state: &Arc<State>,
+    resolution: &Resolution,
+    refresh: &[FolderRefresh],
+) -> Result<NamedRefresh, Stopped> {
+    if !resolution.refreshed_by(refresh) {
+        return Ok(NamedRefresh::Invalid);
+    }
+    let jobs: Vec<_> = (refresh.iter())
+        .filter_map(|folder| {
+            let member = resolution.member(folder.index_id)?;
+            Some((*folder, member.index.backing.binding))
+        })
+        .collect();
+    let control = state.control_root.clone();
+    tokio::task::spawn_blocking(move || {
+        let registry = ServiceRegistry::open_saved(&control)?;
+        named_jobs(&registry, &jobs, super::unix_ms())
+    })
+    .await
+    .map_err(|_| stop(EvidenceRefused::ScopedReadUnavailable))?
+    .map_err(|_| stop(EvidenceRefused::ScopedReadUnavailable))
+}
+
+/// Judge each entry by its job record: an index job of its folder that
+/// succeeded, with this attempt and this publication.
+fn named_jobs(
+    registry: &ServiceRegistry,
+    jobs: &[(FolderRefresh, ProjectBinding)],
+    now_ms: u64,
+) -> Result<NamedRefresh> {
+    let mut last = None;
+    for (named, folder) in jobs {
+        let job = match registry.job(named.job_id) {
+            Ok(job) => job,
+            Err(error) if error.downcast_ref() == Some(&JobError::UnknownJob) => {
+                return Ok(NamedRefresh::Invalid);
+            }
+            Err(error) => return Err(error),
+        };
+        let finished = job.project == *folder
+            && job.kind == JobKind::Index
+            && job.state == JobState::Succeeded
+            && job.attempts == named.attempt
+            && job.outcome
+                == Some(JobOutcome::Succeeded {
+                    revision: Some(named.publication),
+                });
+        if !finished {
+            return Ok(NamedRefresh::Invalid);
+        }
+        last = last.max(registry.job_succeeded_at(named.job_id, named.attempt)?);
+    }
+    Ok(if just_ended(last, now_ms) {
+        NamedRefresh::JustEnded
+    } else {
+        NamedRefresh::Past
+    })
+}
+
+/// Whether the last known end of the jobs is recent at `now_ms`. A job without
+/// a known end ended before all others.
+fn just_ended(last_ms: Option<u64>, now_ms: u64) -> bool {
+    last_ms
+        .and_then(|last| now_ms.checked_sub(last))
+        .is_some_and(|age| age <= REFRESH_DATES_MS)
+}
+
+/// This member's own entry of the refresh list.
+fn refreshed(
+    request: &EvidenceReadRequest,
+    folder: airk_core::index_catalog::IndexId,
+) -> Option<FinishedRefresh> {
+    (request.refresh.iter().copied())
+        .find(|refresh| refresh.index_id == folder)
+        .map(Into::into)
 }
 
 /// One folder's part, through a session that holds exactly `authority`. A
 /// folder that could not answer is silent; access lost is a refusal. Opening,
-/// reading and releasing the session all end by the call's original deadline.
+/// reading and releasing the session all end by the call's original deadline,
+/// and a caller that leaves ends the first two at once.
 async fn member_call(
     state: &Arc<State>,
     worker: Worker,
@@ -1152,27 +1293,28 @@ async fn member_call(
     client: airk_core::usage::ClientFamily,
     context: &ReadAttemptContext,
 ) -> Result<Result<EvidenceMemberReply, Silence>, Stopped> {
-    let answer = async {
-        let (backend, _) = tools_call::open_folder_session(
+    let session = async {
+        tools_call::open_folder_session(
             state,
             worker.reader,
             worker.namespace,
             member.index_id,
-            Some(authority),
+            Some((authority, member.audience)),
             client,
         )
         .await
-        .map_err(from_selection)?;
-        let answer = backend.evidence_member(member, context.clone()).await;
-        match tools_call::released(backend.as_ref(), answer).await {
-            Ok(value) => member_reply(value),
-            Err(error) if error.is::<ScopeReadRefused>() => {
-                Err(stop(EvidenceRefused::ScopedReadUnavailable))
-            }
-            Err(_) => Ok(Err(Silence::Lost)),
-        }
+        .map_err(from_selection)
     };
-    bounded(context, Box::pin(answer)).await
+    let (backend, _) = bounded(context, Box::pin(session)).await?;
+    let read = backend.evidence_member(member, context.clone());
+    match Box::pin(read_and_release(backend.as_ref(), read, context)).await {
+        None => Err(stop(EvidenceRefused::ReadAttemptExpired)),
+        Some(Ok(value)) => member_reply(value),
+        Some(Err(error)) if error.is::<ScopeReadRefused>() => {
+            Err(stop(EvidenceRefused::ScopedReadUnavailable))
+        }
+        Some(Err(_)) => Ok(Err(Silence::Lost)),
+    }
 }
 
 /// What a worker's envelope says instead of a typed answer. The worker had read
@@ -1285,7 +1427,10 @@ async fn search(
             included: read.included.clone(),
             excluded: read.excluded.clone(),
             repositories: read.repositories.clone(),
-            refresh: request.refresh.clone(),
+            refresh: resolved
+                .just_refreshed
+                .then(|| refreshed(request, read.index.id))
+                .flatten(),
             operation: MemberOperation::Search {
                 input: input.clone(),
                 depth,
@@ -1641,7 +1786,8 @@ async fn document(
         included: read.included.clone(),
         excluded: read.excluded.clone(),
         repositories: read.repositories.clone(),
-        refresh: request.refresh.clone(),
+        // Only a search can follow a refresh.
+        refresh: None,
         operation: MemberOperation::Read {
             request: input.document(spelled, request.continuation.clone()),
             lines: input.lines,
@@ -2046,12 +2192,7 @@ pub(super) async fn project_tool(
         Ok(listing) => listing,
         Err(error) => return tool_failure(&error),
     };
-    let Some(folder) = listing
-        .indexes
-        .iter()
-        .find(|index| !index.tombstone && index.backing.binding == binding)
-        .map(|index| index.id)
-    else {
+    let Some(folder) = listing.folder_of(binding) else {
         return tool_failure(&stop(EvidenceRefused::ScopedReadUnavailable));
     };
     let held = Held {
@@ -2150,7 +2291,7 @@ fn read_request(
             limits: airk_core::location_tree::RequestedLimits::default(),
             continuation,
             context: None,
-            refresh: None,
+            refresh: Vec::new(),
             usage_client: client,
             read_attempt: held_attempt(context),
         },
@@ -2235,7 +2376,7 @@ fn find_request(
         },
         continuation,
         context: read_context,
-        refresh: None,
+        refresh: Vec::new(),
         usage_client: client,
         read_attempt: held_attempt(context),
     })

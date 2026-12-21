@@ -37,15 +37,30 @@ Assert-Check ((@(& $runner @binding -WhatIf -Section 9 -Case 9.2).AlsoCovers -jo
 Assert-Check ((@(& $runner @binding -WhatIf -Section 9 -Case 9.4).AlsoCovers -join ',') -ceq '9.3,9.4') '9.4 must run after 9.3 on the same fixture.'
 Assert-Check ((@(& $runner @binding -WhatIf -Section 15 -Case 15.10).Case -join ',') -ceq '15.10-inno,15.10-portable') 'Both setup modes must refuse unreadable data.'
 
-$digest = 'a' * 64
-Assert-Rejected { & $runner @binding -WhatIf -EmptySlotVsix 'candidate.vsix' } 'together'
-$withEmptySlot = @(& $runner @binding -WhatIf -Section 15 -EmptySlotVsix 'candidate.vsix' -EmptySlotVsixSha256 $digest)
-Assert-Check ($withEmptySlot[0].Case -ceq '12.4' -and $withEmptySlot[0].Transition -ceq 'empty-slot' -and
-    $withEmptySlot.Count -eq 13) '12.4 must run first, in the disposable seed transition, before the section 15 rows.'
 $keepSource = Get-Content -LiteralPath $runner -Raw
-Assert-Check ($keepSource.Contains('-ReleaseDisposableSlot { Release-SeedSlot }') -and
-    $keepSource.Contains("Require (Test-EmptySlot)")) '12.4 must use the verified seed transition.'
-
+Assert-Check ($keepSource.Contains("Require (Test-EmptySlot) 'disposable_slot_not_empty'")) 'Removing the seed must leave a verified empty slot.'
+# The seed is removed only after its creation receipt was checked again.
+& {
+    $syntax = [Management.Automation.Language.Parser]::ParseFile($runner, [ref]$null, [ref]$null)
+    . ([scriptblock]::Create(($syntax.EndBlock.Statements | Where-Object Name -eq 'Release-SeedSlot').Extent.Text))
+    $steps = [Collections.Generic.List[string]]::new()
+    function Resolve-DisposableInstallation { $steps.Add('resolve') }
+    function Read-SlotInstallation { 'live' }
+    function Assert-SeedCreation($File, $Installed, $InstallId, $Root) {
+        $steps.Add("$File $Installed $InstallId $Root")
+        if (!$File) { throw 'seed_receipt_required' }
+    }
+    function Remove-Inno { $steps.Add('remove') }
+    function Test-EmptySlot { $true }
+    function Require { }
+    $airk = 'C:\seed\program\bin\airk.exe'; $disposableInstallId = 'id'
+    $seedReceipt = 'receipt'
+    Release-SeedSlot
+    Assert-Check (($steps -join '|') -ceq 'resolve|receipt live id C:\seed|remove') "The seed removal changed its order: $($steps -join '|')"
+    $steps.Clear(); $seedReceipt = ''
+    Assert-Rejected { Release-SeedSlot } 'seed_receipt_required'
+    Assert-Check ('remove' -notin $steps) 'A seed without a creation receipt was removed.'
+}
 
 $matrix = ($actual | Where-Object Case -eq '15.3').UninstallFlags
 $expectedFlags = @(
@@ -86,7 +101,111 @@ Assert-Check ($support.Contains('$Flags.Count -eq 0 -and !$Gui') -and
 $caseSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'KeepDataSuite.Cases.ps1') -Raw
 Assert-Check ($caseSource.Contains('setup-history/') -and
     $caseSource.IndexOf('Assert-AirkCreatedOutput $history') -lt $caseSource.IndexOf('Remove-OwnedTree $pending.root')) 'A fixture must keep its pinned roots until the native owner is archived.'
-$extension = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Invoke-ExtensionSuite.ps1') -Raw
-Assert-Check ($extension.Contains('node_modules/@vscode/test-electron/package.json') -and
-    $extension.Contains('Run npm ci --ignore-scripts in scripts/integrated-suite')) 'The extension dependency preflight must name the install command.'
+# The fixture steps against recorded reply shapes. No command runs and no file is written.
+. (Join-Path $PSScriptRoot 'SuiteBinding.ps1')
+. (Join-Path $PSScriptRoot 'KeepDataSuite.Support.ps1')
+. (Join-Path $PSScriptRoot 'KeepDataSuite.Cases.ps1')
+$fixtureId = 'idx_' + '1' * 32
+$source = 'C:\fixture\sources\row'
+$storage = @{ root = 'C:\fixture\row'; program = 'C:\fixture\row\program' }
+Set-ManagedStorage $storage '1.10.0' ('c' * 32)
+Assert-Check ($storage.data -ieq "C:\fixture\row\trim\$('c' * 32)\state-3\data\indexes" -and
+    $storage.logs -ieq "C:\fixture\row\trim\$('c' * 32)\state-3\logs\service") 'A 1.10 installation keeps its storage below its own ID.'
+foreach ($row in @(
+    @{ version = '1.9.202'; below = "trim\$('c' * 32)\state-3\" }
+    @{ version = '1.9.201'; below = "trim\$('c' * 32)\" }
+    @{ version = '1.9.15'; below = '' }
+)) {
+    Set-ManagedStorage $storage $row.version ('c' * 32)
+    Assert-Check ($storage.data -ieq "C:\fixture\row\$($row.below)data\indexes" -and
+        $storage.state -ieq "C:\fixture\row\$($row.below)state\service" -and
+        $storage.cache -ieq "C:\fixture\row\$($row.below)cache\service" -and
+        $storage.logs -ieq "C:\fixture\row\$($row.below)logs\service") "Version $($row.version) has the wrong storage folders."
+}
+
+function Write-Json { }
+function Get-AirkCheckedPath([string]$Path, [string]$Root) {
+    if (!$Path.StartsWith("$Root\", [StringComparison]::OrdinalIgnoreCase)) { throw "outside $Root" }
+    $Path
+}
+function Assert-AirkOutputPathObservation { }
+$local = 'C:\fixture'; $identity = $null; $ReadySeconds = 1
+function New-FixtureReplies {
+    $place = @{ index_id = $fixtureId; path = 'sundial.md' }
+    @{
+        'folder list' = @{ catalog_revision = 2; folders = @(@{ index = @{ id = $fixtureId; name = 'fixture'; backing = @{ root = "\\?\$source" } } }) }
+        'index status' = @{ folders = @(@{ index_id = $fixtureId; watch = @{ enabled = $false }; index_status = @{
+            index_state = 'available'; discovery_readiness = @{ state = 'ready' }; files = 2; generation = 1; publication = @{ revision = 1 } } }) }
+        'search' = @{ results = @(@{ at = $place; content_hash = 'aa'; citation = @{ at = $place; content_hash = 'aa'; location = @{ Lines = @{ start = 2 } } } }) }
+        'preview' = @{ request_id = 'request'; request_digest = 'dd'; draft = @{ request = @{ setup_watch = $false
+            registration = @{ root = "\\?\$source"; data_root = '\\?\C:\fixture\row\state\service\x' } } } }
+        'apply' = @{ request_id = 'request'; receipt = @{ request_digest = 'dd'; index_id = $fixtureId; stage = 'ready'
+            request = @{ name = 'fixture'; key = @{ namespace = 'ee' } } } }
+    }
+}
+$script:asked = [Collections.Generic.List[string]]::new()
+function Invoke-Public([string]$Name, [string]$Cli, [string[]]$Words, [string]$Directory, [hashtable]$Refusal) {
+    $script:asked.Add($Words -join ' ')
+    if ($Refusal) {
+        Assert-Check ($Refusal.exit -eq 1 -and $Refusal.retryable -eq $false) 'A refusal control must name its exit code and retry answer.'
+        return @{ code = $Refusal.code; message = 'Name a folder.'; retryable = $Refusal.retryable }
+    }
+    $key = if ($Words -contains '--preview') { 'preview' } elseif ($Words -contains '--apply') { 'apply' }
+        elseif ($Words[0] -ceq 'search') { 'search' } else { "$($Words[0]) $($Words[1])" }
+    $script:replies[$key]
+}
+$script:replies = New-FixtureReplies
+$ready = Capture-Index 'row' 'airk' $source 'fixture' @('heliotropestone')
+Assert-Check ($ready.index_id -ceq $fixtureId -and $ready.files -eq 2 -and $ready.catalog_revision -eq 2) 'The ready fixture was not captured.'
+Assert-Check (($asked -join '|') -ceq "folder list|index status --in $fixtureId|search heliotropestone --in $fixtureId --limit 8") 'The capture did not use the three public reads.'
+$asked.Clear()
+$layoutRow = @{ data = 'C:\fixture\row\state\service' }
+Assert-Check ((Start-FixtureIndex 'row' 'airk' $source 'fixture' $layoutRow) -ceq 'ee') 'Setup did not return the namespace of its catalog.'
+Assert-Check ($asked[0] -ceq "folder add $source --name fixture --watch off --preview" -and
+    $asked[1] -ceq "folder add $source --name fixture --watch off --apply request") 'Setup did not apply the previewed request.'
+foreach ($broken in @(
+    @{ change = { $replies['index status'].folders[0].watch.enabled = $true }; text = 'unwatched' }
+    @{ change = { $replies['index status'].folders[0].index_id = 'idx_' + '2' * 32 }; text = 'requested folder' }
+    @{ change = { $replies['folder list'].folders[0].index.backing.root = 'C:\elsewhere' }; text = 'expected fixture source' }
+    @{ change = { $replies['search'].results = @() }; text = 'No published results' }
+    @{ change = { $replies['search'].results[0].citation.at = @{ index_id = $fixtureId; path = 'gate.md' } }; text = 'its own place' }
+)) {
+    $script:replies = New-FixtureReplies
+    & $broken.change
+    Assert-Rejected { Capture-Index 'row' 'airk' $source 'fixture' @('heliotropestone') } $broken.text
+}
+$script:replies = New-FixtureReplies
+$replies.apply.receipt.request_digest = 'ff'
+Assert-Rejected { Start-FixtureIndex 'row' 'airk' $source 'fixture' $layoutRow } 'reviewed fixture index'
+$script:replies = New-FixtureReplies
+Assert-Rejected { Capture-Empty 'row' 'airk' $source 'heliotropestone' } 'empty catalog'
+$replies['folder list'].folders = @()
+Assert-Check ((Capture-Empty 'row' 'airk' $source 'heliotropestone').search[0].refusal.code -ceq 'scope_required') 'An unindexed search must keep its refusal.'
+
+# A kept index is compared only when both sides are ready and every search has a result.
+function Invoke-Logged { $script:compared++; @{} }
+function Read-JsonResult { @{ equal = $true } }
+$receipt = 'C:\fixture\receipt'; $python = 'python'; $script:compared = 0
+function Get-Kept {
+    $script:replies = New-FixtureReplies
+    Capture-Index 'row' 'airk' $source 'fixture' @('heliotropestone')
+}
+Compare-Index 'kept' (Get-Kept) (Get-Kept)
+Assert-Check ($compared -eq 1) 'Two equal ready snapshots were not compared.'
+foreach ($broken in @(
+    @{ change = { $args[0].index_status.index_state = 'unavailable'; $args[1].index_status.index_state = 'unavailable' }; text = 'no ready discovery' }
+    @{ change = { $args[0].index_status.publication = $null; $args[1].index_status.publication = $null }; text = 'no ready discovery' }
+    @{ change = { $args[0].search[0].data.results = @(); $args[1].search[0].data.results = @() }; text = 'without a result' }
+    @{ change = { $args[0].search = @(); $args[1].search = @() }; text = 'without a result' }
+    @{ change = { $args[1].watch = $true }; text = 'changed watch' }
+    @{ change = { $args[1].files = 3 }; text = 'changed files' }
+    @{ change = { $args[1].index_status.discovery_readiness.reason = 'rebuild' }; text = 'changed the index status' }
+    @{ change = { $args[1].catalog.folders[0].index.name = 'renamed' }; text = 'changed the folder list' }
+    @{ change = { $args[1].search[0].query = 'other' }; text = 'changed a search query' }
+)) {
+    $before = Get-Kept; $after = Get-Kept
+    & $broken.change $before $after
+    Assert-Rejected { Compare-Index 'kept' $before $after } $broken.text
+}
+Assert-Check ($compared -eq 1) 'A refused comparison must not reach the search evidence.'
 Write-Host "$checks keep-data harness checks passed."

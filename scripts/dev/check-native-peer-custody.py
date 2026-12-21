@@ -14,7 +14,6 @@ AUTHORITY_SOURCES = (
     "crates/airk-ipc/src/workbench_recording/client.rs",
     "crates/airkctl/src/workbench/children/pipe.rs",
     "crates/airkctl/src/workbench/recording.rs",
-    "crates/airkctl/src/workbench/host/browser.rs",
     "crates/airk-service/src/service_runtime.rs",
     "crates/airk-service/src/service_runtime/browser_workbench.rs",
     "crates/airk-service/src/service_runtime/recording.rs",

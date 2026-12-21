@@ -92,6 +92,7 @@ const COPILOT_EVENTS: [HookEvent; 6] = [
 ];
 
 impl HookFlavor {
+    #[cfg(test)]
     pub(crate) const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Copilot];
 
     /// The adapter name `airk hook` takes.

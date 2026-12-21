@@ -16,23 +16,49 @@ SPEC.loader.exec_module(BENCHMARK)
 
 
 class ScaleMeasurementTests(unittest.TestCase):
-    def test_scale_measurement_uses_owner_only_for_index_and_accounting_and_never_replays(self):
+    def fixture(self, owner):
         fixture = mock.Mock()
-        fixture.management_arguments.return_value = ['exact-owner']
-        fixture.arguments.return_value = ['--catalog-session', 'original-grant']
-        for command in (("index",), ("usage","report"), ("usage","report","--days","1")):
-            self.assertEqual(BENCHMARK.measurement_arguments(fixture,"p",command), ['exact-owner'])
-        self.assertEqual(fixture.management_arguments.call_count, 3)
-        fixture.arguments.assert_not_called()
-        for command in (("status",), ("files",), ("search","fictional"), ("read","original"), ("symbol","Path")):
-            self.assertEqual(BENCHMARK.measurement_arguments(fixture,"p",command), ['--catalog-session', 'original-grant'])
-        self.assertEqual(fixture.arguments.call_count, 5)
-        self.assertEqual(fixture.management_arguments.call_count, 3)
-        for command in (("index","--unknown"), ("usage","clear")):
-            with self.assertRaisesRegex(AssertionError, 'Unsupported'):
-                BENCHMARK.measurement_arguments(fixture,"p",command)
-        self.assertEqual(fixture.arguments.call_count, 5)
-        self.assertEqual(fixture.management_arguments.call_count, 3)
+        fixture.binary, fixture.cli = Path("airksvc.exe"), Path("airk.exe")
+        fixture.user_command = functools.partial(BENCHMARK.clients.Fixture.user_command, fixture)
+        fixture.open_service.return_value = ("--service-runtime-dir", "owned-control")
+        fixture.projects = {"probe": {"binding": "owned"}}
+        fixture.scopes = {"probe": {"index_id": "idx_exact"}}
+        return fixture
+
+    def test_accounting_and_status_use_the_owner_route_and_start_no_process(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.fixture(Path(directory))
+            runner = BENCHMARK.native_runner(fixture, Path(directory), Path(directory) / "state", Path(directory), "probe", [], 1)
+            with mock.patch.object(BENCHMARK, "measured") as mutation, mock.patch.object(BENCHMARK, "measured_read") as read:
+                self.assertIs(runner("usage", "usage", "report"), fixture.usage_document.return_value)
+                self.assertIs(runner("status", "status"), fixture.published_status.return_value)
+                for command in (("index",), ("index", "--unknown"), ("usage", "clear"), ("files",)):
+                    with self.subTest(command=command), self.assertRaisesRegex(AssertionError, "Unsupported"):
+                        runner("other", *command)
+                mutation.assert_not_called(); read.assert_not_called()
+            fixture.usage_document.assert_called_once_with("probe", {"report": {"days": 30, "format": "json"}})
+
+    def test_public_reads_return_their_data_and_a_refresh_waits_for_its_own_job(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.fixture(Path(directory))
+            measurements = []
+            runner = BENCHMARK.native_runner(fixture, Path(directory), Path(directory) / "state", Path(directory), "probe", measurements, 1)
+            def reply(data, command="index refresh"):
+                return {"schema": "airk.cli/1", "ok": True, "command": command, "data": data}, {}
+            with mock.patch.object(BENCHMARK, "measured_read", return_value=reply({"results": ["exact"]}, "search")):
+                self.assertEqual(runner("search", "search", "probe"), {"results": ["exact"]})
+            for wrong in (reply({"results": ["exact"]}, "read"), reply({}, "search")):
+                with mock.patch.object(BENCHMARK, "measured_read", return_value=wrong), self.assertRaises(AssertionError):
+                    runner("search", "search", "probe")
+            fixture.wait.return_value = {"id": "job-1"}
+            folder = {"index_id": "idx_exact", "job": {"id": "job-1"}}
+            with mock.patch.object(BENCHMARK, "measured", return_value=reply({"folders": [folder]})):
+                self.assertEqual(runner("index", "index", "refresh")["job"], {"id": "job-1"})
+            fixture.wait.assert_called_once_with(folder)
+            self.assertEqual(measurements[-1]["accepted_job"], "job-1")
+            with mock.patch.object(BENCHMARK, "measured", return_value=reply({"folders": [{**folder, "index_id": "idx_other"}]})), \
+                    self.assertRaises(AssertionError):
+                runner("index", "index", "refresh")
 
     def test_child_resources_are_observed_without_a_usage_ledger(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -76,9 +102,8 @@ class ScaleMeasurementTests(unittest.TestCase):
 
 
     def test_only_explicit_read_path_can_return_nonzero_typed_rejection(self):
-        hint = {"status": "retry", "retryable": True, "code": "selection_busy",
-                "retry_after_ms": 25, "action": "repeat_same_request"}
-        envelope = {"isError": True, "content": [{"type": "text", "text": json.dumps(hint)}]}
+        envelope = {"schema": "airk.cli/1", "ok": False, "command": "search",
+                    "error": {"code": "publication_busy", "retryable": True, "message": "Busy.", "retry_after_ms": 25}}
         command = [sys.executable, "-c", "import sys; print(" + repr(json.dumps(envelope)) + "); sys.exit(1)"]
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(RuntimeError):
@@ -90,9 +115,8 @@ class ScaleMeasurementTests(unittest.TestCase):
             self.assertEqual(BENCHMARK.clients.read_retry_delay(actual), 0.025)
 
     def test_exit_two_with_typed_stdout_is_terminal_without_read_replay(self):
-        hint = {"status": "retry", "retryable": True, "code": "selection_busy",
-                "retry_after_ms": 25, "action": "repeat_same_request"}
-        envelope = {"isError": True, "content": [{"type": "text", "text": json.dumps(hint)}]}
+        envelope = {"schema": "airk.cli/1", "ok": False, "command": "search",
+                    "error": {"code": "publication_busy", "retryable": True, "message": "Busy.", "retry_after_ms": 25}}
         command = [sys.executable, "-c", "import sys; print(" + repr(json.dumps(envelope)) + "); sys.exit(2)"]
         with tempfile.TemporaryDirectory() as directory:
             owner = Path(directory)
@@ -108,10 +132,9 @@ class ScaleMeasurementTests(unittest.TestCase):
 
     def test_same_read_retry_preserves_original_deadline_and_all_attempt_costs(self):
         clock = [0.0]
-        hint = {"status": "retry", "retryable": True, "code": "selection_busy",
-                "retry_after_ms": 25, "action": "repeat_same_request"}
-        rejected = {"isError": True, "content": [{"text": json.dumps(hint), "type": "text"}]}
-        success = {"isError": False, "content": [{"text": '{"hits":["exact"]}', "type": "text"}]}
+        rejected = {"schema": "airk.cli/1", "ok": False, "command": "search",
+                    "error": {"code": "publication_busy", "retryable": True, "message": "Busy.", "retry_after_ms": 25}}
+        success = {"schema": "airk.cli/1", "ok": True, "command": "search", "data": {"results": ["exact"]}}
         command = ["unchanged.exe", "search", "sentinel", "--limit", "1"]
         calls = []
 
@@ -148,9 +171,8 @@ class ScaleMeasurementTests(unittest.TestCase):
             self.assertEqual([item["exit_code"] for item in saved["attempts"]], [1, 0])
 
     def test_read_deadline_and_attempt_exhaustion_stay_failed_and_retained(self):
-        hint = {"status": "retry", "retryable": True, "code": "publication_busy",
-                "retry_after_ms": 25, "action": "repeat_same_request"}
-        rejected = {"isError": True, "content": [{"text": json.dumps(hint), "type": "text"}]}
+        rejected = {"schema": "airk.cli/1", "ok": False, "command": "search",
+                    "error": {"code": "publication_busy", "retryable": True, "message": "Busy.", "retry_after_ms": 25}}
         for timeout, elapsed, expected_attempts in [(0.21, 0.2, 1), (10, 0, 41)]:
             with self.subTest(timeout=timeout), tempfile.TemporaryDirectory() as directory:
                 clock = [0.0]
@@ -183,22 +205,13 @@ class ScaleMeasurementTests(unittest.TestCase):
     def test_native_index_and_configuration_never_enter_read_retry_path(self):
         with tempfile.TemporaryDirectory() as directory:
             owner = Path(directory)
-            fixture = mock.Mock()
-            fixture.binary = Path("native.exe")
-            fixture.cli = None  # Pre-split image: user commands run on the one executable.
-            fixture.user_command = functools.partial(BENCHMARK.clients.Fixture.user_command, fixture)
-            fixture.arguments.return_value = ["--catalog-session", "exact-grant"]
-            fixture.management_arguments.return_value = ["--service-project", "exact-owned-binding"]
-            fixture.projects = {"probe": {"binding": "owned"}}
+            fixture = self.fixture(owner)
             runner = BENCHMARK.native_runner(fixture, owner, owner / "state", owner, "probe", [], 1)
             with mock.patch.object(BENCHMARK, "measured", side_effect=RuntimeError("single mutation")) as measured, \
                     mock.patch.object(BENCHMARK, "measured_read") as retried:
                 with self.assertRaisesRegex(RuntimeError, "single mutation"):
-                    runner("index", "index")
+                    runner("index", "index", "refresh")
                 self.assertEqual(measured.call_count, 1)
-                self.assertEqual(measured.call_args.args[0], ["native.exe", "--service-project", "exact-owned-binding", "index"])
-                fixture.management_arguments.assert_called_once_with("probe")
-                fixture.arguments.assert_not_called()
                 retried.assert_not_called()
             configuration = owner / "configuration.json"
             configuration.write_text('{"operation":"vectors","enabled":false}')
@@ -213,24 +226,18 @@ class ScaleMeasurementTests(unittest.TestCase):
     def test_split_pair_user_commands_run_on_the_cli_never_the_service_image(self):
         with tempfile.TemporaryDirectory() as directory:
             owner = Path(directory)
-            fixture = mock.Mock()
-            fixture.binary = Path("airksvc.exe")
-            fixture.cli = Path("airk.exe")
-            fixture.user_command = functools.partial(BENCHMARK.clients.Fixture.user_command, fixture)
-            fixture.arguments.return_value = ["--catalog-session", "exact-grant"]
-            fixture.management_arguments.return_value = ["--service-project", "exact-owned-binding"]
-            fixture.projects = {"probe": {"binding": "owned"}}
+            fixture = self.fixture(owner)
             runner = BENCHMARK.native_runner(fixture, owner, owner / "state", owner, "probe", [], 1)
             with mock.patch.object(BENCHMARK, "measured", side_effect=RuntimeError("stop after command")) as measured:
                 with self.assertRaisesRegex(RuntimeError, "stop after command"):
-                    runner("index", "index")
-            self.assertEqual(measured.call_args.args[0],
-                             ["airk.exe", "--service-project", "exact-owned-binding", "index"])
+                    runner("index", "index", "refresh")
+            self.assertEqual(measured.call_args.args[0], ["airk.exe", "--service-runtime-dir", "owned-control",
+                                                          "index", "refresh", "--in", "idx_exact", "--json"])
             with mock.patch.object(BENCHMARK, "measured_read", side_effect=RuntimeError("stop after read")) as read:
                 with self.assertRaisesRegex(RuntimeError, "stop after read"):
-                    runner("search", "search", "--mode", "lexical", "probe")
-            self.assertEqual(read.call_args.args[0],
-                             ["airk.exe", "--catalog-session", "exact-grant", "search", "--mode", "lexical", "probe"])
+                    runner("search", "search", "probe")
+            self.assertEqual(read.call_args.args[0], ["airk.exe", "--service-runtime-dir", "owned-control",
+                                                      "search", "probe", "--in", "idx_exact", "--json"])
 
     def test_native_corpus_passes_the_explicit_cli_and_requires_the_service_image(self):
         observed = {}

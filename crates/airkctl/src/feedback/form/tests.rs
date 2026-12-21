@@ -90,7 +90,7 @@ fn feedback_model_counts_utf8_before_scan_and_preserves_long_copy_text() {
     draft.title = "é".repeat(61);
     assert!(matches!(
         Review::prepare(tracker, draft),
-        Err(PrepareError::Field("Issue title"))
+        Err(PrepareError::Field)
     ));
     let mut draft = example(Kind::Feedback);
     draft.fields[2] = "é".repeat(1000);

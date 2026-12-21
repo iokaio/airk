@@ -10,11 +10,7 @@ fn capture_ui_review() -> Result<()> {
     let node = std::env::var_os("AIRK_TEST_UI_NODE").context("select the review Node runtime")?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let real_turn = std::env::var("AIRK_VERIFY_REAL_TURN").ok();
-    let (install, fixture) = review_fixture_for(None, real_turn.is_some())?;
-    let terminal_gate = real_turn.as_deref() == Some("codex-console");
-    if terminal_gate {
-        seed_terminal_gate(&fixture)?;
-    }
+    let (install, fixture) = review_fixture_for(real_turn.is_some())?;
     let service = install.start()?;
     let capture = (|| -> Result<()> {
         let installed = service.installation();
@@ -34,19 +30,10 @@ fn capture_ui_review() -> Result<()> {
         let mut driver = fixture_child_command(node);
         if let Some(agent) = &real_turn {
             ensure!(
-                matches!(
-                    agent.as_str(),
-                    "claude" | "codex" | "copilot" | "codex-console"
-                ),
+                matches!(agent.as_str(), "claude" | "codex" | "copilot"),
                 "invalid real-turn gate agent"
             );
             driver.env("AIRK_VERIFY_GATE_INDEX", fixture.indexes[2].to_string());
-            if terminal_gate {
-                driver.env(
-                    "AIRK_VERIFY_GATE_OTHER_INDEX",
-                    fixture.indexes[1].to_string(),
-                );
-            }
         }
         let editor_activity = std::env::var("AIRK_WORKBENCH_SWEEP")
             .is_ok_and(|modes| modes.split(',').any(|mode| mode == "activity"));
@@ -105,58 +92,9 @@ fn capture_ui_review() -> Result<()> {
     capture
 }
 
-#[test]
-#[ignore = "requires a private Windows console and the review Python dependencies"]
-fn console_shows_progress_before_a_delayed_search_reply() -> Result<()> {
-    let (install, fixture) = review_fixture(None)?;
-    let service = install.start()?;
-    let result = (|| -> Result<()> {
-        let installed = service.installation();
-        let output = fixture.owner.path().join("delayed-search");
-        fs::create_dir(&output)?;
-        fs::create_dir(output.join("raw"))?;
-        let status = fixture_child_command("python")
-            .creation_flags(0x0800_0000)
-            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-            .args(["-B", "scripts/ui-review/console.py"])
-            .arg(&installed.airkctl)
-            .arg(&installed.control)
-            .arg(&fixture.registrations[2].root)
-            .arg(&output)
-            .arg(fixture.owner.path())
-            .env(
-                "AIRK_TEST_UI_HELD_SEARCH_SERVICE",
-                service.process_id().to_string(),
-            )
-            .status()?;
-        ensure!(
-            status.success(),
-            "Held Search console fixture exited with {status}"
-        );
-        for label in [
-            "console-default-120",
-            "console-explicit-120",
-            "console-default-80",
-            "console-explicit-80",
-        ] {
-            assert!(
-                fs::read_to_string(output.join(format!("{label}-search-pending.txt")))?
-                    .contains("Searching…")
-            );
-            assert!(
-                fs::read_to_string(output.join(format!("{label}-search.txt")))?
-                    .contains("Indexed passages")
-            );
-        }
-        Ok(())
-    })();
-    service.shutdown()?;
-    result
-}
-
 #[tokio::test]
 async fn browser_code_search_preserves_the_review_fixture_citation() -> Result<()> {
-    let (install, fixture) = review_fixture(None)?;
+    let (install, fixture) = review_fixture()?;
     let service = install.start()?;
     let outcome = async {
         let endpoint = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
@@ -197,32 +135,15 @@ async fn browser_code_search_preserves_the_review_fixture_citation() -> Result<(
         .await?;
         assert_eq!(envelope["status"], "tool_result");
         let result = body(&envelope["result"])?;
-        let ranking = result["ranking"]
-            .as_array()
-            .context("combined Code ranking")?;
-        ensure!(
-            ranking.iter().any(|row| {
-                row["result_pointer"]
-                    .as_str()
-                    .and_then(|path| result.pointer(path))
-                    .is_some_and(|hit| hit["path"] == "api/probe.rs" && hit["name"] == "wb_probe")
-            }),
-            "Code search lost the seeded wb_probe citation: {result}"
-        );
-        ensure!(
-            ranking.iter().any(|row| {
-                row["result_pointer"]
-                    .as_str()
-                    .and_then(|path| result.pointer(path))
-                    .is_some_and(|hit| {
-                        hit["path"] == "api/probe.rs"
-                            && hit["line"] == 1
-                            && hit["kind"] == "text"
-                            && hit.get("name").is_none()
-                    })
-            }),
-            "Code search lost the text citation without an enclosing definition: {result}"
-        );
+        // One definition, cited at its own line. The text of the same line is
+        // no second row.
+        assert_found(
+            &fixture,
+            &result,
+            &[(2, "")],
+            &[],
+            &[(2, "api/probe.rs", 2, "definition", Some("wb_probe"))],
+        )?;
         eprintln!("Code search retained both source citations");
         Ok::<_, anyhow::Error>(())
     }
@@ -231,56 +152,12 @@ async fn browser_code_search_preserves_the_review_fixture_citation() -> Result<(
     outcome
 }
 
-/// Give the private terminal gate a second readable member and one saved
-/// record that belongs to that member, away from the turn's default index.
-fn seed_terminal_gate(fixture: &Fixture) -> Result<()> {
-    use airk_core::workbench_records::{RecordBody, RecordDraft};
-    use airk_service::workbench_records::{RecordScope, WriteResult, bind};
-
-    let project = fixture.projects[2];
-    let index = fixture.indexes[1];
-    let sql = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
-    let tx = sql.unchecked_transaction()?;
-    let source: String = tx.query_row(
-        "SELECT id FROM index_sources WHERE index_id=?1 AND owner=1",
-        [index.to_string()],
-        |row| row.get(0),
-    )?;
-    common::group_fixture::add_subtree(&tx, project, index, "")?;
-    tx.commit()?;
-    let recipe = serde_json::from_value(json!({
-        "title":"Second member gate search","capture":"full_text",
-        "inputs":{"query":"fixture record content"}
-    }))?;
-    let repo = bind(&fixture.control)?;
-    ensure!(
-        matches!(
-            repo.save_record(
-                &RecordScope::new(index, [source.parse()?]),
-                RecordDraft {
-                    id: Incarnation::from_bytes([0xc1; 16]).try_into()?,
-                    index_id: index,
-                    body: RecordBody::SavedQuery { recipe },
-                }
-            )?,
-            WriteResult::Accepted(_)
-        ),
-        "the terminal gate needs one saved record on its second member"
-    );
-    Ok(())
+fn review_fixture() -> Result<(I4Fixture, Fixture)> {
+    review_fixture_for(false)
 }
 
-fn review_fixture(client: Option<std::ffi::OsString>) -> Result<(I4Fixture, Fixture)> {
-    review_fixture_for(client, false)
-}
-
-fn review_fixture_for(
-    client: Option<std::ffi::OsString>,
-    real_turn_source: bool,
-) -> Result<(I4Fixture, Fixture)> {
-    let client = client
-        .or_else(|| std::env::var_os("AIRK_TEST_I4_AIRKCTL"))
-        .context("select the matching CLI")?;
+fn review_fixture_for(real_turn_source: bool) -> Result<(I4Fixture, Fixture)> {
+    let client = std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("select the matching CLI")?;
     let mut install =
         I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
     let fixture = Fixture::prepare_review_topology(
@@ -296,7 +173,6 @@ fn review_fixture_for(
         real_turn_source,
     )?;
     install.set_source_git_owner(fixture.owner.path());
-    // The console picker opens the selected project's defaults on F2.
     Connection::open(install.control.join("service-1.4.sqlite3"))?.execute(
         "INSERT INTO project_default_indexes VALUES(?1,?2)",
         params![
@@ -311,7 +187,7 @@ fn review_fixture_for(
 async fn native_window_list_files_supplies_workbench_publication_binding() -> Result<()> {
     use airk_core::{service::ToolResponseMode, workbench_admission::WorkbenchPublicationBinding};
 
-    let (install, fixture) = review_fixture(None)?;
+    let (install, fixture) = review_fixture()?;
     let service = install.start()?;
     let index = fixture.indexes[2];
     let project = fixture.projects[2];
@@ -363,9 +239,9 @@ async fn native_window_list_files_supplies_workbench_publication_binding() -> Re
 }
 
 #[tokio::test]
-async fn editor_and_cli_share_clipped_citation_ranges() -> Result<()> {
+async fn clipped_citation_ranges_follow_the_returned_text() -> Result<()> {
     const QUERY: &str = "citationbudgetmarker";
-    let (install, fixture) = review_fixture(None)?;
+    let (install, fixture) = review_fixture()?;
     let registration = &fixture.registrations[2];
     let source = Path::new(&registration.root);
     let mut passages = std::collections::BTreeMap::new();
@@ -401,84 +277,39 @@ async fn editor_and_cli_share_clipped_citation_ranges() -> Result<()> {
         let args = json!({
             "query":QUERY,"mode":"lexical","limit":16,"max_bytes":8192,"response_mode":"full",
             "index_ids":[index],"project_ids":[project],"member_availability":"report"
-        })
-        .to_string();
-        let argv = [
-            "--output=json",
-            "tools",
-            "call",
-            "airk_search",
-            "--args",
-            &args,
-        ];
-        let cli = Ctl::new()
-            .without_installation()
-            .arg("--service-runtime-dir")
-            .arg(&fixture.control)
-            .window(window.clone())
-            .args(argv)
-            .output()?;
-        ensure!(
-            cli.status.success(),
-            "CLI Search failed: {}",
-            String::from_utf8_lossy(&cli.stderr)
-        );
-        let cli = body(&serde_json::from_slice(&cli.stdout)?)?;
-
-        let mut editor = AgentParitySession::start(&fixture)?;
-        let selected = editor.call(json!({"scope_select":{"selection":window.selection}}))?;
-        assert_eq!(selected["status"], "scope", "{selected}");
-        let invoked = editor.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
-        assert_eq!(invoked["exit_code"], 0, "{invoked}");
-        let editor = body(&serde_json::from_str(
-            invoked["stdout"].as_str().context("editor Search output")?,
-        )?)?;
+        });
+        let page = window_read(&fixture, &window, "airk_search", &args).await?;
         pipe::close_window(&fixture.control, &window).await?;
 
-        let mut comparable = Vec::new();
-        for (label, page) in [("CLI", &cli), ("editor", &editor)] {
-            ensure!(page["schema"] == "airk.combined-read/1", "{label}: {page}");
-            let member = member_body(page, &page["members"][0])?;
-            let hits = member["hits"].as_array().context("Search hits missing")?;
-            let mut clipped = false;
-            for hit in hits {
-                let file = hit["citation"]["path"]
-                    .as_str()
-                    .context("citation path missing")?;
-                let expected = passages.get(file).context("unexpected Search path")?;
-                let text = hit["text"].as_str().context("passage text missing")?;
-                ensure!(
-                    expected.starts_with(text),
-                    "{label} altered the indexed passage"
+        ensure!(page["schema"] == "airk.combined-read/1", "{page}");
+        let member = member_body(&page, &page["members"][0])?;
+        let hits = member["hits"].as_array().context("Search hits missing")?;
+        let mut clipped = false;
+        for hit in hits {
+            let file = hit["citation"]["path"]
+                .as_str()
+                .context("citation path missing")?;
+            let expected = passages.get(file).context("unexpected Search path")?;
+            let text = hit["text"].as_str().context("passage text missing")?;
+            ensure!(
+                expected.starts_with(text),
+                "Search altered the indexed passage"
+            );
+            assert_eq!(hit["citation"]["start_line"], 1);
+            let end = 1 + text.as_bytes()[..text.len().saturating_sub(1)]
+                .iter()
+                .filter(|&&byte| byte == b'\n')
+                .count();
+            assert_eq!(hit["citation"]["end_line"], end);
+            if hit["truncated"] == true && text.len() < expected.trim_end().len() {
+                assert!(
+                    end < expected.lines().count(),
+                    "Search did not clip a citation"
                 );
-                assert_eq!(hit["citation"]["start_line"], 1);
-                let end = 1 + text.as_bytes()[..text.len().saturating_sub(1)]
-                    .iter()
-                    .filter(|&&byte| byte == b'\n')
-                    .count();
-                assert_eq!(hit["citation"]["end_line"], end);
-                if hit["truncated"] == true && text.len() < expected.trim_end().len() {
-                    assert!(
-                        end < expected.lines().count(),
-                        "{label} did not clip a citation"
-                    );
-                    clipped = true;
-                }
+                clipped = true;
             }
-            ensure!(clipped, "{label} returned no budget-clipped citation");
-            let mut normalized = management_scope_comparison(page, "window", false)?;
-            // The native receipt validator checks these derivatives of the member grant.
-            for field in ["selection_digest", "scope_digest"] {
-                let digest = &mut normalized["members"][0]["result"]["source_verification"][field];
-                if !digest.is_null() {
-                    let _: Sha256Digest = serde_json::from_value(digest.take())?;
-                }
-            }
-            comparable.push(normalized);
         }
-        if let Some(difference) = first_difference(&comparable[0], &comparable[1], "") {
-            anyhow::bail!("CLI and editor Search differ: {difference}");
-        }
+        ensure!(clipped, "Search returned no budget-clipped citation");
         Ok::<_, anyhow::Error>(())
     }
     .await;

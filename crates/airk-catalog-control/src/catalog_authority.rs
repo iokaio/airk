@@ -5,11 +5,12 @@
 use airk_core::{
     agent_availability::AvailabilitySnapshot,
     catalog_management::{CatalogEntity, CatalogItem, CatalogSource},
+    catalog_policy::PolicySnapshot,
     group_rules::GroupMember,
     identity::Incarnation,
     index_catalog::{
-        CatalogRevision, IndexDefinition, IndexId, MAX_SELECTION, MAX_SOURCE_ROOTS, QueryProject,
-        QueryProjectId, SourceImportState, unique_bounded,
+        CatalogRevision, IndexDefinition, IndexId, MAX_SELECTION, MAX_SOURCE_ROOTS,
+        PolicyReference, QueryProject, QueryProjectId, SourceImportState, unique_bounded,
     },
     location_selection::Location,
     read_scope::{EffectiveMember, EffectiveScope, GroupRevision, ReadAudience, ResolvedBase},
@@ -786,19 +787,42 @@ pub(crate) fn require_policy_ready(
     let snapshot = registry
         .catalog_policy_status(index.id)?
         .ok_or(ScopeReadRefused)?;
+    policy_applied(&snapshot, index, reference)
+}
+
+fn policy_applied(
+    snapshot: &PolicySnapshot,
+    index: &IndexDefinition,
+    reference: &PolicyReference,
+) -> Result<()> {
     ensure!(
         snapshot.policy.index_id == index.id
             && snapshot.policy.owner_binding == index.backing.binding
             && snapshot.policy.epoch == reference.epoch
-            && snapshot.policy.identity()? == reference.digest
-            && snapshot.application.as_ref().is_some_and(|report| {
-                report.policy_digest == reference.digest
-                    && report.operation_id == snapshot.operation_id
-            }),
+            && snapshot.policy.identity()? == reference.digest,
         ScopeReadRefused
     );
-    Ok(())
+    if snapshot.application.as_ref().is_some_and(|report| {
+        report.policy_digest == reference.digest && report.operation_id == snapshot.operation_id
+    }) {
+        return Ok(());
+    }
+    // A job that failed or was canceled ends the wait, so the refusal is final.
+    ensure!(snapshot.last_error.is_none(), ScopeReadRefused);
+    Err(anyhow::Error::new(ScopeReadRefused).context(PolicyApplying))
 }
+
+/// The folder's saved policy is not applied yet. To a caller that does not look
+/// for it, this is the [`ScopeReadRefused`] that it stands on, with the same
+/// text: only the folder's owner may learn why.
+#[derive(Clone, Copy, Debug)]
+pub struct PolicyApplying;
+impl std::fmt::Display for PolicyApplying {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        ScopeReadRefused.fmt(f)
+    }
+}
+impl std::error::Error for PolicyApplying {}
 
 #[cfg(test)]
 mod tests {
@@ -1249,6 +1273,102 @@ mod tests {
         source.owner = false;
         source.enabled = enabled;
         source
+    }
+
+    /// Reads wait for the policy that is saved, and only for its own report. A
+    /// policy still being applied is a refusal that its owner can tell apart.
+    #[test]
+    fn a_policy_that_is_being_applied_is_told_apart_from_a_refusal() -> Result<()> {
+        use airk_core::{
+            catalog_policy::SourcePolicyApplyReport,
+            source_policy::{POLICY_SCHEMA, SourcePolicy, SourceRoot},
+        };
+        let f = Fixture::new()?;
+        let policy = SourcePolicy {
+            schema: POLICY_SCHEMA.into(),
+            index_id: f.index_id,
+            owner_binding: f.index.backing.binding,
+            namespace: "collections-1.4".into(),
+            collection: f.index.backing.collection.clone(),
+            epoch: CatalogRevision::INITIAL,
+            roots: vec![SourceRoot {
+                id: f.sources[0].id,
+                canonical_path: f.sources[0].canonical_path.clone(),
+                aliases: Vec::new(),
+                owner: true,
+            }],
+            positive_includes: None,
+            denies: Vec::new(),
+        };
+        let reference = PolicyReference {
+            epoch: policy.epoch,
+            digest: policy.identity()?,
+        };
+        let operation = Incarnation::from_bytes([7; 16]);
+        let report = |operation_id, policy_digest| SourcePolicyApplyReport {
+            observed_unix_ms: 1,
+            policy_digest,
+            operation_id,
+            removal_publication: None,
+            no_index: true,
+            removed_artifacts: 0,
+            retired_components: Vec::new(),
+            physical_cleanup_pending: false,
+            reclaimed_files: 0,
+            reclaimed_bytes: None,
+            cleanup_error: None,
+        };
+        let state = |application, last_error: Option<&str>| {
+            let snapshot = PolicySnapshot {
+                schema: 1,
+                operation_id: operation,
+                policy: policy.clone(),
+                job: Sha256Digest::from_bytes([8; 32]),
+                application,
+                application_job: None,
+                last_error: last_error.map(Into::into),
+            };
+            match policy_applied(&snapshot, &f.index, &reference) {
+                Ok(()) => "applied",
+                Err(error) => {
+                    assert!(error.is::<ScopeReadRefused>());
+                    assert_eq!(error.to_string(), ScopeReadRefused.to_string());
+                    if error.is::<PolicyApplying>() {
+                        "applying"
+                    } else {
+                        "refused"
+                    }
+                }
+            }
+        };
+        assert_eq!(
+            state(Some(report(operation, reference.digest)), None),
+            "applied"
+        );
+        assert_eq!(state(None, None), "applying");
+        // The report of the policy before this one says nothing about it.
+        let earlier = report(
+            Incarnation::from_bytes([6; 16]),
+            Sha256Digest::from_bytes([5; 32]),
+        );
+        assert_eq!(state(Some(earlier), None), "applying");
+        // The job ended without applying it, so nothing is under way.
+        assert_eq!(state(None, Some("policy_application_canceled")), "refused");
+        // Another policy than the one the folder names.
+        let mut other = f.index.clone();
+        other.id = IndexId::from_identity(Incarnation::from_bytes([9; 16]));
+        let snapshot = PolicySnapshot {
+            schema: 1,
+            operation_id: operation,
+            policy: policy.clone(),
+            job: Sha256Digest::from_bytes([8; 32]),
+            application: None,
+            application_job: None,
+            last_error: None,
+        };
+        let refused = policy_applied(&snapshot, &other, &reference).unwrap_err();
+        assert!(refused.is::<ScopeReadRefused>() && !refused.is::<PolicyApplying>());
+        Ok(())
     }
 
     /// U106(d): one Subtree "" atom per enabled source; memberships, grants

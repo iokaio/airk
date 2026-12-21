@@ -40,18 +40,15 @@ def native_corpus(operation):
     return invoke
 
 
-def measurement_arguments(fixture, name, arguments):
-    if arguments[0] in ("index", "usage"):
-        assert arguments == ("index",) or arguments[:2] == ("usage", "report"), \
-            "Unsupported scale fixture administrative command"
-        return fixture.management_arguments(name)
-    return fixture.arguments(name)
+def usage_report(fixture, name):
+    """The service's native work counters, which no public command prints."""
+    return fixture.usage_document(name, {"report": {"days": 30, "format": "json"}})
 
 
 def native_runner(fixture, root, state, directory, prefix, measurements, timeout):
     state.mkdir()
     fixture.register(prefix, root, state)
-    binding = fixture.projects[prefix]["binding"]
+    binding, folder = fixture.projects[prefix]["binding"], fixture.scopes[prefix]["index_id"]
     fixture.rpc({"configure_watch": {"project": binding, "enabled": False}})
     fixture.configure(prefix, {"operation": "vectors", "enabled": False})
     fixture.configure(prefix, {"operation": "usage", "mode": "aggregates_only"})
@@ -66,25 +63,26 @@ def native_runner(fixture, root, state, directory, prefix, measurements, timeout
                                  "accepted_job": receipt["id"],
                                  "scope": "durable inspection/configuration completion; process counters not sampled"})
             return fixture.rpc({"configuration_result": {"id": receipt["id"]}})["result"]
-        # Only these source/evidence reads may repeat a complete typed rejection.
-        # Never put index/configuration or other mutations through this path.
-        measure = measured_read if args[0] in ("status", "search", "files", "read") else measured
+        if args in (("status",), ("usage", "report")):
+            return fixture.published_status(prefix) if args == ("status",) else usage_report(fixture, prefix)
+        # Only the two evidence reads may repeat a refusal that says it is
+        # retryable. Never put a refresh or another mutation through that path.
+        assert args == ("index", "refresh") or args[0] in ("search", "read"), "Unsupported scale fixture command"
+        measure = measured_read if args[0] in ("search", "read") else measured
         # User commands run on the pair's airk CLI; airksvc is service-only.
-        value, metrics = measure(fixture.user_command(*measurement_arguments(fixture, prefix, args), *args), directory,
-                                 prefix + "-" + label, timeout=timeout, environment=fixture.environment)
-        if "content" in value:
-            assert not value.get("isError"), value
-            value = clients.tool_value(value)
+        document, metrics = measure(fixture.user_command(*fixture.open_service(), *args, "--in", folder, "--json"), directory,
+                                    prefix + "-" + label, timeout=timeout, environment=fixture.environment)
+        assert (document["schema"] == "airk.cli/1" and document["ok"] is True and "error" not in document
+                and document["command"] == clients.public_command(args) and document["data"]), document
+        value = document["data"]
         metrics["scope"] = "client process only; service, project and helper counters are in native usage"
-        if "job" in value:
-            receipt = fixture.wait(value)
+        if args == ("index", "refresh"):
+            refreshed, = value["folders"]
+            assert refreshed["index_id"] == folder, value
+            receipt = fixture.wait(refreshed)
             metrics["accepted_job"] = receipt["id"]
             metrics["completion_wall_ms"] = round((time.monotonic() - started) * 1000, 3)
-            if args[0] == "index":
-                value = {"job": receipt, "status": fixture.published_status(prefix),
-                         "usage": json.loads(fixture.run(*fixture.management_arguments(prefix), "usage", "report").stdout)}
-            else:
-                value = fixture.rpc({"configuration_result": {"id": receipt["id"]}})["result"]
+            value = {"job": receipt, "status": fixture.published_status(prefix), "usage": usage_report(fixture, prefix)}
         measurements.append(metrics)
         return value
     return run
@@ -208,7 +206,7 @@ def measured(command, output_directory, label, timeout=1800, environment=None, *
         except (ValueError, UnicodeError):
             pass
     if process.returncode and not (allow_typed_read_rejection
-                                   and process.returncode == 1
+                                   and process.returncode not in (0, 2)
                                    and clients.read_retry_delay(value) is not None):
         raise RuntimeError(f"{label} failed: {errors.read_text(errors='replace')[:4000]}")
     if value is None:
@@ -332,37 +330,37 @@ def synthetic(binary, directory, count, size, measurements, command_timeout=1800
         folder = root / f"group{index // 256:04d}"
         folder.mkdir(exist_ok=True)
         (folder / f"item{index:08d}.txt").write_bytes(fixture_bytes(index, size))
-    first = run("index", "index")
+    first = run("index", "index", "refresh")
     if first["status"]["files"] != count or source_digest(root)["bytes"] != count * size:
         raise AssertionError("synthetic corpus was not indexed completely")
     probes = sorted(set([0, count // 4, count // 2, count - 1]))
     for sample in range(3):
         for index in probes:
-            found = run(f"search-{sample}-{index}", "search", "--mode", "lexical", f"airkprobe{index:08d}", "--limit", "1", "--max-bytes", "512")
+            found = run(f"search-{sample}-{index}", "search", f"airkprobe{index:08d}", "--limit", "1", "--max-bytes", "16384")
             expected = f"group{index // 256:04d}/item{index:08d}.txt"
-            if len(found["hits"]) != 1 or found["hits"][0]["citation"]["path"] != expected:
+            if len(found["results"]) != 1 or found["results"][0]["path"] != expected:
                 raise AssertionError("exact sentinel retrieval gate failed")
-    unchanged = run("reuse", "index")
+    unchanged = run("reuse", "index", "refresh")
     if (unchanged["status"]["publication"] != first["status"]["publication"]
             or work_delta(first, unchanged, "reused") < count or work_delta(first, unchanged, "indexed") != 0):
         raise AssertionError("unchanged streaming revision was not reused")
     path = "group0000/item00000000.txt"
-    before = run("read-before", "read", path, "--start-line", "1", "--end-line", "1")
+    before = run("read-before", "read", path)
     fixture.rpc({"pause": {"project": fixture.projects["synthetic"]["binding"], "paused": True}})
     (root / path).write_bytes(fixture_bytes(0, size, revised=True))
     (root / "group0000/item00000001.txt").unlink()
-    retained = run("read-retained", "read", path, "--start-line", "1", "--end-line", "1")
-    if any(retained[key] != before[key] for key in ("collection", "generation", "hits", "truncated")):
+    retained = run("read-retained", "read", path)
+    if any(retained[key] != before[key] for key in ("path", "revision", "outcome", "locations", "truncated")):
         raise AssertionError("live source changes altered retained evidence before publication")
     fixture.rpc({"pause": {"project": fixture.projects["synthetic"]["binding"], "paused": False}})
-    changed = run("changed", "index")
+    changed = run("changed", "index", "refresh")
     if (changed["status"]["files"] != count - 1
             or changed["status"]["generation"] <= first["status"]["generation"]
             or work_delta(unchanged, changed, "indexed") != 1 or work_delta(unchanged, changed, "removed") != 1):
         raise AssertionError("changed/deleted source revision gate failed")
-    revised = run("search-revised", "search", "--mode", "lexical", "revisedprobe00000000", "--limit", "1")
-    deleted = run("search-deleted", "search", "--mode", "lexical", "airkprobe00000001", "--limit", "1")
-    if revised["hits"][0]["citation"]["path"] != path or deleted["hits"]:
+    revised = run("search-revised", "search", "revisedprobe00000000", "--limit", "1")
+    deleted = run("search-deleted", "search", "airkprobe00000001", "--limit", "1")
+    if revised["results"][0]["path"] != path or deleted["results"]:
         raise AssertionError("published update/delete retrieval gate failed")
     usage = run("usage", "usage", "report")
     return {"kind": "original synthetic", "initial_files": count, "initial_source_bytes": count * size,
@@ -423,18 +421,20 @@ def public_corpus(binary, directory, measurements, command_timeout=1800, *, fixt
     quota = directory / "cpython-quota.json"
     quota.write_text(json.dumps(QUALIFICATION_QUOTA), encoding="utf-8")
     configure_file(run, directory, "cpython-quota", "quota_policy", quota)
-    report = run("index", "index")
+    report = run("index", "index", "refresh")
     status = run("status", "status")
     for label, query, prefix in [("interpreter", "_PyEval_EvalFrameDefault", "Python/ceval.c"),
                                   ("documentation", "hashlib", "Doc/library/hashlib.rst")]:
-        hits = run(label, "search", "--mode", "lexical", query, "--path-prefix", prefix, "--limit", "3", "--max-bytes", "2048")["hits"]
-        if not hits or any(hit["citation"]["path"] != prefix for hit in hits):
+        hits = run(label, "search", query, "--path", str(PurePosixPath(prefix).parent), "--limit", "32")["results"]
+        hits = [hit for hit in hits if hit["path"] == prefix]
+        if not hits:
             raise AssertionError("public-corpus exact query gate failed")
         expected_hash = hash_file(root / prefix)[0]
-        if any(hit["citation"]["content_hash"] != expected_hash for hit in hits):
+        if any(hit["content_hash"] != expected_hash for hit in hits):
             raise AssertionError("public-corpus source citation hash differs")
-    symbols = run("symbol", "symbol", "Path", "--language", "python", "--path-prefix", "Lib/pathlib")["items"]
-    if not any(fact["name"] == "Path" for fact in symbols):
+    symbols = run("symbol", "search", "Path", "--match", "exact", "--kind", "definition", "--language", "python",
+                  "--path", "Lib/pathlib")["results"]
+    if not any((hit.get("definition") or {}).get("name") == "Path" for hit in symbols):
         raise AssertionError("public-corpus Python definition gate failed")
     after = source_digest(root)
     if after != before:

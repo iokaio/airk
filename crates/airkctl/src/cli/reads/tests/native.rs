@@ -1,0 +1,782 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `search` and `read` against scripted native replies. The replies are
+//! hand-written wire documents of `evidence_read.rs`; the expected output is
+//! written from read contract section 7 and docs/drastically-simplify/cli.md.
+use super::super::{
+    super::{CommandService, Context, Output, Selection, manage::Native},
+    Pipe, run_read_on, target,
+};
+use super::*;
+use crate::contract::{ErrorLine, reads::ScopeRequest};
+use airk_core::{
+    evidence_read::EvidenceReadRequest,
+    read_attempt::ReadClock,
+    service::{ControlMethod, ControlResponse},
+};
+use std::collections::VecDeque;
+
+/// A service that answers each evidence read with the next scripted reply.
+pub(super) struct Scripted {
+    replies: VecDeque<Value>,
+    pub sent: Vec<EvidenceReadRequest>,
+}
+
+impl Pipe for &mut Scripted {
+    fn send(&mut self, method: ControlMethod) -> Result<ControlResponse, ErrorLine> {
+        let ControlMethod::EvidenceRead { request } = method else {
+            panic!("a read sends only evidence reads")
+        };
+        self.sent.push(*request);
+        let reply = self.replies.pop_front().expect("an unexpected read");
+        Ok(serde_json::from_value(reply).expect("a native reply"))
+    }
+
+    fn native(&self) -> &dyn Native {
+        panic!("only a refresh starts index work")
+    }
+}
+
+pub(super) fn scripted(replies: impl IntoIterator<Item = Value>) -> Scripted {
+    Scripted {
+        replies: replies.into_iter().collect(),
+        sent: Vec::new(),
+    }
+}
+
+fn selection(arguments: &[&str]) -> Selection {
+    Selection {
+        control: None,
+        project: None,
+        root: ".".into(),
+        data_dir: None,
+        collection: "default".into(),
+        service: CommandService::default(),
+        arguments: arguments.iter().map(OsString::from).collect(),
+    }
+}
+
+/// Run one read command against `service`; its exit code, stdout and stderr.
+pub(super) fn ask<P: Pipe>(service: P, arguments: &[&str]) -> (u8, String, String) {
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut input = std::io::empty();
+    let mut io = Io {
+        read_attempt: None,
+        stdin: &mut input,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window_scope: false,
+    };
+    let mut cx = Context {
+        output: Output::Text,
+        native_owner: true,
+        io: &mut io,
+    };
+    let cli = Cli::try_parse_from(std::iter::once("airk").chain(arguments.iter().copied()))
+        .unwrap_or_else(|error| panic!("{arguments:?}: {error}"));
+    let (command, format, checked) = match cli.command {
+        Command::Search(command) => ("search", command.output.format(), command.check()),
+        Command::Read(command) => ("read", command.output.format(), command.check()),
+        _ => panic!("not a served read: {arguments:?}"),
+    };
+    let code = run_read_on(
+        &mut cx,
+        &selection(arguments),
+        command,
+        checked,
+        format,
+        || Ok(service),
+    );
+    (
+        code,
+        String::from_utf8(stdout).unwrap(),
+        String::from_utf8(stderr).unwrap(),
+    )
+}
+
+const PAYMENTS: &str = "idx_01010101010101010101010101010101";
+const EXPORTER: &str = "idx_02020202020202020202020202020202";
+const ROOT: &str = "src_05050505050505050505050505050505";
+const REVISION: &str = "airk-r1:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a:3:2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b";
+const HASH: &str = "0404040404040404040404040404040404040404040404040404040404040404";
+const SCOPE: &str = "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d";
+
+fn freshness(index: &str, state: &str) -> Value {
+    let mut folder = json!({
+        "index_id": index, "describes": "folder", "state": state, "checked_unix_ms": 1000,
+    });
+    if state != "current" {
+        folder["reason"] = "watch_gap".into();
+    }
+    folder
+}
+
+pub(in crate::cli) fn one_folder(state: &str) -> Value {
+    json!({
+        "scope": "folder:Payments",
+        "members": [{"index_id": PAYMENTS, "name": "Payments", "revision": REVISION}],
+        "selection": {"include": [{"mode": "subtree",
+            "at": {"index_id": PAYMENTS, "source_root_id": ROOT, "path": ""}}]},
+        "coverage": "complete",
+        "index_freshness": state,
+        "folders": [freshness(PAYMENTS, state)],
+    })
+}
+
+/// The status of a folder tree, which states no freshness.
+pub(in crate::cli) fn tree_status() -> Value {
+    let mut status = one_folder("unknown");
+    let fields = status.as_object_mut().expect("a status object");
+    fields.remove("index_freshness");
+    fields.remove("folders");
+    status
+}
+
+pub(in crate::cli) fn context() -> Value {
+    json!({"scope": SCOPE, "publications": [{"index_id": PAYMENTS, "revision": REVISION}]})
+}
+
+pub(in crate::cli) fn hit(
+    path: &str,
+    start: u32,
+    end: u32,
+    text: &str,
+    verification: &str,
+) -> Value {
+    let at = json!({"index_id": PAYMENTS, "source_root_id": ROOT, "path": path});
+    json!({
+        "at": at, "path": path, "revision": REVISION, "content_hash": HASH,
+        "category": "code", "hit": "definition", "text": text,
+        "verification": verification,
+        "citation": {"at": at, "revision": REVISION, "content_hash": HASH,
+            "location": {"Lines": {"start": start, "end": end}}},
+    })
+}
+
+pub(in crate::cli) fn found(
+    status: Value,
+    results: Vec<Value>,
+    continuation: Option<&str>,
+) -> Value {
+    let mut reply = json!({
+        "status": status,
+        "result": {"op": "search", "output": {
+            "total": {"kind": "exact", "count": results.len()}, "results": results}},
+        "context": context(),
+    });
+    if let Some(token) = continuation {
+        reply["continuation"] = token.into();
+    }
+    json!({"status": "evidence_read", "reply": reply})
+}
+
+pub(in crate::cli) fn delivered(output: Value) -> Value {
+    json!({"status": "evidence_read", "reply": {
+        "status": one_folder("current"),
+        "result": {"op": "read", "output": output},
+        "context": context(),
+    }})
+}
+
+pub(in crate::cli) fn refused(error: Value) -> Value {
+    json!({"status": "evidence_read_failed", "error": error})
+}
+
+/// `base` with the fields of `extra` at the same level.
+fn with(mut base: Value, extra: &Value) -> Value {
+    for (name, value) in extra.as_object().unwrap() {
+        base[name] = value.clone();
+    }
+    base
+}
+
+#[test]
+fn search_sends_every_option_and_prints_the_native_reply_once() {
+    let results = vec![hit("src/csv.rs", 81, 97, "fn write()", "matched")];
+    let mut service = scripted([found(one_folder("current"), results.clone(), Some("p_2"))]);
+    let arguments = "search payout --in folder:Payments --path src --match phrase --kind definition --type code --exclude-ext .md --sort code-first --limit 3 --detail --max-bytes 65536 --timeout 30s --json";
+    let arguments: Vec<&str> = arguments.split(' ').collect();
+    let (code, stdout, stderr) = ask(&mut service, &arguments);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let data = with(
+        one_folder("current"),
+        &json!({"results": results, "total": {"kind": "exact", "count": 1}, "continuation": "p_2"}),
+    );
+    assert_eq!(
+        envelope(&stdout),
+        json!({"schema": "airk.cli/1", "ok": true, "command": "search", "data": data}),
+        "the read context and the operation tag are not printed"
+    );
+    assert_eq!(service.sent.len(), 1);
+    let sent = serde_json::to_value(&service.sent[0]).unwrap();
+    assert_eq!(
+        sent["base"],
+        json!({"kind": "named", "name": "folder:Payments"})
+    );
+    assert_eq!(
+        sent["locations"]["include"],
+        json!([{"mode": "subtree", "at": {"path": "src"}}])
+    );
+    assert_eq!(sent["operation"]["op"], "search");
+    let input = &sent["operation"]["input"];
+    assert_eq!(input["query"], "payout");
+    assert_eq!(input["match"], "phrase");
+    assert_eq!(input["kind"], "definition");
+    assert_eq!(input["filters"]["categories"], json!(["code"]));
+    assert_eq!(input["filters"]["exclude_extensions"], json!([".md"]));
+    assert_eq!(input["order"], "code_first");
+    assert_eq!(input["limit"], 3);
+    assert_eq!(input["detail"], true);
+    assert_eq!(
+        sent["limits"],
+        json!({"time_ms": 30000, "max_bytes": 65536})
+    );
+    assert_eq!(sent["usage_client"], "cli");
+    assert_eq!(sent.get("continuation"), None);
+    assert_eq!(sent.get("context"), None);
+    // Thirty seconds for the read and five to deliver it.
+    assert_eq!(service.sent[0].read_attempt.remaining_ns, 35_000_000_000);
+    assert_eq!(
+        service.sent[0].read_attempt.clock,
+        if cfg!(windows) {
+            ReadClock::WindowsPerformanceCounter
+        } else {
+            ReadClock::UnixMonotonic
+        }
+    );
+}
+
+#[test]
+fn limits_are_sent_only_when_given_and_stay_under_the_operation_ceiling() {
+    for (arguments, time_ms, remaining) in [
+        // The page token binds the limits, so a default is left to the service.
+        ("search x", None, 125_000_000_000_u64),
+        ("search x --timeout 2m", Some(120_000), 125_000_000_000),
+        ("read a.rs", None, 5_000_000_000),
+        ("read a.rs --timeout 30s", Some(5000), 5_000_000_000),
+        ("search x --timeout 500ms", Some(500), 5_500_000_000),
+    ] {
+        let mut service = scripted([refused(json!({
+            "code": "scope_required", "message": "name a folder", "retryable": false}))]);
+        ask(&mut service, &arguments.split(' ').collect::<Vec<_>>());
+        let sent = &service.sent[0];
+        assert_eq!(sent.limits.time_ms, time_ms, "{arguments}");
+        assert_eq!(sent.limits.max_bytes, None);
+        assert_eq!(sent.read_attempt.remaining_ns, remaining, "{arguments}");
+        // With no --in, the service resolves the working directory's default.
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(
+            serde_json::to_value(&sent.base).unwrap(),
+            json!({"kind": "workspace", "path": here.to_str().unwrap()})
+        );
+    }
+}
+
+#[test]
+fn a_read_sends_its_folder_path_and_selectors_apart() {
+    let missing = || {
+        refused(json!({
+            "code": "location_not_found",
+            "message": "nothing is published there in this selection", "retryable": false}))
+    };
+    let mut service = scripted([missing()]);
+    let arguments = "read Specs:plans/Payments.xlsx --in group:Payments --sheet Payouts --row 18 --column Field --continue airk-doc2:x";
+    let (code, stdout, stderr) = ask(&mut service, &arguments.split(' ').collect::<Vec<_>>());
+    assert_eq!((code, stdout.as_str()), (1, ""));
+    assert_eq!(
+        stderr,
+        "airk: Nothing is published there in this selection.\nTry: airk folder tree --in <folder>\n"
+    );
+    let sent = serde_json::to_value(&service.sent[0]).unwrap();
+    assert_eq!(
+        sent["base"],
+        json!({"kind": "named", "name": "group:Payments"})
+    );
+    assert_eq!(sent["continuation"], "airk-doc2:x");
+    assert_eq!(sent["operation"]["op"], "read");
+    let input = &sent["operation"]["input"];
+    assert_eq!(input["folder"], "Specs");
+    assert_eq!(input["path"], "plans/Payments.xlsx");
+    assert_eq!(input["sheet"], "Payouts");
+    assert_eq!(input["row"], 18);
+    assert_eq!(input["header"], "Field");
+    assert_eq!(input["lines"], Value::Null);
+
+    let mut service = scripted([missing()]);
+    ask(&mut service, &["read", "src/csv.rs", "--lines", "81:97"]);
+    let sent = serde_json::to_value(&service.sent[0]).unwrap();
+    let input = &sent["operation"]["input"];
+    assert_eq!(input["lines"], json!({"start": 81, "end": 97}));
+    assert_eq!(input["folder"], Value::Null);
+}
+
+#[test]
+fn search_text_states_scope_freshness_sources_totals_and_the_next_command() {
+    let status = with(
+        one_folder("changes_detected"),
+        &json!({"coverage": "partial",
+            "coverage_gaps": [{"reason": "extraction_failed", "index_id": PAYMENTS, "files": 2}]}),
+    );
+    let first = with(
+        hit("src/csv.rs", 81, 97, "fn write() {\n    todo", "matched"),
+        &json!({"definition": {"name": "write", "start_line": 80, "end_line": 99}}),
+    );
+    let second = hit("src/old.rs", 3, 3, "payout", "mismatch");
+    let mut reply = found(status, vec![first, second], Some("p 2"));
+    let output = &mut reply["reply"]["result"]["output"];
+    output["total"] = json!({"kind": "at_least", "count": 40});
+    output["filtered"] = json!({"hid_every_match": false, "hidden": ["tests", "documents"]});
+    let (code, stdout, stderr) = ask(
+        &mut scripted([reply]),
+        &[
+            "search",
+            "payout row",
+            "--in",
+            "Payments",
+            "--continue",
+            "p_1",
+        ],
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let expected = "\
+folder:Payments   1 folder   Index changes detected   Coverage partial
+Gap   2 files not extracted in Payments
+
+  1  src/csv.rs  lines 81 to 97  [code, definition]
+     fn write() {
+         todo
+     in write, lines 80 to 99
+
+  2  src/old.rs  line 3  [code, definition]  source changed since indexing
+     payout
+
+Total at least 40
+
+Note  The filters hid matches in tests and documents.
+
+More  airk search 'payout row' --in Payments --continue 'p 2'
+";
+    assert_eq!(stdout, expected);
+}
+
+#[test]
+fn a_result_of_several_folders_is_spelled_so_it_can_be_pasted_back() {
+    let status = with(
+        one_folder("current"),
+        &json!({
+            "scope": "group:Payouts",
+            "members": [
+                {"index_id": PAYMENTS, "name": "Payments", "revision": REVISION},
+                {"index_id": EXPORTER, "name": "Exporter", "revision": REVISION},
+            ],
+            "folders": [freshness(PAYMENTS, "current"), freshness(EXPORTER, "current")],
+        }),
+    );
+    let results = vec![hit("src/csv.rs", 1, 2, "x", "matched")];
+    let mut service = scripted([found(status, results, None)]);
+    let (_, stdout, _) = ask(&mut service, &["search", "x", "--in", "group:Payouts"]);
+    assert!(
+        stdout.starts_with(
+            "group:Payouts   2 folders   Index current   Coverage complete\n\n  1  Payments:src/csv.rs  lines 1 to 2"
+        ),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn search_markdown_numbers_the_page_and_select_discloses_its_subset() {
+    let page = || {
+        let results = vec![
+            hit("src/csv.rs", 81, 97, "fn write()", "matched"),
+            hit("src/old.rs", 3, 3, "payout", "missing"),
+        ];
+        found(one_folder("current"), results, Some("p_2"))
+    };
+    let (code, stdout, stderr) = ask(
+        &mut scripted([page()]),
+        &["search", "payout", "--markdown", "--select", "2"],
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let expected = format!(
+        "### AIRK search
+
+- Scope: `folder:Payments`
+- Revisions: Payments `{REVISION}`
+- Coverage: complete
+- Index freshness: current
+- Total: 2
+- Subset: positions 2 of 2 on this page
+- More results: a further page exists
+
+**Position 2.** `src/old.rs` line 3; source missing
+
+```text
+payout
+```
+"
+    );
+    assert_eq!(stdout, expected);
+    // The page the service returned is shorter than the requested one.
+    let (code, stdout, stderr) = ask(
+        &mut scripted([page()]),
+        &["search", "payout", "--markdown", "--select", "3"],
+    );
+    assert_eq!((code, stdout.as_str()), (2, ""));
+    assert!(stderr.starts_with("airk: --select names position 3, but this page has 2 results."));
+}
+
+#[test]
+fn an_empty_result_is_a_success_and_says_when_filters_hid_every_match() {
+    let empty = found(one_folder("current"), Vec::new(), None);
+    let mut filtered = empty.clone();
+    filtered["reply"]["result"]["output"]["filtered"] = json!({"hid_every_match": true});
+    let (code, stdout, stderr) = ask(
+        &mut scripted([empty]),
+        &["search", "x", "--strict", "--json"],
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""), "empty and complete");
+    assert_eq!(envelope(&stdout)["data"]["results"], json!([]));
+    let (code, stdout, _) = ask(&mut scripted([filtered]), &["search", "x"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        stdout,
+        "folder:Payments   1 folder   Index current   Coverage complete\n\nNo results.\n\nTotal 0\n\nNote  Every match was hidden by this search's filters.\n"
+    );
+}
+
+/// The current page is empty, and the question is not: neither view may read
+/// as "nothing exists".
+#[test]
+fn an_empty_page_keeps_the_total_of_the_question() {
+    let status = with(
+        one_folder("current"),
+        &json!({"coverage": "partial", "coverage_gaps": [{"reason": "restricted"}]}),
+    );
+    for (total, words) in [
+        (json!({"kind": "at_least", "count": 40}), "at least 40"),
+        (json!({"kind": "unknown"}), "unknown"),
+    ] {
+        let mut page = found(status.clone(), Vec::new(), Some("p_2"));
+        page["reply"]["result"]["output"]["total"] = total;
+        let line = ["search", "x"];
+        let (code, stdout, _) = ask(&mut scripted([page.clone()]), &line);
+        assert_eq!(code, 0);
+        assert_eq!(
+            stdout,
+            format!(
+                "folder:Payments   1 folder   Index current   Coverage partial\nGap   restricted\n\nNo results.\n\nTotal {words}\n\nMore  airk search x --continue p_2\n"
+            )
+        );
+        let (code, stdout, _) = ask(
+            &mut scripted([page]),
+            &[&line[..], &["--markdown"]].concat(),
+        );
+        assert_eq!(code, 0);
+        assert!(
+            stdout.contains(&format!(
+                "\n- Total: {words}\n- More results: a further page exists\n"
+            )),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
+fn a_strict_failure_keeps_its_data_in_every_format() {
+    let stale = || {
+        let results = vec![hit("src/csv.rs", 1, 2, "x", "matched")];
+        found(one_folder("unknown"), results, None)
+    };
+    let (code, stdout, stderr) = ask(
+        &mut scripted([stale()]),
+        &["search", "x", "--strict", "--json"],
+    );
+    assert_eq!((code, stderr.as_str()), (1, ""));
+    let reply = envelope(&stdout);
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["error"]["code"], "strict_unmet");
+    assert_eq!(reply["data"]["results"][0]["path"], "src/csv.rs");
+    for arguments in [
+        &["search", "x", "--strict"][..],
+        &["search", "x", "--strict", "--markdown"],
+    ] {
+        let (code, stdout, stderr) = ask(&mut scripted([stale()]), arguments);
+        assert_eq!(code, 1, "{arguments:?}");
+        assert!(stdout.contains("src/csv.rs"), "{stdout}");
+        assert!(
+            stderr.starts_with("airk: --strict needs current index freshness;"),
+            "{stderr}"
+        );
+    }
+    // One cited source that no longer matches is enough.
+    let results = vec![
+        hit("a.rs", 1, 1, "x", "matched"),
+        hit("b.rs", 1, 1, "x", "mismatch"),
+    ];
+    let (code, stdout, _) = ask(
+        &mut scripted([found(one_folder("current"), results, None)]),
+        &["search", "x", "--strict", "--json"],
+    );
+    assert_eq!(code, 1);
+    let message = envelope(&stdout)["error"]["message"].to_string();
+    assert!(message.contains("verified citations"), "{message}");
+}
+
+pub(in crate::cli) fn code_read(verification: &str) -> Value {
+    let at = json!({"index_id": PAYMENTS, "source_root_id": ROOT, "path": "src/csv.rs"});
+    json!({
+        "kind": "code", "at": at, "path": "src/csv.rs", "language": "rust",
+        "lines": {"start": 9, "end": 10}, "total_lines": 120, "truncated": true,
+        "text": "fn a() {\n}\n", "verification": verification,
+        "citation": {"at": at, "revision": REVISION, "content_hash": HASH,
+            "location": {"Lines": {"start": 9, "end": 10}}},
+    })
+}
+
+#[test]
+fn a_code_read_shows_numbered_lines_a_cut_span_and_its_source_state() {
+    let read = |verification: &str, option: &[&str]| {
+        let arguments = [&["read", "src/csv.rs", "--lines", "9:40"], option].concat();
+        ask(
+            &mut scripted([delivered(code_read(verification))]),
+            &arguments,
+        )
+    };
+    let (code, stdout, _) = read("matched", &["--strict"]);
+    assert_eq!(code, 0);
+    let expected = "\
+folder:Payments   1 folder   Index current   Coverage complete
+
+src/csv.rs  lines 9 to 10 of 120
+ 9  fn a() {
+10  }
+
+Note  The reply reached its byte limit. Continue with --lines 11:<end>.
+";
+    assert_eq!(stdout, expected);
+    let (code, stdout, stderr) = read("mismatch", &["--strict", "--json"]);
+    assert_eq!((code, stderr.as_str()), (1, ""));
+    let reply = envelope(&stdout);
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert!(message.contains("a matching source"), "{message}");
+    assert_eq!(
+        reply["data"],
+        with(one_folder("current"), &code_read("mismatch")),
+        "the code output sits beside the status"
+    );
+    let (_, stdout, _) = read("mismatch", &["--markdown"]);
+    assert!(
+        stdout.contains(
+            "**Position 1.** `src/csv.rs` lines 9 to 10; source changed since indexing\n\n```text\nfn a() {\n}\n```\n"
+        ),
+        "{stdout}"
+    );
+}
+
+fn document(outcome: &str, extra: Value) -> Value {
+    with(
+        json!({
+            "kind": "document", "schema": "airk.agent.document/2", "path": "Payments.xlsx",
+            "revision": REVISION, "outcome": outcome, "locations": [], "truncated": false,
+            "indexed_detail_limited": false,
+        }),
+        &extra,
+    )
+}
+
+#[test]
+fn a_cell_shows_its_header_formula_and_everything_that_was_withheld() {
+    let reply = document(
+        "found",
+        json!({
+            "locations": [{
+                "text": "Settlement date", "start_line": 40, "end_line": 40,
+                "location": {"WorksheetRow": {"sheet": "Payouts", "row": 18}}, "cell": "D18",
+                "header": {"text": "Field", "cell": "D1", "basis": "table_header"},
+                "formula": {"text": "=B2", "cached": true},
+                "hidden": true,
+            }],
+            "hidden_cells_omitted": true,
+            "unavailable": [
+                {"location": {"WorksheetRow": {"sheet": "Payouts", "row": 18}}, "cell": "C18",
+                 "content": ["formula"]},
+                {"location": {"Slide": {"number": 4}}, "content": ["notes", "image_text"]},
+            ],
+        }),
+    );
+    let read = |option: &[&str]| {
+        let base = [
+            "read",
+            "Payments.xlsx",
+            "--sheet",
+            "Payouts",
+            "--range",
+            "C18:D18",
+        ];
+        ask(
+            &mut scripted([delivered(reply.clone())]),
+            &[&base[..], option].concat(),
+        )
+    };
+    let (code, stdout, _) = read(&[]);
+    assert_eq!(code, 0);
+    let expected = "\
+folder:Payments   1 folder   Index current   Coverage complete
+
+Payments.xlsx
+
+  sheet Payouts, D18; column \"Field\" from D1 (table header); formula =B2, showing its stored result; hidden in the workbook
+    Settlement date
+
+Note  Hidden cells or a hidden header of this selection were left out.
+
+Note  Not available at sheet Payouts, C18: formula.
+
+Note  Not available at slide 4: notes, image text.
+";
+    assert_eq!(stdout, expected);
+    let (_, stdout, _) = read(&["--markdown"]);
+    let expected = "\
+- Note: Hidden cells or a hidden header of this selection were left out.
+- Note: Not available at sheet Payouts, C18: formula.
+- Note: Not available at slide 4: notes, image text.
+
+**Position 1.** `Payments.xlsx`, sheet Payouts, D18; column \"Field\" from D1 (table header); formula =B2, showing its stored result; hidden in the workbook
+
+```text
+Settlement date
+```
+";
+    assert!(stdout.ends_with(expected), "{stdout}");
+    let (_, stdout, _) = read(&["--json"]);
+    assert_eq!(
+        envelope(&stdout)["data"],
+        with(one_folder("current"), &reply)
+    );
+}
+
+#[test]
+fn an_ambiguous_column_lists_ranges_to_choose_and_no_cell_text() {
+    let reply = document(
+        "ambiguous",
+        json!({"candidates": [
+            {"sheet": "Payouts", "range": "C18", "header": "Limit", "header_cell": "C1"},
+            {"sheet": "Payouts", "range": "F18", "header": "Limit", "header_cell": "F1"},
+        ]}),
+    );
+    let read = |option: &str| {
+        let arguments =
+            format!("read Payments.xlsx --sheet Payouts --row 18 --column Limit{option}");
+        ask(
+            &mut scripted([delivered(reply.clone())]),
+            &arguments.split(' ').collect::<Vec<_>>(),
+        )
+    };
+    let (code, stdout, _) = read("");
+    assert_eq!(code, 0);
+    let expected = "\
+folder:Payments   1 folder   Index current   Coverage complete
+
+Payments.xlsx
+
+Note  More than one cell matches. Choose one range:
+
+Note  --sheet \"Payouts\" --range C18 (column \"Limit\" from C1)
+
+Note  --sheet \"Payouts\" --range F18 (column \"Limit\" from F1)
+";
+    assert_eq!(stdout, expected);
+    let (_, stdout, _) = read(" --markdown");
+    assert!(
+        stdout.contains("- Note: --sheet \"Payouts\" --range C18 (column \"Limit\" from C1)\n"),
+        "{stdout}"
+    );
+    let (_, stdout, _) = read(" --json");
+    assert_eq!(
+        envelope(&stdout)["data"],
+        with(one_folder("current"), &reply)
+    );
+}
+
+#[test]
+fn refusals_keep_the_native_code_and_name_the_next_step() {
+    for (error, exit, expected) in [
+        (
+            json!({"code": "stale_continuation", "message": "the results changed. Start again without the page token", "retryable": false}),
+            1,
+            json!({"code": "stale_continuation", "message": "The results changed. Start again without the page token.", "retryable": false,
+                "hint": "Send the request again without --continue."}),
+        ),
+        (
+            json!({"code": "location_folder_required", "message": "more than one folder could hold this path. Name the folder", "retryable": false,
+                "details": {"kind": "candidates", "names": ["Exporter", "Importer"]}}),
+            1,
+            json!({"code": "location_folder_required", "retryable": false,
+                "message": "More than one folder could hold this path. Name the folder. It could be in: Exporter, Importer.",
+                "hint": "Qualify the path as Exporter:<path>."}),
+        ),
+        (
+            json!({"code": "invalid_arguments", "message": "the operation input or its limits are invalid", "retryable": false}),
+            2,
+            json!({"code": "invalid_arguments", "message": "The operation input or its limits are invalid.", "retryable": false}),
+        ),
+        (
+            json!({"code": "registry_busy", "message": "the service is busy. Try again", "retryable": true, "retry_after_ms": 250}),
+            1,
+            json!({"code": "registry_busy", "message": "The service is busy. Try again.", "retryable": true, "retry_after_ms": 250}),
+        ),
+        (
+            json!({"code": "scoped_read_unavailable", "message": "read is outside the installed authority or cannot be safely scoped", "retryable": false}),
+            1,
+            json!({"code": "scoped_read_unavailable", "message": "Read is outside the installed authority or cannot be safely scoped.", "retryable": false}),
+        ),
+    ] {
+        let (code, stdout, stderr) = ask(
+            &mut scripted([refused(error.clone())]),
+            &["search", "x", "--json"],
+        );
+        assert_eq!((code, stderr.as_str()), (exit, ""), "{error}");
+        assert_eq!(
+            envelope(&stdout),
+            json!({"schema": "airk.cli/1", "ok": false, "command": "search", "error": expected}),
+        );
+    }
+    // A reply to another operation is not evidence for this one.
+    let (code, stdout, _) = ask(
+        &mut scripted([delivered(code_read("matched"))]),
+        &["search", "x", "--json"],
+    );
+    assert_eq!(code, 8);
+    assert_eq!(envelope(&stdout)["error"]["code"], "invalid_native_reply");
+}
+
+#[test]
+fn a_read_in_a_session_window_names_its_scope() {
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut input = std::io::empty();
+    let mut io = Io {
+        read_attempt: None,
+        stdin: &mut input,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window_scope: true,
+    };
+    let cx = Context {
+        output: Output::Text,
+        native_owner: true,
+        io: &mut io,
+    };
+    let failure = target(&cx, &ScopeRequest::default())
+        .err()
+        .expect("the working directory is not the window's grant");
+    assert_eq!(
+        (failure.class, failure.error.code.as_str()),
+        (ExitClass::Refused, "scope_required")
+    );
+    let named = ScopeRequest {
+        base: Some(ReadBase::Group("Payments".into())),
+        ..ScopeRequest::default()
+    };
+    assert!(target(&cx, &named).is_ok());
+}

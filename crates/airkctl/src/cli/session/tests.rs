@@ -9,6 +9,7 @@ mod admin;
 mod backpressure;
 #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
 mod editor_recording;
+mod read;
 use serde_json::json;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -494,12 +495,16 @@ fn one_shot_commands_and_budget_violations_are_refused_before_running() {
         "token-returning command is refused in a session",
     );
     for argv in [
-        json!(["agents", "credential"]),
-        json!(["--output", "json", "admin", "url"]),
         json!(["open"]),
+        json!(["--output", "json", "open", "admin", "--url"]),
         json!(["service", "uninstall"]),
+        json!(["service", "repair"]),
+        json!(["service", "logs", "--in", "docs"]),
+        json!(["service", "logs", "--in=docs"]),
         json!(["session"]),
-        json!(["tools", "shell"]),
+        json!(["workbench", "owner-stdio"]),
+        json!(["workbench", "child-mcp"]),
+        json!(["workbench", "evidence-mcp"]),
         json!(["--service-runtime-dir", "C:\\x", "service", "rpc", "health"]),
     ] {
         let invoke = frame(9, json!({"invoke": {"argv": argv, "deadline_ms": 1000}}));
@@ -573,10 +578,10 @@ fn real_command_invoker_carries_exact_agent_entries_through_the_session() {
     client.ask(&hello());
     let argv = |action: &str| {
         vec![
-            "--output".to_string(),
-            "json".into(),
+            "editor".to_string(),
             "agents".into(),
             action.into(),
+            "--json".into(),
             "--runtime-dir".into(),
             root.join("missing-control").to_string_lossy().into_owned(),
             "--project-folder".into(),
@@ -591,7 +596,7 @@ fn real_command_invoker_carries_exact_agent_entries_through_the_session() {
     assert_eq!(listed["outcome"]["exit_code"], 0, "{listed}");
     let report: Value =
         serde_json::from_str(listed["outcome"]["stdout"].as_str().unwrap()).unwrap();
-    let entries = report["entries"].as_array().unwrap();
+    let entries = report["data"]["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 2);
     let selected = entries
         .iter()
@@ -604,8 +609,13 @@ fn real_command_invoker_carries_exact_agent_entries_through_the_session() {
         json!({"invoke": {"argv": remove, "deadline_ms": 1000}}),
     ));
     assert_eq!(removed["outcome"]["exit_code"], 0, "{removed}");
-    let mut result: Value =
+    let mut envelope: Value =
         serde_json::from_str(removed["outcome"]["stdout"].as_str().unwrap()).unwrap();
+    let mut result = envelope["data"].take();
+    assert_eq!(
+        envelope,
+        json!({"schema": "airk.cli/1", "ok": true, "command": "editor agents remove", "data": null})
+    );
     let recovery = result["actions"][0]
         .as_object_mut()
         .unwrap()
@@ -758,13 +768,9 @@ fn editor_session_renews_its_original_window_while_a_read_is_held() {
             deadline: Option<std::time::Instant>,
         ) -> Result<ControlResponse, ErrorLine> {
             match method {
-                ControlMethod::ToolsCall {
-                    selection: airk_core::service::ToolSelection::Window { window_id, lease },
-                    ..
-                } => {
+                // Stands for the held read; which read it is does not matter here.
+                ControlMethod::LifecycleStatus => {
                     assert_eq!(expected.to_string(), E1);
-                    assert_eq!(window_id.to_string(), id(0xa0));
-                    assert_eq!(lease.as_str(), "1a".repeat(32));
                     self.ready.send("read").unwrap();
                     self.gate.pass();
                     Ok(ControlResponse::ToolResult { result: json!({}) })
@@ -793,25 +799,9 @@ fn editor_session_renews_its_original_window_while_a_read_is_held() {
     });
     let handler = native.clone();
     let mut opts = options(&clock, None, move |_, io| {
-        let route = io
-            .window
-            .as_ref()
-            .expect("session supplied its selected Window");
+        assert!(io.window_scope, "the window holds a scope");
         let result = handler
-            .request(
-                ControlMethod::ToolsCall {
-                    tool: "search".to_owned(),
-                    arguments: Default::default(),
-                    selection: airk_core::service::ToolSelection::Window {
-                        window_id: route.window_id,
-                        lease: route.lease.clone(),
-                    },
-                    response_mode: airk_core::service::ToolResponseMode::Full,
-                    usage_client: airk_core::usage::ClientFamily::Vscode,
-                    read_attempt: None,
-                },
-                route.instance,
-            )
+            .request(ControlMethod::LifecycleStatus, E1.parse().unwrap())
             .unwrap();
         assert!(matches!(result, ControlResponse::ToolResult { .. }));
         writeln!(io.stdout, "{{}}").unwrap();
@@ -1074,12 +1064,11 @@ fn a_service_restart_fails_the_read_resyncs_once_and_reopens_the_window() {
     assert!(!text.contains(&lease) && !text.contains(&"1a".repeat(32)));
 }
 
-/// Selection authority S1b: with a W4 grant held, a read that names no
-/// explicit selection reaches M3 under `selection: {"window": …}` fenced to
-/// the session's instance (the TODO(3f.3) `Io` seam); without a grant it is
-/// not routed.
+/// With a W4 grant held, the session tells the invoked command that its
+/// window has a scope, so a read must name its own with `--in`. The grant
+/// itself, its lease and its instance never reach the command.
 #[test]
-fn scope_select_in_memory_grant_reaches_the_read() {
+fn an_invoked_command_learns_only_that_its_window_has_a_scope() {
     let clock = Arc::new(ManualClock::default());
     let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
     script.extend(pipe(
@@ -1089,298 +1078,38 @@ fn scope_select_in_memory_grant_reaches_the_read() {
     ));
     script.extend(close_a0());
     let service = FakeService::new(E1, script.clone());
-    let read = transcript("scope_select_in_memory_grant")
-        .into_iter()
-        .find(|step| step["send"]["method"].get("tools_call").is_some())
-        .expect("the fixture's M3 frame");
-    let expected = (
-        read["send"]["method"]["tools_call"]["selection"].clone(),
-        read["send"]["expected_instance"].clone(),
-    );
-    let routed = Arc::new(Mutex::new(Vec::new()));
-    let seen = routed.clone();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let seen = told.clone();
     let mut client = Client::start(options(&clock, Some(service.clone()), move |argv, io| {
-        let route = io.window.as_deref().map(|route| {
-            (
-                json!({"window": {"window_id": route.window_id, "lease": route.lease}}),
-                json!(route.instance),
-            )
-        });
-        seen.lock().unwrap().push((argv.to_vec(), route));
+        seen.lock().unwrap().push((argv.to_vec(), io.window_scope));
         writeln!(io.stdout, "{{}}").unwrap();
         0
     }));
     client.ask(&hello());
     let before = frame(
         0x0b,
-        json!({"invoke": {"argv": ["search", "--query", "fixture"], "deadline_ms": 60000}}),
+        json!({"invoke": {"argv": ["search", "fixture"], "deadline_ms": 60000}}),
     );
     assert_eq!(client.ask(&before)["outcome"]["status"], "invoked");
     let select = session_steps("scope_select_in_memory_grant", "send");
     assert_eq!(client.ask(&select[0])["outcome"]["status"], "scope");
-    let invoked = client.ask(&select[1]);
+    let mut after = before.clone();
+    after["id"] = json!(id(0x0c));
+    let invoked = client.ask(&after);
     assert_eq!(invoked["outcome"]["exit_code"], 0, "{invoked}");
     let (rest, code, text) = client.eof();
     assert!(rest.is_empty());
     assert_eq!(code, 0);
     service.finished(&script);
-    let argv: Vec<String> = ["search", "--query", "fixture"].map(String::from).to_vec();
+    let argv: Vec<String> = ["search", "fixture"].map(String::from).to_vec();
     assert_eq!(
-        *routed.lock().unwrap(),
-        vec![(argv.clone(), None), (argv, Some(expected))]
+        *told.lock().unwrap(),
+        vec![(argv.clone(), false), (argv, true)]
     );
     assert!(
         !text.contains(&"1a".repeat(32)),
         "the lease stays in-process"
     );
-}
-
-/// The catalog moved from revision 12 to 13 in the same namespace.
-fn catalog_detail_at(revision: u64) -> (Value, Value) {
-    let method = ControlMethod::CatalogDetail {
-        entity: airk_core::catalog_management::CatalogEntity::Index {
-            id: "idx_01010101010101010101010101010101".parse().unwrap(),
-        },
-        expected_catalog_revision: None,
-    };
-    let reply = ControlResponse::CatalogDetail {
-        detail: airk_core::catalog_management::CatalogDetail {
-            namespace: "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a".parse().unwrap(),
-            revision: CatalogRevision::try_from(revision).unwrap(),
-            item: None,
-        },
-        capabilities: airk_core::index_catalog::CatalogCapabilities {
-            maximum_registry_schema: 1,
-            authority_contract: 1,
-            policy_contract: 1,
-            reference_refresh_contract: None,
-            production_activation_enabled: true,
-        },
-    };
-    (
-        json!({"protocol": 3, "expected_instance": E1,
-            "method": serde_json::to_value(&method).unwrap()}),
-        serde_json::to_value(&reply).unwrap(),
-    )
-}
-
-/// U99 Q4: a routed read refused with `scoped_read_unavailable` after a
-/// catalog revision change re-selects once at the current revision and
-/// retries once; the second refusal is returned unchanged. A later refusal
-/// with no revision change re-selects nothing.
-#[test]
-fn a_stale_window_read_reselects_once_and_retries_once() {
-    let clock = Arc::new(ManualClock::default());
-    let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
-    let granted = pipe("scope_select_in_memory_grant", &["window_scope_grant"], 1);
-    let mut reselect = granted[0].clone();
-    reselect.0["method"]["window_scope_grant"]["selection"]["expected_catalog_revision"] =
-        json!(13);
-    reselect.1 = json!({"status": "window_scope_granted", "scope_identity": "5d".repeat(32),
-        "catalog_revision": 13, "expires_at_ms": 30002});
-    script.extend(granted);
-    script.push(catalog_detail_at(13));
-    script.push(reselect);
-    script.push(catalog_detail_at(13));
-    script.extend(close_a0());
-    let service = FakeService::new(E1, script.clone());
-    let runs = Arc::new(AtomicU64::new(0));
-    let counted = runs.clone();
-    let budgets = Arc::new(Mutex::new(Vec::new()));
-    let observed = budgets.clone();
-    let elapsed = clock.clone();
-    let mut client = Client::start(options(&clock, Some(service.clone()), move |_, io| {
-        let invocation = counted.fetch_add(1, Ordering::SeqCst);
-        observed
-            .lock()
-            .unwrap()
-            .push(io.read_attempt.as_ref().unwrap().live_budget().unwrap());
-        if invocation == 0 {
-            elapsed.advance(250);
-        }
-        let route = io.window.as_deref_mut().expect("a routed read");
-        route.refused = Some("scoped_read_unavailable".into());
-        ExitClass::Refused.code()
-    }));
-    client.ask(&hello());
-    let select = session_steps("scope_select_in_memory_grant", "send");
-    assert_eq!(client.ask(&select[0])["outcome"]["status"], "scope");
-    let first = client.ask(&select[1]);
-    assert_eq!(
-        first["outcome"]["exit_code"],
-        ExitClass::Refused.code(),
-        "{first}"
-    );
-    assert_eq!(runs.load(Ordering::SeqCst), 2, "the read and one retry");
-    let observed = budgets.lock().unwrap();
-    assert_eq!(observed.len(), 2);
-    assert_eq!(observed[0].request_id, observed[1].request_id);
-    assert_eq!(
-        observed[0].expires_monotonic_ns,
-        observed[1].expires_monotonic_ns
-    );
-    assert_eq!(
-        observed[0].remaining_ns - observed[1].remaining_ns,
-        250_000_000
-    );
-    drop(observed);
-    let mut again = select[1].clone();
-    again["id"] = json!(id(0x0d));
-    let second = client.ask(&again);
-    assert_eq!(
-        second["outcome"]["exit_code"],
-        ExitClass::Refused.code(),
-        "{second}"
-    );
-    assert_eq!(
-        runs.load(Ordering::SeqCst),
-        3,
-        "no re-select at the same revision"
-    );
-    let (rest, code, _) = client.eof();
-    assert!(rest.is_empty());
-    assert_eq!(code, 0);
-    service.finished(&script);
-}
-
-/// A window-plane service that accepts every valid test grant, retaining the
-/// authority actually installed by the session rather than only its UI effects.
-struct ScopeRaceService {
-    held: Mutex<Option<Value>>,
-    grants: Mutex<Vec<Value>>,
-    detail_pause: Option<(Sender<()>, Gate)>,
-}
-
-impl Service for ScopeRaceService {
-    fn instance(&self) -> Result<Incarnation, ErrorLine> {
-        Ok(E1.parse().unwrap())
-    }
-
-    fn request_until(
-        &self,
-        method: ControlMethod,
-        expected: Incarnation,
-        _deadline: Option<std::time::Instant>,
-    ) -> Result<ControlResponse, ErrorLine> {
-        assert_eq!(expected.to_string(), E1);
-        let reply = match method {
-            ControlMethod::WindowOpen { .. } => {
-                pipe("open_lease_held_by_session", &["window_open"], 1)[0]
-                    .1
-                    .clone()
-            }
-            ControlMethod::WindowScopeGrant { selection, .. } => {
-                let value = serde_json::to_value(&selection).unwrap();
-                self.grants.lock().unwrap().push(value.clone());
-                *self.held.lock().unwrap() = Some(value);
-                json!({"status": "window_scope_granted", "scope_identity": "5c".repeat(32),
-                    "catalog_revision": selection.expected_catalog_revision.get(), "expires_at_ms": 30001})
-            }
-            ControlMethod::WindowScopeRelease { .. } => {
-                *self.held.lock().unwrap() = None;
-                json!({"status": "window_scope_released"})
-            }
-            ControlMethod::CatalogDetail { .. } => {
-                if let Some((entered, resume)) = &self.detail_pause {
-                    entered.send(()).unwrap();
-                    resume.pass();
-                }
-                catalog_detail_at(13).1
-            }
-            ControlMethod::WindowClose { .. } => close_a0()[0].1.clone(),
-            _ => panic!("unexpected scope-race service operation"),
-        };
-        Ok(serde_json::from_value(reply).unwrap())
-    }
-}
-
-fn stale_reselection_after_a_new_scope_choice(release: bool, during_detail: bool) {
-    let clock = Arc::new(ManualClock::default());
-    let resume = Gate::default();
-    resume.set(true);
-    let (entered, observed) = channel();
-    let service = Arc::new(ScopeRaceService {
-        held: Mutex::new(None),
-        grants: Mutex::new(Vec::new()),
-        detail_pause: during_detail.then(|| (entered.clone(), resume.clone())),
-    });
-    let runs = Arc::new(AtomicU64::new(0));
-    let counted = runs.clone();
-    let read_resume = resume.clone();
-    let mut setup = options(&clock, None, move |_, io| {
-        let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
-        if first && !during_detail {
-            entered.send(()).unwrap();
-            read_resume.pass();
-        }
-        io.window
-            .as_deref_mut()
-            .expect("the captured A route")
-            .refused = Some("scoped_read_unavailable".into());
-        ExitClass::Refused.code()
-    });
-    let connected = service.clone();
-    setup.connect = Some(Arc::new(
-        move || Some(connected.clone() as Arc<dyn Service>),
-    ));
-    let mut client = Client::start(setup);
-    client.ask(&hello());
-    let select = session_steps("scope_select_in_memory_grant", "send");
-    assert_eq!(client.ask(&select[0])["outcome"]["status"], "scope");
-    let a = select[0]["request"]["scope_select"]["selection"].clone();
-    client.send(&select[1]);
-    observed.recv_timeout(OBSERVE).expect("old A read paused");
-
-    let mut expected_grants = vec![a];
-    let expected_authority = if release {
-        let request = frame(0x23, json!({"scope_release": {}}));
-        assert_eq!(client.ask(&request)["outcome"]["status"], "scope_released");
-        None
-    } else {
-        let mut b = select[0].clone();
-        b["id"] = json!(id(0x22));
-        b["request"]["scope_select"]["selection"]["index_ids"] =
-            json!(["idx_02020202020202020202020202020202"]);
-        assert_eq!(client.ask(&b)["outcome"]["status"], "scope");
-        let authority = b["request"]["scope_select"]["selection"].clone();
-        expected_grants.push(authority.clone());
-        Some(authority)
-    };
-    assert_eq!(*service.held.lock().unwrap(), expected_authority);
-    resume.set(false);
-    let old = client.next();
-    assert_eq!(old["id"], select[1]["id"]);
-    assert_eq!(old["outcome"]["exit_code"], ExitClass::Refused.code());
-    assert_eq!(
-        *service.grants.lock().unwrap(),
-        expected_grants,
-        "an older read must not send another native A grant after B/release completed"
-    );
-    assert_eq!(*service.held.lock().unwrap(), expected_authority);
-    assert_eq!(runs.load(Ordering::SeqCst), 1, "no stale read retry");
-    let (rest, code, _) = client.eof();
-    assert!(rest.is_empty());
-    assert_eq!(code, 0);
-}
-
-#[test]
-fn a_paused_read_cannot_restore_a_scope_replaced_by_b() {
-    stale_reselection_after_a_new_scope_choice(false, false);
-}
-
-#[test]
-fn a_paused_read_cannot_restore_a_released_scope() {
-    stale_reselection_after_a_new_scope_choice(true, false);
-}
-
-#[test]
-fn a_catalog_observation_cannot_restore_a_scope_replaced_by_b() {
-    stale_reselection_after_a_new_scope_choice(false, true);
-}
-
-#[test]
-fn a_catalog_observation_cannot_restore_a_released_scope() {
-    stale_reselection_after_a_new_scope_choice(true, true);
 }
 
 /// U103 (contracts §3.8): the `control` relay forwards exactly the reviewed
@@ -1456,21 +1185,39 @@ fn the_control_relay_forwards_exactly_the_session_rows() {
     assert_eq!(table_spelling("Progress".to_owned()), "Progress");
 }
 
-/// U105: an open read's index or set value named like a refused command word
-/// is a value, not a command.
+/// The value of an option is a value, also when it is spelled like a refused
+/// command word. A value never hides the command word that follows it.
 #[test]
-fn open_read_selector_values_are_not_command_words() {
+fn option_values_are_not_command_words() {
     let argv = |line: &[&str]| {
         line.iter()
             .map(|word| (*word).to_owned())
             .collect::<Vec<_>>()
     };
-    for value in ["--index", "--set"] {
+    for option in ["--in", "--limit"] {
         assert!(!refused_command(&argv(&[
-            "tools", "call", "search", value, "shell"
+            "service",
+            "status",
+            option,
+            "uninstall"
         ])));
     }
-    assert!(refused_command(&argv(&["tools", "shell"])));
+    for option in [
+        "--output",
+        "--service-runtime-dir",
+        "--service-project",
+        "--root",
+        "--data-dir",
+        "--collection",
+    ] {
+        assert!(!refused_command(&argv(&[option, "open", "search", "x"])));
+        assert!(refused_command(&argv(&[
+            option,
+            "search",
+            "service",
+            "uninstall"
+        ])));
+    }
 }
 
 /// Observe the real actor's literal boundary decisions, separately from historical frames.
@@ -1546,7 +1293,7 @@ fn current_i2_transport_budget_cases_match_native_invoke_and_admin_admission() {
 #[test]
 fn feedback_bridge_refuses_turn_stop_and_keeps_close_live_during_slow_gh() {
     use crate::{
-        cli::feedback::tests::FakeGh,
+        feedback::tests::FakeGh,
         workbench::{
             broker::Broker, feedback_bridge_fixture, feedback_issue_pid, fixture_process_handle,
             native_handles, require_handles_signalled_until,
@@ -1679,7 +1426,6 @@ fn feedback_bridge_refuses_turn_stop_and_keeps_close_live_during_slow_gh() {
             std::fs::read_to_string(fake.path().join("events")).unwrap(),
             "auth\nissue\n"
         );
-        fake.assert_foreground_duplicate_refusal();
         service.finished(&script);
     }
 }

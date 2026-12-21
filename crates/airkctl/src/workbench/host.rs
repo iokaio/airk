@@ -58,10 +58,8 @@ use windows_sys::Win32::System::{
     RemoteDesktop::ProcessIdToSessionId,
 };
 
-mod browser;
 mod children;
 mod help_chat;
-pub(crate) use browser::open_browser;
 
 const MAX_TURNS: usize = 32;
 const TICK: Duration = Duration::from_millis(20);
@@ -171,6 +169,13 @@ enum OwnerChannel {
     NativeStdio(u32),
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     NativeStdio(airk_process::unix_peer::UnixPeer),
+    #[cfg_attr(
+        not(all(test, windows)),
+        allow(
+            dead_code,
+            reason = "The browser helper is retired. T03c deletes this channel with the agent host"
+        )
+    )]
     BrowserHelper,
     #[cfg(all(test, windows))]
     Fixture(OwnerKind),

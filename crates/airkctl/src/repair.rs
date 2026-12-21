@@ -47,7 +47,7 @@ pub struct Review {
     /// The released file that can place this release again.
     pub installer: String,
     #[serde(skip)]
-    signing: Signing,
+    pub(crate) signing: Signing,
 }
 
 /// How this platform's released installer is started.
@@ -215,7 +215,7 @@ pub fn start(
 }
 
 /// The release page lists each file with its digest.
-fn release_page(version: &str) -> String {
+pub(crate) fn release_page(version: &str) -> String {
     format!("https://github.com/iokaio/airk/releases/tag/v{version}")
 }
 

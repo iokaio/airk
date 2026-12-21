@@ -62,7 +62,7 @@ fn presentation(topics: &[Topic]) -> Value {
         ("raw", "The response includes scope_required, idx_0123 and prj_4567.", None),
         ("commands", "```text\nairk service start\n```\n\n- Select the name of the folder you want to review.", None),
         ("authored", "Choose a folder on this computer so AIRK can find passages in its files.", Some("Choose a folder on this computer so AIRK can find passages in its files.")),
-        ("flags", "Run airk library setup --name NAME for your new index.", None),
+        ("flags", "Run airk folder add PATH --name NAME for your new index.", None),
         ("marked", "Select **Jobs and logs** to check when indexing will finish.", Some("Select Jobs and logs to check when indexing will finish.")),
     ].into_iter().map(|(id, text, expected)| {
         let preview = plain_preview(text, &keys);
@@ -77,9 +77,9 @@ fn presentation(topics: &[Topic]) -> Value {
         "previews": previews,
         "previewCases": cases,
         "search": {
-            "stopWords": docs::STOP,
-            "stemSuffixes": docs::STEM_SUFFIXES,
-            "minimumStemBytes": docs::MIN_STEM_BYTES,
+            "stopWords": airk_core::help_search::STOP,
+            "stemSuffixes": airk_core::help_search::STEM_SUFFIXES,
+            "minimumStemBytes": airk_core::help_search::MIN_STEM_BYTES,
             "aliases": aliases
         }
     })
@@ -93,6 +93,7 @@ const TOOL_REFERENCE_GUIDES: &[&str] = &[
     "what-agents-get",
     "three-agent-tools",
     "workbench-read-document",
+    "workbench-read-worksheet",
     "old-tools-gone",
     "related-tracing-hook",
     "find-code-what",
@@ -117,25 +118,6 @@ const PUBLIC_TOOLS: &[&str] = &[
     "trail_query",
     "read_work",
     "read_document",
-];
-// Exact CLI tool names retained in the structural tools topic.
-const NATIVE_TOOLS_TOPIC_NAMES: &[&str] = &[
-    "airk_list_files",
-    "airk_search",
-    "airk_context",
-    "airk_read_file",
-    "airk_file_info",
-    "airk_outline",
-    "airk_symbols",
-    "airk_code_facts",
-    "airk_imports",
-    "airk_references",
-    "airk_relationships",
-    "airk_document_facts",
-    "airk_capabilities",
-    "airk_status",
-    "airk_covering_tests",
-    "airk_session_map",
 ];
 // These guides cover terminal commands or named agent tools and their CLI equivalents.
 const CLI_REFERENCE_GUIDES: &[&str] = &[
@@ -164,24 +146,23 @@ const CLI_REFERENCE_GUIDES: &[&str] = &[
     "find-cli",
     "related-cli",
     "help-cli",
-    "hooks-what",
-    "hooks-install",
-    "hooks-status",
-    "hooks-repair",
-    "hooks-remove",
-    "hooks-silence",
-    "hooks-other-clients",
     "settings-admin",
     "admin-what",
     "cli-overview",
     "cli-read-commands",
-    "usage-report",
     "privacy-written",
     "ts-agent-no-tools",
-    "workbench-child-control",
     "workbench-cli",
-    "workbench-terminal-chat",
-    "workbench-terminal-recovery",
+    "workbench-start",
+    "workbench-manage-indexes",
+    "workbench-code",
+    "workbench-read-worksheet",
+    "workbench-impact",
+    "index-folder",
+    "index-exclude",
+    "connect-agent",
+    "connect-manual",
+    "connect-remove",
 ];
 
 #[test]
@@ -194,12 +175,6 @@ fn help_guides_have_no_internal_fields_codes_ids_or_raw_payloads() {
     assert!(command.is_match("airk\tfuture-subcommand"));
     assert!(command.is_match("airk future_subcommand"));
     let topics = all_topics();
-    let native_tools = crate::local::tools();
-    let tools_topic = topics.iter().find(|topic| topic.id == "tools").unwrap();
-    for &name in NATIVE_TOOLS_TOPIC_NAMES {
-        assert!(native_tools.iter().any(|tool| tool.name == name), "{name}");
-        assert!(tools_topic.text.contains(&format!("`{name}`")), "{name}");
-    }
     for &id in TOOL_REFERENCE_GUIDES.iter().chain(CLI_REFERENCE_GUIDES) {
         assert!(
             topics.iter().any(|topic| topic.id == id),
@@ -225,12 +200,10 @@ fn help_guides_have_no_internal_fields_codes_ids_or_raw_payloads() {
             for token in identifiers.find_iter(part) {
                 let public_tool = TOOL_REFERENCE_GUIDES.contains(&topic.id)
                     && PUBLIC_TOOLS.contains(&token.as_str());
-                let native_tool =
-                    topic.id == "tools" && NATIVE_TOOLS_TOPIC_NAMES.contains(&token.as_str());
                 let login_path_env = topic.id == "workbench-manage-agents"
                     && token.as_str() == "AIRK_RESOLVING_PATH";
                 assert!(
-                    offset % 2 == 1 && (public_tool || native_tool || login_path_env),
+                    offset % 2 == 1 && (public_tool || login_path_env),
                     "{}: {}",
                     topic.id,
                     token.as_str()
@@ -290,7 +263,7 @@ fn help_content_manifest_matches_native_owners() {
         "admin-what",
         "search-modes",
         "help-airk-help",
-        "hooks-install",
+        "hooks-what",
         "settings-admin",
     ] {
         assert!(
@@ -303,9 +276,10 @@ fn help_content_manifest_matches_native_owners() {
         "",
         "service status",
         "service start",
-        "agents connect",
-        "tools call",
-        "usage report",
+        "folder add",
+        "search",
+        "read",
+        "mcp connect",
     ] {
         assert!(
             commands.contains_key(required),
@@ -428,8 +402,14 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
                 "workspace default",
             ],
         ),
-        ("scope-default", vec!["airk scope default --workspace"]),
-        ("connect-repair", vec!["agents repair"]),
+        (
+            "scope-default",
+            vec!["airk group default --workspace", "--clear"],
+        ),
+        (
+            "connect-repair",
+            vec!["airk mcp status", "airk mcp connect"],
+        ),
         (
             "scope-which-index",
             vec![
@@ -453,30 +433,28 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             ],
         ),
         (
-            "workbench-terminal-chat",
+            "old-tools-gone",
+            vec!["airk search", "airk read", "--kind reference", "exits 2"],
+        ),
+        (
+            "index-folder",
             vec![
-                "workbench --console",
-                "F1 to browse Actions",
-                "F8 or Ctrl+C",
+                "airk folder add PATH --name NAME",
+                "--preview",
+                "--apply",
+                "--watch off",
             ],
         ),
         (
-            "workbench-terminal-send",
-            vec![
-                "frozen packet",
-                "128 active evidence items",
-                "32 removed items",
-                "/evidence trim 1 12 28",
-            ],
+            "index-exclude",
+            vec!["airk folder edit FOLDER --exclude PATH", "ignore files"],
         ),
         (
-            "workbench-terminal-recovery",
+            "hooks-what",
             vec![
-                "type `refresh`",
-                "/retry",
-                "copied AIRK locator from an ended turn or recording service generation",
-                "fails at transport and returns no data",
-                "leaves no trail row",
+                "no longer installs",
+                "Windows uninstaller",
+                "delete the entry",
             ],
         ),
         (
@@ -572,7 +550,7 @@ fn workbench_help_states_the_current_record_disclosure() {
         "record existence, class, title, status, owner, citations and locators with exact revisions",
         "Local programs running as you can read saved records when full text is enabled.",
         "Turning it off revokes that access and invalidates older loopback cursors.",
-        "Private CLI and VS Code reads can return admitted full text independently of the loopback setting.",
+        "VS Code reads can return admitted full text independently of the loopback setting.",
         "In the browser, choose a title or open its bookmarked address to request that record.",
         "Every `read_work` surface excludes conversation prompts, replies, attachments and hashes.",
     ] {

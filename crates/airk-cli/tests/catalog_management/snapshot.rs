@@ -81,33 +81,17 @@ pub(super) fn retained(
                 status == 200 && editor_view == envelope,
                 "editor changed the frozen HTTP {op} envelope"
             );
-            let (args, projection): (Vec<&str>, &Value) = match read {
-                Read::Health => (vec!["service", "health"], &envelope["result"]),
-                Read::Workers => (vec!["service", "rpc", "--stdin"], &envelope["result"]),
-                Read::Progress => (
-                    vec![
-                        "--service-project",
-                        input["progress"]["project"].as_str().context("project")?,
-                        "progress",
-                    ],
-                    &envelope["result"],
-                ),
-                Read::Quota => (
-                    vec![
-                        "--service-project",
-                        input["usage_document"]["project"]
-                            .as_str()
-                            .context("project")?,
-                        "settings",
-                        "project",
-                        "quota_status",
-                    ],
-                    &envelope["result"]["document"],
-                ),
+            // Both are private commands that print the native document.
+            let args: &[&str] = match read {
+                Read::Health => &["service", "health"],
+                Read::Workers | Read::Progress => &["service", "rpc", "--stdin"],
+                // The metadata relay refuses usage documents, so no command
+                // prints this one.
+                Read::Quota => return Ok(()),
             };
-            let (code, rows) = cli(&control, discovery, &args, &input)?;
+            let (code, rows) = cli(&control, discovery, args, &input)?;
             ensure!(
-                code == 0 && rows == [projection.clone()],
+                code == 0 && rows == [envelope["result"].clone()],
                 "operator CLI changed the retained {op} response"
             );
             Ok(())
@@ -182,8 +166,9 @@ pub(super) fn retained(
                 };
                 write_message(&mut connection, &reply, deadline).await?;
             }
+            // No command prints a usage document, so only the editor asks for it.
             ensure!(
-                calls == 1 && reads >= 1,
+                calls == 1 && (reads >= 1) != matches!(read, Read::Quota),
                 "missing framed or CLI {op} read: {calls} framed, {reads} native"
             );
             Ok(())

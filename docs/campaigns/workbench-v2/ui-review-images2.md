@@ -2250,11 +2250,11 @@ Each table describes the dated baseline in the [UI review inventory](ui-review-i
 [vh]: ../../../packages/vscode/src/management/helpPanel.ts
 [ex]: ../../../packages/vscode/package.json
 [status]: ../../../packages/vscode/src/serviceExtension.ts
-[cl]: ../../../crates/airkctl/src/cli/workbench/chat/live.rs
-[dr]: ../../../crates/airkctl/src/cli/workbench/chat/draft.rs
-[term]: ../../../crates/airkctl/src/cli/workbench/chat/live/terminal.rs
-[cs]: ../../../crates/airkctl/src/cli/workbench/chat/live/search.rs
-[proj]: ../../../crates/airkctl/src/cli/workbench/chat/live/project.rs
+[cl]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live.rs
+[dr]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/draft.rs
+[term]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/terminal.rs
+[cs]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/search.rs
+[proj]: https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/workbench/chat/live/project.rs
 [dm]: decisions.md
 [cli]: ../../../crates/airkctl/src/cli.rs
 [alt]: design/alt-airk.md

@@ -1288,12 +1288,12 @@ mod tests {
             }
         }
         for args in [
-            json!({"topic":"CLI","command":"airk tools list"}),
-            json!({"topic":"COMMANDS","command":"tools list"}),
+            json!({"topic":"CLI","command":"airk folder add"}),
+            json!({"topic":"COMMANDS","command":"folder add"}),
             json!({"topic":"TOOL_SELECTION"}),
-            json!({"topic":"overview","command":"tools list"}),
+            json!({"topic":"overview","command":"folder add"}),
             json!({"topic":"commands","tool":"search_passages"}),
-            json!({"command":"tools list","tool":"search_passages"}),
+            json!({"command":"folder add","tool":"search_passages"}),
         ] {
             let mut projected = args.clone();
             let expected = if projected.get("tool").is_some() {
@@ -1309,7 +1309,7 @@ mod tests {
         assert_eq!(body(&normalized).unwrap()["topic"], "index-health");
         for args in [
             json!({"topic":"TOOLS","tool":"airk_search","max_bytes":32768}),
-            json!({"topic":"COMMANDS","command":"tools list"}),
+            json!({"topic":"COMMANDS","command":"folder add"}),
             json!({"topic":"overview","tool":"airk_search"}),
         ] {
             let expected = serde_json::to_value(crate::help::call(args.clone())).unwrap();
@@ -1351,16 +1351,15 @@ mod tests {
         assert!(native.calls.lock().unwrap().is_empty());
     }
     #[tokio::test]
-    async fn native_guidance_retains_executable_cli_and_compatibility_names() {
+    async fn native_guidance_names_the_tools_and_the_terminal_commands() {
         let (u, native, _) = fixture(false);
         let reply = call(&u, "help", json!({"topic":"tools","max_bytes":32768})).await;
         assert_ne!(reply["isError"], true);
-        assert!(
-            body(&reply).unwrap()["content"]
-                .as_str()
-                .unwrap()
-                .contains("airk_search")
-        );
+        let value = body(&reply).unwrap();
+        let guide = value["content"].as_str().unwrap();
+        for name in ["`find_code`", "`read_document`", "`airk help --all`"] {
+            assert!(guide.contains(name), "{name}");
+        }
         assert!(native.calls.lock().unwrap().is_empty());
     }
 

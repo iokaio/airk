@@ -13,6 +13,385 @@ extension, scripts and users (split plan §4.2; draft in
 
 ## Interface
 
+### Public reads and batches: `airk.cli/1` (Trim T08)
+
+Read contract section 7 ([t06-t11-read-contract.md](../../../../docs/campaigns/trim/t06-t11-read-contract.md#7-the-cli-contract)),
+rows 20 and 21. Owners: [`reply.rs`](reply.rs) (envelope),
+[`reads.rs`](reads.rs) (every option of the five reads),
+[`batch.rs`](batch.rs), [`strict.rs`](strict.rs),
+[`markdown.rs`](markdown.rs) and [`retired.rs`](retired.rs). The command
+line adds only `--refresh`, `--select`, `--timeout`, `--json` and
+`--markdown` in `cli/reads.rs`.
+
+**Envelope.** With `--json`, a read writes exactly one compact
+`airk.cli/1` line to stdout and nothing to stderr; `--json` with
+`--markdown` exits 2. `batch` always writes JSON: every refusal of a
+recognized `batch` command line, by the parser or a later check, is one
+document with `command` `"batch"` and no `id`, with or without `--json`.
+Explicit `--help` still prints Help. Members, in this order:
+
+| Member | Rule |
+|---|---|
+| `schema` | `"airk.cli/1"` |
+| `ok` | `true` exactly when `error` is absent |
+| `command` | The command path: lower-case words of `a-z`, `0-9` and `-`, single spaces, at most 64 bytes |
+| `id` | Batch lines only: the request's ID, 1 to 64 bytes |
+| `data` | The complete native reply, serialized once. Required when `ok`; on failure only the authorized partial data, when there is any. One projection, `NativeData::project`, builds it from Core's `ReadStatus`, the operation output and the continuation: the status fields, then the output's fields, at one level, with `continuation` beside them when there is a next page. An output that reuses a `ReadStatus` name (`scope`, `members`, `selection`, `coverage`, `coverage_gaps`, and T07's `index_freshness` and `folders`) or `continuation` is refused before merging, even when the status left that optional field out, with `invalid_native_reply` (exit 8). The read context is not an input to the projection and is never printed |
+| `error` | Required when not `ok` |
+
+`error` has `code` (lower-case letters, digits and `_`, at most 128 bytes),
+`retryable`, `message` (at most 4,096 characters), and when they apply
+`hint` (at most 4,096 characters), `retry_after_ms`, `job_id`, `request_id`
+(1 to 256 bytes, no control characters) and `reason`. `reason` is present
+exactly when `code` is `batch_stopped` and is one of
+`read_context_changed`, `scoped_read_unavailable`, `output_limit` or
+`deadline` (approved by the coordinator for row 20); the message names it in
+parentheses, and decoding refuses a message that does not. A request that was
+not started after a changed context or lost access says "Not run"; one
+closed by the output limit or the deadline says "No reply was delivered",
+because its read may have run.
+A `batch_stopped` line has an `id` and no `data`. There is no `class`.
+Unknown members are refused when decoding. Exit classes 0 to 8 are
+unchanged. Text and Markdown failures write `airk: <message>` and
+`Try: <hint>` to stderr.
+
+**Errors are safe to share.** An error names the option and the reason, with
+a neutral example. It never repeats a refused path, query, name or other
+value, including the errors that the parser writes, in every format and in a
+batch. Paths stay in successful evidence.
+
+**Without arguments** `airk` prints the short Help on stdout and exits 0,
+before any discovery. The portable launcher prints its own usage line.
+
+**Error codes added by T08.** All exit 2 unless noted.
+
+| Code | When |
+|---|---|
+| `usage` | The parser refused the arguments, or a public command was given an option that all of them had before 1.10, such as `--output`, `--root` or `--index` |
+| `command_removed` | A retired command or a retired form of a command that stays, or bare `map` (hint `airk overview`) |
+| `invalid_argument` | A value breaks a rule: blank or oversized text, a bad token, `--lines`, `--range`, `--timeout`, a filter value |
+| `incompatible_selectors` | `read` selectors that cannot be combined |
+| `invalid_location` | A malformed `--in`, `--path`, `--repo`, `--exclude-path`, document path or `--at` |
+| `invalid_select` | A `--select` position that is zero, repeated, malformed or beyond the page |
+| `refresh_refused` | `--refresh` with `--continue`, with any location, or without `--in` where the default scope is not one folder or group |
+| `batch_empty`, `batch_input_limit`, `batch_duplicate_id`, `batch_invalid`, `batch_input_unreadable` | The whole-batch check |
+| `batch_input_deadline` (exit 1, retryable) | The input did not finish arriving before the batch's deadline. One document without `id`; no request ran (approved by the coordinator for row 20) |
+| `invalid_native_reply` (exit 8) | A native reply that cannot be projected into `data`, such as an output reusing a status field |
+| `strict_unmet` (exit 1) | `--strict` needs were not met; the permitted data is kept |
+| `batch_stopped` (closing line) | A request the batch did not run |
+| `not_yet_served` (exit 5) | A checked read whose native method has not landed. Never ships |
+
+**Options.** `search <QUERY>`: `--match terms|phrase|exact`, one
+`--kind definition|reference|file|text`, the result options, `--refresh`,
+`--select`. `map <TARGET>` or `map --change <DESCRIPTION>`: `--focus
+callers|callees|tests|contracts|consumers|trace`, the result options,
+`--refresh`, `--select`. `read <PATH>` or `read --ref <CITATION>`:
+`--lines START:END`, `--outline`, `--section`, `--slide`, `--block`,
+`--table`, `--row`, `--sheet`, `--range`, `--column`, `--phrase`,
+`--continue` (Decision 182's selectors; `--column` is the worksheet header).
+`overview [COMPONENT]`: `--brief`, `--at <PATH>`, `--focus
+locations|stack|components|interfaces|dependencies|deployment|tests|guidance|requirements`,
+`--continue`. `verify <CITATION>`. Result options: repeatable `--type`,
+`--exclude-type` (`code`, `tests`, `configuration`, `documents`, `misc`),
+`--language`, `--ext`, `--exclude-ext` (lower-case suffix with a dot),
+`--code-only`, `--hide-documents`, `--sort
+best|code-first|documents-first|category|path`, `--limit 1..32` (default 8
+for search, 4 for map) and `--continue`. Every read takes `--in`, repeatable
+`--path`, `--repo` and `--exclude-path`, `--strict`, `--detail`,
+`--max-bytes` (16384 to 1048576, for the flag and for a batch line alike), `--timeout`, `--json` and `--markdown`. A location is
+`[FOLDER:]PATH`: literal, relative to its folder, `/` between parts, `.` for
+the folder and `@alias/…` below an additional root, as S0's
+`LocationSelector` decodes it. The last `:` separates the folder.
+`--timeout` is a whole number of `ms`, `s` or `m`, at most 120 s.
+
+**Read selectors.** Exactly one of a path or `--ref`. `--ref` takes no other
+selector. `--lines` and `--outline` stand alone. At most one of `--section`,
+`--slide`, `--block`, `--table` and `--sheet`. `--row` needs `--table` or
+`--sheet` and excludes `--range`. `--range` and `--column` need `--sheet`.
+
+**Batch.** `airk batch --input <FILE-OR-DASH>` with `--in`, the location
+options and `--timeout`. Each line is
+`{"id": <1-64 bytes>, "command": <read>, "args": {...}}`; `args` may be
+omitted. Its fields use the option names with `_` for `-` (`type`,
+`exclude_type`, `ext`, `code_only`, `match`, `kind`, `continue`, `ref`,
+`max_bytes`, …) and Core's own value spellings (`code_first`). A line never
+sets `in`, `path` (except `read`'s document path), `repo`, `exclude_path`,
+`refresh`, `timeout`, `select`, output or a nested batch. Limits: 64
+requests, 64 KiB per line (without its line ending), 1 MiB in total, 8 MiB
+of output with room for one closing line per unfinished ID (the longest of
+its four closing lines), one 120-second deadline. Every line is checked
+(strict JSON with no repeated key, unique ID, one of the five commands,
+typed arguments, the same rules as the flags) before any read. Output is
+always JSON lines; a whole-batch refusal is one envelope without `id`. The
+batch keeps one read context. It adds each folder that a later reply names
+for the first time, and it never replaces an entry.
+
+The deadline is one absolute instant, fixed when intake starts. Intake, the
+whole-input check, every read and every delivered reply fall inside it; a
+reader gets only the time that remains. A file input is opened and read on
+its own thread, which is waited for only until the deadline, so neither a
+stalled open nor a stalled read holds the batch. An open that fails before
+the deadline exits 2 with `batch_input_unreadable`. Input from stdin
+(`--input -`) is read in 8 KiB chunks and checked against the deadline
+before the first read and each time a read returns. Limit (coordinator
+rulings, T08 r1 and r2): a borrowed stdin cannot be abandoned, so standard
+input that stays open and stops sending blocks the batch until its next
+byte or end of input, before or after the first byte. Stdin intake is not
+bounded by the deadline in that case. Intake that ends at or after the
+deadline exits 1 with `batch_input_deadline`. A reply that returns at or
+after the deadline is not delivered, and neither is a line that becomes
+ready to write only then: the last check comes after encoding and the
+output reserve, immediately before the write. Its ID closes with
+`deadline`, with every later ID. A write that has started is completed
+however long it blocks; a reader that never drains stdout holds the batch. A reply of `read_context_changed` or
+`scoped_read_unavailable`, the output limit or the deadline closes every
+validated ID without a delivered reply with `batch_stopped`. Exit 0 only
+when every line succeeded, otherwise 1. `airk batch --help` states these
+limits.
+
+**Markdown.** Each item is a bold `Position N.` label with its title and
+reference, then an unindented fenced block longer than any backtick run in
+the text. A subset keeps the selected source positions, such as 4 and 12.
+
+**Strict.** Search, map and overview need complete coverage, current index
+freshness and every returned citation verified. `read` and `verify` need
+their own source to match. A further page is not a failure.
+
+**Refresh.** Only `search` and `map` take `--refresh`. It is refused with
+`--continue` and with any location, and batches and MCP have no refresh. The
+command runs the jobs of `index refresh --wait` on the installed service and
+then sends one read:
+
+1. It checks the complete native request here, as the service will.
+2. It resolves the base. Without `--in`, that is the scope the read itself
+   would use in the working directory. A saved default of several folders or
+   groups is `refresh_refused`. A group must hold whole folders only
+   (`partial_group`) and must not be under review.
+3. It reads the folder tree once, before the first job, and keeps each
+   folder's publication and coverage for the reply of a failed refresh. For
+   the default of the working directory this is the tree that step 2 used. A
+   tree that cannot be read stops nothing. Then it saves one keyed request
+   for each folder and submits the first job only when all of them are saved.
+4. It waits for every job. `--timeout` limits this wait, and then the read
+   again. Without it, the command waits as long as the jobs run. A session
+   call never waits longer than its own deadline.
+5. It reads the first page. `refresh` in that request names each folder's
+   job, attempt and publication from the finished job records, in ascending
+   `index_id` order. The service refuses with `invalid_arguments` a list that
+   does not match the base, and an entry that is not a succeeded index job of
+   its folder with that attempt and publication. The check dates only a read
+   that the service admits within 60 seconds after the last of the jobs
+   ended. A later read, or an end in the future, is not refused; its
+   freshness is derived as for any read. The request carries no proof: the
+   folder's worker looks that up, and without a matching one it derives
+   freshness in the same way. Before the read is admitted, the worker waits
+   until its sample of the source is from after that job: at most 3 seconds
+   and half of the time that is left. The wait holds nothing and ends when
+   the caller leaves. `--strict` then judges that result.
+
+When a job fails, is canceled or outlasts the wait, nothing is searched. The
+command exits 1 with the job's code and `error.job_id`. `data` then has no
+search field: `refresh.folders` holds every job, and `earlier`, when step 3
+could read it, is the status of the index from before the first job: its
+folders, their publications and its coverage. A folder whose job succeeded
+meanwhile still shows its old publication there and its new one in
+`refresh.folders`. `earlier` comes from the folder tree, so it states no
+freshness. When the read is refused after the jobs succeeded, `data.refresh`
+keeps them too.
+
+**Retired commands.** [`retired.rs`](retired.rs) lists every public command
+that AIRK 1.10 removed, with the command that replaces it, and each removed
+option of a command, such as `open --page` or `library list --kind projects`.
+A removed name or form exits 2 with `command_removed`, from the raw
+arguments, before parsing, before `--help` and before any service contact.
+`--help` or `-h` before, between or after its words changes nothing.
+The longest path that matches decides, then the option with the exact value,
+then the option. Text after `--` and the value of an option are never taken
+for a command or an option. The replacement is the `hint`. The message says
+"Nothing replaces it." when there is none, and the hint is then `airk help`.
+`command` in the document is the retired path from the table, never the
+caller's text. An option that every command had is refused with `usage` in
+the same place. A request for `--output json` is answered in JSON.
+Bare `map` gives the overview hint. An unknown command exits 2 with `usage`.
+No adapter accepts an old name or `--output`, with the exception of the
+[private interfaces](#private-interfaces).
+
+### Management commands: `airk.cli/1` (Trim T08)
+
+The commands below `folder`, `group`, `index`, `job`, `service`, `mcp`,
+`skills` and `open`, and `doctor`, `version`, `help` and `completion`, use
+the envelope above with the same exit classes. `data` holds the native
+documents unchanged, below named members. Text is the default, and only
+`--json` selects JSON. Owners: `cli/manage.rs` (native client, names,
+scopes) and one module for each family below `cli/manage/`. The campaign's
+[mapping table](../../../../docs/campaigns/trim/t06-t11-read-contract.md#7-the-cli-contract)
+and the removal inventory own which command replaces an old one.
+
+**Names.** A folder or group argument is a name or a stable ID.
+`folder:NAME` and `group:NAME` say which one is meant. A name that means both
+is refused with `scope_name_ambiguous`. The whole catalog is read at one
+revision. A page of another revision is refused.
+
+**Reviewed changes.** `folder add`, `edit` (with the exception of `--watch`)
+and `remove`, and `group create`, `edit` and `remove`, are reviewed:
+
+| Step | Form | Result |
+|---|---|---|
+| Preview | `--preview` | The native preview and a `request_id`. Nothing changes |
+| Apply | the same command and arguments with `--apply <request_id>` | The service reviews the change again. It is applied only if the review digest is unchanged |
+| Confirm | `--confirm <current name>` with `--apply` | Required when the preview's `confirm` is not null: a removal, or an exclusion from a folder |
+| Terminal | the command alone | Shows the change and asks. Only `y` or `yes` applies it. A removal asks for the name |
+| No terminal | the command alone | `review_required` (exit 1), before any service contact |
+
+`request_id` is `req_` and lower-case hexadecimal digits: the kind of
+review, the request key (namespace, epoch, nonce), the caller, the catalog
+revision, the digest of the command's own change, and the first half of the
+native request digest and of the native review digest. It is no secret and no
+approval: whoever holds it has the owner's rights and could make the change
+directly. The CLI stores nothing. The bindings are:
+
+- **Change.** Apply computes the change digest from its own arguments. A
+  difference is `request_mismatch`, before the service is asked.
+- **Library.** The namespace of the key is compared with the library before
+  any receipt is looked up. Another library is `review_changed`.
+- **Caller.** The caller and the request key go back to the service as they
+  were. The service keys its receipt by both.
+- **Receipt.** A receipt whose request digest differs from the one in the ID
+  belongs to another change. It is `request_mismatch` and is not shown.
+- **State.** Apply asks for a new review at the recorded revision. Another
+  revision or another review digest is `review_changed`, and nothing is
+  applied.
+- **Expiry.** The key belongs to one request epoch of the service. After
+  that epoch, and without a readable receipt, the answer is
+  `request_epoch_expired`. The message says that the change may have been
+  applied before, because the service prunes old receipts, and names
+  `airk folder list`.
+
+A repeated apply with the same ID returns the whole first answer, including
+`fenced_receipt`. So does `airk doctor --request`. A lost reply
+exits 6, keeps `error.request_id` and names
+`airk doctor --request <request_id>`, which reads the receipt and never
+resubmits. `folder edit` takes one kind of change in each call.
+
+At a terminal, the proposal of an exclusion shows its source root, the
+relative path, and whether it is one file or a directory with everything
+below it. The proposal of `folder remove` says that the folder leaves the
+library, that its files stay, and that the index data stays until a separate
+cleanup. An answer of more than 4,096 bytes, or one without a line end, is
+declined.
+
+**Index work and jobs.** `index status`, `refresh`, `pause` and `resume` need
+`--in`. A group must hold whole folders only. Otherwise the command is refused
+with `partial_group` and names the folders, before the first job. A group that
+is being reviewed is refused as well. `index status` reads as the owner, so it
+also answers for a folder that agents may not read. `index refresh` saves one keyed request
+for each folder before it submits the first one. `index rebuild` and `index
+watch` take one folder. `index rebuild --preview` creates the service's plan,
+answers with `plan` and `items` (with the disk space in
+`items[].inspection.snapshot.storage`), executes nothing and cancels the
+plan. It is not a reviewed change and has no `request_id`. A plan that is not
+ready in time, or that the service refuses to execute, is canceled too: the
+service keeps four plans and only drops finished ones. `job wait` ends with `job_failed`, `job_canceled` or
+`job_wait_timeout`. Each has `error.job_id` and keeps the job in `data`. The
+job itself is never stopped by a wait that ends.
+
+**While a change is applied.** A reviewed exclusion is saved first and then
+applied by the folder's worker. A read or `index status` of that folder during
+this time waits a little by itself. If the policy is still being applied after
+that, the refusal is `retryable` and has `retry_after_ms`. An agent gets the
+fixed scope refusal instead, which says nothing about the folder.
+
+**Service.** `service status` and `doctor` never start the service. `service
+settings` reads or changes login startup of the running service and does not
+start it. `service logs --in <folder>` reads one folder's native log.
+`--export` copies the retained log.
+
+**Browser.** `airk open` and its page names open the Admin and Workbench
+pages with a sign-in proof in the address, which only the operating system's
+URL handler receives. `data` holds the page and its path, never the proof.
+`--url` prints the plain address, starts nothing and takes no other option.
+A page that this command opens starts a stopped service.
+
+| Command | Path |
+|---|---|
+| `open` | `/admin` |
+| `open admin` | `/admin/manage/folders` |
+| `open diagnostics` | `/admin/manage/diagnostics` |
+| `open workbench` | `/admin/workbench` |
+| `open help`, `help --web` | `/admin/help` |
+| `help <topic> --web` | `/admin/help/<topic>` |
+| `help <command> --web` | `/admin/help/command.<words joined by dots>` |
+
+**Help.** `airk help <words>` needs no service. It takes, in this order: a
+guide whose own words match, a public command, a guide found by its ID, and
+then the best guide for a question with up to four others. Nothing found is
+`help_topic_unknown`.
+
+**Codes added by the management commands.** Exit 1 unless noted.
+
+| Code | When |
+|---|---|
+| `review_required`, `review_declined`, `review_changed`, `confirmation_mismatch`, `request_mismatch`, `invalid_request_id` (exit 2) | A reviewed change was not applied, as above |
+| `request_epoch_expired` | The ID is too old and no receipt can be read. The change may have been applied before |
+| `change_pending` (exit 6, retryable) | The service accepted the change and has not finished it. `--apply` with the same `request_id` finishes it |
+| `partial_group`, `selection_empty`, `folder_required` | `--in` does not name the whole folders that the command needs |
+| `scope_name_unknown`, `scope_name_ambiguous`, `location_not_found`, `rule_not_found`, `invalid_name` | A name, path or rule that does not match one thing |
+| `job_failed`, `job_canceled`, `job_wait_timeout` (retryable), `job_already_finished`, `unknown_job` | Job results |
+| `login_startup_unchanged` | The operating system kept its login setting |
+| `native_owner_required` | The command needs a process that the caller started itself. A session cannot relay it |
+| `help_topic_unknown` | No guide or command matches |
+
+### Private interfaces
+
+These stay out of Help, completion and the CLI reference. Their arguments and
+output can change with their one consumer.
+
+| Interface | Form | Consumer |
+|---|---|---|
+| `airk editor agents list`, `connect`, `repair`, `remove`, `manual`, `endpoint`, `skills …` | `--json`, `airk.cli/1` | The VS Code extension, until T16 |
+| `airk agents hooks remove-all --output json` | Own documents, `airkctl_error:1` | The installers; see [Installer hook removal](#installer-hook-removal) |
+| `airk session` | Protocol 2 | The VS Code extension |
+| `airk hook <client> [event]` | Silent, exit 0 | Client files that still name it |
+| `airk workbench owner-stdio`, `child-mcp`, `evidence-mcp` | Framed | Processes that AIRK starts itself |
+| `service setup-receipt`, `uninstall`, `record-error`, `abandon-lifecycle` | Own documents, `airkctl_error:1` | Setup, uninstall and recovery |
+| `service health`, `shutdown`, `register`, `prepare-…`, `requests …`, `rpc` | Own documents, `airkctl_error:1` | Containers, upgrade and qualification. Each needs `--runtime-dir` or `--service-runtime-dir` and exits 2 without one |
+
+### Session relay of evidence reads (Trim T08, for T13)
+
+A `control` frame may carry `evidence_read` or `location_tree` with the
+native request of the read contract, without `usage_client` and
+`read_attempt`. The session process is a direct connection of the same
+account on the protected pipe, so a relayed read names its own base and reads
+as the owner, like the public CLI. No request member names an audience or a
+grant, and none is added.
+
+- A frame that supplies `usage_client` or `read_attempt` is malformed and is
+  answered with `session_invalid_request`. So is one that names an object
+  member twice. Nothing reaches the service.
+- The session sets `usage_client` to `vscode` on `EvidenceRead` only, because
+  a tree request has no such member. It sets the attempt of both from its own
+  clock, the frame's request ID and the operation's native allowance, counted
+  from the receipt of the frame. Time in the queue counts.
+- Closing the request or the session cancels the native read.
+- One admission path holds the request IDs of relayed reads and of every
+  other request, so an ID in use is refused for both.
+- When the service is replaced, every relayed read that has no answer yet
+  fails at once with the retryable `service_restarted`, before the session
+  resynchronizes. Its native read is canceled, and a late reply is dropped.
+  A read that the client canceled stays canceled.
+- Only the reply of the same operation (search, read or tree),
+  `evidence_read_failed`, or the service's failure
+  and retry forms are passed on. Any other reply is `unexpected_response`.
+- A reply that the service cut off, or that cannot be decoded, arrives as a
+  failure and never as a shorter reply.
+- Every other method follows the operation table as before. The service
+  decides access again for each read and continuation.
+
+Sizes are unchanged. The native request limits (128 KiB for a read, 64 KiB
+for a tree) fit in the 192 KiB request frame. The native reply limits (4 MiB
+and 2 MiB) fit in the 16 MiB reply frame.
+[Tests](../cli/session/tests/read.rs)
+
 ### Trim turn caller retirement
 
 Native editor and terminal owner callers refuse agent Prepare, admission,
@@ -21,13 +400,17 @@ recording authority. The editor retains the owner channel for feedback and
 project record disposition, with the existing protocol and close behavior.
 The browser helper remains a separate caller. Legacy hook event callbacks
 exit silently without reading stdin or contacting the service. Connect and
-repair edit MCP entries. Hook installation and hook repair are refused.
-The installer can still invoke hook removal using its existing command.
+repair edit MCP entries only. The installer can still remove hooks.
 
 The Windows integration client built with both debug assertions and
-`test-support` accepts `--test-browser-entry` before `open --page overview` or
-`workbench --web`, with stdout attached to a pipe. A Workbench fixture may
-pass `--project <id>` followed by `--service-runtime-dir <absolute-state-path>`.
+`test-support` accepts `--test-browser-entry` before `open` or
+`open workbench`, with stdout attached to a pipe. The Workbench form may add
+`--service-runtime-dir <absolute-state-path>`. The explicit directory selects
+the target through the normal native control path when the test client runs
+outside the installed pair. Consumers keep the one-time launch URL in memory
+and exclude it from diagnostics and receipts.
+
+### Service start and status
 
 Service start probes native Health once before launch. A read timeout during
 that probe fails the start. After one detached launch, readiness shares a
@@ -36,72 +419,17 @@ only while the launch is alive and time remains. Each Health response has at
 most 60 seconds within the original deadline. Incompatible identity, native
 refusals and other transport failures retain their existing handling.
 
-Service status carries the native Health observation unchanged. When Health includes `previous_exit`, text status also reports the previous instance, last retained log time, and any recorded PID and verified exit status. The owner-wide service logs carry the same diagnostic.
-The explicit directory selects the target through the normal native control
-path when the test client runs outside the installed pair. The helper retains
-its normal registration and lifetime. Consumers keep the one-time launch URL
-in memory and exclude it from diagnostics and receipts.
-
-### Trim folder setup and diagnostics
-
-`folder add PATH --name NAME` prints the native catalog setup draft. Watching
-defaults to off. An explicit `--service-runtime-dir` requires `--storage`
-or `--data-dir` for the preview. With an explicit runtime directory, preview
-and approval request only that service, with no installation discovery or
-automatic start. Implicit targets retain the installed admission policy.
-
-`folder approve --draft-file FILE` applies the exact review from a bounded
-regular file. If approval returns an unknown outcome, use `folder receipt
---draft-file FILE` with that review and runtime directory. Receipt observation
-uses the draft's caller and request key without starting the service or
-resubmitting. An absent receipt is an explicit null observation. A returned
-receipt must match the reviewed request and its native digest. A mismatch
-returns the existing error envelope with the native receipt for diagnosis.
+Service status carries the native Health observation unchanged. When Health
+includes `previous_exit`, text status also reports the previous instance, last
+retained log time, and any recorded PID and verified exit status. The
+owner-wide service logs carry the same diagnostic.
 
 `doctor` observes the selected service without starting it. With an explicit
-runtime directory, it probes only that directory and reports installation
-verification as unavailable. `doctor --index NAME` checks the lexical
-publication and coverage of one selected index on the observed instance, or
-reports why the observation is unavailable. Text presents service status and
-the requested index status together. JSON uses the existing service status
-document for `doctor` and the native scoped read envelope for `doctor --index
-NAME`.
+runtime directory, it probes only that directory and reports the installation
+as unavailable. Its storage and folder members say that they are unavailable
+when the service does not answer.
 
-`index refresh --index NAME` submits the existing journaled indexing job
-for one whole index. Initial admission uses the selected catalog namespace
-and service instance. Recover uncertain submission using its original
-journaled nonce. Use `jobs get ID` and `jobs cancel ID` with the returned
-job ID. `search` and both `index status` formats use the scoped native read.
-Text status preserves publication, freshness, coverage and omissions.
-
-### Compound catalog CLI JSON
-
-The compound catalog commands below changed their public stdout wire format
-from multiple JSON lines to one JSON object. Each nested service reply keeps
-its native status, schema and fields, including any continuation, receipt
-or failure details. Text mode continues to emit replies as they arrive.
-
-- `library setup --apply` emits `{"status":"catalog_index_setup","draft":…,"outcome":…}`
-  when a draft reaches the apply step. `draft` is the full
-  `catalog_index_setup_draft` response, including `request_digest`. `outcome`
-  is the full apply response or `null` when no apply reply arrives. Failures
-  before a draft is available keep the existing single-response or stderr
-  error behavior. `library setup` without `--apply` and `library setup-apply`
-  keep their standalone responses. `setup-apply --draft-file` accepts the
-  combined object, the standalone review response or the bare draft.
-- `library change`, `set-create`, `set-rename`, `set-delete`, `rename`,
-  `retire` and `describe` with `--yes` emit
-  `{"status":"catalog_change","steps":[…]}`. The array keeps the replies in
-  order, including previews and apply replies. `set-create` takes at least one
-  `--index` and sends one `create_group` with a whole-folder rule for every
-  enabled source root of each index, so a refusal leaves no set behind.
-  Preview-only output keeps its standalone shape.
-- `library list --all` emits `{"status":"catalog_list","pages":[…]}`.
-  The array keeps each full response in order, including any final native
-  refusal. Listing one page without `--all` keeps its standalone shape.
-
-These commands continue to report errors on stderr with the same exit
-classes. If no reply was observed, stdout can be empty.
+### Session and Admin transport
 
 `contract::agent_entry` owns the I2 Entry, Agent, Scope, Class and Transport
 data and their unchanged strict decode/schema rules. Agent configuration keeps
@@ -128,12 +456,6 @@ only this client's cached native session. AdminChunk uses the Core-generated
 typed chunk; AdminClosed confirms its captured close. Cookie/CSRF never enter
 I2 fields, native values, stdout/stderr or debug output.
 
-The one-shot CLI prints successful usage documents in their requested format.
-A failed usage document keeps the original stdout behavior and includes the
-complete `UsageReadFailed` response in the JSON error line's native field.
-The CLI's process error code and the Admin HTTP envelope may differ. Both
-retain the service result and its details.
-
 RawValue is retained from the framed input before any Value conversion so its
 64KiB body budget/depth is not changed by intermediate canonicalization. The
 same-host deadline starts at complete frame receipt, before the bounded input
@@ -150,8 +472,8 @@ fences pending opens and stale deliveries; unknown close keeps the cache closed
 until a verified new context. Recovery handles remain limited to the current
 native cookie: process death/expiry cannot pretend to resume that authority.
 
-`repair` reads the recorded installation and compares each payload file with the
-inventory. That review changes nothing. Setup owns every repair:
+`service repair [--installer <file>] [--sha256 <digest>] [--yes]` reads the
+recorded installation and compares each payload file with the inventory. That review changes nothing. Setup owns every repair:
 `repair::start` authenticates the installer that the user named, copies it once
 into a private folder, and starts that copy. The checks for each platform are in
 [Review, approval and result](../../../../installers/CONTRACT.md#review-approval-and-result).
@@ -160,7 +482,19 @@ A refusal before the start is `repair_not_started`, or
 holds the review. A failure after the start is `repair_failed` and keeps the
 private folder. When the installer exits 0 or 13 without a fresh result of this
 format and release, the outcome class is unknown and no text of it is shown. On
-Windows a later repair removes the private copies of finished ones. A portable copy has no repair.
+Windows a later repair removes the private copies of finished ones.
+
+Without `--installer`, `data` is the review: `version`, `program`, `damage` (one
+line for each problem, empty when every file is as installed) and `installer`,
+the name of the released file. With it, `data` is `{started, finished, …}`. On
+Windows the installer replaces this program, so the reply comes at once with
+`finished: false`, `process_id` and the path of the `result`. Elsewhere the
+command waits, and `result` is the installer's own report. The installer's text
+goes to standard error, also with `--json`. `--sha256` and `--yes` need
+`--installer`. Without `--yes` the installer's own review asks. A portable copy
+refuses with `repair_not_started`. So does an explicit service directory: it
+names no installation, and the installed AIRK is then neither read nor
+repaired. A session does not relay this command.
 
 `service uninstall --yes --output json` keeps local data for Windows Inno
 and portable installations. Add `--purge-indexes` to confirm the owned
@@ -181,7 +515,7 @@ the uninstaller owns hook removal after native completion. Native receipt
 closure alone does not prove wrapper removal;
 the wrapper owns its separate completion observation.
 
-Usage/Help pilot projections are retained in the Rust-emitted
+Help pilot projections are retained in the Rust-emitted
 [semantic cases](../../../../fixtures/split/ui_pilot/README.md). I2 preserves the
 complete native document or MCP result and its failure streams; the fixture
 contract distinguishes those bytes from the I3 envelope. The live command and
@@ -207,25 +541,17 @@ once and follow no link after it.
   `service_protocol_incompatible` (exit 4) before the digests are compared.
 
 A command binds one service instance, whichever check it made. Every request
-after the first `Health` names it in `expected_instance`. A command that falls
-back to a second route keeps the instance it bound first. `init` and `service
-requests …` bind it before their first step. `doctor --index` reads the index
-from the instance that its status report describes. If the service is replaced,
-the command ends with `service_instance_changed`. It never binds a second
-instance.
+after the first `Health` names it in `expected_instance`. If the service is
+replaced, the command ends with `service_instance_changed`. It never binds a
+second instance.
 
-These full-check commands differ, each for its own reason:
+These commands differ, each for its own reason:
 
-- `service login`, `service record-error`, `service logs`, `service
-  abandon-lifecycle`, `service prepare-registration` and `agents …` send at most
-  one request, so they name no instance. `agents repair` and `agents remove` use
-  one endpoint answer for the whole command.
 - `service start` waits for a new instance, and `service restart` replaces one.
   The stop request of a restart names the old instance.
-- `open`, `rotate` and `project` ask once for the service's loopback HTTP
-  address. The rest goes over HTTP, which `expected_instance` does not cover.
-- `workbench`, `case run`, `tools shell` and `session` outlive one instance. The
-  browser form of `workbench` opens a page at the same HTTP address instead.
+- `open` asks once for the service's loopback HTTP address. The rest goes over
+  HTTP, which `expected_instance` does not cover.
+- `session` outlives one instance.
 
 The compiler keeps the two checks apart. `Recorded` can send only `Health` and
 converts to no `Verified`. Functions that start, change or remove an installation
@@ -235,67 +561,35 @@ failure to read or match the record is a refusal, never a lighter check.
 
 The service reports its own digest. The comparison is a consistency check beside
 the endpoint's user check. It is not proof against another program running as the
-same user. An ordinary read no longer notices that a file on disk was changed to
+same user. An ordinary read does not notice that a file on disk was changed to
 other content of the same size while the service runs. The next start, doctor,
 status or setup still refuses it.
 
 The table covers commands that use the installed service. "Started" means a full
-check and then an automatic start. "Refused" means `service_unavailable`. "Not
-sent" means that the command refuses its selectors first, so it makes no check
-and sends nothing.
-
-In the rows for evidence reads, the **scoped reads** are `search`, `find`,
-`read-document`, `related`, `index status` and `trail`. The **other evidence
-commands** are the rest of them, such as `code-facts`, `files` and `read`. They
-take no `--index`, `--set` or `--workspace`.
+check and then an automatic start. "Refused" means `service_unavailable`. "This
+client" means that this `airk` must be the client that the record names.
 
 | Command | Check | If the service is stopped |
 |---|---|---|
-| Scoped reads, other evidence commands and `help TOPIC` without a selector | Recorded | Started |
-| Scoped reads, `help TOPIC`, `records read`, `records show` and `records trace` with `--index`, `--set` or `--workspace` | Recorded | Started |
-| `citation open`, `citation verify`. They always name one index | Recorded | Started |
-| Scoped reads, other evidence commands, `help TOPIC`, `records read`, `records show` and `records trace` with `--project`, alone or with `--index` | Recorded | Refused |
-| `help TOPIC` with `--root` | Recorded | Refused |
-| `search`, `find`, `read-document`, `related`, `index status`, other evidence commands and `help TOPIC` with `--service-project` | Recorded | Started |
-| Scoped reads with only `--data-dir` or `--collection` | Recorded | Refused |
-| Other evidence commands and `help TOPIC` with only `--data-dir` or `--collection` | Recorded | Started |
-| `records read`, `records show` and `records trace` without `--index`, `--set`, `--workspace` or `--project`; `trail` with `--service-project` | None | Not sent |
-| `--project` with `--set` or `--workspace`; `--service-project` with `--index`, `--set` or `--workspace`; `citation open` or `citation verify` with a project | None | Not sent |
-| `records list` | Recorded | Refused |
-| `records settings set`, `records settings disclosure`, `records owner` | Full. They control what AIRK records or discloses | Started |
-| `settings apply` | Full. Its request can name a recording key | Refused |
-| `settings show`, `settings permission`, `settings child-limit`, `settings tool`, `case show` | Recorded | Started |
-| `settings project` | Recorded | Started. Refused with `--project` |
-| `tools list`, `tools help` | Recorded | Started |
-| `tools call` with `--index`, `--set` or `--workspace`, and of `list_scopes` | Recorded | Started. Not sent with a project |
-| `tools call` of `read_work` or `trail_query` with `--project` | Recorded | Refused |
-| `tools call` of `read_work` or `trail_query` without `--project` or with `--service-project`, when no index, set or workspace is named | None | Not sent |
-| `tools call` of any other tool | Recorded | Started. The running service can still refuse the folder or project |
-| `index`, `inspect`, `progress`, `jobs …`, `configure`, `usage …`, `scope resolve` | Recorded | Started |
-| `index refresh` | Recorded | Refused |
-| `index pause`, `index resume`, `index watch` | Recorded | Refused. Started with `--service-project` |
-| `projects`, `folders`, `service inventory`, `service purge-plan`, `service purge` | Recorded, and this `airk` must be the recorded client | Started |
-| `library setup`, `folder add` that use the installation's default storage | Full. One check supplies both the data folder and the service | Started |
-| `library setup --data-dir`, `folder add` with `--storage` or `--data-dir`, `folder approve`, the other `library …` commands | Recorded, and this `airk` must be the recorded client | Started |
-| `folder receipt`, `admin url`, `scope select`, `scope default`, `scope defaults` | Recorded, and this `airk` must be the recorded client | Refused |
-| `service health` | Recorded | Refused |
-| `service rpc` | Full, for every method. A raw request can stop the service or register a project | Reported as `service_unavailable` on standard output |
-| `service start`, `service stop`, `service restart`, `service shutdown`, `service uninstall`, `service abandon-lifecycle`, `service login`, `service record-error`, `service setup-receipt` | Full | As each command defines |
-| `service status`, `service logs`, `doctor`, `version` | Full | Reported |
-| `init` | Full | Started |
-| `service requests …`, `service prepare-registration` | Full | Refused |
-| `service register`, `service prepare-configuration`, `service prepare-storage` | None. They require `--runtime-dir`, an explicit endpoint | Refused |
-| `open`, `rotate`, `project` | Full | Refused |
-| `workbench`, `case run`, `tools shell`, `session` | Full | As each command defines |
-| `agents …` | Full. These commands write or check client configuration that names the installed `airk` | As each command defines |
-| `citation snapshot` | None. It reads one local source file and compares its hash | Not applicable |
-| `feedback`, `hook`, `result export`, `agents hooks remove-all`, parser help, `--version` | None. They do not look for the installed service | Not applicable |
+| `search`, `read`, `batch`, `folder tree` | Recorded | Started |
+| `folder list`, `show`, `edit`, `remove`; `group …`; `index …`; `job …`; `mcp access list` | Recorded, this client | Started |
+| `folder add --storage` | Recorded, this client | Started |
+| `folder add` without `--storage` | Full. One check supplies both the default storage and the service | Started |
+| `service logs`, `service settings` | Recorded, this client | Refused |
+| `open`, `open <page>`, `help … --web` | Full. Then recorded, this client, to start a stopped service | Started |
+| `open … --url` | Full | Refused |
+| `mcp status`, `mcp config`, `mcp connect`, `mcp disconnect`, `editor agents …` | Recorded, this client, then full. They read or write client files that name the installed `airk` | As each command defines. None starts it |
+| `service start`, `service stop`, `service restart` | Full | As each command defines |
+| `service status`, `doctor`, `version` | Full | Reported |
+| `service repair` | None before the review. A damaged installation does not pass one, and the review names what is wrong | Not asked. With `--installer`, setup stops and starts the service |
+| `session`, `workbench owner-stdio` | Full | As each command defines |
+| `service uninstall`, `setup-receipt`, `record-error`, `abandon-lifecycle` | Full | As each command defines |
+| `service health`, `shutdown`, `register`, `prepare-…`, `requests …`, `rpc` | None. They need an explicit endpoint | Refused |
+| `help` without `--web`, `completion`, `skills list`, `agents hooks remove-all`, `hook`, `--version`, parser help | None | Not applicable |
 
 A damaged installation gives `installation_unverified` (exit 7), or the failed
-check's own code. Commands that resolve only a control folder report it as
-`installation_not_found`. They include the evidence reads, `settings …`,
-`records …`, `service health` and `service shutdown`. No request is sent in
-either case.
+check's own code. A command that resolves only a control folder, such as a read,
+reports it as `installation_not_found`. No request is sent in either case.
 
 The full check that precedes an automatic start must find the same pointer and
 record that the recorded check read, and this `airk` must be the recorded
@@ -323,79 +617,23 @@ macOS and Linux an open file does not stop a replacement.
 
 **Explicit endpoints.** With `--service-runtime-dir` or `--runtime-dir` no
 install record describes the service. The endpoint's user, version and protocol
-checks apply, and the command does not bind an instance at the start. Commands
-keep the fences they already had. `service rpc`, `service shutdown`, `service
-stop`, `service restart`, `doctor`, catalog reads and `index refresh` name the
-instance that answered their own first `Health`. `service register` and `service
-requests …` send their steps to the named endpoint without one. Starting a service still needs the full
-check. So does borrowing the installation's data folder when the command names
-neither a project nor a data folder. If that check fails, the command asks for
-`--data-dir` and sends nothing.
+checks apply, and the command does not bind an instance at the start. `service
+stop`, `service restart` and `service shutdown` still name the instance that
+answered their own first `Health`. Starting a service needs the full check.
+`folder add` needs `--storage` with an explicit endpoint.
 
-Online commands share one admission gate after their existing target/input
-resolution: probe native health; only a missing service can start automatically,
-using the verified matching installation and `StartMode::Automatic`. Saved Stop,
-pair mismatch, native refusal and uncertain transport errors are preserved.
-Tools/catalog/open/window reads, library, folders, projects and storage reads
-use this gate, as do the existing project evidence/control paths. Admission
-does not renew a window lease, change a selection, replay a mutation or reset a
-request deadline.
+Online commands share one admission gate: probe native health. Only a missing
+service can start automatically, using the verified matching installation and
+`StartMode::Automatic`. Saved Stop, pair mismatch, native refusal and uncertain
+transport errors are preserved. Admission does not renew a window lease, change
+a selection, replay a mutation or reset a request deadline.
 
-`version`, parser help, `service status`, `service health`, `service shutdown`,
-explicit lifecycle actions, login-startup operations, setup-receipt observation
-and offline diagnostics remain outside automatic admission. Explicit Start or
-Restart keeps its existing intentional lifecycle owner. Root selected-index
-`status` remains an online evidence read. Pure target resolution remains usable
-by nonstarting observations; online helpers never replace its ownership or
-explicit runtime-directory rules.
-
-Implicit CLI, standalone Workbench and editor evidence reads first check the
-most specific stored workspace default that covers the canonical folder.
-A matching stored default uses the native Open admission, as an explicit
-`--workspace` does. Open admission may select indexes outside the folder
-and applies even when several indexes cover the folder.
-
-Without a stored default the read counts live indexes with an enabled
-source root containing the canonical folder. For a unique index, the folder
-selects that index and the memberships whose scope covers the folder. The
-revision-fenced window reads the configured scope of those memberships. A
-read from `api/feature` under an `api` subtree membership can return other
-files under `api`. The inferred read returns the canonical combined window
-body, with the selected index as its only member.
-
-`airk --root <folder> scope resolve --output json` serves the default route
-to the editor session. A stored default returns `workspace` and `default`.
-The editor passes `workspace` to the native Open admission. An inferred
-route returns `selection` at the observed catalog revision, `index_name`
-and `index_root`. The editor submits that selection through its existing
-`scope_select` frame. Resolution writes no default and grants no lease.
-The combined Session Map retains the original member map document and
-records its exact publication in the vector.
-
-With no stored default, zero or several covering indexes or a unique index
-without a covering membership returns `scoped_read_unavailable`. For ambiguity, the CLI error
-line's `native.covering_indexes` diagnostic holds every covering index in
-catalog order as an object with `id` and `name`. If the names and IDs exceed
-the message budget, the message points to `--output json` for the complete list.
-
-MCP workspace reads require a stored default or another explicit scope under
-the native open-read contract. Requiring that selection prevents a client's
-current folder from automatically authorizing agent reads.
-
-Under an existing multi-index window grant, `files` without a cursor lists
-the first page of each admitted member through the combined handler. The
-CLI omits the cursor for this first page. An explicit null cursor is
-invalid, and an origin-bound command such as `info <path>` still requires
-one originating index from a multi-index grant.
-
-The implicit route applies to the native evidence tools listed in
-`airk_core::tool_names::allows_implicit_cli_catalog` and standalone Workbench
-evidence commands. Project-specific controls and record lists require a
-project. Explicit selectors and existing window grants retain their own
-admission rules. Services without a catalog retain legacy registration
-resolution for the evidence shorthands. Registration-specific reads such as
-Usage identify a missing registration and name the explicit selector. Release
-Help and the service's browser bookmark are available without a project.
+**Default scope.** Without `--in`, a one-shot read sends the caller's canonical
+folder, and the service chooses the saved workspace default or the one indexed
+folder that covers it. Otherwise the read is refused with `scope_required`,
+exit 1. The CLI does not resolve a scope itself, and it keeps none between
+commands. A session does not send its process folder: a read invoked in a
+session needs `--in`.
 
 The `test-support` feature exposes only a Rust-scoped installation-discovery
 fixture. Its factory is thread-local and restored by RAII, including nested
@@ -405,14 +643,14 @@ NoInstallation witness into their worker when testing missing-service refusal,
 so a user's real installed pair cannot change those fixture preconditions.
 
 The `online_admission` unit regressions cover running/exited/stopped/mismatch
-outcomes, an independent parser-accepted command-family/override roster and
-window authority preservation. These injected controls do not establish a real
-installed-process startup journey; that qualification uses the matched pair.
+outcomes and an independent parser-accepted command-family roster. These
+injected controls do not establish a real installed-process startup journey;
+that qualification uses the matched pair.
 
 - **Exit classes** (`ExitClass`): codes 0–8 — success, refused, usage,
   service_missing, incompatible_pair, unsupported_capability, outcome_unknown,
   installation_unverified, internal. The numeric codes are part of the contract.
-- **Error line** (`ErrorLine`): the last stderr line under `--output json`,
+- **Error line** (`ErrorLine`): the last stderr line of a private interface under `--output json`,
   `{"airkctl_error":1,"class","code","retryable","retry_after_ms"?,"message","native"?}`;
   message ≤ 4,096 characters; `deny_unknown_fields`; `validate()` rejects
   another line version, non-snake-case codes and the success class.
@@ -422,28 +660,18 @@ installed-process startup journey; that qualification uses the matched pair.
 - An accepted registry mutation whose reply is unavailable reports
   `registry_response_unknown_retry_with_key` as `outcome_unknown` (exit 6).
   The error retains the complete native reply and sets `retryable: false`.
-  For journaled jobs, the message gives the original saved nonce and the
-  explicit `service requests retry` command, including when the pending job
-  is the inspection that precedes configuration. After the inspection is
-  accepted, configuration commands wait on that exact Job when a typed
-  `registry_busy` reply supplies a delay, under the original 90-second
-  inspection deadline. If it does not settle in time, the command reports
-  `service_request_outcome_unknown` (exit 6) and names the inspection and
-  `airk jobs get` command. It has yet to submit the setting change. After the
-  inspection finishes, the operator can run the original command again.
-  For unjournaled native
-  changes, the message points to an observation on the original target.
-  Watch, pause and resume use `index watch status` or `index status` with
-  the same scope. Job retry and cancellation use `jobs get` with the
-  original job ID. Registration uses `projects`, and service lifecycle
-  actions use `service status` with the same control directory. The client
-  runs these checks only when explicitly invoked.
+  A private `service requests` command names the original saved nonce and
+  `service requests retry`. A public command is `airk.cli/1`: exit 6 with the
+  read that settles the outcome as `hint`, such as `airk index status`,
+  `airk job show <id>`, `airk service status` or
+  `airk doctor --request <request_id>`. The client runs that read only when
+  the user does.
 - **Version document** (`VersionDocument`, schema `airkctl-version/1`): local
   only, never contacts the service. Readers ignore unknown fields.
   `capabilities` lists only served operations of this exact pair.
 - **Exact agent-entry removal input:** the existing
   native agent-config `Entry` is the I2 schema root for a repeatable
-  `agents remove --entry <JSON>` argument. Its camel-case report representation
+  `editor agents remove --entry <JSON>` argument. Its camel-case report representation
   stays unchanged. Unknown fields, missing identity fields/status, unknown enums
   and noncanonical connection IDs are refused. The explicit `status: null`
   observation remains valid. Native custom keys and container paths are carried
@@ -451,47 +679,23 @@ installed-process startup journey; that qualification uses the matched pair.
   marker (U110) or a verified launcher.
   The contract landed before the handler. The served handler advertises
   `agents-entry-remove/1`; consumers require it from the verified CLI.
-- **Agent connect (U110):** `agents connect --client <claude|codex|vscode>
-  [--project <folder> | --user] [--server-key <airk…>]` writes an entry naming
+- **Agent connect (U110):** `mcp connect <client>` and
+  `editor agents connect --client <claude|codex|vscode>
+  [--project-folder <folder> | --user] [--server-key <airk…>]` write an entry naming
   only the live loopback endpoint URL and `X-AIRK-Response-Mode: terse`, and
-  prints `{"schema":1,"client","scope","file","serverKey","url","changed"}`.
-  It enrolls no connection: `--connection-id` and `--selection-file` are
-  refused, `--open` is accepted and is the default. `agents repair` rewrites
-  entries that name another endpoint or carry legacy credential fields to the
-  URL-only form and ignores `--connection-id`. Its actions and `agents remove`
-  actions keep their existing fields, `connectionId` included (the id a legacy
-  credential field names, else null).
-- **Exact Workbench scope:** `scope select --namespace <id> --revision <n>
-  --set <prj_id>… [--index <idx_id>…]` opens a one-shot W4 window, grants
-  the exact index roster and reports the native scope identity, revision
-  and expiry. With no `--index`, it reads the selected sets' readable
-  memberships at the supplied catalog revision and sends their union to W4.
-  A stale catalog observation returns `catalog_revision_changed`. Refresh
-  the library and review the scope again. With `--tool <name>` and optional
-  `--args` or `--args-file`,
-  the same invocation reads through M3 under that grant. JSON carries
-  the complete native tool envelope. The invocation closes its window
-  after success or refusal and retains no default. A framed session
-  remains the entry point for successive reads under a held window.
-- **Records list:** `airk records list --set <id|name>` resolves one set and
-  its current members at the same catalog revision. The equivalent
-  `--project <id>` can accompany `--set` when both name the same project.
-  Explicit `--index` values can narrow that project's membership. The
-  one-shot command uses the canonical project Records list and its cursor
-  can continue under an equal scope. I2 uses the live Window grant. The editor
-  sends the saved `read_work` argument object unchanged and uses the native
-  response mode set by the session. A refusal displays its code and recovery
-  guidance as soon as the response arrives. The command completes while the
-  notification remains open.
-- **Workspace defaults (U110):** `scope default --workspace <absolute folder>…
-  [--index <id|name>]… [--set <id|name>]…` stores the default scope of each
-  folder in the service (no selector clears it); `scope defaults` lists them.
-  In the editor, explicit Search scope Apply and Clear own these writes.
-  Applying a search draft or recommendation uses a transient Window grant.
-  The next independent search resumes the regular window scope.
-  Both print `{"schema":1,"entries":[{"folder","index_ids","index_set_ids",
-  "applied_unix_ms"}]}` with every stored default. The documents are not
-  schema roots of the generated I2 schema.
+  print `{"schema":1,"client","scope","file","serverKey","url","changed"}`.
+  as `data`. Neither enrolls a connection. `mcp connect` uses the user file
+  unless `--project-folder` is given, and binds the entry to `--in`.
+  `editor agents repair` rewrites entries that name another endpoint or carry
+  legacy credential fields to the URL-only form. Its actions and those of
+  `editor agents remove` keep their existing fields, `connectionId` included
+  (the id a legacy credential field names, else null).
+- **Workspace defaults:** `group default --workspace <folder>… [--in <scope>]`
+  stores the default scope of each folder in the service. `--clear` without
+  `--in` removes it, and `mcp status` lists all of them. `data` is
+  `{"schema":1,"entries":[{"folder","index_ids","index_set_ids",
+  "applied_unix_ms"}]}` with every stored default. The document is not a
+  schema root of the generated I2 schema.
 - **Session protocol 2** (`SessionRequest`/`SessionResponse`/`SessionEventFrame`):
   4-byte big-endian length then JSON (the shared codec). Replies keep the
   protocol 1 `{id, outcome}` shape; events are `{event:{kind,…}}`. Budgets are
@@ -500,14 +704,6 @@ installed-process startup journey; that qualification uses the matched pair.
   retired A1. The former `admin_launch_code` method receives
   `session_invalid_request` on a frame with a valid request ID, before the
   session forwards any request on the pipe.
-
-### Combined agent-code results
-
-A window-scoped Invoke carries the complete canonical combined Find or
-Related envelope in its ordinary stdout. The I2 schema exports Core's
-`AgentEvidence` result type for consumers. The session does not rebind its
-read authority when an editor changes its active file.
-[Combined agent evidence](../../../airk-core/src/combined_reads/CONTRACT.md#workbench-agent-code-evidence)
 
 ## Workbench lifecycle
 
@@ -843,19 +1039,6 @@ owner's turn buffer.
 [Native observation owner](../../../airk-core/src/service_events/CONTRACT.md) ·
 [I3 delivery](../../../airk-https/src/admin_plane/CONTRACT.md#workbench-events)
 
-### Client picker read
-
-`airk workbench clients` returns
-`{schema:"airk.workbench.clients/1",clients:[...]}` as one JSON line.
-Each row has `adapter_id`, `adapter_version`, `destination`, nullable
-`executable`, `available`, `edit_modes`, nullable `status_label`,
-`write_root_enforced`, `children_available` and `billing`. The mode values use the
-existing edit-mode enum. The read launches no adapter. Availability refers
-to the installed route and qualifying modes. Send still verifies the
-participant and effective mode. Unavailable clients have an empty edit mode
-list and their status label gives the reason or an alternative. An intended
-write folder stays advisory when enforcement is unverified.
-
 ### Coordinator command frames
 
 The exact command prefix is `airk workbench agent`. It opens a private
@@ -967,11 +1150,9 @@ editor session.
 
 Browser handoff runs through `airk open`. The CLI requests entry on
 the verified local listener and passes the resulting short-lived proof URL to
-the OS handler. The editor receives no proof or credential. An installation-wide
-open without a page goes to Overview. An explicit page takes precedence. In text mode
-`airk open` prints the clean bookmark after opening it and includes it in
-desktop refusals. The clean bookmark carries the same page and optional
-prefill or selected index as `airk admin url`. The cookie and
+the OS handler. The editor receives no proof or credential. In text mode
+`airk open` prints the plain address after opening it and includes it in
+desktop refusals. It carries the same page and no credential. The cookie and
 clean bookmark redirect follow the
 [Admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md).
 
@@ -980,38 +1161,22 @@ clean bookmark redirect follow the
 - Extension consumers observe every session child retirement/replacement as a
   single `session_lost` boundary. Subscription callbacks are fenced to that
   generation. Late old-child callbacks cannot suppress a replacement subscription.
-- Ordinary Workbench project reads use the active W4 window authority before
-  the project fallback. Explicit named and reviewed session selections retain
-  precedence. The legacy sidebar displays the effective read scope beside the
-  composer. Legacy reads send the original W4 identity via the private
-  --require-window-grant argument. A Q4 reselect preserves that identity
-  for the same indexes and sets. An explicit replacement, release or new
-  window ends the old binding. Reviewed operations can still require an
-  exact selector and revision through --require-window-scope. The history
-  project selects saved sessions. The sidebar labels an out-of-date grant
-  and checks active-file coverage against the canonical source roots and
-  membership paths at the grant's observed revision. An inconclusive
-  file check stays eligible for a later observation. Client and status
-  identity include the workspace path and its default's identity.
 - Contract values change only with a reviewed fixture change. Expectations in
   the fixtures are written independently of this code.
 - Window-plane frames (`scope_select`, `scope_release`) follow
   `fixtures/split/i1/window_plane.json`. A service
   refusal of one is `refused {code, retryable}`, distinct from session-level
   `failed`. The window lease never appears in a session frame.
-- Native scope mutations share one session-local gate: explicit W4/W4b and
-  the one automatic W4 reselection cannot pass one another. Committed scope
-  and generation live in shared state and publish immediately after native
+- Native scope mutations share one session-local gate. Committed scope and
+  generation live in shared state and publish immediately after native
   success, before the completion event; failed/cancelled reply delivery never
   rolls back a completed native mutation. A failed selection preserves the
   last successful scope. Completion effects cannot restore an older scope.
-- Lock order is mutation gate then short scope-state lock. Catalog lookup,
-  ordinary reads and automatic retry never hold the mutation gate. Automatic
-  reselection observes the catalog outside that gate, then checks its captured
-  plane epoch and committed generation under the gate before sending W4.
-  A retry checks its committed generation before execution and before accepting
-  its output; if superseded it returns the original refusal. This does not
-  change the initial read's live-window routing contract.
+  The session never selects a scope again by itself.
+- An invoked command learns only that its window has a scope. It never reads
+  under that grant: a read names its own base.
+- Lock order is mutation gate then short scope-state lock. Reads never hold
+  the mutation gate.
 - Restart/plane reset advances the epoch and clears shared scope without
   waiting for a native mutation call; an old-plane completion cannot publish
   state into the new plane. Session close advances the scope generation,
@@ -1020,10 +1185,11 @@ clean bookmark redirect follow the
   native calls. A poisoned mutation gate admits no further scope mutation.
 - The session `control` relay forwards exactly the operation-table rows
   (`fixtures/split/i3/admin_operations.json`) that list the `session`
-  surface (contracts §3.8, U103); others are `session_command_refused`.
+  surface (contracts §3.8, U103) and the two
+  [evidence reads](#session-relay-of-evidence-reads-trim-t08-for-t13); others are `session_command_refused`.
 - `airk` depends only on `airk-core`, `airk-process` and `airk-ipc` (U27).
 - Exact-entry removal requires `agents-entry-remove/1` from the
-  verified CLI. It conflicts with `--connection-id`, refuses missing, duplicate,
+  verified CLI. It refuses missing, duplicate,
   changed or out-of-scope selected rows, and never falls back to all entries.
   Compare the complete observed `Entry` again against live source inside the
   existing config-edit boundary before deletion. Equality covers observed
@@ -1087,6 +1253,7 @@ cargo test -p airkctl --lib cli::session::tests --locked
 ## Extracted portable launcher
 
 The Trim package launcher supports `open`, `doctor` and `service stop`.
+`open --url` only observes a running copy. It starts and creates nothing.
 On Windows invoke `.\rk.cmd`; on Unix invoke `./rk`. It passes a private
 launch marker to the exact packaged CLI. The CLI confirms C7 metadata,
 the payload inventory and the local images before acting. The package has
@@ -1113,15 +1280,14 @@ The D06 session transport envelope is at most 125000 ms: the unchanged
 120000 ms native operation ceiling plus 5000 ms for transport/delivery. Invoke
 and AdminCall admission use that same envelope. Their one deadline starts at
 complete frame receipt, including actor/worker queueing; delivery overhead is
-added once by the caller, never on retry, scope reselection or native dispatch.
+added once by the caller, never on retry or native dispatch.
 The historical `airkctl_session_frames.json` keeps its literal 120000 ms control;
 `fixtures/split/i2/transport_budget.json` records the new native-observed
 125000 accepted / 125001 refused boundaries for both methods.
 Its original request ID, native monotonic expiry and cancellation state survive
-actor/worker queues and the one already permitted predispatch scope reselection.
-The internal Io/command seam carries that parent only into actual canonical
-ToolsCall reads through Core's optional ReadAttemptBudget; it does not rewrite
-caller argument JSON or manufacture a new allowance after selection.
+actor/worker queues. The internal Io/command seam carries that parent into the
+`EvidenceRead` and `LocationTree` requests of an invoked read; it does not
+manufacture a new allowance.
 
 The new M3 field follows [Core's owner contract](../../../airk-core/src/read_attempt/CONTRACT.md):
 missing/None old bytes remain identical, Some uses old strict refusal without a
@@ -1147,12 +1313,12 @@ calls, samples and unknown failures remain immutable under their old identities.
 
 ## Final-plan D04 additive agent setup output
 
-`agents endpoint` retains the checked endpoint fields and adds `manual`, three
+`editor agents endpoint` retains the checked endpoint fields and adds `manual`, three
 Rust-owned project-relative `AgentManualEntry` values. This presentation field
 is outside the persisted endpoint descriptor, its schema and its digest.
-`agents manual --client <claude|codex|vscode> [--project <folder>] [--user]
-[--server-key <airk…>]` returns one entry naming the exact resolved target;
-it is read-only and valid through the ordinary session command path.
+`mcp config <client>` and `editor agents manual --client <claude|codex|vscode>
+[--project-folder <folder>] [--user] [--server-key <airk…>]` return one entry naming the exact resolved target.
+Both are read-only and valid through the ordinary session command path.
 `AgentManualEntry` and `AgentConfigRefusal` are generated I2 schema roots,
 shared directly from Core with I3. Connect success adds `manual`; failures keep
 the existing error class/code and expose typed recovery details as described in
@@ -1163,207 +1329,11 @@ command and typed connect recovery projection are served. Older clients can
 ignore the additive field; consumers can report unavailable support without
 attempting an unrecognized command.
 
-`library list` takes `--limit`, `--max-bytes` and `--revision` for a pinned catalog page. An explicit `--after` defaults to the revision in the supplied native cursor. `--all` preserves the original filters and budgets and pins later pages to the first accepted revision. Each line contains the full native response.
-
-`library set-create --index` parses every supplied index identity and refuses
-duplicates before automatic service admission. Invalid local selectors never
-probe or start a service; valid selectors keep the original admission and
-reviewed catalog mutation path. The command reads the enabled source roots of
-each index, then previews and applies one `create_group`. The set and its rules
-are written in one transaction, or nothing is written. CLI parser/output fixtures
-use thread-local missing-installation discovery; separate installation/admission
-regressions retain exact pair/signature and refused-start checks.
-
-U110 `agents connect --selection-file` without a connection identity is also a
-retired-source refusal. It is checked before installation discovery, target
-resolution or service admission, and never falls through to URL-only editing.
-Existing connection/selection combinations keep their explicit retired-source
-refusal; modern `connect` omits both flags.
-
-
-## Native device management
-
-`arbiter status` dispatches Core StatusDevice and returns Status/3 with
-configuration/5, the actual selected execution and device selection facts.
-Configure files carry the complete ConfigureDevice request with explicit stage,
-revision, device policy, precision and index enrollments. The CLI refuses
-unknown values before dispatch.
-
-Provision, Cancel, Remove and Recover use the current device operations. The
-shared Core schema and semantic cases define the full native responses. The CLI
-preserves their fields and original failure and deadline semantics.
-
-## Workbench search and find-code streams
-
-Text output writes the evidence body as JSON on stdout. JSON output writes the
-full response envelope on stdout. Passage Search and Find Code preserve the
-native result order.
-
 ## Invoke deadline
 
 Invoke and AdminCall use the 125,000 ms transport ceiling. The VS Code
 session client applies the same limit. The native operation can narrow
 the original read deadline.
-
-## Connection commands removed (23 November 2026, local trust plan B, change-log entry 68)
-
-`agents info`, `credential`, `revoke`, `verify`, `launch` and `default`,
-`agents list --connection-id`, and `tools list|help|call --connection` are
-removed. A removed subcommand answers the typed `not_yet_served` refusal
-(exit 5) as any unknown command does; a removed argument of a served command
-is a usage error (exit 2). Neither reaches the service
-(`cli::tests::open_agent_arguments_are_checked_before_the_service`).
-`docs/cli-reference.md` and `airk-mcp`'s `help/cli_commands.json` are
-regenerated from the parser.
-
-## Proposal: Workbench CLI parity and terminal owner (decision 18)
-
-**Proposed for review.** This section describes additions for
-`airk workbench` and its browser/VS Code counterparts. Decision 19 names the
-two shipped executables. The only public CLI is `airk`, and `airksvc` owns
-the resident service and short-lived native roles. The first renamed
-release drops the installed `airk` name. [Binary decision](../../../../docs/campaigns/workbench-v2/cli-parity.md#binary-names-and-executables-decision-19)
-
-Capability strings, route selectors and frame sketches below are proposed. The Workbench host,
-1E events, service handlers and generated consumer types must agree before
-advertisement. [CLI action map and journeys](../../../../docs/campaigns/workbench-v2/cli-parity.md)
-
-### Terminal owner and preview
-
-The Windows `terminal_console` binding and preview flow use the
-implemented [owner frames](#owner-frames) and
-[prepare and claim sequence](#prepare-claim-and-send). The remaining
-terminal client and service operations below describe proposed behavior.
-
-Candidate owner-channel additions are below. They use the existing
-`{id,request:{method:{...}}}` / `{id,outcome:{status:...}}` envelope and
-inherit strict decoding and exact active-owner verification.
-
-| Proposed request | Proposed outcome and authority |
-| --- | --- |
-| `capabilities {conversation_id?}` | `capabilities {clients,scope?}` reports host-verified routes and actual mode/relay/confinement, executable, adapter build, destination, billing or unknown, child destination availability, and capability gaps. A supplied conversation ID needs admitted scope. Observation does not acquire or extend authority. |
-| `children {conversation_id,click_id}` | `children {children}` for the exact live owner, using existing child snapshots. |
-| `child_read {conversation_id,click_id,child_id,cursor?,deadline_ms?}` | `child_read {child,events,next_cursor,gap}` for the exact live owner. An absent deadline reads immediately. A present deadline gives one bounded observation wait under the existing 1–125,000 ms envelope. Cursor scope includes owner, parent and child and remains readable only through this owner route. Deliver only owner-authorized child output and observations. |
-
-The CLI uses existing `send`, `read`, `decide_permission`, `stop`,
-`renew_owner` and `close_owner`. Use the 1E stream for scoped live delivery
-and the existing owner read for replay and gaps. The human host channel
-uses existing child Stop. Direct child start and messages retain
-`workbench-agent/1`, with exclusive coordinator peer admission. A human
-can draft a parent instruction to send on a separately approved turn.
-The child control ABI, refusal output, and lack of permission-answer
-authority stay as specified above.
-
-Browser, VS Code and terminal run one Core transition for each draft edit.
-Each composer keeps only its current draft snapshot in local memory,
-including the state needed for Undo. Preview calls Core `freeze_turn`.
-Preserve its immutable `airk.workbench.turn-result/1` with private local
-omissions for review. Explicit Save calls the owning 1D record operation.
-
-At Send, the native issuer consumes one private
-`airk.workbench.admission-claim/1` before releasing it to the host.
-`owner_generation` equals the submitting `hello.owner_id`. The private
-handoff binds the human-confirmed conversation, click, complete preview,
-current native scope and verified route. The existing framed `send`
-submits the matching turn. The host checks the full binding before the
-admission receipt and fence. A changed request or route requires a new
-preview and human confirmation. The attachment digest retains its 1B
-inputs. A missing, spent or mismatched claim refuses with
-`workbench_packet_binding_mismatch`.
-
-A preview file and redirected stdin are data inputs. A PID, same-user SID,
-W1 lease or W4 lease cannot substitute for the claim. Keep the claim and its
-locator off stdout, NDJSON, CLI arguments, logs, vendor input and public
-projections. If the host is lost after consumption, the issuer never
-reissues the consumed claim. Report outcome unknown when there is no
-receipt. A replacement owner may reopen recorded state under 1D. A new
-dispatch needs a newly confirmed click and its own claim after settlement.
-Reconnect cannot replay Send or acquire a different owner's permission or
-process handles.
-
-### Project diagnostic logs
-
-`airk service logs --project-binding <binding>` uses the live native
-project log read. It requires the one-shot local owner, returns its full JSON
-page, and has no local-ring fallback. Existing unscoped and retained exports
-have their previous routes. Decision 32 moves the command to the top level
-when the binary rename lands. Its native operation and request are unchanged.
-
-An I2 AdminCall for `logs.project_recent` uses the native Admin slot's grant.
-Relay and Invoke do not substitute for that grant. A native Retry refusal
-retains its positive delay in the existing ErrorLine and retains the exact
-native response. The I2 Admin bridge preserves the same success or refusal
-envelope as HTTP.
-
-### Workbench service operations and CLI output
-
-Reuse existing `Invoke` scope reads and `AdminCall` registered operations.
-For Workbench-specific canonical service operations needing a typed I2
-projection, propose `workbench-service/1` in session protocol 2. The
-browser invokes equivalent authenticated I3 operations. Private
-owner-channel control and the tokenless MCP projection retain their
-separate authority. A one-shot CLI follows the same admission and
-canonical service operation as an I2 client. It carries no browser
-credential and creates no implicit owner bind.
-
-| Proposed protocol-2 shape | Admission and outcome |
-| --- | --- |
-| `WorkCall {operation,body,deadline_ms}` | Closed Rust operation enum with body decoded as that operation's owning type. Bind the verified service incarnation and admitted selection or authenticated management scope at receipt. Return the owning typed result or refusal in the protocol-2 outcome. Reject unserved operations before effects. |
-| `WorkRead {request_id}`, `WorkCancel {request_id}` | Proposed only for operations needing an existing bounded chunk/recovery procedure. Refer to the original request on this I2 session. Preserve its authority and deadline and use its native continuation or cancellation semantics. A protocol request ID never substitutes for a record ID, scoped service cursor or native mutation key. |
-
-Route families and owners are below. These labels reserve no new schema
-or capability on their own.
-
-| Proposed selectors | Canonical owner / dependency |
-| --- | --- |
-| `turn_preview` | 1B and Phase 2 composer project the result of Core `freeze_turn`. The host binds native origin and delivery scope through 1A and 1C. Draft edits share the Core transition and have no I2 service frame. |
-| `conversation_*`, `record_save`, `record_list` | 1D and Phase 2/3 records. Use existing Core record/conversation types and canonical record/disposition operations. The service owns scope, revision, capture and idempotent persistence. |
-| `read_work`, `trail_query` | 1D records packet supplies the admitted read operations, complete authorized result, native continuations and witness availability. 1E supplies events through its existing scoped stream plans. Conversation prose is private, even with the MCP full-text setting on. |
-| `record_policy_*`, `record_remove_*`, `transfer_*`, `saved_query_*` | Phase 4 owners supply reviewed read/preview/apply contracts, transfer manifest and saved-query ownership. Use existing Admin registration where it serves the exact native operation. |
-
-With `--output json`, a one-shot success emits the full
-typed result as UTF-8 JSON on stdout. A foreground streaming command emits
-bounded NDJSON with the typed snapshots, events, cursors, gaps and final
-outcome in observation order. Prompts, terminal controls and progress
-rendering stay out of JSON stdout. Error delivery uses the existing exit
-classes and `ErrorLine`, preserving the owning native/host code,
-retryability, retry details and available outcome evidence. The existing
-`workbench-agent/1` coordinator response is exempt from the human CLI
-projection. Private stdout is an authorized local result sink. Shared
-diagnostics and public projections exclude private bodies and choices.
-Output loss never recreates an effect or proves settlement. Unknown
-delivery uses the original observed state, receipt or recovery handle.
-
-Keep protocol-2, existing lifecycle and coordinator shapes for unchanged
-callers. Expose implemented capabilities only on verified pairs. Add
-strict parser, refusal, Unicode and byte fixtures and transport semantic
-cases from the Rust owners. Generate the I2 consumer types from those
-owners. Keep sample expectations independent of implementation catalogs.
-This proposal leaves 1B digest serialization and 1D persisted formats at
-their owning contracts.
-
-### Open questions for the owning packets
-
-- **1C / admission handoff.** Which native launcher/UI proof protects a
-  terminal owner on each supported host, including against code running
-  within the live agent's user account? Settle how a controlling terminal
-  may supply confirmation when stdin is redirected. Use only qualified
-  channels and retain an unavailable outcome elsewhere.
-- **1C / 1E.** Select the private claim transport and issuer correlation
-  for the verified terminal owner. Confirm which event shapes expose
-  routes, available child output, scoped replay and bounded waits. Where
-  a UI offers a human child request during an active turn, settle its
-  shared authority and receipt before exposing it through either entry
-  point.
-- **1D / 1E / native reads.** Select exact operation IDs and the existing
-  Admin/Invoke projections that can be reused. Settle the private
-  conversation/snapshot lookup, mutation keys and lost-result discovery,
-  large transfer/chunk bounds, and public `read_work`/trail allowlists.
-  Define applicable typed refusal codes at their canonical operations.
-
-Linux and macOS broker the same Workbench owner frames over an inherited
-private Unix socket. The host verifies that both streams identify its
-live native launcher before reading owner frames.
 
 ## Installer hook removal
 

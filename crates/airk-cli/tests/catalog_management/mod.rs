@@ -199,6 +199,7 @@ fn whole_index_rules(mut page: impl FnMut(&Value) -> Result<Value>) -> Result<Va
     Ok(json!([{"at":{"index_id":index,"source_root_id":source,"path":""},"mode":"subtree"}]))
 }
 
+/// One private service command, which prints bare native documents.
 fn cli(
     control: &Path,
     discovery: common::ctl::FixtureDiscovery,
@@ -207,16 +208,14 @@ fn cli(
 ) -> Result<(u8, Vec<Value>)> {
     let mut command = common::ctl::Ctl::new();
     command
-        .with_fixture_discovery(discovery.clone())
+        .with_fixture_discovery(discovery)
         .args(["--output", "json", "--service-runtime-dir"])
         .arg(control)
         .args(argv)
         .input(serde_json::to_vec(input)?);
-    let read = argv.starts_with(&["library", "show"])
-        || matches!(argv, ["--service-project", _, "index", "watch", "status"])
-        || (argv == ["service", "rpc", "--stdin"]
-            && serde_json::from_value(input.clone())
-                .is_ok_and(|method| common::registry::observation(&method)));
+    let read = argv == ["service", "rpc", "--stdin"]
+        && serde_json::from_value(input.clone())
+            .is_ok_and(|method| common::registry::observation(&method));
     let until = std::time::Instant::now() + Duration::from_secs(30);
     let (code, records) = loop {
         let output = common::read_retry::once_until(&command, until)?;
@@ -226,7 +225,7 @@ fn cli(
         } else {
             vec![serde_json::from_slice(&output.stdout)?]
         };
-        let unknown = common::registry_reply_unknown(&output).is_some()
+        let unknown = code == 6
             || records
                 .iter()
                 .any(|row| row["status"] == "failure" && row["code"] == common::registry::UNKNOWN);
@@ -240,32 +239,6 @@ fn cli(
                 "CLI stderr: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
-        } else if unknown && let ["--service-project", binding, "index", "watch", "off"] = argv {
-            let mut status = common::ctl::Ctl::new();
-            status
-                .with_fixture_discovery(discovery)
-                .args(["--output", "json", "--service-runtime-dir"])
-                .arg(control)
-                .args(["--service-project", binding, "index", "watch", "status"]);
-            loop {
-                let observed = common::read_retry::once_until(&status, until)?;
-                if common::registry_reply_unknown(&observed).is_some() {
-                    continue;
-                }
-                ensure!(
-                    observed.status.success(),
-                    "watch status: {}",
-                    String::from_utf8_lossy(&observed.stderr)
-                );
-                let observed: Value = serde_json::from_slice(&observed.stdout)?;
-                ensure!(
-                    observed["status"] == "watch"
-                        && observed["project"] == *binding
-                        && observed["observation"]["enabled"] == false,
-                    "scoped watch status did not settle: {observed}"
-                );
-                return Ok((0, vec![observed]));
-            }
         }
         break (code, records);
     };
@@ -404,10 +377,10 @@ impl Catalog<'_> {
             &json!({"catalog_detail":{
             "entity":{"kind":"project","id":id},"expected_catalog_revision":null}}),
         )?;
-        let (code, rows) = self.cli(&["library", "show", "--set", id], &Value::Null)?;
+        let shown = self.service.ask(&["group", "show", id])?;
         ensure!(
-            status == 200 && code == 0 && rows == [detail["result"].clone()],
-            "set detail: {detail} {rows:?}"
+            status == 200 && shown["group"] == detail["result"]["detail"]["item"]["value"],
+            "group detail: {detail} {shown}"
         );
         ensure!(detail["result"]["detail"]["item"]["value"]["name"] == "Catalog parity set");
         Ok(())
@@ -430,16 +403,6 @@ impl Catalog<'_> {
                 code == 0 && rpc == [result.clone()],
                 "service rpc page differs: {rpc:?}"
             );
-            let mut argv = vec!["library", "list", "--kind", "indexes", "--limit", "1"];
-            let cursor = input["catalog_page"]["request"]["after"].to_string();
-            if cursor != "null" {
-                argv.extend(["--after", &cursor]);
-            }
-            let (code, rows) = self.cli(&argv, &Value::Null)?;
-            ensure!(
-                code == 0 && rows == [result.clone()],
-                "named library page differs: {rows:?}"
-            );
             pages.push(result.clone());
             input["catalog_page"]["request"]["after"] = result["page"]["continuation"].clone();
             input["catalog_page"]["request"]["expected_catalog_revision"] =
@@ -449,10 +412,21 @@ impl Catalog<'_> {
             !pages[0]["page"]["continuation"].is_null()
                 && pages[1]["page"]["continuation"].is_null()
         );
-        let (code, all) = self.cli(&["library", "list", "--limit", "1", "--all"], &Value::Null)?;
+        // The public list reads every page at one revision.
+        let listed = self.service.ask(&["folder", "list"])?;
+        let folders: Vec<_> = listed["folders"]
+            .as_array()
+            .context("folder list")?
+            .iter()
+            .map(|folder| folder["index"].clone())
+            .collect();
+        let paged: Vec<_> = pages
+            .iter()
+            .map(|page| page["page"]["items"][0]["value"].clone())
+            .collect();
         ensure!(
-            code == 0 && all == [json!({"status": "catalog_list", "pages": &pages})],
-            "all pages differ: {all:?}"
+            folders == paged && listed["catalog_revision"] == pages[0]["page"]["revision"],
+            "folder list and the catalog pages differ: {listed}"
         );
         let revision = pages[0]["page"]["revision"]
             .as_u64()
@@ -463,19 +437,9 @@ impl Catalog<'_> {
             status >= 400 && refused["ok"] == false,
             "stale catalog accepted: {refused}"
         );
-        let (code, rows) = self.cli(
-            &[
-                "library",
-                "list",
-                "--limit",
-                "1",
-                "--revision",
-                &(revision - 1).to_string(),
-            ],
-            &Value::Null,
-        )?;
+        let (code, rows) = self.cli(&["service", "rpc", "--stdin"], &input)?;
         ensure!(
-            code != 0 && refused["error"]["native"] == rows[0],
+            code == 0 && refused["error"]["native"] == rows[0],
             "stale refusal differs: {refused} {rows:?}"
         );
         Ok(())
@@ -498,8 +462,7 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
     )?;
     let service = common::Service::reviewed(source.path(), data.path(), "status-existing");
     let result = (|| -> Result<()> {
-        let (code, url, stderr) = admin_url(&service.control);
-        ensure!(code == 0, "Admin URL: {stderr}");
+        let url = admin_url(&service.control)?;
         let port = bookmark_port(&url);
         let host = format!("127.0.0.1:{port}");
         let origin = format!("http://{host}");
@@ -647,7 +610,7 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             changes.recv_timeout(until.saturating_duration_since(Instant::now()))
                 .with_context(|| format!("worker did not reach readiness before the original status deadline: {packet}"))??;
         };
-        let first = scope_status(&first, index)?;
+        scope_status(&first, index)?;
         let binding = &receipt["request"]["registration"]["binding"];
         let mut editor = Editor::open(&service.control, service.fixture_discovery())?;
         let entity = serde_json::to_value(CatalogEntity::Index { id: index })?;
@@ -676,23 +639,37 @@ fn authenticated_admin_reads_new_index_status_without_reopening_the_session() ->
             );
         }
 
-        let (code, cli) = cli(
-            &service.control,
-            service.fixture_discovery(),
-            &["index", "status", "--index", &index.to_string()],
-            &Value::Null,
-        )?;
-        ensure!(code == 0 && cli.len() == 1, "CLI status: {cli:?}");
-        let cli = cli[0].get("structuredContent").unwrap_or(&cli[0]);
-        let selection = &cli["scope_observation"]["members"];
+        // The public command reads the same folder as its owner. The folder is
+        // in no group, and no agent may use it. Once its first index is there,
+        // both routes describe one publication.
+        let until = Instant::now() + Duration::from_secs(60);
+        let ready = loop {
+            let (_, packet) = browser_until("indexes.status", &status_body, until)?;
+            let shown = scope_status(&packet, index)?;
+            // An empty first publication is available before its files are.
+            if shown["index_state"] == "available"
+                && shown["discovery_readiness"]["state"] == "ready"
+            {
+                break shown.clone();
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            ensure!(!left.is_zero(), "the first index did not appear: {packet}");
+            let _ = changes.recv_timeout(left.min(Duration::from_secs(1)));
+        };
+        assert_eq!(ready["files"], 1, "the folder holds one file: {ready}");
+        let shown = service.ask(&["index", "status", "--in", &index.to_string()])?;
+        let row = &shown["folders"][0];
+        assert_eq!(row["index_id"], json!(index), "{shown}");
+        let cli = &row["index_status"];
+        for field in ["schema", "index_state", "files", "chunks", "publication"] {
+            assert!(!ready[field].is_null(), "{field}: {ready}");
+            assert_eq!(cli[field], ready[field], "{field}: {shown} beside {ready}");
+        }
         assert_eq!(
-            selection, &first["scope_observation"]["members"],
-            "whole-index scope differs"
+            cli["scope_observation"]["members"], ready["scope_observation"]["members"],
+            "whole-index scope differs: {shown} beside {ready}"
         );
-        assert!(
-            cli["index_state"].is_string() && cli.get("vector_counts").is_none(),
-            "CLI did not return legacy readiness for non-vector work: {cli}"
-        );
+        assert!(cli.get("vector_counts").is_none(), "{shown}");
 
         // Status is retained on management and CLI. MCP advertises evidence tools.
         let mut mcp = common::http::HttpMcpSession::start(
@@ -742,7 +719,7 @@ fn scope_status(packet: &Value, index: airk_core::index_catalog::IndexId) -> Res
 }
 
 #[test]
-fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Result<()> {
+fn catalog_pages_and_project_settings_match_across_transports() -> Result<()> {
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let extra = tempfile::tempdir()?;
@@ -770,8 +747,7 @@ fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Resu
             second_data.path(),
             "catalog-secondary",
         )?;
-        let (code, url, err) = admin_url(&service.control);
-        ensure!(code == 0 && err.is_empty(), "fixture Admin URL: {err}");
+        let url = admin_url(&service.control)?;
         let mut catalog = Catalog {
             service: &service,
             port: bookmark_port(&url),
@@ -780,11 +756,7 @@ fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Resu
         };
         catalog.catalog_pages()?;
         catalog.create_set_and_recover()?;
-        service.settle_reviewed_index(
-            source.path(),
-            data.path(),
-            std::time::Instant::now() + Duration::from_secs(120),
-        )?;
+        service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(120))?;
         if let Some(cli) = std::env::var_os("AIRK_TEST_CATALOG_UI_CLI") {
             journey::run(
                 &catalog,
@@ -829,14 +801,6 @@ fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Resu
             }
             let (status, envelope) = catalog.both("usage.document", &input)?;
             ensure!(status == 200, "settings {view}: {envelope}");
-            let (code, named) = catalog.cli(
-                &["--service-project", &binding, "settings", "project", view],
-                &Value::Null,
-            )?;
-            ensure!(
-                code == 0 && named == [envelope["result"]["document"].clone()],
-                "settings CLI differs for {view}: {named:?} {envelope}"
-            );
         }
         std::fs::write(extra.path().join("additional.md"), "Independent source.\n")?;
         catalog.before_setup(browse_root.path())?;
@@ -863,53 +827,21 @@ fn catalog_exports_after_reload_and_source_movement() -> Result<()> {
     std::fs::write(extra.path().join("extra.md"), "Source movement.\n")?;
     let service = common::Service::reviewed(source.path(), data.path(), "catalog-export");
     let result = (|| -> Result<()> {
-        let (code, indexes) = self::cli(
-            &service.control,
-            service.fixture_discovery(),
-            &["library", "list"],
-            &Value::Null,
-        )?;
-        ensure!(code == 0, "fixture index list: {indexes:?}");
-        let index = indexes[0]["page"]["items"][0]["value"]["id"]
-            .as_str()
-            .context("fixture index")?;
+        let folder = service.folder();
         for n in 0..33 {
             let name = format!("Export {} {n:02}", if n % 5 == 0 { "keep" } else { "set" });
-            let (code, rows) = self::cli(
-                &service.control,
-                service.fixture_discovery(),
-                &[
-                    "library",
-                    "set-create",
-                    "--name",
-                    &name,
-                    "--index",
-                    index,
-                    "--yes",
-                ],
-                &Value::Null,
-            )?;
-            ensure!(
-                code == 0
-                    && rows.len() == 1
-                    && rows[0]["status"] == "catalog_change"
-                    && rows[0]["steps"][1]["status"] == "catalog_applied",
-                "fixture set creation failed at {n}"
-            );
+            service
+                .review(&["group", "create", &name, "--member", &folder], None)
+                .with_context(|| format!("fixture group {n}"))?;
         }
-        let (code, url, err) = admin_url(&service.control);
-        ensure!(code == 0 && err.is_empty(), "fixture Admin URL: {err}");
+        let url = admin_url(&service.control)?;
         let mut catalog = Catalog {
             service: &service,
             port: bookmark_port(&url),
             bearer: admin_bearer(&service)?,
             editor: Editor::open(&service.control, service.fixture_discovery())?,
         };
-        service.settle_reviewed_index(
-            source.path(),
-            data.path(),
-            std::time::Instant::now() + Duration::from_secs(120),
-        )?;
+        service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(120))?;
         let revision = catalog
             .revision()?
             .as_u64()

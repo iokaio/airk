@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Native and editor response modes, with Trim refusals on loopback MCP.
+//! Native response modes, with Trim refusals on loopback MCP.
 
 use super::super::*;
 
 #[tokio::test]
-async fn management_runtime_editor_response_default_yields_to_explicit_mode() -> Result<()> {
+async fn explicit_response_modes_answer_natively_and_stay_refused_on_mcp() -> Result<()> {
     let fixture = Fixture::with_runtime_topology(false, 3, None, false, false, true)?;
     let _service = fixture.start().await?;
     set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
@@ -18,8 +18,6 @@ async fn management_runtime_editor_response_default_yields_to_explicit_mode() ->
         &fixture,
         http::HttpMcpSession::start_with_mode(control, scope, Some("terse"))?,
     )?;
-    let mut editor = AgentParitySession::start(&fixture)?;
-    let index = fixture.indexes[0].to_string();
 
     for (case, (tool, args)) in [
         (
@@ -63,19 +61,6 @@ async fn management_runtime_editor_response_default_yields_to_explicit_mode() ->
                 served || native["error"]["code"] == "invalid_arguments",
                 "{label}: {native}"
             );
-
-            let invoked = editor.call(json!({"invoke":{
-                "argv":["tools","call",tool,"--index",index,"--args",explicit.to_string()],
-                "deadline_ms":15000
-            }}))?;
-            ensure!(
-                invoked["status"] == "invoked"
-                    && invoked["exit_code"] == json!(i32::from(!served)),
-                "{invoked}"
-            );
-            let result: Value =
-                serde_json::from_str(invoked["stdout"].as_str().context("I2 stdout missing")?)?;
-            assert_parity(&format!("{label} I2"), &native, &body(&result)?)?;
         }
     }
     Ok(())

@@ -17,10 +17,6 @@ reviewed_source = importlib.util.module_from_spec(SOURCE_SPEC)
 SOURCE_SPEC.loader.exec_module(reviewed_source)
 
 
-def owner_arguments(fixture, name):
-    return fixture.management_arguments(name)
-
-
 def removal_complete(fixture, binding, collection, inactive, worker):
     """Retired catalog identities can survive completed physical cleanup."""
     bindings = [row["project"]["registration"]["binding"] for row in inactive["projects"]]
@@ -71,50 +67,16 @@ def replacement_registration(fixture, name, root, parent):
     return previous, selected
 
 
-def assert_removed_selection(result, selected, retirement=None):
-    assert result.returncode != 0, "Removed selection acquired replacement authority"
-    if not result.stdout.strip():
-        # resolve_scoped checks the native tombstone before worker brokerage.
-        # This genuine CLI preflight refusal has no fabricated tool envelope.
-        assert retirement is not None and retirement["status"] == "catalog_index_retirement_evidence"
-        assert retirement["index_id"] == selected["index_id"] and retirement["evidence"]["index"]["tombstone"] is True
-        assert retirement["evidence"]["catalog_clock"]["namespace"] == selected["namespace"]
-        error = result.stderr.strip()
-        expected = "selected catalog index metadata is not ready"
-        if error.startswith('{'):
-            value = json.loads(error)
-            assert value == {"airk_error":1,"code":"operation_failed","retryable":False,"message":expected}
-        else:
-            assert error == "Error: " + expected, "Unexpected CLI failure is not removed-scope denial"
-        return
-    envelope = json.loads(result.stdout)
-    assert envelope.get("isError") is True
-    content = envelope.get("content", [])
-    assert len(content) == 1 and content[0].get("type") == "text"
-    body = json.loads(content[0]["text"])
-    assert envelope.get("structuredContent") == body
-    error, requested = body["error"], body["requested_scope"]
-    assert error["code"] == "scoped_connection_unavailable" and error["query_submitted"] is False
-    assert error["retryable"] is False, "Transient worker startup is not permanent removed-scope denial"
-    assert requested["confirmed"] is False
-    observed = dict(requested["selection"])
-    expected = dict(selected)
-    assert observed.pop("expected_catalog_revision") >= expected.pop("expected_catalog_revision")
-    assert observed == expected, "Removed-scope denial changed the reviewed authority"
-
-
-def assert_removed_named_index(result, index_id, retirement):
+def assert_removed_index(result, index_id, retirement):
+    """A public read of a removed folder says that the folder is unknown and returns no evidence."""
     assert retirement["index_id"] == index_id and retirement["evidence"]["index"]["tombstone"] is True
-    assert result.returncode != 0 and not result.stdout.strip(), "Retired Index returned evidence"
-    error = json.loads(result.stderr.splitlines()[-1])
-    assert error["code"] == "scope_name_unknown" and error["retryable"] is False, error
-    assert error["native"] == {"status": "failure", "code": "scope_name_unknown"}, error
+    clients.public_refusal(result, "search", "scope_name_unknown", exit=1)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True, help="The runtime's airk service image")
-    parser.add_argument("--airkctl", type=Path, help="A split pair's own airkctl (verified; derived from the pair when omitted)")
+    parser.add_argument("--airkctl", type=Path, help="A split pair's own airk CLI (verified; derived from the pair when omitted)")
     parser.add_argument("--preserve-pair-metadata", action="store_true",
                         help="Stage the original verified split pair, including its original manifest and build receipt")
     args = parser.parse_args()
@@ -172,18 +134,10 @@ def main():
             fixture.rpc({"pause": {"project": binding, "paused": value}})
 
         def retired(*command):
-            if fixture.named_index_scope:
-                result = fixture.run(*fixture.open_service(), "--output", "json", *command, check=False)
-                assert result.returncode == 5 and not result.stdout.strip(), (command, result)
-                refusal = json.loads(result.stderr.splitlines()[-1])
-                assert refusal["class"] == "unsupported_capability" and refusal["code"] == "not_yet_served", refusal
-                assert refusal["retryable"] is False and "native" not in refusal, refusal
-            else:
-                result = fixture.run(*fixture.arguments(name), *command, check=False)
-                assert result.returncode != 0, (command, result.stdout)
-                assert "unrecognized subcommand" in result.stderr.lower(), result.stderr
+            result = fixture.run(*fixture.open_service(), *command, "--json", check=False)
+            clients.public_refusal(result, "airk", "usage", exit=2)
 
-        retired("collections", "retention", "set", "--json", "{}")
+        retired("collections", "retention", "set")
         index()
         initial_roots = settings("roots")["configured"]
         configure({"operation": "add_root", "alias": "requirements", "path": str(specs)})
@@ -225,7 +179,7 @@ def main():
             for line in range(65_536)
         )
         (root / "main.md").write_text(changed_text, encoding="utf-8")
-        waiting_index = json.loads(fixture.run(*owner_arguments(fixture, name), "index").stdout)
+        waiting_index = fixture.admit_index(name)
         waiting_id = waiting_index["job"]["id"]
         deadline = time.monotonic() + 45
         while True:
@@ -264,7 +218,6 @@ def main():
         assert not destination.exists()
         assert status()["publication"]["token"] == published
 
-        old_arguments = None if fixture.named_index_scope else fixture.arguments(name)
         registered_data = (data / name).resolve(strict=True) if fixture.catalog_authority else data.resolve(strict=True)
         assert registered_data.is_relative_to(base) and registered_data.samefile(Path(fixture.projects[name]["data_root"])), "Registered storage escaped exact fixture layout"
         retirement = None
@@ -303,15 +256,9 @@ def main():
             fresh.mkdir()
             previous, selected = replacement_registration(fixture, name, root, fresh)
             assert previous["binding"] == binding and selected is not None
-            if fixture.named_index_scope:
-                index_id = selected["index_id"]
-                stale = fixture.run(*fixture.open_service(), "--output", "json", "tools", "call", "airk_search",
-                                    "--index", index_id, "--args", '{"query":"Additional","mode":"lexical"}', check=False)
-                assert_removed_named_index(stale, index_id, retirement)
-            else:
-                stale = fixture.run(*old_arguments, "tools", "call", "airk_search", "--args",
-                                    '{"query":"Additional","mode":"lexical"}', check=False)
-                assert_removed_selection(stale, selected, retirement)
+            index_id = selected["index_id"]
+            stale = fixture.run(*fixture.open_service(), "search", "Additional", "--in", index_id, "--json", check=False)
+            assert_removed_index(stale, index_id, retirement)
             assert fixture.rpc(receipt_query)["evidence"]["retirement"] == retirement["evidence"]["retirement"], "Original canonical retirement receipt changed during replacement"
         else:
             fixture.rpc({"register": {"project": fixture.projects[name]}})

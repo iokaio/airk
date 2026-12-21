@@ -5,12 +5,15 @@ pub(crate) mod browser;
 mod custody;
 pub(crate) mod form;
 pub(crate) mod gh;
+#[cfg(test)]
+pub(crate) mod tests;
 
-use form::{Diagnostics, Draft, NOTICE, PrepareError, Review, Tracker};
+use form::{Diagnostics, Draft, PrepareError, Review, Tracker};
 pub(crate) use gh::Outcome;
+#[cfg(windows)]
+use std::io::{self, IsTerminal};
 use std::{
     ffi::OsStr,
-    io::{self, IsTerminal},
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -88,6 +91,7 @@ pub(crate) fn owner_result(outcome: Outcome) -> OwnerSubmission {
     }
 }
 
+#[cfg(any(test, windows))]
 pub(crate) fn confirm<'a>(
     review: &'a Review,
     redactions_accepted: bool,
@@ -103,11 +107,13 @@ pub(crate) fn confirm<'a>(
     })
 }
 
+#[cfg(windows)]
 pub(crate) fn show_review(output: &mut dyn io::Write, review: &Review) -> io::Result<()> {
     let (title, body) = review.checked_payload().ok_or(io::ErrorKind::InvalidData)?;
     writeln!(
         output,
-        "\n{NOTICE}\nDestination: https://{}\nExact title ({} bytes):\n{title}\nExact issue body ({} bytes):\n{body}",
+        "\n{}\nDestination: https://{}\nExact title ({} bytes):\n{title}\nExact issue body ({} bytes):\n{body}",
+        form::NOTICE,
         review.tracker().repository(),
         title.len(),
         body.len()
@@ -214,6 +220,7 @@ pub(crate) fn submit_lock(directory: &Path) -> Option<std::fs::File> {
     Some(file)
 }
 
+#[cfg(windows)]
 pub(crate) fn new_attempt() -> io::Result<String> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes)
@@ -221,17 +228,12 @@ pub(crate) fn new_attempt() -> io::Result<String> {
     Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
+#[cfg(windows)]
 pub(crate) fn foreground_console() -> bool {
     io::stdin().is_terminal()
         && io::stdout().is_terminal()
         && io::stderr().is_terminal()
         && native_console()
-}
-
-#[cfg(unix)]
-fn native_console() -> bool {
-    // SAFETY: the terminal and process-group queries only read this process's OS state.
-    unsafe { libc::tcgetpgrp(libc::STDIN_FILENO) == libc::getpgrp() }
 }
 
 #[cfg(windows)]

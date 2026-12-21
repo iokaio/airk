@@ -343,7 +343,7 @@ pub fn reply(args: HelpArgs) -> CallToolResult {
 }
 fn error(code: &str) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),
-        "error":{"code":code},"guidance":"Call airk_help with no arguments for the topic catalog; use airk tools list and airk --help for native command discovery."}).to_string())])
+        "error":{"code":code},"guidance":"Call airk_help with no arguments for the topic catalog; airk help --all lists every command."}).to_string())])
 }
 /// Native Help returns bounded full content and rejects a detail selector.
 /// This validation is shared by public unified dispatch and native CLI help.
@@ -565,10 +565,7 @@ mod tests {
     fn a_plain_question_finds_the_documents_that_answer_it() {
         // Literal expectations: the words people use, not the ids.
         for (question, expected) in [
-            (
-                "How do I install the hooks for Claude Code?",
-                "hooks-install",
-            ),
+            ("How do I install the hooks for Claude Code?", "hooks-what"),
             ("which index does my agent read", "scope-which-index"),
             (
                 "restore a setting to its default in Admin",
@@ -598,12 +595,12 @@ mod tests {
             answer(args(json!({"question": " "}))),
             Err("invalid_help_question")
         );
-        let read = answer(args(json!({"topic": "hooks-install"}))).unwrap();
+        let read = answer(args(json!({"topic": "hooks-what"}))).unwrap();
         assert!(
             read["content"]
                 .as_str()
                 .unwrap()
-                .contains("airk agents hooks")
+                .contains("no longer installs, checks or repairs hooks")
         );
     }
     #[test]

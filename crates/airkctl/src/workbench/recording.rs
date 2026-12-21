@@ -414,18 +414,6 @@ impl Recorder {
         Self::spawn_with_discovery(generation, opening, crate::install::discover)
     }
 
-    #[cfg(all(windows, test, debug_assertions))]
-    pub fn start_browser_fixture(
-        generation: Incarnation,
-        root: std::path::PathBuf,
-        instance: Incarnation,
-        installed: Box<crate::install::Verified>,
-    ) -> Option<Self> {
-        Self::spawn_with_discovery(generation, Open::Browser { root, instance }, move || {
-            crate::install::Discovery::Verified(installed)
-        })
-    }
-
     fn spawn_with_discovery(
         generation: Incarnation,
         opening: Open,
@@ -1656,23 +1644,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn evidence_mcp_waits_on_its_recording_relay_while_the_physical_window_renews()
-    -> anyhow::Result<()> {
-        use crate::workbench::window::LeaseRenewal;
-        use airk_core::service::{ControlMethod, ControlRequest, ControlResponse, WindowLease};
-        use airk_ipc::endpoint::{
-            Listener, connect, endpoint, prepare_root, read_message, write_message,
-        };
+    async fn evidence_mcp_waits_on_its_recording_relay() -> anyhow::Result<()> {
+        use airk_ipc::endpoint::{Listener, connect};
 
-        let temp = tempfile::tempdir()?;
-        let root = temp.path().join("window");
-        prepare_root(&root)?;
-        let mut control = Listener::bind(&endpoint(&root, "control")?)?;
-        let instance = Incarnation::from_bytes([1; 16]);
-        let window = Incarnation::from_bytes([2; 16]);
-        let lease = WindowLease::from_bytes([3; 32]);
-        let renewal = LeaseRenewal::window(&root, instance, window, &lease, 30_000).unwrap();
-        let tick = renewal.tick_handle();
         let address = format!(
             r"\\.\pipe\airk-1.4-wb-evidence-window-{}",
             new_id().map_err(anyhow::Error::msg)?
@@ -1698,21 +1672,7 @@ mod tests {
             anyhow::bail!("no pending evidence call")
         };
         assert_eq!(binding, relay.binding);
-        tick();
         let wait = Duration::from_secs(5);
-        let mut w2 = tokio::time::timeout(wait, control.accept()).await??;
-        let observed: ControlRequest = read_message(&mut w2, wait).await?.expect("owner's W2");
-        assert_eq!(observed.expected_instance, Some(instance));
-        assert!(
-            matches!(observed.method, ControlMethod::WindowRenew{window_id, lease: held, connection_class: None}
-            if window_id == window && held.as_str() == lease.as_str())
-        );
-        write_message(
-            &mut w2,
-            &ControlResponse::WindowRenewed { ttl_ms: 30_000 },
-            wait,
-        )
-        .await?;
         assert!(!reading.is_finished());
         server
             .write(&ReplyFrame::new(

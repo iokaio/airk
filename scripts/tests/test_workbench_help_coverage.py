@@ -183,7 +183,7 @@ class WorkbenchHelpBuildGateTests(unittest.TestCase):
         fixture = read_json(ROOT, GATE.FIXTURE)
         native = read_json(ROOT, GATE.NATIVE)
         production = GATE.production_roster(ROOT, native)
-        identity = "workbench"
+        identity = "batch"
         row = next(item for item in fixture["expected"] if item["id"] == identity)
         if remove_from_production:
             production["cli_command"].remove(identity)
@@ -201,10 +201,10 @@ class WorkbenchHelpBuildGateTests(unittest.TestCase):
     def test_build_gate_rejects_a_committed_item_without_help(self):
         outcome, diagnostics = self.check_candidate(remove_from_production=False)
         self.assertEqual(outcome, 1)
-        self.assertIn("Uncovered shipped cli_command: workbench", diagnostics)
+        self.assertIn("Uncovered shipped cli_command: batch", diagnostics)
 
     def test_build_gate_rejects_a_removed_registration_and_a_removed_guide_mapping(self):
         outcome, diagnostics = self.check_candidate(remove_from_production=True)
         self.assertEqual(outcome, 1)
-        self.assertIn("Expected registration is missing: cli_command: workbench",
+        self.assertIn("Expected registration is missing: cli_command: batch",
                       diagnostics)

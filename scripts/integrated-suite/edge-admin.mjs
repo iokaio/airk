@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { attachPageCdp, cdpCall } from '../../packages/ui/test/browserCdp.mjs';
 
 const [mode, originArg, portArg] = process.argv.slice(2);
-assert.equal(mode,'parity','Expected parity');
+assert.equal(mode, 'evidence', 'Expected evidence');
 const origin = new URL(originArg);
 assert.match(origin.origin, /^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
 assert.equal(originArg, origin.origin);
@@ -13,7 +13,7 @@ assert.match(portArg, /^[1-9][0-9]{0,4}$/);
 assert.ok(Number(portArg) <= 65535 && portArg !== origin.port);
 const debug = 'http://127.0.0.1:' + portArg;
 const queries = JSON.parse(await readFile(new URL('./munarium-queries.json', import.meta.url), 'utf8'));
-const projectRoute = '/admin/spaces/service/manage/';
+const pages = '/admin/';
 const connection = [];
 const warnings = [];
 const errors = [];
@@ -46,9 +46,16 @@ function onEvent(method, params) {
 }
 
 const describe = value => JSON.stringify(value);
-const route = page => origin.origin + projectRoute + page;
-const tool = 'airk_find_code';
-const args = { query: queries.symbols.find(row => row.id === 'function').name, response_mode: 'full' };
+// The requests that Invoke-IntegratedSuite.ps1 section 4.8 also sends with the CLI.
+// The first page is short enough to leave a page token.
+const { source, markdown } = queries.files;
+const reads = {
+  search: { paged: true, operation: { op: 'search',
+    input: { query: queries.symbols.find(row => row.id === 'function').name, limit: 1 } } },
+  lines: { paged: false, operation: { op: 'read',
+    input: { path: source.path, lines: { start: source.start, end: source.end } } } },
+  document: { paged: false, operation: { op: 'read', input: { path: markdown.path, phrase: markdown.phrase } } },
+};
 
 async function attach() {
   const info = await debugJson('/json/version');
@@ -56,9 +63,9 @@ async function attach() {
   const browser = cdpCall(await socket(info.webSocketDebuggerUrl, 'browser'), observation);
   const targets = await debugJson('/json/list');
   const matching = targets.filter(row => row.type === 'page' && URL.parse(row.url)?.origin === origin.origin &&
-    URL.parse(row.url).pathname.startsWith(projectRoute));
-  const target = matching.find(row => row.url === route('overview')) ?? matching[0];
-  assert.ok(target, 'Run airk open --page overview into this Edge profile first.');
+    URL.parse(row.url).pathname.startsWith(pages));
+  const target = matching[0];
+  assert.ok(target, 'Run airk open admin into this Edge profile first.');
   const call = await attachPageCdp(await socket(target.webSocketDebuggerUrl, 'page'), observation, browser, target, onEvent);
   await call('Runtime.enable');
   await call('Log.enable');
@@ -72,67 +79,30 @@ async function evaluate(expression) {
   return reply.result.value;
 }
 
-async function readI3(operation, request, project) {
-  const plane = project ? '/admin/api/v1/spaces/' + project + '/call/' : '/admin/api/v1/call/';
+async function evidence(request) {
   const packet = await evaluate('(async () => {' +
     ' if(location.origin !== ' + describe(origin.origin) + ') throw new Error("AIRK origin changed");' +
-    ' const reply=await fetch(' + describe(plane + operation) + ', {' +
+    ' const reply=await fetch("/admin/api/v1/call/evidence.read", {' +
     ' method:"POST", redirect:"error", credentials:"same-origin", headers:{"Content-Type":"application/json","X-AIRK-Request":"1"},' +
     ' body:' + describe(describe(request)) + ', signal:AbortSignal.timeout(25000) });' +
     ' return {status:reply.status,body:await reply.json()}; })()');
-  assert.equal(packet.status, 200, operation + ' HTTP status');
-  assert.equal(packet.body.ok, true, operation + ' I3 result');
-  return packet;
+  assert.equal(packet.status, 200, 'evidence.read HTTP status: ' + describe(packet.body.error ?? null));
+  assert.equal(packet.body.ok, true, 'evidence.read result');
+  return packet.body.result;
 }
 
-async function catalog(kind, projectId = null, revision = null) {
-  const request = { catalog_page: { request: {
-    kind, index_id: null, project_id: projectId, after: null, expected_catalog_revision: revision, limit: 32, max_bytes: 49152,
-  } } };
-  const page = (await readI3('catalog.page', request)).body.result.page;
-  assert.ok(!page.continuation, 'Catalog has additional pages. Use the dedicated fresh installation.');
-  return page;
-}
-
-async function scopeMunarium() {
-  const indexes = await catalog('indexes');
-  const match = indexes.items.filter(row => row.kind === 'index' && row.value.name === 'munarium');
-  assert.equal(match.length, 1, 'Expected one munarium index.');
-  const indexId = match[0].value.id;
-  assert.match(indexId, /^idx_[a-f0-9]{32}$/);
-  const projects = await catalog('projects');
-  assert.equal(projects.namespace, indexes.namespace);
-  assert.equal(projects.revision, indexes.revision);
-  const matches = projects.items.filter(row => row.kind === 'project' && row.value.name === 'munarium');
-  assert.equal(matches.length, 1, 'Expected one munarium index set.');
-  const projectId = matches[0].value.id;
-  assert.match(projectId, /^prj_[a-f0-9]{32}$/);
-  const members = await catalog('memberships', projectId, indexes.revision);
-  assert.equal(members.namespace, indexes.namespace);
-  assert.equal(members.revision, indexes.revision);
-  assert.deepEqual(members.items.map(row => [row.kind, row.value.project_id, row.value.index_id]),
-    [['membership', projectId, indexId]], 'The shared parity set must cover the same single index on every transport.');
-  const selection = {
-    namespace: indexes.namespace, expected_catalog_revision: indexes.revision,
-    index_ids: [indexId], project_ids: [projectId],
-  };
-  return { indexId, projectId, selection };
-}
-
-function readRequest(name, arguments_) {
-  return { tools_call: { tool: name, arguments: arguments_, selection: 'admin', response_mode: 'full', usage_client: 'unknown' } };
-}
-
-async function collectParity() {
-  const { indexId, projectId, selection } = await scopeMunarium();
-  const request = { selection, method: readRequest(tool, args) };
-  const i3 = await readI3('search.call', request, projectId);
-  console.log(describe({ index_id: indexId, project_id: projectId, tool, mcp_tool: 'find_code', arguments: args, request, i3 }));
+async function collectReads() {
+  const observed = {};
+  for (const [name, { paged, operation }] of Object.entries(reads)) {
+    const request = { base: { kind: 'named', name: 'folder:munarium' }, operation };
+    observed[name] = { paged, request, reply: await evidence(request) };
+  }
+  console.log(describe({ reads: observed }));
 }
 
 try {
   call = await attach();
-  await collectParity();
+  await collectReads();
   assert.deepEqual(errors, [], 'Admin console reported an error during read parity');
 } finally {
   for (const ws of connection) ws.close();

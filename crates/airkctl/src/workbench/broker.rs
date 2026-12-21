@@ -41,10 +41,8 @@ pub(crate) use super::window::GrantedScope;
 
 #[cfg(all(test, windows, debug_assertions, feature = "test-support"))]
 pub(crate) mod recording_fixture;
-mod terminal;
 #[cfg(all(test, windows))]
 mod tests;
-pub use terminal::TerminalWorkbenchOwner;
 
 const DEADLINE: Duration = Duration::from_secs(4);
 // Observation and reap allowance around the host's 10 s + 30 s delivery.
@@ -637,7 +635,7 @@ impl Broker {
         authorize(authority, owner, coordinates, deadline)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub(crate) fn take_recording_refusal(&mut self) -> Option<wire::Code> {
         self.recording_refusal.take()
     }

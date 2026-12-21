@@ -413,12 +413,15 @@ async fn each_refusal_reaches_the_owner_with_its_own_code() -> Result<()> {
         .await?
         .continuation
         .context("a second page")?;
-    let proof = json!({"proof":{
-        "version": 1,
-        "publication": "airk-r1:44444444444444444444444444444444:7:5555555555555555555555555555555555555555555555555555555555555555",
-        "sources": "55".repeat(32),
-        "started_unix_ms": 1, "completed_unix_ms": 2,
-    }});
+    // One entry of a finished refresh. No job of this service has the ID.
+    let refreshed = |n: usize| {
+        json!({
+            "index_id": fixture.indexes[n],
+            "job_id": "55".repeat(32),
+            "attempt": 1,
+            "publication": "airk-r1:44444444444444444444444444444444:7:5555555555555555555555555555555555555555555555555555555555555555",
+        })
+    };
     for (request, code) in [
         (
             json!({"base":{"kind":"named","name":"Nowhere"}}),
@@ -465,9 +468,19 @@ async fn each_refusal_reaches_the_owner_with_its_own_code() -> Result<()> {
             json!({"base":{"kind":"named","name":"folder:combined2"},"continuation":token}),
             "continuation_mismatch",
         ),
-        // Only a whole folder has a refresh of its own.
+        // A refresh covers whole folders. This group holds only a part.
         (
-            json!({"base":group(0),"refresh":proof}),
+            json!({"base":group(0),"refresh":[refreshed(0), refreshed(1)]}),
+            "invalid_arguments",
+        ),
+        // It names the folder that the read is about.
+        (
+            json!({"base":folder(2),"refresh":[refreshed(0)]}),
+            "invalid_arguments",
+        ),
+        // Its job must have run for that folder.
+        (
+            json!({"base":folder(2),"refresh":[refreshed(2)]}),
             "invalid_arguments",
         ),
         (

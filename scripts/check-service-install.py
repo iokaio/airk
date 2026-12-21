@@ -288,8 +288,22 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
     # the predecessor fixture needs to create a persistent catalog grant.
     project, selected = reviewed.reviewed_fixture(
         rpc, source, data, collection="install-lifetime", persistent_grant=cli is None)
-    job = user("--service-runtime-dir", control, "--service-project", project["binding"],
-                 "--root", project["root"], "--data-dir", project["data_root"], "--collection", project["collection"], "index")["job"]
+    if cli is not None:
+        def public(*arguments):
+            document = user("--service-runtime-dir", control, *arguments, "--in", selected["index_id"], "--json")
+            if (document.get("schema") != "airk.cli/1" or document.get("ok") is not True or "error" in document
+                    or document.get("command") != reads.public_command(arguments)
+                    or not isinstance(document.get("data"), dict) or not document["data"]):
+                raise RuntimeError("Public command did not answer with its data: " + json.dumps(document)[:4096])
+            return document["data"]
+        folder, = public("index", "refresh")["folders"]
+        if folder["index_id"] != selected["index_id"]:
+            raise RuntimeError("Index refresh queued another folder")
+        job = folder["job"]
+    else:
+        # A pre-split runtime runs its own binary, so it keeps that binary's command.
+        job = user("--service-runtime-dir", control, "--service-project", project["binding"],
+                   "--root", project["root"], "--data-dir", project["data_root"], "--collection", project["collection"], "index")["job"]
     deadline = time.monotonic() + 180
     while True:
         observed = rpc({"job": {"id": job["id"]}})["job"]
@@ -358,14 +372,13 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
             # no source. The protected local CLI read supplies the evidence.
             require_agent_read_refusal("MCP", envelope)
             refused = AGENT_READ_REFUSAL
-            source_read = user("--service-runtime-dir", control, "read-document", "sentinel.md",
-                               "--index", selected["index_id"], "--output", "json")
-            proof["responses"].append({"transport":"cli","result":source_read}); retain()
+            body = public("read", "sentinel.md")
+            proof["responses"].append({"transport":"cli","result":body}); retain()
         else:
-            refused, source_read = None, envelope
-        if source_read.get("isError") is True:
-            raise RuntimeError("The sentinel source read failed")
-        body = json.loads(source_read["content"][0]["text"])
+            refused = None
+            if envelope.get("isError") is True:
+                raise RuntimeError("The sentinel source read failed")
+            body = json.loads(envelope["content"][0]["text"])
         original = (source / "sentinel.md").read_bytes()
         if (body.get("schema") != "airk.agent.document/2" or body.get("path") != "sentinel.md"
                 or not any(original.decode().strip() in (row.get("text") or "") for row in body.get("locations") or [])):

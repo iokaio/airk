@@ -351,7 +351,7 @@ def verify_split_image(name, install, pair, health):
                                   "version": pair["version"], "verification_basis": "trusted_distribution"}, policy
     assert policy["executable_sha256"] == pair["airk_sha256"], policy
 
-    cli = json.loads(docker("exec", name, "airk", "version", "--output", "json").stdout)
+    cli = clients.public_data(docker("exec", name, "airk", "version", "--json"), "version")
     assert cli["schema"] == "airkctl-version/1" and cli["version"] == pair["version"], cli
     assert cli["i1_protocol"] == pair["i1_protocol"] and cli["i2_contract"] == pair["i2_contract"], cli
     assert cli["executable_sha256"] == pair["airkctl_sha256"], cli
@@ -396,11 +396,9 @@ def report_container_failure(name, token, control=None, projects=()):
     diagnostic_tail("Container log tail", token, "logs", "--tail", "24", identity)
     if control is None:
         return
-    service = ("exec", identity, "airk", "service")
-    diagnostic_tail("AIRK service log tail", token, *service, "logs", "--runtime-dir",
-                    control, "--limit", "24", "--format", "text")
-    diagnostic_tail("AIRK service status", token, *service, "status", "--runtime-dir",
-                    control, "--output", "json")
+    service = ("exec", identity, "airk", "--service-runtime-dir", control, "service")
+    diagnostic_tail("AIRK service log tail", token, *service, "logs", "--limit", "24")
+    diagnostic_tail("AIRK service status", token, *service, "status", "--json")
     rpc = ("exec", "-i", identity, "airk", "service", "rpc", "--runtime-dir", control, "--stdin")
     diagnostic_tail("AIRK resource admission", token, *rpc, input=json.dumps("resources"))
     if projects:
@@ -616,18 +614,27 @@ finally:
         assert len(errors) <= 65_536 and process.returncode == 0, "Owned container HTTP test client failed"
 
 
+def owner_control(name, control, method, deadline):
+    """One native request on the same-user owner pipe of the service in this container."""
+    command = ["docker", "exec", "-i", name, "airk", "--service-runtime-dir", control, "session"]
+    with clients.framed_session(command, deadline=deadline) as (exchange, _, _):
+        reply = exchange({"control": {"method": method}})
+    assert reply["status"] == "control", reply
+    return reply["response"]
+
+
 def named_read_selector(scope, tool):
     # Discovery names a set in its arguments. A direct index selection has
     # whole-index authority with no membership in that set.
     if tool == "airk_query_scope":
-        return "--set", "index_set_ids", scope["selection"]["project_ids"]
-    return "--index", "index_ids", scope["selection"]["index_ids"]
+        return "index_set_ids", scope["selection"]["project_ids"]
+    return "index_ids", scope["selection"]["index_ids"]
 
 
 def named_read_arguments(scope, tool, arguments):
     if not scope.get("open_read"):
         return arguments
-    _, key, identifiers = named_read_selector(scope, tool)
+    key, identifiers = named_read_selector(scope, tool)
     return {**arguments, key: identifiers}
 
 
@@ -698,16 +705,18 @@ def main():
                "--tmpfs", "/tmp", "--mount", f"type=bind,source={fixtures},target=/workspaces,readonly",
                "--mount", f"type=volume,source={volume},target=/data", args.image)
 
-    def command(collection, *command_args, check=True, timeout=60):
-        selectors = ()
-        if command_args[:2] == ("tools", "call"):
-            flag, _, identifiers = named_read_selector(scopes[collection], command_args[2])
-            selectors = (flag, identifiers[0])
-        exact = ("exec", name, "airk", "--service-runtime-dir", control, *command_args, *selectors)
+    def command(*command_args, check=True, timeout=60):
+        """One public command: its airk.cli/1 line is in the result."""
+        exact = ("exec", name, "airk", "--service-runtime-dir", control, *command_args, "--json")
         record = {"transport": "cli", "input": exact}; records.append(record)
         response = docker(*exact, check=check, timeout=timeout)
         record.update({"stdout": response.stdout, "stderr": response.stderr, "exit_code": response.returncode})
         return response
+
+    def owner(method, deadline):
+        record = {"transport": "owner_pipe", "input": method}; records.append(record)
+        record["reply"] = owner_control(name, control, method, deadline)
+        return record["reply"]
 
     def rpc(method, deadline=None):
         def invoke(exact, until):
@@ -750,16 +759,17 @@ def main():
 
     def tool(collection, name, arguments=None, deadline=None, allow_error=False):
         deadline = min(deadline if deadline is not None else float("inf"), time.monotonic() + 60)
-        exact = ("tools", "call", name, "--args", json.dumps(arguments or {"response_mode": "full"}))
+        key, identifiers = named_read_selector(scopes[collection], name)
+        request = {"tools_call": {"tool": name, "arguments": arguments or {"response_mode": "full"},
+                                  "selection": {"open": {"index_ids": [], "index_set_ids": [], key: identifiers}},
+                                  "response_mode": "full", "usage_client": "unknown"}}
         def read(until):
-            result = command(collection, *exact, check=False, timeout=clients.remaining(until, 60))
-            assert result.returncode in (0, 1), f"Container read process failed: exit {result.returncode}"
-            envelope = json.loads(result.stdout)
+            response = owner(request, until)
+            assert response["status"] == "tool_result", response
+            envelope = response["result"]
             assert (
-                result.returncode == 0
-                or (allow_error and envelope.get("isError") is True)
-                or clients.read_retry_delay(envelope) is not None
-            ), f"Container read failed without typed rejection for {collection}/{name} (exit {result.returncode}): {json.dumps(envelope)}"
+                envelope.get("isError") is not True or allow_error or clients.read_retry_delay(envelope) is not None
+            ), f"Container read failed without typed rejection for {collection}/{name}: {json.dumps(envelope)}"
             return envelope
         if allow_error:
             envelope = read(deadline)  # Deliberate negative probe executes exactly once.
@@ -801,11 +811,9 @@ def main():
         install = json.loads(docker("exec", name, "/usr/lib/airk/airksvc", "__airk_role", "setup-interim", "runtime", "location").stdout)["install_dir"]
         for collection in ("project-a", "project-b"):
             scopes[collection] = reviewed_fixture(rpc, collection, open_read=True)
-            binding = scopes[collection]["registration"]["binding"]
-            accepted_command = ("exec", name, "airk", "--service-runtime-dir", control, "--service-project", binding, "index")
-            indexed = docker(*accepted_command)
-            records.append({"transport": "administrative_cli", "input": accepted_command, "stdout": indexed.stdout, "stderr": indexed.stderr})
-            accepted = json.loads(indexed.stdout)
+            index_id, = scopes[collection]["selection"]["index_ids"]
+            accepted, = clients.public_data(command("index", "refresh", "--in", index_id), "index refresh")["folders"]
+            assert accepted["index_id"] == index_id, accepted
             wait_job(control, accepted)
             print(f"Indexed isolated collection {collection}.", flush=True)
             wait_index_ready(collection)
@@ -830,7 +838,12 @@ def main():
                             assert not relative.is_absolute() and ".." not in relative.parts
                             original = fixtures / collection / relative
                             assert citation["content_hash"] == hashlib.sha256(original.read_bytes()).hexdigest(), citation
-            catalog = json.loads(command(collection, "tools", "list", "--output", "json").stdout)["tools"]
+            index_id, = scope["selection"]["index_ids"]
+            found = clients.public_data(command("search", "authenticate", "--in", index_id), "search")
+            assert any(row["path"] == "auth.py" for row in found["results"]) is (collection == "project-a"), found
+            assert [row["index_id"] for row in found["members"]] == [index_id], found
+            catalog = json.loads(owner({"tools_catalog": {"detail": {"list": {"schemas": True}}}},
+                                       time.monotonic() + 60)["document"])["tools"]
             cli_read = lambda name, args: tool(collection, name, args, allow_error=name == "airk_read_file")
             connection = open_container_endpoint(name, control, records)
             helper_spec = importlib.util.spec_from_file_location("container_http_identity", Path(__file__).with_name("http_fixture.py"))
@@ -879,8 +892,8 @@ def main():
         assert published_status("project-a")["files"] == 2
         # Retired direct-store deletion cannot remove either service-owned collection.
         retired_command = ("collections", "remove", "project-b")
-        refused = command("project-a", *retired_command, "--output", "json", check=False)
-        assert refused.returncode == 5 and json.loads(refused.stderr)["code"] == "not_yet_served"
+        refused = command(*retired_command, check=False)
+        clients.public_refusal(refused, "airk", "usage", exit=2)
         assert (fixtures / "project-b/README.md").is_file()
         assert published_status("project-b")["files"] > 0
         assert published_status("project-a")["files"] == 2

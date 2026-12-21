@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Shipped command parsing and MCP schemas share discovery continuation semantics.
-use anyhow::{Context, Result, ensure};
+//! A discovery cursor resumes the exact next item on every compact page.
+use anyhow::Result;
 use serde_json::{Value, json};
 use std::fs;
 mod common;
 
 #[test]
-fn cli_and_mcp_resume_the_same_compact_outline_and_fact_pages() -> Result<()> {
+fn compact_file_outline_and_fact_pages_resume_at_their_cursor() -> Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     fs::write(
@@ -17,22 +17,10 @@ fn cli_and_mcp_resume_the_same_compact_outline_and_fact_pages() -> Result<()> {
         root.path().join("other.txt"),
         "Original discovery fixture.\n",
     )?;
-    let _service = common::Service::reviewed(root.path(), state.path(), "default");
-    let cli = |arguments: &[&str]| -> Result<Value> {
-        common::call(root.path(), state.path(), "default", arguments)
-    };
-    let tool = |name: &str, arguments: Value| -> Result<Value> {
-        let encoded = serde_json::to_string(&arguments)?;
-        let envelope = cli(&["tools", "call", name, "--args", &encoded])?;
-        ensure!(envelope["isError"] != true, "{envelope}");
-        Ok(serde_json::from_str(
-            envelope["content"][0]["text"]
-                .as_str()
-                .context("tool content")?,
-        )?)
-    };
-    cli(&["index"])?;
-    let first = cli(&["files", "--limit", "1"])?;
+    let service = common::Service::reviewed(root.path(), state.path(), "default");
+    service.index()?;
+    let tool = |name: &str, arguments: Value| service.read_tool(name, arguments);
+    let first = tool("airk_list_files", json!({"limit":1}))?;
     let next = tool(
         "airk_list_files",
         json!({"limit":1,"cursor":first["cursor"]}),
@@ -41,7 +29,10 @@ fn cli_and_mcp_resume_the_same_compact_outline_and_fact_pages() -> Result<()> {
     assert_eq!(next["paths"], json!(["other.txt"]));
     assert_eq!(next["truncated"], false);
 
-    let first = cli(&["outline", "many.rs", "--compact", "--limit", "1"])?;
+    let first = tool(
+        "airk_outline",
+        json!({"path":"many.rs","compact":true,"limit":1}),
+    )?;
     let next = tool(
         "airk_outline",
         json!({"path":"many.rs","compact":true,"limit":1,"cursor":first["cursor"]}),
@@ -50,18 +41,7 @@ fn cli_and_mcp_resume_the_same_compact_outline_and_fact_pages() -> Result<()> {
     assert_eq!(next["items"][0]["name"], "beta");
     assert!(next.get("facts").is_none());
     assert_eq!(next["truncated"], false);
-    let direct = cli(&[
-        "outline",
-        "many.rs",
-        "--compact",
-        "--limit",
-        "1",
-        "--cursor",
-        first["cursor"].as_str().context("outline cursor")?,
-    ])?;
-    assert_eq!(next["items"], direct["items"]);
-
-    let first = cli(&["code-facts", "--kind", "definition", "--limit", "1"])?;
+    let first = tool("airk_code_facts", json!({"kind":"definition","limit":1}))?;
     let next = tool(
         "airk_code_facts",
         json!({"kind":"definition","limit":1,"cursor":first["cursor"]}),
@@ -69,9 +49,5 @@ fn cli_and_mcp_resume_the_same_compact_outline_and_fact_pages() -> Result<()> {
     assert_eq!(first["items"][0]["name"], "alpha");
     assert_eq!(next["items"][0]["name"], "beta");
     assert_eq!(next["truncated"], false);
-    let schema = cli(&["tools", "help", "airk_outline", "--output", "json"])?;
-    // The public help schema exposes the additive inputs used above.
-    let schema_text = serde_json::to_string(&schema)?;
-    assert!(schema_text.contains("compact") && schema_text.contains("cursor"));
     Ok(())
 }

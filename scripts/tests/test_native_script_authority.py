@@ -86,7 +86,6 @@ class NativeScriptAuthorityTests(unittest.TestCase):
                         ('usage', 'configure', '--mode', 'disabled'), ('usage', 'clear')]:
             self.assertEqual(usage.usage_arguments(fixture, 'p', command), expected)
         fixture.arguments.assert_not_called()
-        self.assertEqual(storage.owner_arguments(fixture, 'p'), expected)
         with self.assertRaisesRegex(AssertionError, 'Unsupported'):
             usage.usage_arguments(fixture, 'p', ('runtime', 'uninstall'))
         self.assertEqual(registration['binding'], 'exact-binding')
@@ -96,24 +95,29 @@ class NativeScriptAuthorityTests(unittest.TestCase):
         fixture.management_arguments = Mock(return_value=["exact-owner"])
         fixture.arguments = Mock(return_value=["--catalog-session", "original-grant"])
         fixture.run = Mock(return_value=SimpleNamespace(stdout='{"native":true}'))
+        fixture.projects = {"registered": {"binding": "exact-binding"}}
+        fixture.owner_control = Mock(return_value={"status": "usage_document", "document": {"native": True}})
         for topology in ("split_pair", "single_image"):
             fixture.compatibility = {"topology": topology}
             for view in ("quota_policy", "quota_status", "extraction_policy", "roots", "scan_limits"):
                 with self.subTest(topology=topology, view=view):
                     self.assertEqual(fixture.project_setting("registered", view), {"native": True})
                     if topology == "split_pair":
-                        expected = ("exact-owner", "settings", "project", view)
-                    elif view in ("quota_policy", "quota_status"):
+                        fixture.owner_control.assert_called_with({"usage_document": {
+                            "project": "exact-binding", "read": {"settings": {"view": view}}}})
+                        fixture.run.assert_not_called()
+                        continue
+                    if view in ("quota_policy", "quota_status"):
                         expected = ("exact-owner", "settings", view)
                     else:
                         expected = ("--catalog-session", "original-grant", "settings", view)
                     self.assertEqual(fixture.run.call_args.args, expected)
         self.assertEqual(fixture.arguments.call_count, 3)
-        self.assertEqual(fixture.management_arguments.call_count, 7)
+        self.assertEqual(fixture.management_arguments.call_count, 2)
         for view in ("vector_selection", "vector_status", "unknown_future_view"):
             with self.subTest(view=view), self.assertRaisesRegex(AssertionError, "Unsupported"):
                 fixture.project_setting("registered", view)
-        self.assertEqual(fixture.run.call_count, 10)
+        self.assertEqual(fixture.run.call_count, 5)
 
     def test_replacement_requires_new_owned_storage_and_native_index_grant(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -146,46 +150,22 @@ class NativeScriptAuthorityTests(unittest.TestCase):
                     storage.replacement_registration(fixture, 'p', owner, candidate)
             fixture.register.assert_not_called(); self.assertEqual(marker.read_bytes(), b'unknown')
 
-    def test_removed_grant_requires_exact_permanent_unsubmitted_scope_refusal(self):
-        selected = {'expected_catalog_revision': 4, 'grant_id': 'original-grant', 'index_id': 'original-index'}
-        body = {'error': {'code': 'scoped_connection_unavailable', 'query_submitted': False, 'retryable': False},
-                'requested_scope': {'confirmed': False, 'selection': {**selected, 'expected_catalog_revision': 5}}}
-        def response(value):
-            return SimpleNamespace(returncode=1, stdout=json.dumps({'isError': True,
-                'content': [{'type': 'text', 'text': json.dumps(value)}], 'structuredContent': value}))
-        storage.assert_removed_selection(response(body), selected)
-        for mutate in [lambda v: v['error'].update(retryable=True), lambda v: v['error'].update(query_submitted=True),
-                       lambda v: v['requested_scope']['selection'].update(grant_id='foreign'),
-                       lambda v: v['requested_scope']['selection'].update(expected_catalog_revision=3)]:
-            changed = copy.deepcopy(body); mutate(changed)
-            with self.assertRaises(AssertionError):
-                storage.assert_removed_selection(response(changed), selected)
-
-    def test_retired_named_index_requires_tombstone_and_native_unknown_scope(self):
+    def test_a_removed_folder_needs_its_tombstone_and_a_public_unknown_scope(self):
         index = "idx_" + "1" * 32
         retirement = {"index_id": index, "evidence": {"index": {"tombstone": True}}}
-        error = {"code": "scope_name_unknown", "retryable": False,
-                 "native": {"status": "failure", "code": "scope_name_unknown"}}
-        result = SimpleNamespace(returncode=1, stdout="", stderr=json.dumps(error))
-        storage.assert_removed_named_index(result, index, retirement)
-        for code in ("registry_busy", "invalid_input", "tool_failed"):
-            with self.subTest(code=code), self.assertRaises(AssertionError):
-                storage.assert_removed_named_index(
-                    SimpleNamespace(returncode=1, stdout="", stderr=json.dumps({**error, "code": code})),
-                    index, retirement)
+        def reply(code="scope_name_unknown", retryable=False, command="search", exit=1, **extra):
+            return SimpleNamespace(returncode=exit, stderr="", stdout=json.dumps({
+                "schema": "airk.cli/1", "ok": False, "command": command,
+                "error": {"code": code, "retryable": retryable, "message": "Unknown."}, **extra}))
+        storage.assert_removed_index(reply(), index, retirement)
+        for changed in (reply("registry_busy"), reply("invalid_input"), reply(retryable=True), reply(data={"results": []}),
+                        reply(command="read"), reply(exit=2)):
+            with self.subTest(document=changed.stdout), self.assertRaises(AssertionError):
+                storage.assert_removed_index(changed, index, retirement)
         with self.assertRaises(AssertionError):
-            storage.assert_removed_named_index(result, "idx_" + "2" * 32, retirement)
-
-    def test_actual_cli_tombstone_preflight_refusal_requires_exact_native_retirement(self):
-        selected = {'namespace':'native-namespace','index_id':'original-index'}
-        retirement = {'status':'catalog_index_retirement_evidence','index_id':'original-index',
-                      'evidence':{'index':{'tombstone':True},'catalog_clock':{'namespace':'native-namespace'}}}
-        response = SimpleNamespace(returncode=1,stdout='',stderr='Error: selected catalog index metadata is not ready\n')
-        storage.assert_removed_selection(response,selected,retirement)
-        with self.assertRaises(AssertionError): storage.assert_removed_selection(response,selected)
-        for error in ['Error: broker_busy','Error: service_unavailable','Error: selected catalog index is unknown']:
-            with self.assertRaises(AssertionError):
-                storage.assert_removed_selection(SimpleNamespace(returncode=1,stdout='',stderr=error),selected,retirement)
+            storage.assert_removed_index(reply(), "idx_" + "2" * 32, retirement)
+        with self.assertRaises(AssertionError):
+            storage.assert_removed_index(reply(), index, {**retirement, "evidence": {"index": {"tombstone": False}}})
 
 
 if __name__ == '__main__':

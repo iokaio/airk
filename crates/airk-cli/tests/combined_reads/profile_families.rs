@@ -3,32 +3,6 @@
 use super::open_read_support::{open_arguments, open_pipe};
 use super::*;
 
-const MAX_HELPER_OUTPUT_BYTES: usize = 1 << 20;
-
-fn cli_json(label: &str, output: std::process::Output) -> Result<Value> {
-    ensure!(
-        output.stdout.len() <= MAX_HELPER_OUTPUT_BYTES
-            && output.stderr.len() <= MAX_HELPER_OUTPUT_BYTES,
-        "{label} output exceeds fixture bound: stdout={} stderr={}",
-        output.stdout.len(),
-        output.stderr.len()
-    );
-    let diagnostics = || {
-        format!(
-            "{label}: status={}; complete bounded stdout: {}; complete bounded stderr: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        )
-    };
-    ensure!(
-        output.status.success() && output.stderr.is_empty(),
-        "{}",
-        diagnostics()
-    );
-    serde_json::from_slice(&output.stdout).with_context(diagnostics)
-}
-
 fn rpc_result<'a>(wire: &'a Value, label: &str) -> Result<&'a Value> {
     airk_core::index_catalog::encoded_size(wire, 3 * airk_core::MAX_RESPONSE_BYTES + 8192)?;
     ensure!(
@@ -112,32 +86,34 @@ fn assert_family_report(result: &Value, label: &str) -> Result<()> {
     Ok(())
 }
 
-async fn cli_catalog(f: &Fixture) -> Result<Value> {
-    let mut command = Ctl::new();
-    command
-        .window(f.session_window().await?)
-        .arg("--service-runtime-dir")
-        .arg(&f.control)
-        .args(["tools", "list", "--output", "json"]);
-    let output = tokio::task::spawn_blocking(move || read_retry::output(&mut command)).await??;
-    cli_json("native CLI catalog", output)
-}
 #[tokio::test]
-async fn opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_catalog_parity()
--> Result<()> {
+async fn opted_file_family_report_keeps_its_full_native_result_and_input_catalog() -> Result<()> {
     let mut f = Fixture::new(true)?;
     f.session.project_ids = f.projects.clone();
     let _service = f.start().await?;
     let expected_schema = airk_core::native_reads::file_info_profile_families_schema();
-    let catalogue = cli_catalog(&f).await?;
-    let cli_info = catalogue["tools"]
+    let catalog = crate::common::registry::request(
+        &f.control,
+        ControlMethod::ToolsCatalog {
+            detail: airk_core::service::ToolsCatalogDetail::List { schemas: true },
+        },
+    )
+    .await?;
+    let ControlResponse::ToolsCatalog { document } = catalog else {
+        anyhow::bail!(
+            "native catalog refused: {}",
+            serde_json::to_string(&catalog)?
+        );
+    };
+    let document: Value = serde_json::from_str(&document)?;
+    let info = document["tools"]
         .as_array()
-        .context("CLI tool catalog absent")?
+        .context("native tool catalog absent")?
         .iter()
         .find(|tool| tool["name"] == "file_info")
-        .context("CLI FileInfo absent")?;
+        .context("native FileInfo absent")?;
     assert_eq!(
-        cli_info["inputSchema"]["properties"]["include_profile_families"],
+        info["inputSchema"]["properties"]["include_profile_families"],
         expected_schema
     );
     assert_eq!(
@@ -153,7 +129,7 @@ async fn opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_ca
             let mut mcp = McpSession::start(&f)?;
             let catalog = mcp.request(2, "tools/list", json!({}))?;
             let catalog = rpc_result(&catalog, "MCP tool catalog")?;
-            // FileInfo is a CLI operation only (27 November 2026): MCP does
+            // FileInfo is native only (27 November 2026): MCP does
             // not list it, and refuses it below.
             assert!(
                 !catalog["tools"]
@@ -168,17 +144,14 @@ async fn opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_ca
                 arguments["reply_detail"] = json!(detail);
             }
             let native = native_read(backend.as_ref(), "airk_file_info", &arguments).await?;
-            let cli = f.cli("airk_file_info", &arguments).await?;
             let open = open_arguments(&arguments)?;
             let _refused = mcp.call(3, "file_info", open.clone())?;
             let native = positive_body(&native, f.indexes[0], "opted native")?;
-            let cli = positive_body(&cli, f.indexes[0], "opted CLI")?;
             let piped = single_index_body(
                 &open_pipe(&f, "file_info", &open).await?,
                 f.indexes[0],
                 "opted open pipe",
             )?;
-            assert_parity("complete opted file-info CLI result", &native, &cli)?;
             assert_family_report(&piped, "opted open pipe")?;
             let member = native["members"]
                 .as_array()
@@ -267,21 +240,15 @@ async fn opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_ca
         f.indexes[0],
         "native conditional",
     )?;
-    let cli = positive_body(
-        &f.cli("airk_file_info", &conditional).await?,
-        f.indexes[0],
-        "CLI conditional",
-    )?;
     let mut open = open_arguments(&conditional)?;
     let _refused = conditional_mcp.call(3, "file_info", open.clone())?;
-    // FileInfo is CLI-only (27 November 2026): the open pipe is the
+    // FileInfo is native only (27 November 2026): the open pipe is the
     // service path MCP used to reach.
     let wire = single_index_body(
         &open_pipe(&f, "file_info", &open).await?,
         f.indexes[0],
         "conditional MCP",
     )?;
-    assert_parity("opt-in conditional CLI representation", &native, &cli)?;
     assert_parity(
         "opt-in conditional MCP representation",
         &single_index_body(
@@ -315,20 +282,14 @@ async fn opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_ca
         f.indexes[0],
         "native conditional",
     )?;
-    let cli = positive_body(
-        &f.cli("airk_file_info", &conditional).await?,
-        f.indexes[0],
-        "CLI conditional",
-    )?;
     let _refused = conditional_mcp.call(4, "file_info", open.clone())?;
-    // FileInfo is CLI-only (27 November 2026): the open pipe is the
+    // FileInfo is native only (27 November 2026): the open pipe is the
     // service path MCP used to reach.
     let wire = single_index_body(
         &open_pipe(&f, "file_info", &open).await?,
         f.indexes[0],
         "conditional MCP",
     )?;
-    assert_parity("unchanged conditional CLI representation", &native, &cli)?;
     assert_parity(
         "unchanged conditional MCP representation",
         &single_index_body(
@@ -363,21 +324,15 @@ async fn opted_file_family_report_keeps_full_native_cli_console_mcp_and_input_ca
         f.indexes[2],
         "native full_args",
     )?;
-    let cli = positive_body(
-        &f.cli("airk_file_info", &full_args).await?,
-        f.indexes[2],
-        "CLI full_args",
-    )?;
     let open = open_arguments(&full_args)?;
     let _refused = mcp.call(3, "file_info", open.clone())?;
-    // FileInfo is CLI-only (27 November 2026): the open pipe is the
+    // FileInfo is native only (27 November 2026): the open pipe is the
     // service path MCP used to reach.
     let wire = single_index_body(
         &open_pipe(&f, "file_info", &open).await?,
         f.indexes[2],
         "known policy MCP",
     )?;
-    assert_parity("known collection policy CLI FileInfo", &native, &cli)?;
     assert_parity(
         "known collection policy MCP FileInfo",
         &single_index_body(

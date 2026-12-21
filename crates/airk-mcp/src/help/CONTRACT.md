@@ -12,16 +12,16 @@ Loopback MCP Help prefers the same advertised public schemas and retains its
 existing local catalog for additional guidance. Other explicit catalogs
 remain authoritative for their callers.
 
-The top-level `airk help` command reads release guides and the topic catalog
-through the unselected native Help call when no scope selector is given. The
-current folder grants no scope, even inside an indexed project or an I2 window.
-An explicit selector requires admission before the guide lookup. A selector
-that cannot be admitted returns a typed refusal. The CLI names the selection
-and explains how to retry without it. Browser Admin, Workbench Management and
+The top-level `airk help` command reads the same generated content from its own
+binary. It needs no service, no network and no scope, and takes no scope
+option. Its words name a guide, a command or a generated topic, in that order;
+other words are a question. `airk_core::help_search` owns the ranking of a
+question for this command and for the native Help tool, and the browser receives
+its word lists with the generated content. Browser Admin, Workbench Management and
 loopback MCP can read the same release guides with no project. Loopback MCP
 ignores connection scope and MCP roots for Help. Explicit index, index-set and
 workspace selectors use the same catalog admission and typed scope refusals
-as the CLI open-read path. A selected index never adds project content to a
+as any other open read. A selected index never adds project content to a
 release guide.
 
 ## Shared content contract
@@ -127,7 +127,7 @@ This amendment is for WB-4-HELP review. The [Help plan](../../../../docs/campaig
 lists the proposed guides and skills, the surface owners that supply coverage
 inputs, and the acceptance evidence. The
 [Workbench decisions](../../../../docs/campaigns/workbench-v2/decisions.md) govern
-shipping behavior, including terminal chat and the executable rename.
+shipping behavior, including the executable rename.
 
 ### Release guides and citations
 
@@ -160,7 +160,7 @@ shipping behavior, including terminal chat and the executable rename.
   exact section citations across the service, VSIX and static Help.
 - Every released Workbench screen, operation and public command path has a
   task guide with a working route or selector. This includes contextual
-  controls, CLI equivalents, terminal chat, and all advertised MCP
+  controls, CLI equivalents and all advertised MCP
   functions. The actual parser and operation catalogs supply exact
   reference text. Make the independent roster comparison a required
   repository and package build check using the invocation in the Help
@@ -256,18 +256,15 @@ checks.
 
 Browser Admin submits an authenticated, unselected `search.call` for
 `airk_help`. VS Code Management Help submits the same tool and arguments
-through the verified I2 session without a Window scope. The contemporary CLI
-uses `airk tools call airk_help`. The executable rename keeps this
-operation and moves general commands to the top-level client tree.
+through the verified I2 session without a Window scope. The CLI has no tool
+call: `airk help` reads the bundled content.
 
 These adapters retain the complete native result and display its version,
 selector, continuation and any refusal. The VSIX supplies the sole packaged
 Help manifest to the standalone editor panel so guides are readable before
 native execution or a project is available. The browser and stand-alone editor share a Help reader with native question
 search and an explicitly labeled installed-guide filter. The editor can read
-its bundled release before native execution or project setup. The console
-Help command submits the same unselected question and opens a guide by the
-number assigned to its ranked result. The reader uses topic identities
+its bundled release before native execution or project setup. The reader uses topic identities
 internally, displays the release and bounded continuation, and renders only
 guidance and recovery actions. Exact topic, tool and command selectors remain
 available through native interfaces. The separate Help chat qualification

@@ -239,9 +239,7 @@ An isolated Code profile is not a new OS user.
 Checkpointed upgrades preserve canonical state, original requests and source
 bytes. Old multi-process adapters disclose committed-store/verified-exit
 boundaries rather than pretending old runtimes implemented the new protocol.
-The explicit `check-runtime-upgrade.py --semantic-old` branch additionally
-requests real predecessor model/vector work and identity preservation; default
-coverage remains lexical. Mac native graceful exit does not provide Windows
+Mac native graceful exit does not provide Windows
 HANDLE/Linux pidfd census or global all-process proof. For automatic removal of
 authenticated obsolete process images, the installer retains a read-only Mach
 task-name right, obtains its native audit token and uses the kernel's atomic
@@ -253,7 +251,7 @@ Service Management. A stalled owner produces
 `macos_atomic_process_stop_unavailable`; it is not silently declared stopped.
 The first failed graceful attempt remains bounded diagnostic evidence in the
 upgrade journal even if a later exact-image hard stop succeeds. No unexecuted
-branch is recorded as a successful semantic or Mac upgrade.
+branch is recorded as a successful Mac upgrade.
 
 Review index setup, scope selection and index sets in Management. Workbench
 editor activation, compatible AIRK host handoff,

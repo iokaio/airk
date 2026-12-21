@@ -672,7 +672,7 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced", cli=
         modes["four_https_clients" if service.single_image else "four_processes"] = {**stats(parallel), "attempts": parallel}
         measurement.update(publication=publications.pop(),
                 source_hashes={case["expected"]: case["source_sha256"] for case in cases},
-                modes=modes, usage=json.loads(service.run(*service.management_arguments("qualification"), "usage", "report").stdout)["report"],
+                modes=modes, usage=service.usage_document("qualification", {"report": {"days": 30, "format": "json"}})["report"],
                 complete=all(row["status"] == "ok" for row in measurement["attempts"]))
         return measurement
 

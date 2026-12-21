@@ -23,6 +23,37 @@ fn scoped_metadata_view(
     })
 }
 
+/// Let a read that follows a finished refresh start when the service has told
+/// this worker about it, so that the reply can date the folder by it. The wait
+/// comes before admission and holds nothing. It ends after 3 seconds, at half
+/// of the time left for the read, and when the caller goes away. The read then
+/// runs as it is and says what it knows.
+async fn until_refresh_known(
+    known: impl Fn() -> bool,
+    deadline: std::time::Instant,
+    canceled: Option<&tokio_util::sync::CancellationToken>,
+) {
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    let end = tokio::time::Instant::now() + LIMIT.min(left / 2);
+    while !known() {
+        let now = tokio::time::Instant::now();
+        if now >= end {
+            return;
+        }
+        tokio::select! {
+            () = tokio::time::sleep_until(end.min(now + PAUSE)) => {}
+            () = async {
+                match canceled {
+                    Some(canceled) => canceled.cancelled().await,
+                    None => std::future::pending().await,
+                }
+            } => return,
+        }
+    }
+}
+
 /// Listing/help require neither a collection nor a source scan.
 pub fn tools() -> Vec<Tool> {
     crate::tool_catalog::native_tools()
@@ -257,6 +288,22 @@ impl LocalTools {
             if !scoped {
                 return Err(airk_core::scoped_reads::ScopeReadRefused.into());
             }
+            let deadline = context
+                .as_ref()
+                .map_or(native_deadline, |context| context.deadline());
+            if let Some(refresh) = &member.refresh {
+                let job = refresh.job_id;
+                until_refresh_known(
+                    || match self.kernel.scoped_read_fingerprint() {
+                        Ok(_) => self.kernel.knows_refresh(job),
+                        // Access is lost. The read itself says so.
+                        Err(_) => true,
+                    },
+                    deadline,
+                    context.as_ref().map(|context| context.cancellation()),
+                )
+                .await;
+            }
             let permit = self
                 .admission
                 .admit_read(true, context.as_ref())
@@ -265,9 +312,6 @@ impl LocalTools {
                     self.kernel
                         .observe_scoped_error(anyhow::anyhow!("native read admission unavailable"))
                 })?;
-            let deadline = context
-                .as_ref()
-                .map_or(native_deadline, |context| context.deadline());
             let kernel = self.kernel.clone();
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
@@ -674,6 +718,76 @@ mod rebuild_parity_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How often the wait asked, and how long it took.
+    async fn waited(
+        known_after: usize,
+        time: std::time::Duration,
+        canceled: Option<&tokio_util::sync::CancellationToken>,
+    ) -> (usize, std::time::Duration) {
+        let asked = std::cell::Cell::new(0);
+        let start = tokio::time::Instant::now();
+        let known = || {
+            asked.set(asked.get() + 1);
+            asked.get() > known_after
+        };
+        until_refresh_known(known, std::time::Instant::now() + time, canceled).await;
+        (asked.get(), start.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_after_a_refresh_waits_only_until_the_worker_knows_it() {
+        use std::time::Duration;
+        let minute = Duration::from_secs(60);
+        assert_eq!(waited(0, minute, None).await, (1, Duration::ZERO));
+        assert_eq!(
+            waited(2, minute, None).await,
+            (3, Duration::from_millis(100))
+        );
+        // No sample arrives: the read runs with most of its time left.
+        assert_eq!(
+            waited(usize::MAX, minute, None).await.1,
+            Duration::from_secs(3)
+        );
+        assert!(waited(usize::MAX, Duration::from_secs(2), None).await.1 <= Duration::from_secs(1));
+        assert_eq!(
+            waited(usize::MAX, Duration::ZERO, None).await.1,
+            Duration::ZERO
+        );
+        // Less than one pause is left: the wait ends with its allowance.
+        let short = waited(usize::MAX, Duration::from_millis(20), None).await;
+        assert!(short.1 <= Duration::from_millis(10), "{short:?}");
+        let rest = waited(usize::MAX, Duration::from_millis(140), None).await;
+        assert!(rest.1 <= Duration::from_millis(70), "{rest:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_wait_for_a_refresh_ends_with_its_caller() {
+        let canceled = tokio_util::sync::CancellationToken::new();
+        let caller = canceled.clone();
+        let minute = std::time::Duration::from_secs(60);
+        let gone = std::time::Duration::from_millis(120);
+        let (wait, ()) = tokio::join!(waited(usize::MAX, minute, Some(&canceled)), async {
+            tokio::time::sleep(gone).await;
+            caller.cancel();
+        });
+        assert_eq!(wait.1, gone);
+        // Also within the last, shorter pause.
+        let canceled = tokio_util::sync::CancellationToken::new();
+        let (wait, ()) = tokio::join!(
+            waited(
+                usize::MAX,
+                std::time::Duration::from_millis(60),
+                Some(&canceled)
+            ),
+            async {
+                tokio::time::sleep(std::time::Duration::from_millis(4)).await;
+                canceled.cancel();
+            }
+        );
+        assert_eq!(wait.1, std::time::Duration::from_millis(4));
+    }
+
     #[test]
     fn shared_native_routes_keep_exact_definitions_and_isolate_router_mutations() {
         let mut direct = AirkServer::tool_router().list_all();

@@ -79,6 +79,7 @@ impl Outcome {
         }
     }
 
+    #[cfg(windows)]
     pub(crate) fn offers_handoff(&self) -> bool {
         matches!(self, Self::Missing | Self::SignedOut)
     }

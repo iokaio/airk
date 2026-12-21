@@ -70,7 +70,7 @@ def main():
                 fixture.job("tables", "index")
                 return fixture.published_status("tables")
             if command == ("usage", "report"):
-                return json.loads(fixture.run(*fixture.management_arguments("tables"), "usage", "report").stdout)
+                return fixture.usage_document("tables", {"report": {"days": 30, "format": "json"}})
             if command[0] == "facts":
                 arguments = {"path_prefix": command[1], "compact": False, "response_mode": "full"}
                 for option, value in zip(command[2::2], command[3::2]):

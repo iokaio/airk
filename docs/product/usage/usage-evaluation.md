@@ -67,14 +67,6 @@ Session cost equivalents are hypothetical amounts at the supplied rates. They ex
 
 Matched-task cost differences are shown separately for uncached input, cached input and output. Each component requires complete counters for both sides of every pair in that group, and its applicable price. Positive amounts mean lower hypothetical cost with AIRK; negative amounts mean higher cost. Task-quality outcomes remain visible, including failed AIRK runs.
 
-## Independent accounting-overhead measurement
-
-```console
-python scripts/benchmark-usage.py --binary target/release/airk.exe --trials 1000 --workers 4 --require-complete --output target/usage-overhead.json
-```
-
-The harness creates original synthetic files in its own temporary workspace. It alternates recording enabled/disabled, then runs concurrent independent workers. It records external wall time including process startup, serialized output and ledger flush, and independently compares submitted calls with recorded calls. It reports losses rather than assuming the ledger is complete. `--require-complete` also exits unsuccessfully if the recorded count differs from the number of submitted successful calls, preserving the JSON measurements for diagnosis. This is a local CLI workload, not persistent MCP performance or evidence of agent savings. Run it on each target platform and representative storage/workloads before making overhead claims. Full-disk, process-kill and long-duration load qualification remain separate release gates.
-
 ## Longer-term progress
 
 The native `lifetime` report field is one bounded aggregate updated atomically with each new recorded AIRK observation. It survives daily retention, shares the existing ledger quota and preserves negative context reductions. It starts with observations recorded by 1.1.3; retained older daily buckets are not backfilled. It is partial native history, not “since installation” or lifetime agent-session savings. Imported measurements retain their existing daily window. Clear removes both daily and cumulative totals and invalidates old writers. Disabling pauses future updates without deleting existing totals.

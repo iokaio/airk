@@ -362,7 +362,7 @@ To investigate a change, supply a target, for example "rk map settlement_date".
 Exit 2
 ```
 
-Favor a clean public interface. The [current parser](../../crates/airkctl/src/cli.rs) and [evidence commands](../../crates/airkctl/src/evidence.rs) are a source of tested behavior. Keep the native owners and separate private editor, installer and recovery protocols from the public commands.
+Favor a clean public interface. The [current parser](../../crates/airkctl/src/cli.rs) and evidence commands are a source of tested behavior. Keep the native owners and separate private editor, installer and recovery protocols from the public commands.
 
 | 1.9 intent | 1.10 replacement |
 | --- | --- |
@@ -371,7 +371,7 @@ Favor a clean public interface. The [current parser](../../crates/airkctl/src/cl
 | `find`, `files`, `symbol`, `refs` | `search` with a match mode and kind. |
 | `related`, `tests`, `relationships`, `imports` | `map <target> --focus tests`, `map <target> --focus trace` or `overview --focus dependencies`. Retain supporting native facts through detail and the relevant reads. |
 | `outline`, `info`, `read-document`, citation operations | `read` with selectors, `read --ref` and `verify`. The user opens locations in their editor. |
-| `library`, projects, scope selection, configuration and jobs | `folder`, `group`, `--in`, `index`, `service` and `job`. Keep the [reviewed catalog operations](../../crates/airkctl/src/cli/library.rs) underneath. |
+| `library`, projects, scope selection, configuration and jobs | `folder`, `group`, `--in`, `index`, `service` and `job`. Keep the [reviewed catalog operations](https://github.com/iokaio/airk/blob/d947f801c3e266b7f41f60a7d2f0e2ee14da716a/crates/airkctl/src/cli/library.rs) underneath. |
 | `tools list/help/call` and agent connection setup | `mcp tools/describe/call` and reviewed `mcp` setup. |
 | Interactive consoles, agent turns, hooks, model and scoring commands | Retire these workflows. Keep removal guidance and recovery for supported operations. |
 | `--output json`, raw native results and service RPC scripts | Use the proposed `--json` contract and named operations. Publish field mappings and identify unsupported cases before cutover. Never pass arbitrary RPC through MCP. |

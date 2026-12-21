@@ -17,7 +17,7 @@ mod parser_training;
     name = "airksvc",
     version,
     about = "Artifact Indexing and Retrieval Kernel — native service client",
-    long_about = "Artifact Indexing and Retrieval Kernel: local, read-only code and document retrieval through a native service. Run `airk --help` (not -h) for the full guide.",
+    long_about = "Artifact Indexing and Retrieval Kernel: local, read-only code and document retrieval through a native service. Run `airksvc --help` (not -h) for the full guide.",
     after_long_help = include_str!("help_guide.txt")
 )]
 struct Cli {
@@ -75,7 +75,7 @@ enum Command {
     #[command(hide = true)]
     DerivedWorker,
     /// Standalone installation of a reviewed native payload. Agents connect with
-    /// `airk agents connect` (the endpoint URL only; no enrollment).
+    /// `airk mcp connect` (the endpoint URL only; no enrollment).
     Setup {
         #[command(flatten)]
         standalone: StandaloneSetupArgs,
@@ -302,7 +302,7 @@ async fn run_setup(cli: &Cli, options: &StandaloneSetupArgs, io: &CliIo) -> Resu
         io,
         &json!({"native_installed":installed_cli.is_some(),"client_enrolled":false,"install_dir":install,
         "cli_executable":installed_cli,"commands":{"setup":["setup"],"uninstall":["uninstall"]},
-        "next":"Connect a coding agent with airk agents connect --client claude (or codex or vscode): it writes the local endpoint URL, and agents name their scope per call or use a workspace default (airk scope default). The executable directory is not added to PATH automatically.",
+        "next":"Connect a coding agent with airk mcp connect claude --in <folder or group> (or codex or vscode): it writes the local endpoint URL and the scope the agent reads. The executable directory is not added to PATH automatically.",
         "replaced_installation":replaced_installation,"reconnect":reconnect}),
     )
 }

@@ -50,7 +50,7 @@ fn command_main() -> ExitCode {
         stdout: &mut stdout.lock(),
         stderr: &mut stderr.lock(),
         full_responses: std::env::var("AIRK_MCP_RESPONSE_MODE").as_deref() == Ok("full"),
-        window: None,
+        window_scope: false,
     };
     ExitCode::from(airkctl::cli::run(arguments, &mut io))
 }
@@ -66,18 +66,17 @@ fn fixture_arguments(
     {
         return Ok(arguments);
     }
-    let command = &arguments[2..];
-    let workbench_project = matches!(command, [command, web, project, id, runtime @ ..]
-    if command == "workbench" && web == "--web" && project == "--project"
-        && id.to_str().is_some_and(|value| value.parse::<airk_core::index_catalog::QueryProjectId>().is_ok())
-        && match runtime {
-            [] => true,
-            [flag, path] => flag == "--service-runtime-dir" && std::path::Path::new(path).is_absolute(),
-            _ => false,
-        });
-    let allowed = command == ["open", "--page", "overview"]
-        || command == ["workbench", "--web"]
-        || workbench_project;
+    let allowed = match &arguments[2..] {
+        [open] => open == "open",
+        [open, page] => open == "open" && page == "workbench",
+        [open, page, flag, path] => {
+            open == "open"
+                && page == "workbench"
+                && flag == "--service-runtime-dir"
+                && std::path::Path::new(path).is_absolute()
+        }
+        _ => false,
+    };
     if !allowed || !airkctl::admin::enable_fixture_browser_entry() {
         eprintln!("Browser fixture entry requires a supported open command and piped stdout.");
         return Err(ExitCode::from(2));

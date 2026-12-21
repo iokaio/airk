@@ -5,9 +5,9 @@ use super::*;
 use airk_core::{
     agent_availability::FolderPolicy,
     catalog_management::CatalogSource,
-    evidence_read::EvidenceMemberPage,
+    evidence_read::{EvidenceMemberPage, FolderRefresh},
     group_rules::{GroupMember, GroupRule, GroupSummary, RootWitness, RuleId, RuleMode},
-    identity::{Incarnation, Sha256Digest},
+    identity::{Incarnation, RevisionToken, Sha256Digest},
     index_catalog::{
         CatalogRevision, PolicyReference, QueryProject, SourceImportState, SourceRootId,
     },
@@ -1739,5 +1739,60 @@ fn a_rule_in_review_outside_the_held_folders_does_not_refuse() {
         },
     ] {
         assert_eq!(code(read(within)), EvidenceRefused::GroupReviewRequired);
+    }
+}
+
+/// A refresh covers a read of whole folders only, and names every one of them
+/// once: no folder missing, foreign or given twice.
+#[test]
+fn a_refresh_covers_exactly_the_whole_folders_of_a_base() {
+    let refresh = |folders: &[IndexId]| -> Vec<FolderRefresh> {
+        (folders.iter())
+            .map(|&index_id| FolderRefresh {
+                index_id,
+                job_id: Sha256Digest::from_bytes([1; 32]),
+                attempt: 1,
+                publication: RevisionToken {
+                    incarnation: Incarnation::from_bytes([2; 16]),
+                    generation: 1,
+                    revision: Sha256Digest::from_bytes([3; 32]),
+                },
+            })
+            .collect()
+    };
+    let read = |listing: &CatalogListing, base: &BaseChoice, request: &LocationRequest| {
+        resolve(listing, base, ReadAudience::Owner, None, request).unwrap()
+    };
+    let all = LocationRequest::default();
+    let mut listing = listing();
+    let folder = read(&listing, &payments(), &all);
+    assert!(folder.refreshed_by(&refresh(&[PAYMENTS])));
+    for wrong in [
+        &[][..],
+        &[EXPORTER],
+        &[PAYMENTS, EXPORTER],
+        &[PAYMENTS, PAYMENTS],
+    ] {
+        assert!(!folder.refreshed_by(&refresh(wrong)), "{wrong:?}");
+    }
+    let without = LocationRequest {
+        include: None,
+        exclude: vec![LocationSelector {
+            folder: None,
+            path: "docs".into(),
+        }],
+    };
+    assert!(!read(&listing, &payments(), &without).refreshed_by(&refresh(&[PAYMENTS])));
+
+    // Team holds only a part of Payments.
+    let both = refresh(&[PAYMENTS, EXPORTER]);
+    assert!(!read(&listing, &team(), &all).refreshed_by(&both));
+    listing.memberships[0].rules = [PAYMENTS_ROOT, SHARED_ROOT]
+        .map(|root| rule(TEAM, at(PAYMENTS, root, ""), RuleMode::Subtree))
+        .into();
+    let group = read(&listing, &team(), &all);
+    assert!(group.refreshed_by(&both));
+    for wrong in [&[PAYMENTS][..], &[PAYMENTS, PAYMENTS]] {
+        assert!(!group.refreshed_by(&refresh(wrong)), "{wrong:?}");
     }
 }

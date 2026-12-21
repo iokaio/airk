@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Forced process exit followed by installed service recovery and CLI reads.
+//! Forced process exit followed by installed service recovery and native reads.
 use super::*;
 use airk_kernel::current::{CurrentUpdateStage, CurrentUpdater};
 use airk_store::{
@@ -59,7 +59,7 @@ fn crash_child() -> Result<()> {
 }
 
 #[test]
-fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_old_tokens()
+fn scoped_and_open_reads_recover_captured_updates_after_process_exit_and_expire_old_tokens()
 -> Result<()> {
     for boundary in ["prepared", "applying"] {
         let root = tempfile::tempdir()?;
@@ -70,20 +70,16 @@ fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_ol
         )?;
         let result = (|| -> Result<()> {
             let service = common::Service::reviewed(root.path(), data.path(), "project-a");
-            service.settle_reviewed_index(
-                root.path(),
-                data.path(),
-                std::time::Instant::now() + Duration::from_secs(90),
-            )?;
+            service.settle_reviewed_index(std::time::Instant::now() + Duration::from_secs(90))?;
 
             super::source_runtime::pause_and_wait(&service)?;
-            let ready = common::published_status(root.path(), data.path(), "project-a")?;
+            let ready = service.published_status()?;
             let old: airk_core::identity::RevisionToken = ready["publication"]["token"]
                 .as_str()
                 .context("missing recovery baseline publication")?
                 .parse()?;
             let crash = || -> Result<()> {
-                let mut child = Command::new(std::env::current_exe()?);
+                let mut child = std::process::Command::new(std::env::current_exe()?);
                 child
                     .args(["--exact", "current_recovery::crash_child", "--nocapture"])
                     .env(
@@ -126,20 +122,8 @@ fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_ol
                 ),
                 "recovery fixture did not pause"
             );
-            let recovered = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &[
-                    "read",
-                    "captured.txt",
-                    "--start-line",
-                    "1",
-                    "--end-line",
-                    "1",
-                ],
-            )?;
             let arguments = json!({"path":"captured.txt","start_line":1,"end_line":1});
+            let recovered = service.read_tool("airk_read_file", arguments.clone())?;
             let open = native_payload(&open_call(
                 root.path(),
                 data.path(),
@@ -180,59 +164,39 @@ fn scoped_and_open_cli_recover_captured_updates_after_process_exit_and_expire_ol
                 matches!(recovered.outcome, Some(JobOutcome::Succeeded { revision: Some(token) }) if token == old),
                 "plain SQLite recovery must retain the committed publication after {boundary}: {recovered:?}"
             );
-            let still_indexed = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &["info", "captured.txt", "--revision", &old.to_string()],
+            let still_indexed = service.read_tool(
+                "airk_file_info",
+                json!({"path":"captured.txt","revision":old.to_string()}),
             )?;
             assert_eq!(
                 still_indexed["read"]["publication"]["token"],
                 old.to_string()
             );
             service.job(JobKind::Index);
-            let recovered = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &["info", "captured.txt"],
-            )?;
+            let recovered = service.read_tool("airk_file_info", json!({"path":"captured.txt"}))?;
             let current: airk_core::identity::RevisionToken =
                 recovered["read"]["publication"]["token"]
                     .as_str()
                     .unwrap()
                     .parse()?;
             assert_eq!(current.generation, old.generation + 1, "{boundary}");
-            let new_text = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &[
-                    "read",
-                    "captured.txt",
-                    "--start-line",
-                    "1",
-                    "--end-line",
-                    "1",
-                ],
-            )?;
+            let new_text = service.read_tool("airk_read_file", arguments)?;
             assert!(
                 new_text.to_string().contains("LIVE_UNINDEXED_SENTINEL"),
                 "{boundary}: {new_text}"
             );
-            let previous = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &["info", "captured.txt", "--revision", &old.to_string()],
+            assert_eq!(
+                service.refused_tool(
+                    "airk_file_info",
+                    json!({"path":"captured.txt","revision":old.to_string()}),
+                )?,
+                json!({
+                    "code": "read_failed",
+                    "message": "current revision expired; repeat the request against the current index",
+                    "retryable": false,
+                })
             );
-            assert!(previous.is_err());
-            let second = common::call(
-                root.path(),
-                data.path(),
-                "project-a",
-                &["info", "captured.txt"],
-            )?;
+            let second = service.read_tool("airk_file_info", json!({"path":"captured.txt"}))?;
             assert_eq!(second["read"]["publication"]["token"], current.to_string());
             assert_eq!(
                 fs::read_to_string(root.path().join("captured.txt"))?,

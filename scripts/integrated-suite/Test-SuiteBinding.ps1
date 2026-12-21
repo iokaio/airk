@@ -16,6 +16,73 @@ Refuses { Get-DisposableProgram $cli ('b' * 32) $pointer $local } 'disposable_in
 Refuses { Get-DisposableProgram (Join-Path $local 'another/airk.exe') $id $pointer $local } 'disposable_install_pointer_mismatch'
 $pointer.program = Join-Path $local 'AIRK Service/program'
 Refuses { Get-DisposableProgram (Join-Path $pointer.program 'bin/airk.exe') $id $pointer $local } 'disposable_install_pointer_mismatch'
+
+# The commands and storage folders of each kind of build, written out by hand.
+$contracts = @(
+    @{ version='1.9.15'; words='version --output json'; below='' }
+    @{ version='1.9.201'; words='version --output json'; below="trim/$id/" }
+    @{ version='1.9.202'; words='version --json'; below="trim/$id/state-3/" }
+    @{ version='1.10.0'; words='version --json'; below="trim/$id/state-3/" }
+)
+foreach ($case in $contracts) {
+    if ((Get-VersionWords $case.version) -join ' ' -cne $case.words) { throw "Wrong version command for $($case.version)" }
+    $folders = Get-StorageFolders $case.version $id
+    foreach ($pair in @(@('data','data/indexes'),@('state','state/service'),@('cache','cache/service'),@('logs','logs/service'))) {
+        if ($folders[$pair[0]] -cne ($case.below + $pair[1])) { throw "Wrong $($pair[0]) folder for $($case.version): $($folders[$pair[0]])" }
+    }
+    if ($folders.Count -ne 4) { throw "Unexpected folders for $($case.version)" }
+}
+Refuses { Test-PublicCli '' } 'airk_version_unreadable'
+if ((Get-PublicName @('index','status','--in','x')) -cne 'index status' -or (Get-PublicName @('search','index status')) -cne 'search') { throw 'Wrong command name' }
+$line = '{"schema":"airk.cli/1","ok":true,"command":"version","data":{"version":"1.10.0"}}' + "`r`n"
+if ((Read-PublicReply 'version' $line '' 0).version -cne '1.10.0') { throw 'A public reply lost its data' }
+Refuses { Read-PublicReply 'version' $line 'warning' 0 } 'cli_reply_stderr'
+Refuses { Read-PublicReply 'version' ($line + $line) '' 0 } 'cli_reply_lines'
+Refuses { Read-PublicReply 'version' $line '' 6 } 'cli_reply_exit'
+Refuses { Read-PublicReply 'search' $line '' 0 } 'cli_reply_schema'
+Refuses { Read-PublicReply '' $line '' 0 } 'cli_reply_schema'
+Refuses { Read-PublicReply 'version' '{"status":"service_status"}' '' 0 } 'cli_reply_schema'
+foreach ($data in '', ',"data":null', ',"data":{}', ',"data":[]', ',"data":"text"') {
+    Refuses { Read-PublicReply 'version' ('{"schema":"airk.cli/1","ok":true,"command":"version"' + $data + '}') '' 0 } 'cli_reply_data'
+}
+# A success that also reports an error is no success, also when that error is null.
+foreach ($contradiction in '{"code":"internal","retryable":false,"message":"no"}', 'null') {
+    Refuses { Read-PublicReply 'version' $line.Trim().Replace('}}', '},"error":' + $contradiction + '}') '' 0 } 'cli_reply_contradiction'
+}
+$refused = '{"schema":"airk.cli/1","ok":false,"command":"search","error":{"code":"scope_required","retryable":false,"message":"Name a folder."}}'
+$wanted = @{ code='scope_required'; exit=1; retryable=$false }
+if ((Read-PublicReply 'search' $refused '' 1 $wanted).code -cne 'scope_required') { throw 'An expected refusal lost its code' }
+Refuses { Read-PublicReply 'search' $refused '' 1 } 'cli_reply_failed: exit 1, scope_required'
+Refuses { Read-PublicReply 'search' $refused '' 8 $wanted } 'cli_reply_refusal'
+Refuses { Read-PublicReply 'search' $refused.Replace('"retryable":false','"retryable":true') '' 1 $wanted } 'cli_reply_refusal'
+Refuses { Read-PublicReply 'search' $refused.Replace('"retryable":false','"retryable":"false"') '' 1 $wanted } 'cli_reply_refusal'
+Refuses { Read-PublicReply 'search' $refused.Replace('"retryable":false,','') '' 1 $wanted } 'cli_reply_refusal'
+Refuses { Read-PublicReply 'search' $refused.Replace('scope_required','scope_name_unknown') '' 1 $wanted } 'cli_reply_refusal'
+Refuses { Read-PublicReply 'search' $refused 'warning' 1 $wanted } 'cli_reply_stderr'
+Refuses { Read-PublicReply 'folder list' $refused '' 1 $wanted } 'cli_reply_schema'
+Refuses { Read-PublicReply 'search' $refused '' 0 $wanted } 'cli_reply_exit'
+Refuses { Read-PublicReply 'version' $line '' 0 $wanted } 'cli_reply_unexpected'
+Refuses { Read-PublicReply 'search' $refused '' 1 @{ code='scope_required' } } 'cli_reply_expectation'
+Write-Host 'Public reply controls passed.'
+
+# The forced-exit probe stops a process on the word of this one reply.
+$healthy = '{"schema":"airk.cli/1","ok":true,"command":"service status","data":{"service":{"state":"running","health":{"instance":"i"}}}}'
+if ((Read-ServiceHealth $healthy '' 0).instance -cne 'i') { throw 'A service status lost its health' }
+foreach ($case in @(
+    @{ out=$healthy.Replace('{"service":{"state":"running","health":{"instance":"i"}}}','{}'); code='cli_reply_data' }
+    @{ out=$healthy.Replace('{"instance":"i"}','{}'); code='service_health_missing' }
+    @{ out=$healthy.Replace(',"health":{"instance":"i"}',''); code='service_health_missing' }
+    @{ out=$healthy.Replace('"ok":true','"ok":true,"error":{"code":"service_unavailable"}'); code='cli_reply_contradiction' }
+    @{ out=$healthy.Replace('"ok":true','"ok":false,"error":{"code":"service_unavailable"}'); code='cli_reply_exit' }
+    @{ out=$healthy.Replace('"ok":true,',''); code='cli_reply_schema' }
+    @{ out=$healthy.Replace('service status','service stop'); code='cli_reply_schema' }
+    @{ out=$healthy; err='warning'; code='cli_reply_stderr' }
+    @{ out=$healthy; exit=3; code='cli_reply_exit' }
+)) { Refuses { Read-ServiceHealth $case.out ([string]$case.err) ([int]$case.exit) } $case.code }
+$probeText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'installed-probe.ps1'))
+if ($probeText -notmatch 'Read-ServiceHealth' -or $probeText -match 'status\.data') { throw 'The forced-exit probe must read the health through the shared check.' }
+Write-Host 'Service health controls passed (9 cases).'
+
 $version = @{installation=@{pair='exact';install_id=$id}}
 Assert-DisposableVersion $version $id
 Refuses { Assert-DisposableVersion $version ('c' * 32) } 'disposable_install_id_mismatch'
@@ -39,91 +106,252 @@ foreach ($row in $cpu) {
 }
 Refuses { Assert-SelectedCpuResults @(@{id='1.5-health';verdict='PASS'}) } 'selected_cpu_case_missing'
 
-$layout = @{ install_id=$id; locations=@{ program=$fixture } }
 $seedRoot = Split-Path $fixture
-foreach ($pair in @(@('data','data/indexes'),@('state','state/service'),@('cache','cache/service'),@('logs','logs/service'))) {
-    $layout.locations[$pair[0]] = Join-Path $seedRoot $pair[1]
+foreach ($case in $contracts) {
+    $layout = @{ version=$case.version; install_id=$id; locations=@{ program=$fixture } }
+    foreach ($pair in @(@('data','data/indexes'),@('state','state/service'),@('cache','cache/service'),@('logs','logs/service'))) {
+        $layout.locations[$pair[0]] = Join-Path $seedRoot ($case.below + $pair[1])
+    }
+    Assert-DisposableLocations $layout $fixture $id
+    $own = $layout.locations.state
+    foreach ($other in 'state/other', "trim/$('b' * 32)/state-3/state/service", '../AIRK Service/state/service') {
+        $layout.locations.state = Join-Path $seedRoot $other
+        Refuses { Assert-DisposableLocations $layout $fixture $id } 'disposable_layout_mismatch'
+    }
+    $layout.locations.state = $own
+    foreach ($other in $contracts | Where-Object below -cne $case.below) {
+        $layout.version = $other.version
+        Refuses { Assert-DisposableLocations $layout $fixture $id } 'disposable_layout_mismatch'
+    }
 }
-Assert-DisposableLocations $layout $fixture $id
-$layout.locations.state = Join-Path $local 'AIRK Service/state/service'
-Refuses { Assert-DisposableLocations $layout $fixture $id } 'disposable_layout_mismatch'
 
-# Exercise the cleanup entry point without running the installed-suite script body.
-& {
+function Import-SuiteFunctions([string[]]$Names) {
     $runner = Join-Path $PSScriptRoot 'Invoke-IntegratedSuite.ps1'
     $syntax = [Management.Automation.Language.Parser]::ParseFile($runner, [ref]$null, [ref]$null)
-    $functions = 'Remove-SmokeSet','Read-CatalogPages','Read-Json','Assert-Exit','Require','New-Step','Record-Conditional','Skip-Step'
-    foreach ($fn in $syntax.EndBlock.Statements | Where-Object { $_.Name -in $functions }) {
-        . ([scriptblock]::Create($fn.Extent.Text))
-    }
+    $found = @($syntax.EndBlock.Statements | Where-Object { $_.Name -in $Names })
+    if ($found.Count -ne $Names.Count) { throw "The suite no longer defines every tested function: $Names" }
+    [scriptblock]::Create(($found | ForEach-Object { $_.Extent.Text }) -join [Environment]::NewLine)
+}
 
+function Public-Reply([string]$Command, $Data) {
+    @{ schema='airk.cli/1'; ok=$true; command=$Command; data=$Data } | ConvertTo-Json -Depth 20 -Compress
+}
+
+function Public-Error([string]$Command, [string]$Code, [bool]$Retryable) {
+    @{ schema='airk.cli/1'; ok=$false; command=$Command; error=@{ code=$Code; retryable=$Retryable; message='Recorded.' } } |
+        ConvertTo-Json -Depth 20 -Compress
+}
+
+# Exercise the fixture's life in the catalog without running the installed-suite script body.
+# Each queued reply answers one command, and a check that fails gives a FAIL step as in the suite.
+& {
+    . (Import-SuiteFunctions @('Remove-SmokeSet','Read-SmokeGroups','Read-ChangeReceipt','Apply-Review','Air','Assert-Exit','Require','New-Step',
+        'Record-Conditional','Skip-Step','Remove-SmokeFolder','Find-Folder','Check-DoctorStorage','Check-Inventory','Get-StoragePath','Use-SmokeFolder',
+        'Review-NewFolder','Add-ReviewedFolder','Contains-Path'))
     $whatIf = $false
+    $cli = 'airk'
+    $empty = 'unindexed'
+    $repo = 'C:\source'
+    $temp = 'C:\private'
+    $smoke = 'C:\private\airk-smoke'
+    $smokeName = 'run-folder'
+    $smokeSetName = 'run-owned'
     $receipts = [Collections.Generic.List[object]]::new()
-    function Record-Step($step, $verdict, $reason) {
-        $receipts.Add(@{ id=$step.id; verdict=$verdict; reason=$reason })
-    }
-    function Need-Pass($step) { if ($step.verdict -ne 'PASS') { throw 'Lookup did not pass' } }
+    $commands = [Collections.Generic.List[string]]::new()
+    $replies = [Collections.Generic.Queue[object]]::new()
+    $waits = [Collections.Generic.List[string]]::new()
+    function Record-Step($step, $verdict, $reason) { $receipts.Add(@{ id=$step.id; verdict=$verdict; reason=$reason }) }
+    function Need-Pass($step) { if ($step.verdict -ne 'PASS') { throw "$($step.id) did not pass: $($step.reason)" } }
+    function Observe($id, $command, $action) { @{ id=$id; verdict='PASS' } }
+    function Assert-AirkOutputPathObservation { }
+    function Wait-Index { }
+    function Wait-RetiredSmokeIndex($folder, $receipt, $control, $prefix) { $waits.Add("$folder $($receipt.catalog_revision) $control") }
     function Run-Native($id, $exe, $words, $directory, $validate) {
-        if ($id -eq 'cleanup-members') { throw 'present_project_requires_membership_check' }
-        if ($id -ne 'cleanup-find' -or ($words -join ' ') -ne 'library list --kind projects --all --output json') {
-            throw "Unexpected cleanup command $id"
-        }
-        $data = & $validate @{ exit_code=$lookupExit; stdout=($catalog | ConvertTo-Json -Depth 10 -Compress) }
-        @{ verdict='PASS'; data=$data }
+        $commands.Add("$id $($words -join ' ')")
+        $reply = $replies.Dequeue()
+        try { @{ id=$id; verdict='PASS'; data=(& $validate @{ exit_code=$reply.exit; stdout=$reply.stdout; stderr='' }) } }
+        catch { @{ id=$id; verdict='FAIL'; reason=$_.Exception.Message } }
+    }
+    function Answer([string]$command, $data) { $replies.Enqueue(@{ exit=0; stdout=(Public-Reply $command $data) }) }
+    function Fail([string]$command, [string]$code, [int]$exit, [bool]$retryable) {
+        $replies.Enqueue(@{ exit=$exit; stdout=(Public-Error $command $code $retryable) })
+    }
+    function Groups([object[]]$groups) { Answer 'group list' @{ catalog_revision=7; groups=$groups } }
+    function Folders([object[]]$folders) { Answer 'folder list' @{ catalog_revision=7; folders=@($folders | ForEach-Object { @{ index=$_ } }) } }
+    function Clear-Record {
+        if ($replies.Count) { throw "$($replies.Count) recorded replies were not read after $($commands -join '|')" }
+        $receipts.Clear(); $commands.Clear(); $waits.Clear()
     }
 
-    $lookupExit = 0
-    $page = @{ namespace='n'; revision=7; items=@(); continuation=$null }
-    $catalog = @{ status='catalog_list'; pages=@(@{ status='catalog_page'; page=$page }) }
-    Remove-SmokeSet 'run-owned' @('index') 'cleanup'
-    if ($receipts.Count -ne 1 -or $receipts[0].id -cne 'cleanup-delete' -or
-        $receipts[0].verdict -cne 'NOT_APPLICABLE' -or $receipts[0].reason -notlike '*revision 7*run-owned*') {
-        throw 'Proven absence must produce a conditional delete receipt.'
+    $group = 'prj_' + 'a' * 32
+    $owned = @{ group=@{ id=$group; name='run-owned' }; members=@(@{ project_id=$group; index_id='idx' }) }
+    $sameName = @{ group=@{ id=('prj_' + 'c' * 32); name='run-owned' }; members=@() }
+    $review = @{ verdict='PASS'; data=@{ request_id='req_0'; preview=@{ request_digest='made'; next_revision=7
+        operation=@{ operation='create_group'; id=$group; name='run-owned' } } } }
+    $create = @('group','create','run-owned','--member','idx')
+    $made = @{ request_digest='made'; catalog_revision=7 }
+    $applied = @{ verdict='PASS'; data=@{ request_id='req_0'; receipt=$made } }
+    $uncertain = @{ verdict='FAIL' }
+    $removal = @{ request_id='req_1'; confirm='run-owned'; preview=@{
+        request_digest='digest'; next_revision=8; operation=@{ operation='delete_project'; id=$group } } }
+    $deleted = @{ request_id='req_1'; receipt=@{ request_digest='digest'; catalog_revision=8 } }
+
+    # The receipt owns the ID. A group of the same name without it is never touched.
+    Groups @($owned, $sameName); Answer 'group remove' $removal; Answer 'group remove' $deleted; Groups @($sameName)
+    Remove-SmokeSet $applied $review $create @('idx') 'cleanup'
+    $expected = @('cleanup-find group list --json', "cleanup-preview group remove $group --preview --json",
+        "cleanup-delete group remove $group --apply req_1 --confirm run-owned --json", 'cleanup-verify group list --json') -join '|'
+    if (($commands -join '|') -cne $expected -or $receipts.Count) { throw "Unexpected cleanup: $($commands -join '|')" }
+    Clear-Record
+
+    # A refused create left no receipt. Its preview and an equal name remove nothing.
+    foreach ($attempt in 'refused', 'absent') {
+        Answer 'doctor' @{ request=@{ receipt=$null } }
+        Remove-SmokeSet $(if ($attempt -eq 'refused') { $uncertain }) $review $create @('idx') 'cleanup'
+        if (($commands -join '|') -cne 'cleanup-receipt doctor --request req_0 --json' -or $receipts.Count -ne 1 -or
+            $receipts[0].verdict -cne 'NOT_APPLICABLE' -or $receipts[0].reason -notlike '*no receipt for request req_0*') { throw 'A refused create must leave one conditional receipt.' }
+        Clear-Record
     }
 
-    $receipts.Clear()
-    $project = @{kind='project'; value=@{id=('prj_' + 'a' * 32); name='run-owned'}}
-    $page.items = @($project)
-    Refuses { Remove-SmokeSet 'run-owned' @('index') 'cleanup' } 'present_project_requires_membership_check'
-    $page.items = @()
-    $page.continuation = 'more'
-    Refuses { Remove-SmokeSet 'run-owned' @('index') 'cleanup' } 'complete index catalog'
-    $page.continuation = $null
-    $page.Remove('items')
-    Refuses { Remove-SmokeSet 'run-owned' @('index') 'cleanup' } 'smoke_set_catalog_incomplete'
-    $lookupExit = 1
-    Refuses { Remove-SmokeSet 'run-owned' @('index') 'cleanup' } 'Expected exit 0'
-    if ($receipts.Count) { throw 'Present sets and unproven absence cannot produce a conditional delete receipt.' }
-    Write-Host 'Smoke-set cleanup controls passed.'
+    # An uncertain create reads the receipt of its exact request, then removes that ID. So does an uncertain delete.
+    Answer 'doctor' @{ request=@{ receipt=$made } }
+    Groups @($owned); Answer 'group remove' $removal; Fail 'group remove' 'change_pending' 6 $true
+    Answer 'doctor' @{ request=@{ receipt=$deleted.receipt } }; Groups @()
+    Remove-SmokeSet $uncertain $review $create @('idx') 'cleanup'
+    if ($commands[0] -cne 'cleanup-receipt doctor --request req_0 --json' -or
+        $commands[4] -cne 'cleanup-delete-receipt doctor --request req_1 --json') { throw "Unexpected recovery: $($commands -join '|')" }
+    Clear-Record
+
+    # An accepted change that still waits is finished by its own command and request, then removed.
+    Answer 'doctor' @{ request=@{ receipt=$null; fence=@{ stage='applying' } } }; Answer 'group create' @{ request_id='req_0'; receipt=$made }
+    Groups @($owned); Answer 'group remove' $removal; Answer 'group remove' $deleted; Groups @()
+    Remove-SmokeSet $uncertain $review $create @('idx') 'cleanup'
+    if ($commands[1] -cne 'cleanup-receipt-finish group create run-owned --member idx --apply req_0 --json') { throw "Unexpected finish: $($commands -join '|')" }
+    Clear-Record
+    Answer 'doctor' @{ request=@{ receipt=$null; fence=@{ stage='applying' } } }; Fail 'group create' 'change_pending' 6 $true
+    Refuses { Remove-SmokeSet $uncertain $review $create @('idx') 'cleanup' } 'cleanup-receipt-finish did not pass'
+    if ($commands.Count -ne 2) { throw 'An unfinished change must remove nothing.' }
+    Clear-Record
+
+    foreach ($case in @(
+        @{ answer=@{ request=@{ receipt=@{ request_digest='other' } } }; text='belongs to another request' }
+        @{ answer=@{ request=$null }; text='did not answer for the exact request' }
+    )) {
+        Answer 'doctor' $case.answer
+        Refuses { Remove-SmokeSet $uncertain $review $create @('idx') 'cleanup' } $case.text
+        if ($commands.Count -ne 1) { throw 'An unproven result must remove nothing.' }
+        Clear-Record
+    }
+    Groups @($sameName)
+    Refuses { Remove-SmokeSet $applied $review $create @('idx') 'cleanup' } 'missing or has another name'
+    Groups @(@{ group=$owned.group; members=@(@{ project_id=$group; index_id='someone-else' }) })
+    Refuses { Remove-SmokeSet $applied $review $create @('idx') 'cleanup' } 'unexpected members'
+    Groups @($owned); Answer 'group remove' @{ request_id='req_1'; confirm='another'; preview=$removal.preview }
+    Refuses { Remove-SmokeSet $applied $review $create @('idx') 'cleanup' } 'does not remove the run-owned group'
+    Groups @($owned); Answer 'group remove' $removal; Answer 'group remove' @{ request_id='req_1'; receipt=@{ request_digest='other'; catalog_revision=8 } }
+    Answer 'doctor' @{ request=@{ receipt=$null } }
+    Refuses { Remove-SmokeSet $applied $review $create @('idx') 'cleanup' } 'did not remove the run-owned group'
+    Groups @($owned); Answer 'group remove' $removal; Answer 'group remove' $deleted; Groups @($owned)
+    Refuses { Remove-SmokeSet $applied $review $create @('idx') 'cleanup' } 'still exists'
+    Groups @(@{ group=@{ name='run-owned' }; members=@() })
+    Refuses { Remove-SmokeSet $applied $review $create @('idx') 'cleanup' } 'smoke_set_catalog_incomplete'
+    Answer 'group list' @{ catalog_revision=7 }
+    Refuses { Remove-SmokeSet $applied $review $create @('idx') 'cleanup' } 'smoke_set_catalog_incomplete'
+    Clear-Record
+    Write-Host 'Smoke-set cleanup controls passed (15 cases).'
+
+    # The fixture folder: its own setup receipt names what is removed.
+    $folder = 'idx_' + 'd' * 32
+    $row = @{ id=$folder; name=$smokeName; source_import='complete'; backing=@{ root="\\?\$smoke" } }
+    $draftReply = @{ request_id='req_5'; request_digest='setup'; draft=@{ request=@{ setup_watch=$true
+        registration=@{ root="\\?\$smoke"; data_root='C:\store\x' } } } }
+    $setupReceipt = @{ request_digest='setup'; index_id=$folder; stage='ready'; request=@{ name=$smokeName } }
+    $doctor = @{ storage=@{ state='available'; inventory=@{ locations=@('program','data','state','cache','logs' | ForEach-Object { @{ kind=$_; path="C:\store\$_" } }) } } }
+    $retire = @{ request_id='req_6'; confirm=$smokeName; preview=@{ request_digest='gone'; next_revision=9; operation=@{ operation='retire_index'; id=$folder } } }
+    $gone = @{ request_id='req_6'; receipt=@{ request_digest='gone'; catalog_revision=9 } }
+    function Removal-Replies { Folders @($row); Answer 'doctor' $doctor; Answer 'folder remove' $retire; Answer 'folder remove' $gone }
+
+    Folders @(); Groups @(); Answer 'folder add' $draftReply; Answer 'folder add' @{ request_id='req_5'; receipt=$setupReceipt }; Removal-Replies
+    $used = [Collections.Generic.List[string]]::new()
+    Use-SmokeFolder '4.7' { param($smokeId) $used.Add($smokeId) }
+    if (($used -join '|') -cne $folder -or ($waits -join '|') -cne "$folder 9 C:\store\state") { throw 'The fixture folder was not used and removed by its receipt.' }
+    Clear-Record
+
+    # A failing use still removes the folder. An uncertain setup is settled by its exact request.
+    Folders @(); Groups @(); Answer 'folder add' $draftReply; Answer 'folder add' @{ request_id='req_5'; receipt=$setupReceipt }; Removal-Replies
+    Refuses { Use-SmokeFolder '4.7' { throw 'the use failed' } } 'the use failed'
+    if ($waits.Count -ne 1) { throw 'A failing use left its folder.' }
+    Clear-Record
+    Folders @(); Groups @(); Answer 'folder add' $draftReply; Fail 'folder add' 'change_pending' 6 $true
+    Answer 'doctor' @{ request=@{ receipt=$setupReceipt } }; Removal-Replies
+    Refuses { Use-SmokeFolder '4.7' { throw 'the use must not start' } } '4.7-setup-apply did not pass'
+    if ($waits.Count -ne 1) { throw 'An uncertain setup left its folder.' }
+    Clear-Record
+    # A setup that was accepted and still waits is finished before it is removed.
+    $reserved = $setupReceipt.Clone(); $reserved.stage = 'reserved'
+    Folders @(); Groups @(); Answer 'folder add' $draftReply; Fail 'folder add' 'change_pending' 6 $true
+    Answer 'doctor' @{ request=@{ receipt=$reserved } }; Answer 'folder add' @{ request_id='req_5'; receipt=$setupReceipt }; Removal-Replies
+    Refuses { Use-SmokeFolder '4.7' { throw 'the use must not start' } } '4.7-setup-apply did not pass'
+    if ($waits.Count -ne 1 -or $commands[5] -cne "4.7-setup-receipt-finish folder add $smoke --name $smokeName --apply req_5 --json") { throw "Unexpected setup recovery: $($commands -join '|')" }
+    Clear-Record
+    Folders @(); Groups @(); Answer 'folder add' $draftReply; Fail 'folder add' 'index_setup_already_registered' 1 $false
+    Answer 'doctor' @{ request=@{ receipt=$null } }
+    Refuses { Use-SmokeFolder '4.7' { throw 'the use must not start' } } '4.7-setup-apply did not pass'
+    if ($waits.Count -or $receipts[0].verdict -cne 'NOT_APPLICABLE') { throw 'A refused setup must remove nothing.' }
+    Clear-Record
+
+    # A name or place that exists before the run stops it before anything is created.
+    foreach ($taken in @{ id='idx_x'; name='RUN-FOLDER'; backing=@{ root='C:\other' } },
+        @{ id='idx_x'; name='other'; backing=@{ root='\\?\c:\private\AIRK-smoke\' } }) {
+        Folders @($taken)
+        Refuses { Use-SmokeFolder '4.7' { } } 'already uses the fixture name or place'
+        if ($commands.Count -ne 1) { throw 'A taken name must stop the run at once.' }
+        Clear-Record
+    }
+    Folders @(); Groups @($sameName)
+    Refuses { Use-SmokeFolder '4.7' { } } 'group already uses the fixture name'
+    if ($commands.Count -ne 2) { throw 'A taken group name must stop the run at once.' }
+    Clear-Record
+
+    # The receipt's ID must still be the folder of this run.
+    Folders @(@{ id=('idx_' + 'e' * 32); name=$smokeName; source_import='complete'; backing=@{ root=$smoke } })
+    Refuses { Remove-SmokeFolder '4.7' @{ verdict='PASS'; data=@{ receipt=$setupReceipt } } @{ data=$draftReply } @('folder','add') } 'missing or has another name or root'
+    Clear-Record
+    Write-Host 'Fixture folder controls passed (9 cases).'
 }
 
 # Exercise retirement against recorded catalog shapes without starting an install.
 & {
-    $runner = Join-Path $PSScriptRoot 'Invoke-IntegratedSuite.ps1'
-    $syntax = [Management.Automation.Language.Parser]::ParseFile($runner, [ref]$null, [ref]$null)
-    $functions = 'Wait-RetiredSmokeIndex','Read-CatalogPages','Read-Json','Assert-Exit','Require'
-    foreach ($fn in $syntax.EndBlock.Statements | Where-Object { $_.Name -in $functions }) {
-        . ([scriptblock]::Create($fn.Extent.Text))
-    }
-
+    . (Import-SuiteFunctions @('Wait-RetiredSmokeIndex','Read-Json','Assert-Exit','Require'))
     $whatIf = $false
+    $cli = 'airk'
+    $empty = 'unindexed'
+    $scratch = 'private'
     $pollSeconds = 0
     $indexId = 'idx_' + 'a' * 32
     $other = @{kind='index'; value=@{id=('idx_' + 'b' * 32); tombstone=$false}}
+    $foreign = @{kind='index'; value=@{id=('idx_' + 'c' * 32); tombstone=$true}}
     $tombstone = @{kind='index'; value=@{id=$indexId; tombstone=$true}}
     $active = @{kind='index'; value=@{id=$indexId; tombstone=$false}}
     $retirement = @{key=@{namespace='n'}; catalog_revision=12}
     $pages = [Collections.Generic.Queue[object]]::new()
+    $asked = [Collections.Generic.List[string]]::new()
     $settled = [Collections.Generic.List[object]]::new()
 
-    function Catalog-At([object[]]$items, [int]$revision = 12, [string]$namespace = 'n') {
-        @{status='catalog_list'; pages=@(@{status='catalog_page'; page=@{
-            namespace=$namespace; revision=$revision; items=$items; continuation=$null
-        }})}
+    function Save-Text($path, $text, $root) {
+        $method = $text | ConvertFrom-Json -AsHashtable
+        $request = $method.catalog_page.request
+        if ($method.Count -ne 1 -or $request.kind -cne 'indexes' -or $request.limit -ne 32) { throw "Unexpected request $text" }
+        $asked.Add("$($request.expected_catalog_revision)/$($request.after.id)")
+    }
+    function Catalog-At([object[]]$items, [int]$revision = 12, [string]$namespace = 'n', $next = $null) {
+        @{status='catalog_page'; page=@{ namespace=$namespace; revision=$revision; items=$items; continuation=$next }}
     }
     function Run-Native($id, $exe, $words, $directory, $validate, $seconds) {
-        if ($id -notlike '4.7-retirement-poll-*' -or ($words -join ' ') -ne 'library list --all --output json' -or $seconds -gt 120) {
-            throw "Unexpected retirement observation $id"
+        $file = Join-Path 'private' ('4.7-retired-index-page-{0}.json' -f $id.Substring($id.Length - 4))
+        if ($id -notlike '4.7-retirement-poll-*' -or $seconds -gt 120 -or
+            ($words -join ' ') -cne "service rpc --runtime-dir C:\store\state --request-file $file --output json") {
+            throw "Unexpected retirement observation $id $words"
         }
         $data = & $validate @{exit_code=0; stdout=($pages.Dequeue() | ConvertTo-Json -Depth 10 -Compress)}
         @{verdict='PASS'; data=$data}
@@ -134,27 +362,327 @@ Refuses { Assert-DisposableLocations $layout $fixture $id } 'disposable_layout_m
         @{verdict='PASS'}
     }
     function Need-Pass($step) { if ($step.verdict -ne 'PASS') { throw 'Retirement observation failed' } }
+    function Wait-Fixture { $asked.Clear(); Wait-RetiredSmokeIndex $indexId $retirement 'C:\store\state' }
 
-    $pages.Enqueue((Catalog-At @($other)))
-    Wait-RetiredSmokeIndex $indexId $retirement
+    # Another folder's tombstone says nothing about this one.
+    $pages.Enqueue((Catalog-At @($other, $foreign)))
+    Wait-Fixture
     $pages.Enqueue((Catalog-At @($other, $tombstone)))
     $pages.Enqueue((Catalog-At @($other)))
-    Wait-RetiredSmokeIndex $indexId $retirement
+    Wait-Fixture
     if ($settled.Count -ne 2 -or $settled[0].polls -ne 1 -or $settled[1].polls -ne 2 -or
         $settled[1].index_id -ne $indexId -or $settled[1].catalog_revision -ne 12 -or $pages.Count) {
         throw 'The settled retirement must prove the exact index absent after fully reading the catalog.'
     }
 
+    # A catalog of 40 folders needs two pages of one revision. The fixture can be on the last one.
+    $many = @(1..40 | ForEach-Object { @{kind='index'; value=@{id=('idx_{0:x32}' -f $_); tombstone=$false}} })
+    $cursor = @{ id=$many[31].value.id }
+    function Two-Pages([object[]]$last, [int]$revision = 12) {
+        $pages.Enqueue((Catalog-At $many[0..31] 12 'n' $cursor))
+        $pages.Enqueue((Catalog-At ($many[32..39] + $last) $revision))
+    }
+    Two-Pages @()
+    Wait-Fixture
+    if (($asked -join '|') -cne "/|12/$($cursor.id)" -or $settled[2].definitions -ne 40) { throw "Wrong catalog walk: $($asked -join '|')" }
+    Two-Pages @($active)
+    Refuses { Wait-Fixture } 'fixture index is still active'
+    Two-Pages @($tombstone); Two-Pages @()
+    Wait-Fixture
+    if ($settled[3].polls -ne 4) { throw 'A tombstone on the last page is not a settled retirement.' }
+    Two-Pages @() 13
+    Refuses { Wait-Fixture } 'belong to different revisions'
+    # A catalog change between two pages starts the walk again.
+    $pages.Enqueue((Catalog-At $many[0..31] 12 'n' $cursor))
+    $pages.Enqueue(@{ status='failure'; code='catalog_revision_changed' })
+    $pages.Enqueue((Catalog-At @($other) 13))
+    Wait-Fixture
+    if (($asked -join '|') -cne "/|12/$($cursor.id)|/" -or $settled[4].catalog_revision -ne 13) { throw 'A changed catalog must be read again from its first page.' }
+
     $pages.Enqueue((Catalog-At @($other, $active)))
-    Refuses { Wait-RetiredSmokeIndex $indexId $retirement } 'fixture index is still active or ambiguous'
+    Refuses { Wait-Fixture } 'fixture index is still active'
+    $pages.Enqueue((Catalog-At @($other, $other)))
+    Refuses { Wait-Fixture } 'each index definition once'
     $pages.Enqueue((Catalog-At @($other) 11))
-    Refuses { Wait-RetiredSmokeIndex $indexId $retirement } 'does not include the applied fixture retirement'
+    Refuses { Wait-Fixture } 'does not include the applied fixture retirement'
     $pages.Enqueue((Catalog-At @($other) 12 'other'))
-    Refuses { Wait-RetiredSmokeIndex $indexId $retirement } 'does not include the applied fixture retirement'
-    $malformed = Catalog-At @($other)
-    $malformed.pages[0].page.Remove('items')
-    $pages.Enqueue($malformed)
-    Refuses { Wait-RetiredSmokeIndex $indexId $retirement } 'Expected a complete index roster'
-    if ($settled.Count -ne 2 -or $pages.Count) { throw 'Unproven absence cannot settle retirement.' }
-    Write-Host 'Smoke-index retirement controls passed (6 cases).'
+    Refuses { Wait-Fixture } 'does not include the applied fixture retirement'
+    $pages.Enqueue((Catalog-At @() 12 'n' $cursor))
+    Refuses { Wait-Fixture } 'empty catalog page names a next page'
+    foreach ($partial in @{ status='catalog_page'; page=@{ namespace='n'; revision=12; continuation=$null } },
+        @{ status='catalog_page'; page=@{ namespace='n'; revision=12; items=@() } }, @{ status='failure'; code='catalog_revision_changed' }) {
+        $pages.Enqueue($partial)
+        Refuses { Wait-Fixture } 'Expected one page of the index roster'
+    }
+    if ($settled.Count -ne 5 -or $pages.Count) { throw 'Unproven absence cannot settle retirement.' }
+    Write-Host 'Smoke-index retirement controls passed (15 cases).'
+}
+
+# The synthetic workbook and the read of one of its cells.
+& {
+    . (Import-SuiteFunctions @('Save-SmokeWorkbook','Assert-SmokeCell','Require'))
+    $smokeCell = '240 requests a minute'
+    $utf8 = [Text.UTF8Encoding]::new($false)
+    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    function Assert-AirkOutputPathObservation { }
+    function Assert-AirkCreatedOutput { }
+    $book = Join-Path $temp "airk-suite-control-$([guid]::NewGuid().ToString('N')).xlsx"
+    try {
+        Save-SmokeWorkbook $book
+        $archive = [IO.Compression.ZipFile]::OpenRead($book)
+        try {
+            foreach ($entry in $archive.Entries) {
+                $reader = [IO.StreamReader]::new($entry.Open())
+                try { $part = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+                if ($entry.FullName -ceq 'xl/worksheets/sheet1.xml') { $sheet = $part }
+            }
+        } finally { $archive.Dispose() }
+        $cells = @{}
+        foreach ($cell in $sheet.worksheet.sheetData.row.c) { $cells[$cell.r] = $cell.is.t }
+        if ($cells.Count -ne 9 -or $cells.B2 -cne $smokeCell -or $cells.B3 -cne '75 requests a minute' -or $cells.C2 -cne 'Gateway') { throw 'The workbook lacks its known cell or its neighbours.' }
+    } finally { if (Test-Path -LiteralPath $book) { Remove-Item -LiteralPath $book } }
+    function Cell-Reply {
+        @{ kind='document'; path='limits.xlsx'; members=@(@{ index_id='idx' }); locations=@(@{ cell='B2'; text=$smokeCell
+            header=@{ text='Value'; cell='B1' }; location=@{ WorksheetRow=@{ sheet='Limits'; row=2 } } }) }
+    }
+    Assert-SmokeCell (Cell-Reply) 'idx'
+    foreach ($case in @(
+        @{ change={ $args[0].members[0].index_id = 'other' }; text='not the workbook of the fixture folder' }
+        @{ change={ $args[0].locations[0].cell = 'B3' }; text='not cell B2' }
+        @{ change={ $args[0].locations[0].location.WorksheetRow.sheet = 'Other' }; text='not cell B2' }
+        @{ change={ $args[0].locations[0].text = '75 requests a minute' }; text='not cell B2' }
+        @{ change={ $args[0].locations = @() }; text='not cell B2' }
+        @{ change={ $args[0].locations += @{ cell='B3'; text='75 requests a minute' } }; text='not cell B2' }
+        @{ change={ $args[0].locations[0].row_text = 'Upload limit' }; text='neighbouring cell' }
+    )) {
+        $broken = Cell-Reply
+        & $case.change $broken
+        Refuses { Assert-SmokeCell $broken 'idx' } $case.text
+    }
+    Write-Host 'Workbook controls passed (9 cases).'
+}
+
+# A search that a restart interrupts ends with one of two typed errors, or completes.
+& {
+    . (Import-SuiteFunctions @('Check-RestartSearchResult','Read-Json','Require'))
+    function Ended([int]$exit, [string]$stdout, [string]$stderr = '') { @{ exit_code=$exit; elapsed_ms=10; stdout=$stdout; stderr=$stderr } }
+    Check-RestartSearchResult (Ended 0 (Public-Reply 'search' @{ results=@() })) 1
+    foreach ($code in 'service_unavailable','service_channel_disconnected') { Check-RestartSearchResult (Ended 3 (Public-Error 'search' $code $true)) 1 }
+    Refuses { Check-RestartSearchResult (Ended 1 (Public-Error 'search' 'service_unavailable' $true)) 1 } 'cli_reply_refusal'
+    Refuses { Check-RestartSearchResult (Ended 3 (Public-Error 'search' 'service_unavailable' $false)) 1 } 'cli_reply_refusal'
+    Refuses { Check-RestartSearchResult (Ended 3 (Public-Error 'search' 'usage' $true)) 1 } 'ended with'
+    Refuses { Check-RestartSearchResult (Ended 3 (Public-Error 'read' 'service_unavailable' $true)) 1 } 'cli_reply_schema'
+    Refuses { Check-RestartSearchResult (Ended 0 (Public-Reply 'search' @{ total=1 })) 1 } 'no result array'
+    Write-Host 'Interrupted-search controls passed (8 cases).'
+}
+
+# A search result counts only with its own current citation and a matching source.
+& {
+    . (Import-SuiteFunctions @('Require-Search','Assert-CitedText','Require'))
+    function New-Search {
+        $at = @{ index_id='idx'; source_root_id='src'; path='a.py' }
+        @{ scope='folder:munarium'; coverage='complete'; total=@{ kind='exact'; count=1 }
+            members=@(@{ index_id='idx'; name='munarium'; revision='r3' })
+            results=@(@{ at=$at; path='a.py'; revision='r3'; content_hash='h'; category='code'; hit='text'; verification='matched'
+                citation=@{ at=$at.Clone(); revision='r3'; content_hash='h'; location=@{ Lines=@{ start=4; end=4 } } } }) }
+    }
+    if (@(Require-Search (New-Search) $false).Count -ne 1) { throw 'A cited result was lost' }
+    foreach ($case in @(
+        @{ code='bound to the published revision'; change={ $args[0].members[0].revision = 'r4' } }
+        @{ code='bound to the published revision'; change={ $args[0].results[0].at = @{ index_id='another'; path='a.py' } } }
+        @{ code='no citation of its own place'; change={ $args[0].results[0].Remove('citation') } }
+        @{ code='no citation of its own place'; change={ $args[0].results[0].citation.at.path = 'b.py' } }
+        @{ code='did not match the cited result'; change={ $args[0].results[0].verification = 'mismatch' } }
+        @{ code='did not match the cited result'; change={ $args[0].results[0].Remove('verification') } }
+        @{ code='whole selection'; change={ $args[0].coverage = 'partial' } }
+        @{ code='search result with a citation'; change={ $args[0].results = @() } }
+        @{ code='search result with a citation'; change={ $args[0].results[0].hit = 'file'; $args[0].results[0].Remove('citation') } }
+        @{ code='claims an exact place'; change={ $args[0].results[0].hit = 'file' } }
+    )) {
+        $broken = New-Search
+        & $case.change $broken
+        Refuses { Require-Search $broken $false } $case.code
+    }
+    Refuses { Require-Search (New-Search) $true } 'absent term returned results'
+    # The cited lines are compared with the file itself.
+    $repo = Join-Path ([IO.Path]::GetTempPath()) "airk-suite-control-$([guid]::NewGuid().ToString('N'))"
+    [IO.Directory]::CreateDirectory($repo) | Out-Null
+    try {
+        [IO.File]::WriteAllLines((Join-Path $repo 'a.py'), [string[]]@('one','two','three','the needle','five'))
+        $found = (New-Search).results
+        Assert-CitedText $found 'a.py' 'needle'
+        Refuses { Assert-CitedText $found 'b.py' 'needle' } 'Expected cited source'
+        Refuses { Assert-CitedText $found 'a.py' 'five' } 'covers a line'
+        $found[0].citation.location.Lines = @{ start=4; end=9 }
+        Refuses { Assert-CitedText $found 'a.py' 'needle' } 'covers a line'
+        $found[0].citation.location = @{ Page=@{ number=1 } }
+        Refuses { Assert-CitedText $found 'a.py' 'needle' } 'covers a line'
+    } finally { Remove-Item -LiteralPath $repo -Recurse }
+    Write-Host 'Search evidence controls passed (17 cases).'
+}
+
+# A cited line is read where the search found it, and the read must return the same citation.
+& {
+    . (Import-SuiteFunctions @('Read-SmokeLine','Assert-SameCitation','Require-Search','Require','Air','Need-Pass'))
+    $whatIf = $false; $empty = 'C:\unindexed'; $cli = 'airk'
+    $smokeLine = 'The one line.'
+    $smokeText = @('# Title', $smokeLine)
+    function Cited([int]$start = 2) {
+        @{ at=@{ index_id='idx'; source_root_id='src'; path='smoke.md' }; revision='r3'; content_hash='h'; location=@{ Lines=@{ start=$start; end=2 } } }
+    }
+    function Run-Native($id, $program, $arguments, $directory, $check, $seconds) {
+        $asked.Add($arguments -join ' ')
+        $body = if ($id -clike '*-search') { Public-Reply 'search' $found } else { Public-Reply 'read' $read }
+        try { @{ id=$id; verdict='PASS'; data=(& $check @{ exit_code=0; stdout=$body; stderr='' }) } } catch { throw $_ }
+    }
+    function Set-Replies([int]$start = 2) {
+        $citation = Cited $start
+        $found = @{ coverage='complete'; total=@{ kind='exact'; count=1 }; members=@(@{ index_id='idx'; revision='r3' })
+            results=@(@{ at=$citation.at; path='smoke.md'; revision='r3'; content_hash='h'; hit='text'; verification='matched'; citation=$citation }) }
+        $read = @{ path='smoke.md'; verification='matched'; members=@(@{ index_id='idx'; revision='r3' }); citation=(Cited $start)
+            text=(($smokeText[($start - 1)..1] -join "`r`n") + "`r`n") }
+        Set-Variable found $found -Scope 1; Set-Variable read $read -Scope 1
+    }
+    foreach ($start in 2, 1) {
+        $asked = [Collections.Generic.List[string]]::new()
+        Set-Replies $start
+        Read-SmokeLine 'x' 'idx'
+        if ($asked[1] -cne "read smoke.md --lines ${start}:2 --in idx --json") { throw "The read did not follow the citation: $($asked[1])" }
+    }
+    # Only the citation of the search differs here. Both replies are consistent in themselves.
+    foreach ($case in @(
+        @{ change={ $found.results[0].content_hash = 'other'; $found.results[0].citation.content_hash = 'other' }; text='content_hash' }
+        @{ change={ $found.results[0].revision = 'r2'; $found.results[0].citation.revision = 'r2'; $found.members[0].revision = 'r2' }; text='revision' }
+        @{ change={ $found.results[0].at.source_root_id = 'other'; $found.results[0].citation.at.source_root_id = 'other' }; text='source_root_id' }
+        @{ change={ $read.citation.at.index_id = 'other' }; text='index_id' }
+        @{ change={ $read.citation.at.path = 'other.md' }; text='path' }
+        @{ change={ $read.citation.location.Lines.start = 1 }; text='line start' }
+        @{ change={ $read.citation.Remove('content_hash') }; text='content_hash' }
+    )) {
+        Set-Replies
+        & $case.change
+        Refuses { Read-SmokeLine 'x' 'idx' } "cites another place than the search: $($case.text)"
+    }
+    foreach ($case in @(
+        @{ change={ $found.results[0].citation.location.Lines = @{ start=1; end=1 } }; text='did not cite line 2' }
+        @{ change={ $found.results[0].at.index_id = 'other'; $found.members[0].index_id = 'other' }; text='did not cite line 2' }
+        @{ change={ $read.text = 'Another line.' }; text='differs from the fixture' }
+        @{ change={ $read.members[0].revision = 'r4' }; text='differs from the fixture' }
+    )) {
+        Set-Replies
+        & $case.change
+        Refuses { Read-SmokeLine 'x' 'idx' } $case.text
+    }
+    Write-Host 'Cited read controls passed (13 cases).'
+}
+
+# Setup may replace only an installation whose creation the suite recorded. These controls use a
+# private folder in place of LocalAppData. They start no installer.
+& {
+    . (Import-SuiteFunctions @('Assert-SuiteSeed','Install-Candidate','Get-InstallationTrees','Need-Pass','Require'))
+    $whatIf = $false; $interactive = $false; $acknowledgeInstallReset = $false
+    $saved = $env:LOCALAPPDATA
+    $base = Join-Path ([IO.Path]::GetTempPath()) "airk-suite-control-$([guid]::NewGuid().ToString('N'))"
+    $env:LOCALAPPDATA = Join-Path $base 'local'
+    $temp = $base; $checkout = $base; $receipt = $base; $sid = 'fixture'; $empty = $base
+    $installRoot = Join-Path $env:LOCALAPPDATA 'seed'
+    $disposableInstallId = $id
+    function Set-Installation([string]$installId, [string]$version = '1.9.15', [string]$note = '', [string]$root = $installRoot) {
+        $places = [ordered]@{ program=(Join-Path $root 'program') }
+        $folders = Get-StorageFolders $version $installId
+        foreach ($kind in 'data','state','cache','logs') { $places[$kind] = Join-Path $root $folders[$kind] }
+        [IO.Directory]::CreateDirectory($places.program) | Out-Null
+        [IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'AIRK/install-pointer')) | Out-Null
+        $record = Join-Path $places.program 'install-record.json'
+        [IO.File]::WriteAllText($record, (@{ install_id=$installId; version=$version; locations=$places; note=$note } | ConvertTo-Json))
+        [IO.File]::WriteAllText((Join-Path $env:LOCALAPPDATA 'AIRK/install-pointer/current.json'), (@{ schema='airk-install-pointer/1'; record='install-record.json'
+            install_id=$installId; program=$places.program; record_sha256=(Get-FileHash -LiteralPath $record).Hash.ToLowerInvariant() } | ConvertTo-Json))
+    }
+    function Assert-AirkOutputPathObservation { }
+    function Assert-AirkDirectoryPolicy { }
+    function Assert-AirkCreatedOutput { }
+    function Get-AirkCheckedPath($path) { $path }
+    function Observe { }
+    function Refresh-UserPath { }
+    function Select-Airk { }
+    function Check-SetupReceipt { }
+    function Run-Native($step, $program) { $launched.Add($program); @{ verdict='PASS'; id=$step } }
+    $launched = [Collections.Generic.List[string]]::new()
+    try {
+        [IO.Directory]::CreateDirectory($env:LOCALAPPDATA) | Out-Null
+        $approvedInstaller = Join-Path $base 'installer.exe'
+        [IO.File]::WriteAllText($approvedInstaller, 'fictional')
+        $installerSha256 = (Get-FileHash -LiteralPath $approvedInstaller).Hash
+        $seedReceipt = Join-Path $base 'seed.json'
+
+        # Creation needs an empty slot and an unused folder. The receipt is written once.
+        $start = Start-SeedCreation $env:LOCALAPPDATA $installRoot $approvedInstaller
+        Refuses { Save-SeedReceipt $start $env:LOCALAPPDATA $seedReceipt } 'seed_not_installed'
+        Set-Installation $id '1.9.15' '' (Join-Path $env:LOCALAPPDATA 'another')
+        Refuses { Save-SeedReceipt $start $env:LOCALAPPDATA $seedReceipt } 'seed_creation_mismatch'
+        if (Test-Path -LiteralPath $seedReceipt) { throw 'A refused creation left a receipt.' }
+        Set-Installation $id
+        Save-SeedReceipt $start $env:LOCALAPPDATA $seedReceipt
+        Refuses { Save-SeedReceipt $start $env:LOCALAPPDATA $seedReceipt } 'already exists'
+        Refuses { Start-SeedCreation $env:LOCALAPPDATA (Join-Path $env:LOCALAPPDATA 'fresh') $approvedInstaller } 'seed_slot_occupied'
+        Refuses { Start-SeedCreation (Join-Path $base 'other-user') $installRoot $approvedInstaller } 'seed_root_used'
+
+        # The provisioned seed works with its receipt, also after a replacement of the same installation.
+        Assert-SuiteSeed
+        Install-Candidate 'x' | Out-Null
+        if ($launched.Count -ne 1 -or $launched[0] -cne $approvedInstaller) { throw 'Setup did not run over the recorded seed.' }
+        $script:seedRecord = $null
+        Set-Installation $id '1.10.0'
+        Assert-SuiteSeed
+        # The installation changes between the binding at the start and Setup.
+        foreach ($case in @(@{ id=$id; note='changed'; code='seed_record_changed' }, @{ id=('b' * 32); note=''; code='seed_creation_mismatch' })) {
+            $script:seedRecord = $null; $launched.Clear()
+            Set-Installation $id
+            Assert-SuiteSeed
+            Set-Installation $case.id '1.9.15' $case.note
+            Refuses { Install-Candidate 'x' } $case.code
+            if ($launched.Count) { throw 'Setup ran over an installation that the run did not start with.' }
+        }
+
+        # The live ID and layout are right, but nothing proves that the suite created it.
+        Set-Installation $id
+        $good = [IO.File]::ReadAllText($seedReceipt)
+        foreach ($case in @(
+            @{ text=$null; code='seed_receipt_required' }
+            @{ text='not json'; code='seed_receipt_unreadable' }
+            @{ text=$good.Replace('airk-suite-seed/1','airk-suite-seed/2'); code='seed_receipt_unreadable' }
+            @{ text=($good -replace '"installer_sha256": "[a-f0-9]+"','"installer_sha256": ""'); code='seed_receipt_unreadable' }
+            @{ text=$good.Replace($id, 'c' * 32); code='seed_creation_mismatch' }
+            @{ text=$good.Replace('\\seed"','\\other"'); code='seed_creation_mismatch' }
+            @{ text=$good.Replace('1.9.15','1.10.0'); code='seed_creation_mismatch' }
+        )) {
+            $script:seedRecord = $null; $launched.Clear()
+            if ($null -eq $case.text) { [IO.File]::Delete($seedReceipt) } else {
+                if ($case.text -ceq $good) { throw 'The control changed nothing.' }
+                [IO.File]::WriteAllText($seedReceipt, $case.text)
+            }
+            Refuses { Assert-SuiteSeed } $case.code
+            Refuses { Install-Candidate 'x' } $case.code
+            if ($launched.Count) { throw 'Setup ran without proof of creation.' }
+        }
+        [IO.File]::WriteAllText($seedReceipt, $good)
+        $seedReceipt = ''
+        Refuses { Assert-SuiteSeed } 'seed_receipt_required'
+    } finally {
+        $env:LOCALAPPDATA = $saved
+        if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse }
+    }
+    Write-Host 'Seed creation controls passed (17 cases).'
+}
+
+# Setup leaves a healthy copy of the same version unchanged, so only that case approves a repair.
+& {
+    $suite = Join-Path $PSScriptRoot 'Invoke-IntegratedSuite.ps1'
+    foreach ($case in @(@{ installed='1.10.0'; repair=$true }, @{ installed='1.9.15'; repair=$false })) {
+        $shown = (& $suite -Airk (Join-Path $env:LOCALAPPDATA 'AIRK-suite-control/program/bin/airk.exe') -DisposableInstallId ('0' * 32) -Version '1.10.0' `
+            -PredecessorVersion $case.installed -Section 1 -WhatIf *>&1 | Out-String)
+        if ($shown -notlike '*/VERYSILENT*') { throw 'The preview shows no Setup command.' }
+        if (($shown -like '*/AIRKAPPROVE=repair*') -ne $case.repair) { throw "Setup over $($case.installed) must $(if (!$case.repair) { 'not ' })approve a repair." }
+    }
+    Write-Host 'Setup approval controls passed (2 cases).'
 }

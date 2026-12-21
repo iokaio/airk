@@ -279,17 +279,13 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
     let ctl = |arguments: &[&str]| -> Result<Value> {
         let output = common::ctl::Ctl::new()
             .with_fixture_discovery(service.fixture_discovery())
-            .args(["--output", "json", "--service-runtime-dir"])
+            .arg("--service-runtime-dir")
             .arg(&control)
-            .arg("agents")
+            .args(["editor", "agents"])
             .args(arguments)
+            .arg("--json")
             .output()?;
-        ensure!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(serde_json::from_slice(&output.stdout)?)
+        common::ctl::data(&output)
     };
     let folder_text = folder.to_str().context("non-UTF8 project")?;
     let listed = ctl(&["list", "--project-folder", folder_text, "--no-user"])?;

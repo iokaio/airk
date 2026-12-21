@@ -94,26 +94,13 @@ impl Scope {
             index_set_ids: ids.into_iter().map(|id| id.to_string()).collect(),
         }
     }
-    /// The M3 open selection reading this same scope through the pipe
-    /// (`airk tools call --index/--set` takes the same service path).
+    /// The M3 open selection reading this same scope through the pipe.
     pub fn open_selection(&self) -> airk_core::service::ToolSelection {
         airk_core::service::ToolSelection::Open {
             index_ids: self.index_ids.clone(),
             index_set_ids: self.index_set_ids.clone(),
             workspace: None,
         }
-    }
-    /// The `airk tools call` selector arguments naming this scope.
-    pub fn cli_arguments(&self) -> Vec<String> {
-        self.index_ids
-            .iter()
-            .flat_map(|id| ["--index".to_owned(), id.clone()])
-            .chain(
-                self.index_set_ids
-                    .iter()
-                    .flat_map(|id| ["--set".to_owned(), id.clone()]),
-            )
-            .collect()
     }
     /// Name this scope in a `tools/call` request unless the call already
     /// names `index_ids`, `index_set_ids` or `workspace`. `list_scopes`
@@ -892,10 +879,6 @@ mod response_tests {
         let before = unscoped.clone();
         Scope::none().inject(&mut unscoped);
         assert_eq!(unscoped, before);
-        assert_eq!(
-            Scope::sets(["s"]).cli_arguments(),
-            vec!["--set".to_owned(), "s".to_owned()]
-        );
     }
     #[test]
     fn request_budget_is_absolute_before_submission_and_during_delivery() -> Result<()> {

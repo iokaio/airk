@@ -26,8 +26,8 @@ use airk_core::{
     agent_availability::{AvailabilitySnapshot, withholds},
     agent_scope::{self, CatalogListing},
     evidence_read::{
-        ErrorDetails, EvidenceMember, EvidenceMemberReply, EvidenceRefused, MAX_CANDIDATES,
-        MemberOperation, MemberOutput,
+        ErrorDetails, EvidenceMember, EvidenceMemberReply, EvidenceRefused, FolderRefresh,
+        MAX_CANDIDATES, MemberOperation, MemberOutput,
     },
     group_rules::contains,
     identity::{RevisionToken, Sha256Digest},
@@ -316,6 +316,15 @@ impl Resolution {
         exclude.sort();
         exclude.dedup();
         LocationSet { include, exclude }
+    }
+
+    /// Whether a finished refresh covers this read: every member is read
+    /// whole, and the list names exactly these members, each once.
+    pub fn refreshed_by(&self, refresh: &[FolderRefresh]) -> bool {
+        self.members.iter().all(ResolvedRead::whole_folder)
+            && self.members.len() == refresh.len()
+            && (self.members.iter())
+                .all(|member| (refresh.iter()).any(|folder| folder.index_id == member.index.id))
     }
 
     pub fn member(&self, index_id: IndexId) -> Option<&ResolvedRead> {

@@ -89,6 +89,7 @@ fn fixture(signing: Value) -> Fixture {
     fixture_with_client(signing, "1.9.0", b"ctl image")
 }
 
+#[cfg(windows)]
 pub(crate) fn managed_windows_fixture(version: &str, client: &[u8]) -> Fixture {
     fixture_with_client(windows_signing(), version, client)
 }
@@ -439,36 +440,6 @@ fn a_complete_installation_verifies_its_pair() {
     assert_eq!(verified.airk, installed.program.join("service/airksvc.exe"));
     assert_eq!(verified.airkctl, installed.program.join("bin/airk.exe"));
     assert_eq!(verified.record.version, "1.9.0");
-}
-
-#[cfg(windows)]
-#[test]
-fn verified_installation_does_not_enable_hook_installation() {
-    use crate::agents::{
-        config::hooks::HookFlavor,
-        manage::{Inputs, hooks_at},
-    };
-
-    let installed = fixture(windows_signing());
-    let settings = installed.program.join("settings.json");
-    let pointer = installed.pointer.clone();
-    let inputs = Inputs {
-        control: &installed.program,
-        version: "1.9.0",
-        airkctl: Path::new("development/airk.exe"),
-        projects: Vec::new(),
-        user: true,
-    };
-    for action in ["install", "repair"] {
-        let pointer = pointer.clone();
-        let refusal = with_fixture_discovery(
-            move || read(&pointer, accept),
-            || hooks_at(&inputs, action, false, HookFlavor::Claude, &settings),
-        )
-        .unwrap_err();
-        assert!(refusal.message.contains("have been retired"));
-        assert!(!settings.exists());
-    }
 }
 
 #[cfg(windows)]

@@ -134,32 +134,10 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
     );
     assert!(!retained.to_string().contains("PRIVATE_CONSOLE_FIXTURE"));
 
-    let mut editor = AgentParitySession::start(&fixture)?;
-    let admitted = editor.call(json!({"scope_select":{"selection":selection}}))?;
-    assert_eq!(admitted["status"], "scope", "{admitted}");
+    let window = serde_json::from_value(selection.clone())?;
+    let windowed = |query: &Value| window_body(&fixture.control, &window, "trail_query", query);
     let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([index]))?;
-    let arguments = query.to_string();
-    let (code, stdout, stderr) = airkctl_full(
-        &fixture,
-        &[
-            "tools",
-            "call",
-            "trail_query",
-            "--index",
-            &index.to_string(),
-            "--output",
-            "json",
-            "--args",
-            &arguments,
-        ],
-    )
-    .await?;
-    assert_eq!(code, 0, "{stderr}");
-    assert_eq!(body(&serde_json::from_str(&stdout)?)?, retained);
-    assert_eq!(
-        workbench_session(&mut editor, "trail_query", &query)?,
-        retained
-    );
+    assert_eq!(windowed(&query)?, retained);
     let endpoint = mcp.transport.endpoint.clone();
     assert_eq!(
         browser_read(
@@ -194,27 +172,12 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
     );
     assert_ne!(refused["result"]["status"], "found");
     assert!(!refused.to_string().contains("cases::fails"));
+    assert_eq!(windowed(&forged)?, refused);
+    let named = open_selection(&[&index.to_string()], &[]);
     assert_eq!(
-        workbench_session(&mut editor, "trail_query", &forged)?,
+        owner_read(&fixture, named, "trail_query", &forged).await?,
         refused
     );
-    let (code, stdout, stderr) = airkctl_full(
-        &fixture,
-        &[
-            "tools",
-            "call",
-            "trail_query",
-            "--index",
-            &index.to_string(),
-            "--output",
-            "json",
-            "--args",
-            &forged.to_string(),
-        ],
-    )
-    .await?;
-    assert_eq!(code, 0, "{stderr}");
-    assert_eq!(body(&serde_json::from_str(&stdout)?)?, refused);
 
     bind(&fixture.control)?.set_policy(
         RecordClass::Activity,
@@ -228,7 +191,7 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
         registry.append_hook_receipt(turn, &participant, &qualified, 2, None)?,
         Some(WriteResult::RecordingOff)
     ));
-    let off = workbench_session(&mut editor, "trail_query", &query)?;
+    let off = windowed(&query)?;
     assert_eq!(off["result"]["recording"], "off");
     assert_eq!(off["result"]["events"], retained["result"]["events"]);
     assert_eq!(
@@ -262,7 +225,6 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
     assert_eq!(page["session_id"], Value::Null);
     assert_eq!(page["events"], json!([]));
     assert_eq!(page["next_cursor"], Value::Null);
-    drop(editor);
     drop(mcp);
     // The registry retains the protected state directory handle on Windows.
     drop(registry);

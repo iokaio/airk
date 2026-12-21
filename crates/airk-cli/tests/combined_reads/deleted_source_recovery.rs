@@ -183,28 +183,30 @@ async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
 
 async fn healthy_deletion_read(f: &Fixture, mcp: &mut McpSession, id: u64) -> Result<Value> {
     let query = deletion_query();
-    let cli = f.cli("airk_search", &query).await?;
+    let native = f.session_read("airk_search", &query).await?;
+    // That read started the worker. Compare the transports once it is at rest.
+    wait_at_rest(f, 1, "unwatched").await?;
     // U110: the local session holds no grant, but a catalog commit (retirement,
     // setup, cleanup) still closes the gateway's open TCP/TLS connections.
     // Each independent read opens a fresh pinned connection on the same MCP
     // session; a failed read is never replayed.
     mcp.transport.fresh_tcp()?;
     let wire = mcp.call(id, "airk_search", query)?;
-    if cli["isError"] == true || wire["result"]["isError"] == true {
+    if native["isError"] == true || wire["result"]["isError"] == true {
         anyhow::bail!(
-            "healthy selected member refused at read {id}: CLI={cli}; MCP={wire}; {}",
+            "healthy selected member refused at read {id}: native={native}; MCP={wire}; {}",
             deletion_read_diagnostics(f)
         );
     }
     // U110: the MCP read names its index per call; it compares with the same
-    // open read through the pipe. The CLI reads the reviewed grant.
+    // open read through the pipe. The window reads the reviewed grant.
     let piped = mcp.pipe(f, "airk_search", &deletion_query()).await?;
     policy_parity(
         "healthy index across unrelated source loss (open pipe/MCP)",
         &piped,
         &wire["result"],
     )?;
-    let result = body(&cli)?;
+    let result = body(&native)?;
     let members = result["members"]
         .as_array()
         .context("healthy member inventory missing")?;
@@ -262,7 +264,7 @@ fn deletion_read_diagnostics(f: &Fixture) -> String {
 
 // Missing storage is a failed member under Report, not an RPC or whole-union
 // failure. Explicit Require still refuses while retaining that same complete A
-// outcome. Exercise all three actual read paths without replaying a mutation.
+// outcome. Exercise both actual read paths without replaying a mutation.
 async fn missing_storage_reads(f: &Fixture, mcp: &mut McpSession, first_id: u64) -> Result<()> {
     for (offset, required) in [false, true].into_iter().enumerate() {
         let mut args = deletion_query();
@@ -273,12 +275,11 @@ async fn missing_storage_reads(f: &Fixture, mcp: &mut McpSession, first_id: u64)
         backend.close();
         backend.shutdown().await?;
         let native = native?;
-        let cli = f.cli("airk_search", &args).await?;
         // U110: an open MCP read names its one index and no Project. A
         // one-index open read takes the single-index backend, which has no
         // member availability: combined selectors would be refused
         // `invalid_combined_selection`. Report/Require stays asserted on the
-        // native and CLI combined reads; MCP compares in full with the same
+        // native combined read; MCP compares in full with the same
         // open read through the pipe.
         let mut open_args = args.clone();
         let fields = open_args.as_object_mut().context("object arguments")?;
@@ -294,15 +295,12 @@ async fn missing_storage_reads(f: &Fixture, mcp: &mut McpSession, first_id: u64)
             wire["result"]["isError"] == true && piped["isError"] == true,
             "missing storage open read invented evidence: MCP={wire}; pipe={piped}"
         );
-        policy_parity("missing storage native/CLI", &native, &cli)?;
         policy_parity("missing storage open pipe/MCP", &piped, &wire["result"])?;
-        for reply in [&native, &cli] {
-            ensure!(
-                reply.get("isError").is_none_or(Value::is_boolean)
-                    && (reply["isError"] == true) == required,
-                "missing storage Report/Require outer flag differs: {reply}"
-            );
-        }
+        ensure!(
+            native.get("isError").is_none_or(Value::is_boolean)
+                && (native["isError"] == true) == required,
+            "missing storage Report/Require outer flag differs: {native}"
+        );
         let value = body(&native)?;
         ensure!(
             value["schema"] == "airk.combined-read/1"
@@ -628,11 +626,12 @@ async fn post_p14_individual_file_removal_keeps_healthy_index_and_reconciles_ret
     f.session = affected_session.clone();
     let mut affected = McpSession::start(&f)?;
     let args = json!({"prefix":"api/","limit":16,"max_bytes":8192,"response_mode":"full"});
-    let cli = f.cli("airk_list_files", &args).await?;
+    let native = f.session_read("airk_list_files", &args).await?;
+    wait_at_rest(&f, 2, "unwatched").await?;
     let wire = affected.call(102, "airk_list_files", args.clone())?;
     ensure!(
-        cli["isError"] != true && wire["result"]["isError"] != true,
-        "surviving A index refused after ordinary reconciliation: {cli}; {wire}"
+        native["isError"] != true && wire["result"]["isError"] != true,
+        "surviving A index refused after ordinary reconciliation: {native}; {wire}"
     );
     let piped = affected.pipe(&f, "airk_list_files", &args).await?;
     policy_parity(
@@ -645,7 +644,7 @@ async fn post_p14_individual_file_removal_keeps_healthy_index_and_reconciles_ret
         "reconciled MCP file inventory still contains removed path"
     );
     ensure!(
-        !serde_json::to_string(&body(&cli)?)?.contains("api/policy.md"),
+        !serde_json::to_string(&body(&native)?)?.contains("api/policy.md"),
         "reconciled file inventory still contains removed path"
     );
     ensure!(
@@ -1232,7 +1231,8 @@ async fn union_read(
     // This selector enables the public availability input. The combined session
     // still freezes precisely this one Project and leaves index_ids absent.
     args["project_ids"] = json!(f.session.project_ids);
-    let (native, cli) = f.session_read_pair("airk_search", &args).await?;
+    let native = f.session_read("airk_search", &args).await?;
+    wait_at_rest(f, 1, "unwatched").await?;
     // U110: the MCP read names the union's two indexes (read whole), not the
     // Project; it compares with the same open read through the pipe.
     let mut open_args = args.clone();
@@ -1248,18 +1248,16 @@ async fn union_read(
         "union MCP transport failed: {wire}"
     );
     let piped = mcp.pipe(f, "airk_search", &open_args).await?;
-    for response in [&native, &cli, &wire["result"], &piped] {
+    for response in [&native, &wire["result"], &piped] {
         ensure!(
             response.get("isError").is_none_or(Value::is_boolean),
             "malformed union transport error flag: {response}"
         );
     }
     ensure!(
-        native.get("isError") == cli.get("isError")
-            && piped.get("isError") == wire["result"].get("isError"),
-        "union error flags differ: native={native};CLI={cli};pipe={piped};MCP={wire}"
+        piped.get("isError") == wire["result"].get("isError"),
+        "union error flags differ: pipe={piped};MCP={wire}"
     );
-    policy_parity("default union native/CLI", &native, &cli)?;
     policy_parity("default union open pipe/MCP", &piped, &wire["result"])?;
     let value = body(&native)?;
     let members = value["members"]
@@ -1372,6 +1370,7 @@ async fn deleted_default_union_case(data_lost: bool) -> Result<()> {
     // U110: the default union's two indexes, named on every MCP read.
     let union_scope = http::Scope::indexes([f.indexes[1], f.indexes[2]]);
     let mut mcp = McpSession::start_scope(&f, union_scope.clone())?;
+    wait_at_rest(&f, 2, "unwatched").await?;
     let before = union_read(&f, &mut mcp, 200, "off", false).await?;
     ensure!(
         before["is_error"] == false,
@@ -1541,29 +1540,6 @@ async fn retire_and_check_fixed_window(
     if let Some(native) = old_authority_reply(fixed.as_ref(), "airk_search", &args).await? {
         retired_union_refusal(&native, old_window)?;
     }
-    // The CLI session route under the old window cannot construct the old
-    // scoped backend either. Its documented setup refusal is a terminal code
-    // on stderr, not a reduced evidence reply.
-    let mut command = Ctl::new();
-    command
-        .window(old_window.clone())
-        .arg("--service-runtime-dir")
-        .arg(&f.control)
-        .args(["tools", "call", "airk_search", "--args"])
-        .arg(args.to_string());
-    let output = tokio::task::spawn_blocking(move || {
-        read_retry::once_until(&command, Instant::now() + Duration::from_secs(60))
-    })
-    .await??;
-    ensure!(
-        output.status.code() == Some(1)
-            && output.stdout.is_empty()
-            && String::from_utf8_lossy(&output.stderr).contains("scoped_read_unavailable"),
-        "old CLI scope failed unexpectedly: exit={:?};stdout={};stderr={}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
     Ok(args)
 }
 
@@ -1627,7 +1603,7 @@ async fn retire_default_union_and_review_same_project(
         f.session.project_ids == old_session.project_ids && f.session.index_ids.is_none(),
         "cleanup test narrowed the default Project selection"
     );
-    let (native, cli) = f.session_read_pair("airk_search", &args).await?;
+    let native = f.session_read("airk_search", &args).await?;
     // U110: MCP names the surviving index B per call (read whole).
     let mut fresh = McpSession::start_scope(f, http::Scope::indexes([f.indexes[1]]))?;
     let wire = fresh.call(241, "airk_search", args.clone())?;
@@ -1636,7 +1612,7 @@ async fn retire_default_union_and_review_same_project(
         wire.get("error").is_none() && wire["result"].is_object(),
         "fresh default MCP transport failed: {wire}"
     );
-    for value in [&native, &cli, &wire["result"], &piped] {
+    for value in [&native, &wire["result"], &piped] {
         ensure!(
             value
                 .get("isError")
@@ -1645,11 +1621,6 @@ async fn retire_default_union_and_review_same_project(
             deletion_read_diagnostics(f)
         );
     }
-    policy_parity(
-        "fresh same-default Project native/CLI after A cleanup",
-        &native,
-        &cli,
-    )?;
     policy_parity(
         "fresh open pipe/MCP of B after A cleanup",
         &piped,
@@ -1677,23 +1648,13 @@ async fn retire_default_union_and_review_same_project(
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 async fn published_sibling_search(f: &Fixture) -> Result<Value> {
     let index = f.indexes[1].to_string();
-    let (exit, stdout, stderr) = airkctl_full(
+    let observed = owner_read(
         f,
-        &[
-            "--output=json",
-            "search",
-            "boundaryneedle",
-            "--index",
-            &index,
-            "--mode",
-            "lexical",
-            "--limit",
-            "4",
-        ],
+        open_selection(&[&index], &[]),
+        "airk_search",
+        &json!({"query":"boundaryneedle","mode":"lexical","limit":4}),
     )
     .await?;
-    ensure!(exit == 0, "sibling search refused: {stderr} {stdout}");
-    let observed = body(&serde_json::from_str(&stdout)?)?;
     ensure!(
         observed["publication"]["token"].is_string()
             && observed["hits"]
@@ -1898,40 +1859,27 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
         .into();
     review.collection = "review-only".into();
     let (list, draft) = tokio::join!(
-        airkctl_full(
-            &f,
-            &[
-                "--output=json",
-                "library",
-                "list",
-                "--kind",
-                "projects",
-                "--all"
-            ]
-        ),
+        public(&f, &["group", "list", "--json"]),
         crate::common::registry::request(
             &f.control,
             ControlMethod::CatalogIndexSetupDraft { selection: review }
         ),
     );
-    let (exit, stdout, stderr) = list?;
+    let list = list?;
     let draft = draft?;
     let draft_json = serde_json::to_value(&draft)?;
     eprintln!(
-        "registry restart revision={} retirement_pending={retirement_pending} list_exit={exit} list={stdout} {stderr} draft={draft_json}",
+        "registry restart revision={} retirement_pending={retirement_pending} list={list:?} draft={draft_json}",
         policy_revision(&f)?.get()
     );
-    if exit != 0 {
-        assert_eq!(exit, 1, "unexpected project list exit: {stderr}");
+    if !list.status.success() {
+        let (exit, error, _) = common::ctl::error(&list)?;
+        assert_eq!(exit, 1, "unexpected group list exit: {error}");
         assert!(
-            stderr.lines().any(|line| {
-                serde_json::from_str::<serde_json::Value>(line).is_ok_and(|refusal| {
-                    refusal["code"] == "registry_busy"
-                        && refusal["class"] == "refused"
-                        && refusal["retry_after_ms"] == 100
-                })
-            }),
-            "project list lost typed retry guidance: {stderr}"
+            error["code"] == "registry_busy"
+                && error["retryable"] == true
+                && error["retry_after_ms"] == 100,
+            "group list lost typed retry guidance: {error}"
         );
     }
     assert!(
@@ -1958,29 +1906,28 @@ async fn registry_projects_and_setup_draft_during_retirement_restart() -> Result
         fs::read_to_string(source.join("retained.txt"))?,
         "read-only fixture source"
     );
-    let (exit, stdout, stderr) = airkctl_full(
-        &f,
-        &[
-            "--output=json",
-            "library",
-            "list",
-            "--kind",
-            "projects",
-            "--all",
-        ],
-    )
-    .await?;
-    assert_eq!(exit, 0, "settled project list refused: {stdout} {stderr}");
-    assert!(stdout.contains("Registry fixture 249"));
+    let groups = common::ctl::data(&public(&f, &["group", "list", "--json"]).await?)?;
+    assert!(
+        groups["groups"]
+            .as_array()
+            .context("settled groups")?
+            .iter()
+            .any(|row| row["group"]["name"] == "Registry fixture 249"),
+        "{groups}"
+    );
     let project = f.projects[0].to_string();
-    let records_args = ["--output=json", "records", "list", "--set", &project];
+    let records_args = json!({"view":"project_list","project_id":project,"limit":3});
     let (healthy_after, records) = tokio::join!(
         published_sibling_search(&f),
-        airkctl_full(&f, &records_args)
+        owner_read(
+            &f,
+            open_selection(&[], &[&project]),
+            "read_work",
+            &records_args
+        )
     );
     assert_eq!(healthy_after?, healthy_before);
-    let (exit, stdout, stderr) = records?;
-    assert_eq!(exit, 0, "sibling Records read refused: {stdout} {stderr}");
+    records.context("sibling Records read refused")?;
     f.assert_sources_unchanged()?;
     request_deletion_shutdown(&f).await?;
     stop(service).await?

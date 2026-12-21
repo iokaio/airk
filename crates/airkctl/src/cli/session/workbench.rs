@@ -23,11 +23,7 @@ pub(super) fn decode(raw: &RawValue) -> Option<(Incarnation, Request)> {
 
 impl Session {
     pub(super) fn start_workbench(&mut self, id: Incarnation, request: Request) {
-        if self.entries.contains_key(&id)
-            || self.workbench_pending == Some(id)
-            || self.workbench_feedback_pending == Some(id)
-            || self.workbench_renew_pending == Some(id)
-        {
+        if self.in_use(id) {
             self.workbench_reply(WorkbenchOwnerReply {
                 id,
                 outcome: refused("workbench_invalid_request"),
@@ -328,10 +324,6 @@ mod tests {
                 .collect::<Vec<_>>();
             assert!(crate::cli::session::refused_command(&argv));
         }
-        assert!(!crate::cli::session::refused_command(&[
-            "workbench".into(),
-            "--help".into()
-        ]));
         for action in ["owner-stdio", "child-mcp", "agent", "send"] {
             assert!(crate::cli::session::refused_command(&[
                 "workbench".into(),

@@ -176,7 +176,7 @@ Schema 2 uses the offline Hugging Face `tokenizers/0.23.2` pipeline, supporting 
 }
 ```
 
-Replace the fictional digests with those of the exact model/tokenizer being measured. `scripts/check-tokenizer-calibration.py` compares 12 fixed original multilingual/code/document cases with an independent Python pipeline, including inputs beyond the inference window. These test exact counting and byte-heuristic error, not representative client billing or causal task savings.
+Replace the fictional digests with those of the exact model/tokenizer being measured.
 
 Schema 2 admits explicitly supported stages with at most 32 stages, depth four and 16 children per sequence. Opaque precompiled normalizers, regex/expanding replacements and templates that duplicate an input sequence are rejected before loading. A conservative per-input expansion estimate must fit 4 MiB of intermediate work; some inputs below the 256 KiB source limit can therefore be refused. Standard BERT/MiniLM pipelines are covered by fixtures. These are admission bounds, not a hard process-RSS or wall-clock guarantee. Unused decoder, padding and truncation configurations are removed before loading the counting pipeline.
 

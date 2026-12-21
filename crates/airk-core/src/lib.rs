@@ -32,6 +32,7 @@ pub mod extraction;
 pub mod graph_storage;
 pub mod group_review;
 pub mod group_rules;
+pub mod help_search;
 pub mod identity;
 pub mod index_catalog;
 pub mod index_freshness;

@@ -250,59 +250,6 @@ fn malformed_requests_never_decode_or_pass_the_check() {
     assert_eq!(read.check(), Err(EvidenceRefused::InvalidArguments));
 }
 
-/// A refresh belongs to the first page of a search of a whole base.
-#[test]
-fn a_refresh_is_refused_with_a_read_explicit_locations_or_a_resumed_page() -> anyhow::Result<()> {
-    let refreshed = |changes: Value| -> anyhow::Result<EvidenceReadRequest> {
-        let mut request = json!({
-            "base": {"kind": "named", "name": "folder:Payments"},
-            "operation": {"op": "search", "input": {"query": "payout"}},
-            "refresh": {"proof": {
-                "version": 1, "publication": REVISION, "sources": "55".repeat(32),
-                "started_unix_ms": 1, "completed_unix_ms": 2,
-            }},
-            "usage_client": "cli",
-            "read_attempt": attempt()
-        });
-        for (key, value) in changes.as_object().unwrap() {
-            request[key] = value.clone();
-        }
-        decode(request)
-    };
-    let context = json!({
-        "scope": "0d".repeat(32),
-        "publications": [{"index_id": INDEX, "revision": REVISION}]
-    });
-    for (name, changes) in [
-        (
-            "read",
-            json!({"operation": {"op": "read", "input": {"path": "a.md"}}}),
-        ),
-        (
-            "included location",
-            json!({"locations": {"include": [{"mode": "subtree", "at": {"path": "src"}}]}}),
-        ),
-        (
-            "excluded location",
-            json!({"locations": {"exclude": [{"path": "src/generated"}]}}),
-        ),
-        ("context", json!({"context": context})),
-        ("continuation", json!({"continuation": "p_AAAA"})),
-    ] {
-        assert_eq!(
-            refreshed(changes.clone())?.check(),
-            Err(EvidenceRefused::InvalidArguments),
-            "{name}"
-        );
-        // The same request without the refresh passes the check.
-        let mut plain = changes;
-        plain["refresh"] = Value::Null;
-        assert!(refreshed(plain)?.check().is_ok(), "{name}");
-    }
-    assert!(refreshed(json!({}))?.check().is_ok(), "a whole base");
-    Ok(())
-}
-
 #[test]
 fn a_search_reply_decodes_with_its_status_page_and_context() -> anyhow::Result<()> {
     let reply: EvidenceReadReply = decode(json!({
@@ -1148,6 +1095,110 @@ fn complete_protocol_3_frames_keep_their_written_bytes() -> anyhow::Result<()> {
     ] {
         let text = refused.replace("ATTEMPT", ATTEMPT);
         assert!(serde_json::from_str::<crate::service::ControlRequest>(&text).is_err());
+    }
+    Ok(())
+}
+
+const EXPORTER: &str = "idx_02020202020202020202020202020202";
+
+fn refreshed(index: &str) -> Value {
+    json!({"index_id": index, "job_id": "07".repeat(32), "attempt": 2, "publication": REVISION})
+}
+
+/// A first search page of `group:Payouts`, with `changes` over its fields.
+fn after_refresh(changes: Value) -> anyhow::Result<EvidenceReadRequest> {
+    let mut request = json!({
+        "base": {"kind": "named", "name": "group:Payouts"},
+        "operation": {"op": "search", "input": {"query": "payout"}},
+        "refresh": [refreshed(INDEX), refreshed(EXPORTER)],
+        "usage_client": "cli",
+        "read_attempt": attempt()
+    });
+    for (name, value) in changes.as_object().unwrap() {
+        request[name] = value.clone();
+    }
+    decode(request)
+}
+
+#[test]
+fn a_refresh_names_one_job_for_each_folder() -> anyhow::Result<()> {
+    let request = after_refresh(json!({}))?;
+    assert!(request.check().is_ok());
+    let first = request.refresh[0];
+    assert_eq!(first.index_id.to_string(), INDEX);
+    assert_eq!(first.job_id.to_string(), "07".repeat(32));
+    assert_eq!(first.attempt, 2);
+    assert_eq!(first.publication.to_string(), REVISION);
+    assert_eq!(
+        serde_json::to_value(&request)?["refresh"],
+        json!([refreshed(INDEX), refreshed(EXPORTER)])
+    );
+    // A folder's worker gets its own entry, without the folder's name.
+    assert_eq!(
+        serde_json::to_value(FinishedRefresh::from(first))?,
+        json!({"job_id": "07".repeat(32), "attempt": 2, "publication": REVISION})
+    );
+    // Absent and empty are the same, and nothing is written for either.
+    let plain = after_refresh(json!({"refresh": []}))?;
+    assert!(plain.check().is_ok());
+    assert!(serde_json::to_value(&plain)?.get("refresh").is_none());
+    // The list is no part of the request identity.
+    let limits = request.check().unwrap();
+    assert_eq!(request.digest(&limits)?, plain.digest(&limits)?);
+    // A proof is not a wire value.
+    for unknown in [json!([{"proof": {}}]), json!([with_proof()])] {
+        assert!(after_refresh(json!({"refresh": unknown})).is_err());
+    }
+    Ok(())
+}
+
+fn with_proof() -> Value {
+    let mut folder = refreshed(INDEX);
+    folder["proof"] = json!({});
+    folder
+}
+
+#[test]
+fn a_refresh_is_refused_except_on_the_first_search_page_of_a_whole_base() -> anyhow::Result<()> {
+    for (name, changes) in [
+        (
+            "a read",
+            json!({"operation": {"op": "read", "input": {"path": "src/a.rs"}}}),
+        ),
+        (
+            "an inclusion",
+            json!({"locations": {
+            "include": [{"mode": "subtree", "at": {"path": "src"}}]}}),
+        ),
+        (
+            "an exclusion",
+            json!({"locations": {"exclude": [{"path": "src/old"}]}}),
+        ),
+        ("a later page", json!({"continuation": "p_AAAA"})),
+        (
+            "an earlier context",
+            json!({"context": {
+            "scope": "0d".repeat(32),
+            "publications": [{"index_id": INDEX, "revision": REVISION}]}}),
+        ),
+        (
+            "a folder twice",
+            json!({"refresh": [refreshed(INDEX), refreshed(INDEX)]}),
+        ),
+        (
+            "another order",
+            json!({"refresh": [refreshed(EXPORTER), refreshed(INDEX)]}),
+        ),
+    ] {
+        assert_eq!(
+            after_refresh(changes.clone())?.check(),
+            Err(EvidenceRefused::InvalidArguments),
+            "{name}"
+        );
+        // The same request without the refresh passes the check.
+        let mut plain = changes;
+        plain["refresh"] = json!([]);
+        assert!(after_refresh(plain)?.check().is_ok(), "{name}");
     }
     Ok(())
 }

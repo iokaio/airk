@@ -66,9 +66,6 @@ STARTS = {
         "one-shot: the temporary Workbench reaper runs the same CLI image and retains the private owner socket",
     ("crates/airk-process/src/child_job/posix.rs", "serve_reaper"):
         "primitive: the reaper starts the admitted vendor in its private group and confirms drain after owner EOF",
-    ("crates/airkctl/src/cli/case/windows.rs", "witness"):
-        "external: decision 60 foreground witness runs one pinned native exporter "
-        "in its single-process Job after proving the suspended image",
     ("crates/airk-process/src/child_job_named.rs", "spawn_admitted_command"):
         "primitive: assign the suspended image to the owned Job and require the "
         "caller's admission before allowing the child to execute",

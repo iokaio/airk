@@ -483,7 +483,7 @@ remaining cases legible.
   cool-off; explicit Stop still suppresses.
 - Store test for `recovery_observations` showing `recovered` after
   `recovery_recovered("helper")`.
-- Extend [scripts/check-service-pool.py](../../../scripts/check-service-pool.py):
+- Extend `scripts/check-service-pool.py` (removed in 1.10):
   terminate the helper process externally three times, assert default search
   still returns lexical records with the disclosure, assert the helper restarts
   after the cool-off without Start, and assert the typed error on explicit

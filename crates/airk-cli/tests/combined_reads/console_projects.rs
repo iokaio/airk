@@ -1,66 +1,63 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Projects remain discoverable without a default index after console retirement.
+//! The members of a group stay readable without a saved default folder.
 use super::super::*;
-use std::os::windows::process::CommandExt;
 
 const UNFINISHED: usize = 4;
 const UNPUBLISHED: usize = 1;
 
-/// The members that the browser Workbench reads, from the project read that it uses.
-async fn browser_indexes(fixture: &Fixture, project: QueryProjectId) -> Result<Vec<IndexId>> {
-    let id = project.to_string();
-    let (code, stdout, stderr) =
-        airkctl_full(fixture, &["project", &id, "--output", "json"]).await?;
-    ensure!(code == 0, "project read refused: {stderr}");
-    let described: Value = serde_json::from_str(&stdout)?;
-    described["members"]
+/// The members of a group, from the public group read.
+async fn members(fixture: &Fixture, group: QueryProjectId) -> Result<Vec<IndexId>> {
+    let id = group.to_string();
+    let shown = public(fixture, &["group", "show", &id, "--json"]).await?;
+    common::ctl::data(&shown)?["members"]
         .as_array()
-        .context("project members")?
+        .context("group members")?
         .iter()
-        .filter(|member| member["state"] == "catalogued")
         .map(|member| Ok(serde_json::from_value(member["index_id"].clone())?))
         .collect()
 }
 
-/// The folder setup that `airk library setup` applies.
-fn set_up_folder(fixture: &Fixture) -> Result<(QueryProjectId, IndexId)> {
+/// Add one folder and put it in a new group, as a person does.
+async fn add_survey(fixture: &Fixture) -> Result<(QueryProjectId, IndexId)> {
     let source = fixture.owner.path().join("survey");
+    let data = fixture.owner.path().join("survey-data");
     fs::create_dir(&source)?;
+    fs::create_dir(&data)?;
     fs::write(source.join("notes.md"), "# boundaryneedle survey\n")?;
-    let root = source.to_str().context("setup root")?;
-    let installation = fixture
-        .isolated_i4
-        .as_ref()
-        .context("isolated console fixture")?;
-    let setup = fixture_child_command(&installation.airkctl)
-        .creation_flags(0x0800_0000)
-        .arg("--service-runtime-dir")
-        .arg(&fixture.control)
-        .arg("--data-dir")
-        .arg(installation.root.join("data"))
-        .args([
-            "library", "setup", "--root", root, "--name", "Survey", "--watch", "off", "--apply",
-            "--output", "json",
-        ])
-        .output()?;
-    ensure!(
-        setup.status.success(),
-        "setup refused: {} / {}",
-        String::from_utf8_lossy(&setup.stdout),
-        String::from_utf8_lossy(&setup.stderr)
-    );
+    let root = source.to_str().context("folder path")?;
+    let added = reviewed(
+        fixture,
+        &[
+            "folder",
+            "add",
+            root,
+            "--storage",
+            data.to_str().context("storage path")?,
+            "--name",
+            "Survey",
+            "--watch",
+            "off",
+        ],
+    )
+    .await?;
+    let index: IndexId = serde_json::from_value(added["receipt"]["index_id"].clone())?;
+    let folder = index.to_string();
+    reviewed(
+        fixture,
+        &["group", "create", "Survey group", "--member", &folder],
+    )
+    .await?;
     let connection = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
-    let (project, index): (String, String) = connection.query_row(
-        "SELECT m.project_id,m.index_id FROM group_rules m \
-         JOIN index_definitions i ON i.id=m.index_id WHERE i.name='Survey'",
+    let group: String = connection.query_row(
+        "SELECT id FROM query_projects WHERE name='Survey group'",
         [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| row.get(0),
     )?;
-    Ok((project.parse()?, index.parse()?))
+    Ok((group.parse()?, index))
 }
 
 #[tokio::test]
-async fn project_members_are_discoverable_without_saved_defaults() -> Result<()> {
+async fn group_members_are_readable_without_saved_defaults() -> Result<()> {
     let fixture = Fixture::with_indexes(false, 5)?;
     let empty = QueryProjectId::from_identity(Incarnation::from_bytes([29; 16]));
     {
@@ -75,10 +72,10 @@ async fn project_members_are_discoverable_without_saved_defaults() -> Result<()>
         )?;
     }
     let _service = fixture.start().await?;
-    let (survey, survey_index) = set_up_folder(&fixture)?;
+    let (survey, survey_index) = add_survey(&fixture).await?;
 
     for (name, project, expected) in [
-        ("setup", survey, vec![survey_index]),
+        ("added", survey, vec![survey_index]),
         ("one-index", fixture.projects[2], vec![fixture.indexes[2]]),
         (
             "several-indexes",
@@ -87,15 +84,12 @@ async fn project_members_are_discoverable_without_saved_defaults() -> Result<()>
                 fixture.indexes[0],
                 fixture.indexes[UNPUBLISHED],
                 fixture.indexes[3],
+                fixture.indexes[UNFINISHED],
             ],
         ),
     ] {
-        assert_eq!(
-            browser_indexes(&fixture, project).await?,
-            expected,
-            "{name}"
-        );
+        assert_eq!(members(&fixture, project).await?, expected, "{name}");
     }
-    assert!(browser_indexes(&fixture, empty).await?.is_empty());
+    assert!(members(&fixture, empty).await?.is_empty());
     Ok(())
 }

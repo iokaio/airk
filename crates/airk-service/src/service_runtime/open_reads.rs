@@ -750,9 +750,9 @@ fn scope_required(workspace: Option<&str>) -> ControlResponse {
     // one (user decision, 27 November 2026).
     let message = match workspace {
         Some(workspace) => format!(
-            "This agent connection has no configured scope, and no default scope is stored for {workspace:?} or a folder containing it. Ask the user to run airk agents connect --client <client> --scope <index set or index>, or to set a workspace default with airk scope default --workspace <folder> --index <index>. From the CLI, pass --index or --set."
+            "This agent connection has no configured scope, and no default scope is stored for {workspace:?} or a folder containing it. Ask the user to run airk mcp connect <client> --in <folder or group>, or to save a workspace default with airk group default --workspace <path> --in <folder or group>. From the CLI, pass --in."
         ),
-        None => "This agent connection has no configured scope. Ask the user to run airk agents connect --client <client> --scope <index set or index>, or to set a workspace default with airk scope default --workspace <folder> --index <index>. From the CLI, pass --index or --set.".to_owned(),
+        None => "This agent connection has no configured scope. Ask the user to run airk mcp connect <client> --in <folder or group>, or to save a workspace default with airk group default --workspace <path> --in <folder or group>. From the CLI, pass --in.".to_owned(),
     };
     ControlResponse::ToolResult {
         result: airk_mcp::unified::failure(

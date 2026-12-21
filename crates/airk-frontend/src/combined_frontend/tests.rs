@@ -1895,7 +1895,7 @@ async fn held_member_deadline_keeps_the_publication_unverified_until_observed() 
         read(serde_json::to_value(compose(&required, inputs.clone())?)?).unwrap();
     let index = inputs[0].index_id;
     let mut unavailable = inputs.clone();
-    unavailable[0].result = json!({"error":{"code":"read_failed","message":"workspace is not indexed; run airk index first"}});
+    unavailable[0].result = json!({"error":{"code":"read_failed","message":"workspace is not indexed; run airk index refresh first"}});
     let absent = serde_json::to_value(compose(&required, unavailable.clone())?)?;
     assert_eq!(absent["error"]["failed_members"], json!([index]));
     assert_eq!(

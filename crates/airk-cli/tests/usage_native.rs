@@ -2,7 +2,10 @@
 //! Reports stay direct; a saved clear request cannot erase later observations on replay.
 mod common;
 use airk_core::{
-    service::{ControlMethod as Method, ControlResponse as Response, JobKind, JobOutcome},
+    service::{
+        ControlMethod as Method, ControlResponse as Response, JobKind, JobOutcome,
+        UsageDocumentRead,
+    },
     usage::{ClientFamily, RecordingMode},
 };
 use anyhow::{Context, Result, ensure};
@@ -50,7 +53,7 @@ fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let report = || native_report(root.path(), data.path());
+    let report = || native_report(&service);
     // Count actual outer calls. A rejected read is another call, so this accounting
     // fixture excludes concurrent writers instead of silently retrying a query.
     let collection = airk_store::service::collection::Collection::existing(
@@ -60,7 +63,7 @@ fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later
     )?;
     let store = collection.selected_store()?;
     let writer = hold_writer(&store).context("initial measured-read writer exclusion")?;
-    let before = report().context("initial native CLI usage report")?;
+    let before = report().context("initial native usage report")?;
     assert!(
         before["report"]["clients"]["native_scheduler"]
             .as_u64()
@@ -74,9 +77,9 @@ fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later
         indexed, 1,
         "native work must be counted once across source turns and waiting clients"
     );
-    single_search(root.path(), data.path()).with_context(|| {
+    single_search(&service).with_context(|| {
         format!(
-            "initial measured CLI search; native observations: {}",
+            "initial measured search; native observations: {}",
             integrity_observation(&service)
         )
     })?;
@@ -104,7 +107,7 @@ fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later
                 integrity_observation(&service)
             )
         })?;
-    let after = report().context("native CLI usage report after CLI and Codex reads")?;
+    let after = report().context("native usage report after CLI and Codex reads")?;
     assert_eq!(
         after["report"]["calls"].as_u64(),
         before["report"]["calls"].as_u64().map(|calls| calls + 2)
@@ -112,16 +115,11 @@ fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later
     assert_eq!(after["report"]["clients"]["cli"], 1);
     assert_eq!(after["report"]["clients"]["codex"], 1);
     drop(writer);
-    let output = common::command(root.path(), data.path(), "usage")
-        .args(["usage", "clear"])
-        .output()?;
+    let cleared = service.try_configure(&json!({"operation":"clear_usage"}))?;
     ensure!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        matches!(cleared.outcome, Some(JobOutcome::Succeeded { .. })),
+        "usage was not cleared: {cleared:?}"
     );
-    let accepted: Value = serde_json::from_slice(&output.stdout)?;
-    let cleared = service.wait(serde_json::from_value(accepted["job"]["id"].clone())?);
     let Response::Configuration {
         result: Some(result),
         ..
@@ -131,7 +129,7 @@ fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later
     };
     assert_eq!(result["cleared"], true);
     assert_eq!(
-        report().context("native CLI usage report after clear")?["report"]["calls"],
+        report().context("native usage report after clear")?["report"]["calls"],
         0
     );
     service.job(JobKind::Inspect);
@@ -169,9 +167,9 @@ fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later
     service.wait(first.id);
     // Simulate acceptance whose acknowledgement was lost before journal removal.
     let writer = hold_writer(&store).context("clear-replay measured-read writer exclusion")?;
-    single_search(root.path(), data.path()).with_context(|| {
+    single_search(&service).with_context(|| {
         format!(
-            "clear-replay measured CLI search; native observations: {}",
+            "clear-replay measured search; native observations: {}",
             integrity_observation(&service)
         )
     })?;
@@ -189,7 +187,7 @@ fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later
     let repeated: Value = serde_json::from_slice(&repeated.stdout)?;
     assert_eq!(repeated["job"]["id"], serde_json::to_value(first.id)?);
     assert_eq!(
-        report().context("native CLI usage report after exact clear replay")?["report"]["calls"],
+        report().context("native usage report after exact clear replay")?["report"]["calls"],
         1
     );
     assert!(airk_cli::client_requests::list(&service.control)?.is_empty());
@@ -200,25 +198,31 @@ fn direct_usage_counts_outer_clients_once_and_exact_clear_replay_preserves_later
     Ok(())
 }
 
-fn single_search(root: &std::path::Path, data: &std::path::Path) -> Result<()> {
-    let output = common::command(root, data, "usage")
-        .args([
-            "tools",
-            "call",
-            "airk_search",
-            "--args",
-            r#"{"query":"polar_fixture","mode":"lexical"}"#,
-        ])
-        .output()?;
-    ensure!(
-        output.status.success(),
-        "single measured read failed: {} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let reply: Value = serde_json::from_slice(&output.stdout)?;
-    ensure!(reply["isError"] != true, "{reply}");
-    Ok(())
+/// One outer read as the command-line client family. It is never retried: a
+/// second attempt would be a second counted call.
+fn single_search(service: &common::Service) -> Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut connection = airk_cli::project_client::Connection::connect_as(
+                &service.control,
+                service.project.binding,
+                ClientFamily::Cli,
+            )
+            .await?;
+            let reply = connection
+                .call(
+                    "airk_search".into(),
+                    json!({"query":"polar_fixture","mode":"lexical"})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                )
+                .await?;
+            ensure!(reply["isError"] != true, "{reply}");
+            Ok(())
+        })
 }
 
 fn hold_writer(store: &airk_store::FileStore) -> Result<airk_store::WriterLock> {
@@ -239,24 +243,17 @@ fn hold_writer(store: &airk_store::FileStore) -> Result<airk_store::WriterLock> 
     }
 }
 
-/// Exercise the real same-image native client, including administrative
-/// preflight and the sole positive legacy-zero direct transport handoff.
-fn native_report(root: &std::path::Path, data: &std::path::Path) -> Result<Value> {
-    let output = common::command(root, data, "usage")
-        .args(["usage", "report", "--days", "30", "--format", "json"])
-        .output()
-        .context("spawn native CLI usage report")?;
-    ensure!(
-        output.status.success(),
-        "native CLI usage report refused; complete native output: {}; stderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).context("decode complete native CLI usage report")
+/// The service's own usage report. It is not a counted call.
+fn native_report(service: &common::Service) -> Result<Value> {
+    service.usage_document(UsageDocumentRead::Report {
+        days: 30,
+        format: airk_core::native_reads::ReportFormat::Json,
+    })
 }
 
 #[test]
-fn foreign_admin_client_preserves_full_preflight_refusal_then_native_cli_succeeds() -> Result<()> {
+fn foreign_admin_client_preserves_full_preflight_refusal_then_native_report_succeeds() -> Result<()>
+{
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     std::fs::write(
@@ -295,8 +292,7 @@ fn foreign_admin_client_preserves_full_preflight_refusal_then_native_cli_succeed
     );
     // Non-submission follows from console_client's engine check BEFORE
     // request_for_instance. Usage-report counters cannot establish that fact.
-    native_report(root.path(), data.path())
-        .context("correct native executable after explicit foreign refusal")?;
+    native_report(&service).context("native report after explicit foreign refusal")?;
     assert_eq!(std::fs::read(root.path().join("original.txt"))?, before);
     Ok(())
 }

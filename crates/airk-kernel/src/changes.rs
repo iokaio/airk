@@ -3,7 +3,7 @@
 //! comes only from `airk_core::index_freshness::derive`.
 use crate::{Kernel, current::runtime::revision};
 use airk_core::{
-    identity::RevisionToken,
+    identity::{RevisionToken, Sha256Digest},
     index_freshness::{
         AttemptOutcome, FailureCode, FolderFreshness, FreshnessCoverage, FreshnessInput,
         Reconciliation, RefreshAttempt, RefreshReceipt, SourceAttempt, SourceObservation,
@@ -60,10 +60,26 @@ impl Kernel {
     /// outstanding, it is a dated check even with watching off. Any later
     /// change, request or failed attempt that is known stays visible.
     ///
-    /// Only the reply to that refresh may use this, once, when the refresh
-    /// ends. A later status read uses [`Self::index_freshness`].
+    /// Only the reply to a read that names that refresh may use this, and only
+    /// within the minute after it ended, which the service checks. A status read uses [`Self::index_freshness`].
     pub fn freshness_after_refresh(&self, receipt: &RefreshReceipt) -> FolderFreshness {
         self.observe_freshness(None, Some(receipt))
+    }
+
+    /// Whether the service has told this worker how `job` ended, and what its
+    /// watcher saw while it ran. The service sends a sample about once a
+    /// second. Until then, a read right after the job is judged by a sample
+    /// from before its end. This opens no reader.
+    pub fn knows_refresh(&self, job: Sha256Digest) -> bool {
+        let sample = self.source_observation().ok().flatten();
+        sample.is_some_and(|(source, _)| {
+            let ended = source
+                .attempt
+                .is_some_and(|attempt| attempt.job == Some(job));
+            let watched = source.watch != WatchEvidence::Native
+                || (source.reading).is_some_and(|reading| reading.closed == Some(job));
+            ended && watched
+        })
     }
 
     /// The check stored with the selected index, if one has completed.

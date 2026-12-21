@@ -9,7 +9,8 @@ fn real_process_constructs_the_parser_for_offline_commands_and_errors()
     for (arguments, expected) in [
         (vec!["--help"], 0),
         (vec!["--version"], 0),
-        (vec!["--output", "json", "search"], 2),
+        (vec!["search", "--json"], 2),
+        (vec!["service", "health", "--output", "json"], 2),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_airk"))
             .args(&arguments)
@@ -23,9 +24,15 @@ fn real_process_constructs_the_parser_for_offline_commands_and_errors()
             assert!(!output.stdout.is_empty());
             assert!(output.stderr.is_empty());
         } else {
-            assert!(output.stdout.is_empty());
-            let outcome: Value = serde_json::from_slice(&output.stderr)?;
-            assert_eq!(outcome["class"], "usage");
+            // A public command answers on stdout, a private one on stderr.
+            let outcome: Value = if arguments.contains(&"--json") {
+                assert!(output.stderr.is_empty());
+                serde_json::from_slice::<Value>(&output.stdout)?["error"].take()
+            } else {
+                assert!(output.stdout.is_empty());
+                serde_json::from_slice(&output.stderr)?
+            };
+            assert_eq!(outcome["code"], "usage");
         }
     }
     Ok(())
