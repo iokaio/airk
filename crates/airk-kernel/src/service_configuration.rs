@@ -78,25 +78,6 @@ fn input_path(value: &str) -> Result<&Path> {
     Ok(value)
 }
 impl Kernel {
-    pub(crate) fn capture_source_input(&self, path: &Path, limit: usize) -> Result<Vec<u8>> {
-        Ok(self.capture_source_input_with_path(path, limit)?.1)
-    }
-
-    pub(crate) fn capture_source_input_with_path(
-        &self,
-        path: &Path,
-        limit: usize,
-    ) -> Result<(std::path::PathBuf, Vec<u8>)> {
-        self.require_unrestricted_read()?;
-        let epoch = self.source_policy_input_epoch()?;
-        let captured =
-            airk_ingest::capture_input(&std::path::absolute(path)?, limit, false, &|canonical| {
-                self.require_source_policy_capture_path(canonical)
-            })?;
-        epoch.validate()?;
-        Ok(captured)
-    }
-
     pub fn verified_source_input(
         &self,
         input: &airk_core::service_configuration::InputFile,
@@ -167,33 +148,6 @@ impl Kernel {
                     max_bytes,
                 })
             }
-            NativeRead::UsageReportFile {
-                days,
-                price_scenario_path,
-                cursor,
-                max_bytes,
-                format,
-            } => {
-                self.require_unrestricted_read()?;
-                self.require_source_policy_input(Path::new(&price_scenario_path))?;
-                ensure!((1..=30).contains(&days), "usage report days must be 1..30");
-                ensure!(
-                    price_scenario_path.len() <= 4096
-                        && !price_scenario_path.chars().any(char::is_control),
-                    "invalid usage price scenario input path"
-                );
-                let price: airk_core::usage::PriceScenario = serde_json::from_slice(
-                    &self.capture_source_input(input_path(&price_scenario_path)?, 16_384)?,
-                )?;
-                price.validate()?;
-                Ok(NativeRead::UsageReport {
-                    days,
-                    cursor,
-                    max_bytes,
-                    format,
-                    price: Some(price),
-                })
-            }
             request @ NativeRead::ValidateSettings { .. } => {
                 if let NativeRead::ValidateSettings { input, .. } = &request {
                     self.require_source_policy_input(Path::new(&input.path))?;
@@ -245,21 +199,10 @@ impl Kernel {
         self.validate_service_configuration(project, request)?;
         crate::service_execution::checkpoint()?;
         match &request.configuration {
-            ProjectConfiguration::ImportUsage { input }
-            | ProjectConfiguration::ExtractionPolicy { input }
+            ProjectConfiguration::ExtractionPolicy { input }
             | ProjectConfiguration::ScanLimits { input }
             | ProjectConfiguration::QuotaPolicy { input, .. } => {
                 self.require_source_policy_input(Path::new(&input.path))?
-            }
-            ProjectConfiguration::Calibrate {
-                tokenizer,
-                baseline,
-                returned,
-                ..
-            } => {
-                for input in [tokenizer, baseline, returned] {
-                    self.require_source_policy_input(Path::new(&input.path))?;
-                }
             }
             _ => (),
         }
@@ -290,19 +233,6 @@ impl Kernel {
                 self.remove_root(alias)?;
                 json!({"updated":true,"source_pass_requested":true})
             }
-            ProjectConfiguration::Usage { mode } => {
-                serde_json::to_value(self.configure_usage(*mode)?)?
-            }
-            ProjectConfiguration::ClearUsage => self.clear_usage()?,
-            ProjectConfiguration::UsageFeedback {
-                request_id,
-                usefulness,
-            } => self.usage_feedback(request_id, *usefulness)?,
-            ProjectConfiguration::ImportUsage { input } => {
-                let measurement =
-                    serde_json::from_slice(&self.verified_source_input(input, 65_536)?)?;
-                self.usage_import(&measurement)?
-            }
             ProjectConfiguration::ExtractionPolicy { input } => {
                 let policy = serde_json::from_slice(&self.verified_source_input(input, 131_072)?)?;
                 let configured = self.configure_extraction_policy(policy)?;
@@ -331,24 +261,6 @@ impl Kernel {
                 let status = self.configure_quota_if_current(policy, Some(&current))?;
                 json!({"updated":true,"scope":"shared_data_root","collections":status.collections.len(),"root_limit_bytes":status.root_limit_bytes})
             }
-            ProjectConfiguration::Calibrate {
-                tokenizer,
-                baseline,
-                returned,
-                generation,
-                content_kind,
-                record,
-            } => self.usage_calibrate_verified(
-                crate::usage::CalibrationRequest {
-                    tokenizer: input_path(&tokenizer.path)?,
-                    baseline: input_path(&baseline.path)?,
-                    returned: input_path(&returned.path)?,
-                    generation: *generation,
-                    content_kind: *content_kind,
-                    record: *record,
-                },
-                [tokenizer.sha256, baseline.sha256, returned.sha256],
-            )?,
         };
         ensure!(
             serde_json::to_vec(&result)?.len()
@@ -411,76 +323,6 @@ mod tests {
             std::fs::read(source.path().join("original.txt"))?,
             b"original scan reset fixture"
         );
-        Ok(())
-    }
-    #[test]
-    fn calibration_checks_pins_and_refuses_retired_local_definition() -> Result<()> {
-        use airk_core::{identity::Sha256Digest, service_configuration::InputFile};
-        use sha2::{Digest, Sha256};
-        let owner = crate::unlinked_tempdir()?;
-        let source = owner.path().join("source");
-        let data = owner.path().join("data");
-        for path in [&source, &data] {
-            std::fs::create_dir(path)?;
-        }
-        let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "fixture")?;
-        let project = crate::service_projects::registration(&source, &data, "fixture")?;
-        let tokenizer = owner.path().join("tokenizer.json");
-        let baseline = owner.path().join("baseline.json");
-        let returned = owner.path().join("returned.json");
-        std::fs::write(
-            &tokenizer,
-            serde_json::to_vec(
-                &json!({"schema":1,"model_revision_sha256":"12".repeat(32),"merges":[]}),
-            )?,
-        )?;
-        let original = b"{\"value\":\"Private amber sample must stay out of results\"}";
-        std::fs::write(&baseline, original)?;
-        std::fs::write(&returned, b"{\"value\":\"short\"}")?;
-        let reference = |path: &std::path::Path| -> Result<InputFile> {
-            Ok(InputFile {
-                path: path.to_str().unwrap().into(),
-                sha256: Sha256Digest::from_bytes(Sha256::digest(std::fs::read(path)?).into()),
-            })
-        };
-        let snapshot = kernel.inspect_service(project.binding)?;
-        let request = ConfigurationRequest {
-            prepare: false,
-            incarnation: snapshot.incarnation,
-            settings: snapshot.settings_digest.unwrap(),
-            configuration: ProjectConfiguration::Calibrate {
-                tokenizer: reference(&tokenizer)?,
-                baseline: reference(&baseline)?,
-                returned: reference(&returned)?,
-                generation: 1,
-                content_kind: airk_core::usage::ContentKind::PlainText,
-                record: false,
-            },
-        };
-        let error = kernel
-            .configure_service_project(project.binding, &request)
-            .unwrap_err();
-        assert!(format!("{error:#}").contains("remote tokenizer requires manifest schema 2"));
-        assert!(!format!("{error:#}").contains("Private amber sample"));
-        assert!(kernel.usage_report(1)?.supplemental.is_empty());
-        std::fs::write(&baseline, b"{\"value\":\"Changed after preparation\"}")?;
-        assert!(
-            kernel
-                .configure_service_project(project.binding, &request)
-                .is_err()
-        );
-        std::fs::write(&baseline, original)?;
-        std::fs::write(
-            &tokenizer,
-            b"{\"schema\":1,\"model_revision_sha256\":\"changed\",\"merges\":[]}",
-        )?;
-        assert!(
-            kernel
-                .configure_service_project(project.binding, &request)
-                .is_err()
-        );
-        assert_eq!(std::fs::read(&baseline)?, original);
-        assert!(kernel.usage_report(1)?.supplemental.is_empty());
         Ok(())
     }
     #[test]

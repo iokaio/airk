@@ -40,11 +40,41 @@ fn query(native: Option<NativeRead>, tool: &str) -> protocol::Query {
 #[test]
 fn administrative_purpose_accepts_only_native_reads_without_status_slot_camouflage() -> Result<()> {
     let role = SessionPurpose::NativeAdministrativeRead;
-    validate_request(role, &query(Some(NativeRead::UsagePolicy), ""))?;
+    validate_request(
+        role,
+        &query(
+            Some(NativeRead::Settings {
+                view: airk_core::native_reads::SettingsView::QuotaPolicy,
+                cursor: None,
+                max_bytes: 20 << 10,
+            }),
+            "",
+        ),
+    )?;
     assert!(validate_request(role, &query(None, "airk_search")).is_err());
     assert!(validate_request(role, &query(None, "airk_status")).is_err());
-    assert!(validate_request(role, &query(Some(NativeRead::UsagePolicy), "airk_status")).is_err());
-    let mut mixed = query(Some(NativeRead::UsagePolicy), "");
+    assert!(
+        validate_request(
+            role,
+            &query(
+                Some(NativeRead::Settings {
+                    view: airk_core::native_reads::SettingsView::QuotaPolicy,
+                    cursor: None,
+                    max_bytes: 20 << 10
+                }),
+                "airk_status"
+            )
+        )
+        .is_err()
+    );
+    let mut mixed = query(
+        Some(NativeRead::Settings {
+            view: airk_core::native_reads::SettingsView::QuotaPolicy,
+            cursor: None,
+            max_bytes: 20 << 10,
+        }),
+        "",
+    );
     mixed
         .arguments
         .insert("query".into(), serde_json::json!("private evidence"));
@@ -139,14 +169,6 @@ async fn administrative_native_reads_retain_actual_complete_handler_pages() -> R
             cursor: None,
             max_bytes: 20 << 10,
         },
-        NativeRead::UsagePolicy,
-        NativeRead::UsageReport {
-            days: 1,
-            cursor: None,
-            max_bytes: 20 << 10,
-            format: Default::default(),
-            price: None,
-        },
         NativeRead::ValidateSettings {
             view: SettingsView::QuotaPolicy,
             input: input.clone(),
@@ -173,8 +195,6 @@ async fn administrative_native_reads_retain_actual_complete_handler_pages() -> R
                 view: SettingsView::QuotaStatus,
                 ..
             } => "native QuotaStatus",
-            NativeRead::UsagePolicy => "native UsagePolicy",
-            NativeRead::UsageReport { .. } => "native UsageReport",
             NativeRead::ValidateSettings { .. } => "native ValidateSettings",
             _ => "native administrative read",
         };
@@ -201,9 +221,6 @@ async fn administrative_native_reads_retain_actual_complete_handler_pages() -> R
                     .context("admin fixture: decode complete worker result frame")?
                     .unwrap();
             assert_eq!(decoded.result, expected);
-            if matches!(&native, NativeRead::UsagePolicy) {
-                break;
-            }
             let page: airk_kernel::usage_page::Page = serde_json::from_value(decoded.result)?;
             if let Some(digest) = &expected_digest {
                 assert_eq!(digest, &page.digest);
@@ -217,7 +234,6 @@ async fn administrative_native_reads_retain_actual_complete_handler_pages() -> R
             if let Some(cursor) = page.cursor {
                 match &mut native {
                     NativeRead::Settings { cursor: next, .. }
-                    | NativeRead::UsageReport { cursor: next, .. }
                     | NativeRead::ValidateSettings { cursor: next, .. } => *next = Some(cursor),
                     _ => anyhow::bail!("unexpected paged native read"),
                 }

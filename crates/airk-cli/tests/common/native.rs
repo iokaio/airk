@@ -6,7 +6,7 @@
 //! [`Service::cli`] and the public commands. The native tools stay until T15
 //! replaces them; `EvidenceRead` tests send that request themselves.
 use super::{Method, Response, Service, ctl, pipe, read_retry, registry};
-use airk_core::service::{JobKind, JobOutcome, JobRecord, UsageDocumentRead};
+use airk_core::service::{JobKind, JobOutcome, JobRecord};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value};
 use std::{
@@ -241,30 +241,111 @@ impl Service {
     }
     /// One stored configuration document, as the service reads it.
     pub fn settings(&self, view: &str) -> Result<Value> {
-        self.usage_document(UsageDocumentRead::Settings {
+        self.settings_document(airk_core::native_reads::NativeRead::Settings {
             view: serde_json::from_value(view.into())?,
+            cursor: None,
+            max_bytes: 20 << 10,
         })
     }
+
     /// The configuration a file would give, without applying it.
     pub fn preview_settings(&self, view: &str, file: &Path) -> Result<Value> {
-        self.usage_document(UsageDocumentRead::ValidateSettingsFile {
+        let path = std::path::absolute(file)?;
+        self.settings_document(airk_core::native_reads::NativeRead::ValidateSettingsFile {
             view: serde_json::from_value(view.into())?,
-            path: file.to_str().context("settings path is not UTF-8")?.into(),
+            path: path
+                .to_str()
+                .context("fixture settings input path is not UTF-8")?
+                .to_owned(),
+            cursor: None,
+            max_bytes: 20 << 10,
         })
     }
-    pub fn usage_document(&self, read: UsageDocumentRead) -> Result<Value> {
-        let response = super::block_on(registry::request(
-            &self.control,
-            Method::UsageDocument {
-                project: self.project.binding,
-                read,
-            },
-        ))?;
-        match response {
-            Response::UsageDocument { document } => Ok(document),
-            other => anyhow::bail!("document refused: {}", serde_json::to_string(&other)?),
+
+    fn settings_document(&self, request: airk_core::native_reads::NativeRead) -> Result<Value> {
+        // This test process uses the fixture owner pipe. The frontend preflight
+        // would refuse its foreign executable before issuing the native read.
+        use airk_core::{native_reads::NativeRead, usage_page};
+
+        let client = airk_core::usage::ClientFamily::Cli;
+        let deadline = Instant::now() + READ_ALLOWANCE;
+        let mut document = Value::Null;
+        let mut expected = None;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut request = request;
+        for _ in 0..256 {
+            let response = self.request_until(
+                Method::NativeRead {
+                    project: self.project.binding,
+                    request: request.clone(),
+                    usage_client: client,
+                },
+                deadline,
+            )?;
+            let result = match response {
+                Response::NativeRead { result } => result,
+                Response::Failure { code } if code == "native_administrative_legacy" => {
+                    super::block_on(async {
+                        let mut connection = airk_frontend::project_client::Connection::connect_as(
+                            &self.control,
+                            self.project.binding,
+                            client,
+                        )
+                        .await?;
+                        connection.read_native(request.clone()).await
+                    })?
+                }
+                refused => anyhow::bail!(
+                    "fixture settings read refused: {}",
+                    serde_json::to_string(&refused)?
+                ),
+            };
+            let page: usage_page::Page = serde_json::from_value(
+                airk_frontend::usage_client::require_native_success(result)?,
+            )?;
+            let identity = (page.digest, page.total_items);
+            ensure!(
+                expected.get_or_insert_with(|| identity.clone()) == &identity
+                    && page.total_items <= 4096
+                    && !page.items.is_empty(),
+                "fixture settings page changed or exceeded its bound",
+            );
+            for record in page.items {
+                ensure!(
+                    seen.insert(serde_json::to_string(&record.path)?),
+                    "duplicate settings record"
+                );
+                usage_page::assemble(&mut document, record)?;
+            }
+            ensure!(
+                seen.len() <= page.total_items,
+                "fixture settings records exceeded the declared count"
+            );
+            if page.cursor.is_none() {
+                use sha2::{Digest, Sha256};
+                ensure!(
+                    seen.len() == page.total_items
+                        && identity.0
+                            == format!("{:x}", Sha256::digest(serde_json::to_vec(&document)?))
+                        && document["project"] == serde_json::to_value(self.project.binding)?,
+                    "fixture settings reply has incomplete or crossed scope",
+                );
+                return document
+                    .get_mut("value")
+                    .map(Value::take)
+                    .context("fixture settings document missing");
+            }
+            match &mut request {
+                NativeRead::Settings { cursor, .. }
+                | NativeRead::ValidateSettingsFile { cursor, .. } => {
+                    *cursor = page.cursor;
+                }
+                _ => anyhow::bail!("fixture settings cannot paginate this native read"),
+            }
         }
+        anyhow::bail!("fixture settings exceeded the page bound")
     }
+
     /// Submit one configuration draft and return its job once it has an
     /// outcome, failed or not. An error means the draft was never accepted.
     pub fn try_configure(&self, draft: &Value) -> Result<JobRecord> {

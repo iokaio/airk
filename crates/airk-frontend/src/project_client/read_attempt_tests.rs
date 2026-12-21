@@ -214,7 +214,14 @@ async fn exchange_fixture(proof: &str, supported: bool, twice_busy: bool) -> Res
     );
     let result = if native {
         connection
-            .read_native_with_context(airk_mcp::local::NativeRead::UsagePolicy, context)
+            .read_native_with_context(
+                airk_mcp::local::NativeRead::Settings {
+                    view: airk_core::native_reads::SettingsView::QuotaPolicy,
+                    cursor: None,
+                    max_bytes: 20 << 10,
+                },
+                context,
+            )
             .await
     } else {
         connection

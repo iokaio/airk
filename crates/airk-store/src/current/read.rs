@@ -175,13 +175,6 @@ impl CurrentRead {
                 self.require_path(path)?;
                 Ok(self.file_row(path)?.map(|row| row.record))
             }
-            MapDomain::SourceMeasurement => {
-                let path = std::str::from_utf8(identity)?;
-                self.require_path(path)?;
-                self.with_index(|index| {
-                    index.resource(&super::plain_writer::source_measurement_key(path))
-                })
-            }
             MapDomain::ArtifactHandle | MapDomain::UnitHandle => {
                 let kind = if matches!(domain, MapDomain::ArtifactHandle) {
                     HandleKind::Artifact

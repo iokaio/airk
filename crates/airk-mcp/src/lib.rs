@@ -2,7 +2,7 @@
 //! MCP owns schemas and transport only; every operation goes through the kernel.
 use airk_core::RelationshipQuery;
 use airk_core::SearchQuery;
-use airk_core::usage::{ClientFamily, ResponseRepresentation, UsageOperation};
+use airk_core::usage::{ClientFamily, UsageOperation};
 use airk_kernel::{FactQuery, Kernel};
 use rmcp::{
     ServerHandler,
@@ -1545,7 +1545,6 @@ impl AirkServer {
             "optional_analysis": "Explicit source/build/digest-bound SCIP imports and local LSP/Ctags execution through the CLI. LSP queries advertised document symbols, references, definitions, types, implementations and call hierarchy against private source copies. Ctags supplies syntax declarations only. Provider assertions are not AIRK compiler certification or complete resolution; source/build changes invalidate the imported domain.",
             "optional_ocr": "Explicit CLI-only Tesseract OCR with local traineddata and optional Poppler pdftoppm for selected PDF pages; PNG/JPEG/BMP also supported. Bounded local processes preserve original source hashes/page locations and executable/model provenance. Recognition may be wrong; no automatic OCR or model download.",
             "relationship_limits": {"hops":3,"results":100,"payload_bytes":65536,"traversal_ms":250,"visited_symbols":100},
-            "local_usage": "Content-free local aggregates are enabled by default; AIRK_USAGE_MODE=disabled opts out. CLI reports include measured stages, logical disk growth and process CPU where the host supports it; physical I/O remains unknown. Optional client/session imports, local tokenizer calibration and user-supplied price scenarios stay labeled; estimates are counterfactual context, never provider bills.",
             "search_modes": ["lexical"],
             "limitations": ["No universal native type/name resolution or complete caller graph","Optional providers require provisioning; embedding models require corpus qualification","LSP evidence queries selected symbol positions; external/unindexed locations are rejected","OCR covers selected pages and may misrecognize layout/text","No legacy binary Office formats","No SVG rendering","Composite child evidence has explicit mapping, grammar and resource limits"]
         })) }).await
@@ -1565,7 +1564,6 @@ pub(crate) fn unavailable_status(
 
 fn render<T: Serialize>(
     kernel: &Kernel,
-    usage: (airk_kernel::usage::RequestSpan, bool),
     result: anyhow::Result<T>,
     responses: &response::Session,
     projection: (
@@ -1577,7 +1575,6 @@ fn render<T: Serialize>(
     include_status: bool,
     operation: UsageOperation,
 ) -> CallToolResult {
-    let (span, record_usage) = usage;
     if let Err(error) = kernel.scoped_read_fingerprint() {
         return response::scoped_error_result(kernel, &error);
     }
@@ -1633,11 +1630,6 @@ fn render<T: Serialize>(
                 }
             }
         }
-    }
-    if let Some(object) = logical.as_mut().and_then(serde_json::Value::as_object_mut)
-        && let Some(id) = span.request_id()
-    {
-        object.insert("request_id".into(), id.into());
     }
     // Parse follows its plan's validated output allowance; other tools keep theirs.
     let reply_limit = response::reply_limit_for(operation, logical.as_ref());
@@ -1698,7 +1690,7 @@ fn render<T: Serialize>(
         },
         Err(error) => response::scoped_error_result(kernel, &error),
     };
-    let mut bytes = serde_json::to_vec(&rendered).map_or(0, |v| v.len());
+    let bytes = serde_json::to_vec(&rendered).map_or(0, |v| v.len());
     if kernel.scope_observation().is_some() && bytes.saturating_add(2048) > reply_limit {
         rendered = response::scoped_error_result(
             kernel,
@@ -1707,16 +1699,6 @@ fn render<T: Serialize>(
                 maximum_bytes: reply_limit,
             }
             .into(),
-        );
-        bytes = serde_json::to_vec(&rendered).map_or(0, |value| value.len());
-    }
-    if record_usage {
-        kernel.finish_usage(
-            span,
-            logical.as_ref(),
-            bytes,
-            rendered.is_error.unwrap_or(false),
-            ResponseRepresentation::McpToolResultJson,
         );
     }
     match kernel.scoped_read_fingerprint() {

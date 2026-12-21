@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Collect the evidence for one folder's index freshness. The answer itself
 //! comes only from `airk_core::index_freshness::derive`.
+use crate::unix_ms;
 use crate::{Kernel, current::runtime::revision};
 use airk_core::{
     identity::{RevisionToken, Sha256Digest},
@@ -10,7 +11,7 @@ use airk_core::{
         WatchEvidence, derive,
     },
 };
-use airk_store::{current::CurrentRead, usage::unix_ms};
+use airk_store::current::CurrentRead;
 use anyhow::Result;
 
 /// Where a test can act during the derivation of one answer.

@@ -111,7 +111,7 @@ Experiment: hard-link a temporary `.profile` to a separate temporary text file a
 
 ### F06 — P2: Keep usage I/O off async MCP executor threads
 
-**Code-backed improvement.** MCP handlers move retrieval into `spawn_blocking`, but [usage-span setup](../../crates/airk-mcp/src/lib.rs#L351) runs before that dispatch and [render](../../crates/airk-mcp/src/lib.rs#L809) calls `finish_usage` synchronously afterward. [Usage setup/finalization](../../crates/airk-kernel/src/usage.rs#L169) opens state, validates binding, calculates baselines, and writes SQLite. The [baseline path](https://github.com/iokaio/airk/blob/836688b4c68e31ee4074d3f218576b7549d385c5/crates/airk-store/src/sqlite.rs#L1785) can authenticate a generation before reading compact size rows.
+**Code-backed improvement.** MCP handlers move retrieval into `spawn_blocking`, but [usage-span setup](../../crates/airk-mcp/src/lib.rs#L351) runs before that dispatch and [render](../../crates/airk-mcp/src/lib.rs#L809) calls `finish_usage` synchronously afterward. [Usage setup/finalization](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-kernel/src/usage.rs#L169) opens state, validates binding, calculates baselines, and writes SQLite. The [baseline path](https://github.com/iokaio/airk/blob/836688b4c68e31ee4074d3f218576b7549d385c5/crates/airk-store/src/sqlite.rs#L1785) can authenticate a generation before reading compact size rows.
 
 **Impact:** slow storage and usage-lock contention can occupy runtime threads and delay unrelated protocol requests. `spawn_blocking` around retrieval alone does not isolate the whole blocking operation. This review did not measure executor starvation under sustained load.
 

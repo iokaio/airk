@@ -405,9 +405,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         }
         ControlResponse::ToolCallFailed { .. } => NativeOutcome::Refused("tool_call_failed".into()),
         ControlResponse::AgentRefused { .. } => NativeOutcome::Refused("agent_refused".into()),
-        ControlResponse::UsageReadFailed { .. } => {
-            NativeOutcome::Refused("usage_read_failed".into())
-        }
         ControlResponse::ConfigurationRefused { .. } => {
             NativeOutcome::Refused("configuration_refused".into())
         }
@@ -487,7 +484,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::WindowClosed { .. }
         | ControlResponse::WindowScopeGranted { .. }
         | ControlResponse::WindowScopeReleased { .. }
-        | ControlResponse::UsageDocument { .. }
         | ControlResponse::ConfigurationPrepared { .. }
         | ControlResponse::ClientErrorRecorded { .. }
         | ControlResponse::LifecycleStatus { .. }

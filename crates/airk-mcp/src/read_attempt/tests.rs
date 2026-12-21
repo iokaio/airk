@@ -90,8 +90,7 @@ async fn cancellation_interrupts_one_reserved_wait_without_releasing_its_credit(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn actual_local_handler_retries_only_selection_preflight_and_accounts_once()
--> anyhow::Result<()> {
+async fn actual_local_handler_retries_only_selection_preflight() -> anyhow::Result<()> {
     use std::fs::OpenOptions;
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
@@ -103,8 +102,6 @@ async fn actual_local_handler_retries_only_selection_preflight_and_accounts_once
     )?;
     kernel.configure_vectors(false)?;
     kernel.index()?;
-    kernel.configure_usage(airk_core::usage::RecordingMode::AggregatesOnly)?;
-    let before = kernel.usage_report(30)?.report.calls;
     let mut tools = crate::local::LocalTools::new(kernel.clone()).await?;
     let lock = OpenOptions::new()
         .read(true)
@@ -129,7 +126,6 @@ async fn actual_local_handler_retries_only_selection_preflight_and_accounts_once
     release.join().unwrap();
     assert_ne!(reply.is_error, Some(true));
     assert!(context.retry_spent.load(Ordering::Acquire));
-    assert_eq!(kernel.usage_report(30)?.report.calls, before + 1);
     tools.close().await?;
     Ok(())
 }
@@ -148,8 +144,6 @@ async fn native_worker_proof_is_typed_preflight_only_and_legacy_does_not_mint_it
     )?;
     kernel.configure_vectors(false)?;
     kernel.index()?;
-    kernel.configure_usage(airk_core::usage::RecordingMode::AggregatesOnly)?;
-    let before = kernel.usage_report(30)?.report.calls;
     let mut tools = crate::local::LocalTools::new(kernel.clone()).await?;
     let lock = OpenOptions::new()
         .read(true)
@@ -171,7 +165,6 @@ async fn native_worker_proof_is_typed_preflight_only_and_legacy_does_not_mint_it
         "worker must not consume frontend credit"
     );
     drop(lock);
-    assert_eq!(kernel.usage_report(30)?.report.calls, before);
     let mut server = crate::AirkServer::new(kernel.clone());
     let body_context = ReadAttemptContext::new(
         Instant::now() + Duration::from_secs(5),
@@ -191,7 +184,6 @@ async fn native_worker_proof_is_typed_preflight_only_and_legacy_does_not_mint_it
         !body_context.selection_admission_refused(),
         "body failure cannot authorize replay"
     );
-    assert_eq!(kernel.usage_report(30)?.report.calls, before + 1);
     tools.close().await?;
     Ok(())
 }

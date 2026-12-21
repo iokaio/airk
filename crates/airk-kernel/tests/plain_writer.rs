@@ -171,10 +171,11 @@ fn cold_index_writes_records_payloads_chunks_lexical_selectors_and_state() -> Re
         }
         assert_eq!(ordinal as usize, retained.chunks, "chunk rows of {path}");
         assert!(ordinal >= 1);
-        let measurement = reader
-            .resource(&format!("source-measurement/{path}"))?
-            .context("source measurement")?;
-        serde_json::from_slice::<airk_core::usage::SourceContextSize>(&measurement)?;
+        assert!(
+            reader
+                .resource(&format!("source-measurement/{path}"))?
+                .is_none()
+        );
     }
     // Lexical: path terms and text terms; BM25 ranks the denser file first.
     assert_eq!(

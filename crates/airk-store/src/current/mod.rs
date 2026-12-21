@@ -322,6 +322,7 @@ impl crate::FileStore {
         operation()
     }
 
+    #[cfg(test)]
     pub(crate) fn current_deletion_gate(&self, writer: &crate::WriterLock) -> Result<gate::Gate> {
         gate::Gate::exclusive(self, writer)
     }

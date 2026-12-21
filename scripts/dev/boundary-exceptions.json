@@ -292,7 +292,6 @@
         "scheduler",
         "service",
         "sqlite",
-        "usage",
         "vector_cache"
       ]
     ],

@@ -119,7 +119,7 @@ fn fts_preserves_identifiers_unicode_literal_scope_and_incremental_replacement()
     )?;
     assert_eq!(
         connection.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        4
+        5
     );
     assert!(
         !state
@@ -219,11 +219,18 @@ fn explicit_full_rebuild_replaces_old_state_with_bound_empty_policy() -> Result<
     Ok(())
 }
 
-/// A plain index of the previous schema version (3) is no index this build
+/// A plain index from either retired schema version is no index this build
 /// reads. Ordinary indexing refuses it and leaves it as it is; an explicit
 /// rebuild removes it and creates a new one.
 #[test]
 fn a_plain_index_of_the_previous_schema_is_rebuilt_only_on_request() -> Result<()> {
+    for predecessor in [3, 4] {
+        rebuild_previous_plain_index(predecessor)?;
+    }
+    Ok(())
+}
+
+fn rebuild_previous_plain_index(predecessor: i64) -> Result<()> {
     let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
     let state = tempfile::tempdir()?;
     fs::write(root.path().join("source.md"), "Current source evidence")?;
@@ -237,8 +244,17 @@ fn a_plain_index_of_the_previous_schema_is_rebuilt_only_on_request() -> Result<(
         Ok(connection.query_row("PRAGMA user_version", [], |row| row.get(0))?)
     };
     let connection = rusqlite::Connection::open(&database)?;
-    assert_eq!(user_version(&connection)?, 4);
-    connection.pragma_update(None, "user_version", 3)?;
+    assert_eq!(user_version(&connection)?, 5);
+    if predecessor == 4 {
+        connection.execute(
+            "INSERT INTO resources(key, body) VALUES(?1, ?2)",
+            rusqlite::params![
+                "source-measurement/source.md",
+                b"retired measurement".as_slice()
+            ],
+        )?;
+    }
+    connection.pragma_update(None, "user_version", predecessor)?;
     connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
     drop(connection);
     fs::write(directory.join("unrelated-settings.json"), "preserve me")?;
@@ -260,7 +276,7 @@ fn a_plain_index_of_the_previous_schema_is_rebuilt_only_on_request() -> Result<(
     rebuilding.reindex()?;
     assert_eq!(rebuilding.status()?.files, 1);
     assert!(!store.plain_previous_version()?);
-    assert_eq!(user_version(&rusqlite::Connection::open(&database)?)?, 4);
+    assert_eq!(user_version(&rusqlite::Connection::open(&database)?)?, 5);
     assert_eq!(
         fs::read_to_string(directory.join("unrelated-settings.json"))?,
         "preserve me"

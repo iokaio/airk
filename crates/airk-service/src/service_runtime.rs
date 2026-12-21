@@ -57,7 +57,6 @@ mod terminal;
 #[cfg(test)]
 mod terminal_tests;
 mod tools_call;
-mod usage;
 mod window_plane;
 mod workbench_reads;
 
@@ -998,9 +997,6 @@ fn canonical_control(
                     },
                 }
             }
-            ControlMethod::UsageDocument { project, read } => {
-                usage::document(&state.control_root, project, read).await
-            }
             ControlMethod::PrepareConfiguration { project, draft } => {
                 configuration::prepare(&state.control_root, project, draft).await
             }
@@ -1391,11 +1387,9 @@ async fn deliver_control_response(
 fn admin_dispatch(
     control: std::path::PathBuf,
     instance: airk_core::identity::Incarnation,
-    log: Option<airk_host::service_logs::Log>,
 ) -> airk_https::admin_plane::Dispatch {
     Arc::new(move |method: ControlMethod| {
         let control = control.clone();
-        let log = log.clone();
         Box::pin(async move {
             if matches!(
                 &method,
@@ -1408,20 +1402,7 @@ fn admin_dispatch(
                     code: "owner_control_required".into(),
                 });
             }
-            let usage_document = matches!(method, ControlMethod::UsageDocument { .. });
-            let started = Instant::now();
-            let result = request_for_instance(&control, method, instance).await;
-            if usage_document && let (Some(log), Err(error)) = (log, &result) {
-                log.try_record_service_error(
-                    "admin_usage_dispatch",
-                    "admin_usage_i1_exchange_failed",
-                    format!(
-                        "forwarding elapsed_ms={} error={error:#}",
-                        started.elapsed().as_millis()
-                    ),
-                );
-            }
-            result
+            request_for_instance(&control, method, instance).await
         })
     })
 }
@@ -1805,7 +1786,7 @@ async fn run_resident(
     let reader_state: Arc<std::sync::OnceLock<std::sync::Weak<State>>> =
         Arc::new(std::sync::OnceLock::new());
     let admin = airk_https::admin_plane::AdminPlane::new(
-        admin_dispatch(root.canonicalize()?, instance, Some(log.clone())),
+        admin_dispatch(root.canonicalize()?, instance),
         instance,
     )
     .with_scope_check(admin_scope_check(root.canonicalize()?));
@@ -2072,7 +2053,6 @@ mod connection_failure_tests {
         let forward = admin_dispatch(
             temp.path().join("unavailable-owner-control"),
             Incarnation::from_bytes([15; 16]),
-            None,
         );
         let denied = forward(ControlMethod::AgentSettingsApplyOwner {
             request: airk_core::agent_assist::settings::SettingsApply {

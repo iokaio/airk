@@ -159,11 +159,7 @@ impl Kernel {
         next.rebuild_extraction_policy()?;
         next.scan_limits()?;
         next.configured_roots()?;
-        // Record actual replacement source work once, even if later verification
-        // or manifest handoff fails. Job completion remains a separate receipt.
-        next.observe_service_index(airk_core::usage::UsageOperation::Reindex, || {
-            Ok(next.index_current_requested(true, true, request)?.0)
-        })?;
+        next.index_current_requested(true, true, request)?;
         // Bounded pages authenticate retained sources/extractions and identify
         // one exact target revision. No live-source substitution is permitted.
         let mut after = None;
@@ -590,23 +586,38 @@ mod tests {
             Kernel::open_service_collection(source.path(), Some(data.path().into()), "fixture")?;
         kernel.configure_vectors(false)?;
         kernel.index()?;
-        let policy = kernel.configure_usage(airk_core::usage::RecordingMode::AggregatesOnly)?;
         let usage_directory = kernel.store.managed_collection_directory()?.to_path_buf();
-        airk_store::usage::UsageStore::open(&usage_directory, &kernel.usage_scope(), &policy)?
-            .context("usage ledger missing")?;
-        let span = kernel.usage_span(
-            airk_core::usage::UsageOperation::Status,
-            airk_core::usage::ClientFamily::Cli,
-        );
-        kernel.finish_usage(
-            span,
-            None,
-            0,
-            false,
-            airk_core::usage::ResponseRepresentation::LogicalResultJson,
-        );
-        let usage = kernel.usage_report(30)?;
-        assert_eq!(usage.report.calls, 1);
+        let usage_path = usage_directory.join("usage.sqlite3");
+        let policy_path = usage_directory.join("usage-policy.json");
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../fixtures/schema/airk-state-1/usage.base.objects.json"
+        ))?;
+        let database = rusqlite::Connection::open(&usage_path)?;
+        for kind in ["table", "index", "trigger", "view"] {
+            for object in schema.as_array().context("legacy usage schema entries")? {
+                // SQLite creates its own sequence table with AUTOINCREMENT.
+                if object["type"] == kind
+                    && object["name"] != "sqlite_sequence"
+                    && let Some(sql) = object["sql"].as_str()
+                {
+                    database.execute_batch(sql)?;
+                }
+            }
+        }
+        use sha2::{Digest, Sha256};
+
+        let scope = serde_json::json!({
+            "collection": "fixture",
+            "root_binding": <[u8; 32]>::from(Sha256::digest(kernel.root_id().as_bytes())),
+        });
+        database.execute(
+            "INSERT INTO meta VALUES ('scope', ?1), ('incarnation', ?2)",
+            [scope.to_string(), "0123456789abcdef0123456789abcdef".into()],
+        )?;
+        drop(database);
+        let original_usage = std::fs::read(&usage_path)?;
+        let original_policy = br#"{"mode":"aggregates_only","aggregate_retention_days":7,"diagnostic_retention_hours":24,"max_collection_bytes":1048576,"max_data_root_bytes":33554432}"#;
+        std::fs::write(&policy_path, original_policy)?;
         let old = kernel.refresh_service_snapshot()?;
         let old_token = old
             .status()?
@@ -630,26 +641,9 @@ mod tests {
         assert!(!current.search(&query("cobalt"))?.hits.is_empty());
         assert!(current.search(&query("amber"))?.hits.is_empty());
         assert!(!old.search(&query("amber"))?.hits.is_empty());
-        let after = current.usage_report(30)?;
-        assert_eq!(after.report.calls, usage.report.calls + 1);
-        assert_eq!(
-            after.report.operations[&airk_core::usage::UsageOperation::Reindex].calls,
-            1
-        );
-        for (operation, summary) in &usage.report.operations {
-            assert_eq!(
-                serde_json::to_value(after.report.operations.get(operation))?,
-                serde_json::to_value(summary)?
-            );
-        }
-        assert_eq!(
-            serde_json::to_value(&after.report.scope)?,
-            serde_json::to_value(&usage.report.scope)?
-        );
-        assert_eq!(
-            current.usage_policy()?.mode,
-            airk_core::usage::RecordingMode::AggregatesOnly
-        );
+        assert_eq!(std::fs::read(&usage_path)?, original_usage);
+        assert_eq!(std::fs::read(&policy_path)?, original_policy);
+        assert!(!usage_directory.join("usage.lock").try_exists()?);
         assert_eq!(
             std::fs::read_to_string(source.path().join("memo.md"))?,
             changed

@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
-pub(super) const USER_VERSION: i64 = 4;
+pub(super) const USER_VERSION: i64 = 5;
 /// "AIRX" as a big-endian integer. The old store never sets an application id.
 pub(super) const APPLICATION_ID: i64 = 0x4149_5258;
 
@@ -154,8 +154,8 @@ pub(crate) fn is_legacy_database(path: &Path) -> Result<bool> {
     }
 }
 
-/// The schema version before Decision 186 added file checks.
-const PREVIOUS_USER_VERSION: i64 = 3;
+/// Plain indexes written before source measurements were retired.
+const PREVIOUS_USER_VERSIONS: [i64; 2] = [3, 4];
 
 /// Whether the database is an AIRX plain index of the previous schema version
 /// with this build's format marker. Anything else, a future version or another
@@ -164,7 +164,8 @@ pub(crate) fn is_previous_version(path: &Path) -> Result<bool> {
     let connection = open_read_only(path)?;
     connection.busy_timeout(BUSY_TIMEOUT)?;
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if application_id(&connection)? != APPLICATION_ID || version != PREVIOUS_USER_VERSION {
+    if application_id(&connection)? != APPLICATION_ID || !PREVIOUS_USER_VERSIONS.contains(&version)
+    {
         return Ok(false);
     }
     let marked: Option<bool> = connection

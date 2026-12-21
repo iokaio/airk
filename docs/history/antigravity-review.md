@@ -126,7 +126,7 @@ AIRK treats user workspaces as immutable and authoritative.
 * All string and buffer inputs across MCP and CLI enforce maximum lengths, counts, and byte budgets (e.g. 16 MiB per-file limit, 64 KiB response cap in [`validate_budget`](../../crates/airk-core/src/lib.rs#L188-L195)).
 
 ### Privacy & Telemetry
-AIRK collects zero remote telemetry. Local usage recording ([`usage.rs`](../../crates/airk-kernel/src/usage.rs)) tracks only aggregate operation counters and bytes without persisting search queries or document contents.
+AIRK collects zero remote telemetry. Local usage recording ([`usage.rs`](https://github.com/iokaio/airk/blob/a100a4efbe39455f8963de665699ecf48e27ddf6/crates/airk-kernel/src/usage.rs)) tracks only aggregate operation counters and bytes without persisting search queries or document contents.
 
 ---
 

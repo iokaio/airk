@@ -23,7 +23,7 @@ def load(name):
     return module
 
 
-storage, usage = load('check-storage-lifecycle'), load('check-usage-inputs')
+storage = load('check-storage-lifecycle')
 
 
 class NativeScriptAuthorityTests(unittest.TestCase):
@@ -58,37 +58,45 @@ class NativeScriptAuthorityTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, 'Unexpected inactive'):
                     storage.removal_complete(fixture, 'original', collection, unexpected, worker)
 
-    def test_usage_fixture_honors_private_base_and_retains_uncertain_stop_evidence(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary).resolve(); original = base/'preserve'; original.write_bytes(b'original')
-            with private_census_base(base), \
-                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                with usage.retained_usage_fixture() as completed:
-                    self.assertEqual(Path(completed).parent,base)
-                self.assertFalse(Path(completed).exists())
-                with self.assertRaisesRegex(RuntimeError,'uncertain Stop') as failure:
-                    with usage.retained_usage_fixture() as retained:
-                        Path(retained,'native-stop-evidence.json').write_text('{"outcome":"unknown"}')
-                        raise RuntimeError('uncertain Stop')
-            self.assertTrue(Path(retained,'native-stop-evidence.json').is_file())
-            self.assertTrue(any(retained in note for note in failure.exception.__notes__))
-            self.assertEqual(original.read_bytes(),b'original')
+    def test_source_job_progress_binds_the_owner_and_exact_job(self):
+        fixture = storage.clients.Fixture.__new__(storage.clients.Fixture)
+        fixture.projects = {"registered": {"binding": "owned"}}
+        work = {"job": "accepted", "extracted_files": 1, "committed_changes": 2}
+        observation = {"job": {"id": "accepted"}, "progress": work}
+        fixture.rpc = Mock(return_value={"status": "progress", "project": "owned", "observation": observation})
+        self.assertEqual(fixture.source_job_progress("registered", {"id": "accepted"}), work)
+        fixture.rpc.assert_called_once_with({"progress": {"project": "owned"}})
+        self.assertIsNone(fixture.source_job_progress("registered", {"id": "earlier"}))
+        fixture.rpc.return_value["project"] = "foreign"
+        with self.assertRaises(AssertionError):
+            fixture.source_job_progress("registered", {"id": "accepted"})
 
-    def test_usage_accounting_and_mutations_use_exact_owner_without_changing_evidence_grant(self):
-        registration = {'binding': 'exact-binding', 'root': 'original-source', 'data_root': 'exact-data', 'collection': 'fixture'}
-        fixture = usage.clients.Fixture.__new__(usage.clients.Fixture)
-        fixture.control, fixture.projects = Path('owned-control'), {'p': registration}
-        fixture.arguments = Mock(return_value=['--catalog-session', 'exact-read-grant'])
-        expected = ['--service-runtime-dir', 'owned-control', '--service-project', 'exact-binding', '--root', 'original-source',
-                    '--data-dir', 'exact-data', '--collection', 'fixture']
-        for command in [('usage', 'report'), ('usage', 'report', '--price-scenario', 'prices.json'), ('usage', 'policy'),
-                        ('index',), ('usage', 'import', 'measurement.json'), ('usage', 'calibrate', '--record'),
-                        ('usage', 'configure', '--mode', 'disabled'), ('usage', 'clear')]:
-            self.assertEqual(usage.usage_arguments(fixture, 'p', command), expected)
-        fixture.arguments.assert_not_called()
-        with self.assertRaisesRegex(AssertionError, 'Unsupported'):
-            usage.usage_arguments(fixture, 'p', ('runtime', 'uninstall'))
-        self.assertEqual(registration['binding'], 'exact-binding')
+    def test_project_settings_collect_the_same_snapshot_before_unwrapping(self):
+        fixture = storage.clients.Fixture.__new__(storage.clients.Fixture)
+        fixture.compatibility = {"topology": "split_pair"}
+        fixture.projects = {"registered": {"binding": "owned"}}
+        frames = [
+            {"status": "native_read", "result": {
+                "digest": "snapshot", "total_items": 3, "cursor": "next-record",
+                "items": [
+                    {"path": [{"key": "project"}], "value": "owned"},
+                    {"path": [{"key": "value"}, {"key": "configured_detail"}], "value": "agent_lean"},
+                ],
+            }},
+            {"status": "native_read", "result": {
+                "digest": "snapshot", "total_items": 3, "cursor": None,
+                "items": [{"path": [{"key": "value"}, {"key": "rules"}, {"index": 0}], "value": {"name": "fixture"}}],
+            }},
+        ]
+        fixture.owner_control = Mock(side_effect=frames)
+        self.assertEqual(fixture.project_setting("registered", "extraction_policy"),
+                         {"configured_detail": "agent_lean", "rules": [{"name": "fixture"}]})
+        self.assertEqual(fixture.owner_control.call_args_list[1].args[0]["native_read"]["request"]
+                         ["settings"]["cursor"], "next-record")
+        frames[1]["result"]["digest"] = "changed"
+        fixture.owner_control.side_effect = frames
+        with self.assertRaises(AssertionError):
+            fixture.project_setting("registered", "extraction_policy")
 
     def test_project_settings_use_current_owner_or_retained_legacy_scope(self):
         fixture = storage.clients.Fixture.__new__(storage.clients.Fixture)
@@ -96,17 +104,21 @@ class NativeScriptAuthorityTests(unittest.TestCase):
         fixture.arguments = Mock(return_value=["--catalog-session", "original-grant"])
         fixture.run = Mock(return_value=SimpleNamespace(stdout='{"native":true}'))
         fixture.projects = {"registered": {"binding": "exact-binding"}}
-        fixture.owner_control = Mock(return_value={"status": "usage_document", "document": {"native": True}})
+        fixture.owner_control = Mock(return_value={"status": "native_read", "result": {
+            "cursor": None, "digest": "fixture-snapshot", "total_items": 1,
+            "items": [{"path": [], "value": {"project": "exact-binding", "value": {"native": True}}}]}})
         for topology in ("split_pair", "single_image"):
             fixture.compatibility = {"topology": topology}
             for view in ("quota_policy", "quota_status", "extraction_policy", "roots", "scan_limits"):
                 with self.subTest(topology=topology, view=view):
-                    self.assertEqual(fixture.project_setting("registered", view), {"native": True})
+                    result = fixture.project_setting("registered", view)
                     if topology == "split_pair":
-                        fixture.owner_control.assert_called_with({"usage_document": {
-                            "project": "exact-binding", "read": {"settings": {"view": view}}}})
+                        self.assertEqual(result, {"native": True})
+                        fixture.owner_control.assert_called_with({"native_read": {
+                            "project": "exact-binding", "request": {"settings": {"view": view, "cursor": None, "max_bytes": 20 << 10}}}})
                         fixture.run.assert_not_called()
                         continue
+                    self.assertEqual(result, {"native": True})
                     if view in ("quota_policy", "quota_status"):
                         expected = ("exact-owner", "settings", view)
                     else:

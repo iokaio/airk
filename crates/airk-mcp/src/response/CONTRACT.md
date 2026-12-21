@@ -128,7 +128,7 @@ milliseconds); `elapsed_ms`; `verification` (one line: status, sources
 checked, matched, differing, not checked, and up to four differing paths);
 `delivery_bindings` (the reply's delivery bindings, unchanged, when there
 are any); `read_status` with `include_status`; and the transport's
-`request_id`, `error`, `delivery`, status, `scope_observation` and
+`error`, `delivery`, status, `scope_observation` and
 `read_scope` unchanged. Records, record uses, paragraphs, decisions, the
 decision log, applications, union and work are left out.
 

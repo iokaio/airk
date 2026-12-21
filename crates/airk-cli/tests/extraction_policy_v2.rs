@@ -2,9 +2,9 @@
 //! Native configuration validates selected files and publishes through source jobs.
 mod common;
 use airk_core::service::{
-    ControlMethod as Method, ControlResponse as Response, JobOutcome, JobState, UsageDocumentRead,
+    ControlMethod as Method, ControlResponse as Response, JobOutcome, JobState,
 };
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::fs;
 
@@ -81,16 +81,60 @@ fn invalid_bounded_policy_files_and_foreign_bindings_preserve_configuration() ->
             .is_err()
     );
     // Another folder's binding never reads this configuration.
-    let foreign = service.request(Method::UsageDocument {
+    let foreign = service.request(Method::NativeRead {
         project: serde_json::from_value(json!("ef".repeat(32)))?,
-        read: UsageDocumentRead::Settings {
+        request: airk_core::native_reads::NativeRead::Settings {
             view: serde_json::from_value(json!("extraction_policy"))?,
+            cursor: None,
+            max_bytes: 20 << 10,
         },
+        usage_client: airk_core::usage::ClientFamily::Cli,
     });
-    assert!(!matches!(foreign, Response::UsageDocument { .. }));
+    assert!(!matches!(foreign, Response::NativeRead { .. }));
     assert_eq!(
         fs::read_to_string(root.path().join("original.rs"))?,
         "fn original() {}\n"
     );
+    Ok(())
+}
+
+#[test]
+fn foreign_admin_client_preserves_native_settings_preflight_refusal() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let data = tempfile::tempdir()?;
+    let source = root.path().join("original.txt");
+    let original = b"Retain source bytes across refused admin preflight.
+";
+    fs::write(&source, original)?;
+    let service = common::Service::reviewed(root.path(), data.path(), "settings");
+    service.index()?;
+    let Response::Health { observation } = service.request(Method::Health) else {
+        anyhow::bail!("native service health unavailable");
+    };
+    ensure!(
+        airk_cli::runtime_pair::digest_file(&std::env::current_exe()?)?
+            != observation.executable_sha256,
+        "regression requires a genuinely foreign test executable",
+    );
+    let error = common::block_on(airk_cli::usage_client::settings(
+        &service.control,
+        service.project.binding,
+        airk_mcp::local::SettingsView::QuotaPolicy,
+    ))
+    .err()
+    .context("foreign executable unexpectedly passed admin preflight")?;
+    let refusal = error
+        .downcast_ref::<airk_cli::usage_client::NativeReadFailure>()
+        .context("native preflight refusal lost its complete typed response")?;
+    assert_eq!(
+        refusal.body(),
+        &serde_json::to_value(Response::Failure {
+            code: "service_rebind_required".into(),
+        })?
+    );
+
+    let settings = service.settings("quota_policy")?;
+    assert!(settings["collections"].is_object(), "{settings}");
+    assert_eq!(fs::read(source)?, original);
     Ok(())
 }

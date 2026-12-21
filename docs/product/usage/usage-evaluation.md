@@ -1,5 +1,7 @@
 # Measuring AIRK's value
 
+This guide documents evaluation with the retired Usage & Savings recorder in earlier AIRK versions.
+
 See the [Usage & Savings UI previews](../../history/campaigns/sidebar-1.1/usage-reporting.md) for rendered examples with fictional measurements.
 
 The **Usage & Savings** button on each collection opens a report for that collection. Start with **Smaller results**: it compares AIRK responses with the complete files they cite. The token estimate translates that difference into small pieces of text an AI would read. It is not a measurement of your agent's complete prompt or bill.

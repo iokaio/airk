@@ -446,7 +446,7 @@ impl Kernel {
         // folder, and a changed or missing file it checked means the folder
         // is not current in this reply (row 6). One file is a narrowed read,
         // and so is any read that a permanent policy restricts.
-        let now = airk_store::usage::unix_ms();
+        let now = crate::unix_ms();
         let roots: Vec<SourceRootId> = member
             .roots
             .iter()

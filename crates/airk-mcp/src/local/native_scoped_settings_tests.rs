@@ -548,31 +548,17 @@ async fn native_settings_refuse_prefix_pending_sources_revocation_and_arbitrary_
     prefix.close().await?;
     let mut scoped = owner.selection_session(full).await?;
     let native = kernel.with_selection_reads(authority(&kernel, "")?)?;
-    for request in [
-        NativeRead::ValidateSettingsFile {
-            view: SettingsView::ScanLimits,
-            path: temporary
-                .path()
-                .join("never-open-this")
-                .to_str()
-                .unwrap()
-                .into(),
-            cursor: None,
-            max_bytes: 48 << 10,
-        },
-        NativeRead::UsageReportFile {
-            days: 1,
-            price_scenario_path: temporary
-                .path()
-                .join("never-open-this-price")
-                .to_str()
-                .unwrap()
-                .into(),
-            cursor: None,
-            max_bytes: 48 << 10,
-            format: ReportFormat::Json,
-        },
-    ] {
+    for request in [NativeRead::ValidateSettingsFile {
+        view: SettingsView::ScanLimits,
+        path: temporary
+            .path()
+            .join("never-open-this")
+            .to_str()
+            .unwrap()
+            .into(),
+        cursor: None,
+        max_bytes: 48 << 10,
+    }] {
         assert!(
             native
                 .prepare_native_read(request.clone())
@@ -635,25 +621,15 @@ async fn native_settings_refuse_prefix_pending_sources_revocation_and_arbitrary_
             .unwrap_err();
         assert!(error.is::<ScopeReadRefused>() && error.is::<ScopeErrorObservation>());
     }
-    for request in [
-        NativeRead::PrepareInputFile {
-            path: temporary
-                .path()
-                .join("never-open-ungranted-pin")
-                .to_str()
-                .unwrap()
-                .into(),
-            max_source_bytes: 16384,
-        },
-        NativeRead::UsagePolicy,
-        NativeRead::UsageReport {
-            days: 1,
-            cursor: None,
-            max_bytes: 48 << 10,
-            format: ReportFormat::Json,
-            price: None,
-        },
-    ] {
+    for request in [NativeRead::PrepareInputFile {
+        path: temporary
+            .path()
+            .join("never-open-ungranted-pin")
+            .to_str()
+            .unwrap()
+            .into(),
+        max_source_bytes: 16384,
+    }] {
         assert!(
             scoped
                 .read_native(request, binding)
@@ -756,7 +732,7 @@ async fn administrative_input_pins_are_bounded_native_results_without_source_con
 }
 
 #[tokio::test]
-async fn native_file_intents_share_original_pinned_validation_and_report_bodies() -> Result<()> {
+async fn native_file_intent_matches_pinned_settings_validation() -> Result<()> {
     let (temporary, kernel) = fixture()?;
     let binding = authority(&kernel, "")?.backing;
     let mut owner = LocalTools::new(kernel.clone()).await?;
@@ -786,45 +762,6 @@ async fn native_file_intents_share_original_pinned_validation_and_report_bodies(
         )
         .await?;
     assert_eq!(intent, original);
-    let path = temporary.path().join("price.json");
-    let price: airk_core::usage::PriceScenario = serde_json::from_value(
-        json!({"model":"fixture","currency":"USD","rate_date":"2026-11-03",
-        "input_price_per_million":"1","output_price_per_million":null,"cached_input_treatment":"unknown",
-        "cached_input_price_per_million":null,"context_assumes_uncached":false}),
-    )?;
-    price.validate()?;
-    std::fs::write(&path, serde_json::to_vec(&price)?)?;
-    for format in [
-        ReportFormat::Json,
-        ReportFormat::Csv,
-        ReportFormat::Markdown,
-    ] {
-        let original = owner
-            .read_native(
-                NativeRead::UsageReport {
-                    days: 1,
-                    cursor: None,
-                    max_bytes: 48 << 10,
-                    format,
-                    price: Some(price.clone()),
-                },
-                binding,
-            )
-            .await?;
-        let intent = owner
-            .read_native(
-                NativeRead::UsageReportFile {
-                    days: 1,
-                    price_scenario_path: path.to_str().unwrap().into(),
-                    cursor: None,
-                    max_bytes: 48 << 10,
-                    format,
-                },
-                binding,
-            )
-            .await?;
-        assert_eq!(intent, original);
-    }
     owner.close().await?;
     Ok(())
 }

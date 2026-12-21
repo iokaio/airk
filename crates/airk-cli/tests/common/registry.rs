@@ -88,7 +88,6 @@ fn settlement(method: &Method) -> Settlement {
         | Method::ClientRequestList {}
         | Method::PlanRegistration { .. }
         | Method::PrepareConfiguration { .. }
-        | Method::UsageDocument { .. }
         | Method::AgentSettings { .. } => Settlement::Observe,
         Method::PlanCreate { .. }
         | Method::ConfigureProject { .. }
@@ -335,17 +334,17 @@ async fn settle_request<Fut: Future<Output = Result<Response>>>(
     until: Instant,
     mut request: impl FnMut(Method) -> Fut,
 ) -> Result<Response> {
-    let usage_report = matches!(
+    let settings_read = matches!(
         &method,
         Method::NativeRead {
-            request: airk_core::native_reads::NativeRead::UsageReport { .. },
+            request: airk_core::native_reads::NativeRead::Settings { .. },
             ..
         }
     );
     // The read can lose its worker binding around an idle exit. Open a fresh
     // connection for the same page under the original observation deadline.
     let rebind = |response: &Response| {
-        usage_report
+        settings_read
             && matches!(response, Response::Failure { code } if code == "native_administrative_connection_rebind")
     };
     let mut response = send(until, &mut request, method.clone()).await?;

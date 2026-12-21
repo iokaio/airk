@@ -1060,6 +1060,64 @@ fn integrity_damage_capacity_refuses_without_evicting_old_detections() -> Result
 }
 
 #[test]
+fn purge_refuses_a_hard_linked_retired_usage_lock_before_removing_files() -> Result<()> {
+    check_retired_usage_link(|foreign, lock| fs::hard_link(foreign, lock), "hard-linked")
+}
+
+#[cfg(unix)]
+#[test]
+fn purge_refuses_a_symbolic_retired_usage_lock_before_removing_files() -> Result<()> {
+    check_retired_usage_link(
+        |foreign, lock| std::os::unix::fs::symlink(foreign, lock),
+        "linked",
+    )
+}
+
+fn check_retired_usage_link(
+    link: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    refusal: &str,
+) -> Result<()> {
+    let (temporary, collection, registry, _bound, lease, store, scope) = integrity_fixture()?;
+    let registration = registry.get(lease.identity().0)?.registration;
+    let foreign = temporary.path().join("foreign-lock");
+    let lock = collection.directory.join("usage.lock");
+    let ledger = collection.directory.join("usage.sqlite3");
+    let owner = collection.directory.join("service-owner.json");
+    let scratch = collection.directory.join(".service-metadata-owned-test");
+    let source = Path::new(&registration.root).join("original.txt");
+    let owner_bytes = fs::read(&owner)?;
+    fs::write(&scratch, &owner_bytes)?;
+    fs::write(&source, b"original source")?;
+    fs::write(&foreign, b"foreign bytes")?;
+    fs::write(&ledger, b"retained ledger")?;
+    let publication = store.current_read(&scope)?.token()?;
+    link(&foreign, &lock)?;
+
+    let error = Collection::purge_removed_turn(&registration, &lease)
+        .expect_err("linked retired usage metadata was admitted");
+    assert!(error.to_string().contains(refusal), "{error:#}");
+    assert!(fs::symlink_metadata(&lock).is_ok());
+    assert_eq!(fs::read(&foreign)?, b"foreign bytes");
+    assert_eq!(fs::read(&source)?, b"original source");
+    assert_eq!(fs::read(&ledger)?, b"retained ledger");
+    assert_eq!(fs::read(&owner)?, owner_bytes);
+    assert_eq!(fs::read(&scratch)?, owner_bytes);
+    assert_eq!(store.current_read(&scope)?.token()?, publication);
+
+    fs::remove_file(&lock)?;
+    fs::write(&lock, b"retired lock")?;
+    for _ in 0..8 {
+        if Collection::purge_removed_turn(&registration, &lease)? {
+            assert!(!collection.directory.try_exists()?);
+            assert_eq!(fs::read(&foreign)?, b"foreign bytes");
+            assert_eq!(fs::read(&source)?, b"original source");
+            return Ok(());
+        }
+    }
+    anyhow::bail!("the owned purge did not settle after replacing the link")
+}
+
+#[test]
 fn integrity_sidecar_does_not_strand_owned_purge_or_certify_full_reset() -> Result<()> {
     let (_temporary, collection, registry, bound, lease, store, scope) = integrity_fixture()?;
     let registration = registry.get(lease.identity().0)?.registration;

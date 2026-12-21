@@ -1003,9 +1003,7 @@ mod retained_source_tests {
     }
 
     #[test]
-    fn clean_break_rejects_predecessor_defaults_and_usage_policy() -> anyhow::Result<()> {
-        use anyhow::Context;
-
+    fn clean_break_rejects_predecessor_workspace_defaults() -> anyhow::Result<()> {
         let original = airk_host::test_support::tempdir()?;
         let successor = airk_host::test_support::tempdir()?;
         let first = super::super::first_start::ensure_catalog(
@@ -1016,8 +1014,6 @@ mod retained_source_tests {
         )?;
         let workspace = "/fixture/workspace";
         let index = IndexId::from_identity(Incarnation::from_bytes([42; 16]));
-        let old_collection = first.root().join("collections-1.2/project");
-        let new_collection = next.root().join("collections-1.2/project");
         let backing = ProjectRegistration::new(
             workspace.into(),
             "/fixture/old-data".into(),
@@ -1080,60 +1076,6 @@ mod retained_source_tests {
             raw
         );
 
-        use airk_core::{Snapshot, SnapshotStore, usage::*};
-        use airk_store::usage::{self, UsageStore};
-
-        let mut original_snapshot = Snapshot::empty(workspace.into());
-        original_snapshot.collection = "project".into();
-        airk_store::FileStore::new(&old_collection).save(&original_snapshot)?;
-        let scope = UsageScope {
-            collection: "project".into(),
-            root_binding: [7; 32],
-        };
-        let old_policy = UsagePolicy {
-            aggregate_retention_days: 7,
-            ..Default::default()
-        };
-        let usage_store = UsageStore::open(&old_collection, &scope, &old_policy)?
-            .context("predecessor usage recorder")?;
-        usage::configure(&old_collection, &old_policy)?;
-        usage_store.record(&UsageObservation {
-            schema_version: USAGE_SCHEMA_VERSION,
-            event_id: [34; 16],
-            scope: scope.clone(),
-            unix_ms: usage::unix_ms(),
-            generation: Some(1),
-            operation: UsageOperation::Search,
-            client: ClientFamily::Codex,
-            content_kind: ContentKind::Markdown,
-            outcome: UsageOutcome::Success,
-            elapsed_us: 10,
-            cache: CacheObservation::Unknown,
-            returned_items: 1,
-            truncated: false,
-            response_representation: ResponseRepresentation::LogicalResultJson,
-            response_utf8_bytes: Some(400),
-            baseline_unavailable: None,
-            baseline: Some(ContextBaseline {
-                kind: BaselineKind::FullReturnedSources,
-                generation: 1,
-                representation: ResponseRepresentation::LogicalResultJson,
-                utf8_bytes: 80,
-                unique_sources: 1,
-            }),
-            index_work: None,
-            resources: None,
-        })?;
-        assert_eq!(usage::policy(&old_collection)?.aggregate_retention_days, 7);
-        let old_usage = UsageStore::read(&old_collection, &scope, 0, u64::MAX / 2)?;
-        assert_eq!(
-            old_usage.lifetime.context("predecessor aggregate")?.calls,
-            1
-        );
-        assert_eq!(usage::policy(&new_collection)?.aggregate_retention_days, 30);
-        let new_usage = UsageStore::read(&new_collection, &scope, 0, u64::MAX / 2)?;
-        assert!(new_usage.buckets.is_empty());
-        assert!(new_usage.lifetime.is_none());
         Ok(())
     }
 

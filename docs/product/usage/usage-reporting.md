@@ -1,5 +1,7 @@
 # Local usage, performance and estimated context reduction
 
+This guide describes the retired usage recorder in earlier AIRK versions. Current Trim builds leave its files in place during ordinary use. Confirmed collection purge still removes the recorder files it owns.
+
 AIRK records content-free local daily aggregates by default. CLI and MCP adapters measure one outer request, including serialized response bytes, and write a separate bounded ledger under the selected collection. Native scheduler jobs record their actual indexing work once under the job collection. Recording failure never changes a retrieval result. There is no network telemetry, provider credential, remote analytics service or external database.
 
 The tracker measures AIRK's work and delivered context. Its hooks cannot observe an agent's complete prompt, provider token accounting, cached-input discounts, model responses, task completion or bill. Optional local imports accept explicitly supplied numeric client/session and paired-task observations, labelled separately from AIRK's own measurements. A nonempty retrieval is not evidence that the result was useful.

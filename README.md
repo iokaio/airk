@@ -11,7 +11,7 @@ AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your 
 ## What AIRK includes
 
 - **The AIRK service and the `airk` CLI.** One per-user service, `airksvc`, owns indexing, storage and reads. It runs in the background and is the only AIRK process that stays resident. Its SQLite registry uses write-ahead logging (WAL), so writes can commit alongside saved readers. The `airk` command-line client, installed with the default shortcut `rk`, covers indexing, search, scope, agent setup and the Workbench. [CLI guide](docs/cli.md) · [CLI reference](docs/cli-reference.md) · [Running AIRK headless](docs/headless-cli.md) · [Process ownership](docs/architecture/process-model.md)
-- **Admin and Workbench in the browser.** `airk open` opens the Admin pages: Overview, Index library, Activity, Agents, Storage, Recovery, Service, Logs, Usage, Records, Search and Help. `airk workbench --web` opens the browser Workbench for the current project. Both are served only on the loopback address.
+- **Admin and Workbench in the browser.** `airk open` opens the Admin pages: Overview, Index library, Activity, Agents, Storage, Recovery, Service, Logs, Records, Search and Help. `airk workbench --web` opens the browser Workbench for the current project. Both are served only on the loopback address.
 - **The Workbench console.** `airk workbench` with no subcommand opens the Workbench in the terminal. Use the CLI search and read commands for scripts.
 - **The VS Code extension (optional).** The extension adds the Workbench and Management views to VS Code 1.140 or later. Install AIRK Service first. Use the **Dark** switch at the right of the AIRK title bar to choose Dark or Light. Dark is the default. VS Code views share the user setting, and the browser remembers its own choice.<sup>[1](#notes)</sup>
 - **MCP tools for coding agents.** Claude Code, Codex and GitHub Copilot in VS Code connect to the service over MCP and read the indexes you assign. See [Connect a coding agent](#connect-a-coding-agent).
@@ -186,7 +186,7 @@ The following clean-break and automatic-folder behavior describes the historical
 1.4 transition, not current setup or instructions to discard existing state.
 For the inherited setup behavior during 1.8.14 implementation, follow [reviewed setup](docs/product/setup/service-project-setup.md).
 
-The [native management clients](docs/architecture/service/service-native-management.md) provide direct usage/settings reads, bounded exports and guarded project changes. Usage & Savings waits for native completion; imports bind the reviewed input bytes, and shared quota updates reject stale policies.
+The [native management clients](docs/architecture/service/service-native-management.md) provide direct settings reads, bounded exports and guarded project changes. Shared quota updates reject stale policies.
 
 1.4 is a clean break. It does not read, convert or share live 1.3 indexes, journals, jobs or revision tokens. Old state and agent configurations remain for explicit review. Fresh indexing requires additional disk space. Known older workers can still compete for resources; review and stop their owned registrations separately.
 

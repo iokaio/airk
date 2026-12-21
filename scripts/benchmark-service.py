@@ -321,7 +321,6 @@ def campaign(runtime, project_count, client_count, rounds, evidence_path=None):
                 source_hashes[path] = {hashlib.sha256(originals[path]).hexdigest()}
             fixture.register(name, root, data)
             fixture.rpc({"configure_watch": {"project": fixture.projects[name]["binding"], "enabled": False}})
-            fixture.configure(name, {"operation": "usage", "mode": "disabled"})
             fixture.job(name, "index")
         original_instance = fixture.rpc("health")["observation"]["instance"]
         before = retained_snapshot(fixture, journal, "prepared_native", include_processes=True)

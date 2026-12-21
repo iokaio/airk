@@ -105,19 +105,9 @@ fn clean_break_cleanup_accepts_canonical_storage_writer_and_quota_layout() -> Re
                 assert!(!store.directory().join("index.sqlite3").exists());
                 drop(grant);
                 drop(writer);
-                let usage_scope = airk_core::usage::UsageScope {
-                    collection: registration.collection.clone(),
-                    root_binding: Sha256::digest(registration.root.as_bytes()).into(),
-                };
                 let usage_directory = data.join("collections-1.4").join(&registration.collection);
-                assert!(
-                    airk_store::usage::UsageStore::open(
-                        &usage_directory,
-                        &usage_scope,
-                        &Default::default(),
-                    )?
-                    .is_some()
-                );
+                fs::write(usage_directory.join("usage.sqlite3"), b"retired usage")?;
+                fs::write(data.join("usage-quota.lock"), b"")?;
                 Ok(())
             },
         )?;

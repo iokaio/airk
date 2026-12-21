@@ -1497,7 +1497,6 @@ def owned(args):
         with clients.Fixture(runtime, owner) as service:
             service.register("investigation", root, state)
             service.configure("investigation", {"operation": "detail", "level": "agent_lean"})
-            service.configure("investigation", {"operation": "usage", "mode": "disabled"})
             service.job("investigation", "index")
             service.published_status("investigation", time.monotonic() + 90)
             config = owned_configuration(service, "investigation", runtime)

@@ -5,23 +5,6 @@ pub const CONTEXT_RADIUS_MAX: usize = 100;
 /// Neighboring indexed lines used when a context radius is omitted.
 pub const CONTEXT_RADIUS_DEFAULT: usize = 5;
 /// Native read capabilities are separate from the fixed MCP tool inventory.
-#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReportFormat {
-    #[default]
-    Json,
-    Csv,
-    Markdown,
-}
-impl ReportFormat {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Json => "json",
-            Self::Csv => "csv",
-            Self::Markdown => "markdown",
-        }
-    }
-}
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum NativeRead {
@@ -32,10 +15,7 @@ pub enum NativeRead {
     /// Pin an explicit bounded administrative input under the native owner's
     /// permanent-source policy and delivery fence. This is not an MCP tool or
     /// an evidence-scope permission to open arbitrary files.
-    PrepareInputFile {
-        path: String,
-        max_source_bytes: u64,
-    },
+    PrepareInputFile { path: String, max_source_bytes: u64 },
     /// Protected exact-publication source identity for combined composition.
     /// Administrative/legacy readers cannot obtain an installed scoped proof.
     SourceProjection {
@@ -73,24 +53,6 @@ pub enum NativeRead {
         cursor: Option<String>,
         max_bytes: usize,
     },
-    UsageReport {
-        days: u16,
-        cursor: Option<String>,
-        max_bytes: usize,
-        #[serde(default)]
-        format: ReportFormat,
-        #[serde(default)]
-        price: Option<crate::usage::PriceScenario>,
-    },
-    UsageReportFile {
-        days: u16,
-        price_scenario_path: String,
-        cursor: Option<String>,
-        max_bytes: usize,
-        #[serde(default)]
-        format: ReportFormat,
-    },
-    UsagePolicy,
 }
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

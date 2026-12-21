@@ -363,22 +363,6 @@ impl Kernel {
         Ok(())
     }
 
-    pub(crate) fn require_source_policy_directory_capture_path(
-        &self,
-        path: &std::path::Path,
-    ) -> Result<()> {
-        require_public_capture_path(path)?;
-        let Some(policy) = self.source_policy_for_work()? else {
-            return Ok(());
-        };
-        let absolute = std::path::absolute(path)?;
-        ensure!(
-            airk_ingest::permanent_policy::allows_directory_input_checked(&policy, &absolute)?,
-            SourcePolicyReadUnavailable
-        );
-        Ok(())
-    }
-
     pub(crate) fn attach_source_policy_read(&self, read: &Arc<CurrentRead>) -> Result<()> {
         let state = self
             .source_policy
@@ -845,11 +829,6 @@ mod tests {
         assert!(
             kernel
                 .require_source_policy_capture_path(&displaced)
-                .is_err()
-        );
-        assert!(
-            kernel
-                .require_source_policy_directory_capture_path(&archive)
                 .is_err()
         );
         assert!(

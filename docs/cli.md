@@ -270,7 +270,6 @@ source/index state; blocked cleanup leaves a resumable incomplete transaction.
 | MCP tools | `tools list`, `tools help`, `tools call`, `tools shell` | Canonical tool discovery and reads from the terminal; current agent transport is native HTTPS |
 | Agents | `agents endpoint`, `info`, `list`, `connect`, `repair`, `remove`, `verify`, `credential`, `launch`, `revoke` | Agent connections and their configuration entries for Codex, Claude Code and VS Code |
 | Other | `version`, `session` | Version document and the per-window framed session |
-| Usage | `usage report`, `policy`, `configure`, `clear`, `feedback`, `import`, `calibrate` | Local usage reporting |
 
 The pre-split `runtime …`, `setup`, `uninstall`, `host` and `service legacy …` operations are not `airk` commands. Until the Phase 7 setup role and installer replace them (U93, a non-shippable interim), they are reachable only as `airksvc __airk_role setup-interim <arguments>`. Some were renamed: `runtime http-*` became `airk agents …` (`runtime http-trust` and `http-issuer-rotation`, and their later `airk service trust|issuer-rotation`, were removed with loopback TLS by local trust plan C on 23 November 2026), `setup` enrollment became `agents connect`, `runtime lifecycle` became `service stop|restart`, and `runtime inspect|diagnose` became `service status`. `mcp`, `bridge`, `service session`, `service console` and `runtime launch` are retired.
 

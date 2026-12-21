@@ -1086,7 +1086,7 @@ impl Kernel {
                 );
             }
         };
-        let scan_started_unix_ms = airk_store::usage::unix_ms();
+        let scan_started_unix_ms = crate::unix_ms();
         let scan_started = std::time::Instant::now();
         let scan_result = airk_ingest::scan_payloads_with_optional_control_snapshot(
             &self.root,
@@ -1278,7 +1278,7 @@ impl Kernel {
             watch: request.watch,
             refresh: request.refresh,
             started_unix_ms: scan_started_unix_ms,
-            completed_unix_ms: airk_store::usage::unix_ms().max(scan_started_unix_ms),
+            completed_unix_ms: crate::unix_ms().max(scan_started_unix_ms),
         });
         let mut final_scan_work = intermediate.then(|| progressive.scan_work.clone());
         if let Some(work) = final_scan_work.as_mut() {

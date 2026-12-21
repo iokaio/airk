@@ -1224,18 +1224,6 @@ pub fn validate_location(path: &Path, data_root: &Path, collection: &str) -> Res
     );
     Ok(())
 }
-pub(crate) fn validate_usage_directory(directory: &Path) -> Result<()> {
-    let store = FileStore::new(directory);
-    let managed = store.managed_path()?;
-    ensure!(
-        managed.namespace == "collections-1.4" && managed.slot.is_none(),
-        "invalid service usage owner"
-    );
-    let owner: Owner = json(&directory.join("service-owner.json"))?;
-    Collection::existing(managed.root, &owner.root, managed.collection)?.manifest()?;
-    Ok(())
-}
-
 const SETTINGS: [&str; 4] = [
     "roots.json",
     "extraction-policy.json",
@@ -1265,18 +1253,14 @@ fn settings(source: &FileStore, root: &str) -> Result<Vec<(&'static str, Vec<u8>
             "saved configuration budget exceeded"
         );
         let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-        if name == "usage-policy.json" {
-            crate::usage::policy(source.directory())?;
-        } else {
-            ensure!(
-                value
-                    .get("owner_root")
-                    .or_else(|| value.get("root"))
-                    .and_then(serde_json::Value::as_str)
-                    == Some(root),
-                "foreign saved service configuration"
-            );
-        }
+        ensure!(
+            value
+                .get("owner_root")
+                .or_else(|| value.get("root"))
+                .and_then(serde_json::Value::as_str)
+                == Some(root),
+            "foreign saved service configuration"
+        );
         if let Some(collection) = value.get("collection") {
             ensure!(
                 collection.as_str() == Some(source.collection_id()?),

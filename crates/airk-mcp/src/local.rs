@@ -9,7 +9,7 @@ use rmcp::{
     service::RunningService,
 };
 
-pub use airk_core::native_reads::{NativeRead, ReportFormat, SettingsView};
+pub use airk_core::native_reads::{NativeRead, SettingsView};
 
 fn scoped_metadata_view(
     view: SettingsView,
@@ -422,9 +422,8 @@ impl LocalTools {
             return Ok(result);
         }
         if scoped {
-            // InputFile validation opens caller-selected paths; quota is shared
-            // across collections and usage includes retained historical scopes.
-            // Full current-index permission does not authorize those families.
+            // InputFile validation opens caller-selected paths and quota is shared
+            // across collections. Current-index grants cover neither operation.
             if !matches!(&request,NativeRead::Settings {view,..} if scoped_metadata_view(*view).is_some())
             {
                 return Err(self
@@ -503,8 +502,7 @@ impl LocalTools {
                     | NativeRead::SourceProjection { .. } => {
                         anyhow::bail!("verification requires its scoped single-dispatch owner")
                     }
-                    NativeRead::ValidateSettingsFile { .. }
-                    | NativeRead::UsageReportFile { .. } => {
+                    NativeRead::ValidateSettingsFile { .. } => {
                         anyhow::bail!("native file intent was not prepared")
                     }
                     NativeRead::ValidateSettings {
@@ -581,33 +579,6 @@ impl LocalTools {
                             kernel.attach_rebuild_observation(
                                 serde_json::json!({"project":project,"value":value}),
                             )?,
-                            cursor.as_deref(),
-                            max_bytes,
-                        )?)?)
-                    }
-                    NativeRead::UsagePolicy => {
-                        serde_json::to_value(kernel.usage_policy()?).map_err(Into::into)
-                    }
-                    NativeRead::UsageReport {
-                        days,
-                        cursor,
-                        max_bytes,
-                        format,
-                        price,
-                    } => {
-                        let view = match price {
-                            Some(price) => kernel.usage_report_with_price(days, &price)?,
-                            None => kernel.usage_report(days)?,
-                        };
-                        let view = match format {
-                            ReportFormat::Json => serde_json::to_value(view)?,
-                            _ => serde_json::Value::String(airk_kernel::usage::render_report(
-                                &view,
-                                format.name(),
-                            )?),
-                        };
-                        Ok(serde_json::to_value(airk_kernel::usage_page::page(
-                            serde_json::json!({"project":project,"value":view}),
                             cursor.as_deref(),
                             max_bytes,
                         )?)?)

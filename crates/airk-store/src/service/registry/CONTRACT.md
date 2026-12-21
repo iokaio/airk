@@ -159,7 +159,11 @@ touched. The catalog detail of the folder then reports `retained`.
 
 A reviewed `PurgeIndex` with the folder's typed name exchanges that guard for
 the ordinary cleanup guard, and the removal owner deletes the index files and
-the usage counts. One turn opens the directories before it reads what is in them,
+the usage counts. If a retired usage recorder left files in the collection,
+purge removes the owned files through the same held directory inventory.
+A linked or hard-linked usage.lock refuses the turn before any deletion.
+The recorder is gone, so purge neither writes the lock nor takes it.
+One turn opens the directories before it reads what is in them,
 checks that their paths still name them, and deletes through these handles. A
 directory that takes the place of one of them keeps its files, and the guard stays. The
 detail reports `purging` until the removal receipt exists. The preview counts

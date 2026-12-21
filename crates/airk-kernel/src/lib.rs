@@ -40,9 +40,6 @@ mod publication;
 mod read_wait;
 mod rebuild_observation;
 mod references;
-mod remote_tokenization;
-mod resources;
-pub use resources::OwnerActivity;
 pub mod retrieval_retry;
 pub mod roots;
 pub mod scheduler;
@@ -64,7 +61,6 @@ pub mod source_policy;
 pub use source_policy::SourcePolicyReadUnavailable;
 pub mod source_watch;
 pub mod storage;
-pub mod usage;
 /// Moved to `airk-core` (split plan C1); re-exported so existing paths resolve.
 pub use airk_core::usage_page;
 pub mod verification;
@@ -76,6 +72,14 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(u128::from(u64::MAX)) as u64
+}
 
 /// Release this process's verification seals, their change-notification
 /// handles and expired source-policy bindings for one collection. The service
@@ -585,9 +589,6 @@ impl Kernel {
     pub fn collections(&self) -> Result<Vec<CollectionUsage>> {
         self.require_unrestricted_read()?;
         airk_store::list_collections(&self.data_root)
-    }
-    pub fn remove_collection(&self, id: &str) -> Result<CollectionUsage> {
-        airk_store::remove_collection(&self.data_root, id)
     }
     pub fn prune_indexes(&self, _dry_run: bool) -> Result<airk_store::retention::PruneReport> {
         anyhow::bail!(

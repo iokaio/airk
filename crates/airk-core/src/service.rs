@@ -496,13 +496,6 @@ pub enum ControlMethod {
         project: ProjectBinding,
         draft: crate::service_configuration::ConfigurationDraft,
     },
-    /// N1 (split step 3c.5c; amended from per-page reads): one complete
-    /// settings or usage document, paged and reassembled in the service by
-    /// the CLI's own reader, for the project.
-    UsageDocument {
-        project: ProjectBinding,
-        read: UsageDocumentRead,
-    },
     /// `airk.agent.settings/1` (`agent_assist/CONTRACT.md` decision A14): the agent
     /// settings of the global part (`section` empty) or one section.
     AgentSettings {
@@ -599,7 +592,6 @@ impl ControlMethod {
             | Self::PlanRegistration { .. }
             | Self::PrepareStorage { .. }
             | Self::PrepareConfiguration { .. }
-            | Self::UsageDocument { .. }
             | Self::WindowOpen { .. }
             | Self::WindowRenew { .. }
             | Self::WindowClose { .. }
@@ -685,30 +677,6 @@ impl ControlMethod {
         }
         None
     }
-}
-
-/// What N1 reads, as `settings` and `usage report|policy` asked for it.
-/// Paths are absolute: the service opens them, never the client.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum UsageDocumentRead {
-    Settings {
-        view: crate::native_reads::SettingsView,
-    },
-    ValidateSettingsFile {
-        view: crate::native_reads::SettingsView,
-        path: String,
-    },
-    Report {
-        days: u16,
-        format: crate::native_reads::ReportFormat,
-    },
-    ReportFile {
-        days: u16,
-        format: crate::native_reads::ReportFormat,
-        price_scenario_path: String,
-    },
-    Policy,
 }
 
 /// Which registration rule M4a applies, as the pre-split CLI chose it.
@@ -843,10 +811,6 @@ pub enum ToolsCatalogDetail {
 
 /// The largest M2 response frame (contracts §2.8): the catalog with schemas.
 pub const MAX_TOOLS_CATALOG_RESPONSE_BYTES: usize = 1024 * 1024;
-/// N1's response budget (contracts §2.8): the I1 framing ceiling (4 MiB, as
-/// M3). The CLI reassembled up to 8 MiB of records; a larger document is
-/// refused by the frame reader (recorded gap, split step 3c.5c).
-pub const MAX_USAGE_DOCUMENT_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 /// The largest tool argument object, as the pre-split CLI bounded it.
 pub const MAX_TOOL_ARGUMENT_BYTES: usize = 64 * 1024;
 /// The largest M3 response frame (contracts §2.8): the largest canonical tool
@@ -924,7 +888,6 @@ impl ControlMethod {
             | Self::WorkbenchRecordsOwner { .. } => MAX_TOOLS_CALL_RESPONSE_BYTES,
             Self::LocationTree { .. } => MAX_LOCATION_TREE_RESPONSE_BYTES,
             Self::CatalogPreview { .. } => MAX_CATALOG_PREVIEW_RESPONSE_BYTES,
-            Self::UsageDocument { .. } => MAX_USAGE_DOCUMENT_RESPONSE_BYTES,
             _ => MAX_FRAME_BYTES,
         }
     }
@@ -1420,20 +1383,6 @@ pub enum ControlResponse {
     /// Result of an explicit owner-pipe saved-record operation.
     WorkbenchRecords {
         result: serde_json::Value,
-    },
-    /// N1: the complete document `airk` printed (a report in CSV or Markdown
-    /// is a string).
-    UsageDocument {
-        document: serde_json::Value,
-    },
-    /// N1 failed. `message` is the full error chain bounded to 4,096
-    /// characters, as the pre-split CLI's `operation_failed` line carried it;
-    /// `native` is a failed native read's complete result, which the CLI
-    /// printed on stdout before that line.
-    UsageReadFailed {
-        message: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        native: Option<serde_json::Value>,
     },
     /// M9: the guarded configuration request.
     ConfigurationPrepared {

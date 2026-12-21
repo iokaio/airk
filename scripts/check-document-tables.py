@@ -69,8 +69,6 @@ def main():
             if command == ("index",):
                 fixture.job("tables", "index")
                 return fixture.published_status("tables")
-            if command == ("usage", "report"):
-                return fixture.usage_document("tables", {"report": {"days": 30, "format": "json"}})
             if command[0] == "facts":
                 arguments = {"path_prefix": command[1], "compact": False, "response_mode": "full"}
                 for option, value in zip(command[2::2], command[3::2]):
@@ -139,17 +137,11 @@ def main():
         assert run("search", "--mode", "lexical", "200", "--path-prefix", xlsx.name)["generation"] == search["generation"]
         changed = run("index")
         assert changed["generation"] > indexed["generation"]
+        assert changed["files"] == 2, changed
         assert not run("facts", xlsx.name)["items"], "Failed replacement must not retain stale evidence"
         for name in ("wrong-part.xlsx", "duplicate-values.xlsx"):
             assert not run("facts", name)["items"], "Malformed input must not publish table evidence"
-        # Native source jobs expose numeric work separately from acceptance.
-        work = run("usage", "report")["report"]["operations"]["index"]["index_work"]
-        assert int(work["skipped"]) >= 3, work
         assert run("facts", docx.name, "--kind", "table_row")["items"], "Unrelated document lost"
-        report = run("usage", "report")["report"]
-        assert report["missing_baseline_calls"] == 0, report
-        assert report["comparisons"]["full_returned_sources"]["compared_calls"] == report["eligible_evidence_calls"]
-        assert report["content_kinds"]["docx"] > 0 and report["content_kinds"]["xlsx"] > 0
     summary = {"schema": 1, "indexed_office_files": 3, "unsupported_files": 1,
                "source_bytes_preserved_before_replacement": True}
     if args.report:

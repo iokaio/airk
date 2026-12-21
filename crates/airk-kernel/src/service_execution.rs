@@ -409,9 +409,6 @@ pub fn run<T>(grant: WorkAllowance, work: impl FnOnce() -> Result<T>) -> Result<
         }
     }
     let _reset = Reset;
-    // Owner work outside a request: a usage span that overlaps it is reported
-    // as overlapped, except spans this job opens on this same thread.
-    let _activity = crate::OwnerActivity::enter();
     airk_store::quota::with_lock_admission(
         Duration::from_secs(30),
         checkpoint,

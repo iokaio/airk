@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native scheduling shared by extension hosts and explicit command-line workers.
 use crate::Kernel;
-use airk_core::usage::{ClientFamily, ResponseRepresentation, UsageOperation};
 use airk_ingest::IndexReport;
 use airk_store::scheduler::{Queue, ScheduledJob, WorkerLock};
 use anyhow::{Context, Result, bail, ensure};
@@ -279,49 +278,11 @@ impl Kernel {
                 kernel.root_id() == job.root,
                 "registered workspace root identity changed"
             );
-            let span = kernel.usage_span(
-                if job.full {
-                    UsageOperation::Reindex
-                } else {
-                    UsageOperation::Index
-                },
-                ClientFamily::NativeScheduler,
-            );
-            let result = if let Some(paths) = &job.paths {
+            if let Some(paths) = &job.paths {
                 kernel.index_current_paths(paths, true)
             } else {
                 kernel.index_current(job.full, true)
-            };
-            if result.as_ref().is_err_and(|error| {
-                error.is::<crate::execution::CapacityBusy>()
-                    || error.is::<crate::execution::StartupWait>()
-                    || matches!(
-                        error.downcast_ref::<std::fs::TryLockError>(),
-                        Some(std::fs::TryLockError::WouldBlock)
-                    )
-            }) {
-                // A deferred claim did no indexing work. Do not count
-                // each contention retry as a failed usage observation.
-                return result;
             }
-            // Background jobs have a logical index-report JSON representation;
-            // queue/watch envelopes and waiting CLI callers are not extra index work.
-            let logical = result
-                .as_ref()
-                .ok()
-                .and_then(|report| serde_json::to_value(report).ok());
-            let bytes = logical
-                .as_ref()
-                .and_then(|value| serde_json::to_vec(value).ok())
-                .map_or(0, |json| json.len());
-            kernel.finish_usage(
-                span,
-                logical.as_ref(),
-                bytes,
-                result.is_err(),
-                ResponseRepresentation::LogicalResultJson,
-            );
-            result
         });
         let outcome = match result {
             Ok(report) => {

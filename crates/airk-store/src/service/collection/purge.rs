@@ -389,7 +389,7 @@ impl Collection {
             lease.identity().0 == registration.binding,
             "foreign removal lease"
         );
-        let Some(held) = HeldDirectories::open(registration)? else {
+        let Some(mut held) = HeldDirectories::open(registration)? else {
             return Ok(None);
         };
         let directory = held.collection();
@@ -411,6 +411,7 @@ impl Collection {
                 );
             }
         }
+        held.preflight_retired_usage_lock()?;
         held.check()?;
         Ok(Some(held))
     }
@@ -491,11 +492,9 @@ impl Collection {
         } else {
             std::collections::BTreeSet::new()
         };
-        let usage = if namespace.is_none() {
-            Some(crate::usage::deletion_guard(&directory)?)
-        } else {
-            None
-        };
+        // A linked retired lock refuses the turn before even the scratch sweep.
+        // The top-level inventory below owns the eventual removal.
+        held.preflight_retired_usage_lock()?;
         collection.sweep_metadata_scratch()?;
         let incarnations = directory.join("incarnations");
         // Prove the complete top-level scope before deleting anything.
@@ -708,21 +707,10 @@ impl Collection {
         reached("collection inventory", &directory)?;
         held.check()?;
         reached("collection admitted", &directory)?;
-        let (owner, usage_lock) = (
-            directory.join("service-owner.json"),
-            directory.join("usage.lock"),
-        );
-        for path in top
-            .iter()
-            .filter(|path| **path != owner && **path != usage_lock)
-        {
+        let owner = directory.join("service-owner.json");
+        for path in top.iter().filter(|path| **path != owner) {
             held.remove_file(path)?;
         }
-        // The lock is deleted while it is held, and is gone when it is released.
-        if top.contains(&usage_lock) {
-            held.remove_file(&usage_lock)?;
-        }
-        drop(usage);
         if policy.is_none() {
             held.remove_file(&owner)?;
             held.remove_directory(&directory)?;

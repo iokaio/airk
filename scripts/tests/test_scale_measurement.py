@@ -25,18 +25,17 @@ class ScaleMeasurementTests(unittest.TestCase):
         fixture.scopes = {"probe": {"index_id": "idx_exact"}}
         return fixture
 
-    def test_accounting_and_status_use_the_owner_route_and_start_no_process(self):
+    def test_status_uses_the_owner_route_and_starts_no_process(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = self.fixture(Path(directory))
             runner = BENCHMARK.native_runner(fixture, Path(directory), Path(directory) / "state", Path(directory), "probe", [], 1)
             with mock.patch.object(BENCHMARK, "measured") as mutation, mock.patch.object(BENCHMARK, "measured_read") as read:
-                self.assertIs(runner("usage", "usage", "report"), fixture.usage_document.return_value)
                 self.assertIs(runner("status", "status"), fixture.published_status.return_value)
-                for command in (("index",), ("index", "--unknown"), ("usage", "clear"), ("files",)):
+                for command in (("index",), ("index", "--unknown"), ("files",)):
                     with self.subTest(command=command), self.assertRaisesRegex(AssertionError, "Unsupported"):
                         runner("other", *command)
                 mutation.assert_not_called(); read.assert_not_called()
-            fixture.usage_document.assert_called_once_with("probe", {"report": {"days": 30, "format": "json"}})
+            fixture.published_status.assert_called_once_with("probe")
 
     def test_public_reads_return_their_data_and_a_refresh_waits_for_its_own_job(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -53,8 +52,11 @@ class ScaleMeasurementTests(unittest.TestCase):
             fixture.wait.return_value = {"id": "job-1"}
             folder = {"index_id": "idx_exact", "job": {"id": "job-1"}}
             with mock.patch.object(BENCHMARK, "measured", return_value=reply({"folders": [folder]})):
-                self.assertEqual(runner("index", "index", "refresh")["job"], {"id": "job-1"})
+                refresh = runner("index", "index", "refresh")
+                self.assertEqual(refresh["job"], {"id": "job-1"})
+                self.assertIs(refresh["source_progress"], fixture.source_job_progress.return_value)
             fixture.wait.assert_called_once_with(folder)
+            fixture.source_job_progress.assert_called_once_with("probe", {"id": "job-1"})
             self.assertEqual(measurements[-1]["accepted_job"], "job-1")
             with mock.patch.object(BENCHMARK, "measured", return_value=reply({"folders": [{**folder, "index_id": "idx_other"}]})), \
                     self.assertRaises(AssertionError):

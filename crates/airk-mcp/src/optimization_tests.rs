@@ -440,8 +440,7 @@ async fn context_radius_100_reaches_workbench_and_native_handlers_without_clippi
     fn stable(value: &mut Value) {
         match value {
             Value::Object(fields) => {
-                // Native transport identities and observation time are not evidence.
-                fields.remove("request_id");
+                // Observation time is not evidence.
                 fields.remove("observed_unix_ms");
                 take_check_time(fields);
                 for value in fields.values_mut() {

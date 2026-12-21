@@ -22,7 +22,7 @@ use crate::{
 use airk_core::{
     Artifact, ArtifactRef, Citation,
     extraction::{ExtractionPayload, ExtractionProfile},
-    identity::{RevisionToken, Sha256Digest, framed_digest},
+    identity::{RevisionToken, Sha256Digest},
     index_freshness::{ReconciledScan, Reconciliation},
     publication::InventoryFile,
 };
@@ -32,25 +32,8 @@ use std::{collections::BTreeMap, path::Path};
 pub use super::plain::{
     COLLECTION_STATE_KEY, LEXICAL_COMMIT_KEY, RECONCILIATION_KEY, SCOPE_KEY, lexical_commit,
 };
-const SOURCE_MEASUREMENT_PREFIX: &str = "source-measurement/";
-/// The engine bounds resource keys; longer paths use their digest.
-const MAX_RESOURCE_KEY_BYTES: usize = 256;
 /// Size cap of one collection's plain index (D8).
 pub const MAX_INDEX_BYTES: u64 = 1 << 40;
-
-/// The resource key of one file's usage measurement. A path too long for the
-/// engine's key bound is named by its digest instead.
-pub fn source_measurement_key(path: &str) -> String {
-    let key = format!("{SOURCE_MEASUREMENT_PREFIX}{path}");
-    if key.len() <= MAX_RESOURCE_KEY_BYTES {
-        key
-    } else {
-        format!(
-            "{SOURCE_MEASUREMENT_PREFIX}#{}",
-            framed_digest(b"airk-index/source-measurement/1", &[path.as_bytes()])
-        )
-    }
-}
 
 /// Bound of payloads producers stage for the next publication, per process.
 const MAX_STAGED_PAYLOAD_BYTES: usize = 1 << 30;
@@ -719,10 +702,6 @@ fn prepare(
                 if previous.is_some() {
                     changed_artifacts += 1;
                 }
-                resources.push(ResourceChange {
-                    key: source_measurement_key(&path),
-                    body: None,
-                });
                 files.push(FileChange::Delete(path));
             }
             PlainChange::Upsert(upsert) => {
@@ -731,13 +710,6 @@ fn prepare(
                     Some(&upsert.input.artifact),
                 )?;
                 changed_artifacts += 1;
-                let measurement = serde_json::to_vec(
-                    &airk_core::usage::SourceContextSize::measure(&upsert.captured.artifact)?,
-                )?;
-                resources.push(ResourceChange {
-                    key: source_measurement_key(&path),
-                    body: Some(measurement),
-                });
                 let entry = file_entry(*upsert)?;
                 growth = growth
                     .saturating_add(entry.payload.stored_bytes() as u64)
@@ -756,8 +728,7 @@ fn prepare(
     }
     for resource in publication.resources {
         ensure!(
-            !resource.key.starts_with(SOURCE_MEASUREMENT_PREFIX)
-                && resource.key != "embedding-cache",
+            resource.key != "embedding-cache",
             "plain publication resource key is reserved"
         );
         if !super::resources::KEYS.contains(&resource.key.as_str()) {

@@ -160,7 +160,14 @@ async fn scope_observation_survives_actual_sessions_terse_errors_and_workbench_c
     )?
     .binding;
     let native_error = scoped
-        .read_native(local::NativeRead::UsagePolicy, binding)
+        .read_native(
+            local::NativeRead::Settings {
+                view: airk_core::native_reads::SettingsView::QuotaPolicy,
+                cursor: None,
+                max_bytes: 20 << 10,
+            },
+            binding,
+        )
         .await
         .unwrap_err();
     assert_eq!(

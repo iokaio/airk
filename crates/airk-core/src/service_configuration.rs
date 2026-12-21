@@ -4,7 +4,6 @@
 use crate::{
     extraction::IndexDetail,
     identity::{Incarnation, Sha256Digest},
-    usage::{ContentKind, RecordingMode},
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -36,18 +35,6 @@ pub enum ConfigurationDraft {
     RemoveRoot {
         alias: String,
     },
-    Usage {
-        mode: crate::usage::RecordingMode,
-    },
-    ClearUsage,
-    UsageFeedback {
-        request_id: String,
-        usefulness: crate::usage::Usefulness,
-    },
-    ImportUsage {
-        path: std::path::PathBuf,
-        expected_sha256: Option<crate::identity::Sha256Digest>,
-    },
     ExtractionPolicy {
         path: std::path::PathBuf,
     },
@@ -57,14 +44,6 @@ pub enum ConfigurationDraft {
     ResetScanLimits,
     QuotaPolicy {
         path: std::path::PathBuf,
-    },
-    Calibrate {
-        tokenizer: std::path::PathBuf,
-        baseline: std::path::PathBuf,
-        returned: std::path::PathBuf,
-        generation: u64,
-        content_kind: crate::usage::ContentKind,
-        record: bool,
     },
 }
 
@@ -107,17 +86,6 @@ pub enum ProjectConfiguration {
         policy: Box<crate::source_policy::SourcePolicy>,
         operation_id: Incarnation,
     },
-    Usage {
-        mode: RecordingMode,
-    },
-    ClearUsage,
-    UsageFeedback {
-        request_id: String,
-        usefulness: crate::usage::Usefulness,
-    },
-    ImportUsage {
-        input: InputFile,
-    },
     ExtractionPolicy {
         input: InputFile,
     },
@@ -128,14 +96,6 @@ pub enum ProjectConfiguration {
     QuotaPolicy {
         input: InputFile,
         expected_policy_digest: Sha256Digest,
-    },
-    Calibrate {
-        tokenizer: InputFile,
-        baseline: InputFile,
-        returned: InputFile,
-        generation: u64,
-        content_kind: ContentKind,
-        record: bool,
     },
 }
 fn path(value: &str) -> Result<()> {
@@ -159,11 +119,9 @@ fn alias(value: &str) -> Result<()> {
 impl ProjectConfiguration {
     pub fn validate(&self) -> Result<()> {
         match self {
-            Self::ImportUsage { input }
-            | Self::ExtractionPolicy { input }
+            Self::ExtractionPolicy { input }
             | Self::ScanLimits { input }
             | Self::QuotaPolicy { input, .. } => input.validate()?,
-            Self::UsageFeedback { request_id, .. } => crate::usage::validate_hex(request_id, 16)?,
             Self::RetainedProfile { review } => review.validate()?,
             Self::AddRoot {
                 alias: name,
@@ -174,28 +132,11 @@ impl ProjectConfiguration {
             }
             Self::RemoveRoot { alias: name } => alias(name)?,
             Self::ApplySourcePolicy { policy, .. } => policy.validate()?,
-            Self::Calibrate {
-                tokenizer,
-                baseline,
-                returned,
-                generation,
-                ..
-            } => {
-                tokenizer.validate()?;
-                baseline.validate()?;
-                returned.validate()?;
-                ensure!(
-                    *generation > 0,
-                    "calibration requires an explicit indexed generation"
-                );
-            }
             Self::Unregister
             | Self::PrepareDerivedCleanup
             | Self::DeleteDerived { .. }
             | Self::Detail { .. }
-            | Self::Usage { .. }
-            | Self::ResetScanLimits
-            | Self::ClearUsage => {}
+            | Self::ResetScanLimits => {}
         }
         ensure!(
             serde_json::to_vec(self)?.len() <= MAX_CONFIGURATION_BYTES,
@@ -274,17 +215,10 @@ mod tests {
             path: "/explicit/input.json".into(),
             sha256: Sha256Digest::from_bytes([1; 32]),
         };
-        let input = ProjectConfiguration::Calibrate {
-            tokenizer: file.clone(),
-            baseline: file.clone(),
-            returned: file,
-            generation: 1,
-            content_kind: ContentKind::Code,
-            record: false,
-        };
+        let input = ProjectConfiguration::ScanLimits { input: file };
         input.validate()?;
         let mut value = serde_json::to_value(input)?;
-        value["baseline_text"] = "Private input must never enter control IPC".into();
+        value["input_text"] = "Private input must never enter control IPC".into();
         assert!(serde_json::from_value::<ProjectConfiguration>(value).is_err());
         assert!(
             ProjectConfiguration::AddRoot {

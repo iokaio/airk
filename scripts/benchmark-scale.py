@@ -40,18 +40,12 @@ def native_corpus(operation):
     return invoke
 
 
-def usage_report(fixture, name):
-    """The service's native work counters, which no public command prints."""
-    return fixture.usage_document(name, {"report": {"days": 30, "format": "json"}})
-
-
 def native_runner(fixture, root, state, directory, prefix, measurements, timeout):
     state.mkdir()
     fixture.register(prefix, root, state)
     binding, folder = fixture.projects[prefix]["binding"], fixture.scopes[prefix]["index_id"]
     fixture.rpc({"configure_watch": {"project": binding, "enabled": False}})
     fixture.configure(prefix, {"operation": "vectors", "enabled": False})
-    fixture.configure(prefix, {"operation": "usage", "mode": "aggregates_only"})
 
     def run(label, *args):
         started = time.monotonic()
@@ -63,8 +57,8 @@ def native_runner(fixture, root, state, directory, prefix, measurements, timeout
                                  "accepted_job": receipt["id"],
                                  "scope": "durable inspection/configuration completion; process counters not sampled"})
             return fixture.rpc({"configuration_result": {"id": receipt["id"]}})["result"]
-        if args in (("status",), ("usage", "report")):
-            return fixture.published_status(prefix) if args == ("status",) else usage_report(fixture, prefix)
+        if args == ("status",):
+            return fixture.published_status(prefix)
         # Only the two evidence reads may repeat a refusal that says it is
         # retryable. Never put a refresh or another mutation through that path.
         assert args == ("index", "refresh") or args[0] in ("search", "read"), "Unsupported scale fixture command"
@@ -75,14 +69,15 @@ def native_runner(fixture, root, state, directory, prefix, measurements, timeout
         assert (document["schema"] == "airk.cli/1" and document["ok"] is True and "error" not in document
                 and document["command"] == clients.public_command(args) and document["data"]), document
         value = document["data"]
-        metrics["scope"] = "client process only; service, project and helper counters are in native usage"
+        metrics["scope"] = "client process only; source work is reported separately by native job progress"
         if args == ("index", "refresh"):
             refreshed, = value["folders"]
             assert refreshed["index_id"] == folder, value
             receipt = fixture.wait(refreshed)
             metrics["accepted_job"] = receipt["id"]
             metrics["completion_wall_ms"] = round((time.monotonic() - started) * 1000, 3)
-            value = {"job": receipt, "status": fixture.published_status(prefix), "usage": usage_report(fixture, prefix)}
+            value = {"job": receipt, "status": fixture.published_status(prefix),
+                     "source_progress": fixture.source_job_progress(prefix, receipt)}
         measurements.append(metrics)
         return value
     return run
@@ -92,12 +87,6 @@ def configure_file(run, directory, label, operation, path):
     draft = directory / (label + "-configuration.json")
     draft.write_text(json.dumps({"operation": operation, "path": str(path)}), encoding="utf-8")
     return run(label, "configure", "--file", str(draft))
-
-
-def work_delta(before, after, key):
-    def counter(value):
-        return int(value["usage"]["report"]["operations"].get("index", {}).get("index_work", {}).get(key, 0))
-    return counter(after) - counter(before)
 
 
 def hash_file(path):
@@ -151,7 +140,7 @@ def process_metrics(process, expected_executable=None):
         except (OSError, ValueError, KeyError):
             pass
         return result
-    return {"counter_basis": "OS counters unavailable in this harness; inspect native usage resource report"}
+    return {"counter_basis": "OS process counters unavailable in this harness"}
 
 
 def measured(command, output_directory, label, timeout=1800, environment=None, *, allow_typed_read_rejection=False):
@@ -342,7 +331,9 @@ def synthetic(binary, directory, count, size, measurements, command_timeout=1800
                 raise AssertionError("exact sentinel retrieval gate failed")
     unchanged = run("reuse", "index", "refresh")
     if (unchanged["status"]["publication"] != first["status"]["publication"]
-            or work_delta(first, unchanged, "reused") < count or work_delta(first, unchanged, "indexed") != 0):
+            or unchanged["status"]["files"] != count or unchanged["source_progress"] is None
+            or unchanged["source_progress"]["extracted_files"] != 0
+            or unchanged["source_progress"]["committed_changes"] != 0):
         raise AssertionError("unchanged streaming revision was not reused")
     path = "group0000/item00000000.txt"
     before = run("read-before", "read", path)
@@ -356,16 +347,16 @@ def synthetic(binary, directory, count, size, measurements, command_timeout=1800
     changed = run("changed", "index", "refresh")
     if (changed["status"]["files"] != count - 1
             or changed["status"]["generation"] <= first["status"]["generation"]
-            or work_delta(unchanged, changed, "indexed") != 1 or work_delta(unchanged, changed, "removed") != 1):
+            or changed["source_progress"] is None or changed["source_progress"]["extracted_files"] != 1
+            or changed["source_progress"]["committed_changes"] != 2):
         raise AssertionError("changed/deleted source revision gate failed")
     revised = run("search-revised", "search", "revisedprobe00000000", "--limit", "1")
     deleted = run("search-deleted", "search", "airkprobe00000001", "--limit", "1")
     if revised["results"][0]["path"] != path or deleted["results"]:
         raise AssertionError("published update/delete retrieval gate failed")
-    usage = run("usage", "usage", "report")
     return {"kind": "original synthetic", "initial_files": count, "initial_source_bytes": count * size,
             "first_index": first, "reuse": unchanged, "changed": changed,
-            "logical_index_bytes": logical_bytes(state), "usage": usage,
+            "logical_index_bytes": logical_bytes(state),
             "gates": "complete inventory, exact sentinel hits, unchanged reuse, retained prepublication evidence, changed/deleted publication"}
 
 
@@ -441,7 +432,7 @@ def public_corpus(binary, directory, measurements, command_timeout=1800, *, fixt
         raise AssertionError("public source tree was mutated")
     return {"kind": "pinned public CPython", "provenance": provenance, "source": before,
             "index": report, "status": status, "logical_index_bytes": logical_bytes(state),
-            "usage": run("usage", "usage", "report"), "gates": "exact code/doc queries, citation hashes, native Python definition, read-only source tree"}
+            "gates": "exact code/doc queries, citation hashes, native Python definition, read-only source tree"}
 
 
 def main():

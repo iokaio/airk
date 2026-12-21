@@ -106,7 +106,6 @@ def main():
         fixture.register(name, root, data)
         binding = fixture.projects[name]["binding"]
         fixture.configure(name, {"operation": "vectors", "enabled": False})
-        fixture.configure(name, {"operation": "usage", "mode": "disabled"})
 
         def settings(view):
             return fixture.project_setting(name, view)
@@ -263,7 +262,6 @@ def main():
         else:
             fixture.rpc({"register": {"project": fixture.projects[name]}})
         fixture.configure(name, {"operation": "vectors", "enabled": False})
-        fixture.configure(name, {"operation": "usage", "mode": "disabled"})
         index()
         assert settings("roots")["configured"] == initial_roots
         assert not search("Replacement")["hits"]

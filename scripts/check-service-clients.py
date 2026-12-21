@@ -1053,6 +1053,33 @@ def classify_runtime(runtime):
 runtime_compatibility = classify_runtime
 
 
+def insert_settings_fragment(document, path, value):
+    """Place one JSON fragment returned by the native settings page."""
+    assert len(path) <= 32, path
+    if not path:
+        assert document is None, "Overlapping fixture settings records"
+        return value
+    part, *rest = path
+    if "key" in part:
+        document = {} if document is None else document
+        assert isinstance(document, dict), part
+        key = part["key"]
+        document[key] = insert_settings_fragment(document.get(key), rest, value)
+    elif "index" in part:
+        document = [] if document is None else document
+        index = part["index"]
+        assert type(index) is int and 0 <= index < 4096 and isinstance(document, list), part
+        if index >= len(document):
+            document.extend([None] * (index + 1 - len(document)))
+        document[index] = insert_settings_fragment(document[index], rest, value)
+    else:
+        assert "string_chunk" in part and not rest and isinstance(value, str), part
+        document = "" if document is None else document
+        assert isinstance(document, str) and len(document.encode("utf-8")) == part["string_chunk"]["offset"], part
+        document += value
+    return document
+
+
 class Fixture:
     # A pre-split runtime has one image for user commands and the service.
     cli = None
@@ -1355,15 +1382,32 @@ class Fixture:
         assert quota or view in ("extraction_policy", "roots", "scan_limits"), \
             "Unsupported fixture settings view"
         if self.named_index_scope:
-            return self.usage_document(project, {"settings": {"view": view}})
+            binding = self.projects[project]["binding"]
+            cursor, document, expected = None, None, None
+            seen = set()
+            for _ in range(256):
+                response = self.owner_control({"native_read": {
+                    "project": binding, "request": {"settings": {
+                        "view": view, "cursor": cursor, "max_bytes": 20 << 10}}}})
+                assert response["status"] == "native_read", response
+                page = response["result"]
+                identity = (page["digest"], page["total_items"])
+                assert (expected is None or expected == identity) and 0 < identity[1] <= 4096, page
+                expected = identity
+                assert page["items"], page
+                for item in page["items"]:
+                    path = json.dumps(item["path"], sort_keys=True)
+                    assert path not in seen, item
+                    seen.add(path)
+                    document = insert_settings_fragment(document, item["path"], item["value"])
+                assert len(seen) <= identity[1], page
+                cursor = page["cursor"]
+                if cursor is None:
+                    assert len(seen) == identity[1] and document["project"] == binding, page
+                    return document["value"]
+            raise AssertionError("Fixture settings exceeded the native page bound")
         scope = self.management_arguments(project) if quota else self.arguments(project)
         return json.loads(self.run(*scope, "settings", view).stdout)
-
-    def usage_document(self, project, read):
-        """One native settings or usage document, which no public command prints."""
-        response = self.owner_control({"usage_document": {"project": self.projects[project]["binding"], "read": read}})
-        assert response["status"] == "usage_document", response
-        return response["document"]
 
     def owner_control(self, method, *, deadline=None):
         """One native request on the same-user owner pipe."""
@@ -1383,9 +1427,21 @@ class Fixture:
                                                            '{"response_mode":"full"}', deadline=until),
                                    registration["collection"], registration["binding"], deadline)
 
+    def source_job_progress(self, project, receipt):
+        """Return a work observation only when it belongs to the exact source job."""
+        binding = self.projects[project]["binding"]
+        response = self.rpc({"progress": {"project": binding}})
+        assert response["status"] == "progress" and response["project"] == binding, response
+        observation = response.get("observation")
+        if observation is None or observation["job"]["id"] != receipt["id"]:
+            return None
+        progress = observation["progress"]
+        assert progress["job"] == receipt["id"], observation
+        return progress
+
     @contextmanager
     def hold_publication(self, project):
-        """Fixture-only writer exclusion for exact single-attempt usage measurements.
+        """Fixture-only writer exclusion for comparing reads of the same publication.
 
         Match FileStore::lock's advisory file, not its legacy writer.lock marker.
         No index data or marker bytes are written. Never use outside this owned fixture.

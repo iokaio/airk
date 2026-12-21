@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bounded admission and complete blocking request lifetimes, including accounting.
+//! Bounded admission and complete blocking request lifetimes.
 use crate::AirkServer;
 use airk_core::usage::UsageOperation;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -26,7 +26,7 @@ impl Drop for VerificationCancellation {
 }
 
 /// Selection is the last pre-handler boundary. A refusal here has performed no
-/// handler, source verification, response rendering or logical usage accounting.
+/// handler, source verification or response rendering.
 pub(crate) async fn select_read_snapshot(
     kernel: &airk_kernel::Kernel,
     permit: Arc<OwnedSemaphorePermit>,
@@ -359,14 +359,12 @@ impl AirkServer {
         };
         if self.plan_read {
             // This runs on the outer parse's blocking worker, under its permit.
-            // Reuse the exact handlers without recursive transport/admission or usage entries.
+            // Reuse the exact handlers without recursive transport or admission.
             if let Some(context) = &self.read_attempt {
                 context.mark_handler_started();
             }
-            let span = self.kernel.usage_span(operation, self.client);
             return crate::render(
                 &self.kernel,
-                (span, false),
                 work(self.kernel.clone()),
                 &self.responses,
                 (
@@ -408,7 +406,6 @@ impl AirkServer {
         };
         let kernel = self.kernel.clone();
         let permit = Arc::new(permit);
-        let client = self.client;
         let diagnostics = if allow_diagnostics && matches!(operation, UsageOperation::Status) {
             Some((
                 self.runtime.read().ok().and_then(|value| value.clone()),
@@ -437,8 +434,7 @@ impl AirkServer {
                     }
                     if let Some((runtime, work)) = diagnostics && (runtime.is_some() || work.is_some()) {
                         let status = crate::unavailable_status(&kernel, runtime, work, "AIRK collection selection is busy or unavailable; retry against the current revision");
-                        let span = kernel.usage_span(operation, client);
-                        return crate::render(&kernel, (span, true), Ok(status), &responses, (mode,options.reply_detail,verification,read_deadline), true, operation);
+                        return crate::render(&kernel, Ok(status), &responses, (mode,options.reply_detail,verification,read_deadline), true, operation);
                     }
                     // Other selection failures retain the path-free generic reply.
                     crate::response::with_scope(&kernel,error("AIRK collection selection is busy or unavailable; retry against the current revision"))
@@ -458,14 +454,12 @@ impl AirkServer {
             if let Some(cancelled) = cancelled {
                 kernel = kernel.with_verification_cancellation(cancelled);
             }
-            let span = kernel.usage_span(operation, client);
             let result =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(kernel.clone())))
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("retrieval worker failed")));
-            // Serialization and all optional usage I/O stay off the protocol executor.
+            // Serialization stays off the protocol executor.
             let rendered = crate::render(
                 &kernel,
-                (span, true),
                 result,
                 &responses,
                 (mode, options.reply_detail, verification, read_deadline),
@@ -528,7 +522,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn complete_pipeline_records_success_failure_and_panic_once() -> anyhow::Result<()> {
+    async fn complete_pipeline_handles_success_failure_and_panic() -> anyhow::Result<()> {
         let temporary = tempfile::tempdir()?;
         let root = temporary.path().join("source");
         std::fs::create_dir(&root)?;
@@ -551,18 +545,6 @@ mod tests {
             .await;
         assert!(panic.is_error.unwrap_or(false));
         server.admission.shutdown().await;
-        let report = kernel.usage_report(1)?;
-        let summary = &report.report.operations[&UsageOperation::Status];
-        assert_eq!(summary.calls, 3);
-        assert_eq!(summary.failed, 2);
-        let bytes = [&good, &bad, &panic]
-            .iter()
-            .map(|value| serde_json::to_vec(value).unwrap().len() as u128)
-            .sum::<u128>();
-        assert_eq!(summary.returned_utf8_bytes, bytes);
-        let logical: serde_json::Value =
-            serde_json::from_str(&good.content[0].as_text().unwrap().text)?;
-        assert_eq!(logical["request_id"].as_str().unwrap().len(), 32);
         Ok(())
     }
 

@@ -74,6 +74,20 @@ impl HeldDirectories {
         Ok(())
     }
 
+    /// Refuse linked retired recorder metadata before other removal effects.
+    pub(super) fn preflight_retired_usage_lock(&mut self) -> Result<()> {
+        let path = self.collection().join("usage.lock");
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {
+                ensure!(plain(&path)?.is_file(), "invalid removal metadata");
+                self.found(&path)?;
+                self.check()
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub(super) fn remove_file(&self, path: &Path) -> Result<()> {
         let (parent, name) = self.entry(path)?;
         let present = parent.open_entry(name)?;

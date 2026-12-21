@@ -711,7 +711,7 @@ class ServiceClientTests(unittest.TestCase):
 
     def test_shared_fixture_callers_leave_reserved_native_state_uncreated(self):
         scripts = ("benchmark-code.py", "check-document-tables.py",
-                   "check-publication-faults.py", "check-usage-inputs.py", "check-storage-lifecycle.py")
+                   "check-publication-faults.py", "check-storage-lifecycle.py")
         for script in scripts:
             with self.subTest(script=script), tempfile.TemporaryDirectory() as temporary:
                 spec = importlib.util.spec_from_file_location("layout_" + script.replace("-", "_"), Path(__file__).parents[1] / script)
@@ -734,11 +734,9 @@ class ServiceClientTests(unittest.TestCase):
                 with contextlib.ExitStack() as stack:
                     stack.enter_context(patch("sys.argv", arguments))
                     stack.enter_context(patch.object(module.clients, "owned_client_fixture", tempfile.TemporaryDirectory))
-                    target = "UsageFixture" if script == "check-usage-inputs.py" else "FaultFixture" if script == "check-publication-faults.py" else "Fixture"
+                    target = "FaultFixture" if script == "check-publication-faults.py" else "Fixture"
                     owner = module if target != "Fixture" else module.clients
                     constructor = stack.enter_context(patch.object(owner, target, side_effect=at_boundary))
-                    if script == "check-usage-inputs.py":
-                        stack.enter_context(patch.object(module, "retained_usage_fixture", tempfile.TemporaryDirectory))
                     with self.assertRaisesRegex(RuntimeError, "verified roots"):
                         if script == "check-publication-faults.py":
                             base = Path(temporary) / "publication"

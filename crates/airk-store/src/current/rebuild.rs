@@ -134,7 +134,7 @@ impl FileStore {
         Ok(true)
     }
 
-    /// Remove a plain index of the previous schema version (Decision 186) and
+    /// Remove an owned plain index of schema version 3 or 4 and
     /// SQLite's files beside it, so the rebuild creates a new one. Only an
     /// AIRX index of that version with this build's format marker, in a
     /// directory this collection owns, whose own stored scope is the owner's

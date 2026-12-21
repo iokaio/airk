@@ -1861,7 +1861,6 @@ mod tests {
                 alias: "classification".into(),
             },
             C::ResetScanLimits,
-            C::ClearUsage,
         ] {
             classify(JobKind::Configure, Some(&configuration), false)?;
         }

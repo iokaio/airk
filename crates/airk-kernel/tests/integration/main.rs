@@ -43,7 +43,6 @@ mod specialist_hardware_v2;
 mod specialist_vendor_v2;
 mod streaming;
 mod syntax_repairs_v2;
-mod usage;
 mod withheld_watch;
 mod workspace;
 

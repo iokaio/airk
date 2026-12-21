@@ -259,7 +259,6 @@ def judge_combined(value, sources, grades, *, expected_members=None):
 class Session:
     def __init__(self, command):
         environment = dict(os.environ)
-        environment.pop("AIRK_USAGE_MODE", None)
         environment["AIRK_MCP_RESPONSE_MODE"] = "full"
         self.process = subprocess.Popen(command + ["mcp"], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment)
@@ -568,10 +567,10 @@ def add_fixture_root(service, name, alias, root):
 def static_measurement(count, trials):
     """Freeze every original query slot even if setup or an early check refuses."""
     records = []
-    for usage in ("usage_disabled", "usage_enabled"):
-        records.append({"stage": usage + "/cold", "trial": 0, "case": CASES[0]["name"],
+    for sample in ("native_first", "native_second"):
+        records.append({"stage": sample + "/cold", "trial": 0, "case": CASES[0]["name"],
                         "input": deepcopy(CASES[0]), "status": "not_run"})
-        records.extend({"stage": usage + "/warm", "trial": trial, "case": case["name"],
+        records.extend({"stage": sample + "/warm", "trial": trial, "case": case["name"],
                         "input": deepcopy(case), "status": "not_run"}
                        for trial in range(trials) for case in CASES)
     records.extend({"stage": "parallel", "trial": trial, "case": CASES[-1]["name"],
@@ -643,19 +642,17 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced", cli=
         measurement.update(source_oracle=oracle_receipt(oracle), discovery_status=deepcopy(status))
         modes = {}
         publications = set()
-        for disabled in (True, False):
-            service.configure("qualification", {"operation": "usage", "mode": "disabled" if disabled else "aggregates_only"})
+        for sample in ("native_first", "native_second"):
             session = open_session(service, "qualification")
             session.source_oracle = oracle
             try:
-                usage = "usage_disabled" if disabled else "usage_enabled"
-                cold = [capture(session, cases[0], usage + "/cold")]
-                warm = [capture(session, case, usage + "/warm", trial) for trial in range(trials) for case in cases]
+                cold = [capture(session, cases[0], sample + "/cold")]
+                warm = [capture(session, case, sample + "/warm", trial) for trial in range(trials) for case in cases]
                 publications.add(session.publication)
                 resources = session.counters(metrics_module, binary)
             finally:
                 session.close()
-            modes["usage_disabled" if disabled else "usage_enabled"] = {"cold": stats(cold), "warm": stats(warm),
+            modes[sample] = {"cold": stats(cold), "warm": stats(warm),
                 "process_counters": resources, "judgments": warm[:len(CASES)], "attempts": warm, "cold_attempts": cold}
         def concurrent(ordinal):
             session = open_session(service, "qualification")
@@ -668,11 +665,11 @@ def fixture(binary, base, count, trials, metrics_module, detail="balanced", cli=
             parallel = list(pool.map(concurrent, range(8)))
         publications.update(record["publication"] for record in parallel)
         if len(publications) != 1:
-            raise AssertionError("usage modes/processes observed different fixture publications")
+            raise AssertionError("native measurement sessions observed different fixture publications")
         modes["four_https_clients" if service.single_image else "four_processes"] = {**stats(parallel), "attempts": parallel}
         measurement.update(publication=publications.pop(),
                 source_hashes={case["expected"]: case["source_sha256"] for case in cases},
-                modes=modes, usage=service.usage_document("qualification", {"report": {"days": 30, "format": "json"}})["report"],
+                modes=modes,
                 complete=all(row["status"] == "ok" for row in measurement["attempts"]))
         return measurement
 
@@ -735,7 +732,6 @@ def representative_fixture(binary, base, corpus, corpus_hash, trials, detail, me
     with service:
         service.register("relevance", root, state)
         service.configure("relevance", {"operation": "detail", "level": detail})
-        service.configure("relevance", {"operation": "usage", "mode": "disabled"})
         service.job("relevance", "index")
         status = service.published_status("relevance")
         assert status["files"] == len(source_hashes), status

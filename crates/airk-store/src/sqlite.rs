@@ -16,7 +16,6 @@ pub(super) use publication::{
     catalog_page_budget, pointer_budget, publish_catalog, publish_catalog_v2, save, save_catalog,
     save_catalog_v2,
 };
-mod usage_sizes;
 
 struct PinnedConnection {
     detail: airk_core::extraction::IndexDetail,

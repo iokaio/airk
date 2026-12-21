@@ -216,12 +216,6 @@ pub(super) fn capture(control: &Path) -> Result<SavedRoster> {
             );
             let store = collection.selected_store()?;
             require_absent(
-                &store
-                    .managed_collection_directory()?
-                    .join("usage-policy.json"),
-                "explicit usage policy",
-            )?;
-            require_absent(
                 &store.directory().join("index.sqlite3"),
                 "historical standalone settings",
             )?;

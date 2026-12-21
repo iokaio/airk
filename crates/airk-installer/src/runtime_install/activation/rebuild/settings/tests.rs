@@ -223,9 +223,6 @@ fn rebuild_roster_refuses_unsupported_settings_without_defaulting_or_writing_sou
     let original = fs::read(Path::new(&fixture.registration.root).join("original.txt"))?;
     for path in [
         Path::new(&fixture.registration.data_root).join(".quota-1.4/policy.json"),
-        store
-            .managed_collection_directory()?
-            .join("usage-policy.json"),
         store.directory().join("scan-limits.json"),
         store.directory().join("compression-policy.json"),
     ] {
@@ -239,6 +236,12 @@ fn rebuild_roster_refuses_unsupported_settings_without_defaulting_or_writing_sou
         assert_eq!(fs::read(&path)?, b"original unsupported settings");
         fs::remove_file(path)?;
     }
+    let retired = store
+        .managed_collection_directory()?
+        .join("usage-policy.json");
+    fs::write(&retired, b"original retired usage settings")?;
+    capture(&fixture.control)?;
+    assert_eq!(fs::read(&retired)?, b"original retired usage settings");
     // Missing implicit detail cannot be guessed to mean AgentLean.
     fs::remove_file(store.directory().join("extraction-policy.json"))?;
     let error = capture(&fixture.control)

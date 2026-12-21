@@ -92,16 +92,14 @@ async fn configure(f: &Fixture, nonce: u8, draft: Value) -> Result<()> {
 }
 
 #[tokio::test]
-async fn usage_counters_rebind_reissues_the_same_read() -> Result<()> {
+async fn settings_rebind_reissues_the_same_read() -> Result<()> {
     let method = ControlMethod::NativeRead {
         project: serde_json::from_value(json!("11".repeat(32)))?,
         usage_client: airk_core::usage::ClientFamily::Unknown,
-        request: airk_core::native_reads::NativeRead::UsageReport {
-            days: 1,
+        request: airk_core::native_reads::NativeRead::Settings {
+            view: airk_core::native_reads::SettingsView::QuotaPolicy,
             cursor: None,
             max_bytes: 20 << 10,
-            format: airk_core::native_reads::ReportFormat::Json,
-            price: None,
         },
     };
     let exact = serde_json::to_value(&method)?;

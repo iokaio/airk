@@ -176,7 +176,7 @@ fn actual_case_only_rename_preserves_exact_observed_identity() -> Result<()> {
 }
 
 #[test]
-fn active_requests_pin_evidence_and_exclude_removal() -> Result<()> {
+fn active_requests_pin_evidence_across_index_updates() -> Result<()> {
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     fs::write(root.path().join("original.rs"), SOURCE)?;
@@ -201,9 +201,7 @@ fn active_requests_pin_evidence_and_exclude_removal() -> Result<()> {
         .artifact("original.rs")?
         .context("published artifact missing")?;
     assert_ne!(old.content_hash, new.content_hash);
-    assert!(kernel.remove_collection("default").is_err());
     drop(first);
-    assert!(kernel.remove_collection("default").is_err());
     assert_eq!(second.token()?, before);
     drop(second);
     assert_ne!(store.current_read(&scope)?.token()?, before);
@@ -214,7 +212,6 @@ fn active_requests_pin_evidence_and_exclude_removal() -> Result<()> {
             .iter()
             .any(|h| h.text.contains("29"))
     );
-    kernel.remove_collection("default")?;
     assert!(root.path().join("original.rs").exists());
     Ok(())
 }

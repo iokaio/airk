@@ -17,16 +17,14 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
   Readers are not refused while a batch commits.
 - **One writer.** The engine does not lock. The caller holds the existing
   collection writer lock around `IndexWriter` use.
-- **Format check.** The application id is AIRX, the SQLite user version is 4
-  and the format marker is `airk-index/2`. Version 4 (Decision 186, T06d)
-  added `files.stat_changed_ns`, `files.stat_rules` and the `refusals`
-  table; an index of version 3 is incompatible, with no migration: ordinary
-  indexing refuses it, and only an explicit rebuild removes it after a
-  positive check that it is an owned AIRX index of version 3
-  (`schema::is_previous_version`) whose stored `meta.scope` equals the
-  directory owner's scope (`schema::previous_version_meta`). A different format returns
-  `IncompatibleIndex` before reading publication data. `create` never
-  overwrites a database. Decision 176 requires a fresh rebuild.- **Opaque records.** The file record, metadata, citations
+- **Format check.** The application id is AIRX, the SQLite user version is 5,
+  and the format marker is `airk-index/2`. Version 5 drops the usage recorder's
+  `source-measurement/<path>` resource rows. It keeps the file-check columns and
+  refusal table from version 4. Versions 3 and 4 return `IncompatibleIndex` on
+  ordinary opens with guidance to rebuild. Explicit rebuild replaces a
+  positively identified owned index only after its stored scope matches the
+  directory owner. The source files remain in place.
+- **Opaque records.** The file record, metadata, citations
   and resources are the caller's bytes, returned unchanged.
 
 ## Files
@@ -219,12 +217,8 @@ here first.
 - **handles.** `Artifact`: the 16 bytes of `InventoryFile.state.artifact_id`.
   `Unit`: the canonical JSON of each continuity key in
   `InventoryFile.continuity`.
-- **resources.** The writer keeps scan, retained evidence, analysis and source
-  control resources in SQLite. A source measurement for usageA source measurement for usage
-  is the resource `source-measurement/<path>`; when that key exceeds the
-  engine's 256-byte key bound it is `source-measurement/#<digest>` with the
-  digest `framed_digest(b"airk-index/source-measurement/1", [path])`
-  (`plain_writer::source_measurement_key`).
+- **resources.** SQLite holds scan, retained evidence, analysis and source
+  control resources.
 - **refusals.** One row per file without an entry that indexing opened and
   refused for its format: `path`, `cause` (`format` today, at most 32 bytes),
   `reason` (at most 1 KiB), the same four values and `stat_rules`, all

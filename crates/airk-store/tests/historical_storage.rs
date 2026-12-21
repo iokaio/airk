@@ -821,38 +821,6 @@ mod original {
     }
 
     #[test]
-    fn public_removal_of_historical_state_requires_a_current_owner() -> Result<()> {
-        let fixture = Fixture::new()?;
-        let writer = fixture.store.lock()?;
-        let token = fixture.tokens[0];
-        fixture
-            .store
-            .history_convert(&writer, &fixture.quota, &token, Fixture::budget())?;
-        drop(writer);
-        let pinned = fixture.store.history_at(&token, 64 * 1024 * 1024)?.unwrap();
-        let original = pinned.descriptor.publication.clone();
-        assert!(airk_store::remove_collection(fixture._root.path(), "fixture").is_err());
-        assert_eq!(
-            pinned.source("note.txt")?,
-            b"Original historical publication 1.\n"
-        );
-        drop(pinned);
-        let error = airk_store::remove_collection(fixture._root.path(), "fixture").unwrap_err();
-        assert!(error.to_string().contains("no current collection owner"));
-        assert!(fixture.store.directory().exists());
-        assert_eq!(fixture.store.receipt(&token)?, Some(original));
-        assert_eq!(
-            fixture
-                .store
-                .history_at(&token, 64 * 1024 * 1024)?
-                .unwrap()
-                .source("note.txt")?,
-            b"Original historical publication 1.\n"
-        );
-        Ok(())
-    }
-
-    #[test]
     fn quota_and_work_admission_failure_leave_full_revision_and_receipt_readable() -> Result<()> {
         let fixture = Fixture::new()?;
         let writer = fixture.store.lock()?;

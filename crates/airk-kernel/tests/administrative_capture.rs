@@ -110,22 +110,6 @@ fn native_administrative_pins_preserve_canonical_identity_and_permanent_denials(
             .prepare_source_input(&root.join("private/denied.json"), 1024)
             .is_err()
     );
-    fs::write(
-        root.join("tokenizer.json"),
-        br#"{"schema":2,"tokenizer_file":"asset.json"}"#,
-    )?;
-    let calibration = kernel
-        .usage_calibrate(airk_kernel::usage::CalibrationRequest {
-            tokenizer: &root.join("tokenizer.json"),
-            baseline: &allowed,
-            returned: &allowed,
-            generation: 1,
-            content_kind: airk_core::usage::ContentKind::PlainText,
-            record: false,
-        })
-        .err()
-        .context("denied calibration input directory accepted")?;
-    assert!(calibration.is::<airk_kernel::SourcePolicyReadUnavailable>());
     fs::write(&allowed, b"{\"allowed\":false}")?;
     assert!(kernel.verified_source_input(&pin, 1024).is_err());
     Ok(())

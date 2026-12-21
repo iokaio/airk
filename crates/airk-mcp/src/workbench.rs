@@ -113,7 +113,6 @@ mod tests {
                 // Separate reads have different observation times; retain every
                 // verification outcome, identity, limit and association.
                 for key in [
-                    "request_id",
                     "observed_unix_ms",
                     "cache_age_ms",
                     "cached",
@@ -638,10 +637,6 @@ mod tests {
                 "{tool}: {envelope}"
             );
             let mut actual = envelope["steps"][0]["result"].clone();
-            ensure!(
-                actual.get("request_id").is_some() || tool == "help",
-                "{tool} lost request identity"
-            );
             stable(&mut expected);
             stable(&mut actual);
             assert_eq!(actual, expected, "{tool} dropped or changed MCP fields");

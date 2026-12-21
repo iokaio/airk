@@ -448,10 +448,6 @@ impl Fixture {
             key: "scan-work".into(),
             body: Some(br#"{"policy":"fixture"}"#.to_vec()),
         });
-        batch.resources.push(ResourceChange {
-            key: "source-measurement/src/def.rs".into(),
-            body: Some(b"{\"measured\":1}".to_vec()),
-        });
         let commit = writer.apply(batch)?;
         assert_eq!(commit.sequence, 1);
         // The engine leaves caller meta keys to the caller (contract "meta keys").
@@ -1323,15 +1319,6 @@ fn file_metadata_handles_resources_and_measurements() -> Result<()> {
     assert!(read.analysis(&fixture.store)?.is_none());
     assert!(read.resource_reference("analysis-projection")?.is_none());
     assert!(read.resource_reference("not-a-key").is_err());
-    assert_eq!(
-        read.map_get(MapDomain::SourceMeasurement, b"src/def.rs")?
-            .as_deref(),
-        Some(b"{\"measured\":1}".as_slice())
-    );
-    assert!(
-        read.map_get(MapDomain::SourceMeasurement, b"src/use.rs")?
-            .is_none()
-    );
     assert!(
         read.map_get(MapDomain::FileMetadata, b"src/use.rs")
             .is_err()

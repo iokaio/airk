@@ -158,7 +158,6 @@ def run_campaign(binary, base, attempts, full_disk, cli=None, *, preserve_pair_m
         fixture.assert_alive()
         fixture.register("faults", source, data)
         fixture.rpc({"configure_watch": {"project": fixture.projects["faults"]["binding"], "enabled": False}})
-        fixture.configure("faults", {"operation": "usage", "mode": "disabled"})
         fixture.job("faults", "index")
 
         def tool(name, **arguments):
